@@ -22,6 +22,7 @@ import {
   readFieldsFromSchemaFile,
   type RuntimeFieldDefinitionDropReason,
 } from "../../core/schema/runtime-schema.js";
+import { readOptionalRegularFile } from "../../core/fs/fs-utils.js";
 import { getSettingsPath } from "../../core/store/paths.js";
 import { validateSettings } from "../../core/store/settings-validator.js";
 import type { RuntimeSchemaSettings } from "../../types/index.js";
@@ -74,6 +75,25 @@ function readInlineSchema(settings: unknown): Partial<RuntimeSchemaSettings> | u
 export async function readFieldsFileDefinitions(pmRoot: string, schema: Partial<Pick<RuntimeSchemaSettings, "files">> | undefined): Promise<unknown[]> {
   const fieldsPath = filePathForSchemaSection(pmRoot, schema?.files?.fields, DEFAULT_RUNTIME_SCHEMA_FILE_PATHS.fields);
   return readFieldsFromSchemaFile(await readStoredJson(fieldsPath)) ?? [];
+}
+
+/**
+ * The stored fields-file definitions a settings write admits, read the way
+ * hydration reads them: an absent file and a file that is not JSON hold no
+ * definitions, and a failed read (a directory, a special file, an I/O error)
+ * throws, as it fails hydration. A read that fails after hydration succeeded
+ * therefore aborts the write instead of admitting it against no definitions.
+ */
+export async function readAdmittedFieldsFileDefinitions(pmRoot: string, schema: Partial<Pick<RuntimeSchemaSettings, "files">> | undefined): Promise<unknown[]> {
+  const raw = await readOptionalRegularFile(filePathForSchemaSection(pmRoot, schema?.files?.fields, DEFAULT_RUNTIME_SCHEMA_FILE_PATHS.fields));
+  if (raw === null) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch {
+    return [];
+  }
+  return readFieldsFromSchemaFile(parsed) ?? [];
 }
 
 /** What a registry's own inspection discards from one stored definition. */

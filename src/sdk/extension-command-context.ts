@@ -157,12 +157,13 @@ async function readFieldAdmissionSources(
   proposed: PmSettings,
   persisted: Partial<PmSettings["schema"]> | undefined,
 ): Promise<{ before?: readonly unknown[]; after?: readonly unknown[]; inlineAfter: readonly unknown[] }> {
-  const { readFieldsFileDefinitions } = await import("./schema/field-definition-losses.js");
+  const { readAdmittedFieldsFileDefinitions } = await import("./schema/field-definition-losses.js");
   const hydrates = (settings: PmSettings): Promise<boolean> => hydrateMergedSettings(pmRoot, settings).then(() => true, () => false);
   const [activeBefore, activeAfter] = await Promise.all([hydrates(current), hydrates(proposed)]);
   return {
-    before: activeBefore ? await readFieldsFileDefinitions(pmRoot, current.schema) : undefined,
-    after: activeAfter ? await readFieldsFileDefinitions(pmRoot, persisted) : undefined,
+    // Read as hydration reads them, so a read that fails after hydration succeeded aborts the write (CodeRabbit review).
+    before: activeBefore ? await readAdmittedFieldsFileDefinitions(pmRoot, current.schema) : undefined,
+    after: activeAfter ? await readAdmittedFieldsFileDefinitions(pmRoot, persisted) : undefined,
     inlineAfter: persisted?.fields ?? [],
   };
 }

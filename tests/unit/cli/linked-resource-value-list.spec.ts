@@ -170,6 +170,14 @@ describe("value-list recovery", () => {
     expect(resolve("test", argv, TEST)?.retryArgs).toBeDefined();
   });
 
+  it("withholds the retry when an earlier linked-test occurrence would fail its own parser (CodeRabbit review)", () => {
+    const invalid = resolve("test", ["test", "pm-x", "--remove-index", "0", "--remove-index", "1", "2"], TEST);
+    expect(invalid?.extraValues).toEqual(["2"]);
+    expect(invalid?.retryArgs).toBeUndefined();
+    expect(resolve("test", ["test", "pm-x", "--remove-index", "3", "--remove-index", "1", "2"], TEST)?.retryArgs).toEqual(["test", "pm-x", "--remove-index", "3", "--remove-index", "1", "--remove-index", "2"]);
+    expect(resolve("test", ["test", "pm-x", "--add-json", "{}", "--remove-index", "1", "2"], TEST)?.retryArgs).toBeUndefined();
+  });
+
   it.each([
     [["test", "pm-x", "--add", "command=npm", "run", "test"]],
     [["test", "pm-x", "--add-json", '{"command":"a', 'b"}']],
