@@ -132,6 +132,8 @@ describe("value-list recovery", () => {
       ["files", "pm-x", "--add", "path=a.ts,scope=project", "path=b.ts"],
       ["files", "pm-x", "--migrate", "from=a,to=b", "from=c,to=d"],
       ["files", "pm-x", "--add", "path=a.ts", "path=b.ts,lable=x"],
+      // A fenced value is a structured entry for the artifact parsers (Greptile review).
+      ["files", "pm-x", "--add", "```a.ts", "b.ts"],
     ]) {
       const recovery = resolve(argv[0], argv, { ...FILES, ...table({ "--other": repeatable }) });
       expect(recovery?.extraValues.length).toBeGreaterThan(0);

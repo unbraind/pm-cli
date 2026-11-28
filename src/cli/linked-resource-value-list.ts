@@ -98,9 +98,9 @@ const BARE_VALUE_ARTIFACT_FLAGS: ReadonlySet<string> = new Set(["--add", "--add-
  * A value no shell split can have produced or broken: no whitespace, and none
  * of the separators the entry grammars read (`,` between members, `=` and `:`
  * between a key and its value, as in `path:a,note:…` or a doc label before a
- * URL).
+ * URL, and the backtick that opens a fenced structured entry).
  */
-const PLAIN_VALUE = /^[^\s,=:]+$/u;
+const PLAIN_VALUE = /^[^\s,=:`]+$/u;
 
 /**
  * Judge a value list with each flag's own parser. A linked-test list replays
