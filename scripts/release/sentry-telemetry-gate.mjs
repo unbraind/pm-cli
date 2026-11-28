@@ -680,13 +680,6 @@ const SENTRY_RESOLUTION_ACTIVITY_TYPES = new Set([
   "set_resolved_in_commit",
   "set_resolved_in_pull_request",
 ]);
-/**
- * The regression lookup filters only on the pm.source_context tag: Sentry reads `!environment:test` as
- * `environment != 'test'`, which also drops events with no environment, while a missing tag reads as empty
- * and stays. Events in environment test are then set aside by their own tags.
- */
-const SENTRY_REGRESSION_EVENT_QUERY = "!pm.source_context:test";
-
 /** Whether an event's own tags mark it as test traffic; an event without readable tags is not. */
 function isTestTrafficEvent(event) {
   const tags = Array.isArray(event?.tags) ? event.tags : [];
@@ -836,7 +829,10 @@ function isPersistedFirstSeen(entry) {
  * back to an older cycle.
  */
 async function readLatestRegression(issueUrl, token, deadline) {
-  const activity = completeActivity(await fetchSentryPage(issueUrl, token, deadline));
+  const page = await fetchSentryPage(issueUrl, token, deadline);
+  const activity = completeActivity(page);
+  // The issue's own event count, which the event listing must account for in full.
+  const count = /^\d+$/u.test(String(page?.json?.count ?? "")) ? Number(page.json.count) : undefined;
   const transitions = activity.filter(
     (entry) => SENTRY_RESOLUTION_ACTIVITY_TYPES.has(entry?.type) || SENTRY_REGRESSION_ACTIVITY_TYPES.has(entry?.type) || SENTRY_IDENTITY_ACTIVITY_TYPES.has(entry?.type),
   );
@@ -848,8 +844,8 @@ async function readLatestRegression(issueUrl, token, deadline) {
   // resolution judged once an issue was regrouped: such an issue is never waived.
   const regrouped = latestActivity(transitions, SENTRY_IDENTITY_ACTIVITY_TYPES);
   // A regression stamped at the resolution's own instant is not ordered after it.
-  return resolution !== undefined && regression !== undefined && regression.time > resolution.time && typeof triggerId === "string" && regrouped === undefined
-    ? { resolvedAt: resolution.time, triggerId, history: JSON.stringify(activity) }
+  return resolution !== undefined && regression !== undefined && regression.time > resolution.time && typeof triggerId === "string" && regrouped === undefined && count !== undefined
+    ? { resolvedAt: resolution.time, triggerId, count, history: JSON.stringify({ activity, count }) }
     : undefined;
 }
 
@@ -865,19 +861,21 @@ async function isTestTrigger(issueUrl, triggerId, token, deadline) {
 }
 
 /**
- * Whether every stored non-test event of the issue was received before its
- * latest resolution, read in one complete page over Sentry's retention
- * horizon (never the listed firstSeen, which an older event moves back).
+ * Whether every stored event of the issue is test traffic or was received
+ * before its latest resolution. The events are listed unfiltered in one
+ * complete page over Sentry's retention horizon (never the listed firstSeen,
+ * which an older event moves back), and the listing must hold exactly as many
+ * events as the issue counts: an event Sentry has counted but not yet indexed
+ * keeps the issue blocking.
  */
-async function nonTestEventsPredate(issueUrl, resolvedAt, token, deadline) {
+async function eventsPredateResolution(issueUrl, resolvedAt, count, token, deadline) {
   const eventsUrl = new URL("events/", issueUrl);
-  eventsUrl.searchParams.set("query", SENTRY_REGRESSION_EVENT_QUERY);
   eventsUrl.searchParams.set("full", "true");
   eventsUrl.searchParams.set("per_page", String(SENTRY_REGRESSION_EVENT_LIMIT));
   eventsUrl.searchParams.set("start", new Date(Date.now() - SENTRY_EVENT_RETENTION_MS - SENTRY_EVENT_WINDOW_SKEW_MS).toISOString());
   eventsUrl.searchParams.set("end", new Date(Date.now() + SENTRY_EVENT_WINDOW_SKEW_MS).toISOString());
   const page = await fetchSentryPage(eventsUrl, token, deadline);
-  if (page === undefined || page.hasNext || !Array.isArray(page.json)) return false;
+  if (page === undefined || page.hasNext || !Array.isArray(page.json) || page.json.length !== count) return false;
   return page.json.every((event) => isTestTrafficEvent(event) || parseSentryTime(event?.dateReceived) < resolvedAt);
 }
 
@@ -900,7 +898,7 @@ async function isTestOnlyRegression(issue, org, token, deadline) {
   try {
     const regression = await readLatestRegression(issueUrl, token, deadline);
     if (regression === undefined || !(await isTestTrigger(issueUrl, regression.triggerId, token, deadline))) return false;
-    if (!(await nonTestEventsPredate(issueUrl, regression.resolvedAt, token, deadline))) return false;
+    if (!(await eventsPredateResolution(issueUrl, regression.resolvedAt, regression.count, token, deadline))) return false;
     // A merge between the reads could have moved events in; the proof holds only if the history did not change.
     return (await readLatestRegression(issueUrl, token, deadline))?.history === regression.history;
   } catch {

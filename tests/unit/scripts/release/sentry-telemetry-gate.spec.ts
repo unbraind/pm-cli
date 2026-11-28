@@ -295,6 +295,7 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
     triggerStatus?: number;
     activityAfter?: unknown;
     detailsReads?: number;
+    count?: unknown;
     detailsStatus?: number;
     eventsStatus?: number;
     eventsThrows?: boolean;
@@ -313,7 +314,8 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
   /** The filtered event-list page for one issue, asserting the query the gate sends. */
   function eventsResponse(issue: RegressionFixture, url: URL, seen: Array<{ start: string; end: string }>): FixtureResponse {
     if (issue.eventsThrows) throw new Error("socket hang up");
-    expect(url.searchParams.get("query")).toBe("!pm.source_context:test");
+    // Unfiltered: every event the issue counts is listed, then judged by its own tags.
+    expect(url.searchParams.get("query")).toBeNull();
     expect(url.searchParams.get("full")).toBe("true");
     expect(url.searchParams.get("per_page")).toBe("10");
     seen.push({ start: url.searchParams.get("start")!, end: url.searchParams.get("end")! });
@@ -335,7 +337,9 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
       // A fixture may change its history after the first read, as a merge between the gate's reads would.
       issue.detailsReads = (issue.detailsReads ?? 0) + 1;
       const activity = issue.detailsReads > 1 && issue.activityAfter !== undefined ? issue.activityAfter : issue.activity;
-      return fixtureResponse({ activity }, issue.detailsStatus, issue.detailsLink === undefined ? {} : { link: issue.detailsLink });
+      // The issue counts the events its list holds unless the fixture says otherwise.
+      const count = issue.count ?? String(Array.isArray(issue.nonTest) ? issue.nonTest.length : 0);
+      return fixtureResponse({ activity, count }, issue.detailsStatus, issue.detailsLink === undefined ? {} : { link: issue.detailsLink });
     }
     if (eventId.length > 0) return fixtureResponse(issue.trigger ?? TEST_TRIGGER, issue.triggerStatus);
     return eventsResponse(issue, url, seen);
@@ -376,6 +380,9 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
       { shortId: "PM-QUIET", id: "102", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [] },
       // Events in environment test are set aside by their own tags, even when received after the resolution.
       { shortId: "PM-TEST-ENV-LISTED", id: "136", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [...judged, { dateReceived: "2026-11-28T13:39:46Z", tags: [{ key: "environment", value: "test" }] }] },
+      // The listing must hold every event the issue counts: one counted but not yet indexed keeps it blocking (Codex review).
+      { shortId: "PM-COUNT-AHEAD", id: "148", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, count: "3" },
+      { shortId: "PM-NO-COUNT", id: "149", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, count: "many" },
       // The triggering event is read by id, since the event list may not index it yet (Codex review).
       { shortId: "PM-PRODUCTION-TRIGGER", id: "139", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, trigger: { eventID: "evt-test", tags: [{ key: "environment", value: "production" }] } },
       { shortId: "PM-UNINDEXED-TRIGGER", id: "140", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, triggerStatus: 404 },
@@ -411,7 +418,7 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
     expect(json.sentry.ignored_test_only_regression_short_ids).toEqual(["PM-TEST-REGRESSION", "PM-QUIET", "PM-TEST-ENV-LISTED", "PM-THROTTLED"]);
     expect(json.sentry.ignored_test_only_short_ids).toEqual(json.sentry.ignored_test_only_regression_short_ids);
     expect(json.sentry.blocking_short_ids).toEqual([
-      "PM-PRODUCTION-TRIGGER", "PM-UNINDEXED-TRIGGER", "PM-NO-TRIGGER-ID", "PM-NO-ENVIRONMENT", "PM-LATE-PRODUCTION", "PM-NO-RECEIPT", "PM-TRUNCATED", "PM-MALFORMED-TRANSITION", "PM-STALE-REGRESSION", "PM-NO-REGRESSION",
+      "PM-COUNT-AHEAD", "PM-NO-COUNT", "PM-PRODUCTION-TRIGGER", "PM-UNINDEXED-TRIGGER", "PM-NO-TRIGGER-ID", "PM-NO-ENVIRONMENT", "PM-LATE-PRODUCTION", "PM-NO-RECEIPT", "PM-TRUNCATED", "PM-MALFORMED-TRANSITION", "PM-STALE-REGRESSION", "PM-NO-REGRESSION",
       "PM-NO-RESOLUTION", "PM-NO-ACTIVITY", "PM-DETAILS-FAIL", "PM-EVENTS-FAIL", "PM-EVENTS-THROW", "PM-EVENTS-SHAPE",
       "PM-EVENTS-EMPTY", "PM-ONGOING", "PM-TIED-TRANSITIONS", "PM-ARRAY-RECEIPT", "PM-ARRAY-TRANSITION",
     ]);

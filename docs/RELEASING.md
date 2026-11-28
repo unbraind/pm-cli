@@ -346,9 +346,9 @@ up to `--sentry-limit` (default `200`); when active issues remain beyond it, the
 gate fails, because it cannot judge issues it never read. A regressed issue is
 judged by the receipt time of its non-test events: when the issue's activity
 records a resolution followed by a regression, every transition in it is
-dated, and every event of the issue outside test traffic (listed with only the
-`pm.source_context` filter, because Sentry's `!environment:test` also drops events with
-no environment, then judged by each event's own tags; read over Sentry's
+dated, and every event of the issue (listed unfiltered, judged by each event's own tags,
+and the listing must hold exactly as many events as the issue's `count`, so an event Sentry
+has counted but not yet indexed keeps it blocking; read over Sentry's
 90-day retention horizon rather than the listed `firstSeen`, which an older
 event can move back; one page of up to 10, Sentry's cap for full event payloads) was received before that latest
 resolution, and the event that triggered the regression, read by its id because Sentry
