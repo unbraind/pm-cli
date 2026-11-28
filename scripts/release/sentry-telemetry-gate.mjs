@@ -812,12 +812,21 @@ async function fetchSentryPage(url, token, deadline) {
  * an empty feed. A page that advertises another page is not the whole history,
  * and issue details cut the feed silently at 100 rows (the Action Log
  * serializer appends first_seen even then): only a feed below the cap that
- * holds the issue's first_seen entry, its oldest, is whole.
+ * holds the issue's persisted first_seen row, its oldest, is whole.
  */
 function completeActivity(page) {
   const listed = page === undefined || page.hasNext ? undefined : page.json?.activity;
-  const whole = Array.isArray(listed) && listed.length < SENTRY_ACTIVITY_CAP && listed.some((entry) => entry?.type === "first_seen");
+  const whole = Array.isArray(listed) && listed.length < SENTRY_ACTIVITY_CAP && listed.some(isPersistedFirstSeen);
   return whole ? listed : [];
+}
+
+/**
+ * Whether an activity entry is a persisted first_seen row. Sentry's legacy
+ * activity path collapses duplicate rows and appends a synthetic first_seen
+ * with id "0", so only a stored row id proves the feed reached the start.
+ */
+function isPersistedFirstSeen(entry) {
+  return entry?.type === "first_seen" && typeof entry.id === "string" && /^[1-9]\d*$/u.test(entry.id);
 }
 
 /**

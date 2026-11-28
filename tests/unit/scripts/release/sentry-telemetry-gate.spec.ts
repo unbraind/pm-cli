@@ -352,7 +352,7 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
     ...resolved.map((dateCreated) => ({ type: "set_resolved", dateCreated })),
     { type: "note", dateCreated: "not a date" },
     null,
-    { type: "first_seen", dateCreated: "2026-11-26T10:44:30Z" },
+    { id: "190074520", type: "first_seen", dateCreated: "2026-11-26T10:44:30Z" },
   ];
   // Non-test events received before the latest resolution, which whoever resolved the issue judged.
   const judged = [{ dateReceived: "2026-11-26T10:44:31Z" }, { dateReceived: "2026-11-27T11:18:39Z" }];
@@ -369,13 +369,6 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
       { shortId: "PM-QUIET", id: "102", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [] },
       // Events in environment test are set aside by their own tags, even when received after the resolution.
       { shortId: "PM-TEST-ENV-LISTED", id: "136", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [...judged, { dateReceived: "2026-11-28T13:39:46Z", tags: [{ key: "environment", value: "test" }] }] },
-      // Issue details cap the activity feed silently; without its first_seen entry the feed is not proven whole (Codex review).
-      { shortId: "PM-CAPPED-ACTIVITY", id: "144", substatus: "regressed", activity: history([RESOLVED_AT]).filter((entry) => entry?.type !== "first_seen"), nonTest: judged },
-      // A feed at the 100-row cap may be cut even when first_seen is appended to it (Action Log serializer, Codex review).
-      { shortId: "PM-FULL-ACTIVITY", id: "145", substatus: "regressed", activity: [...Array.from({ length: 95 }, () => ({ type: "note", dateCreated: "2026-11-28T14:00:00Z" })), ...history([RESOLVED_AT])], nonTest: judged },
-      // A regrouped issue is never waived: Sentry records a merge when queued and moves events later (Codex review).
-      { shortId: "PM-MERGED-AFTER", id: "142", substatus: "regressed", activity: [...history([RESOLVED_AT]), { type: "merge", dateCreated: "2026-11-28T13:30:00Z" }], nonTest: judged },
-      { shortId: "PM-MERGED-BEFORE", id: "143", substatus: "regressed", activity: [...history([RESOLVED_AT]), { type: "merge", dateCreated: "2026-11-27T09:00:00Z" }], nonTest: judged },
       // The triggering event is read by id, since the event list may not index it yet (Codex review).
       { shortId: "PM-PRODUCTION-TRIGGER", id: "139", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, trigger: { eventID: "evt-test", tags: [{ key: "environment", value: "production" }] } },
       { shortId: "PM-UNINDEXED-TRIGGER", id: "140", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, triggerStatus: 404 },
@@ -411,7 +404,7 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
     expect(json.sentry.ignored_test_only_regression_short_ids).toEqual(["PM-TEST-REGRESSION", "PM-QUIET", "PM-TEST-ENV-LISTED", "PM-THROTTLED"]);
     expect(json.sentry.ignored_test_only_short_ids).toEqual(json.sentry.ignored_test_only_regression_short_ids);
     expect(json.sentry.blocking_short_ids).toEqual([
-      "PM-CAPPED-ACTIVITY", "PM-FULL-ACTIVITY", "PM-MERGED-AFTER", "PM-MERGED-BEFORE", "PM-PRODUCTION-TRIGGER", "PM-UNINDEXED-TRIGGER", "PM-NO-TRIGGER-ID", "PM-NO-ENVIRONMENT", "PM-LATE-PRODUCTION", "PM-NO-RECEIPT", "PM-TRUNCATED", "PM-MALFORMED-TRANSITION", "PM-STALE-REGRESSION", "PM-NO-REGRESSION",
+      "PM-PRODUCTION-TRIGGER", "PM-UNINDEXED-TRIGGER", "PM-NO-TRIGGER-ID", "PM-NO-ENVIRONMENT", "PM-LATE-PRODUCTION", "PM-NO-RECEIPT", "PM-TRUNCATED", "PM-MALFORMED-TRANSITION", "PM-STALE-REGRESSION", "PM-NO-REGRESSION",
       "PM-NO-RESOLUTION", "PM-NO-ACTIVITY", "PM-DETAILS-FAIL", "PM-EVENTS-FAIL", "PM-EVENTS-THROW", "PM-EVENTS-SHAPE",
       "PM-EVENTS-EMPTY", "PM-ONGOING", "PM-TIED-TRANSITIONS", "PM-ARRAY-RECEIPT", "PM-ARRAY-TRANSITION",
     ]);
@@ -446,12 +439,22 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
       { shortId: "PM-SUFFIXED-REL", id: "134", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: '<a>; rel="next"x; results="false"' },
       { shortId: "PM-PARTIAL-CONTENT", id: "135", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, eventsStatus: 206 },
       { shortId: "PM-DOUBLE-REL", id: "138", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: '<a>; rel="previous"; rel="next"; results="false"' },
+      // Issue details cap the activity feed silently; without its first_seen entry the feed is not proven whole (Codex review).
+      { shortId: "PM-CAPPED-ACTIVITY", id: "144", substatus: "regressed", activity: history([RESOLVED_AT]).filter((entry) => entry?.type !== "first_seen"), nonTest: judged },
+      // The legacy activity path collapses duplicates and appends a synthetic first_seen with id "0" (Codex review).
+      { shortId: "PM-SYNTHETIC-FIRST-SEEN", id: "146", substatus: "regressed", activity: history([RESOLVED_AT]).map((entry) => (entry?.type === "first_seen" ? { ...entry, id: "0" } : entry)), nonTest: judged },
+      // A feed at the 100-row cap may be cut even when first_seen is appended to it (Action Log serializer, Codex review).
+      { shortId: "PM-FULL-ACTIVITY", id: "145", substatus: "regressed", activity: [...Array.from({ length: 95 }, () => ({ type: "note", dateCreated: "2026-11-28T14:00:00Z" })), ...history([RESOLVED_AT])], nonTest: judged },
+      // A regrouped issue is never waived: Sentry records a merge when queued and moves events later (Codex review).
+      { shortId: "PM-MERGED-AFTER", id: "142", substatus: "regressed", activity: [...history([RESOLVED_AT]), { type: "merge", dateCreated: "2026-11-28T13:30:00Z" }], nonTest: judged },
+      { shortId: "PM-MERGED-BEFORE", id: "143", substatus: "regressed", activity: [...history([RESOLVED_AT]), { type: "merge", dateCreated: "2026-11-27T09:00:00Z" }], nonTest: judged },
     ]));
     expect(json.sentry.ignored_test_only_regression_short_ids).toEqual(["PM-LAST-PAGE"]);
     expect(json.sentry.blocking_short_ids).toEqual([
       "PM-BARE-RECEIPT", "PM-REORDERED-NEXT", "PM-NO-NEXT-LINK", "PM-BLANK-LINK", "PM-TARGETLESS-NEXT", "PM-IMPOSSIBLE-DATE",
       "PM-IMPOSSIBLE-CLOCK", "PM-CONFLICTING-NEXT", "PM-TWO-NEXT", "PM-PAGED-ACTIVITY", "PM-UNQUOTED-NEXT", "PM-SUFFIXED-REL",
-      "PM-PARTIAL-CONTENT", "PM-DOUBLE-REL",
+      "PM-PARTIAL-CONTENT", "PM-DOUBLE-REL", "PM-CAPPED-ACTIVITY", "PM-SYNTHETIC-FIRST-SEEN", "PM-FULL-ACTIVITY", "PM-MERGED-AFTER",
+      "PM-MERGED-BEFORE",
     ]);
   });
 
