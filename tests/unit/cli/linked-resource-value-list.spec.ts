@@ -97,6 +97,8 @@ describe("value-list recovery", () => {
     [["files", "pm-x", "--maybe", "v", "--add", "a", "b"], ["files", "pm-x", "--maybe", "v", "--add", "a", "--add", "b"]],
     [["files", "pm-x", "--maybe", "--add", "a", "b"], ["files", "pm-x", "--maybe", "--add", "a", "--add", "b"]],
     [["files", "pm-x", "--add", "-", "b"], ["files", "pm-x", "--add", "-", "--add", "b"]],
+    // Bracket globs stay plain for files, which read no Markdown references.
+    [["files", "pm-x", "--add-glob", "src/[ab].ts", "lib/*.ts"], ["files", "pm-x", "--add-glob", "src/[ab].ts", "--add-glob", "lib/*.ts"]],
     // Commander takes the first operand as the id even after a flag's value, then reads later lists (Codex review).
     [["item", "files", "--add", "a.ts", "pm-x", "--remove", "b.ts", "c.ts"], ["item", "files", "--add", "a.ts", "pm-x", "--remove", "b.ts", "--remove", "c.ts"]],
     // Global options are the program's own declared options, read wherever Commander reads them (Codex review).
@@ -134,6 +136,8 @@ describe("value-list recovery", () => {
       ["files", "pm-x", "--add", "path=a.ts", "path=b.ts,lable=x"],
       // A fenced value is a structured entry for the artifact parsers (Greptile review).
       ["files", "pm-x", "--add", "```a.ts", "b.ts"],
+      // For docs, Markdown link punctuation may be one [label](path) reference the shell split (CodeRabbit review).
+      ["docs", "pm-x", "--add", "[Release", "notes](README.md)"],
     ]) {
       const recovery = resolve(argv[0], argv, { ...FILES, ...table({ "--other": repeatable }) });
       expect(recovery?.extraValues.length).toBeGreaterThan(0);

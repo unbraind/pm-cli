@@ -102,6 +102,9 @@ const BARE_VALUE_ARTIFACT_FLAGS: ReadonlySet<string> = new Set(["--add", "--add-
  */
 const PLAIN_VALUE = /^[^\s,=:`]+$/u;
 
+/** The punctuation of a Markdown `[label](path)` reference, which `pm docs` reads as one structured entry. */
+const MARKDOWN_REFERENCE_PUNCTUATION = /[[\]()]/u;
+
 /**
  * Judge a value list with each flag's own parser. A linked-test list replays
  * only when its parser admits every value as a complete entry; anything else
@@ -113,8 +116,10 @@ const PLAIN_VALUE = /^[^\s,=:`]+$/u;
  */
 function readValueList(command: string, flag: string, values: readonly string[]): ValueListReading {
   if (command === "test") return values.every((value) => admitsLinkedTestFlagValue(flag, value)) ? "exact" : "decline";
-  // A value that reads as an option (`--add --json a`) is Commander's reading, never the caller's intent.
-  return BARE_VALUE_ARTIFACT_FLAGS.has(flag) && values.every((value) => !isOptionLike(value) && PLAIN_VALUE.test(value)) ? "exact" : "ambiguous";
+  // A value that reads as an option (`--add --json a`) is Commander's reading, never the caller's intent, and for
+  // docs Markdown link punctuation may be one `[label](path)` reference the shell split.
+  const plain = (value: string) => !isOptionLike(value) && PLAIN_VALUE.test(value) && (command !== "docs" || !MARKDOWN_REFERENCE_PUNCTUATION.test(value));
+  return BARE_VALUE_ARTIFACT_FLAGS.has(flag) && values.every(plain) ? "exact" : "ambiguous";
 }
 
 /** One repeatable flag that received several values, and the replay that gives each its own occurrence. */
