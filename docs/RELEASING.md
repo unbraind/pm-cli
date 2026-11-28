@@ -355,25 +355,30 @@ hold:
   truncated; otherwise nothing is skipped, regressions included.
 - **The history is plain and settled.** The issue's activity (read through the
   API token the listing used, never through the `sentry` CLI) records a plain
-  `set_resolved`, after which the first new event regresses the issue (a
-  release-scoped resolution does not qualify), followed by a regression at least
-  an hour old, so queued merges and outbox rows have landed. Every transition is
-  dated and ordered (a regression stamped at the resolution's own instant is
-  not), the feed holds the issue's persisted `first_seen` row (the legacy path
-  appends a synthetic one with id `0`) and is below the 100-row cap (issue
+  `set_resolved` (a release-scoped resolution does not qualify), followed by a
+  regression at least an hour old, so queued merges and outbox rows have landed.
+  Every transition is dated and ordered (a regression stamped at the
+  resolution's own instant is not, and no two resolutions may share the latest
+  instant), the feed holds the issue's persisted `first_seen` row (the legacy
+  path appends a synthetic one with id `0`) and is below the 100-row cap (issue
   details cut the feed silently), it advertises no further page, and it records
   no merge, unmerge or reprocess (Sentry records a merge when it queues it and
   moves the events later, so no timestamp proves which events the resolution
   judged).
-- **The trigger is test traffic.** The event that triggered the regression, read
-  by its id, is tagged as test traffic and has a receipt time.
+- **The trigger is test traffic.** The event Sentry recorded as reopening the issue
+  (the regression's `event_id`; not necessarily the first event received after the
+  resolution, since Sentry can decline to regress on an event with an old
+  timestamp), read by its id, is tagged as test traffic and has a receipt time.
 - **The event listing is complete (count rule, every event).** The issue's
   events, listed unfiltered over Sentry's 90-day retention horizon (not the
   listed `firstSeen`, which an older event can move back; both bounds of the
   listing are padded by an hour for clock skew) in one page of up to 10
   (Sentry's cap for full event payloads), number exactly the issue's `count`,
-  test and non-test events alike, and include the triggering event. An event
-  Sentry has counted but not yet indexed keeps the issue blocking.
+  test and non-test events alike, one row per event with a distinct `eventID`,
+  and include the triggering event as the lookup by id saw it (received at the
+  same instant). An event Sentry has counted but not yet
+  indexed, and a page that contradicts the lookup by id, keep the issue
+  blocking.
 - **Every non-test event was judged (receipt rule, non-test events only).** Each
   event not tagged as test traffic was received more than a day before the
   cutoff, which is the earlier of the logged resolution and the triggering

@@ -29,7 +29,7 @@ import {
   type PmProjectedDiagnostic,
 } from "../sdk/cli-contracts/agent-output-contracts.js";
 import { renderPmCommand } from "./argv-utils.js";
-import { quoteCommandArg, resolveCommandShellDialect } from "../sdk/command-line.js";
+import { invocationCarriesUrlCredentials, quoteCommandArg, resolveCommandShellDialect } from "../sdk/command-line.js";
 import type { LinkedResourceValueListRecovery } from "./linked-resource-value-list.js";
 import { discoverNearbyPmRoot } from "../sdk/tracker-root-discovery.js";
 import { stripGlobalBootstrapTokens } from "../sdk/cli-bootstrap.js";
@@ -2503,6 +2503,23 @@ function hasControlCharacter(text: string): boolean {
 }
 
 /** Several values after one repeatable linked-resource flag: name the repeat-flag fix and the exact retry (pm-gh1791). */
+/**
+ * The value-list retry a refusal may show. An invocation that carried URL
+ * credentials is redacted before delivery, so no retry of it is the exact
+ * command. Otherwise the copyable form is offered only when it is the exact
+ * argv: text output replaces control characters, and under cmd.exe quoting
+ * cannot survive every launcher (a line break becomes a space, GH-1774, and
+ * npm's pm.cmd re-parses a quoted metacharacter), so there only arguments that
+ * need no quoting are copyable. On Windows the launcher decides: npm's pm.cmd
+ * hands any shell's arguments to cmd.exe, so the cmd check applies.
+ */
+function readValueListRetry(recovery: LinkedResourceValueListRecovery): { retryArgs?: string[]; argvOnly: boolean; retry?: string } {
+  const retryArgs = invocationCarriesUrlCredentials() ? undefined : recovery.retryArgs;
+  const cmd = process.platform === "win32" || resolveCommandShellDialect(process.platform) === "cmd";
+  const argvOnly = retryArgs?.some((arg) => hasControlCharacter(arg) || (cmd && quoteCommandArg(arg, process.platform, "cmd") !== arg)) === true;
+  return { retryArgs, argvOnly, retry: retryArgs && !argvOnly ? renderPmCommand(retryArgs) : undefined };
+}
+
 function buildLinkedResourceValueListGuidance(
   message: string,
   commandName: string | undefined,
@@ -2512,13 +2529,7 @@ function buildLinkedResourceValueListGuidance(
   if (!/too many arguments/i.test(message) || recovery === undefined) return null;
   const flag = recovery.flags[0]!;
   const flagList = recovery.flags.join(", ");
-  // The copyable form is offered only when it is the exact argv. Text output replaces control characters, and under
-  // cmd.exe quoting cannot survive every launcher (a line break becomes a space, GH-1774, and npm's pm.cmd re-parses
-  // a quoted metacharacter), so there only arguments that need no quoting are copyable.
-  // On Windows the launcher decides: npm's pm.cmd hands any shell's arguments to cmd.exe, so the cmd check applies.
-  const cmd = process.platform === "win32" || resolveCommandShellDialect(process.platform) === "cmd";
-  const argvOnly = recovery.retryArgs?.some((arg) => hasControlCharacter(arg) || (cmd && quoteCommandArg(arg, process.platform, "cmd") !== arg)) === true;
-  const retry = recovery.retryArgs && !argvOnly ? renderPmCommand(recovery.retryArgs) : undefined;
+  const { retryArgs, argvOnly, retry } = readValueListRetry(recovery);
   const glob = commandName !== "test" && recovery.flags.includes("--add");
   const template = `pm ${commandName} ${recovery.itemId} ${flag} <value> ${flag} <value>`;
   const count = recovery.extraValues.length;
@@ -2537,7 +2548,7 @@ function buildLinkedResourceValueListGuidance(
     examples: [retry ?? template, ...(glob ? [`pm ${commandName} ${recovery.itemId} --add-glob "<pattern>"`] : []), `pm ${commandName} --help`],
     recovery: buildCommanderRecoveryPayload(context, {
       suggested_retry: retry,
-      suggested_retry_args: recovery.retryArgs,
+      suggested_retry_args: retryArgs,
     }),
   });
 }

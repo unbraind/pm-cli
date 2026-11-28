@@ -772,10 +772,18 @@ function retryAfterMs(response) {
   return Number.isFinite(at) ? Math.max(0, at - Date.now()) : 1000;
 }
 
+/** Release a body the gate will not read, so it does not hold its connection until the request timeout. */
+function discardBody(response) {
+  response.body?.cancel().catch(() => {});
+}
+
 /** The JSON body of an OK response and whether another page follows, or undefined for a failed or empty one. */
 async function readSentryPage(response) {
   // Only a complete 200 is evidence; a 206 or any other success status may hold part of the history.
-  if (response.status !== 200) return undefined;
+  if (response.status !== 200) {
+    discardBody(response);
+    return undefined;
+  }
   const body = await response.text();
   return body.trim().length > 0 ? { json: JSON.parse(body), hasNext: sentryLinkHasNextPage(response.headers?.get("link")) } : undefined;
 }
@@ -798,6 +806,7 @@ async function fetchSentryPage(url, token, deadline) {
       const page = await readSentryPage(response);
       return Date.now() >= deadline ? undefined : page;
     }
+    discardBody(response);
     const delay = retryAfterMs(response);
     // No attempt follows the last one, so it is not worth a wait.
     if (attempt >= SENTRY_LOOKUP_ATTEMPTS || Date.now() + delay >= deadline) return undefined;
@@ -860,12 +869,16 @@ function readRegressionRecord(activity) {
   );
   if (transitions.some((entry) => !Number.isFinite(parseSentryTime(entry.dateCreated)))) return undefined;
   const resolution = latestActivity(transitions, SENTRY_RESOLUTION_ACTIVITY_TYPES);
+  if (resolution === undefined) return undefined;
+  // Two resolutions at the latest instant are unorderable: which one is latest would depend on feed order.
+  const tied = transitions.some((entry) => SENTRY_RESOLUTION_ACTIVITY_TYPES.has(entry.type) && entry !== resolution.entry && parseSentryTime(entry.dateCreated) === resolution.time);
+  if (tied) return undefined;
   const regression = latestActivity(transitions, SENTRY_REGRESSION_ACTIVITY_TYPES);
   const triggerId = regression?.entry?.data?.event_id;
   const firstSeenAt = parseSentryTime(activity.find(isPersistedFirstSeen)?.dateCreated);
   const settled = regression !== undefined && regression.time <= Date.now() - SENTRY_EVENT_WINDOW_SKEW_MS;
   // A regression stamped at the resolution's own instant is not ordered after it.
-  const ordered = resolution?.entry.type === "set_resolved" && settled && regression.time > resolution.time;
+  const ordered = resolution.entry.type === "set_resolved" && settled && regression.time > resolution.time;
   return ordered && typeof triggerId === "string" && latestActivity(transitions, SENTRY_IDENTITY_ACTIVITY_TYPES) === undefined && Number.isFinite(firstSeenAt)
     ? { resolvedAt: resolution.time, triggerId, firstSeenAt }
     : undefined;
@@ -894,16 +907,14 @@ async function readTestTriggerReceipt(issueUrl, triggerId, token, deadline) {
  * keeps the issue blocking.
  */
 async function eventsPredateResolution(issueUrl, evidence, token, deadline) {
-  const { cutoff, firstSeenAt, count, triggerId } = evidence;
+  const { cutoff, firstSeenAt } = evidence;
   const eventsUrl = new URL("events/", issueUrl);
   eventsUrl.searchParams.set("full", "true");
   eventsUrl.searchParams.set("per_page", String(SENTRY_REGRESSION_EVENT_LIMIT));
   eventsUrl.searchParams.set("start", new Date(Date.now() - SENTRY_EVENT_RETENTION_MS - SENTRY_EVENT_WINDOW_SKEW_MS).toISOString());
   eventsUrl.searchParams.set("end", new Date(Date.now() + SENTRY_EVENT_WINDOW_SKEW_MS).toISOString());
   const page = await fetchSentryPage(eventsUrl, token, deadline);
-  if (page === undefined || page.hasNext || !Array.isArray(page.json) || page.json.length !== count) return false;
-  // A complete page holds the event that triggered the regression; one without it contradicts the lookup by id.
-  if (!page.json.some((event) => event?.eventID === triggerId)) return false;
+  if (page === undefined || page.hasNext || !Array.isArray(page.json) || !pageAccountsForIssue(page.json, evidence)) return false;
   // An event counts as judged only when received a full day before the cutoff, longer than any queue lag Sentry shows
   // (a backdated event need not regress a resolved issue), and not before the issue's own first_seen: an earlier
   // receipt can only have arrived by a merge.
@@ -911,6 +922,22 @@ async function eventsPredateResolution(issueUrl, evidence, token, deadline) {
     const received = parseSentryTime(event?.dateReceived);
     return isTestTrafficEvent(event) || (received < cutoff - SENTRY_JUDGED_RECEIPT_MARGIN_MS && received >= firstSeenAt - SENTRY_EVENT_WINDOW_SKEW_MS);
   });
+}
+
+/**
+ * Whether an event page is the issue's whole event set, consistent with what
+ * the gate read before: one row per event (every row carries a distinct
+ * string eventID), exactly as many rows as the issue counts, and the
+ * triggering event among them, received at the instant the lookup by id saw.
+ * Its tags need no second comparison: listed as non-test, that row fails the
+ * receipt rule, since the cutoff is never later than the trigger's receipt.
+ * Contradictory evidence keeps the issue blocking.
+ */
+function pageAccountsForIssue(events, { count, triggerId, triggerReceived }) {
+  const ids = events.map((event) => event?.eventID);
+  if (events.length !== count || new Set(ids).size !== ids.length || !ids.every((id) => typeof id === "string" && id.length > 0)) return false;
+  const trigger = events.find((event) => event.eventID === triggerId);
+  return trigger !== undefined && parseSentryTime(trigger.dateReceived) === triggerReceived;
 }
 
 /**
@@ -934,7 +961,7 @@ async function isTestOnlyRegression(issue, org, token, deadline) {
     const triggerReceived = regression === undefined ? undefined : await readTestTriggerReceipt(issueUrl, regression.triggerId, token, deadline);
     if (triggerReceived === undefined) return false;
     // The judged history ends at the earlier of the logged resolution and the trigger's own receipt.
-    const evidence = { cutoff: Math.min(regression.resolvedAt, triggerReceived), firstSeenAt: regression.firstSeenAt, count: regression.count, triggerId: regression.triggerId };
+    const evidence = { cutoff: Math.min(regression.resolvedAt, triggerReceived), firstSeenAt: regression.firstSeenAt, count: regression.count, triggerId: regression.triggerId, triggerReceived };
     if (!(await eventsPredateResolution(issueUrl, evidence, token, deadline))) return false;
     // A merge between the reads could have moved events in; the proof holds only if the history did not change.
     return (await readLatestRegression(issueUrl, token, deadline))?.history === regression.history;

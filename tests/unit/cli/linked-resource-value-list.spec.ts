@@ -14,6 +14,7 @@ import {
   type OptionArityTable,
 } from "../../../src/cli/linked-resource-value-list.js";
 import { collect } from "../../../src/sdk/cli-contracts/registration-helpers.js";
+import { runWithUrlCredentialInvocation } from "../../../src/core/shared/url-credentials.js";
 import { PM_ERROR_CODE_CATALOG } from "../../../src/sdk/generated-error-code-catalog.js";
 import { createTestItemId } from "../../helpers/itemFactory.js";
 import { withTempPmPath } from "../../helpers/withTempPmPath.js";
@@ -265,6 +266,20 @@ describe("value-list guidance", () => {
     expect(envelope.required).toBe("Write one --add per value and pipe the same input again, because the command reads stdin: pm files pm-x --add <value> --add <value>");
     expect(envelope.recovery?.suggested_retry).toBeUndefined();
     expect(envelope.recovery?.suggested_retry_args).toBeUndefined();
+  });
+
+  it("shows no retry, in text or JSON, when the invocation carried URL credentials (CodeRabbit review)", () => {
+    // The builder sees argv already redacted, so its retry would carry the placeholder, not the credentials.
+    const invoked = ["test", "pm-x", "--add", "command=curl https://agent:hunter2@example.org/health", "command=node -v"];
+    const redacted = ["test", "pm-x", "--add", "command=curl https://[redacted]@example.org/health", "command=node -v"];
+    const plain = formatCommanderErrorForJson("too many arguments", "test", "Task", 2, context([...redacted], TEST));
+    expect(plain.recovery?.suggested_retry_args).toBeDefined();
+    const carried = runWithUrlCredentialInvocation(invoked, () => formatCommanderErrorForJson("too many arguments", "test", "Task", 2, context([...redacted], TEST)));
+    expect(carried.code).toBe("linked_resource_value_list");
+    expect(carried.recovery?.suggested_retry).toBeUndefined();
+    expect(carried.recovery?.suggested_retry_args).toBeUndefined();
+    expect(carried.required).toContain("Write one --add per value");
+    expect(JSON.stringify(carried)).not.toContain("Retry with one --add per value");
   });
 
   it("asks for quoting without an executable retry when a value may have been split", () => {
