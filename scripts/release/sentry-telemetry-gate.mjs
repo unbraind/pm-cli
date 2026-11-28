@@ -849,7 +849,7 @@ async function readLatestRegression(issueUrl, token, deadline) {
   const regrouped = latestActivity(transitions, SENTRY_IDENTITY_ACTIVITY_TYPES);
   // A regression stamped at the resolution's own instant is not ordered after it.
   return resolution !== undefined && regression !== undefined && regression.time > resolution.time && typeof triggerId === "string" && regrouped === undefined
-    ? { resolvedAt: resolution.time, triggerId }
+    ? { resolvedAt: resolution.time, triggerId, history: JSON.stringify(activity) }
     : undefined;
 }
 
@@ -865,6 +865,23 @@ async function isTestTrigger(issueUrl, triggerId, token, deadline) {
 }
 
 /**
+ * Whether every stored non-test event of the issue was received before its
+ * latest resolution, read in one complete page over Sentry's retention
+ * horizon (never the listed firstSeen, which an older event moves back).
+ */
+async function nonTestEventsPredate(issueUrl, resolvedAt, token, deadline) {
+  const eventsUrl = new URL("events/", issueUrl);
+  eventsUrl.searchParams.set("query", SENTRY_REGRESSION_EVENT_QUERY);
+  eventsUrl.searchParams.set("full", "true");
+  eventsUrl.searchParams.set("per_page", String(SENTRY_REGRESSION_EVENT_LIMIT));
+  eventsUrl.searchParams.set("start", new Date(Date.now() - SENTRY_EVENT_RETENTION_MS - SENTRY_EVENT_WINDOW_SKEW_MS).toISOString());
+  eventsUrl.searchParams.set("end", new Date(Date.now() + SENTRY_EVENT_WINDOW_SKEW_MS).toISOString());
+  const page = await fetchSentryPage(eventsUrl, token, deadline);
+  if (page === undefined || page.hasNext || !Array.isArray(page.json)) return false;
+  return page.json.every((event) => isTestTrafficEvent(event) || parseSentryTime(event?.dateReceived) < resolvedAt);
+}
+
+/**
  * Whether a regressed issue regressed only through test traffic (pm-kxmu54):
  * every stored non-test event of the issue (environment and pm.source_context
  * not test, read over Sentry's retention horizon) was received before its
@@ -873,8 +890,9 @@ async function isTestTrigger(issueUrl, triggerId, token, deadline) {
  * judged them all and what reopened it is test traffic, as pm-usn5k2 treats an
  * issue made only of test events. Receipt time, not the event's own
  * timestamp, decides, so a late production event with an old timestamp still
- * blocks. Any failed or truncated lookup, or a missing or unorderable record,
- * keeps the issue blocking.
+ * blocks. The activity is read again after the event lookup and must be
+ * unchanged. Any failed or truncated lookup, or a missing or unorderable
+ * record, keeps the issue blocking.
  */
 async function isTestOnlyRegression(issue, org, token, deadline) {
   if (issue?.substatus !== "regressed" || typeof issue.id !== "string") return false;
@@ -882,17 +900,9 @@ async function isTestOnlyRegression(issue, org, token, deadline) {
   try {
     const regression = await readLatestRegression(issueUrl, token, deadline);
     if (regression === undefined || !(await isTestTrigger(issueUrl, regression.triggerId, token, deadline))) return false;
-    const { resolvedAt } = regression;
-    const eventsUrl = new URL("events/", issueUrl);
-    eventsUrl.searchParams.set("query", SENTRY_REGRESSION_EVENT_QUERY);
-    eventsUrl.searchParams.set("full", "true");
-    eventsUrl.searchParams.set("per_page", String(SENTRY_REGRESSION_EVENT_LIMIT));
-    // The window spans Sentry's retention horizon, never the listed firstSeen: an older event moves first_seen back.
-    eventsUrl.searchParams.set("start", new Date(Date.now() - SENTRY_EVENT_RETENTION_MS - SENTRY_EVENT_WINDOW_SKEW_MS).toISOString());
-    eventsUrl.searchParams.set("end", new Date(Date.now() + SENTRY_EVENT_WINDOW_SKEW_MS).toISOString());
-    const page = await fetchSentryPage(eventsUrl, token, deadline);
-    if (page === undefined || page.hasNext || !Array.isArray(page.json)) return false;
-    return page.json.every((event) => isTestTrafficEvent(event) || parseSentryTime(event?.dateReceived) < resolvedAt);
+    if (!(await nonTestEventsPredate(issueUrl, regression.resolvedAt, token, deadline))) return false;
+    // A merge between the reads could have moved events in; the proof holds only if the history did not change.
+    return (await readLatestRegression(issueUrl, token, deadline))?.history === regression.history;
   } catch {
     return false;
   }

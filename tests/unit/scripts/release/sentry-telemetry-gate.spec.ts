@@ -293,6 +293,8 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
     detailsLink?: string;
     trigger?: unknown;
     triggerStatus?: number;
+    activityAfter?: unknown;
+    detailsReads?: number;
     detailsStatus?: number;
     eventsStatus?: number;
     eventsThrows?: boolean;
@@ -329,7 +331,12 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
       issue.throttle -= 1;
       return fixtureResponse({ detail: "slow down" }, 429, { retryAfter: "0" });
     }
-    if (eventId === undefined) return fixtureResponse({ activity: issue.activity }, issue.detailsStatus, issue.detailsLink === undefined ? {} : { link: issue.detailsLink });
+    if (eventId === undefined) {
+      // A fixture may change its history after the first read, as a merge between the gate's reads would.
+      issue.detailsReads = (issue.detailsReads ?? 0) + 1;
+      const activity = issue.detailsReads > 1 && issue.activityAfter !== undefined ? issue.activityAfter : issue.activity;
+      return fixtureResponse({ activity }, issue.detailsStatus, issue.detailsLink === undefined ? {} : { link: issue.detailsLink });
+    }
     if (eventId.length > 0) return fixtureResponse(issue.trigger ?? TEST_TRIGGER, issue.triggerStatus);
     return eventsResponse(issue, url, seen);
   }
@@ -439,6 +446,8 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
       { shortId: "PM-SUFFIXED-REL", id: "134", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: '<a>; rel="next"x; results="false"' },
       { shortId: "PM-PARTIAL-CONTENT", id: "135", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, eventsStatus: 206 },
       { shortId: "PM-DOUBLE-REL", id: "138", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: '<a>; rel="previous"; rel="next"; results="false"' },
+      // A history that changes between the gate's reads (a merge landing meanwhile) voids the proof (CodeRabbit review).
+      { shortId: "PM-HISTORY-CHANGED", id: "147", substatus: "regressed", activity: history([RESOLVED_AT]), activityAfter: [...history([RESOLVED_AT]), { id: "9", type: "merge", dateCreated: "2026-11-28T14:00:00Z" }], nonTest: judged },
       // Issue details cap the activity feed silently; without its first_seen entry the feed is not proven whole (Codex review).
       { shortId: "PM-CAPPED-ACTIVITY", id: "144", substatus: "regressed", activity: history([RESOLVED_AT]).filter((entry) => entry?.type !== "first_seen"), nonTest: judged },
       // The legacy activity path collapses duplicates and appends a synthetic first_seen with id "0" (Codex review).
@@ -453,8 +462,8 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
     expect(json.sentry.blocking_short_ids).toEqual([
       "PM-BARE-RECEIPT", "PM-REORDERED-NEXT", "PM-NO-NEXT-LINK", "PM-BLANK-LINK", "PM-TARGETLESS-NEXT", "PM-IMPOSSIBLE-DATE",
       "PM-IMPOSSIBLE-CLOCK", "PM-CONFLICTING-NEXT", "PM-TWO-NEXT", "PM-PAGED-ACTIVITY", "PM-UNQUOTED-NEXT", "PM-SUFFIXED-REL",
-      "PM-PARTIAL-CONTENT", "PM-DOUBLE-REL", "PM-CAPPED-ACTIVITY", "PM-SYNTHETIC-FIRST-SEEN", "PM-FULL-ACTIVITY", "PM-MERGED-AFTER",
-      "PM-MERGED-BEFORE",
+      "PM-PARTIAL-CONTENT", "PM-DOUBLE-REL", "PM-HISTORY-CHANGED", "PM-CAPPED-ACTIVITY", "PM-SYNTHETIC-FIRST-SEEN", "PM-FULL-ACTIVITY",
+      "PM-MERGED-AFTER", "PM-MERGED-BEFORE",
     ]);
   });
 

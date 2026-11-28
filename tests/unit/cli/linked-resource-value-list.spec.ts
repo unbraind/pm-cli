@@ -277,6 +277,15 @@ describe("value-list guidance", () => {
     expect(retryFor("posix", multiline).recovery?.suggested_retry).toBeUndefined();
     expect(retryFor("posix", json).recovery?.suggested_retry).toBeDefined();
     expect(retryFor("cmd", ["test", "pm-x", "--add", "command=a", "command=b"]).recovery?.suggested_retry).toBe("pm test pm-x --add command=a --add command=b");
+    // On Windows npm's pm.cmd hands every shell's arguments to cmd.exe, so PowerShell gets the cmd check too (CodeRabbit review).
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    try {
+      expect(retryFor("powershell", [...json]).recovery?.suggested_retry).toBeUndefined();
+      expect(retryFor("powershell", ["test", "pm-x", "--add", "command=a", "command=b"]).recovery?.suggested_retry).toBeDefined();
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
   });
 
   it("offers no glob for linked tests or for a flag other than --add", () => {

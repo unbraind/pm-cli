@@ -2515,7 +2515,8 @@ function buildLinkedResourceValueListGuidance(
   // The copyable form is offered only when it is the exact argv. Text output replaces control characters, and under
   // cmd.exe quoting cannot survive every launcher (a line break becomes a space, GH-1774, and npm's pm.cmd re-parses
   // a quoted metacharacter), so there only arguments that need no quoting are copyable.
-  const cmd = resolveCommandShellDialect(process.platform) === "cmd";
+  // On Windows the launcher decides: npm's pm.cmd hands any shell's arguments to cmd.exe, so the cmd check applies.
+  const cmd = process.platform === "win32" || resolveCommandShellDialect(process.platform) === "cmd";
   const argvOnly = recovery.retryArgs?.some((arg) => hasControlCharacter(arg) || (cmd && quoteCommandArg(arg, process.platform, "cmd") !== arg)) === true;
   const retry = recovery.retryArgs && !argvOnly ? renderPmCommand(recovery.retryArgs) : undefined;
   const glob = commandName !== "test" && recovery.flags.includes("--add");
