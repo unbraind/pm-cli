@@ -876,7 +876,9 @@ async function eventsPredateResolution(issueUrl, resolvedAt, count, token, deadl
   eventsUrl.searchParams.set("end", new Date(Date.now() + SENTRY_EVENT_WINDOW_SKEW_MS).toISOString());
   const page = await fetchSentryPage(eventsUrl, token, deadline);
   if (page === undefined || page.hasNext || !Array.isArray(page.json) || page.json.length !== count) return false;
-  return page.json.every((event) => isTestTrafficEvent(event) || parseSentryTime(event?.dateReceived) < resolvedAt);
+  // A logged resolution time can trail the real one (an Action Log row is dated when its outbox drains), so an
+  // event counts as judged only when received more than the skew allowance before it.
+  return page.json.every((event) => isTestTrafficEvent(event) || parseSentryTime(event?.dateReceived) < resolvedAt - SENTRY_EVENT_WINDOW_SKEW_MS);
 }
 
 /**
