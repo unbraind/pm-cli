@@ -326,7 +326,7 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
   }
   /** Issue details or its events, after any delay or throttling the fixture asks for. */
   /** The event that triggered the regression, a test event unless the fixture says otherwise. */
-  const TEST_TRIGGER = { eventID: "evt-test", tags: [{ key: "environment", value: "test" }] };
+  const TEST_TRIGGER = { eventID: "evt-test", dateReceived: "2026-11-28T13:39:37Z", tags: [{ key: "environment", value: "test" }] };
   async function issueResponse(issue: RegressionFixture, url: URL, eventId: string | undefined, seen: Array<{ start: string; end: string }>): Promise<FixtureResponse> {
     if (issue.delayMs !== undefined) await new Promise((resolve) => setTimeout(resolve, issue.delayMs));
     if (issue.throttle !== undefined && issue.throttle > 0) {
@@ -454,6 +454,15 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
       { shortId: "PM-UNQUOTED-NEXT", id: "133", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: '<a>; rel="next"; results="false", <b>; rel=next; results="true"' },
       { shortId: "PM-SUFFIXED-REL", id: "134", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: '<a>; rel="next"x; results="false"' },
       { shortId: "PM-PARTIAL-CONTENT", id: "135", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, eventsStatus: 206 },
+      // Only a plain resolution regresses on the first new event; a release-scoped one does not (Codex review).
+      { shortId: "PM-RELEASE-RESOLUTION", id: "151", substatus: "regressed", activity: history([]).concat([{ type: "set_resolved_in_release", dateCreated: RESOLVED_AT }]), nonTest: judged },
+      // A regression younger than the settling hour may still have a merge or an outbox row in flight (Codex review).
+      { shortId: "PM-FRESH-REGRESSION", id: "152", substatus: "regressed", activity: history([RESOLVED_AT], new Date(Date.now() - 10 * 60 * 1000).toISOString()), nonTest: judged },
+      // A receipt before the issue's own first_seen can only have arrived by a merge (Codex review).
+      { shortId: "PM-BEFORE-FIRST-SEEN", id: "153", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [...judged, { dateReceived: "2026-11-20T00:00:00Z" }] },
+      // The trigger's own receipt bounds the judged history when the resolution's log row trails it (Codex review).
+      { shortId: "PM-TRAILING-RESOLUTION-LOG", id: "154", substatus: "regressed", activity: history(["2026-11-28T14:10:00Z"], "2026-11-28T14:20:00Z"), nonTest: [...judged, { dateReceived: "2026-11-28T13:10:00Z" }] },
+      { shortId: "PM-TRIGGER-NO-RECEIPT", id: "155", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, trigger: { eventID: "evt-test", tags: TEST_TRIGGER.tags } },
       { shortId: "PM-DOUBLE-REL", id: "138", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: '<a>; rel="previous"; rel="next"; results="false"' },
       // A history that changes between the gate's reads (a merge landing meanwhile) voids the proof (CodeRabbit review).
       { shortId: "PM-HISTORY-CHANGED", id: "147", substatus: "regressed", activity: history([RESOLVED_AT]), activityAfter: [...history([RESOLVED_AT]), { id: "9", type: "merge", dateCreated: "2026-11-28T14:00:00Z" }], nonTest: judged },
@@ -471,7 +480,8 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
     expect(json.sentry.blocking_short_ids).toEqual([
       "PM-BARE-RECEIPT", "PM-REORDERED-NEXT", "PM-NO-NEXT-LINK", "PM-BLANK-LINK", "PM-TARGETLESS-NEXT", "PM-IMPOSSIBLE-DATE",
       "PM-IMPOSSIBLE-CLOCK", "PM-CONFLICTING-NEXT", "PM-TWO-NEXT", "PM-PAGED-ACTIVITY", "PM-UNQUOTED-NEXT", "PM-SUFFIXED-REL",
-      "PM-PARTIAL-CONTENT", "PM-DOUBLE-REL", "PM-HISTORY-CHANGED", "PM-CAPPED-ACTIVITY", "PM-SYNTHETIC-FIRST-SEEN", "PM-FULL-ACTIVITY",
+      "PM-PARTIAL-CONTENT", "PM-RELEASE-RESOLUTION", "PM-FRESH-REGRESSION", "PM-BEFORE-FIRST-SEEN", "PM-TRAILING-RESOLUTION-LOG",
+      "PM-TRIGGER-NO-RECEIPT", "PM-DOUBLE-REL", "PM-HISTORY-CHANGED", "PM-CAPPED-ACTIVITY", "PM-SYNTHETIC-FIRST-SEEN", "PM-FULL-ACTIVITY",
       "PM-MERGED-AFTER", "PM-MERGED-BEFORE",
     ]);
   });

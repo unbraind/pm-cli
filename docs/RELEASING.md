@@ -345,13 +345,17 @@ and a failed listing fails the gate. Both listings follow Sentry's next-page lin
 up to `--sentry-limit` (default `200`); when active issues remain beyond it, the
 gate fails, because it cannot judge issues it never read. A regressed issue is
 judged by the receipt time of its non-test events: when the issue's activity
-records a resolution followed by a regression, every transition in it is
+records a plain `set_resolved` (after which the first new event regresses the issue;
+a release-scoped resolution does not qualify) followed by a regression at least an hour
+old (so queued merges and outbox rows have landed), every transition in it is
 dated, and every event of the issue (listed unfiltered, judged by each event's own tags,
 and the listing must hold exactly as many events as the issue's `count`, so an event Sentry
 has counted but not yet indexed keeps it blocking; read over Sentry's
 90-day retention horizon rather than the listed `firstSeen`, which an older
-event can move back; one page of up to 10, Sentry's cap for full event payloads) was received more than an hour before that latest
-resolution (a logged resolution time can trail the real one), and the event that triggered the regression, read by its id because Sentry
+event can move back; one page of up to 10, Sentry's cap for full event payloads) was received more than an hour before the earlier of that latest
+resolution and the triggering event's own receipt (a logged resolution time can trail the
+real one), and not before the issue's persisted `first_seen` (an earlier receipt can only
+have arrived by a merge), and the event that triggered the regression, read by its id because Sentry
 records the regression before the event is indexed, is itself test traffic,
 then whatever reopened it is test traffic and the gate skips it (the activity is
 read again after the event lookup and must be unchanged, so a merge landing
