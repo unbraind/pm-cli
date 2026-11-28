@@ -2530,7 +2530,9 @@ function buildLinkedResourceValueListGuidance(
       ? `Retry with one ${flag} per value: ${retry}`
       : argvOnly
         ? `Retry with one ${flag} per value by replaying recovery.suggested_retry_args (shown with --json): a value holds a control character, or needs cmd.exe quoting that a copied command cannot carry exactly.`
-        : `Write one ${flag} per value, and quote a value that contains spaces or commas so the shell passes it as one argument: ${template}`,
+        : recovery.readsStdin
+          ? `Write one ${flag} per value and pipe the same input again, because the command reads stdin: ${template}`
+          : `Write one ${flag} per value, and quote a value that contains spaces or commas so the shell passes it as one argument: ${template}`,
     why: `Each occurrence of a repeatable flag takes exactly one value, so an item id written after the flag (pm ${commandName} ${flag} <value> <id>) stays unambiguous.`,
     examples: [retry ?? template, ...(glob ? [`pm ${commandName} ${recovery.itemId} --add-glob "<pattern>"`] : []), `pm ${commandName} --help`],
     recovery: buildCommanderRecoveryPayload(context, {

@@ -836,8 +836,8 @@ function isPersistedFirstSeen(entry) {
 async function readLatestRegression(issueUrl, token, deadline) {
   const page = await fetchSentryPage(issueUrl, token, deadline);
   const activity = completeActivity(page);
-  // The issue's own event count, which the event listing must account for in full.
-  const count = /^\d+$/u.test(String(page?.json?.count ?? "")) ? Number(page.json.count) : undefined;
+  // The issue's own event count, which the event listing must account for in full (Sentry sends a decimal string).
+  const count = typeof page?.json?.count === "string" && /^\d+$/u.test(page.json.count) ? Number(page.json.count) : undefined;
   const record = readRegressionRecord(activity);
   return record === undefined || count === undefined
     ? undefined
@@ -894,7 +894,7 @@ async function readTestTriggerReceipt(issueUrl, triggerId, token, deadline) {
  * keeps the issue blocking.
  */
 async function eventsPredateResolution(issueUrl, evidence, token, deadline) {
-  const { cutoff, firstSeenAt, count } = evidence;
+  const { cutoff, firstSeenAt, count, triggerId } = evidence;
   const eventsUrl = new URL("events/", issueUrl);
   eventsUrl.searchParams.set("full", "true");
   eventsUrl.searchParams.set("per_page", String(SENTRY_REGRESSION_EVENT_LIMIT));
@@ -902,6 +902,8 @@ async function eventsPredateResolution(issueUrl, evidence, token, deadline) {
   eventsUrl.searchParams.set("end", new Date(Date.now() + SENTRY_EVENT_WINDOW_SKEW_MS).toISOString());
   const page = await fetchSentryPage(eventsUrl, token, deadline);
   if (page === undefined || page.hasNext || !Array.isArray(page.json) || page.json.length !== count) return false;
+  // A complete page holds the event that triggered the regression; one without it contradicts the lookup by id.
+  if (!page.json.some((event) => event?.eventID === triggerId)) return false;
   // An event counts as judged only when received a full day before the cutoff, longer than any queue lag Sentry shows
   // (a backdated event need not regress a resolved issue), and not before the issue's own first_seen: an earlier
   // receipt can only have arrived by a merge.
@@ -932,7 +934,7 @@ async function isTestOnlyRegression(issue, org, token, deadline) {
     const triggerReceived = regression === undefined ? undefined : await readTestTriggerReceipt(issueUrl, regression.triggerId, token, deadline);
     if (triggerReceived === undefined) return false;
     // The judged history ends at the earlier of the logged resolution and the trigger's own receipt.
-    const evidence = { cutoff: Math.min(regression.resolvedAt, triggerReceived), firstSeenAt: regression.firstSeenAt, count: regression.count };
+    const evidence = { cutoff: Math.min(regression.resolvedAt, triggerReceived), firstSeenAt: regression.firstSeenAt, count: regression.count, triggerId: regression.triggerId };
     if (!(await eventsPredateResolution(issueUrl, evidence, token, deadline))) return false;
     // A merge between the reads could have moved events in; the proof holds only if the history did not change.
     return (await readLatestRegression(issueUrl, token, deadline))?.history === regression.history;
@@ -943,6 +945,8 @@ async function isTestOnlyRegression(issue, org, token, deadline) {
 
 /** Move the issues that regressed only through test traffic to the test-only set; needs the API token the listing used. */
 async function excludeTestOnlyRegressions(partitioned, project, requestTimeoutMs) {
+  // A listing of non-test issues that may be truncated skips nothing, regressions included.
+  if (partitioned.environment_listing_complete !== true) return partitioned;
   const token = redactedTokenCandidates().find(([source]) => source === partitioned.token_source)?.[1];
   if (token === undefined) return partitioned;
   const { org } = parseSentryProject(project);

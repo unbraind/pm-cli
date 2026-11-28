@@ -96,7 +96,6 @@ describe("value-list recovery", () => {
     [["files", "pm-x", "--add", "a", "b", "--output-budget", "500", "--json"], ["files", "pm-x", "--add", "a", "--add", "b", "--output-budget", "500", "--json"]],
     [["files", "pm-x", "--maybe", "v", "--add", "a", "b"], ["files", "pm-x", "--maybe", "v", "--add", "a", "--add", "b"]],
     [["files", "pm-x", "--maybe", "--add", "a", "b"], ["files", "pm-x", "--maybe", "--add", "a", "--add", "b"]],
-    [["files", "pm-x", "--add", "-", "b"], ["files", "pm-x", "--add", "-", "--add", "b"]],
     // Bracket globs stay plain for files, which read no Markdown references.
     [["files", "pm-x", "--add-glob", "src/[ab].ts", "lib/*.ts"], ["files", "pm-x", "--add-glob", "src/[ab].ts", "--add-glob", "lib/*.ts"]],
     // Commander takes the first operand as the id even after a flag's value, then reads later lists (Codex review).
@@ -107,6 +106,21 @@ describe("value-list recovery", () => {
   ])("gives each value its own occurrence: %j", (argv, retry) => {
     const command = argv.find((token) => ["files", "docs", "test"].includes(token));
     expect(resolve(command, argv)?.retryArgs).toEqual(retry);
+  });
+
+  it("gives no executable retry when the invocation reads stdin, which a copied command cannot carry (CodeRabbit review)", () => {
+    for (const argv of [
+      ["files", "pm-x", "--add", "-", "b"],
+      ["files", "pm-x", "--add=-", "b", "c"],
+      ["files", "pm-x", "--note", "-", "--add", "a", "b"],
+      ["files", "pm-x", "--add", "a", "b", "--stdin"],
+    ]) {
+      const recovery = resolve("files", argv, { ...FILES, ...table({ "--stdin": { name: "--stdin", value: "none", repeatable: false } }) });
+      expect(recovery?.extraValues.length).toBeGreaterThan(0);
+      expect(recovery?.retryArgs).toBeUndefined();
+      expect(recovery?.readsStdin).toBe(true);
+    }
+    expect(resolve("files", ["files", "pm-x", "--add", "a-", "b"])?.readsStdin).toBeUndefined();
   });
 
   it("reads a short spelling whole, without an inline value", () => {
@@ -243,6 +257,14 @@ describe("value-list guidance", () => {
     expect(text.split("\n")[0]).toBe("Error: Repeat --add once per value (or use --add-glob)");
     expect(text).toContain("Retry with one --add per value: pm item files pm-x --add a.ts --add b.ts --add c.ts --json");
     expect(text).toContain('pm files pm-x --add-glob "<pattern>"');
+  });
+
+  it("asks for the same input again, with no executable retry, when the invocation reads stdin (CodeRabbit review)", () => {
+    const envelope = formatCommanderErrorForJson("too many arguments", "files", "Task", 2, context(["files", "pm-x", "--add", "-", "b.ts"]));
+    expect(envelope.code).toBe("linked_resource_value_list");
+    expect(envelope.required).toBe("Write one --add per value and pipe the same input again, because the command reads stdin: pm files pm-x --add <value> --add <value>");
+    expect(envelope.recovery?.suggested_retry).toBeUndefined();
+    expect(envelope.recovery?.suggested_retry_args).toBeUndefined();
   });
 
   it("asks for quoting without an executable retry when a value may have been split", () => {

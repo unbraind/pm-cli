@@ -132,6 +132,13 @@ export interface LinkedResourceValueListRecovery {
   extraValues: string[];
   /** Exact retry with one flag occurrence per value; absent when a value may be one argument split by the shell. */
   retryArgs?: string[];
+  /** Set when the invocation reads stdin (`-` or a --stdin flag), so no retry is self-contained without the same input. */
+  readsStdin?: true;
+}
+
+/** Whether a token makes the invocation read stdin: the `-` token, an inline `--flag=-`, or a --stdin flag. */
+function readsStdinToken(token: string): boolean {
+  return token.trim() === "-" || /^--?[^=\s]+=\s*-\s*$/u.test(token) || /^--stdin(?:-json)?(?:=|$)/u.test(token);
 }
 
 /** Read the option at `index`, returning the index of its last consumed token and its value, or undefined when it is unknown. */
@@ -250,11 +257,14 @@ export function resolveLinkedResourceValueListRecovery(
   if (scan?.idAt === undefined || scan.extras.length === 0) return undefined;
   const insertions = new Map(scan.extras.map(({ at, flag }) => [at, flag]));
   const retryArgs = argv.flatMap((token, index) => (insertions.has(index) ? [insertions.get(index)!, token] : [token]));
+  // A retry that reads stdin is not self-contained: copied without the pipe it reads the terminal (CodeRabbit review).
+  const readsStdin = argv.some(readsStdinToken);
   return {
     itemId: argv[scan.idAt]!,
     flags: [...new Set(scan.extras.map(({ flag }) => flag))],
     extraValues: scan.extras.map(({ at }) => argv[at]!),
-    ...(scan.exact ? { retryArgs } : {}),
+    ...(scan.exact && !readsStdin ? { retryArgs } : {}),
+    ...(readsStdin ? { readsStdin: true as const } : {}),
   };
 }
 

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createScriptHarness } from "../../../helpers/scriptModule";
 
@@ -207,6 +207,18 @@ describe("scripts/release/sentry-telemetry-gate: usage and arg validation", () =
 });
 
 describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => {
+  // The fixtures carry fixed dates, so the clock is anchored after them and still advances for the deadline tests
+  // (CodeRabbit review): a regression settles an hour after it is recorded, and events are read over 90 days.
+  const ANCHOR = Date.parse("2026-11-28T18:00:00Z");
+  beforeEach(() => {
+    const realNow = Date.now.bind(Date);
+    const offset = ANCHOR - realNow();
+    vi.spyOn(Date, "now").mockImplementation(() => realNow() + offset);
+  });
+  afterEach(() => {
+    vi.mocked(Date.now).mockRestore();
+  });
+
   it("bounds the default Sentry query to a 14-day lastSeen window", async () => {
     const fetchSpy = vi.fn(async () => ({
       ok: true,
@@ -296,12 +308,13 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
     activityAfter?: unknown;
     detailsReads?: number;
     count?: unknown;
+    listsTrigger?: boolean;
     detailsStatus?: number;
     eventsStatus?: number;
     eventsThrows?: boolean;
     throttle?: number;
     delayMs?: number;
-    bodyDelayMs?: number;
+    finalDetailsBodyDelayMs?: number;
   }
   type FixtureResponse = ReturnType<typeof fixtureResponse>;
   function fixtureResponse(body: unknown, status = 200, extra: { retryAfter?: string; link?: string } = {}) {
@@ -311,7 +324,12 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
       text: async () => (body === undefined ? "" : JSON.stringify(body)),
     };
   }
-  /** The filtered event-list page for one issue, asserting the query the gate sends. */
+  /** The events the issue's event list holds: its other events plus, unless the fixture says otherwise, the trigger. */
+  function listedEvents(issue: RegressionFixture): unknown {
+    if (!Array.isArray(issue.nonTest)) return issue.nonTest;
+    return issue.listsTrigger === false ? issue.nonTest : [...issue.nonTest, issue.trigger ?? TEST_TRIGGER];
+  }
+  /** The unfiltered event-list page for one issue, asserting the query the gate sends. */
   function eventsResponse(issue: RegressionFixture, url: URL, seen: Array<{ start: string; end: string }>): FixtureResponse {
     if (issue.eventsThrows) throw new Error("socket hang up");
     // Unfiltered: every event the issue counts is listed, then judged by its own tags.
@@ -320,9 +338,7 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
     expect(url.searchParams.get("per_page")).toBe("10");
     seen.push({ start: url.searchParams.get("start")!, end: url.searchParams.get("end")! });
     const link = issue.nextPage ? `<${url}&cursor=n>; rel="next"; results="true"` : issue.link;
-    const page = fixtureResponse(issue.nonTest, issue.eventsStatus, link === undefined ? {} : { link });
-    if (issue.bodyDelayMs === undefined) return page;
-    return { ...page, text: async () => { await new Promise((resolve) => setTimeout(resolve, issue.bodyDelayMs)); return page.text(); } };
+    return fixtureResponse(listedEvents(issue), issue.eventsStatus, link === undefined ? {} : { link });
   }
   /** Issue details or its events, after any delay or throttling the fixture asks for. */
   /** The event that triggered the regression, a test event unless the fixture says otherwise. */
@@ -338,8 +354,13 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
       issue.detailsReads = (issue.detailsReads ?? 0) + 1;
       const activity = issue.detailsReads > 1 && issue.activityAfter !== undefined ? issue.activityAfter : issue.activity;
       // The issue counts the events its list holds unless the fixture says otherwise.
-      const count = issue.count ?? String(Array.isArray(issue.nonTest) ? issue.nonTest.length : 0);
-      return fixtureResponse({ activity, count }, issue.detailsStatus, issue.detailsLink === undefined ? {} : { link: issue.detailsLink });
+      const listed = listedEvents(issue);
+      const count = issue.count ?? String(Array.isArray(listed) ? listed.length : 0);
+      const details = fixtureResponse({ activity, count }, issue.detailsStatus, issue.detailsLink === undefined ? {} : { link: issue.detailsLink });
+      // A fixture may delay the body of the final read, the last response the gate accepts.
+      const delay = issue.detailsReads > 1 ? issue.finalDetailsBodyDelayMs : undefined;
+      if (delay === undefined) return details;
+      return { ...details, text: async () => { await new Promise((resolve) => setTimeout(resolve, delay)); return details.text(); } };
     }
     if (eventId.length > 0) return fixtureResponse(issue.trigger ?? TEST_TRIGGER, issue.triggerStatus);
     return eventsResponse(issue, url, seen);
@@ -381,7 +402,7 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
       // Events in environment test are set aside by their own tags, even when received after the resolution.
       { shortId: "PM-TEST-ENV-LISTED", id: "136", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [...judged, { dateReceived: "2026-11-28T13:39:46Z", tags: [{ key: "environment", value: "test" }] }] },
       // The listing must hold every event the issue counts: one counted but not yet indexed keeps it blocking (Codex review).
-      { shortId: "PM-COUNT-AHEAD", id: "148", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, count: "3" },
+      { shortId: "PM-COUNT-AHEAD", id: "148", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, count: "4" },
       // A logged resolution can trail the real one, so a receipt just before it is not proven judged (Codex review).
       { shortId: "PM-RECEIVED-AT-RESOLUTION", id: "150", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [...judged, { dateReceived: "2026-11-28T13:27:15Z" }] },
       // A backdated event need not regress a resolved issue, so a receipt within a day of the cutoff is not judged (Codex review).
@@ -463,7 +484,7 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
       // A receipt before the issue's own first_seen can only have arrived by a merge (Codex review).
       { shortId: "PM-BEFORE-FIRST-SEEN", id: "153", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [...judged, { dateReceived: "2026-11-20T00:00:00Z" }] },
       // The trigger's own receipt bounds the judged history when the resolution's log row trails it (Codex review).
-      { shortId: "PM-TRAILING-RESOLUTION-LOG", id: "154", substatus: "regressed", activity: history(["2026-11-28T14:10:00Z"], "2026-11-28T14:20:00Z"), nonTest: [...judged, { dateReceived: "2026-11-28T13:10:00Z" }] },
+      { shortId: "PM-TRAILING-RESOLUTION-LOG", id: "154", substatus: "regressed", activity: history(["2026-11-28T14:10:00Z"], "2026-11-28T14:20:00Z"), nonTest: [...judged, { dateReceived: "2026-11-27T14:00:00Z" }] },
       { shortId: "PM-TRIGGER-NO-RECEIPT", id: "155", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, trigger: { eventID: "evt-test", tags: TEST_TRIGGER.tags } },
       { shortId: "PM-DOUBLE-REL", id: "138", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: '<a>; rel="previous"; rel="next"; results="false"' },
       // A history that changes between the gate's reads (a merge landing meanwhile) voids the proof (CodeRabbit review).
@@ -543,11 +564,37 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
     expect(json.sentry.ignored_test_only_regression_short_ids).toEqual(["PM-FEB-30"]);
   });
 
-  it("accepts no page whose body is read after the shared budget (pm-kxmu54, Codex review)", async () => {
+  it("keeps a regression blocking when the event page does not match Sentry's count or lacks the trigger (CodeRabbit review)", async () => {
     const { json } = await gate(regressionSearch([
-      { shortId: "PM-SLOW-BODY", id: "401", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, bodyDelayMs: 150 },
-    ]), ["--sentry-request-timeout-ms", "100"]);
+      // Sentry sends the count as a decimal string; another JSON type is not its wire shape (CodeRabbit review).
+      { shortId: "PM-COUNT-ARRAY", id: "157", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, count: [3] },
+      // A complete page must hold the trigger the lookup by id returned (CodeRabbit review).
+      { shortId: "PM-TRIGGER-UNLISTED", id: "158", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, listsTrigger: false },
+    ]));
+    expect(json.sentry.blocking_short_ids).toEqual(["PM-COUNT-ARRAY", "PM-TRIGGER-UNLISTED"]);
+    expect(json.sentry.ignored_test_only_regression_short_ids).toEqual([]);
+  });
+
+  it("accepts no page whose body is read after the shared budget (pm-kxmu54, Codex review)", async () => {
+    // The final details read is the last response, so no later request can mask a missing post-body check (CodeRabbit review).
+    const slow: RegressionFixture = { shortId: "PM-SLOW-BODY", id: "401", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, finalDetailsBodyDelayMs: 150 };
+    const { json } = await gate(regressionSearch([slow]), ["--sentry-request-timeout-ms", "100"]);
+    expect(slow.detailsReads).toBe(2);
     expect(json.sentry.blocking_short_ids).toEqual(["PM-SLOW-BODY"]);
+  });
+
+  it("skips no regression when the listing of non-test issues may be truncated (CodeRabbit review)", async () => {
+    const listing = regressionSearch([{ shortId: "PM-TEST-REGRESSION", id: "402", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged }]);
+    const others = ["PM-OTHER-1", "PM-OTHER-2"].map((shortId, index) => ({ shortId, id: `41${index}`, level: "error", logger: "node", isUnhandled: true, title: "Error: boom", metadata: { value: "boom", type: "Error" } }));
+    const { json } = await gate(async (input: string | URL | Request, init?: RequestInit) => {
+      const query = new URL(String(input)).searchParams.get("query") ?? "";
+      return query.includes("!environment:test") ? fixtureResponse(others) : listing(input, init);
+    }, ["--sentry-limit", "2"]);
+    expect(json.sentry.environment_listing_complete).toBe(false);
+    expect(json.sentry.active_listing_complete).toBe(true);
+    expect(json.sentry.blocking_short_ids).toEqual(["PM-TEST-REGRESSION"]);
+    expect(json.sentry.ignored_test_only_regression_short_ids).toEqual([]);
+    expect(listing.mock.calls.some(([input]) => String(input).includes("/issues/402/"))).toBe(false);
   });
 
   it("accepts no response, and starts no request, once the shared budget is spent (pm-kxmu54, Codex review)", async () => {
