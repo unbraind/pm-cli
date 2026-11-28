@@ -256,11 +256,15 @@ describe("value-list guidance", () => {
   });
 
   it("offers the copyable retry only when it is the exact argv, and argv otherwise (Codex review)", () => {
-    const retryFor = (shell: string, argv: string[]) => {
+    // Every call pins the platform, so the POSIX expectations hold on a real Windows runner too (Greptile review).
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    const retryFor = (shell: string, argv: string[], on: NodeJS.Platform = "linux") => {
       vi.stubEnv("PM_COMMAND_SHELL", shell);
+      Object.defineProperty(process, "platform", { ...platform, value: on });
       try {
         return formatCommanderErrorForJson("too many arguments", "test", "Task", 2, context(argv, TEST));
       } finally {
+        Object.defineProperty(process, "platform", platform);
         vi.unstubAllEnvs();
       }
     };
@@ -278,14 +282,9 @@ describe("value-list guidance", () => {
     expect(retryFor("posix", json).recovery?.suggested_retry).toBeDefined();
     expect(retryFor("cmd", ["test", "pm-x", "--add", "command=a", "command=b"]).recovery?.suggested_retry).toBe("pm test pm-x --add command=a --add command=b");
     // On Windows npm's pm.cmd hands every shell's arguments to cmd.exe, so PowerShell gets the cmd check too (CodeRabbit review).
-    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
-    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
-    try {
-      expect(retryFor("powershell", [...json]).recovery?.suggested_retry).toBeUndefined();
-      expect(retryFor("powershell", ["test", "pm-x", "--add", "command=a", "command=b"]).recovery?.suggested_retry).toBeDefined();
-    } finally {
-      Object.defineProperty(process, "platform", platform);
-    }
+    expect(retryFor("powershell", [...json], "win32").recovery?.suggested_retry).toBeUndefined();
+    expect(retryFor("powershell", ["test", "pm-x", "--add", "command=a", "command=b"], "win32").recovery?.suggested_retry).toBeDefined();
+    expect(process.platform).toBe(platform.value);
   });
 
   it("offers no glob for linked tests or for a flag other than --add", () => {
