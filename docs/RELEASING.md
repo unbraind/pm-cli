@@ -352,7 +352,7 @@ dated, and every event of the issue (listed unfiltered, judged by each event's o
 and the listing must hold exactly as many events as the issue's `count`, so an event Sentry
 has counted but not yet indexed keeps it blocking; read over Sentry's
 90-day retention horizon rather than the listed `firstSeen`, which an older
-event can move back; one page of up to 10, Sentry's cap for full event payloads) was received more than an hour before the earlier of that latest
+event can move back; one page of up to 10, Sentry's cap for full event payloads) was received more than a day before the earlier of that latest
 resolution and the triggering event's own receipt (a logged resolution time can trail the
 real one), and not before the issue's persisted `first_seen` (an earlier receipt can only
 have arrived by a merge), and the event that triggered the regression, read by its id because Sentry
@@ -369,7 +369,7 @@ its `Retry-After` (delay seconds or an IMF-fixdate HTTP date). Only Sentry's exa
 received after the resolution or without a receipt time, a second page of
 events, a present pagination header without exactly one well-formed next link carrying one `results="false"` marker, an activity feed that advertises another page, a failed, throttled or malformed lookup, and a listing read through the
 `sentry` CLI without an API token keep the issue blocking
-([pm-kxmu54](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-kxmu54.toon)).
+([pm-kxmu54](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-kxmu54.toon)). The waiver's trust boundary is explicit: it assumes Sentry's queues (outbox rows, regression checks) settle within a day, and that a merge's activity row is written when the merge is queued. A provider state that no API read exposes is outside what the gate can check.
 
 Sentry API requests use a 120-second deadline by default. Operators can set
 `--sentry-request-timeout-ms` between `1` and `300000` when reproducing

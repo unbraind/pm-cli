@@ -742,6 +742,11 @@ const SENTRY_REGRESSION_ACTIVITY_TYPES = new Set(["set_regression"]);
 const SENTRY_IDENTITY_ACTIVITY_TYPES = new Set(["merge", "unmerge_source", "unmerge_destination", "reprocess"]);
 /** Sentry accepts event timestamps somewhat off its own clock, so the event window extends on both sides. */
 const SENTRY_EVENT_WINDOW_SKEW_MS = 60 * 60 * 1000;
+/**
+ * How long before the judged cutoff a non-test event must have been received to count as judged. This is the
+ * gate's trust boundary: it assumes Sentry's queues (outbox rows, regression checks) settle within a day.
+ */
+const SENTRY_JUDGED_RECEIPT_MARGIN_MS = 24 * 60 * 60 * 1000;
 /** Sentry's longest event retention: the regression lookup reads every stored non-test event within it. */
 const SENTRY_EVENT_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 /** Rows issue details return in `activity` at most; a feed this long may have been cut. */
@@ -897,11 +902,12 @@ async function eventsPredateResolution(issueUrl, evidence, token, deadline) {
   eventsUrl.searchParams.set("end", new Date(Date.now() + SENTRY_EVENT_WINDOW_SKEW_MS).toISOString());
   const page = await fetchSentryPage(eventsUrl, token, deadline);
   if (page === undefined || page.hasNext || !Array.isArray(page.json) || page.json.length !== count) return false;
-  // An event counts as judged only when received more than the skew allowance before the cutoff, and not before the
-  // issue's own first_seen: an earlier receipt can only have arrived by a merge.
+  // An event counts as judged only when received a full day before the cutoff, longer than any queue lag Sentry shows
+  // (a backdated event need not regress a resolved issue), and not before the issue's own first_seen: an earlier
+  // receipt can only have arrived by a merge.
   return page.json.every((event) => {
     const received = parseSentryTime(event?.dateReceived);
-    return isTestTrafficEvent(event) || (received < cutoff - SENTRY_EVENT_WINDOW_SKEW_MS && received >= firstSeenAt - SENTRY_EVENT_WINDOW_SKEW_MS);
+    return isTestTrafficEvent(event) || (received < cutoff - SENTRY_JUDGED_RECEIPT_MARGIN_MS && received >= firstSeenAt - SENTRY_EVENT_WINDOW_SKEW_MS);
   });
 }
 
