@@ -358,13 +358,13 @@ hold:
   `set_resolved` (a release-scoped resolution does not qualify), followed by a
   regression at least an hour old, so queued merges and outbox rows have landed.
   Every transition is dated and ordered (a regression stamped at the
-  resolution's own instant is not, and no two resolutions may share the latest
-  instant), the feed holds the issue's persisted `first_seen` row (the legacy
-  path appends a synthetic one with id `0`) and is below the 100-row cap (issue
-  details cut the feed silently), it advertises no further page, and it records
-  no merge, unmerge or reprocess (Sentry records a merge when it queues it and
-  moves the events later, so no timestamp proves which events the resolution
-  judged).
+  resolution's own instant is not, and no two resolutions, or two regressions,
+  may share the latest instant), the feed holds the issue's persisted
+  `first_seen` row (the legacy path appends a synthetic one with id `0`) and is
+  below the 100-row cap (issue details cut the feed silently), it advertises no
+  further page, and it records no merge, unmerge or reprocess (Sentry records a
+  merge when it queues it and moves the events later, so no timestamp proves
+  which events the resolution judged).
 - **The trigger is test traffic.** The event Sentry recorded as reopening the issue
   (the regression's `event_id`; not necessarily the first event received after the
   resolution, since Sentry can decline to regress on an event with an old

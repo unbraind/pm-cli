@@ -737,6 +737,17 @@ function latestActivity(activity, types) {
   return latest;
 }
 
+/**
+ * The latest entry of the given types, or undefined when another entry of
+ * them shares its instant: two rows at the latest instant are unorderable, so
+ * which one is latest would depend on feed order.
+ */
+function uniqueLatestActivity(activity, types) {
+  const latest = latestActivity(activity, types);
+  const tied = latest !== undefined && activity.some((entry) => types.has(entry.type) && entry !== latest.entry && parseSentryTime(entry.dateCreated) === latest.time);
+  return tied ? undefined : latest;
+}
+
 const SENTRY_REGRESSION_ACTIVITY_TYPES = new Set(["set_regression"]);
 /** Activity that changes which events an issue holds: a proof about the issue as resolved does not survive it. */
 const SENTRY_IDENTITY_ACTIVITY_TYPES = new Set(["merge", "unmerge_source", "unmerge_destination", "reprocess"]);
@@ -868,12 +879,10 @@ function readRegressionRecord(activity) {
     (entry) => SENTRY_RESOLUTION_ACTIVITY_TYPES.has(entry?.type) || SENTRY_REGRESSION_ACTIVITY_TYPES.has(entry?.type) || SENTRY_IDENTITY_ACTIVITY_TYPES.has(entry?.type),
   );
   if (transitions.some((entry) => !Number.isFinite(parseSentryTime(entry.dateCreated)))) return undefined;
-  const resolution = latestActivity(transitions, SENTRY_RESOLUTION_ACTIVITY_TYPES);
+  // Tied latest resolutions or regressions are unorderable, so neither carries a waiver (CodeRabbit review).
+  const resolution = uniqueLatestActivity(transitions, SENTRY_RESOLUTION_ACTIVITY_TYPES);
   if (resolution === undefined) return undefined;
-  // Two resolutions at the latest instant are unorderable: which one is latest would depend on feed order.
-  const tied = transitions.some((entry) => SENTRY_RESOLUTION_ACTIVITY_TYPES.has(entry.type) && entry !== resolution.entry && parseSentryTime(entry.dateCreated) === resolution.time);
-  if (tied) return undefined;
-  const regression = latestActivity(transitions, SENTRY_REGRESSION_ACTIVITY_TYPES);
+  const regression = uniqueLatestActivity(transitions, SENTRY_REGRESSION_ACTIVITY_TYPES);
   const triggerId = regression?.entry?.data?.event_id;
   const firstSeenAt = parseSentryTime(activity.find(isPersistedFirstSeen)?.dateCreated);
   const settled = regression !== undefined && regression.time <= Date.now() - SENTRY_EVENT_WINDOW_SKEW_MS;

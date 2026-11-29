@@ -625,10 +625,12 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
       { shortId: "PM-TRIGGER-RECEIPT-DIFFERS", id: "162", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, listedTrigger: { ...TEST_TRIGGER, dateReceived: "2026-11-28T13:39:38Z" } },
       // Two resolutions at the latest instant are unorderable (CodeRabbit review).
       { shortId: "PM-RESOLUTION-TIE", id: "163", substatus: "regressed", activity: history([RESOLVED_AT]).concat([{ type: "set_resolved_in_release", dateCreated: RESOLVED_AT }]), nonTest: judged },
+      // So are two regressions at the latest instant: the trigger, and with it the cutoff, would depend on feed order.
+      { shortId: "PM-REGRESSION-TIE", id: "165", substatus: "regressed", activity: history([RESOLVED_AT]).concat([{ type: "set_regression", dateCreated: "2026-11-28T13:39:40Z", data: { event_id: "evt-other" } }]), nonTest: judged },
     ]));
     expect(json.sentry.blocking_short_ids).toEqual([
       "PM-COUNT-ARRAY", "PM-TRIGGER-UNLISTED", "PM-DUPLICATE-EVENT", "PM-EVENT-NO-ID", "PM-TRIGGER-DISAGREES", "PM-TRIGGER-LISTED-NON-TEST", "PM-TRIGGER-RECEIPT-DIFFERS",
-      "PM-RESOLUTION-TIE",
+      "PM-RESOLUTION-TIE", "PM-REGRESSION-TIE",
     ]);
     expect(json.sentry.ignored_test_only_regression_short_ids).toEqual([]);
   });
