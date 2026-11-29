@@ -1,0 +1,21 @@
+id: pm-9748lr
+title: An analyzer-gate refusal for a candidate that main advanced past is not routed to the automatic re-preparation
+description: "Found by the Codex review of PR 1797 (round 6), which delivered the default-branch-advanced re-preparation. hosted-analysis-gate.mjs reads main's required checks through the REST protection API, then GraphQL, and only when both fail through the contents-readable branch summary (repos/<repo>/branches/main). On that fallback, resolveRequiredStatusChecks refuses a candidate whose SHA is not the branch summary's commit.sha ('main branch summary does not match the release candidate SHA'). So with a RELEASE_PAT that lacks Administration read, a merge that lands after the pre-build analyzer check but before the pipeline repeats it fails the run at the analyzer gate before any push. The workflow re-prepares only when publish_release reports stage default-branch-advanced, so this refusal ends the day's unattended release. It is unreachable with the current token: production run 46246024036 read protection with source rest. It becomes reachable if the token is rotated to contents-only scope. Duplicate check: searched branch summary, analyzer gate and main advanced terms; no item covers it."
+type: Issue
+status: open
+priority: 3
+tags[4]: "area:release",auto-release,hosted-analysis,reliability
+created_at: "2026-11-29T12:09:30.715Z"
+updated_at: "2026-11-29T12:09:41.474Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "A branch-summary refusal whose summary head differs from the candidate (a verified head mismatch, not a read failure) records the default-branch-advanced stage with the candidate and current heads, so the existing bounded re-preparation step dispatches a fresh candidate; Every other analyzer refusal keeps its own stage and never re-prepares; The analyzer gate's verdict and enforcement are unchanged, so no candidate without analyzer evidence can publish; Specs cover the mismatch, a read failure and the unchanged REST path"
+parent: pm-u9d0
+risk: low
+confidence: medium
+severity: low
+expected_result: A merge during the release window is recovered by one automatic re-preparation whichever release gate first observes the advanced default branch.
+actual_result: "Only a push refusal re-prepares; on the branch-summary fallback, a stale candidate refused at the analyzer gate ends that day's automatic release until a human closes the blocker."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-td81nb,discovered_from,"2026-11-29T12:09:39.747Z","harness:claude-code","cli:update:dep",detected
+body: ""
