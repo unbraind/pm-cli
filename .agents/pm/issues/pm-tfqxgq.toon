@@ -1,0 +1,21 @@
+id: pm-tfqxgq
+title: "Reopening an Issue removes expected_result and actual_result, and close --expected/--actual overwrites the defect's own description, so a reopened Issue fails active-missing-expected-result"
+description: "Found while reopening pm-9arkag during PR #1801. On an Issue, expected_result and actual_result describe the defect and are set at create time (new active Issues need --expected-result). pm close --expected/--actual then OVERWRITES those same fields with verification evidence, so the defect's original expected and actual behavior survives only in history. pm update <id> --status open on a closed item then REMOVES expected_result and actual_result (and resolution) as close-time evidence. Verified from .agents/pm/history/pm-9arkag.jsonl: create set both fields; close at 16:36:33Z replaced them; the update at 17:34:01Z (status open) removed them. The reopened Issue is active without an expected result, and the repository assurance active-missing-expected-result (enforcement block) failed Gates (static) on PR #1801 until the values were restored by hand from history. Duplicate check: searched reopen clears expected_result actual_result close evidence; pm-wenq (closed) added close-time completeness checks, and nothing owns the field collision or the reopen removal."
+type: Issue
+status: open
+priority: 2
+tags[5]: agent-ux,close,data-quality,lifecycle,reopen
+created_at: "2026-11-29T19:14:10.155Z"
+updated_at: "2026-11-29T19:14:10.155Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "Closing an Issue records verification evidence without destroying the defect's creation-time expected and actual results (separate close-evidence fields, or the close event only); Reopening an Issue restores, or never removes, the defect's expected and actual results, so a reopened Issue passes active-missing-expected-result without manual repair; A regression closes and reopens an Issue created with --expected-result and --actual-result and checks both values and the assurance verdict"
+parent: pm-33cw
+risk: medium
+confidence: high
+expected_result: A reopened Issue keeps the expected and actual results that describe its defect
+actual_result: "close overwrites them with evidence and a reopen removes them, so the reopened Issue fails a blocking assurance"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-9arkag,related,"2026-11-29T19:14:10.155Z","harness:claude-code","cli:create:dep",detected
+  pm-wenq,related,"2026-11-29T19:14:10.155Z","harness:claude-code","cli:create:dep",detected
+body: ""

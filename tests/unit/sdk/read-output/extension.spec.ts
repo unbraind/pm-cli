@@ -5,6 +5,7 @@ import { setActiveExtensionRegistrations } from "../../../../src/core/extensions
 import { normalizeExtensionReadOutput } from "../../../../src/core/extensions/read-output-contract.js";
 import { attachExtensionReadOutputRows, resolveExtensionReadOutput } from "../../../../src/sdk/read-output/extension.js";
 import { attachReadOutputContracts } from "../../../../src/sdk/context-intent-contracts.js";
+import { encodeQueryCursor } from "../../../../src/sdk/pagination.js";
 import type { PmReadOutputReceipt, PmReadOutputBudgetExceeded, PmReadOutputTruncationDisclosure } from "../../../../src/sdk/read-output-contracts.js";
 import type { ReadRowContract } from "../../../../src/sdk/output-projection.js";
 import { decodeReadOutputContinuationCursor, resolveReadOutputSurface, validateReadOutputOptions } from "../../../../src/sdk/read-output-contracts.js";
@@ -21,6 +22,27 @@ interface FixtureOutput {
 
 
 afterEach(() => setActiveExtensionRegistrations(null));
+
+describe("extension --after operands (GH-1798)", () => {
+  it("reads an extension --after as a continuation only when it carries the SDK query-cursor envelope", async () => {
+    const activation = await activateSyntheticExtensions([{ name: "drift", capabilities: ["commands"], activate(api) {
+      api.registerCommand({ name: "drift compare", read_output: { row_keys: ["moved"] }, run: () => ({}) });
+    } }]);
+    setActiveExtensionRegistrations(activation.registrations);
+    const page = () => ({ moved: [{ id: "task-a" }], count: 1, total: 3, has_more: true, truncated: true });
+    for (const after of ["later.json", Buffer.from(JSON.stringify({ fingerprint: "f" })).toString("base64url"), ""]) {
+      const delivered = attachReadOutputContracts("drift compare", { after, outputRowContract: true }, page()) as Record<string, unknown>;
+      expect(delivered, after).not.toHaveProperty("continuation_contract");
+      expect(delivered, after).toMatchObject({ truncated: true, total: 3, row_contract: { command: "extension:drift compare" } });
+    }
+    const cursor = encodeQueryCursor("drift-fingerprint", "task-a", 0);
+    const continued = attachReadOutputContracts("drift compare", { after: cursor }, page()) as Record<string, unknown>;
+    expect(continued.continuation_contract).toEqual({ fingerprint: "drift-fingerprint", metadata: "reference", restore_with: "omit --after" });
+    expect(continued).not.toHaveProperty("truncated");
+    // A native read surface's --after is always its cursor, decodable or not.
+    expect(attachReadOutputContracts("list", { after: "later.json" }, { items: [] })).toMatchObject({ continuation_contract: { fingerprint: "opaque_cursor" } });
+  });
+});
 
 describe("extension read-output declarations", () => {
   it("retains absent metadata and allows an explicitly declared singleton", () => {

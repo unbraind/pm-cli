@@ -58,7 +58,7 @@ function provablyWithoutUserinfo(token: string, colon: number): boolean {
   return !/[:@%]/u.test(token.slice(authority, authorityEnd)) && !/[:%]|[/\\][/\\]/u.test(token.slice(authorityEnd));
 }
 
-/** Start and end (exclusive, at the last `@`) of a token's possible userinfo span. */
+/** Start and end (exclusive, at the last `@`) of one URL's possible userinfo span. */
 function userinfoBounds(token: string): readonly [start: number, end: number] | undefined {
   // Git decodes `%40` in an authority, so an encoded at sign ends userinfo too.
   const at = Math.max(token.lastIndexOf("@"), lastEncodedAtIndex(token));
@@ -72,14 +72,87 @@ function userinfoBounds(token: string): readonly [start: number, end: number] | 
   return start === at || provablyWithoutUserinfo(token, colon) ? undefined : [start, at];
 }
 
+/** Whether text is a dotted or `localhost` host with a port a URL parser accepts (at most 65535). */
+function isHostAndValidPort(text: string): boolean {
+  return text.length <= HOST_PORT_MAX_LENGTH && HOST_PORT.test(text) && Number(text.slice(text.lastIndexOf(":") + 1)) <= 65_535;
+}
+
+/**
+ * Whether a word provably holds no userinfo that could continue past it
+ * (pm-gh1799): it has no `:`, or it is a special-scheme URL whose authority a
+ * `/` inside the word ends, holds no `@` or `%`, and is a host with at most a
+ * dotted or `localhost` host's valid port (`https://host.invalid:443/x`),
+ * with no nested URL after it. The token rule's own exemption reads the same
+ * shape as public, apart from that port.
+ */
+function closedWord(word: string): boolean {
+  const colon = word.indexOf(":");
+  if (colon < 0) return true;
+  if (!/(?:^|[^A-Za-z0-9+.-])(?:https?|wss?|ftp)$/iu.test(word.slice(0, colon))) return false;
+  let authority = colon + 1;
+  while (word[authority] === "/" || word[authority] === "\\") authority += 1;
+  const authorityEnd = word.indexOf("/", authority);
+  if (authorityEnd < 0) return false;
+  const host = word.slice(authority, authorityEnd);
+  if (/[@%]/u.test(host) || (host.includes(":") && !isHostAndValidPort(host))) return false;
+  return !/[:%]|[/\\][/\\]/u.test(word.slice(authorityEnd));
+}
+
+/**
+ * Where each separately judged part of one token starts (pm-gh1799). In a
+ * token with blanks, such as a message argument, a word that starts a URL
+ * begins a new part only when the text since the previous start is provably
+ * public: every word in it is closed ({@link closedWord}), no blank in it is a
+ * tab or line break (URL parsers drop those), and the token rule finds no
+ * possible userinfo in it. No userinfo can then begin before the new part and
+ * end inside it, and redaction leaves every split-off part unchanged, so only
+ * the last part can hold a span and the rule stays idempotent. Any other token
+ * keeps its one conservative span, so a password with blanks, a slash, an
+ * encoded at sign or a later scheme stays whole. Each part is judged once, so
+ * the scan is linear.
+ */
+function urlStarts(token: string): number[] {
+  const starts = [0];
+  if (!/\s/u.test(token)) return starts;
+  let closed = true;
+  let previousEnd = 0;
+  for (const match of token.matchAll(/\S+/gu)) {
+    const word = match[0];
+    if (/[\t\r\n]/u.test(token.slice(previousEnd, match.index))) closed = false;
+    if (closed && match.index > 0 && wordStartsUrl(word)) {
+      // A part with a possible userinfo of its own stays joined to the rest, whose span then covers it.
+      if (userinfoBounds(token.slice(starts.at(-1), match.index)) === undefined) starts.push(match.index);
+      else closed = false;
+    }
+    closed &&= closedWord(word);
+    previousEnd = match.index + word.length;
+  }
+  return starts;
+}
+
+/** Start and end (exclusive, at that part's last `@`) of the possible userinfo span of each part of a token; only the last part can hold one. */
+function userinfoSpans(token: string): (readonly [start: number, end: number])[] {
+  // Userinfo always ends at a literal or encoded at sign, so a token without one has no span to look for.
+  if (!AT_OR_ENCODED_AT.test(token)) return [];
+  const starts = urlStarts(token);
+  const spans: (readonly [start: number, end: number])[] = [];
+  starts.forEach((start, index) => {
+    const bounds = userinfoBounds(token.slice(start, starts[index + 1]));
+    if (bounds) spans.push([start + bounds[0], start + bounds[1]]);
+  });
+  return spans;
+}
+
 /**
  * Remove every span of one token that could be URL userinfo. Any URL a parser
  * accepts has a `:` after its scheme, and userinfo always ends at an `@`, so
- * userinfo lies inside the span between the token's first `:` and its last
+ * a URL's userinfo lies inside the span between its first `:` and its last
  * `@`. Replacing that whole span (after any scheme slashes) is complete for
  * every spelling a parser normalizes: backslash authorities, tabs inside a
  * scheme, wrapper chains such as `git+https:` or `npm:`, inline `--flag=value`
- * tokens and single-label or `host:port` authorities. Only a token that
+ * tokens and single-label or `host:port` authorities. In a token with blanks
+ * the span starts after its longest provably public prefix ({@link urlStarts}),
+ * so a public URL before a separate credential URL survives (pm-gh1799). Only a URL that
  * provably holds no userinfo is left alone, such as a scoped-package or blob
  * URL. The remaining cost is deliberate: prose such as `Reminder: ping @bob`
  * or `alias@npm:@scope/pkg@1.0.0` is treated as possible userinfo. Such a
@@ -87,8 +160,13 @@ function userinfoBounds(token: string): readonly [start: number, end: number] | 
  * executable retries. The rule is idempotent.
  */
 export function redactUrlCredentialsInToken(token: string): string {
-  const bounds = userinfoBounds(token);
-  return bounds ? `${token.slice(0, bounds[0])}${URL_CREDENTIAL_PLACEHOLDER}${token.slice(bounds[1])}` : token;
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const [start, end] of userinfoSpans(token)) {
+    parts.push(token.slice(cursor, start), URL_CREDENTIAL_PLACEHOLDER);
+    cursor = end;
+  }
+  return cursor === 0 ? token : `${parts.join("")}${token.slice(cursor)}`;
 }
 
 /**
@@ -120,7 +198,7 @@ export function redactIdentityFields<T extends object>(values: T): T {
  * principal. The refusal names the source but never echoes the value.
  */
 export function assertIdentityWithoutUrlCredentials(identity: unknown, source: string): void {
-  if (typeof identity !== "string" || userinfoBounds(identity.trim()) === undefined) return;
+  if (typeof identity !== "string" || userinfoSpans(identity.trim()).length === 0) return;
   throw new PmCliError(
     `${source} must not carry URL credentials: an identity is a name, never a credential.`,
     EXIT_CODE.USAGE,
@@ -263,24 +341,39 @@ function spanSpellings(span: string): string[] {
   return [...shellSpellings, ...shellSpellings.map((spelling) => JSON.stringify(spelling).slice(1, -1))];
 }
 
-/** The secret part of a userinfo: the password, or the whole userinfo when it is a bare token; a username is not. */
-function userinfoSecret(userinfo: string): string {
+/** Where a userinfo's secret starts: after its first colon when a password follows, else at its start (a bare token). */
+function userinfoSecretStart(userinfo: string): number {
   const colon = userinfo.indexOf(":");
-  return colon >= 0 && colon < userinfo.length - 1 ? userinfo.slice(colon + 1) : userinfo;
+  return colon >= 0 && colon < userinfo.length - 1 ? colon + 1 : 0;
 }
 
-function describeInvocation(argv: readonly string[]): InvocationCredentials {
+/**
+ * The secret one token registers for the span the token rule found (pm-gh1799):
+ * the password, or a bare token's whole userinfo, of that span alone. A token
+ * without a split registers byte for byte what main does. After a public
+ * prefix is split off, the later URL registers exactly what it registers when
+ * given alone, so its folding, fragment grid and exact-match entries are the
+ * same, and the prefix is never registered.
+ */
+function registeredSecret(token: string, span: readonly [start: number, end: number]): string {
+  return token.slice(span[0] + userinfoSecretStart(token.slice(span[0], span[1])), span[1]);
+}
+
+/** The lower-cased spellings of every secret the invocation's tokens may carry, and whether any carried one. */
+function invocationSecretSpellings(argv: readonly string[]): { carried: boolean; spellings: string[] } {
   const unique = new Set<string>();
   let carried = false;
   for (const token of argv) {
-    const bounds = userinfoBounds(token);
-    if (!bounds) continue;
-    carried = true;
-    for (const spelling of spanSpellings(userinfoSecret(token.slice(bounds[0], bounds[1])))) {
-      unique.add(lowerPreservingLength(spelling));
+    for (const [start, end] of userinfoSpans(token)) {
+      carried = true;
+      for (const spelling of spanSpellings(registeredSecret(token, [start, end]))) unique.add(lowerPreservingLength(spelling));
     }
   }
-  const spellings = [...unique];
+  return { carried, spellings: [...unique] };
+}
+
+function describeInvocation(argv: readonly string[]): InvocationCredentials {
+  const { carried, spellings } = invocationSecretSpellings(argv);
   // Fragments start every `stride` positions and are at least `stride` wide, so
   // consecutive matches still chain across any echoed run. A run then exposes
   // at most fragmentLength + stride - 2 characters, which is 5 for stride 1.
@@ -743,6 +836,12 @@ function redactSpacedUserinfo(text: string): string {
     word.lastIndex = end;
   }
   return cursor === 0 ? text : `${result}${text.slice(cursor)}`;
+}
+
+/** Whether a word starts a URL: its text up to its first scheme separator is a scheme, optionally after one opening quote or bracket. */
+function wordStartsUrl(word: string): boolean {
+  const colon = word.search(/:[/\\]/u);
+  return colon >= 0 && startsWithScheme(word.slice(0, colon + 1));
 }
 
 /**

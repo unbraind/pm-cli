@@ -163,6 +163,11 @@ certificate. Subsequent pages carry `continuation_contract` with
 `metadata: "reference"` and `restore_with: "omit --after"`; repeated metadata
 is optional in `PmReadOutputProducerContinuation<Result>`. Follow `next_cursor`
 until it is empty, rather than relying on the optional `has_more` field.
+An extension command's `--after` continues a page only when its value carries
+the SDK query-cursor envelope. A package operand that happens to be named
+`--after` keeps its first-page metadata
+([pm-gh1798](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1798.toon);
+tracker record excluded from npm).
 
 Calls whose options contain no producer cursor retain their first-page types.
 Omitting the options argument has the same precise type as passing `{}` for

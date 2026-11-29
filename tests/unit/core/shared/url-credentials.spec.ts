@@ -60,6 +60,180 @@ describe("conservative URL credential redaction (pm-nhauur, pm-5htunt)", () => {
     expect(redactUrlCredentialsInToken(token)).toBe(token);
   });
 
+  describe("one token holding several URLs (pm-gh1799)", () => {
+    it.each([
+      ["a public URL before a separate credential URL", "https://host.invalid:443/ x https://u2:fake2@two.invalid", "https://host.invalid:443/ x https://[redacted]@two.invalid"],
+      ["a public path URL and prose before a credential URL", "see https://docs.invalid/x and https://u:p@h", "see https://docs.invalid/x and https://[redacted]@h"],
+      ["a scoped-package URL before a credential URL", "https://www.npmjs.com/package/@scope/pkg then https://u:p@h", "https://www.npmjs.com/package/@scope/pkg then https://[redacted]@h"],
+      // A part with a possible userinfo of its own is never split off, so redaction stays idempotent.
+      ["a host-and-port URL whose path holds an at sign", "https://host.invalid:443/x@y z https://u:p@h", "https://[redacted]@h"],
+      // Anything not provably closed before the later URL keeps the one conservative span.
+      ["a pathless URL before a credential URL", "see https://example.com or https://u:p@host", "see https://[redacted]@host"],
+      ["two credential URLs", "https://a:b@c https://d:e@f", "https://[redacted]@f"],
+      ["prose with a colon before a credential URL", "Reminder: ping https://u:p@host", "Reminder:[redacted]@host"],
+      ["a tab before a later URL", "https://host.invalid:443/\thttps://u:p@h", "https://[redacted]@h"],
+      ["a spaced password that runs into a later scheme", "https://user:fake value://tail@host.invalid", "https://[redacted]@host.invalid"],
+      ["a spaced password that runs into a later https URL", "https://user:fake https://tail@host.invalid/x", "https://[redacted]@host.invalid/x"],
+      ["a spaced username whose password colon comes before a later URL", "https://service account:pass https://x@host", "https://[redacted]@host"],
+      ["a bare scheme before a later URL", "https:// then https://x@host", "https://[redacted]@host"],
+      ["a slash in an open password before a later URL", "https://u:pa ss/x https://y:z@h", "https://[redacted]@h"],
+      ["a quote in an open password before a later URL", '"https://user:fake "https://x@h"', '"https://[redacted]@h"'],
+      ["another colon in a one-word password", "https://u:pa:ss@h", "https://[redacted]@h"],
+      ["an embedded scheme in a one-word password", "https://u:pa://ss@h", "https://[redacted]@h"],
+      // Codex review round 1 on pm-gh1799: each hid less than main, or was not idempotent.
+      ["an encoded separator inside a quoted password", "'ssh://u:start%40hiddenpart value://tail@host'", "'ssh://[redacted]@host'"],
+      ["a cmd-escaped encoded separator inside a quoted password", "'ssh://u:start%^40hiddenpart value://tail@host'", "'ssh://[redacted]@host'"],
+      ["a bare quoted token before a scheme-like word", "'ssh://fake-token value://@host.invalid'", "'ssh://[redacted]@host.invalid'"],
+      ["a password holding a path before a later scheme", "https://u:secret/part value://tail@host", "https://[redacted]@host"],
+      ["a wrapped URL whose suffix looks like another URL", "git:ssh://a@host/path/https://bot:pw https://x:y@remote", "git:[redacted]@remote"],
+      // Codex review round 2: two public URLs stay public, as each would alone.
+      ["a public URL before a public URL with an at sign in its path", "https://docs.test/help https://registry.test/pkg/@scope", "https://docs.test/help https://registry.test/pkg/@scope"],
+      // Codex review round 3: a port no URL parser accepts proves nothing.
+      ["an out-of-range port before a later scheme", "https://build.test:123456/fixture value://@host.test", "https://[redacted]@host.test"],
+      ["a valid port before a later credential URL", "https://build.test:65535/fixture value://u:p@host.test", "https://build.test:65535/fixture value://[redacted]@host.test"],
+      // CodeRabbit review round 1: a clock-shaped colon after a spaced username.
+      ["a clock-shaped word after a spaced username", "https://service 12:34 https://tail@host", "https://[redacted]@host"],
+    ])("judges each URL on its own: %s", (_label, token, expected) => {
+      expect(redactUrlCredentialsInToken(token)).toBe(expected);
+      expect(redactUrlCredentialsInToken(expected)).toBe(expected);
+    });
+
+    it("stays linear over a word with many nested schemes, at a boundary and inside an open password", () => {
+      const nested = "https://".repeat(50_000);
+      const started = performance.now();
+      // A word of nested schemes is not provably closed, so the one conservative span is kept.
+      expect(redactUrlCredentialsInToken(`see ${nested}x y https://u:p@h`)).toBe("see https://[redacted]@h");
+      expect(redactUrlCredentialsInToken(`https://user:p ${nested}tail@h`)).toBe("https://[redacted]@h");
+      // Free text reads at most 512 characters past an opening word, so only the token rule covers this one.
+      expect(performance.now() - started).toBeLessThan(2_000);
+    });
+
+    it("registers only each URL's own secret, so a public scheme elsewhere survives", () => {
+      runWithUrlCredentialInvocation(["--message", "https://host.invalid:443/ x https://u2:fakesecret2@two.invalid"], () => {
+        expect(invocationCarriesUrlCredentials()).toBe(true);
+        expect(redactUrlCredentialsInText("see https://docs.invalid/x, then fakesecret2 or FAKESECRET")).toBe("see https://docs.invalid/x, then [redacted] or [redacted]");
+      });
+    });
+
+    it("hides every secret that precedes a later at sign in seeded compositions, and both rules are fixed points", () => {
+      // Each secret sits inside a credential URL; a split may only ever reveal provably public text.
+      const parts = [
+        "https://host.invalid:443/", "https://example.com", "https://example.org/package/@scope/name", "https://docs.invalid/x",
+        "https://localhost:3000", "ssh://git@host:repo", "x", "Reminder:", "@bob", "status:404", "09:30", "C:/Temp", "ops@example.org",
+        "value://tail@host.invalid", "https://u:SECRET1@two.invalid", "https://SECRET2@h/x", "https://user:SECRET3 more@host",
+        "https://user:SECRET4 value://tail@host.invalid", "https://u:SE%40CRET5@h", "https://service account:SECRET6 words@host/x",
+        '"https://ci:SECRET7 pass@host"', "ssh://ci:SECRET8 ef/gh@repo/x", "https://a:SECRET9@c/x", "https://u:SECRETA/part value://t@h",
+        "'ssh://u:SECRETB%40hidden value://t@h'", "https://service 12:34 https://SECRETC@host",
+      ];
+      const blanks = [" ", " ", " ", "\t", "\n"];
+      // mulberry32: exact 32-bit arithmetic and well-mixed high bits, so every part and segment count is drawn.
+      let seed = 1799;
+      const next = (bound: number) => {
+        seed = (seed + 0x6d_2b_79_f5) >>> 0;
+        let mixed = Math.imul(seed ^ (seed >>> 15), seed | 1);
+        mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+        return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296) * bound);
+      };
+      const drawnParts = new Set<number>();
+      const drawnCounts = new Set<number>();
+      const draw = () => {
+        const part = next(parts.length);
+        drawnParts.add(part);
+        return parts[part]!;
+      };
+      for (let index = 0; index < 4_000; index += 1) {
+        let token = draw();
+        const segments = 1 + next(4);
+        drawnCounts.add(segments);
+        for (let count = segments; count > 0; count -= 1) token += `${blanks[next(blanks.length)]!}${draw()}`;
+        const redacted = redactUrlCredentialsInToken(token);
+        expect(redactUrlCredentialsInToken(redacted), token).toBe(redacted);
+        const text = redactUrlCredentialsInText(token);
+        expect(redactUrlCredentialsInText(text), token).toBe(text);
+        for (const secret of token.match(/SE(?:%40)?CRET[0-9A-Z]/gu) ?? []) {
+          if (token.lastIndexOf("@") > token.indexOf(secret)) expect(redacted, token).not.toContain(secret);
+        }
+      }
+      expect(drawnParts.size).toBe(parts.length);
+      expect([...drawnCounts].sort()).toEqual([1, 2, 3, 4]);
+    });
+
+    it("registers a split URL's secret exactly as that URL given alone, and an unsplit token as main (Codex review rounds 2 to 7)", () => {
+      const echo = (argv: string[], text: string) => runWithUrlCredentialInvocation(argv, () => redactUrlCredentialsInText(text));
+      const secret = `qAB12CD${"z".repeat(65_533)}`;
+      for (const [prefix, url, text] of [
+        ["https://docs.test/help", "https://service:abcde@host", "failed for service:abcde"],
+        ["https://docs.test/help", "https://fixtureToken@host.test:8443/path@tag", "failed for fixtureToken or 8443/path"],
+        ["https://docs.test/help", "https://syntheticToken:@host.test/path@tag", "failed for syntheticToken"],
+        ["https://docs.test:443/\u0130", "https://u:\u03A312345@h", "echo \u03A312345"],
+        ["https://docs.test/help", "https://u:ab cd@h", "echo ab cd"],
+        ["https://docs.test/help", "https://abcde@host.test", "https://abcde"],
+        ["https://p.test:443/ab", `https://u:${secret}@h`, "echo AB12CD"],
+        ["https://host.invalid:443/ x", "https://u2:fakesecret2@two.invalid", "echo fakesecret2 see https://host.invalid:443/ x"],
+      ]) {
+        expect(echo([`${prefix} ${url}`], text), `${prefix} ${url}`).toBe(echo([url], text));
+      }
+      // The public prefix is never registered, so it survives every echo.
+      expect(echo(["https://host.invalid:443/ x https://u2:fakesecret2@two.invalid"], "see https://host.invalid:443/ x")).toBe("see https://host.invalid:443/ x");
+      // A token without a split registers byte for byte what main does.
+      for (const [argument, text, expected] of [
+        ["https://service:abcde@host", "failed for service:abcde", "failed for service:abcde"],
+        ["https://buildbot%40example.org:sample-pass@host.test", "buildbot restored", "buildbot restored"],
+        ["https://redact-stage@example.test:8443/path@tag", "failed for redact-stage", "failed for redact-stage"],
+        ["https://u:abcde\u03A3@h", "echo abcde\u03C2", "echo [redacted]"],
+        ["https://u:foo[REDACTED]bar@h", "echo foo[REDACTED]bar", "echo [redacted]"],
+        ["https://u:ab cd@h", "echo ab cd", "echo [redacted]"],
+      ]) {
+        expect(echo([argument], text), argument).toBe(expected);
+      }
+    });
+
+    it("registers a URL after a public prefix exactly as that URL given alone (Codex review rounds 6 and 7)", () => {
+      // The registry's contract is per URL: a split registers each later URL exactly as that URL alone, never
+      // the public prefix, and what main's wider span happened to cover beyond that secret is not part of it.
+      const prefixes = ["https://docs.test/help", "https://host.invalid:443/ x", "see https://docs.invalid/x and", "https://docs.test:443/\u0130"];
+      const urls = [
+        "https://u:SECRET1@two.invalid", "https://SECRET2@h/x", "https://user:SECRET3 more@host", "https://service:SECRT@host",
+        "https://SECRET4@host.test:8443/path@tag", "https://SECRET5:@host.test/path@tag", "https://u:\u03A3ECRET8@h",
+        "https://u:abcde\u03A3@host.test", "https://abcde@host.test", "https://u:l[reda,ECHOSECRET@host.test",
+      ];
+      for (const url of urls) {
+        const secret = /:\/\/(?:[^@\s]*:)?([^@]+)@/u.exec(url)![1]!;
+        for (const prefix of prefixes) {
+          for (const echo of [`echo ${secret}`, `echo ${secret.toLowerCase()}`, `x${secret.slice(0, 6)}y`, `echo ${url.slice(0, url.lastIndexOf("@"))}`]) {
+            const alone = runWithUrlCredentialInvocation([url], () => redactUrlCredentialsInText(echo));
+            const split = runWithUrlCredentialInvocation([`${prefix} ${url}`], () => redactUrlCredentialsInText(echo));
+            expect(split, `${prefix} ${url} :: ${echo}`).toBe(alone);
+          }
+        }
+      }
+    });
+
+    it("keeps every invocation secret main registered when no split is provable (Codex review round 1)", () => {
+      for (const [token, echo] of [
+        ["https://u:secret/part value://tail@host", "secret/part"],
+        ["'ssh://u:start%40hiddenpart value://tail@host'", "hiddenpart"],
+      ]) {
+        runWithUrlCredentialInvocation([token], () => expect(redactUrlCredentialsInText(`echo ${echo}`)).toBe("echo [redacted]"));
+      }
+      runWithUrlCredentialInvocation(["'ssh://fake-token value://@host.invalid'"], () => expect(invocationCarriesUrlCredentials()).toBe(true));
+      expect(() => assertIdentityWithoutUrlCredentials("'ssh://fake-token value://@host.invalid'", "--author")).toThrow("must not carry URL credentials");
+    });
+
+    it("stays linear over many public parts and many credential URLs", () => {
+      const parts = "see https://docs.invalid/x ".repeat(20_000);
+      const started = performance.now();
+      expect(redactUrlCredentialsInToken(`${parts}https://u:p@h`)).toBe(`${parts}https://[redacted]@h`);
+      expect(redactUrlCredentialsInToken("https://u:password@host ".repeat(20_000))).toBe("https://[redacted]@host ");
+      expect(performance.now() - started).toBeLessThan(2_000);
+    });
+
+    it("refuses an identity when any of its URLs carries userinfo", () => {
+      expect(() => assertIdentityWithoutUrlCredentials("https://host.invalid/ x https://u:p@two.invalid", "--author")).toThrow("must not carry URL credentials");
+      expect(() => assertIdentityWithoutUrlCredentials("see https://host.invalid/ and https://two.invalid/", "--author")).not.toThrow();
+    });
+  });
+
   it("documents the remaining conservative cost: anything not provably public is hidden", () => {
     expect(redactUrlCredentialsInToken("https://host:8080/a@b")).toBe(`https://${URL_CREDENTIAL_PLACEHOLDER}@b`);
     expect(redactUrlCredentialsInToken("Reminder: ping @bob")).toBe(`Reminder:${URL_CREDENTIAL_PLACEHOLDER}@bob`);

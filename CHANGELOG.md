@@ -4,9 +4,14 @@
 
 ### Fixed
 
+- GH-1798: an extension's own --after operand is read as a producer cursor, so the host drops the requested row contract and truncation flag and advises an impossible retry ([pm-gh1798](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1798.toon))
 - CI's shell-completion gate installs fish and zsh through apt at run time, so an Ubuntu mirror DNS outage fails a required check for every pull request ([pm-vo4p8i](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-vo4p8i.toon))
 - A merge to main while the daily Auto Release run is still preparing its sealed candidate costs that day's automatic cut: the push refuses by design and only a manual close of the blocker issue retries ([pm-td81nb](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-td81nb.toon))
 - Release reliability: skipped issue events count as failed blocker-retry attempts (118 of 123), and the primary morning-dispatcher path has no failure-rate policy (12/30 first attempts failed, none flagged) ([pm-riryrs](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-riryrs.toon))
+
+### Security
+
+- GH-1799: refusal recovery drops a public URL that precedes a separate credential URL in the same argument ([pm-gh1799](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1799.toon))
 
 ## 2026.11.29 - 2026-11-29
 

@@ -3185,7 +3185,14 @@ cannot shadow native dispatch; choose a distinct package action.
 
 Receipts and continuation cursors identify the canonical extension command.
 Resume with the returned cursor and the same semantic inputs; changed rows
-refuse stale continuation. A budget that cannot fit useful content returns the
+refuse stale continuation. A command may own an ordinary `--after` operand,
+such as a second snapshot file. The host treats that value as a producer
+cursor only when it carries the SDK query-cursor envelope that
+`paginateQueryRows` and `encodeQueryCursor` issue. Only then does the page get
+the sparse `continuation_contract` envelope. Any other value keeps the requested
+row contract and every first-page field
+([pm-gh1798](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1798.toon);
+tracker record excluded from npm). A budget that cannot fit useful content returns the
 shared `output_budget_exceeded` branch, and CLI exits 2. SDK consumers should
 check `isReadOutputBudgetExceeded` before treating the payload as their result.
 Packages can describe their own omitted groups with the existing
@@ -3685,9 +3692,18 @@ should remove URL credentials with the rule that the CLI and telemetry use
 ([pm-nhauur](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-nhauur.toon); tracker record excluded from npm).
 Apply `redactUrlCredentialsInToken(token)` to each argv token. Apply
 `redactUrlCredentialsInText(text)` to free text. Both replace the span between
-a token's first `:` and its last `@` with `URL_CREDENTIAL_PLACEHOLDER`
+a URL's first `:` and its last `@` with `URL_CREDENTIAL_PLACEHOLDER`
 (`[redacted]`). The token rule is complete for every spelling a URL parser
-normalizes, and it is idempotent. The text rule judges whitespace-delimited
+normalizes, and it is idempotent. A token with blanks keeps that one span, but
+it starts after the longest provably public prefix that ends before a word that
+starts a URL. Such a word has a scheme of two or more characters, then a colon
+and a slash or backslash. A slashless URL such as `https:u:p@h` keeps the one
+span. That prefix holds only words without a `:` or special-scheme URLs
+whose host, with at most a numeric port, a `/` ends inside the word, no tab or
+line break, and no possible userinfo of its own. So a public URL before a
+separate credential URL is kept
+([pm-gh1799](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1799.toon);
+tracker record excluded from npm). The text rule judges whitespace-delimited
 words. It first joins a URL whose authority opens with a `user:` prefix, or
 with a single-label username, across whitespace through the word that holds
 its last `@` or `%40`
