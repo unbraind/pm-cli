@@ -144,21 +144,22 @@ describe("conservative URL credential redaction (pm-nhauur, pm-5htunt)", () => {
       }
     });
 
-    it("registers what main registered, minus the provably public prefix (Codex review rounds 2 to 5)", () => {
+    it("registers a split URL's secret exactly as that URL given alone, and an unsplit token as main (Codex review rounds 2 to 7)", () => {
       const echo = (argv: string[], text: string) => runWithUrlCredentialInvocation(argv, () => redactUrlCredentialsInText(text));
-      // After a split the whole span of the URL after the prefix is registered, as main's one span covered it.
-      for (const [argument, text] of [
-        ["https://docs.test/help https://service:abcde@host", "failed for service:abcde"],
-        ["https://docs.test/help https://fixtureToken@host.test:8443/path@tag", "failed for fixtureToken"],
-        ["https://docs.test/help https://syntheticToken:@host.test/path@tag", "failed for syntheticToken"],
-        ["https://docs.test/help https://u:\u03A312345@host.test", "failed for u:\u03A312345"],
-        ["https://docs.test/help https://fixtureToken@host https://u:fake@other", "failed for fixtureToken"],
-        ["https://docs.test/help https://fixtureToken@[::1]/path@tag", "failed for fixtureToken"],
-        ["https://docs.test/help https://fixtureToken@host:000443/path@tag", "failed for fixtureToken"],
+      const secret = `qAB12CD${"z".repeat(65_533)}`;
+      for (const [prefix, url, text] of [
+        ["https://docs.test/help", "https://service:abcde@host", "failed for service:abcde"],
+        ["https://docs.test/help", "https://fixtureToken@host.test:8443/path@tag", "failed for fixtureToken or 8443/path"],
+        ["https://docs.test/help", "https://syntheticToken:@host.test/path@tag", "failed for syntheticToken"],
+        ["https://docs.test:443/\u0130", "https://u:\u03A312345@h", "echo \u03A312345"],
+        ["https://docs.test/help", "https://u:ab cd@h", "echo ab cd"],
+        ["https://docs.test/help", "https://abcde@host.test", "https://abcde"],
+        ["https://p.test:443/ab", `https://u:${secret}@h`, "echo AB12CD"],
+        ["https://host.invalid:443/ x", "https://u2:fakesecret2@two.invalid", "echo fakesecret2 see https://host.invalid:443/ x"],
       ]) {
-        expect(echo([argument], text), argument).toBe("failed for [redacted]");
+        expect(echo([`${prefix} ${url}`], text), `${prefix} ${url}`).toBe(echo([url], text));
       }
-      // The public prefix and the scheme after it are never registered, so they survive every echo.
+      // The public prefix is never registered, so it survives every echo.
       expect(echo(["https://host.invalid:443/ x https://u2:fakesecret2@two.invalid"], "see https://host.invalid:443/ x")).toBe("see https://host.invalid:443/ x");
       // A token without a split registers byte for byte what main does.
       for (const [argument, text, expected] of [
@@ -167,14 +168,15 @@ describe("conservative URL credential redaction (pm-nhauur, pm-5htunt)", () => {
         ["https://redact-stage@example.test:8443/path@tag", "failed for redact-stage", "failed for redact-stage"],
         ["https://u:abcde\u03A3@h", "echo abcde\u03C2", "echo [redacted]"],
         ["https://u:foo[REDACTED]bar@h", "echo foo[REDACTED]bar", "echo [redacted]"],
+        ["https://u:ab cd@h", "echo ab cd", "echo [redacted]"],
       ]) {
         expect(echo([argument], text), argument).toBe(expected);
       }
     });
 
-    it("protects a URL after a public prefix at least as well as that URL given alone (Codex review round 6)", () => {
-      // The registry's contract is per URL: what main's wider span happened to cover beyond a URL's own
-      // secret is not part of it, but a split never protects that secret less than the URL alone does.
+    it("registers a URL after a public prefix exactly as that URL given alone (Codex review rounds 6 and 7)", () => {
+      // The registry's contract is per URL: a split registers each later URL exactly as that URL alone, never
+      // the public prefix, and what main's wider span happened to cover beyond that secret is not part of it.
       const prefixes = ["https://docs.test/help", "https://host.invalid:443/ x", "see https://docs.invalid/x and", "https://docs.test:443/\u0130"];
       const urls = [
         "https://u:SECRET1@two.invalid", "https://SECRET2@h/x", "https://user:SECRET3 more@host", "https://service:SECRT@host",
@@ -187,7 +189,7 @@ describe("conservative URL credential redaction (pm-nhauur, pm-5htunt)", () => {
           for (const echo of [`echo ${secret}`, `echo ${secret.toLowerCase()}`, `x${secret.slice(0, 6)}y`, `echo ${url.slice(0, url.lastIndexOf("@"))}`]) {
             const alone = runWithUrlCredentialInvocation([url], () => redactUrlCredentialsInText(echo));
             const split = runWithUrlCredentialInvocation([`${prefix} ${url}`], () => redactUrlCredentialsInText(echo));
-            if (alone !== echo) expect(split, `${prefix} ${url} :: ${echo}`).not.toBe(echo);
+            expect(split, `${prefix} ${url} :: ${echo}`).toBe(alone);
           }
         }
       }

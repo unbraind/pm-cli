@@ -349,15 +349,14 @@ function userinfoSecretStart(userinfo: string): number {
 
 /**
  * The secret one token registers for the span the token rule found (pm-gh1799):
- * exactly the secret main's one span registered, the password or a bare
- * token's whole userinfo, minus any provably public prefix the token rule
- * split off and the scheme of the URL after it. A token without a split
- * registers byte for byte what main does.
+ * the password, or a bare token's whole userinfo, of that span alone. A token
+ * without a split registers byte for byte what main does. After a public
+ * prefix is split off, the later URL registers exactly what it registers when
+ * given alone, so its folding, fragment grid and exact-match entries are the
+ * same, and the prefix is never registered.
  */
 function registeredSecret(token: string, span: readonly [start: number, end: number]): string {
-  const whole = userinfoBounds(token)!;
-  const secretStart = whole[0] + userinfoSecretStart(token.slice(whole[0], whole[1]));
-  return token.slice(Math.max(secretStart, span[0]), span[1]);
+  return token.slice(span[0] + userinfoSecretStart(token.slice(span[0], span[1])), span[1]);
 }
 
 /** The lower-cased spellings of every secret the invocation's tokens may carry, and whether any carried one. */
