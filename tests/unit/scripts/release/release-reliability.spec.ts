@@ -261,8 +261,9 @@ describe("release reliability", () => {
     try {
       const summary = path.join(root, "summary.md");
       writeFileSync(summary, "");
-      const stub = script.replace(importLine, `const main = () => (${JSON.stringify(report)});`);
-      const child = spawnSync(process.execPath, ["--input-type=module"], { input: stub, encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: summary } });
+      // The stub is constant code; the report travels as data in the environment.
+      const stub = script.replace(importLine, "const main = () => JSON.parse(process.env.RELIABILITY_REPORT_FIXTURE);");
+      const child = spawnSync(process.execPath, ["--input-type=module"], { input: stub, encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: summary, RELIABILITY_REPORT_FIXTURE: JSON.stringify(report) } });
       expect(child.stderr).toBe("");
       expect(child.status).toBe(1);
       const text = readFileSync(summary, "utf8");
@@ -278,7 +279,7 @@ describe("release reliability", () => {
       ] as const) {
         const other = evaluateReleaseReliability([run(1, { outcome: "published" }), ...rows], { ...policy, morning_dispatcher: dispatcherPolicy }, now);
         writeFileSync(summary, "");
-        const rendered = spawnSync(process.execPath, ["--input-type=module"], { input: script.replace(importLine, `const main = () => (${JSON.stringify(other)});`), encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: summary } });
+        const rendered = spawnSync(process.execPath, ["--input-type=module"], { input: stub, encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: summary, RELIABILITY_REPORT_FIXTURE: JSON.stringify(other) } });
         expect(rendered.status).toBe(0);
         expect(readFileSync(summary, "utf8")).toContain(verdict);
       }
