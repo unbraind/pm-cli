@@ -86,6 +86,8 @@ describe("conservative URL credential redaction (pm-nhauur, pm-5htunt)", () => {
       ["a bare quoted token before a scheme-like word", "'ssh://fake-token value://@host.invalid'", "'ssh://[redacted]@host.invalid'"],
       ["a password holding a path before a later scheme", "https://u:secret/part value://tail@host", "https://[redacted]@host"],
       ["a wrapped URL whose suffix looks like another URL", "git:ssh://a@host/path/https://bot:pw https://x:y@remote", "git:[redacted]@remote"],
+      // Codex review round 2: two public URLs stay public, as each would alone.
+      ["a public URL before a public URL with an at sign in its path", "https://docs.test/help https://registry.test/pkg/@scope", "https://docs.test/help https://registry.test/pkg/@scope"],
       // CodeRabbit review round 1: a clock-shaped colon after a spaced username.
       ["a clock-shaped word after a spaced username", "https://service 12:34 https://tail@host", "https://[redacted]@host"],
     ])("judges each URL on its own: %s", (_label, token, expected) => {
@@ -135,6 +137,19 @@ describe("conservative URL credential redaction (pm-nhauur, pm-5htunt)", () => {
           if (token.lastIndexOf("@") > token.indexOf(secret)) expect(redacted, token).not.toContain(secret);
         }
       }
+    });
+
+    it("protects a split URL's own password within the registry's five-character bound (Codex review round 2)", () => {
+      // Registration covers each URL's own secret, never the public text before it; an echo that loses
+      // its separator keeps at most five consecutive secret characters, as for the same URL alone.
+      for (const argv of [["https://docs.test/help https://service:abcde@host"], ["https://service:abcde@host"]]) {
+        runWithUrlCredentialInvocation(argv, () => expect(redactUrlCredentialsInText("failed for service:abcde")).toBe("failed for service:abcde"));
+      }
+      runWithUrlCredentialInvocation(["ssh://u:secret://@Z9K2@real.test"], () => {
+        const echoed = redactUrlCredentialsInText("https://u:p value://@Z9K2 and secret://@Z9K2");
+        expect(echoed).toBe("https://[redacted]@Z9K2 and [redacted]");
+        expect(echoed).not.toMatch(/secret|:\/\/@Z9K2/u);
+      });
     });
 
     it("keeps every invocation secret main registered when no split is provable (Codex review round 1)", () => {
@@ -321,6 +336,8 @@ describe("conservative URL credential redaction (pm-nhauur, pm-5htunt)", () => {
     ["a later scheme", "note https://user:fake value://tail@host.invalid end", "note https://[redacted]@host.invalid end"],
     ["a later https URL with a path", "https://user:fake https://tail@host.invalid/x", "https://[redacted]@host.invalid/x"],
     ["two later schemes in one word", "https://user:fake value://https://tail@host", "https://[redacted]@host"],
+    // Codex review round 2: a nested opening is judged by main's own rule, so its userinfo may reach a later at sign.
+    ["a nested credential URL before a later at sign", "https://u:p@a more@b?next=https://v:q@c ops@example.org", "https://[redacted]@example.org"],
     // Codex review round 1: a credential URL nested in a consumed word's query still gets its own scan.
     ["a credential URL nested in the query of a consumed word", "https://u:first https://u@x/?next=https://u:secret\tmore@h", "https://[redacted]@h"],
     ["a spaced username whose password colon came first", "https://service account:pass value://x@host", "https://[redacted]@host"],

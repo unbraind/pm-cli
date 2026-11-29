@@ -127,6 +127,8 @@ function urlStarts(token: string): number[] {
 
 /** Start and end (exclusive, at that part's last `@`) of the possible userinfo span of each part of a token; only the last part can hold one. */
 function userinfoSpans(token: string): (readonly [start: number, end: number])[] {
+  // Userinfo always ends at a literal or encoded at sign, so a token without one has no span to look for.
+  if (!AT_OR_ENCODED_AT.test(token)) return [];
   const starts = urlStarts(token);
   const spans: (readonly [start: number, end: number])[] = [];
   starts.forEach((start, index) => {
