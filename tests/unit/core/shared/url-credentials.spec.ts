@@ -126,14 +126,26 @@ describe("conservative URL credential redaction (pm-nhauur, pm-5htunt)", () => {
         "'ssh://u:SECRETB%40hidden value://t@h'", "https://service 12:34 https://SECRETC@host",
       ];
       const blanks = [" ", " ", " ", "\t", "\n"];
+      // mulberry32: exact 32-bit arithmetic and well-mixed high bits, so every part and segment count is drawn.
       let seed = 1799;
       const next = (bound: number) => {
-        seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
-        return seed % bound;
+        seed = (seed + 0x6d_2b_79_f5) >>> 0;
+        let mixed = Math.imul(seed ^ (seed >>> 15), seed | 1);
+        mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+        return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296) * bound);
+      };
+      const drawnParts = new Set<number>();
+      const drawnCounts = new Set<number>();
+      const draw = () => {
+        const part = next(parts.length);
+        drawnParts.add(part);
+        return parts[part]!;
       };
       for (let index = 0; index < 4_000; index += 1) {
-        let token = parts[next(parts.length)]!;
-        for (let count = 1 + next(4); count > 0; count -= 1) token += `${blanks[next(blanks.length)]!}${parts[next(parts.length)]!}`;
+        let token = draw();
+        const segments = 1 + next(4);
+        drawnCounts.add(segments);
+        for (let count = segments; count > 0; count -= 1) token += `${blanks[next(blanks.length)]!}${draw()}`;
         const redacted = redactUrlCredentialsInToken(token);
         expect(redactUrlCredentialsInToken(redacted), token).toBe(redacted);
         const text = redactUrlCredentialsInText(token);
@@ -142,6 +154,8 @@ describe("conservative URL credential redaction (pm-nhauur, pm-5htunt)", () => {
           if (token.lastIndexOf("@") > token.indexOf(secret)) expect(redacted, token).not.toContain(secret);
         }
       }
+      expect(drawnParts.size).toBe(parts.length);
+      expect([...drawnCounts].sort()).toEqual([1, 2, 3, 4]);
     });
 
     it("registers a split URL's secret exactly as that URL given alone, and an unsplit token as main (Codex review rounds 2 to 7)", () => {
