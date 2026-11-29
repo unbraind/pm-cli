@@ -235,7 +235,9 @@ function isBranchBehindPushFailure(result) {
  * workflow prepares a fresh candidate; any other refusal returns to the caller.
  */
 function refuseAdvancedHostedPush(behind, pushGitOptions, provenance) {
-  const remote = git(["ls-remote", "origin", "HEAD"], { ...pushGitOptions, allowFailure: true });
+  // Bounded: a stalled peer reads as an unreadable head, so a behind refusal
+  // still records the advance instead of waiting out the job limit.
+  const remote = git(["ls-remote", "origin", "HEAD"], { ...pushGitOptions, allowFailure: true, timeout: 60_000 });
   const currentSha = remote.status === 0 ? /^([a-f\d]{40})\tHEAD$/mu.exec(remote.stdout)?.[1] ?? null : null;
   if (!behind && (currentSha === null || currentSha === provenance.source_sha)) return;
   recordDefaultBranchAdvanced({ sealedSha: provenance.source_sha, currentSha });

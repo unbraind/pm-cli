@@ -661,7 +661,7 @@ describe("run-release-pipeline", () => {
         expect(() => mod.pushReleaseRefs("v2026.6.18", {}, provenance)).toThrow(`sealed producer binding: the default branch advanced from ${"a".repeat(40)} to ${"c".repeat(40)}`);
         expect(runCommand).toHaveBeenCalledTimes(2);
         expect(runCommand).toHaveBeenCalledWith("git", ["push", "--atomic", "origin", "HEAD", "v2026.6.18"], expect.objectContaining({ allowFailure: true }));
-        expect(runCommand).toHaveBeenLastCalledWith("git", ["ls-remote", "origin", "HEAD"], expect.objectContaining({ allowFailure: true }));
+        expect(runCommand).toHaveBeenLastCalledWith("git", ["ls-remote", "origin", "HEAD"], expect.objectContaining({ allowFailure: true, timeout: 60000 }));
         expect(JSON.parse(fs.readFileSync(record, "utf8"))).toMatchObject({ kind: "default_branch_advanced", stage: "default-branch-advanced", sealed_sha: "a".repeat(40), current_sha: "c".repeat(40) });
       } finally {
         delete process.env.RELEASE_FAILURE_RECORD;

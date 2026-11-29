@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: ci,flaky-infra,github-actions,shell-completion
 created_at: "2026-11-11T16:44:27.983Z"
-updated_at: "2026-11-29T13:23:58.791Z"
+updated_at: "2026-11-29T13:26:09.644Z"
 closed_at: "2026-11-29T10:24:55.255Z"
 completed_at: "2026-11-29T10:24:55.255Z"
 author: "harness:claude-code"
@@ -16,7 +16,7 @@ parent: pm-u9d0
 risk: low
 confidence: high
 severity: medium
-resolution: "Gates (smokes) provisions fish and zsh in its own step, 'Provision fish and zsh for completion boundaries' (12-minute limit; the smokes leg's job limit is 30 minutes). It uses shells the runner image already ships. Otherwise it runs apt with Acquire::Retries=5 and Acquire::http::Timeout=30, making three update/install attempts with 20 s and 40 s backoff; every apt command runs as sudo timeout --kill-after=10, bounded by a five-minute phase deadline, and no backoff sleeps past it, so a stalled mirror falls through in time. Otherwise it installs Homebrew bottles: brew on PATH, or the linuxbrew prefix derived from the runner home root, with HOMEBREW_NO_AUTO_UPDATE. The checked brew --prefix bin directory is written to GITHUB_PATH only after fish and zsh are verified there. When every source fails, the step emits '::error title=Infrastructure: shell provisioning failed::' and exits 1. 'Verify native shell completion boundaries' now only runs tests/acceptance/shell-completion.mjs against the real binaries, so a failure there is always a completion-boundary regression. docs/REPOSITORY_TESTING.md documents the sources, the deadline and the error."
+resolution: "Gates (smokes) provisions fish and zsh in its own step, 'Provision fish and zsh for completion boundaries' (12-minute limit; the smokes leg's job limit is 30 minutes). It uses shells the runner image already ships. Otherwise it runs apt with Acquire::Retries=5 and Acquire::http::Timeout=30, making three update/install attempts with 20 s and 40 s backoff; every apt command runs as sudo timeout --kill-after=10, bounded by a five-minute phase deadline, and no backoff sleeps past it, so a stalled mirror falls through in time. Otherwise it installs Homebrew bottles: brew on PATH, or the linuxbrew prefix derived from the runner home root, with HOMEBREW_NO_AUTO_UPDATE; the install is bounded to 290 s and the prefix lookup to 25 s. The checked brew --prefix bin directory is written to GITHUB_PATH only after fish and zsh are verified there. When every source fails, the step emits '::error title=Infrastructure: shell provisioning failed::' and exits 1. 'Verify native shell completion boundaries' now only runs tests/acceptance/shell-completion.mjs against the real binaries, so a failure there is always a completion-boundary regression. docs/REPOSITORY_TESTING.md documents the sources, the deadline and the error."
 expected_result: One Ubuntu mirror outage no longer fails a required check; a total provisioning miss is reported as an infrastructure error apart from the completion verdict; the acceptance script still runs real fish and zsh.
 actual_result: "The ci-workflow-contract spec executes the provisioning script under bash -eo pipefail with stubbed apt, brew and sleep. Preinstalled shells need no apt call. apt recovers on the third attempt after sleeps of 20 and 40 s. After three apt failures, Homebrew bottles are installed and its bin path written. With no source, the Infrastructure annotation is printed with exit 1. actionlint 1.7.12 with shellcheck is clean."
 dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
