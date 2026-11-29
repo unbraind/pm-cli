@@ -1,0 +1,10 @@
+# actionlint configuration (pm-td81nb).
+# actionlint 1.7.12, the latest release, predates the concurrency `queue` key
+# that GitHub Actions added on 2026-05-07 (pending runs wait in line instead
+# of replacing each other). Ignore exactly that one diagnostic, only in the
+# workflow that declares it; every other check still runs. Remove this entry
+# once a pinned actionlint release accepts `queue`.
+paths:
+  .github/workflows/auto-release.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

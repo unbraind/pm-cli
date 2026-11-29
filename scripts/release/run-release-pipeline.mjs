@@ -224,24 +224,36 @@ function isBranchBehindPushFailure(result) {
   );
 }
 
+/**
+ * Refuse a hosted push whose default branch advanced past the sealed candidate.
+ *
+ * Expected when a merge lands while the run prepares its candidate, before or
+ * after sealing. Git words that refusal as behind (fetch first), or as a failed
+ * atomic transaction when the ref moves after it was advertised, so the default
+ * branch head read afterwards decides it structurally: any head other than the
+ * sealed source is an advance. The cause is recorded with both commits so the
+ * workflow prepares a fresh candidate; any other refusal returns to the caller.
+ */
+function refuseAdvancedHostedPush(behind, pushGitOptions, provenance) {
+  const remote = git(["ls-remote", "origin", "HEAD"], { ...pushGitOptions, allowFailure: true });
+  const currentSha = remote.status === 0 ? /^([a-f\d]{40})\tHEAD$/mu.exec(remote.stdout)?.[1] ?? null : null;
+  if (!behind && (currentSha === null || currentSha === provenance.source_sha)) return;
+  recordDefaultBranchAdvanced({ sealedSha: provenance.source_sha, currentSha });
+  fail(`Cannot rebase a hosted release after its sealed producer binding: the default branch advanced from ${provenance.source_sha} to ${currentSha ?? "an unread head"} after this run captured its candidate; prepare a new candidate from the advanced default branch.`);
+}
+
 export function pushReleaseRefs(tagName, gitOptions = {}, provenance = null) {
   const pushGitOptions = withReleasePushCredentials(gitOptions);
   const firstPush = git(["push", "--atomic", "origin", "HEAD", tagName], { ...pushGitOptions, allowFailure: true });
   if (firstPush.status === 0) {
     return { retried: false };
   }
-  if (!isBranchBehindPushFailure(firstPush)) {
+  const behind = isBranchBehindPushFailure(firstPush);
+  const hosted = provenance !== null && provenance.event !== "local";
+  if (hosted) refuseAdvancedHostedPush(behind, pushGitOptions, provenance);
+  if (!behind || hosted) {
     const detail = `${firstPush.stderr.trim()}\n${firstPush.stdout.trim()}`.trim();
     fail(`Command failed: git push --atomic origin HEAD ${tagName}\n${detail}`);
-  }
-  if (provenance !== null && provenance.event !== "local") {
-    // Expected when a merge lands while the run prepares its candidate, before
-    // or after sealing. Record that cause with both commits so the workflow can
-    // prepare a fresh candidate instead of reporting a generic push failure.
-    const remote = git(["ls-remote", "origin", "HEAD"], { ...pushGitOptions, allowFailure: true });
-    const currentSha = remote.status === 0 ? /^([a-f\d]{40})\tHEAD$/mu.exec(remote.stdout)?.[1] ?? null : null;
-    recordDefaultBranchAdvanced({ sealedSha: provenance.source_sha, currentSha });
-    fail(`Cannot rebase a hosted release after its sealed producer binding: the default branch advanced from ${provenance.source_sha} to ${currentSha ?? "an unread head"} after this run captured its candidate; prepare a new candidate from the advanced default branch.`);
   }
 
   console.warn("Release branch push was rejected because origin/main advanced; fetching and rebasing before retry.");

@@ -25,7 +25,7 @@ describe("re-prepare release", () => {
     const read = census([{ id: 7, display_title: "Auto Release (morning_dispatcher)" }]);
     expect(rePrepareRelease({ ...base, origin, read })).toEqual({ repository: "owner/repo", origin, day: "2026-11-29", outcome: "dispatched" });
     const listing = read.mock.calls[0]?.[0] ?? [];
-    expect(listing[1]).toBe("repos/owner/repo/actions/workflows/auto-release.yml/runs?event=workflow_dispatch&created=%3E%3D2026-11-29T00%3A00%3A00Z&per_page=100");
+    expect(listing[1]).toBe("repos/owner/repo/actions/workflows/auto-release.yml/runs?event=workflow_dispatch&branch=main&created=%3E%3D2026-11-29T00%3A00%3A00Z&per_page=100");
     expect(read).toHaveBeenLastCalledWith([
       "workflow", "run", "auto-release.yml", "--repo", "owner/repo", "--ref", "main",
       "-f", "push=true", "-f", "dry_run=false", "-f", "telemetry_mode=off", "-f", `trigger_origin=${RE_PREPARATION_ORIGIN}`,
@@ -33,9 +33,15 @@ describe("re-prepare release", () => {
   });
 
   it("never dispatches a second re-preparation on the same UTC day, whatever the earlier run's state", () => {
-    const read = census([{ id: 9, display_title: "Auto Release (re_preparation)", status: "queued" }]);
+    const read = census([{ id: 9, head_branch: "main", display_title: "Auto Release (re_preparation)", status: "queued" }]);
     expect(rePrepareRelease({ ...base, origin: "morning_dispatcher", read })).toMatchObject({ outcome: "already_attempted", previous_run_id: 9 });
     expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("spends no allowance on a re-preparation dispatched on another branch", () => {
+    const read = census([{ id: 10, head_branch: "test/workflow", display_title: "Auto Release (re_preparation)", status: "completed" }]);
+    expect(rePrepareRelease({ ...base, origin: "morning_dispatcher", read }).outcome).toBe("dispatched");
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it.each([RE_PREPARATION_ORIGIN, "operator", undefined])("refuses origin %s without reading or dispatching", (origin) => {

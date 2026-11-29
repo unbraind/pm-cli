@@ -154,14 +154,16 @@ function recordDeclaredOrigin(run, origins, policy) {
 
 /**
  * Judge the morning dispatcher, the primary release path, against its own
- * declared policy. Its violations are distinct from the native schedule's and
- * travel with the failing stages that produced them.
+ * declared policy. Its violation is distinct from the native schedule's and
+ * travels with the failing stages that produced it. The rate is judged only
+ * once the window holds min_completed_runs attempts: the timer intentionally
+ * dispatches nothing when the native cron already released, so a thin sample
+ * is not a failure, and missing releases stay the native policy's finding.
  */
 function dispatcherVerdict(summary, policy) {
-  const violations = [];
-  if (summary.completed < policy.min_completed_runs) violations.push("dispatcher_insufficient_completed_runs");
-  if (summary.failure_rate !== null && summary.failure_rate > policy.max_failure_rate) violations.push("dispatcher_failure_rate");
-  return { ...summary, policy, ok: violations.length === 0, violations };
+  const rateJudged = summary.completed >= policy.min_completed_runs;
+  const violations = rateJudged && summary.failure_rate > policy.max_failure_rate ? ["dispatcher_failure_rate"] : [];
+  return { ...summary, policy, rate_judged: rateJudged, ok: violations.length === 0, violations };
 }
 
 /**

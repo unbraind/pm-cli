@@ -101,7 +101,8 @@ describe("release reliability", () => {
 
   it("does not turn no data or unfinished runs into healthy zero failure", () => {
     expect(evaluateReleaseReliability([], policy, now)).toMatchObject({ ok: false, failure_rate: null });
-    expect(evaluateReleaseReliability([], policy, now).violations).toContain("dispatcher_insufficient_completed_runs");
+    expect(evaluateReleaseReliability([], policy, now).violations).not.toContain("dispatcher_failure_rate");
+    expect(evaluateReleaseReliability([], policy, now).dispatcher).toMatchObject({ rate_judged: false, ok: true, failure_rate: null });
     const report = evaluateReleaseReliability([run(1, { status: "in_progress", conclusion: null })], policy, now);
     expect(report.completed).toBe(0);
     expect(report.pending).toBe(1);
@@ -228,13 +229,14 @@ describe("release reliability", () => {
     expect(report.violations).toEqual(["dispatcher_failure_rate"]);
     expect(report.ok).toBe(false);
     expect(report.dispatcher).toMatchObject({
-      completed: 4, failed: 3, failure_rate: 3 / 4, ok: false, violations: ["dispatcher_failure_rate"],
+      completed: 4, failed: 3, failure_rate: 3 / 4, ok: false, rate_judged: true, violations: ["dispatcher_failure_rate"],
       policy: strict.morning_dispatcher,
       failure_stages: { "sentry-telemetry-gate": 2, "producer-binding-or-push": 1 },
     });
-    const thin = evaluateReleaseReliability([run(1, { outcome: "published" }), dispatched(2)], strict, now);
-    expect(thin.violations).toEqual(["dispatcher_insufficient_completed_runs"]);
-    expect(thin.dispatcher).toMatchObject({ ok: false, failure_rate: 0 });
+    // Below the minimum the rate is not judged: the timer dispatches nothing on days the native cron released.
+    const thin = evaluateReleaseReliability([run(1, { outcome: "published" }), failing(2, "x"), dispatched(3)], strict, now);
+    expect(thin.violations).toEqual([]);
+    expect(thin.dispatcher).toMatchObject({ ok: true, rate_judged: false, failure_rate: 0.5 });
     const atThreshold = evaluateReleaseReliability([
       run(1, { outcome: "published" }), failing(2, "x"), dispatched(3),
     ], { ...policy, morning_dispatcher: { max_failure_rate: 0.5, min_completed_runs: 2 } }, now);
@@ -270,6 +272,16 @@ describe("release reliability", () => {
       expect(text).toContain("pm-riryrs.toon");
       expect(text).toContain('"blocker_retry":{"completed":0,"failed":0,"skipped":1,"failure_rate":null');
       expect(text).toContain("Policy findings: dispatcher_failure_rate");
+      for (const [dispatcherPolicy, rows, verdict] of [
+        [{ max_failure_rate: 0.5, min_completed_runs: 1 }, [run(5, { event: "workflow_dispatch", trigger_origin: "morning_dispatcher", outcome: "published" })], "Morning dispatcher verdict: pass (failure rate 0 against max 0.5"],
+        [{ max_failure_rate: 0.1, min_completed_runs: 5 }, [], "Morning dispatcher verdict: rate not judged (sample below minimum) (failure rate null against max 0.1 over at least 5 attempts;"],
+      ] as const) {
+        const other = evaluateReleaseReliability([run(1, { outcome: "published" }), ...rows], { ...policy, morning_dispatcher: dispatcherPolicy }, now);
+        writeFileSync(summary, "");
+        const rendered = spawnSync(process.execPath, ["--input-type=module"], { input: script.replace(importLine, `const main = () => (${JSON.stringify(other)});`), encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: summary } });
+        expect(rendered.status).toBe(0);
+        expect(readFileSync(summary, "utf8")).toContain(verdict);
+      }
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });

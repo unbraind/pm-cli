@@ -670,6 +670,32 @@ describe("run-release-pipeline", () => {
     });
 
     it.each([
+      { name: "a stale-ref atomic transaction refusal with an advanced head", head: "c", advanced: true },
+      { name: "an unrelated refusal while the head still equals the sealed source", head: "a", advanced: false },
+      { name: "an unrelated refusal whose head cannot be read", head: null, advanced: false },
+    ])("judges a hosted push failure by the default branch head: $name", async ({ head, advanced }) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "pm-advanced-"));
+      const record = path.join(root, "record.json");
+      process.env.RELEASE_FAILURE_RECORD = record;
+      try {
+        const runCommand = vi.fn((_command: string, args: string[]) => {
+          if (args[0] === "ls-remote") return head === null ? { status: 128, stdout: "", stderr: "unreachable" } : { status: 0, stdout: `${head.repeat(40)}\tHEAD\n`, stderr: "" };
+          return { status: 1, stdout: "", stderr: "! [remote rejected] HEAD -> main (cannot lock ref 'refs/heads/main': is at ccc but expected aaa)\nerror: atomic transaction failed" };
+        });
+        mockUtils(runCommand);
+        const mod = await harness.importModuleStable<PipelineModule>(SCRIPT);
+        const provenance = createReleaseProvenance("v2026.6.18", "a".repeat(40), "b".repeat(40), { GITHUB_EVENT_NAME: "workflow_dispatch", RELEASE_TRIGGER_ORIGIN: "morning_dispatcher", GITHUB_RUN_ID: "42", GITHUB_RUN_ATTEMPT: "1", GITHUB_REPOSITORY: "owner/project" });
+        expect(() => mod.pushReleaseRefs("v2026.6.18", {}, provenance)).toThrow(advanced ? "the default branch advanced from" : "Command failed: git push --atomic origin HEAD v2026.6.18");
+        expect(fs.existsSync(record)).toBe(advanced);
+        if (advanced) expect(JSON.parse(fs.readFileSync(record, "utf8"))).toMatchObject({ sealed_sha: "a".repeat(40), current_sha: "c".repeat(40) });
+        expect(runCommand.mock.calls.some(([, args]) => args[0] === "rebase")).toBe(false);
+      } finally {
+        delete process.env.RELEASE_FAILURE_RECORD;
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it.each([
       { status: 2, stdout: "" },
       { status: 0, stdout: "not a ref listing\n" },
     ])("records an unreadable default-branch head as null after a sealed refusal (%o)", async (remote) => {

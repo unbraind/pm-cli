@@ -443,24 +443,34 @@ jobs:
       - name: Provision fish and zsh for completion boundaries
         if: matrix.gate == 'smokes'
         # pm-vo4p8i: one Ubuntu mirror DNS outage must not fail a required
-        # check. Use shells the image ships, else apt with retries, else
-        # Homebrew bottles; a total miss is an infrastructure error, reported
-        # apart from the completion-boundary verdict below.
-        timeout-minutes: 12
+        # check. Use shells the image ships, else apt with retries under a
+        # hard 7-minute deadline, else Homebrew bottles; a total miss is an
+        # infrastructure error, reported apart from the completion verdict.
+        timeout-minutes: 15
         run: |
           set -uo pipefail
           provisioned=""
           if command -v fish >/dev/null 2>&1 && command -v zsh >/dev/null 2>&1; then
             provisioned="runner image"
           fi
+          # A stalled mirror must not spend the time Homebrew needs.
+          apt_deadline=$((SECONDS + 420))
+          apt_bounded() {
+            local left=$((apt_deadline - SECONDS))
+            (( left > 0 )) || return 124
+            timeout "${left}" sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 "$@"
+          }
           for attempt in 1 2 3; do
             [[ -n "${provisioned}" ]] && break
-            if sudo apt-get -o Acquire::Retries=5 update \
-              && sudo apt-get -o Acquire::Retries=5 install --yes --no-install-recommends fish zsh; then
+            if apt_bounded update && apt_bounded install --yes --no-install-recommends fish zsh; then
               provisioned="apt"
               break
             fi
             echo "apt provisioning attempt ${attempt} of 3 failed."
+            if (( SECONDS >= apt_deadline )); then
+              echo "apt phase deadline reached; trying Homebrew bottles."
+              break
+            fi
             [[ "${attempt}" -lt 3 ]] && sleep $((attempt * 20))
           done
           if [[ -z "${provisioned}" ]]; then
@@ -471,8 +481,10 @@ jobs:
             if [[ -z "${brew_bin}" && -x "${linuxbrew_bin}" ]]; then
               brew_bin="${linuxbrew_bin}"
             fi
-            if [[ -n "${brew_bin}" ]] && HOMEBREW_NO_AUTO_UPDATE=1 "${brew_bin}" install fish zsh; then
-              echo "$("${brew_bin}" --prefix)/bin" >> "${GITHUB_PATH}"
+            if [[ -n "${brew_bin}" ]] && HOMEBREW_NO_AUTO_UPDATE=1 "${brew_bin}" install fish zsh \
+              && brew_prefix="$("${brew_bin}" --prefix)" \
+              && [[ -x "${brew_prefix}/bin/fish" && -x "${brew_prefix}/bin/zsh" ]]; then
+              echo "${brew_prefix}/bin" >> "${GITHUB_PATH}"
               provisioned="Homebrew bottles"
             fi
           fi

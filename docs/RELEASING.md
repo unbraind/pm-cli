@@ -132,15 +132,21 @@ the sealed candidate, because that would publish a tree the gates never judged.
 
 The refusal records its own failure stage, `default-branch-advanced`, naming
 the sealed source commit and the default branch head read after the refusal
-(recorded as null when that read fails). Every other push failure keeps
+(recorded as null when that read fails). The head decides it structurally:
+Git reports a ref that moved after it was advertised as a failed atomic
+transaction rather than as behind, so any hosted push refusal whose head
+differs from the sealed source counts as an advance. Every other push failure keeps
 `producer-binding-or-push`. For the three automatic origins
 (`native_schedule`, `morning_dispatcher` and `blocker_retry`) the run then
 dispatches one fresh candidate from the advanced default branch with origin
 `re_preparation`, `push=true` and production telemetry policy. The fresh run
 repeats every pre-push gate and the same-day guard, and closes the day's
 blocker issue when it publishes. The bound is one re-preparation per UTC day:
-the dispatch first lists the day's Auto Release dispatches and refuses when a
-`re_preparation` run already exists, whatever its state. A re-preparation never
+the dispatch first lists the day's default-branch Auto Release dispatches and
+refuses when a `re_preparation` run already exists, whatever its state. A
+dispatch on another branch is a workflow test and spends no allowance. GitHub's
+run history is the durable record; even a duplicate dispatch could not publish
+twice, because the same-day guard admits one release per UTC day. A re-preparation never
 dispatches another, so a second advance during it fails closed into the open
 blocker issue, which then reports `re_preparation: not_eligible`. The blocker
 issue always reports the re-preparation outcome (`dispatched`,
@@ -149,10 +155,12 @@ issue always reports the re-preparation outcome (`dispatched`,
 
 The fresh run waits behind the failing run in the release job's concurrency
 group. The group is declared on the job, not the workflow, so an issue event
-the job guard skips never enters it and cannot replace a pending release run;
-before this change, three unrelated issue closes on 2026-11-15 each cancelled
-the pending run within two seconds. A newer guarded run (a blocker close)
-still replaces a pending one, and either path prepares a fresh candidate.
+the job guard skips never enters it; before this change, three unrelated issue
+closes on 2026-11-15 each cancelled the pending run within two seconds. The
+group also sets `queue: max` (GitHub Actions, 2026-05-07), so guarded runs such
+as a blocker close or an operator dispatch wait in line instead of replacing a
+pending re-preparation. actionlint 1.7.12 predates that key, so
+`.github/actionlint.yaml` ignores exactly that diagnostic in this one workflow.
 Operator dispatches never re-prepare; they are rerun by hand.
 
 ### Hosted release policy

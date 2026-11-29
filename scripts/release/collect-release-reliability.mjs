@@ -79,13 +79,17 @@ export function collectReleaseReliability(repository, policy, now, read = github
   validateReliabilityPolicy(policy);
   const end = new Date(now);
   const start = new Date(end.getTime() - policy.window_days * 86_400_000).toISOString();
-  const query = new URLSearchParams({ per_page: "100", created: `${start}..${end.toISOString()}` });
+  // Only default-branch runs are release attempts; a dispatch on a feature
+  // branch is a workflow test and never enters any series (pm-riryrs).
+  const defaultBranch = JSON.parse(read(["api", `repos/${repository}`])).default_branch;
+  if (typeof defaultBranch !== "string" || defaultBranch === "") throw new Error("Missing repository default branch.");
+  const query = new URLSearchParams({ per_page: "100", branch: defaultBranch, created: `${start}..${end.toISOString()}` });
   const listed = completePages(read(["api", `repos/${repository}/actions/workflows/auto-release.yml/runs?${query}`, "--paginate", "--slurp"]), "workflow_runs");
   const root = mkdtempSync(path.join(tmpdir(), "pm-release-reliability-"));
   const releaseCleanup = registerTempCleanup(root);
   try {
     const runs = listed.map((run) => originalAttempt(run, repository, read, root));
-    return { ...evaluateReleaseReliability(runs, policy, now), repository, census_complete: true };
+    return { ...evaluateReleaseReliability(runs, policy, now), repository, default_branch: defaultBranch, census_complete: true };
   } finally {
     rmSync(root, { recursive: true, force: true });
     releaseCleanup();

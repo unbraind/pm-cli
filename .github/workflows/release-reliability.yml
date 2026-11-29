@@ -58,7 +58,7 @@ jobs:
             "(PM owners: [pm-e70zh5](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-e70zh5.toon), " +
             "[pm-44u3wt](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-44u3wt.toon))\n\n" +
             `Morning dispatcher attempts: ${report.dispatcher.completed}; failed: ${report.dispatcher.failed}; pending: ${report.dispatcher.pending}; skipped (non-attempts): ${report.dispatcher.skipped}\n\n` +
-            `Morning dispatcher verdict: ${report.dispatcher.ok ? "pass" : report.dispatcher.violations.join(", ")} ` +
+            `Morning dispatcher verdict: ${report.dispatcher.rate_judged ? (report.dispatcher.ok ? "pass" : report.dispatcher.violations.join(", ")) : "rate not judged (sample below minimum)"} ` +
             `(failure rate ${report.dispatcher.failure_rate} against max ${report.dispatcher.policy.max_failure_rate} over at least ${report.dispatcher.policy.min_completed_runs} attempts; ` +
             "PM owner: [pm-riryrs](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-riryrs.toon))\n\n" +
             `Morning dispatcher failing stages: ${JSON.stringify(report.dispatcher.failure_stages)}\n\n` +

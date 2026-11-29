@@ -24,11 +24,15 @@ Missing samples yield an insufficient-data failure, never a healthy zero rate.
 The morning dispatcher is the primary release path, so the policy's
 `morning_dispatcher` block gives it its own `max_failure_rate` and
 `min_completed_runs` (also 10% and seven). The same evaluator judges it over the
-same window and reports `dispatcher_failure_rate` or
-`dispatcher_insufficient_completed_runs`, distinct from the native schedule's
-findings. The report's `dispatcher` object carries that verdict (`ok`,
-`violations`, `policy`) beside its failing stages, so a red dispatcher names
-the gates that failed it. The native schedule policy is unchanged.
+same window and reports `dispatcher_failure_rate`, distinct from the native
+schedule's findings. The rate is judged only once the window holds
+`min_completed_runs` dispatcher attempts (`rate_judged`): the timer dispatches
+nothing on days the native cron already released, so a thin sample is not a
+failure, and a day with no release at all remains the native policy's
+`missing_scheduled_run`. The report's `dispatcher` object carries that verdict
+(`ok`, `rate_judged`, `violations`, `policy`) beside its failing stages, so a
+red dispatcher names the gates that failed it. The native schedule policy is
+unchanged.
 
 Dispatch delay measures `created_at` against the nearest preceding nominal
 daily occurrence. Queue delay separately measures `run_started_at - created_at`.
@@ -50,8 +54,10 @@ It preserves every historical exception and fails on new or changed drift.
 
 ## Evidence and denominator
 
-The collector paginates Auto Release runs over an explicit half-open UTC window
-and checks returned counts and unique IDs. It retrieves attempt 1
+The collector paginates default-branch Auto Release runs over an explicit
+half-open UTC window and checks returned counts and unique IDs. It reads the
+default branch from the repository and fails closed without one; a dispatch on
+another branch is a workflow test and enters no series. It retrieves attempt 1
 when a run was rerun. A later successful attempt, manual dispatch, issue recovery,
 or closed blocker cannot change the original scheduled failure. Pending runs
 are listed separately; all completed non-success conclusions count as failures,

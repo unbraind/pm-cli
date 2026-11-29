@@ -144,6 +144,57 @@ function expectExactValidationCacheSteps(
   }
 }
 
+/** One shell-provisioning scenario for the CI step (pm-vo4p8i). */
+type ProvisioningScenario = { shells: boolean; aptFailures: number; stall: boolean; brew: string; prefixShells: boolean };
+
+/**
+ * Execute the provisioning step under GitHub's default bash -eo pipefail with
+ * stubbed apt, timeout, sleep and Homebrew. Stubs shadow the host: command -v
+ * answers only what the scenario provides, and a stalled mirror advances the
+ * shell's SECONDS clock past the apt deadline.
+ */
+async function runProvisioning(root: string, script: string, scenario: ProvisioningScenario) {
+  const githubPath = path.join(root, "github-path");
+  await writeFile(githubPath, "");
+  const home = path.join(root, "homes", "runner");
+  await mkdir(home, { recursive: true });
+  const cellar = path.join(root, "cellar", "bin");
+  await mkdir(cellar, { recursive: true });
+  if (scenario.prefixShells) {
+    for (const shell of ["fish", "zsh"]) await writeFile(path.join(cellar, shell), "#!/bin/sh\n", { mode: 0o755 });
+  }
+  if (scenario.brew === "prefix") {
+    const prefixBin = path.join(root, "homes", "linuxbrew", ".linuxbrew", "bin");
+    await mkdir(prefixBin, { recursive: true });
+    await writeFile(path.join(prefixBin, "brew"), `#!/usr/bin/env bash\nprintf 'brew %s (prefix)\\n' "$*" >> calls\n[[ "$1" == --prefix ]] && printf '%s\\n' "$BREW_CELLAR"\nexit 0\n`, { mode: 0o755 });
+  }
+  return spawnSync("bash", ["-eo", "pipefail", "-s"], {
+    cwd: root, encoding: "utf8", timeout: 10_000,
+    env: { ...process.env, HOME: home, GITHUB_PATH: githubPath, APT_FAILURES: String(scenario.aptFailures), BREW_CELLAR: path.dirname(cellar) },
+    input: `apt_calls=0
+    command() {
+      if [[ "$1" == -v ]]; then
+        case "$2" in
+          fish|zsh) ${scenario.shells ? "printf '%s\\n' \"$2\"; return 0" : "return 1"} ;;
+          brew) ${scenario.brew === "path" ? "printf 'brew\\n'; return 0" : "return 1"} ;;
+        esac
+      fi
+      builtin command "$@"
+    }
+    timeout() { printf 'timeout %s\\n' "$1" >> calls; shift; "$@"; }
+    sudo() {
+      case " $* " in
+        *" update "*) apt_calls=$((apt_calls + 1)); printf 'apt %s\\n' "$apt_calls" >> calls; ${scenario.stall ? "SECONDS=$((SECONDS + 500)); return 100" : "(( apt_calls > APT_FAILURES ))"} ;;
+        *) printf 'install %s\\n' "$*" >> calls ;;
+      esac
+    }
+    sleep() { printf 'sleep %s\\n' "$1" >> calls; }
+    brew() { printf 'brew %s\\n' "$*" >> calls; [[ "$1" == --prefix ]] && printf '%s\\n' "$BREW_CELLAR"; return 0; }
+    : > calls
+    ${script}`,
+  });
+}
+
 describe("GitHub workflow contract", () => {
   it("keeps the README Codecov badge pinned to the default branch", async () => {
     const readmePath = path.resolve(repoRoot, "README.md");
@@ -1617,9 +1668,12 @@ describe("GitHub workflow contract", () => {
       path.join(repoRoot, ".github/workflows/auto-release.yml"), "utf8",
     )) as { on: { workflow_dispatch: { inputs: { trigger_origin: { options: string[] } } } }; jobs: { "auto-release": { steps: Array<{ name: string; id?: string; if?: string; run?: string; env?: Record<string, string> }> } } };
     expect(workflow.on.workflow_dispatch.inputs.trigger_origin.options).toEqual(["operator", "morning_dispatcher", "re_preparation"]);
-    // A guarded-out issue event must never enter the group and replace a pending re-preparation.
+    // A guarded-out issue event never enters the group, and guarded-in runs queue instead of
+    // replacing a pending re-preparation; actionlint ignores only the queue key it predates.
     expect(workflow).not.toHaveProperty("concurrency");
-    expect((workflow.jobs["auto-release"] as unknown as { concurrency: unknown }).concurrency).toEqual({ group: "auto-release-${{ github.workflow }}", "cancel-in-progress": false });
+    expect((workflow.jobs["auto-release"] as unknown as { concurrency: unknown }).concurrency).toEqual({ group: "auto-release-${{ github.workflow }}", "cancel-in-progress": false, queue: "max" });
+    const lint = parse(await readFile(path.join(repoRoot, ".github/actionlint.yaml"), "utf8")) as { paths: Record<string, { ignore: string[] }> };
+    expect(lint.paths).toEqual({ ".github/workflows/auto-release.yml": { ignore: ['unexpected key "queue" for "concurrency" section'] } });
     const steps = workflow.jobs["auto-release"].steps;
     const names = steps.map((step) => step.name);
     const rePrepare = steps.find((step) => step.id === "re_prepare");
@@ -1715,52 +1769,30 @@ describe("GitHub workflow contract", () => {
     expect(names.indexOf("Verify native shell completion boundaries")).toBe(names.indexOf("Provision fish and zsh for completion boundaries") + 1);
     // The off-PATH Homebrew prefix is derived from the runner's home root, never a literal home path.
     expect(provision?.run).toContain('linuxbrew_bin="$(dirname "${HOME}")/linuxbrew/.linuxbrew/bin/brew"');
-    for (const scenario of [
-      { name: "image ships both shells", shells: true, aptFailures: 0, brew: false, prefix: false, status: 0, source: "runner image", apt: 0, sleeps: [] as number[] },
-      { name: "apt recovers on the third attempt", shells: false, aptFailures: 2, brew: false, prefix: false, status: 0, source: "apt", apt: 3, sleeps: [20, 40] },
-      { name: "Homebrew bottles after three apt failures", shells: false, aptFailures: 3, brew: true, prefix: false, status: 0, source: "Homebrew bottles", apt: 3, sleeps: [20, 40] },
-      { name: "Homebrew off PATH in the linuxbrew prefix", shells: false, aptFailures: 3, brew: true, prefix: true, status: 0, source: "Homebrew bottles", apt: 3, sleeps: [20, 40] },
-      { name: "infrastructure error when every source fails", shells: false, aptFailures: 3, brew: false, prefix: false, status: 1, source: "", apt: 3, sleeps: [20, 40] },
-    ]) {
+    const scenarios = [
+      { name: "image ships both shells", shells: true, aptFailures: 0, stall: false, brew: "none", prefixShells: true, status: 0, source: "runner image", apt: 0, sleeps: [] as number[] },
+      { name: "apt recovers on the third attempt", shells: false, aptFailures: 2, stall: false, brew: "none", prefixShells: true, status: 0, source: "apt", apt: 3, sleeps: [20, 40] },
+      { name: "Homebrew bottles after three apt failures", shells: false, aptFailures: 3, stall: false, brew: "path", prefixShells: true, status: 0, source: "Homebrew bottles", apt: 3, sleeps: [20, 40] },
+      { name: "Homebrew off PATH in the linuxbrew prefix", shells: false, aptFailures: 3, stall: false, brew: "prefix", prefixShells: true, status: 0, source: "Homebrew bottles", apt: 3, sleeps: [20, 40] },
+      { name: "a stalled mirror reaches the apt deadline and falls through to Homebrew", shells: false, aptFailures: 3, stall: true, brew: "path", prefixShells: true, status: 0, source: "Homebrew bottles", apt: 1, sleeps: [] },
+      { name: "a Homebrew prefix without the shells is not exported", shells: false, aptFailures: 3, stall: false, brew: "path", prefixShells: false, status: 1, source: "", apt: 3, sleeps: [20, 40] },
+      { name: "infrastructure error when every source fails", shells: false, aptFailures: 3, stall: false, brew: "none", prefixShells: true, status: 1, source: "", apt: 3, sleeps: [20, 40] },
+    ];
+    for (const scenario of scenarios) {
       await withTempDir("pm-shell-provision-", async (root) => {
-        const githubPath = path.join(root, "github-path");
-        await writeFile(githubPath, "");
-        const home = path.join(root, "homes", "runner");
-        await mkdir(home, { recursive: true });
-        if (scenario.prefix) {
-          const prefixBin = path.join(root, "homes", "linuxbrew", ".linuxbrew", "bin");
-          await mkdir(prefixBin, { recursive: true });
-          await writeFile(path.join(prefixBin, "brew"), `#!/usr/bin/env bash\nprintf 'brew %s (prefix)\\n' "$*" >> calls\n[[ "$1" == --prefix ]] && printf '/opt/brew\\n'\nexit 0\n`, { mode: 0o755 });
-        }
-        const script = provision?.run ?? "";
-        const result = spawnSync("bash", ["-eo", "pipefail", "-s"], {
-          cwd: root, encoding: "utf8", timeout: 10_000,
-          env: { ...process.env, HOME: home, GITHUB_PATH: githubPath, APT_FAILURES: String(scenario.aptFailures) },
-          // Stubs shadow the host: command -v answers only what the scenario provides.
-          input: `apt_calls=0
-          command() {
-            if [[ "$1" == -v ]]; then
-              case "$2" in
-                fish|zsh) ${scenario.shells ? "printf '%s\\n' \"$2\"; return 0" : "return 1"} ;;
-                brew) ${scenario.brew && !scenario.prefix ? "printf 'brew\\n'; return 0" : "return 1"} ;;
-              esac
-            fi
-            builtin command "$@"
-          }
-          sudo() { if [[ "$4" == update ]]; then apt_calls=$((apt_calls + 1)); printf 'apt %s\\n' "$apt_calls" >> calls; (( apt_calls > APT_FAILURES )); else printf 'install %s\\n' "$*" >> calls; fi; }
-          sleep() { printf 'sleep %s\\n' "$1" >> calls; }
-          brew() { printf 'brew %s\\n' "$*" >> calls; [[ "$1" == --prefix ]] && printf '/opt/brew\\n'; return 0; }
-          : > calls
-          ${script}`,
-        });
+        const result = await runProvisioning(root, provision?.run ?? "", scenario);
         const calls = await readFile(path.join(root, "calls"), "utf8");
         expect(result.status, `${scenario.name}: ${result.stderr}`).toBe(scenario.status);
         expect(calls.match(/^apt \d+$/gmu) ?? [], scenario.name).toHaveLength(scenario.apt);
         expect([...calls.matchAll(/^sleep (\d+)$/gmu)].map((match) => Number(match[1])), scenario.name).toEqual(scenario.sleeps);
-        if (scenario.apt > scenario.aptFailures) expect(calls).toContain("install apt-get -o Acquire::Retries=5 install --yes --no-install-recommends fish zsh");
-        expect(calls.includes("brew install fish zsh"), scenario.name).toBe(scenario.brew);
-        expect(calls.includes("brew install fish zsh (prefix)"), scenario.name).toBe(scenario.prefix);
-        expect(await readFile(githubPath, "utf8")).toBe(scenario.brew ? "/opt/brew/bin\n" : "");
+        // Every apt command runs under the phase deadline, never unbounded.
+        for (const match of calls.matchAll(/^timeout (\S+)$/gmu)) expect(Number(match[1]), scenario.name).toBeGreaterThan(0);
+        if (scenario.apt > scenario.aptFailures) expect(calls).toContain("install apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install --yes --no-install-recommends fish zsh");
+        expect(calls.includes("brew install fish zsh"), scenario.name).toBe(scenario.brew !== "none");
+        expect(calls.includes("brew install fish zsh (prefix)"), scenario.name).toBe(scenario.brew === "prefix");
+        const exported = scenario.status === 0 && scenario.brew !== "none" ? `${path.join(root, "cellar")}/bin\n` : "";
+        expect(await readFile(path.join(root, "github-path"), "utf8"), scenario.name).toBe(exported);
+        if (scenario.stall) expect(result.stdout).toContain("apt phase deadline reached; trying Homebrew bottles.");
         if (scenario.status === 0) expect(result.stdout).toContain(`Provisioned fish and zsh from ${scenario.source}.`);
         else expect(result.stdout).toContain("::error title=Infrastructure: shell provisioning failed::");
       });
