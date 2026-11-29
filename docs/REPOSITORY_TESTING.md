@@ -267,11 +267,12 @@ The shell-completion proof needs real `fish` and `zsh` binaries, so `Gates
 (smokes)` provisions them in a separate step first
 ([pm-vo4p8i](../.agents/pm/issues/pm-vo4p8i.toon)). It uses shells the runner
 image already ships, otherwise apt with `Acquire::Retries=5` and three attempts
-with backoff under a hard seven-minute deadline (so a stalled mirror leaves
+with backoff under a hard five-minute deadline (so a stalled mirror leaves
 time for the fallback; each command runs under `sudo timeout --kill-after=10`
 sized to the remaining budget, and no backoff sleeps past the deadline), otherwise Homebrew bottles, which do not depend on the
 Ubuntu mirrors. The Homebrew bin directory is exported only after both shells
-are verified there. When every source fails, the step reports an
+are verified there. The smokes leg alone has a 30-minute job limit (others keep
+20), so the fallback fits beside the leg's usual twelve minutes. When every source fails, the step reports an
 `Infrastructure: shell provisioning failed` error and the job is safe to rerun.
 A failure in `Verify native shell completion boundaries` itself is always a
 completion-boundary regression.

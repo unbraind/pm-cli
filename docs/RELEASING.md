@@ -161,10 +161,18 @@ group also sets `queue: max` (GitHub Actions, 2026-05-07), so guarded runs such
 as a blocker close or an operator dispatch wait in line instead of replacing a
 pending re-preparation. actionlint 1.7.12 predates that key, so
 `.github/actionlint.yaml` ignores exactly that diagnostic in this one workflow.
-Operator dispatches never re-prepare; they are rerun by hand. A manual
-dispatch declaring `morning_dispatcher` or `re_preparation` enters same-day
-recovery only with `push=true` and `dry_run=false`, so a dry run never
-dispatches `release.yml` for an existing tag.
+Operator dispatches never re-prepare; they are rerun by hand.
+
+**Trust boundary for declared origins.** `morning_dispatcher` and
+`re_preparation` are declarations reserved for the morning timer and for the
+workflow itself. A dispatch may carry one only as a publishing default-branch
+run (`push=true`, `dry_run=false`, ref = default branch); the job guard skips
+every other such dispatch. A mislabeled rehearsal therefore cannot enter
+same-day recovery, open or update the blocker issue, spend the day's
+re-preparation allowance or count as a dispatcher attempt, because skipped runs
+are non-attempts in [Release Reliability](RELEASE_RELIABILITY.md). Rehearse with
+`trigger_origin=operator`. The same-day target step repeats the publishing
+check as defense in depth.
 
 ### Hosted release policy
 

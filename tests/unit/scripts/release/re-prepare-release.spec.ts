@@ -38,6 +38,11 @@ describe("re-prepare release", () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
+  it("spends no allowance on a re-preparation the job guard skipped", () => {
+    const read = census([{ id: 11, head_branch: "main", display_title: "Auto Release (re_preparation)", status: "completed", conclusion: "skipped" }]);
+    expect(rePrepareRelease({ ...base, origin: "native_schedule", read }).outcome).toBe("dispatched");
+  });
+
   it("spends no allowance on a re-preparation dispatched on another branch", () => {
     const read = census([{ id: 10, head_branch: "test/workflow", display_title: "Auto Release (re_preparation)", status: "completed" }]);
     expect(rePrepareRelease({ ...base, origin: "morning_dispatcher", read }).outcome).toBe("dispatched");

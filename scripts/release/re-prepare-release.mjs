@@ -33,7 +33,8 @@ function github(args) {
  * The census lists every default-branch workflow_dispatch Auto Release run
  * created since the start of the current UTC day. Any default-branch run
  * already declared as a re-preparation, whatever its state, spends the day's
- * allowance; a dispatch on another branch is a workflow test and spends none.
+ * allowance; a dispatch on another branch is a workflow test and spends none,
+ * and a run the job guard skipped (a non-publishing dispatch) attempted nothing.
  */
 export function rePrepareRelease({ repository, origin, defaultBranch, now = new Date(), read = github }) {
   if (typeof repository !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*\/[a-zA-Z0-9][a-zA-Z0-9_.-]*$/u.test(repository)) {
@@ -45,7 +46,7 @@ export function rePrepareRelease({ repository, origin, defaultBranch, now = new 
   if (!ELIGIBLE_ORIGINS.has(origin)) return { ...result, outcome: "not_eligible" };
   const query = new URLSearchParams({ event: "workflow_dispatch", branch: defaultBranch, created: `>=${day}T00:00:00Z`, per_page: "100" });
   const runs = completePages(read(["api", `repos/${repository}/actions/workflows/auto-release.yml/runs?${query}`, "--paginate", "--slurp"]), "workflow_runs");
-  const previous = runs.find((run) => run.head_branch === defaultBranch && run.display_title === `Auto Release (${RE_PREPARATION_ORIGIN})`);
+  const previous = runs.find((run) => run.head_branch === defaultBranch && run.conclusion !== "skipped" && run.display_title === `Auto Release (${RE_PREPARATION_ORIGIN})`);
   if (previous !== undefined) return { ...result, outcome: "already_attempted", previous_run_id: previous.id };
   read([
     "workflow", "run", "auto-release.yml", "--repo", repository, "--ref", defaultBranch,

@@ -1399,7 +1399,7 @@ describe("GitHub workflow contract", () => {
       "issues: write",
       "concurrency:",
       "cancel-in-progress: false",
-      "if: \"${{ github.event_name != 'issues' || (github.actor != 'github-actions[bot]' && github.event.issue.title == 'Auto Release blocked: scheduled run failed' && github.event.issue.user.login == 'github-actions[bot]') }}\"",
+      "if: \"${{ (github.event_name != 'issues' || (github.actor != 'github-actions[bot]' && github.event.issue.title == 'Auto Release blocked: scheduled run failed' && github.event.issue.user.login == 'github-actions[bot]')) && (github.event_name != 'workflow_dispatch' || inputs.trigger_origin == 'operator' || (inputs.push && !inputs.dry_run && github.ref_name == github.event.repository.default_branch)) }}\"",
       PINNED_ACTIONS.checkout,
       "persist-credentials: false",
       PINNED_ACTIONS.pnpmSetup,
@@ -1709,6 +1709,31 @@ describe("GitHub workflow contract", () => {
     }
   });
 
+  it("runs a dispatch declaring an automatic origin only as a publishing default-branch run", async () => {
+    const workflow = parse(await readFile(
+      path.join(repoRoot, ".github/workflows/auto-release.yml"), "utf8",
+    )) as { jobs: { "auto-release": { if: string } } };
+    const guard = workflow.jobs["auto-release"].if.replace(/^\$\{\{\s*|\s*\}\}$/gu, "");
+    const issue = { title: "Auto Release blocked: scheduled run failed", user: { login: "github-actions[bot]" } };
+    const cases = [
+      ["schedule", "", true, false, "main", true],
+      ["workflow_dispatch", "morning_dispatcher", true, false, "main", true],
+      ["workflow_dispatch", "re_preparation", true, false, "main", true],
+      ["workflow_dispatch", "re_preparation", true, true, "main", false],
+      ["workflow_dispatch", "re_preparation", false, false, "main", false],
+      ["workflow_dispatch", "morning_dispatcher", true, false, "test/workflow", false],
+      ["workflow_dispatch", "operator", false, true, "test/workflow", true],
+      ["issues", "", true, false, "main", true],
+    ] as const;
+    for (const [event, origin, push, dryRun, ref, runs] of cases) {
+      const context = {
+        github: { event_name: event, actor: "maintainer", ref_name: ref, event: { issue, repository: { default_branch: "main" } } },
+        inputs: { trigger_origin: origin, push, dry_run: dryRun },
+      };
+      expect(Boolean(runInNewContext(guard, context, { timeout: 1000 })), `${event}/${origin}/push=${push}/dry_run=${dryRun}/${ref}`).toBe(runs);
+    }
+  });
+
   it("enters same-day recovery only for publishing automatic dispatches", async () => {
     const workflow = parse(await readFile(
       path.join(repoRoot, ".github/workflows/auto-release.yml"), "utf8",
@@ -1795,7 +1820,7 @@ describe("GitHub workflow contract", () => {
       { name: "Homebrew bottles after three apt failures", shells: false, aptFailures: 3, stall: 0, brew: "path", prefixShells: true, status: 0, source: "Homebrew bottles", apt: 3, sleeps: [20, 40] },
       { name: "Homebrew off PATH in the linuxbrew prefix", shells: false, aptFailures: 3, stall: 0, brew: "prefix", prefixShells: true, status: 0, source: "Homebrew bottles", apt: 3, sleeps: [20, 40] },
       { name: "a stalled mirror reaches the apt deadline and falls through to Homebrew", shells: false, aptFailures: 3, stall: 500, brew: "path", prefixShells: true, status: 0, source: "Homebrew bottles", apt: 1, sleeps: [] },
-      { name: "a backoff that would cross the deadline is skipped", shells: false, aptFailures: 3, stall: 405, brew: "path", prefixShells: true, status: 0, source: "Homebrew bottles", apt: 1, sleeps: [] },
+      { name: "a backoff that would cross the deadline is skipped", shells: false, aptFailures: 3, stall: 285, brew: "path", prefixShells: true, status: 0, source: "Homebrew bottles", apt: 1, sleeps: [] },
       { name: "a Homebrew prefix without the shells is not exported", shells: false, aptFailures: 3, stall: 0, brew: "path", prefixShells: false, status: 1, source: "", apt: 3, sleeps: [20, 40] },
       { name: "infrastructure error when every source fails", shells: false, aptFailures: 3, stall: 0, brew: "none", prefixShells: true, status: 1, source: "", apt: 3, sleeps: [20, 40] },
     ];
@@ -1812,7 +1837,7 @@ describe("GitHub workflow contract", () => {
         for (const [, grace, seconds] of bounded) {
           expect(grace).toBe("--kill-after=10");
           expect(Number(seconds), scenario.name).toBeGreaterThan(0);
-          expect(Number(seconds) + 10, scenario.name).toBeLessThanOrEqual(420);
+          expect(Number(seconds) + 10, scenario.name).toBeLessThanOrEqual(300);
         }
         if (scenario.apt > scenario.aptFailures) expect(calls).toContain("apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install --yes --no-install-recommends fish zsh");
         expect(calls.includes("brew install fish zsh"), scenario.name).toBe(scenario.brew !== "none");
