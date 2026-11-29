@@ -467,11 +467,13 @@ jobs:
               break
             fi
             echo "apt provisioning attempt ${attempt} of 3 failed."
-            if (( SECONDS >= apt_deadline )); then
+            backoff=$((attempt * 20))
+            # Never sleep past the deadline: that time belongs to Homebrew.
+            if (( SECONDS + backoff >= apt_deadline )); then
               echo "apt phase deadline reached; trying Homebrew bottles."
               break
             fi
-            [[ "${attempt}" -lt 3 ]] && sleep $((attempt * 20))
+            [[ "${attempt}" -lt 3 ]] && sleep "${backoff}"
           done
           if [[ -z "${provisioned}" ]]; then
             # Hosted Ubuntu images ship Homebrew off PATH, in the linuxbrew

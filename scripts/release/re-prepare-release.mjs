@@ -70,10 +70,18 @@ export function main(env = process.env, read = github) {
   return report;
 }
 
-/* c8 ignore start -- the entrypoint guard is exercised through main() directly. */
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  const report = main();
-  console.log(JSON.stringify(report));
-  if (report.outcome === "unavailable") process.exitCode = 1;
+/**
+ * Command-line contract: print the report and return the exit status. An
+ * unavailable census or dispatch exits 1 so the workflow step shows the
+ * failure; every decided outcome exits 0.
+ */
+export function cli(env = process.env, read = github, write = (line) => console.log(line)) {
+  const report = main(env, read);
+  write(JSON.stringify(report));
+  return report.outcome === "unavailable" ? 1 : 0;
 }
-/* c8 ignore stop */
+
+/* c8 ignore next 3 -- the entrypoint guard; the spec also runs the real script as a child process. */
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  process.exitCode = cli();
+}

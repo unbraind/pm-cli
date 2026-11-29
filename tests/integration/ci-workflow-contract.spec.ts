@@ -145,7 +145,7 @@ function expectExactValidationCacheSteps(
 }
 
 /** One shell-provisioning scenario for the CI step (pm-vo4p8i). */
-type ProvisioningScenario = { shells: boolean; aptFailures: number; stall: boolean; brew: string; prefixShells: boolean };
+type ProvisioningScenario = { shells: boolean; aptFailures: number; stall: number; brew: string; prefixShells: boolean };
 
 /**
  * Execute the provisioning step under GitHub's default bash -eo pipefail with
@@ -184,7 +184,7 @@ async function runProvisioning(root: string, script: string, scenario: Provision
     timeout() { printf 'timeout %s\\n' "$1" >> calls; shift; "$@"; }
     sudo() {
       case " $* " in
-        *" update "*) apt_calls=$((apt_calls + 1)); printf 'apt %s\\n' "$apt_calls" >> calls; ${scenario.stall ? "SECONDS=$((SECONDS + 500)); return 100" : "(( apt_calls > APT_FAILURES ))"} ;;
+        *" update "*) apt_calls=$((apt_calls + 1)); printf 'apt %s\\n' "$apt_calls" >> calls; ${scenario.stall > 0 ? `SECONDS=$((SECONDS + ${scenario.stall})); return 100` : "(( apt_calls > APT_FAILURES ))"} ;;
         *) printf 'install %s\\n' "$*" >> calls ;;
       esac
     }
@@ -1770,13 +1770,14 @@ describe("GitHub workflow contract", () => {
     // The off-PATH Homebrew prefix is derived from the runner's home root, never a literal home path.
     expect(provision?.run).toContain('linuxbrew_bin="$(dirname "${HOME}")/linuxbrew/.linuxbrew/bin/brew"');
     const scenarios = [
-      { name: "image ships both shells", shells: true, aptFailures: 0, stall: false, brew: "none", prefixShells: true, status: 0, source: "runner image", apt: 0, sleeps: [] as number[] },
-      { name: "apt recovers on the third attempt", shells: false, aptFailures: 2, stall: false, brew: "none", prefixShells: true, status: 0, source: "apt", apt: 3, sleeps: [20, 40] },
-      { name: "Homebrew bottles after three apt failures", shells: false, aptFailures: 3, stall: false, brew: "path", prefixShells: true, status: 0, source: "Homebrew bottles", apt: 3, sleeps: [20, 40] },
-      { name: "Homebrew off PATH in the linuxbrew prefix", shells: false, aptFailures: 3, stall: false, brew: "prefix", prefixShells: true, status: 0, source: "Homebrew bottles", apt: 3, sleeps: [20, 40] },
-      { name: "a stalled mirror reaches the apt deadline and falls through to Homebrew", shells: false, aptFailures: 3, stall: true, brew: "path", prefixShells: true, status: 0, source: "Homebrew bottles", apt: 1, sleeps: [] },
-      { name: "a Homebrew prefix without the shells is not exported", shells: false, aptFailures: 3, stall: false, brew: "path", prefixShells: false, status: 1, source: "", apt: 3, sleeps: [20, 40] },
-      { name: "infrastructure error when every source fails", shells: false, aptFailures: 3, stall: false, brew: "none", prefixShells: true, status: 1, source: "", apt: 3, sleeps: [20, 40] },
+      { name: "image ships both shells", shells: true, aptFailures: 0, stall: 0, brew: "none", prefixShells: true, status: 0, source: "runner image", apt: 0, sleeps: [] as number[] },
+      { name: "apt recovers on the third attempt", shells: false, aptFailures: 2, stall: 0, brew: "none", prefixShells: true, status: 0, source: "apt", apt: 3, sleeps: [20, 40] },
+      { name: "Homebrew bottles after three apt failures", shells: false, aptFailures: 3, stall: 0, brew: "path", prefixShells: true, status: 0, source: "Homebrew bottles", apt: 3, sleeps: [20, 40] },
+      { name: "Homebrew off PATH in the linuxbrew prefix", shells: false, aptFailures: 3, stall: 0, brew: "prefix", prefixShells: true, status: 0, source: "Homebrew bottles", apt: 3, sleeps: [20, 40] },
+      { name: "a stalled mirror reaches the apt deadline and falls through to Homebrew", shells: false, aptFailures: 3, stall: 500, brew: "path", prefixShells: true, status: 0, source: "Homebrew bottles", apt: 1, sleeps: [] },
+      { name: "a backoff that would cross the deadline is skipped", shells: false, aptFailures: 3, stall: 405, brew: "path", prefixShells: true, status: 0, source: "Homebrew bottles", apt: 1, sleeps: [] },
+      { name: "a Homebrew prefix without the shells is not exported", shells: false, aptFailures: 3, stall: 0, brew: "path", prefixShells: false, status: 1, source: "", apt: 3, sleeps: [20, 40] },
+      { name: "infrastructure error when every source fails", shells: false, aptFailures: 3, stall: 0, brew: "none", prefixShells: true, status: 1, source: "", apt: 3, sleeps: [20, 40] },
     ];
     for (const scenario of scenarios) {
       await withTempDir("pm-shell-provision-", async (root) => {
@@ -1792,7 +1793,7 @@ describe("GitHub workflow contract", () => {
         expect(calls.includes("brew install fish zsh (prefix)"), scenario.name).toBe(scenario.brew === "prefix");
         const exported = scenario.status === 0 && scenario.brew !== "none" ? `${path.join(root, "cellar")}/bin\n` : "";
         expect(await readFile(path.join(root, "github-path"), "utf8"), scenario.name).toBe(exported);
-        if (scenario.stall) expect(result.stdout).toContain("apt phase deadline reached; trying Homebrew bottles.");
+        if (scenario.stall > 0) expect(result.stdout).toContain("apt phase deadline reached; trying Homebrew bottles.");
         if (scenario.status === 0) expect(result.stdout).toContain(`Provisioned fish and zsh from ${scenario.source}.`);
         else expect(result.stdout).toContain("::error title=Infrastructure: shell provisioning failed::");
       });

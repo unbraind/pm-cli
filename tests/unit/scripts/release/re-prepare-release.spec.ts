@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { main, RE_PREPARATION_ORIGIN, rePrepareRelease } from "../../../../scripts/release/re-prepare-release.mjs";
+import { cli, main, RE_PREPARATION_ORIGIN, rePrepareRelease } from "../../../../scripts/release/re-prepare-release.mjs";
 
 const transport = vi.hoisted(() => vi.fn());
 vi.mock("node:child_process", () => ({ execFileSync: transport }));
@@ -72,6 +72,24 @@ describe("re-prepare release", () => {
       expect(readFileSync(output, "utf8")).toBe("outcome=dispatched\noutcome=unavailable\noutcome=unavailable\n");
       expect(main({ ...env, GITHUB_OUTPUT: "", RELEASE_TRIGGER_ORIGIN: "operator" }, census([])).outcome).toBe("not_eligible");
     } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("exits 1 only when the census or dispatch was unavailable, through the function and the real entrypoint", async () => {
+    const lines: string[] = [];
+    const env = { GITHUB_REPOSITORY: "owner/repo", RELEASE_TRIGGER_ORIGIN: "morning_dispatcher", DEFAULT_BRANCH: "main" };
+    expect(cli(env, census([]), (line) => lines.push(line))).toBe(0);
+    expect(cli(env, vi.fn(() => { throw new Error("HTTP 502"); }), (line) => lines.push(line))).toBe(1);
+    expect(lines.map((line) => JSON.parse(line).outcome)).toEqual(["dispatched", "unavailable"]);
+    const { spawnSync } = await vi.importActual<typeof import("node:child_process")>("node:child_process");
+    const script = path.resolve("scripts/release/re-prepare-release.mjs");
+    const run = (extra: Record<string, string>) => spawnSync(process.execPath, [script], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", DEFAULT_BRANCH: "main", ...extra } });
+    const skipped = run({ GITHUB_REPOSITORY: "owner/repo", RELEASE_TRIGGER_ORIGIN: "operator" });
+    expect(skipped.status).toBe(0);
+    expect(JSON.parse(skipped.stdout)).toMatchObject({ outcome: "not_eligible" });
+    const refused = run({ GITHUB_REPOSITORY: "../bad", RELEASE_TRIGGER_ORIGIN: "morning_dispatcher" });
+    expect(refused.status).toBe(1);
+    expect(JSON.parse(refused.stdout)).toEqual({ outcome: "unavailable", error: "Invalid repository." });
+    expect(cli({ ...env, RELEASE_TRIGGER_ORIGIN: "operator" }, census([]))).toBe(0);
   });
 
   it("uses a bounded gh transport by default", () => {
