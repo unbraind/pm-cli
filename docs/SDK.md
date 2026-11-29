@@ -3701,11 +3701,6 @@ whose host, with at most a numeric port, a `/` ends inside the word, no tab or
 line break, and no possible userinfo of its own. So a public URL before a
 separate credential URL is kept
 ([pm-gh1799](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1799.toon);
-tracker record excluded from npm). Free text reads a `user:password` whose
-separator has not come yet through a later word that starts a URL, from after
-that word's scheme. So
-`https://user:secret value://tail@host` loses its whole userinfo
-([pm-9arkag](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-9arkag.toon);
 tracker record excluded from npm). The text rule judges whitespace-delimited
 words. It first joins a URL whose authority opens with a `user:` prefix, or
 with a single-label username, across whitespace through the word that holds

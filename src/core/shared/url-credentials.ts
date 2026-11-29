@@ -72,11 +72,16 @@ function userinfoBounds(token: string): readonly [start: number, end: number] | 
   return start === at || provablyWithoutUserinfo(token, colon) ? undefined : [start, at];
 }
 
+/** Whether text is a dotted or `localhost` host with a port a URL parser accepts (at most 65535). */
+function isHostAndValidPort(text: string): boolean {
+  return text.length <= HOST_PORT_MAX_LENGTH && HOST_PORT.test(text) && Number(text.slice(text.lastIndexOf(":") + 1)) <= 65_535;
+}
+
 /**
  * Whether a word provably holds no userinfo that could continue past it
  * (pm-gh1799): it has no `:`, or it is a special-scheme URL whose authority a
  * `/` inside the word ends, holds no `@` or `%`, and is a host with at most a
- * dotted or `localhost` host's numeric port (`https://host.invalid:443/x`),
+ * dotted or `localhost` host's valid port (`https://host.invalid:443/x`),
  * with no nested URL after it. The token rule's own exemption reads the same
  * shape as public, apart from that port.
  */
@@ -89,7 +94,7 @@ function closedWord(word: string): boolean {
   const authorityEnd = word.indexOf("/", authority);
   if (authorityEnd < 0) return false;
   const host = word.slice(authority, authorityEnd);
-  if (/[@%]/u.test(host) || (host.includes(":") && !(host.length <= HOST_PORT_MAX_LENGTH && HOST_PORT.test(host)))) return false;
+  if (/[@%]/u.test(host) || (host.includes(":") && !isHostAndValidPort(host))) return false;
   return !/[:%]|[/\\][/\\]/u.test(word.slice(authorityEnd));
 }
 
@@ -114,7 +119,7 @@ function urlStarts(token: string): number[] {
   for (const match of token.matchAll(/\S+/gu)) {
     const word = match[0];
     if (/[\t\r\n]/u.test(token.slice(previousEnd, match.index))) closed = false;
-    if (closed && match.index > 0 && embeddedSchemePrefixEnd(word, undefined) > 0) {
+    if (closed && match.index > 0 && wordStartsUrl(word)) {
       // A part with a possible userinfo of its own stays joined to the rest, whose span then covers it.
       if (userinfoBounds(token.slice(starts.at(-1), match.index)) === undefined) starts.push(match.index);
       else closed = false;
@@ -342,18 +347,35 @@ function userinfoSecret(userinfo: string): string {
   return colon >= 0 && colon < userinfo.length - 1 ? userinfo.slice(colon + 1) : userinfo;
 }
 
-function describeInvocation(argv: readonly string[]): InvocationCredentials {
+/**
+ * Every secret a possible userinfo span may hold: its own, and the bare token
+ * that ends at the last separator before its first colon, because that colon
+ * may be a host's port (`token@host:8443/path@tag` holds the token `token`
+ * or the password `8443/path`; pm-gh1799).
+ */
+function userinfoSecrets(userinfo: string): string[] {
+  const colon = userinfo.indexOf(":");
+  const bare = colon <= 0 ? -1 : Math.max(userinfo.lastIndexOf("@", colon), lastEncodedAtIndex(userinfo, colon - 1));
+  return bare > 0 ? [userinfoSecret(userinfo), userinfo.slice(0, bare)] : [userinfoSecret(userinfo)];
+}
+
+/** The lower-cased spellings of every secret the invocation's tokens may carry, and whether any carried one. */
+function invocationSecretSpellings(argv: readonly string[]): { carried: boolean; spellings: string[] } {
   const unique = new Set<string>();
   let carried = false;
   for (const token of argv) {
     for (const [start, end] of userinfoSpans(token)) {
       carried = true;
-      for (const spelling of spanSpellings(userinfoSecret(token.slice(start, end)))) {
-        unique.add(lowerPreservingLength(spelling));
+      for (const secret of userinfoSecrets(token.slice(start, end))) {
+        for (const spelling of spanSpellings(secret)) unique.add(lowerPreservingLength(spelling));
       }
     }
   }
-  const spellings = [...unique];
+  return { carried, spellings: [...unique] };
+}
+
+function describeInvocation(argv: readonly string[]): InvocationCredentials {
+  const { carried, spellings } = invocationSecretSpellings(argv);
   // Fragments start every `stride` positions and are at least `stride` wide, so
   // consecutive matches still chain across any echoed run. A run then exposes
   // at most fragmentLength + stride - 2 characters, which is 5 for stride 1.
@@ -444,8 +466,6 @@ interface SpacedOpening {
   closer: string | undefined;
   /** A WHATWG special scheme, whose authority a `/` or `\\` ends; any other (`ssh:`) reads userinfo across them, as OpenSSH does. */
   special: boolean;
-  /** Whether the opening word's authority already holds a separator, so its password may have ended there. */
-  terminated: boolean;
 }
 
 /** WHATWG special schemes, whose authority ends at a slash or backslash. */
@@ -482,13 +502,13 @@ function spacedUserinfoOpening(word: string, droppedBlankAfter = false): SpacedO
   const special = SPECIAL_SCHEMES.has(word.slice(schemeStart, colon).toLowerCase());
   let start = colon + 1;
   while (start < word.length && (word[start] === "/" || word[start] === "\\")) start += 1;
-  if (start === word.length) return { kind: "pending", closer, special, terminated: false };
+  if (start === word.length) return { kind: "pending", closer, special };
   const authority = neutralizeEscapedQuotes(word.slice(start), closer);
   // A special scheme's authority ends at a path, query or fragment, so no later word can hold its userinfo.
   if (authority.startsWith("[") || (special && /[/\\?#]/u.test(authority)) || closingDelimiterAt(authority, closer) >= 0) return undefined;
   // A special scheme's authority with a query or fragment was refused above; OpenSSH reads userinfo across them.
   const kind = authorityOpening(authority, droppedBlankAfter);
-  return kind === undefined ? undefined : { kind, closer, special, terminated: kind === "user" && AT_OR_ENCODED_AT.test(authority) };
+  return kind === undefined ? undefined : { kind, closer, special };
 }
 
 /** Closers that only end a URL at the end of a word, after which only punctuation or emphasis follows; inside a word they are data (`pa)ss`). */
@@ -658,16 +678,13 @@ function spacedUserinfoEnd(text: string, from: number, opening: SpacedOpening, s
   let colonSeen = opening.kind === "user";
   // A colon that a space follows (`account: secret`) is weaker evidence, because prose writes `support: me@x`.
   let spacedColonSeen = false;
-  // A password whose separator has not come yet holds a later word's scheme as text (pm-gh1799).
-  let separatorSeen = opening.terminated || seed >= 0;
   for (let words = 0; words < SPACED_USERINFO_MAX_WORDS && index < limit; words += 1) {
     const bounds = nextWord(text, index, limit);
     if (bounds === undefined) break;
     // Three code units past the bound complete a `%40` or `%^40` that starts inside it.
-    const read = readAuthorityWord(text.slice(bounds[0], Math.min(bounds[1], limit + 3)), limit - bounds[0], opening, colonSeen && !separatorSeen);
+    const read = readAuthorityWord(text.slice(bounds[0], Math.min(bounds[1], limit + 3)), limit - bounds[0], opening);
     if (read.startsUrl) break;
     if (endsUserinfo(read, colonSeen, spacedColonSeen)) end = bounds[1];
-    separatorSeen ||= read.separator;
     const dropped = /[\t\r\n]/u.test(text[bounds[1]] ?? "");
     colonSeen ||= read.colon || (read.trailingColon && dropped);
     spacedColonSeen ||= read.trailingColon;
@@ -720,7 +737,7 @@ const CLOCK_TIME = /^\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[AaPp][Mm])?[.,;:!?)
  * a scheme and its `:` (`https://…`), read back from that `:` so a long word
  * costs one pass.
  */
-function readAuthorityWord(rawWord: string, maxStart: number, opening: SpacedOpening, continuesPassword = false): {
+function readAuthorityWord(rawWord: string, maxStart: number, opening: SpacedOpening): {
   startsUrl: boolean;
   separator: boolean;
   colonBeforeSeparator: boolean;
@@ -730,10 +747,7 @@ function readAuthorityWord(rawWord: string, maxStart: number, opening: SpacedOpe
   closedByOpener: boolean;
   endsAuthority: boolean;
 } {
-  const neutral = neutralizeEscapedQuotes(rawWord, opening.closer);
-  // An open password reads a word that starts a URL from after its scheme, which is password text there.
-  const skipped = continuesPassword ? embeddedSchemePrefixEnd(neutral, opening.closer) : 0;
-  const word = neutral.slice(skipped);
+  const word = neutralizeEscapedQuotes(rawWord, opening.closer);
   // Only a special scheme's authority ends at a path, query or fragment delimiter; OpenSSH reads
   // `ssh://a/b@host` as user `a/b`.
   const delimiter = opening.special ? word.search(/[/\\?#]/u) : -1;
@@ -741,10 +755,10 @@ function readAuthorityWord(rawWord: string, maxStart: number, opening: SpacedOpe
   const closed = closingDelimiterAt(beforePath, opening.closer);
   const scheme = word.search(/:[/\\]/u);
   const authority = closed < 0 ? beforePath : beforePath.slice(0, closed);
-  const last = Math.min(authority.length, maxStart - skipped) - 1;
+  const last = Math.min(authority.length, maxStart) - 1;
   const separator = last < 0 ? -1 : Math.max(authority.lastIndexOf("@", last), lastEncodedAtIndex(authority, last));
   return {
-    startsUrl: skipped === 0 && scheme >= 0 && closed < 0 && startsWithScheme(word.slice(0, scheme + 1)),
+    startsUrl: scheme >= 0 && closed < 0 && startsWithScheme(word.slice(0, scheme + 1)),
     separator: separator >= 0,
     // A colon right before the separator is an empty password (`deploy-token:@host`).
     colonBeforeSeparator: separator > 0 && (hasPasswordColon(authority.slice(0, separator)) || authority[separator - 1] === ":"),
@@ -772,25 +786,6 @@ function startsWithScheme(text: string): boolean {
 }
 
 /**
- * Where a word's text starts after the URL schemes it opens with and their
- * authority slashes (`value://tail@host` reads from `tail`), or 0 when it
- * starts no URL. A scheme that holds the closing delimiter of the URL being
- * read is never skipped: that delimiter ends the URL (pm-gh1799).
- */
-function embeddedSchemePrefixEnd(word: string, closer: string | undefined): number {
-  // Each pass reads only the text between the previous scheme and the next, so nested schemes cost one pass in all.
-  const separator = /:[/\\]/gu;
-  let start = 0;
-  for (;;) {
-    separator.lastIndex = start;
-    const colon = separator.exec(word)?.index;
-    if (colon === undefined || !startsWithScheme(word.slice(start, colon + 1)) || closingDelimiterAt(word.slice(start, colon), closer) >= 0) return start;
-    start = colon + 1;
-    while (word[start] === "/" || word[start] === "\\") start += 1;
-  }
-}
-
-/**
  * The opening a word makes for a whitespace-bearing userinfo, where its scan
  * starts, and the end its own words already reach, or undefined. A `pending`
  * word's authority starts in the next word, judged as if the blank between them
@@ -814,7 +809,7 @@ function openingAt(text: string, word: string, from: number): { opening: SpacedO
   const authorityWord = `${slashes}${closed < 0 ? pathless : pathless.slice(0, closed)}`;
   const holdsSeparator = AT_OR_ENCODED_AT.test(authorityWord);
   // A separator after a dropped blank is userinfo whatever its head holds (`https://` tab `token@host`).
-  const joined = holdsSeparator ? { ...opening, kind: "user" as const, terminated: true } : spacedUserinfoOpening(`${word}${authorityWord}`);
+  const joined = holdsSeparator ? { ...opening, kind: "user" as const } : spacedUserinfoOpening(`${word}${authorityWord}`);
   if (joined === undefined || joined.kind === "pending") return undefined;
   const seed = holdsSeparator ? next[1] : -1;
   // A path, query, fragment or closing delimiter in that word already ended the authority, so later prose is never searched.
@@ -830,26 +825,25 @@ function openingAt(text: string, word: string, from: number): { opening: SpacedO
  */
 function redactSpacedUserinfo(text: string): string {
   if (!/:[/\\]/u.test(text)) return text;
-  const spans: [start: number, end: number][] = [];
-  for (const match of text.matchAll(/\S+/gu)) {
+  const word = /\S+/gu;
+  let result = "";
+  let cursor = 0;
+  for (let match = word.exec(text); match !== null; match = word.exec(text)) {
     const opened = openingAt(text, match[0], match.index + match[0].length);
     if (opened === undefined) continue;
     const end = opened.final ? opened.seed : spacedUserinfoEnd(text, opened.from, opened.opening, opened.seed);
     if (end === -1) continue;
-    const last = spans.at(-1);
-    // A word inside an earlier join may open a userinfo that reaches farther, such as a
-    // credential URL in a query (pm-gh1799), so spans only ever grow and merge.
-    if (last !== undefined && match.index < last[1]) last[1] = Math.max(last[1], end);
-    else spans.push([match.index, end]);
-  }
-  if (spans.length === 0) return text;
-  const parts: string[] = [];
-  let cursor = 0;
-  for (const [start, end] of spans) {
-    parts.push(text.slice(cursor, start), redactUrlCredentialsInToken(text.slice(start, end)));
+    result += `${text.slice(cursor, match.index)}${redactUrlCredentialsInToken(text.slice(match.index, end))}`;
     cursor = end;
+    word.lastIndex = end;
   }
-  return `${parts.join("")}${text.slice(cursor)}`;
+  return cursor === 0 ? text : `${result}${text.slice(cursor)}`;
+}
+
+/** Whether a word starts a URL: its text up to its first scheme separator is a scheme, optionally after one opening quote or bracket. */
+function wordStartsUrl(word: string): boolean {
+  const colon = word.search(/:[/\\]/u);
+  return colon >= 0 && startsWithScheme(word.slice(0, colon + 1));
 }
 
 /**

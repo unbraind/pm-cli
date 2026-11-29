@@ -329,18 +329,3 @@ it("judges each URL of one argument on its own, so a public URL before a credent
     expect((JSON.parse(nested.stderr) as { recovery: { normalized_args: string[] } }).recovery.normalized_args).toContain("https://[redacted]@host.invalid");
   });
 }, 120_000);
-
-it("masks a stored spaced password that runs into a later scheme when a refusal echoes it (pm-gh1799 sibling)", async () => {
-  await withTempPmPath(async (context) => {
-    const idOf = (json: unknown) => (json as { id?: string; item?: { id?: string } }).id ?? (json as { item: { id: string } }).item.id;
-    const blocker = context.runCli(["create", "--type", "Task", "--title", `see https://fixture:${SECRET} value://tail@example.invalid/path`, "--json"], { expectJson: true });
-    const blocked = context.runCli(["create", "--type", "Task", "--title", "sample", "--dep", `id=${idOf(blocker.json)},kind=blocked_by`, "--json"], { expectJson: true });
-    for (const format of [["--json"], []]) {
-      const refused = context.runCli(["start-task", idOf(blocked.json), ...format]);
-      expect(refused.code, refused.stderr).toBe(4);
-      const output = `${refused.stdout}${refused.stderr}`;
-      expect(output).not.toContain(SECRET);
-      expect(output).toContain("see https://[redacted]@example.invalid/path");
-    }
-  });
-}, 120_000);

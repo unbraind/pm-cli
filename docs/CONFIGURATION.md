@@ -458,10 +458,6 @@ public URL before a separate credential URL survives, while
 `https://user:secret value://tail@host` or `https://u:pa/ss value://tail@host`
 loses its whole userinfo
 ([pm-gh1799](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1799.toon);
-tracker record excluded from npm). Free text also reads a `user:password` whose
-separator has not come yet through a later word that starts a URL, from after
-that word's scheme
-([pm-9arkag](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-9arkag.toon);
 tracker record excluded from npm). The rule is conservative so that it is complete: a single-label
 host, `host:port`, a backslash authority or a password with any characters is
 covered. A scoped package name after a colon is hidden too. The CLI also

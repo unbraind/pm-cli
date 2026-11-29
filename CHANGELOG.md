@@ -11,7 +11,6 @@
 
 ### Security
 
-- Free-text URL redaction keeps a spaced password that runs into a later scheme: https://user:secret value://tail@host.invalid loses only tail ([pm-9arkag](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-9arkag.toon))
 - GH-1799: refusal recovery drops a public URL that precedes a separate credential URL in the same argument ([pm-gh1799](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1799.toon))
 
 ## 2026.11.29 - 2026-11-29
