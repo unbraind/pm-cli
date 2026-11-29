@@ -161,7 +161,10 @@ group also sets `queue: max` (GitHub Actions, 2026-05-07), so guarded runs such
 as a blocker close or an operator dispatch wait in line instead of replacing a
 pending re-preparation. actionlint 1.7.12 predates that key, so
 `.github/actionlint.yaml` ignores exactly that diagnostic in this one workflow.
-Operator dispatches never re-prepare; they are rerun by hand.
+Operator dispatches never re-prepare; they are rerun by hand. A manual
+dispatch declaring `morning_dispatcher` or `re_preparation` enters same-day
+recovery only with `push=true` and `dry_run=false`, so a dry run never
+dispatches `release.yml` for an existing tag.
 
 ### Hosted release policy
 

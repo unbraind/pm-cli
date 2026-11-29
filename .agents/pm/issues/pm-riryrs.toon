@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[5]: "area:release",auto-release,ci,measurement,release-reliability
 created_at: "2026-11-19T06:14:35.038Z"
-updated_at: "2026-11-29T10:47:06.739Z"
+updated_at: "2026-11-29T11:12:05.489Z"
 closed_at: "2026-11-29T10:24:41.378Z"
 completed_at: "2026-11-29T10:24:41.378Z"
 author: "harness:claude-code"
@@ -25,9 +25,10 @@ dependencies[5]{id,kind,created_at,author,source_kind,author_source}:
   pm-e70zh5,related,"2026-11-19T06:14:35.038Z","harness:claude-code","cli:create:dep",detected
   pm-prrlce,related,"2026-11-19T06:14:35.038Z","harness:claude-code","cli:create:dep",detected
   pm-0trehk,related,"2026-11-19T07:15:38.440Z","harness:claude-code","cli:update:dep",detected
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2026-11-19T07:15:31.966Z","harness:claude-code","Duplicate check before filing. Searched the tracker for release reliability, failure rate, scheduled and dispatcher terms, and read the never-refile registry. Neither gap belongs to an existing item:\n- pm-prrlce (open) owns trigger-origin attribution and the existence of a separate series per origin. Its acceptance criteria require the series to report attempts, failures and stages; they set no rate policy and do not say how a skipped run counts.\n- pm-0trehk (open) owns nightly re-shard lineage (warm-up for renamed legs). It covers nightly families only, not the release origin series.\n- pm-e70zh5 (closed) delivered the native-schedule rolling measure, and pm-44u3wt (closed) made the cron window and missing runs detectable. Both acceptance criteria required detection only, and both remain correct: the native schedule stays red by design.\n- pm-9url9h is the dispatcher decision; it keeps the native scheduled denominator unchanged, and this item leaves it unchanged too.\nThe nightly Node 24 Ubuntu leg's 10/30 failure rate is not filed: its failures cluster in 2026-10-24..31 and age out of the window."
   "2026-11-29T10:46:47.141Z","harness:claude-code","Codex review round 1 on PR 1797 (gpt-6.2-sol, xhigh). Two findings, both fixed. (1) The dispatcher's sample minimum could fail a healthy window: the morning timer intentionally dispatches nothing on days the native cron already released, so a thin sample is not a failure. min_completed_runs now gates whether the rate is judged (dispatcher.rate_judged); only dispatcher_failure_rate is a violation, and a day with no release at all stays the native policy's missing_scheduled_run. (2) Feature-branch test dispatches could redden or pad the dispatcher verdict. The collector now reads the repository default branch (failing closed without one), passes branch=<default> to the census and reports default_branch. The workflow summary renders pass, fail and rate-not-judged, and the executed-summary spec covers all three."
+  "2026-11-29T11:12:05.489Z","harness:claude-code","Correction after CodeRabbit's full review on PR 1797. My round 1 comment said a day with no release stays the native policy's missing_scheduled_run. That overstates it. missing_scheduled_run reports only an expected scheduled occurrence that never arrived within its dispatch allowance (a skipped run still satisfies it); a native run that starts but fails counts in scheduled_failure_rate, and version gaps belong to the release ledger report. docs/RELEASE_RELIABILITY.md and the dispatcherVerdict comment now say exactly that."
 learnings[1]{created_at,author,text}:
   "2026-11-29T10:01:16.013Z","harness:claude-code",Execute a workflow's inline heredoc script in a spec with a stubbed import and a real evaluator report. Structure assertions on the YAML passed while the edited summary closed a template literal with a double quote; only running the extracted script against the new report shape exposed it.
 files[6]{path,scope,note}:

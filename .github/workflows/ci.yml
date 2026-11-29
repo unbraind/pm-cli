@@ -455,10 +455,12 @@ jobs:
           fi
           # A stalled mirror must not spend the time Homebrew needs.
           apt_deadline=$((SECONDS + 420))
+          # timeout runs inside sudo, and --kill-after's grace fits in the
+          # budget, so even an apt that ignores SIGTERM ends by the deadline.
           apt_bounded() {
-            local left=$((apt_deadline - SECONDS))
+            local left=$((apt_deadline - SECONDS - 10))
             (( left > 0 )) || return 124
-            timeout "${left}" sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 "$@"
+            sudo timeout --kill-after=10 "${left}" apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 "$@"
           }
           for attempt in 1 2 3; do
             [[ -n "${provisioned}" ]] && break

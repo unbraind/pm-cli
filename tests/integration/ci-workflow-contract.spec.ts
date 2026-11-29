@@ -181,8 +181,8 @@ async function runProvisioning(root: string, script: string, scenario: Provision
       fi
       builtin command "$@"
     }
-    timeout() { printf 'timeout %s\\n' "$1" >> calls; shift; "$@"; }
     sudo() {
+      [[ "$1" == timeout ]] && printf 'timeout %s %s\\n' "$2" "$3" >> calls
       case " $* " in
         *" update "*) apt_calls=$((apt_calls + 1)); printf 'apt %s\\n' "$apt_calls" >> calls; ${scenario.stall > 0 ? `SECONDS=$((SECONDS + ${scenario.stall})); return 100` : "(( apt_calls > APT_FAILURES ))"} ;;
         *) printf 'install %s\\n' "$*" >> calls ;;
@@ -1709,6 +1709,26 @@ describe("GitHub workflow contract", () => {
     }
   });
 
+  it("enters same-day recovery only for publishing automatic dispatches", async () => {
+    const workflow = parse(await readFile(
+      path.join(repoRoot, ".github/workflows/auto-release.yml"), "utf8",
+    )) as { jobs: { "auto-release": { steps: Array<{ id?: string; if?: string }> } } };
+    const detect = workflow.jobs["auto-release"].steps.find((step) => step.id === "retry_target");
+    const cases = [
+      ["schedule", "", false, false, true], ["issues", "", false, false, true],
+      ["workflow_dispatch", "morning_dispatcher", true, false, true],
+      ["workflow_dispatch", "re_preparation", true, false, true],
+      ["workflow_dispatch", "re_preparation", true, true, false],
+      ["workflow_dispatch", "re_preparation", false, false, false],
+      ["workflow_dispatch", "morning_dispatcher", false, true, false],
+      ["workflow_dispatch", "operator", true, false, false],
+    ] as const;
+    for (const [event, origin, push, dryRun, enters] of cases) {
+      const context = { github: { event_name: event }, inputs: { trigger_origin: origin, push, dry_run: dryRun } };
+      expect(Boolean(runInNewContext(detect?.if ?? "false", context, { timeout: 1000 })), `${event}/${origin}/push=${push}/dry_run=${dryRun}`).toBe(enters);
+    }
+  });
+
   it("fails a second advance closed into the open blocker, naming the re-preparation", async () => {
     const workflow = parse(await readFile(
       path.join(repoRoot, ".github/workflows/auto-release.yml"), "utf8",
@@ -1786,9 +1806,15 @@ describe("GitHub workflow contract", () => {
         expect(result.status, `${scenario.name}: ${result.stderr}`).toBe(scenario.status);
         expect(calls.match(/^apt \d+$/gmu) ?? [], scenario.name).toHaveLength(scenario.apt);
         expect([...calls.matchAll(/^sleep (\d+)$/gmu)].map((match) => Number(match[1])), scenario.name).toEqual(scenario.sleeps);
-        // Every apt command runs under the phase deadline, never unbounded.
-        for (const match of calls.matchAll(/^timeout (\S+)$/gmu)) expect(Number(match[1]), scenario.name).toBeGreaterThan(0);
-        if (scenario.apt > scenario.aptFailures) expect(calls).toContain("install apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install --yes --no-install-recommends fish zsh");
+        // Every apt command runs under sudo's own timeout with a kill grace inside the deadline.
+        const bounded = [...calls.matchAll(/^timeout (\S+) (\S+)$/gmu)];
+        expect(bounded.length, scenario.name).toBe(scenario.apt + (scenario.apt > scenario.aptFailures ? 1 : 0));
+        for (const [, grace, seconds] of bounded) {
+          expect(grace).toBe("--kill-after=10");
+          expect(Number(seconds), scenario.name).toBeGreaterThan(0);
+          expect(Number(seconds) + 10, scenario.name).toBeLessThanOrEqual(420);
+        }
+        if (scenario.apt > scenario.aptFailures) expect(calls).toContain("apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install --yes --no-install-recommends fish zsh");
         expect(calls.includes("brew install fish zsh"), scenario.name).toBe(scenario.brew !== "none");
         expect(calls.includes("brew install fish zsh (prefix)"), scenario.name).toBe(scenario.brew === "prefix");
         const exported = scenario.status === 0 && scenario.brew !== "none" ? `${path.join(root, "cellar")}/bin\n` : "";

@@ -85,7 +85,9 @@ jobs:
 
       - name: Detect immutable same-day automatic target
         id: retry_target
-        if: github.event_name != 'workflow_dispatch' || inputs.trigger_origin == 'morning_dispatcher' || inputs.trigger_origin == 're_preparation'
+        # A dispatch enters same-day recovery only as a publishing automatic
+        # origin: a dry run or push=false never dispatches release.yml.
+        if: github.event_name != 'workflow_dispatch' || ((inputs.trigger_origin == 'morning_dispatcher' || inputs.trigger_origin == 're_preparation') && inputs.push && !inputs.dry_run)
         run: |
           set -euo pipefail
           # JavaScript template expressions are intentionally protected from shell expansion.

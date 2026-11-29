@@ -28,8 +28,12 @@ same window and reports `dispatcher_failure_rate`, distinct from the native
 schedule's findings. The rate is judged only once the window holds
 `min_completed_runs` dispatcher attempts (`rate_judged`): the timer dispatches
 nothing on days the native cron already released, so a thin sample is not a
-failure, and a day with no release at all remains the native policy's
-`missing_scheduled_run`. The report's `dispatcher` object carries that verdict
+failure. Those days' native runs stay under the native policy: a failed run
+counts in `scheduled_failure_rate`, and `missing_scheduled_run` reports only an
+expected scheduled occurrence that never arrived within its dispatch allowance
+(a skipped scheduled run still satisfies it). Neither finding claims to detect
+every day without a published release; the
+[release ledger report](RELEASE_LEDGER_RECONCILIATION.md) reconciles versions. The report's `dispatcher` object carries that verdict
 (`ok`, `rate_judged`, `violations`, `policy`) beside its failing stages, so a
 red dispatcher names the gates that failed it. The native schedule policy is
 unchanged.

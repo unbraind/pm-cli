@@ -158,7 +158,7 @@ function recordDeclaredOrigin(run, origins, policy) {
  * travels with the failing stages that produced it. The rate is judged only
  * once the window holds min_completed_runs attempts: the timer intentionally
  * dispatches nothing when the native cron already released, so a thin sample
- * is not a failure, and missing releases stay the native policy's finding.
+ * is not a failure; those days' native runs stay under the native policy.
  */
 function dispatcherVerdict(summary, policy) {
   const rateJudged = summary.completed >= policy.min_completed_runs;
