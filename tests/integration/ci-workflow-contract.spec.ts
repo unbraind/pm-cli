@@ -163,14 +163,16 @@ async function runProvisioning(root: string, script: string, scenario: Provision
   if (scenario.prefixShells) {
     for (const shell of ["fish", "zsh"]) await writeFile(path.join(cellar, shell), "#!/bin/sh\n", { mode: 0o755 });
   }
-  if (scenario.brew === "prefix") {
-    const prefixBin = path.join(root, "homes", "linuxbrew", ".linuxbrew", "bin");
-    await mkdir(prefixBin, { recursive: true });
-    await writeFile(path.join(prefixBin, "brew"), `#!/usr/bin/env bash\nprintf 'brew %s (prefix)\\n' "$*" >> calls\n[[ "$1" == --prefix ]] && printf '%s\\n' "$BREW_CELLAR"\nexit 0\n`, { mode: 0o755 });
+  // Homebrew is a real executable (the step runs it under the real timeout and env), either on PATH or in the linuxbrew prefix.
+  const brewBin = scenario.brew === "prefix" ? path.join(root, "homes", "linuxbrew", ".linuxbrew", "bin") : path.join(root, "path-bin");
+  await mkdir(brewBin, { recursive: true });
+  if (scenario.brew !== "none") {
+    const marker = scenario.brew === "prefix" ? " (prefix)" : "";
+    await writeFile(path.join(brewBin, "brew"), `#!/usr/bin/env bash\nprintf 'brew %s${marker}\\n' "$*" >> calls\n[[ "$1" == --prefix ]] && printf '%s\\n' "$BREW_CELLAR"\nexit 0\n`, { mode: 0o755 });
   }
   return spawnSync("bash", ["-eo", "pipefail", "-s"], {
     cwd: root, encoding: "utf8", timeout: 10_000,
-    env: { ...process.env, HOME: home, GITHUB_PATH: githubPath, APT_FAILURES: String(scenario.aptFailures), BREW_CELLAR: path.dirname(cellar) },
+    env: { ...process.env, PATH: `${path.join(root, "path-bin")}${path.delimiter}${process.env.PATH ?? ""}`, HOME: home, GITHUB_PATH: githubPath, APT_FAILURES: String(scenario.aptFailures), BREW_CELLAR: path.dirname(cellar) },
     input: `apt_calls=0
     command() {
       if [[ "$1" == -v ]]; then
@@ -189,7 +191,8 @@ async function runProvisioning(root: string, script: string, scenario: Provision
       esac
     }
     sleep() { printf 'sleep %s\\n' "$1" >> calls; }
-    brew() { printf 'brew %s\\n' "$*" >> calls; [[ "$1" == --prefix ]] && printf '%s\\n' "$BREW_CELLAR"; return 0; }
+    # Portable stand-in for GNU timeout (absent on macOS): record the bound, then run the command.
+    timeout() { local grace="$1" seconds="$2"; shift 2; printf 'bounded %s %s\\n' "$grace" "$seconds" >> calls; "$@"; }
     : > calls
     ${script}`,
   });
@@ -1818,6 +1821,9 @@ describe("GitHub workflow contract", () => {
     expect(names.indexOf("Verify native shell completion boundaries")).toBe(names.indexOf("Provision fish and zsh for completion boundaries") + 1);
     // The off-PATH Homebrew prefix is derived from the runner's home root, never a literal home path.
     expect(provision?.run).toContain('linuxbrew_bin="$(dirname "${HOME}")/linuxbrew/.linuxbrew/bin/brew"');
+    // Homebrew is bounded as well, so the infrastructure error still prints inside the step limit.
+    expect(provision?.run).toContain('timeout --kill-after=10 290 env HOMEBREW_NO_AUTO_UPDATE=1 "${brew_bin}" install fish zsh');
+    expect(provision?.run).toContain('brew_prefix="$(timeout --kill-after=5 25 "${brew_bin}" --prefix)"');
     const scenarios = [
       { name: "image ships both shells", shells: true, aptFailures: 0, stall: 0, brew: "none", prefixShells: true, status: 0, source: "runner image", apt: 0, sleeps: [] as number[] },
       { name: "apt recovers on the third attempt", shells: false, aptFailures: 2, stall: 0, brew: "none", prefixShells: true, status: 0, source: "apt", apt: 3, sleeps: [20, 40] },
@@ -1844,6 +1850,9 @@ describe("GitHub workflow contract", () => {
           expect(Number(seconds) + 10, scenario.name).toBeLessThanOrEqual(300);
         }
         if (scenario.apt > scenario.aptFailures) expect(calls).toContain("apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install --yes --no-install-recommends fish zsh");
+        // Homebrew runs under the same kind of bound: install, then the prefix lookup.
+        const brewBounds = [...calls.matchAll(/^bounded (\S+) (\S+)$/gmu)].map((match) => `${match[1]} ${match[2]}`);
+        expect(brewBounds, scenario.name).toEqual(scenario.brew === "none" ? [] : ["--kill-after=10 290", "--kill-after=5 25"]);
         expect(calls.includes("brew install fish zsh"), scenario.name).toBe(scenario.brew !== "none");
         expect(calls.includes("brew install fish zsh (prefix)"), scenario.name).toBe(scenario.brew === "prefix");
         const exported = scenario.status === 0 && scenario.brew !== "none" ? `${path.join(root, "cellar")}/bin\n` : "";

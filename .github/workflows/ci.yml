@@ -487,8 +487,10 @@ jobs:
             if [[ -z "${brew_bin}" && -x "${linuxbrew_bin}" ]]; then
               brew_bin="${linuxbrew_bin}"
             fi
-            if [[ -n "${brew_bin}" ]] && HOMEBREW_NO_AUTO_UPDATE=1 "${brew_bin}" install fish zsh \
-              && brew_prefix="$("${brew_bin}" --prefix)" \
+            # Bounded too (5 + 5 + 0.5 minutes fit the 12-minute step), so a
+            # stalled Homebrew still reaches the infrastructure error below.
+            if [[ -n "${brew_bin}" ]] && timeout --kill-after=10 290 env HOMEBREW_NO_AUTO_UPDATE=1 "${brew_bin}" install fish zsh \
+              && brew_prefix="$(timeout --kill-after=5 25 "${brew_bin}" --prefix)" \
               && [[ -x "${brew_prefix}/bin/fish" && -x "${brew_prefix}/bin/zsh" ]]; then
               echo "${brew_prefix}/bin" >> "${GITHUB_PATH}"
               provisioned="Homebrew bottles"
