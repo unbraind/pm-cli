@@ -1,0 +1,21 @@
+id: pm-2eyrc8
+title: "The invocation registry registers only the text after a span's first colon, so a bare token before a host's port or an empty password is never registered"
+description: "Found in the Codex review of PR #1801 (pm-gh1799); pre-existing on main c5e8a99ed and the published 2026.11.29. describeInvocation registers userinfoSecret of the token's conservative span (first colon to last at sign), which is the text after the span's first colon. When that colon is a host's port or follows an empty password, the actual secret is a bare token before it and is never registered: argv https://fixtureToken@host.test:8443/path@tag registers 8443/path, and argv https://syntheticToken:@host.test/path@tag registers @host.test/path, so a detached echo 'failed for fixtureToken' keeps the whole token. PR #1801 keeps main's registration byte for byte for unsplit tokens (and registers the whole final span after a split prefix), so this gap is unchanged by it. A plausible-reading heuristic tried during that review did not converge. The corpus a fix must satisfy: register token@host:8443/path, token:@host/path, token@[::1]/path, token@host:000443/path and a pathless token@host followed by a blank; do not register buildbot for buildbot%40example.org:sample-pass (sample-pass is no port); keep re-cased final-sigma echoes (abcdeς for abcdeΣ) and uppercase [REDACTED] text inside a password matching as on main; never let a registered secret rewrite an earlier [redacted] mask. Duplicate check: searched invocation registry bare token port empty password fragment; no item owns registration of alternative userinfo readings."
+type: Issue
+status: open
+priority: 3
+tags[4]: privacy,redaction,security,telemetry
+created_at: "2026-11-29T18:01:01.853Z"
+updated_at: "2026-11-29T18:01:01.853Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "A bare token before a valid host port and a username before an empty password are registered for an unsplit token, as the corpus in the description lists; No text that cannot be a host and port reads as a bare token, and every corpus case that main handles keeps main's verdict, including final-sigma and uppercase-marker echoes and stable placeholders; A seeded differential against the published module shows no echo that main hides and the fix reveals"
+parent: pm-qwoy
+risk: medium
+confidence: medium
+expected_result: "A detached echo of the bare token in https://fixtureToken@host.test:8443/path@tag is removed"
+actual_result: "Only 8443/path is registered, so failed for fixtureToken is printed whole"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-5htunt,related,"2026-11-29T18:01:01.853Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1799,discovered_from,"2026-11-29T18:01:01.853Z","harness:claude-code","cli:create:dep",detected
+body: ""

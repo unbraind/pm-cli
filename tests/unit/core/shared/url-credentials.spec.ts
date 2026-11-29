@@ -144,31 +144,32 @@ describe("conservative URL credential redaction (pm-nhauur, pm-5htunt)", () => {
       }
     });
 
-    it("protects a split URL's own password within the registry's five-character bound (Codex review round 2)", () => {
-      // Registration covers each URL's own secret, never the public text before it; an echo that loses
-      // its separator keeps at most five consecutive secret characters, as for the same URL alone.
-      for (const argv of [["https://docs.test/help https://service:abcde@host"], ["https://service:abcde@host"]]) {
-        runWithUrlCredentialInvocation(argv, () => expect(redactUrlCredentialsInText("failed for service:abcde")).toBe("failed for service:abcde"));
-      }
-      // Codex review round 3: a colon after a separator may be a port, so the bare token before it is registered too.
-      for (const argv of [["https://docs.test/help https://fixtureToken@host.test:8443/path@tag"], ["https://fixtureToken@host.test:8443/path@tag"]]) {
-        runWithUrlCredentialInvocation(argv, () => expect(redactUrlCredentialsInText("failed for fixtureToken or 8443/path")).toBe("failed for [redacted] or [redacted]"));
-      }
-    });
-
-    it("registers each plausible reading of a split URL's userinfo and keeps its placeholders stable (Codex review round 4)", () => {
+    it("registers what main registered, minus the provably public prefix (Codex review rounds 2 to 5)", () => {
       const echo = (argv: string[], text: string) => runWithUrlCredentialInvocation(argv, () => redactUrlCredentialsInText(text));
-      // A username before an empty password and a plausible host may be the token itself.
-      expect(echo(["https://docs.test/help https://syntheticToken:@host.test/path@tag"], "failed for syntheticToken")).toBe("failed for [redacted]");
-      // A separator before text that cannot be a host and port reads no bare token.
-      expect(echo(["https://buildbot%40example.org:sample-pass@host.test"], "buildbot restored")).toBe("buildbot restored");
-      // A capital sigma folds the same in the registration and in its echo.
-      expect(echo(["https://docs.test/help https://u:\u03A312345@host.test"], "failed for u:\u03A312345")).toBe("failed for u:[redacted]");
-      // A registered secret that shares text with the placeholder never rewrites an earlier mask.
-      const once = echo(["https://redact-stage@example.test:8443/path@tag"], "failed for redact-stage");
-      expect(once).toBe("failed for [redacted]");
-      expect(echo(["https://redact-stage@example.test:8443/path@tag"], once)).toBe(once);
-      expect(echo(["https://redact-stage@example.test:8443/path@tag"], "[redacted]redact-stage")).toBe("[redacted][redacted]");
+      // After a split the whole span of the URL after the prefix is registered, as main's one span covered it.
+      for (const [argument, text] of [
+        ["https://docs.test/help https://service:abcde@host", "failed for service:abcde"],
+        ["https://docs.test/help https://fixtureToken@host.test:8443/path@tag", "failed for fixtureToken"],
+        ["https://docs.test/help https://syntheticToken:@host.test/path@tag", "failed for syntheticToken"],
+        ["https://docs.test/help https://u:\u03A312345@host.test", "failed for u:\u03A312345"],
+        ["https://docs.test/help https://fixtureToken@host https://u:fake@other", "failed for fixtureToken"],
+        ["https://docs.test/help https://fixtureToken@[::1]/path@tag", "failed for fixtureToken"],
+        ["https://docs.test/help https://fixtureToken@host:000443/path@tag", "failed for fixtureToken"],
+      ]) {
+        expect(echo([argument], text), argument).toBe("failed for [redacted]");
+      }
+      // The public prefix and the scheme after it are never registered, so they survive every echo.
+      expect(echo(["https://host.invalid:443/ x https://u2:fakesecret2@two.invalid"], "see https://host.invalid:443/ x")).toBe("see https://host.invalid:443/ x");
+      // A token without a split registers byte for byte what main does.
+      for (const [argument, text, expected] of [
+        ["https://service:abcde@host", "failed for service:abcde", "failed for service:abcde"],
+        ["https://buildbot%40example.org:sample-pass@host.test", "buildbot restored", "buildbot restored"],
+        ["https://redact-stage@example.test:8443/path@tag", "failed for redact-stage", "failed for redact-stage"],
+        ["https://u:abcde\u03A3@h", "echo abcde\u03C2", "echo [redacted]"],
+        ["https://u:foo[REDACTED]bar@h", "echo foo[REDACTED]bar", "echo [redacted]"],
+      ]) {
+        expect(echo([argument], text), argument).toBe(expected);
+      }
     });
 
     it("keeps every invocation secret main registered when no split is provable (Codex review round 1)", () => {

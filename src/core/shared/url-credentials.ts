@@ -311,15 +311,10 @@ const NO_INVOCATION: InvocationCredentials = { carried: false, fragments: new Se
 // Overlapping in-process invocations each keep their own registration.
 const invocations = new AsyncLocalStorage<InvocationCredentials>();
 
-/**
- * Lower-case per code point so indexes stay aligned with the original text and
- * a character folds the same wherever it stands: whole-string lower-casing
- * folds a capital sigma to a final sigma after a letter, so a registered
- * secret would not match its own echo (pm-gh1799).
- */
+/** Lower-case per UTF-16 unit so indexes stay aligned with the original text. */
 function lowerPreservingLength(text: string): string {
   const lowered = text.toLowerCase();
-  if (lowered.length === text.length && !text.includes("\u03A3")) return lowered;
+  if (lowered.length === text.length) return lowered;
   let result = "";
   for (const unit of text) {
     const lower = unit.toLowerCase();
@@ -346,58 +341,23 @@ function spanSpellings(span: string): string[] {
   return [...shellSpellings, ...shellSpellings.map((spelling) => JSON.stringify(spelling).slice(1, -1))];
 }
 
-/** The secret part of a userinfo: the password, or the whole userinfo when it is a bare token; a username is not. */
-function userinfoSecret(userinfo: string): string {
+/** Where a userinfo's secret starts: after its first colon when a password follows, else at its start (a bare token). */
+function userinfoSecretStart(userinfo: string): number {
   const colon = userinfo.indexOf(":");
-  return colon >= 0 && colon < userinfo.length - 1 ? userinfo.slice(colon + 1) : userinfo;
-}
-
-/** The length of the literal or encoded at sign that starts at `index`, or 0. */
-function separatorLengthAt(text: string, index: number): number {
-  if (text[index] === "@") return 1;
-  const encoded = /^%\^?40/iu.exec(text.slice(index, index + 4));
-  return encoded === null ? 0 : encoded[0].length;
+  return colon >= 0 && colon < userinfo.length - 1 ? colon + 1 : 0;
 }
 
 /**
- * Whether the separator at `index` can end a userinfo: a host follows it, with
- * at most a valid port, and then a path, query or fragment delimiter, as in
- * `token@host:8443/path` or `token:@host/path`.
+ * The secret one token registers for the span the token rule found (pm-gh1799):
+ * exactly the secret main's one span registered, the password or a bare
+ * token's whole userinfo, minus any provably public prefix the token rule
+ * split off and the scheme of the URL after it. A token without a split
+ * registers byte for byte what main does.
  */
-function endsPlausibleUserinfo(text: string, index: number): boolean {
-  let at = index + separatorLengthAt(text, index);
-  const hostStart = at;
-  while (at < text.length && !/[\s:@%/\\?#]/u.test(text[at]!)) at += 1;
-  if (at === hostStart) return false;
-  if (text[at] === ":") {
-    const portStart = at + 1;
-    at = portStart;
-    while (at < text.length && /\d/u.test(text[at]!)) at += 1;
-    if (at === portStart || at - portStart > 5 || Number(text.slice(portStart, at)) > 65_535) return false;
-  }
-  return /[/\\?#]/u.test(text[at] ?? "");
-}
-
-/**
- * Every secret a possible userinfo span may hold (pm-gh1799). The span runs to
- * its last separator, so it also holds shorter userinfos that end at an
- * earlier separator before a plausible host. Their passwords are prefixes of
- * the span's own, but a bare token before a host's port (`token@host:8443/path`)
- * and a username before an empty password (`token:@host/path`) are not, so the
- * latest such bare token and that username are registered too.
- */
-function userinfoSecrets(userinfo: string): string[] {
-  const secrets = [userinfoSecret(userinfo)];
-  const colon = userinfo.indexOf(":");
-  if (colon <= 0) return secrets;
-  for (let index = colon - 1; index > 0; index -= 1) {
-    if (separatorLengthAt(userinfo, index) > 0 && endsPlausibleUserinfo(userinfo, index)) {
-      secrets.push(userinfo.slice(0, index));
-      break;
-    }
-  }
-  if (separatorLengthAt(userinfo, colon + 1) > 0 && endsPlausibleUserinfo(userinfo, colon + 1)) secrets.push(userinfo.slice(0, colon + 1));
-  return secrets;
+function registeredSecret(token: string, span: readonly [start: number, end: number]): string {
+  const whole = userinfoBounds(token)!;
+  const secretStart = whole[0] + userinfoSecretStart(token.slice(whole[0], whole[1]));
+  return token.slice(Math.max(secretStart, span[0]), span[1]);
 }
 
 /** The lower-cased spellings of every secret the invocation's tokens may carry, and whether any carried one. */
@@ -407,9 +367,7 @@ function invocationSecretSpellings(argv: readonly string[]): { carried: boolean;
   for (const token of argv) {
     for (const [start, end] of userinfoSpans(token)) {
       carried = true;
-      for (const secret of userinfoSecrets(token.slice(start, end))) {
-        for (const spelling of spanSpellings(secret)) unique.add(lowerPreservingLength(spelling));
-      }
+      for (const spelling of spanSpellings(registeredSecret(token, [start, end]))) unique.add(lowerPreservingLength(spelling));
     }
   }
   return { carried, spellings: [...unique] };
@@ -443,34 +401,19 @@ function describeInvocation(argv: readonly string[]): InvocationCredentials {
 }
 
 /** Replace every maximal run covered by a registered fragment or short spelling with the placeholder. */
-/** Running count of placeholder characters before each index, so a window's overlap with an earlier mask is one subtraction. */
-function placeholderPrefixCounts(lowered: string): Int32Array {
-  const marked = new Uint8Array(lowered.length);
-  for (let index = lowered.indexOf(URL_CREDENTIAL_PLACEHOLDER); index >= 0; index = lowered.indexOf(URL_CREDENTIAL_PLACEHOLDER, index + 1)) {
-    marked.fill(1, index, index + URL_CREDENTIAL_PLACEHOLDER.length);
-  }
-  const counts = new Int32Array(lowered.length + 1);
-  for (let index = 0; index < lowered.length; index += 1) counts[index + 1] = counts[index]! + marked[index]!;
-  return counts;
-}
-
 function removeRegisteredFragments(text: string, invocation: InvocationCredentials): string {
   const lowered = lowerPreservingLength(text);
   const covered = new Uint8Array(text.length);
-  // A window that overlaps an earlier placeholder matched the mask, not an echo, so it never counts (pm-gh1799).
-  const placeholders = placeholderPrefixCounts(lowered);
-  const unmasked = (start: number, end: number) => placeholders[end] === placeholders[start];
   let found = false;
   const width = invocation.fragmentLength;
   for (let index = 0; index + width <= lowered.length; index += 1) {
-    if (invocation.fragments.has(lowered.slice(index, index + width)) && unmasked(index, index + width)) {
+    if (invocation.fragments.has(lowered.slice(index, index + width))) {
       covered.fill(1, index, index + width);
       found = true;
     }
   }
   for (const spelling of invocation.shortSpellings) {
     for (let index = lowered.indexOf(spelling); index >= 0; index = lowered.indexOf(spelling, index + 1)) {
-      if (!unmasked(index, index + spelling.length)) continue;
       covered.fill(1, index, index + spelling.length);
       found = true;
     }

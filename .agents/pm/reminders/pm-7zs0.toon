@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[3]: "area:release",living-map,reliability
 created_at: "2026-06-07T10:24:45.889Z"
-updated_at: "2026-11-29T16:05:30.784Z"
+updated_at: "2026-11-29T18:01:52.227Z"
 reminders[1]{at,text}:
   "2026-11-16T07:00:00.000Z",Independently verify the current UTC-day automatic release or guarded skip and the latest merged delivery. Require at most one automatic daily identity while allowing explicit manual triggers. Check npm latest and GitHub advertisement plus npm/npx/Bun/bunx and fresh Sentry/telemetry. Inspect and preserve any active publication child before recovery; older successful recoveries do not prove today's release. Retain original reliability failures and schedule the following daily check even when this occurrence cannot complete.
 events[1]{start_at,end_at,title,recurrence{freq}}:
@@ -98,7 +98,7 @@ dependencies[15]:
     author: "harness:claude-code"
     source_kind: "cli:update:dep"
     author_source: detected
-comments[276]:
+comments[277]:
   - created_at: "2026-06-10T14:44:30.277Z"
     author: maintainer-agent
     text: "2026-06-10 daily auto-release (scheduled run 27258655654, 06:50Z) FAILED at sentry-telemetry-gate: PM-CLI-1J 'CommandError: {' — a CommandError whose message was the raw guided-error JSON envelope (code tracker_not_initialized) thrown by an ephemeral temp-dir script (readPmItemsForUpsert, source no longer on disk; 2 events 2026-06-09T21:34Z). Gate classifier fix already landed in PR #197 (fba75fb0, merged 11:34Z, adds 'tracker_not_initialized' to KNOWN_EXPECTED_HANDLED_CLI_ISSUE_PATTERNS) but AFTER the scheduled run. Recovery: resolved PM-CLI-1J in Sentry + re-dispatched auto-release.yml with push=true (run 27284359777). Will verify v2026.6.10 npm publish before closing."
@@ -933,6 +933,9 @@ comments[276]:
   - created_at: "2026-11-29T16:05:30.783Z"
     author: "harness:claude-code"
     text: "PM-CLI-42 upstream closure, verified 2026-11-29: unbraind/pm-github#289 shipped in npm pm-github@2026.11.29, whose tarball carries dist/github-http-error.js. Non-retryable GitHub HTTP statuses now become typed github_api_http_<status> refusals instead of extension_command_handler_failed captures, and since 11-28 fleet mock and replay runs set PM_TELEMETRY_DISABLED=1 and PM_SENTRY_DISABLED=1. A PM-CLI-42 recurrence after this date is a real regression, not mock noise. pm-cli has no direct dependency on pm-github, so no bump is needed. Sentry project pm-cli shows 0 unresolved issues over 14 days at 2026-11-29T16:2xZ."
+  - created_at: "2026-11-29T18:01:52.226Z"
+    author: "harness:claude-code"
+    text: "Correction to the 2026-11-29T16:05:30Z comment, whose Sentry time '16:2xZ' was a placeholder. That check ran shortly before the comment was written, at about 16:04Z. Re-checked at 2026-11-29T18:01:50Z: Sentry project pm-cli shows 0 unresolved issues over 14 days (query is:unresolved, statsPeriod=14d)."
 notes[12]:
   - created_at: "2026-07-02T06:41:55.766Z"
     author: claude-code-agent
