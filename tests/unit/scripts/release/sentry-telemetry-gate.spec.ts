@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createScriptHarness } from "../../../helpers/scriptModule";
 
@@ -207,6 +207,18 @@ describe("scripts/release/sentry-telemetry-gate: usage and arg validation", () =
 });
 
 describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => {
+  // The fixtures carry fixed dates, so the clock is anchored after them and still advances for the deadline tests
+  // (CodeRabbit review): a regression settles an hour after it is recorded, and events are read over 90 days.
+  const ANCHOR = Date.parse("2026-11-28T18:00:00Z");
+  beforeEach(() => {
+    const realNow = Date.now.bind(Date);
+    const offset = ANCHOR - realNow();
+    vi.spyOn(Date, "now").mockImplementation(() => realNow() + offset);
+  });
+  afterEach(() => {
+    vi.mocked(Date.now).mockRestore();
+  });
+
   it("bounds the default Sentry query to a 14-day lastSeen window", async () => {
     const fetchSpy = vi.fn(async () => ({
       ok: true,
@@ -276,6 +288,416 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
     expect(json.sentry.threshold_ok).toBe(false);
     const queries = fetchSpy.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("query"));
     expect(queries).toContain("is:unresolved level:[fatal,error] !environment:test !pm.source_context:test");
+  });
+
+  /**
+   * pm-kxmu54: issues listed by both searches, each with an activity feed and its non-test events (with their
+   * receipt times), answered per issue the way Sentry's issue details and filtered event list answer.
+   */
+  interface RegressionFixture {
+    shortId: string;
+    id: string;
+    substatus?: string;
+    activity?: unknown;
+    nonTest?: unknown;
+    nextPage?: boolean;
+    link?: string;
+    detailsLink?: string;
+    trigger?: unknown;
+    triggerStatus?: number;
+    triggerLink?: string;
+    activityAfter?: unknown;
+    detailsReads?: number;
+    count?: unknown;
+    listsTrigger?: boolean;
+    listedTrigger?: unknown;
+    detailsStatus?: number;
+    eventsStatus?: number;
+    eventsThrows?: boolean;
+    throttle?: number;
+    delayMs?: number;
+    onFinalDetailsBody?: () => void;
+  }
+  type FixtureResponse = ReturnType<typeof fixtureResponse>;
+  function fixtureResponse(body: unknown, status = 200, extra: { retryAfter?: string; link?: string } = {}) {
+    return {
+      ok: status < 400, status,
+      headers: { get: (name: string) => (name === "retry-after" ? extra.retryAfter ?? null : name === "link" ? extra.link ?? null : null) },
+      text: async () => (body === undefined ? "" : JSON.stringify(body)),
+    };
+  }
+  /**
+   * The events the issue's event list holds: its other events, each given an eventID unless the fixture names one,
+   * plus, unless the fixture says otherwise, the trigger as the lookup by id returns it.
+   */
+  function listedEvents(issue: RegressionFixture): unknown {
+    if (!Array.isArray(issue.nonTest)) return issue.nonTest;
+    const others = (issue.nonTest as unknown[]).map((event, index) => (typeof event === "object" && event !== null && !("eventID" in event) ? { eventID: `evt-${issue.id}-${index}`, ...event } : event));
+    return issue.listsTrigger === false ? others : [...others, issue.listedTrigger ?? issue.trigger ?? TEST_TRIGGER];
+  }
+  /** The unfiltered event-list page for one issue, asserting the query the gate sends. */
+  function eventsResponse(issue: RegressionFixture, url: URL, seen: Array<{ start: string; end: string }>): FixtureResponse {
+    if (issue.eventsThrows) throw new Error("socket hang up");
+    // Unfiltered: every event the issue counts is listed, then judged by its own tags.
+    expect(url.searchParams.get("query")).toBeNull();
+    expect(url.searchParams.get("full")).toBe("true");
+    expect(url.searchParams.get("per_page")).toBe("10");
+    seen.push({ start: url.searchParams.get("start")!, end: url.searchParams.get("end")! });
+    const link = issue.nextPage ? `<${url}&cursor=n>; rel="next"; results="true"` : issue.link;
+    return fixtureResponse(listedEvents(issue), issue.eventsStatus, link === undefined ? {} : { link });
+  }
+  /** Issue details: the activity (changed after the first read when the fixture asks) and the count of the listed events. */
+  function detailsResponse(issue: RegressionFixture): FixtureResponse {
+    // A fixture may change its history after the first read, as a merge between the gate's reads would.
+    issue.detailsReads = (issue.detailsReads ?? 0) + 1;
+    const activity = issue.detailsReads > 1 && issue.activityAfter !== undefined ? issue.activityAfter : issue.activity;
+    // The issue counts the events its list holds unless the fixture says otherwise.
+    const listed = listedEvents(issue);
+    const count = issue.count ?? String(Array.isArray(listed) ? listed.length : 0);
+    const details = fixtureResponse({ activity, count }, issue.detailsStatus, issue.detailsLink === undefined ? {} : { link: issue.detailsLink });
+    // A fixture may act while the body of the final read is read, the last response the gate accepts.
+    const onBody = issue.detailsReads > 1 ? issue.onFinalDetailsBody : undefined;
+    if (onBody === undefined) return details;
+    return { ...details, text: async () => { onBody(); return details.text(); } };
+  }
+  /** The event that triggered the regression, a test event unless the fixture says otherwise. */
+  const TEST_TRIGGER = { eventID: "evt-test", dateReceived: "2026-11-28T13:39:37Z", tags: [{ key: "environment", value: "test" }] };
+  /** Issue details or its events, after any delay or throttling the fixture asks for. */
+  async function issueResponse(issue: RegressionFixture, url: URL, eventId: string | undefined, seen: Array<{ start: string; end: string }>): Promise<FixtureResponse> {
+    if (issue.delayMs !== undefined) await new Promise((resolve) => setTimeout(resolve, issue.delayMs));
+    if (issue.throttle !== undefined && issue.throttle > 0) {
+      issue.throttle -= 1;
+      return fixtureResponse({ detail: "slow down" }, 429, { retryAfter: "0" });
+    }
+    if (eventId === undefined) return detailsResponse(issue);
+    if (eventId.length > 0) return fixtureResponse(issue.trigger ?? TEST_TRIGGER, issue.triggerStatus, issue.triggerLink === undefined ? {} : { link: issue.triggerLink });
+    return eventsResponse(issue, url, seen);
+  }
+  function regressionSearch(issues: RegressionFixture[], seen: Array<{ start: string; end: string }> = []) {
+    return vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      // Issue details, one event by id, or the filtered event list (an empty id).
+      const detail = /\/organizations\/[^/]+\/issues\/([^/]+)\/(?:events\/([^/]*)\/?)?$/u.exec(url.pathname);
+      if (detail) return issueResponse(issues.find((candidate) => candidate.id === decodeURIComponent(detail[1]!))!, url, detail[2], seen);
+      return fixtureResponse(issues.map(({ shortId, id, substatus }) => ({
+        shortId, id, substatus, level: "error", logger: "node", isUnhandled: true,
+        title: "Error: boom", metadata: { value: "boom", type: "Error" },
+      })));
+    });
+  }
+
+  const RESOLVED_AT = "2026-11-28T13:27:21Z";
+  const history = (resolved: string[], regressedAt = "2026-11-28T13:39:40Z") => [
+    { type: "set_regression", dateCreated: regressedAt, data: { event_id: "evt-test" } },
+    ...resolved.map((dateCreated) => ({ type: "set_resolved", dateCreated })),
+    { type: "note", dateCreated: "not a date" },
+    null,
+    { id: "190074520", type: "first_seen", dateCreated: "2026-11-26T10:44:30Z" },
+  ];
+  // Non-test events received before the latest resolution, which whoever resolved the issue judged.
+  const judged = [{ dateReceived: "2026-11-26T10:44:31Z" }, { dateReceived: "2026-11-27T11:18:39Z" }];
+  const gate = (fetchImpl: unknown, extra: string[] = []) => runSentryGate({
+    argv: ["--json", "--telemetry-mode", "off", "--max-high", "0", "--max-critical", "0", ...extra],
+    env: { SENTRY_AUTH_TOKEN: "token-test" },
+    fetchImpl: fetchImpl as typeof fetch,
+  });
+
+  it("skips a regression only when every non-test event was received before the latest resolution (pm-kxmu54)", async () => {
+    const seen: Array<{ start: string; end: string }> = [];
+    const fetchSpy = regressionSearch([
+      { shortId: "PM-TEST-REGRESSION", id: "101", substatus: "regressed", activity: history(["2026-11-26T12:17:14Z", RESOLVED_AT]), nonTest: judged },
+      { shortId: "PM-QUIET", id: "102", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [] },
+      // Events in environment test are set aside by their own tags, even when received after the resolution.
+      { shortId: "PM-TEST-ENV-LISTED", id: "136", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [...judged, { dateReceived: "2026-11-28T13:39:46Z", tags: [{ key: "environment", value: "test" }] }] },
+      // The listing must hold every event the issue counts: one counted but not yet indexed keeps it blocking (Codex review).
+      { shortId: "PM-COUNT-AHEAD", id: "148", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, count: "4" },
+      // A logged resolution can trail the real one, so a receipt just before it is not proven judged (Codex review).
+      { shortId: "PM-RECEIVED-AT-RESOLUTION", id: "150", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [...judged, { dateReceived: "2026-11-28T13:27:15Z" }] },
+      // A backdated event need not regress a resolved issue, so a receipt within a day of the cutoff is not judged (Codex review).
+      { shortId: "PM-RECEIVED-WITHIN-A-DAY", id: "156", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [...judged, { dateReceived: "2026-11-27T20:00:00Z" }] },
+      { shortId: "PM-NO-COUNT", id: "149", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, count: "many" },
+      // The triggering event is read by id, since the event list may not index it yet (Codex review).
+      // Each blocking fixture starts from a qualifying one and changes one field, so it reaches the check it names (CodeRabbit review).
+      { shortId: "PM-PRODUCTION-TRIGGER", id: "139", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, trigger: { ...TEST_TRIGGER, tags: [{ key: "environment", value: "production" }] } },
+      { shortId: "PM-UNINDEXED-TRIGGER", id: "140", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, triggerStatus: 404 },
+      { shortId: "PM-NO-TRIGGER-ID", id: "141", substatus: "regressed", activity: history([RESOLVED_AT]).map((entry) => (entry?.type === "set_regression" ? { ...entry, data: {} } : entry)), nonTest: judged },
+      // An event with no environment is not test traffic, which `!environment:test` would have dropped (Codex review).
+      { shortId: "PM-NO-ENVIRONMENT", id: "137", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [...judged, { dateReceived: "2026-11-28T13:40:00Z", tags: [{ key: "level", value: "error" }] }] },
+      // A production event received after the resolution blocks even with an old timestamp (Codex review).
+      { shortId: "PM-LATE-PRODUCTION", id: "103", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [...judged, { dateCreated: "2026-11-28T11:59:00Z", dateReceived: "2026-11-28T13:40:02Z" }] },
+      { shortId: "PM-NO-RECEIPT", id: "104", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [{ dateCreated: "2026-11-26T10:44:30Z" }] },
+      { shortId: "PM-TRUNCATED", id: "105", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, nextPage: true },
+      // A newer transition that cannot be ordered never falls back to an older cycle (Codex review).
+      { shortId: "PM-MALFORMED-TRANSITION", id: "106", substatus: "regressed", activity: [...history([RESOLVED_AT]), { type: "set_regression", dateCreated: "garbled" }], nonTest: judged },
+      { shortId: "PM-STALE-REGRESSION", id: "107", substatus: "regressed", activity: history([RESOLVED_AT], "2026-11-27T11:18:43Z"), nonTest: judged },
+      { shortId: "PM-NO-REGRESSION", id: "108", substatus: "regressed", activity: [{ type: "set_resolved", dateCreated: RESOLVED_AT }] },
+      { shortId: "PM-NO-RESOLUTION", id: "109", substatus: "regressed", activity: [{ type: "set_regression", dateCreated: RESOLVED_AT }] },
+      { shortId: "PM-NO-ACTIVITY", id: "110", substatus: "regressed", activity: "none" },
+      { shortId: "PM-DETAILS-FAIL", id: "112", substatus: "regressed", detailsStatus: 500 },
+      { shortId: "PM-EVENTS-FAIL", id: "113", substatus: "regressed", activity: history([RESOLVED_AT]), eventsStatus: 500 },
+      { shortId: "PM-EVENTS-THROW", id: "114", substatus: "regressed", activity: history([RESOLVED_AT]), eventsThrows: true },
+      { shortId: "PM-EVENTS-SHAPE", id: "115", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: { data: [] } },
+      // An empty event-list body is not a list.
+      { shortId: "PM-EVENTS-EMPTY", id: "116", substatus: "regressed", activity: history([RESOLVED_AT]) },
+      { shortId: "PM-ONGOING", id: "117", substatus: "ongoing" },
+      // Throttled lookups are retried after their Retry-After delay.
+      { shortId: "PM-THROTTLED", id: "118", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, throttle: 2 },
+      // A regression at the resolution's own instant is not ordered after it (Codex review).
+      { shortId: "PM-TIED-TRANSITIONS", id: "119", substatus: "regressed", activity: history([RESOLVED_AT], RESOLVED_AT), nonTest: judged },
+      // Date.parse would coerce an array of one timestamp; only strings are timestamps (Codex review).
+      { shortId: "PM-ARRAY-RECEIPT", id: "120", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [{ dateReceived: ["2026-11-26T10:44:31Z"] }] },
+      { shortId: "PM-ARRAY-TRANSITION", id: "121", substatus: "regressed", activity: history([]).concat([{ type: "set_resolved", dateCreated: [RESOLVED_AT] }]), nonTest: judged },
+    ], seen);
+    const { json } = await gate(fetchSpy);
+    expect(json.sentry.ignored_test_only_regression_short_ids).toEqual(["PM-TEST-REGRESSION", "PM-QUIET", "PM-TEST-ENV-LISTED", "PM-THROTTLED"]);
+    expect(json.sentry.ignored_test_only_short_ids).toEqual(json.sentry.ignored_test_only_regression_short_ids);
+    expect(json.sentry.blocking_short_ids).toEqual([
+      "PM-COUNT-AHEAD", "PM-RECEIVED-AT-RESOLUTION", "PM-RECEIVED-WITHIN-A-DAY", "PM-NO-COUNT", "PM-PRODUCTION-TRIGGER", "PM-UNINDEXED-TRIGGER", "PM-NO-TRIGGER-ID", "PM-NO-ENVIRONMENT", "PM-LATE-PRODUCTION", "PM-NO-RECEIPT", "PM-TRUNCATED", "PM-MALFORMED-TRANSITION", "PM-STALE-REGRESSION", "PM-NO-REGRESSION",
+      "PM-NO-RESOLUTION", "PM-NO-ACTIVITY", "PM-DETAILS-FAIL", "PM-EVENTS-FAIL", "PM-EVENTS-THROW", "PM-EVENTS-SHAPE",
+      "PM-EVENTS-EMPTY", "PM-ONGOING", "PM-TIED-TRANSITIONS", "PM-ARRAY-RECEIPT", "PM-ARRAY-TRANSITION",
+    ]);
+    // Sentry's whole retention horizon is read, never the listed firstSeen, which an older event moves back (CodeRabbit review).
+    // The lower bound is padded for clock skew too (Codex review).
+    expect(Date.parse(seen[0]!.start)).toBeLessThan(Date.now() - 90 * 24 * 60 * 60 * 1000 - 59 * 60 * 1000);
+    expect(Date.parse(seen[0]!.end)).toBeGreaterThan(Date.now() + 59 * 60 * 1000);
+    // An issue that cannot qualify costs no lookups.
+    expect(fetchSpy.mock.calls.some(([input]) => String(input).includes("/issues/117/"))).toBe(false);
+    // A production trigger stops the proof at the lookup by id, before the event page could reject it for another reason.
+    expect(fetchSpy.mock.calls.some(([input]) => new URL(String(input)).pathname.endsWith("/issues/139/events/"))).toBe(false);
+    expect(fetchSpy.mock.calls.some(([input]) => new URL(String(input)).pathname.endsWith("/issues/139/events/evt-test/"))).toBe(true);
+  });
+
+  it("treats a timestamp or a pagination marker it cannot read as missing evidence (pm-kxmu54, Codex review)", async () => {
+    const { json } = await gate(regressionSearch([
+      // Date.parse would read "0" as a year; only ISO timestamps with a zone count (Codex review).
+      { shortId: "PM-BARE-RECEIPT", id: "122", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [{ dateReceived: "0" }] },
+      // Pagination is read in any parameter order, and a header without a readable next link is not proof of one page.
+      { shortId: "PM-REORDERED-NEXT", id: "123", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: '<a>; results="false"; rel="previous", <b>; results="true"; rel="next"' },
+      { shortId: "PM-NO-NEXT-LINK", id: "124", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: '<a>; rel="previous"; results="false"' },
+      { shortId: "PM-LAST-PAGE", id: "125", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: '<a>; rel="previous"; results="false", <b>; rel="next"; results="false"' },
+      // A present header must carry a well-formed next link that says results="false" (Codex review).
+      { shortId: "PM-BLANK-LINK", id: "126", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: " " },
+      { shortId: "PM-TARGETLESS-NEXT", id: "127", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: '; rel="next"; results="false"' },
+      // Date.parse rolls 2026-02-30 into March; an impossible calendar date is not a timestamp (Codex review).
+      { shortId: "PM-IMPOSSIBLE-DATE", id: "128", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [{ dateReceived: "2026-02-30T10:00:00Z" }] },
+      { shortId: "PM-IMPOSSIBLE-CLOCK", id: "129", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [{ dateReceived: "2026-11-01T24:00:00Z" }] },
+      // Conflicting markers, two next links, or an activity feed with another page are not proof of completeness (Codex review).
+      { shortId: "PM-CONFLICTING-NEXT", id: "130", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: '<b>; rel="next"; results="true"; results="false"' },
+      { shortId: "PM-TWO-NEXT", id: "131", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: '<a>; rel="next"; results="false", <b>; rel="next"; results="false"' },
+      { shortId: "PM-PAGED-ACTIVITY", id: "132", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, detailsLink: '<a>; rel="next"; results="true"' },
+      // Only Sentry's exact Link shape and a complete 200 are evidence (Codex review).
+      { shortId: "PM-UNQUOTED-NEXT", id: "133", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: '<a>; rel="next"; results="false", <b>; rel=next; results="true"' },
+      { shortId: "PM-SUFFIXED-REL", id: "134", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: '<a>; rel="next"x; results="false"' },
+      { shortId: "PM-PARTIAL-CONTENT", id: "135", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, eventsStatus: 206 },
+      // Only a plain resolution regresses on the first new event; a release-scoped one does not (Codex review).
+      { shortId: "PM-RELEASE-RESOLUTION", id: "151", substatus: "regressed", activity: history([]).concat([{ type: "set_resolved_in_release", dateCreated: RESOLVED_AT }]), nonTest: judged },
+      // A regression younger than the settling hour may still have a merge or an outbox row in flight (Codex review).
+      { shortId: "PM-FRESH-REGRESSION", id: "152", substatus: "regressed", activity: history([RESOLVED_AT], new Date(Date.now() - 10 * 60 * 1000).toISOString()), nonTest: judged },
+      // A receipt before the issue's own first_seen can only have arrived by a merge (Codex review).
+      { shortId: "PM-BEFORE-FIRST-SEEN", id: "153", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [...judged, { dateReceived: "2026-11-20T00:00:00Z" }] },
+      // The trigger's own receipt bounds the judged history when the resolution's log row trails it (Codex review).
+      { shortId: "PM-TRAILING-RESOLUTION-LOG", id: "154", substatus: "regressed", activity: history(["2026-11-28T14:10:00Z"], "2026-11-28T14:20:00Z"), nonTest: [...judged, { dateReceived: "2026-11-27T14:00:00Z" }] },
+      { shortId: "PM-TRIGGER-NO-RECEIPT", id: "155", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, trigger: { eventID: "evt-test", tags: TEST_TRIGGER.tags } },
+      { shortId: "PM-DOUBLE-REL", id: "138", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: '<a>; rel="previous"; rel="next"; results="false"' },
+      // A history that changes between the gate's reads (a merge landing meanwhile) voids the proof (CodeRabbit review).
+      { shortId: "PM-HISTORY-CHANGED", id: "147", substatus: "regressed", activity: history([RESOLVED_AT]), activityAfter: [...history([RESOLVED_AT]), { id: "9", type: "merge", dateCreated: "2026-11-28T14:00:00Z" }], nonTest: judged },
+      // Issue details cap the activity feed silently; without its first_seen entry the feed is not proven whole (Codex review).
+      { shortId: "PM-CAPPED-ACTIVITY", id: "144", substatus: "regressed", activity: history([RESOLVED_AT]).filter((entry) => entry?.type !== "first_seen"), nonTest: judged },
+      // The legacy activity path collapses duplicates and appends a synthetic first_seen with id "0" (Codex review).
+      { shortId: "PM-SYNTHETIC-FIRST-SEEN", id: "146", substatus: "regressed", activity: history([RESOLVED_AT]).map((entry) => (entry?.type === "first_seen" ? { ...entry, id: "0" } : entry)), nonTest: judged },
+      // A feed at the 100-row cap may be cut even when first_seen is appended to it (Action Log serializer, Codex review).
+      { shortId: "PM-FULL-ACTIVITY", id: "145", substatus: "regressed", activity: [...Array.from({ length: 95 }, () => ({ type: "note", dateCreated: "2026-11-28T14:00:00Z" })), ...history([RESOLVED_AT])], nonTest: judged },
+      // A regrouped issue is never waived: Sentry records a merge when queued and moves events later (Codex review).
+      { shortId: "PM-MERGED-AFTER", id: "142", substatus: "regressed", activity: [...history([RESOLVED_AT]), { type: "merge", dateCreated: "2026-11-28T13:30:00Z" }], nonTest: judged },
+      { shortId: "PM-MERGED-BEFORE", id: "143", substatus: "regressed", activity: [...history([RESOLVED_AT]), { type: "merge", dateCreated: "2026-11-27T09:00:00Z" }], nonTest: judged },
+    ]));
+    expect(json.sentry.ignored_test_only_regression_short_ids).toEqual(["PM-LAST-PAGE"]);
+    expect(json.sentry.blocking_short_ids).toEqual([
+      "PM-BARE-RECEIPT", "PM-REORDERED-NEXT", "PM-NO-NEXT-LINK", "PM-BLANK-LINK", "PM-TARGETLESS-NEXT", "PM-IMPOSSIBLE-DATE",
+      "PM-IMPOSSIBLE-CLOCK", "PM-CONFLICTING-NEXT", "PM-TWO-NEXT", "PM-PAGED-ACTIVITY", "PM-UNQUOTED-NEXT", "PM-SUFFIXED-REL",
+      "PM-PARTIAL-CONTENT", "PM-RELEASE-RESOLUTION", "PM-FRESH-REGRESSION", "PM-BEFORE-FIRST-SEEN", "PM-TRAILING-RESOLUTION-LOG",
+      "PM-TRIGGER-NO-RECEIPT", "PM-DOUBLE-REL", "PM-HISTORY-CHANGED", "PM-CAPPED-ACTIVITY", "PM-SYNTHETIC-FIRST-SEEN", "PM-FULL-ACTIVITY",
+      "PM-MERGED-AFTER", "PM-MERGED-BEFORE",
+    ]);
+  });
+
+  it("keeps a regression blocking once its throttled retries run out (pm-kxmu54)", async () => {
+    const { json } = await gate(regressionSearch([
+      { shortId: "PM-ALWAYS-THROTTLED", id: "201", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, throttle: 3 },
+    ]));
+    expect(json.sentry.blocking_short_ids).toEqual(["PM-ALWAYS-THROTTLED"]);
+  });
+
+  it("does not wait for a Retry-After past the shared budget (pm-kxmu54)", async () => {
+    const listing = regressionSearch([{ shortId: "PM-LONG-WAIT", id: "202", substatus: "regressed" }]);
+    const { json } = await gate(async (input: string | URL | Request, init?: RequestInit) => (String(input).includes("/issues/202/")
+      ? { ok: false, status: 429, headers: { get: () => "600" }, text: async () => "" }
+      : listing(input, init)), ["--sentry-request-timeout-ms", "1000"]);
+    expect(json.sentry.blocking_short_ids).toEqual(["PM-LONG-WAIT"]);
+  });
+
+  /** The delays passed to setTimeout while the gate ran (the harness polls at 10 ms too); the spy keeps the real timers. */
+  const waitedDelays = (timer: { mock: { calls: unknown[][] } }) => timer.mock.calls.map(([, delay]) => delay);
+
+  it("waits one second for a 429 without a usable Retry-After (pm-kxmu54)", async () => {
+    const timer = vi.spyOn(globalThis, "setTimeout");
+    let throttled = 0;
+    const listing = regressionSearch([{ shortId: "PM-NO-HEADER", id: "203", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged }]);
+    const { json } = await gate(async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith("/issues/203/") && throttled === 0) {
+        throttled += 1;
+        return { ok: false, status: 429, headers: { get: () => null }, text: async () => "" };
+      }
+      return listing(input, init);
+    });
+    expect(json.sentry.ignored_test_only_regression_short_ids).toEqual(["PM-NO-HEADER"]);
+    // The waiver alone would also pass with no wait; the fallback is exactly one second (CodeRabbit review).
+    expect(waitedDelays(timer)).toContain(1000);
+    expect(waitedDelays(timer)).not.toContain(0);
+    timer.mockRestore();
+  });
+
+  it("honours a Retry-After written as an HTTP date (pm-kxmu54, Codex review)", async () => {
+    const timer = vi.spyOn(globalThis, "setTimeout");
+    let throttled = 0;
+    const listing = regressionSearch([{ shortId: "PM-HTTP-DATE", id: "204", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged }]);
+    const { json } = await gate(async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith("/issues/204/") && throttled === 0) {
+        throttled += 1;
+        // A date already past asks for no wait at all.
+        return { ok: false, status: 429, headers: { get: () => new Date(Date.now() - 5000).toUTCString() }, text: async () => "" };
+      }
+      return listing(input, init);
+    });
+    expect(json.sentry.ignored_test_only_regression_short_ids).toEqual(["PM-HTTP-DATE"]);
+    expect(waitedDelays(timer)).toContain(0);
+    expect(waitedDelays(timer)).not.toContain(1000);
+    timer.mockRestore();
+  });
+
+  it("waits the fallback second for an IMF-fixdate that does not round-trip (pm-kxmu54, Codex review)", async () => {
+    const timer = vi.spyOn(globalThis, "setTimeout");
+    let throttled = 0;
+    const listing = regressionSearch([{ shortId: "PM-FEB-30", id: "205", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged }]);
+    const { json } = await gate(async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith("/issues/205/") && throttled === 0) {
+        throttled += 1;
+        return { ok: false, status: 429, headers: { get: () => "Mon, 30 Feb 2026 12:00:00 GMT" }, text: async () => "" };
+      }
+      return listing(input, init);
+    });
+    expect(json.sentry.ignored_test_only_regression_short_ids).toEqual(["PM-FEB-30"]);
+    expect(waitedDelays(timer)).toContain(1000);
+    expect(waitedDelays(timer)).not.toContain(0);
+    timer.mockRestore();
+  });
+
+  it("releases every response body it does not read, throttled or refused (CodeRabbit review)", async () => {
+    const released = vi.fn(async () => undefined);
+    const failing = vi.fn(async () => { throw new Error("stream already closed"); });
+    let throttled = 0;
+    const listing = regressionSearch([{ shortId: "PM-RELEASED", id: "206", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged }]);
+    const { json } = await gate(async (input: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/issues/206/") && throttled === 0) {
+        throttled += 1;
+        return { ok: false, status: 429, headers: { get: () => "0" }, body: { cancel: released }, text: async () => "" };
+      }
+      if (path.endsWith("/issues/206/events/evt-test/")) return { ok: false, status: 503, headers: { get: () => null }, body: { cancel: failing }, text: async () => "" };
+      return listing(input, init);
+    });
+    expect(json.sentry.blocking_short_ids).toEqual(["PM-RELEASED"]);
+    expect(released).toHaveBeenCalledTimes(1);
+    // A body that cannot be cancelled is ignored: releasing it is best effort.
+    expect(failing).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a regression blocking when the event page does not match Sentry's count or lacks the trigger (CodeRabbit review)", async () => {
+    const { json } = await gate(regressionSearch([
+      // Sentry sends the count as a decimal string; another JSON type is not its wire shape (CodeRabbit review).
+      { shortId: "PM-COUNT-ARRAY", id: "157", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, count: [3] },
+      // A complete page must hold the trigger the lookup by id returned (CodeRabbit review).
+      { shortId: "PM-TRIGGER-UNLISTED", id: "158", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, listsTrigger: false },
+      // One row per event: a repeated or missing eventID leaves an event unjudged (CodeRabbit review).
+      { shortId: "PM-DUPLICATE-EVENT", id: "159", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [{ eventID: "evt-old", ...judged[0] }, { eventID: "evt-old", ...judged[0] }] },
+      { shortId: "PM-EVENT-NO-ID", id: "160", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: [judged[0], { eventID: null, ...judged[1] }] },
+      // The listed trigger must agree with the lookup by id (CodeRabbit review): an old non-test row differs in receipt,
+      // and a non-test row with the same receipt fails the receipt rule, since the cutoff is never later than it.
+      { shortId: "PM-TRIGGER-DISAGREES", id: "161", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, listedTrigger: { eventID: "evt-test", dateReceived: "2026-11-26T12:00:00Z" } },
+      { shortId: "PM-TRIGGER-LISTED-NON-TEST", id: "164", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, listedTrigger: { eventID: "evt-test", dateReceived: TEST_TRIGGER.dateReceived } },
+      { shortId: "PM-TRIGGER-RECEIPT-DIFFERS", id: "162", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, listedTrigger: { ...TEST_TRIGGER, dateReceived: "2026-11-28T13:39:38Z" } },
+      // Two resolutions at the latest instant are unorderable (CodeRabbit review).
+      { shortId: "PM-RESOLUTION-TIE", id: "163", substatus: "regressed", activity: history([RESOLVED_AT]).concat([{ type: "set_resolved_in_release", dateCreated: RESOLVED_AT }]), nonTest: judged },
+      // So are two regressions at the latest instant: the trigger, and with it the cutoff, would depend on feed order.
+      { shortId: "PM-REGRESSION-TIE", id: "165", substatus: "regressed", activity: history([RESOLVED_AT]).concat([{ type: "set_regression", dateCreated: "2026-11-28T13:39:40Z", data: { event_id: "evt-other" } }]), nonTest: judged },
+      // The lookup by id must return the trigger the activity names, on one page (CodeRabbit review).
+      { shortId: "PM-TRIGGER-OTHER-ID", id: "166", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, trigger: { ...TEST_TRIGGER, eventID: "evt-other" }, listedTrigger: TEST_TRIGGER },
+      { shortId: "PM-TRIGGER-PAGED", id: "167", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, triggerLink: '<https://example.test/n>; rel="next"; results="true"' },
+      // A parameter written inside the target is part of the URL, never pagination evidence (CodeRabbit review).
+      { shortId: "PM-LINK-IN-TARGET", id: "168", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: '<https://example.test/;rel="next";results="false">' },
+      // An issue the output could not name is never waived (CodeRabbit review).
+      { shortId: "", id: "169", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged },
+    ]));
+    expect(json.sentry.blocking_short_ids).toEqual([
+      "PM-COUNT-ARRAY", "PM-TRIGGER-UNLISTED", "PM-DUPLICATE-EVENT", "PM-EVENT-NO-ID", "PM-TRIGGER-DISAGREES", "PM-TRIGGER-LISTED-NON-TEST", "PM-TRIGGER-RECEIPT-DIFFERS",
+      "PM-RESOLUTION-TIE", "PM-REGRESSION-TIE", "PM-TRIGGER-OTHER-ID", "PM-TRIGGER-PAGED", "PM-LINK-IN-TARGET", "",
+    ]);
+    expect(json.sentry.ignored_test_only_regression_short_ids).toEqual([]);
+  });
+
+  it("accepts no page whose body is read after the shared budget (pm-kxmu54, Codex review)", async () => {
+    // The final details read is the last response, so no later request can mask a missing post-body check (CodeRabbit review).
+    // The clock stands still until that body is read and then passes the budget, so no runner pause can stop the
+    // gate earlier (CodeRabbit review).
+    let now = ANCHOR;
+    vi.mocked(Date.now).mockImplementation(() => now);
+    // One second passes the 100 ms budget and stays inside the harness's own three-second wait, which reads this clock too.
+    const slow: RegressionFixture = { shortId: "PM-SLOW-BODY", id: "401", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, onFinalDetailsBody: () => { now += 1000; } };
+    const { json } = await gate(regressionSearch([slow]), ["--sentry-request-timeout-ms", "100"]);
+    expect(slow.detailsReads).toBe(2);
+    expect(json.sentry.blocking_short_ids).toEqual(["PM-SLOW-BODY"]);
+  });
+
+  it("skips no regression when the listing of non-test issues may be truncated (CodeRabbit review)", async () => {
+    const listing = regressionSearch([{ shortId: "PM-TEST-REGRESSION", id: "402", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged }]);
+    const others = ["PM-OTHER-1", "PM-OTHER-2"].map((shortId, index) => ({ shortId, id: `41${index}`, level: "error", logger: "node", isUnhandled: true, title: "Error: boom", metadata: { value: "boom", type: "Error" } }));
+    const { json } = await gate(async (input: string | URL | Request, init?: RequestInit) => {
+      const query = new URL(String(input)).searchParams.get("query") ?? "";
+      return query.includes("!environment:test") ? fixtureResponse(others) : listing(input, init);
+    }, ["--sentry-limit", "2"]);
+    expect(json.sentry.environment_listing_complete).toBe(false);
+    expect(json.sentry.active_listing_complete).toBe(true);
+    expect(json.sentry.blocking_short_ids).toEqual(["PM-TEST-REGRESSION"]);
+    expect(json.sentry.ignored_test_only_regression_short_ids).toEqual([]);
+    expect(listing.mock.calls.some(([input]) => String(input).includes("/issues/402/"))).toBe(false);
+  });
+
+  it("accepts no response, and starts no request, once the shared budget is spent (pm-kxmu54, Codex review)", async () => {
+    const fetchSpy = regressionSearch([
+      { shortId: "PM-SLOW", id: "301", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, delayMs: 120 },
+      { shortId: "PM-AFTER", id: "302", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged },
+    ]);
+    const { json } = await gate(fetchSpy, ["--sentry-request-timeout-ms", "60"]);
+    expect(json.sentry.blocking_short_ids).toEqual(["PM-SLOW", "PM-AFTER"]);
+    expect(fetchSpy.mock.calls.some(([input]) => String(input).includes("/issues/302/"))).toBe(false);
+  });
+
+  it("keeps a regression blocking when the listing came from the sentry CLI, which has no API token (pm-kxmu54)", async () => {
+    const fetchSpy = vi.fn();
+    const { json } = await runSentryGate({
+      argv: ["--json", "--telemetry-mode", "required", "--telemetry-command", "telemetry.sh", "--max-high", "0", "--max-critical", "0"],
+      existsSync: true,
+      fetchImpl: fetchSpy as unknown as typeof fetch,
+      runCommand: (command, args) => {
+        if (command === "sentry" && args[1] === "list") {
+          return { status: 0, stdout: JSON.stringify([{ shortId: "PM-CLI-REGRESSION", id: "201", substatus: "regressed", level: "error", isUnhandled: true }]), stderr: "" };
+        }
+        return command === "bash" ? { status: 0, stdout: TELEMETRY_CSV, stderr: "" } : { status: 0, stdout: "[]", stderr: "" };
+      },
+    });
+    expect(json.sentry.blocking_short_ids).toEqual(["PM-CLI-REGRESSION"]);
+    expect(json.sentry.ignored_test_only_regression_short_ids).toEqual([]);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("treats a test-context event in a non-test environment as test traffic, keeping mixed issues blocking (pm-usn5k2)", async () => {

@@ -20,7 +20,7 @@ import {
 } from "../../../../src/core/schema/runtime-schema.js";
 import { readSettings } from "../../../../src/core/store/settings.js";
 import { PmClient } from "../../../../src/sdk/index.js";
-import { readFieldsFileDefinitions, scanFieldDefinitionLosses } from "../../../../src/sdk/schema/field-definition-losses.js";
+import { readAdmittedFieldsFileDefinitions, readFieldsFileDefinitions, scanFieldDefinitionLosses } from "../../../../src/sdk/schema/field-definition-losses.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 const STORED_SHAPES: Array<[string, unknown, Record<string, unknown>]> = [
@@ -287,6 +287,26 @@ describe("validate --check-metadata", () => {
       await writeFile(path.join(pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "unused", cli_flag: "--" }] }));
       const scanned = await scanFieldDefinitionLosses(pmPath, defaults, 10);
       expect(scanned.details.schema_field_definition_losses).toEqual([{ source: "schema/alternate.json", index: 0, key: "review_owner", dropped: "cli_flag_empty" }]);
+    });
+  });
+
+  it("reads the definitions a settings write admits as hydration does, and throws where hydration fails (CodeRabbit review)", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const schema = (await readSettings(pmPath)).schema;
+      const fieldsPath = path.join(pmPath, "schema", "fields.json");
+      await rm(fieldsPath, { force: true });
+      await expect(readAdmittedFieldsFileDefinitions(pmPath, schema)).resolves.toEqual([]);
+      await writeFile(fieldsPath, "{ not json");
+      await expect(readAdmittedFieldsFileDefinitions(pmPath, schema)).resolves.toEqual([]);
+      await writeFile(fieldsPath, JSON.stringify({ definitions: "none" }));
+      await expect(readAdmittedFieldsFileDefinitions(pmPath, schema)).resolves.toEqual([]);
+      await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "review_owner" }] }));
+      await expect(readAdmittedFieldsFileDefinitions(pmPath, schema)).resolves.toEqual([{ key: "review_owner" }]);
+      // A failed read fails hydration, so it must abort a write rather than admit it against no definitions.
+      await rm(fieldsPath, { force: true });
+      await mkdir(fieldsPath);
+      await expect(readAdmittedFieldsFileDefinitions(pmPath, schema)).rejects.toThrow();
+      await expect(readFieldsFileDefinitions(pmPath, schema)).resolves.toEqual([]);
     });
   });
 

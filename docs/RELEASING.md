@@ -345,6 +345,71 @@ and a failed listing fails the gate. Both listings follow Sentry's next-page lin
 up to `--sentry-limit` (default `200`); when active issues remain beyond it, the
 gate fails, because it cannot judge issues it never read.
 
+A regressed issue is judged by the receipt time of its events
+([pm-kxmu54](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-kxmu54.toon)).
+The gate skips it, and reports it under `ignored_test_only_regression_short_ids`
+(whoever resolved the issue already judged those events), only when all of these
+hold:
+
+- **The listing is complete.** The listing of issues with non-test events is not
+  truncated; otherwise nothing is skipped, regressions included.
+- **The history is plain and settled.** The issue's activity (read through the
+  API token the listing used, never through the `sentry` CLI) records a plain
+  `set_resolved` (a release-scoped resolution does not qualify), followed by a
+  regression at least an hour old (a minimum age, not a guarantee that queued
+  merges or outbox rows have landed; that is the trust boundary below). Every
+  transition is dated and ordered (a regression stamped at the resolution's own
+  instant is not, and no two resolutions, or two regressions, may share the
+  latest instant), the feed holds the issue's persisted `first_seen` row (the
+  legacy path appends a synthetic one with id `0`) and is below the 100-row cap
+  (issue details cut the feed silently), it advertises no further page, and it
+  records no merge, unmerge or reprocess (Sentry records a merge when it queues
+  it and moves the events later, so no timestamp proves which events the
+  resolution judged).
+- **The trigger is test traffic.** The event Sentry recorded as reopening the issue
+  (the regression's `event_id`; not necessarily the first event received after the
+  resolution, since Sentry can decline to regress on an event with an old
+  timestamp), read by its id, is tagged as test traffic and has a receipt time.
+- **The event listing is complete (count rule, every event).** The issue's
+  events, listed unfiltered over Sentry's 90-day retention horizon (not the
+  listed `firstSeen`, which an older event can move back; both bounds of the
+  listing are padded by an hour for clock skew) in one page of up to 10
+  (Sentry's cap for full event payloads), number exactly the issue's `count`,
+  test and non-test events alike, one row per event with a distinct `eventID`,
+  and include the triggering event as the lookup by id saw it (received at the
+  same instant). An event Sentry has counted but not yet
+  indexed, and a page that contradicts the lookup by id, keep the issue
+  blocking.
+- **Every non-test event was judged (receipt rule, non-test events only).** Each
+  event not tagged as test traffic was received more than a day before the
+  cutoff, which is the earlier of the logged resolution and the triggering
+  event's own receipt (a logged resolution time can trail the real one). It was
+  also received no more than an hour before the persisted `first_seen`. An
+  earlier receipt can only have arrived by a merge, and the hour allows for
+  clock skew. Test events are exempt from both bounds.
+- **Nothing moved meanwhile.** The activity, read again after the event lookups,
+  is unchanged, so a merge landing between the reads voids the proof.
+
+Receipt time decides, not the event's own timestamp, so a late production event
+with an old timestamp still blocks. Lookups run one at a time within the request
+budget, no request starts or response is accepted once it is spent, and a
+throttled lookup is retried after its `Retry-After` (delay seconds or an
+IMF-fixdate HTTP date, and one second when the header is missing or unusable),
+so a retry that succeeds can still carry the waiver. Only Sentry's exact wire
+shapes are evidence: a complete `200` response, a `count` sent as a decimal
+string, ISO 8601 timestamps with a zone naming a real calendar instant, Link
+entries of the form `<target>; key="value"` with exactly one `rel` each (a
+present pagination header needs exactly one well-formed next link carrying one
+`results="false"` marker), and an IMF-fixdate that round-trips. A failed or
+malformed lookup keeps the issue blocking, and so does a throttled one once its
+retries run out or its next wait would pass the budget. A Link parameter counts
+only after the target's closing `>`, a lookup by id must return the trigger the
+activity names on one page, and an issue without a short id is never waived. The
+waiver's trust boundary is explicit: it assumes Sentry's queues (outbox rows,
+regression checks) settle within a day, and that a merge's activity row is
+written when the merge is queued. A provider state that no API read exposes is
+outside what the gate can check.
+
 Sentry API requests use a 120-second deadline by default. Operators can set
 `--sentry-request-timeout-ms` between `1` and `300000` when reproducing
 provider latency, while the emitted gate receipt records the effective value.
