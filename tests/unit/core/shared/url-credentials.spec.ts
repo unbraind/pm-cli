@@ -156,6 +156,21 @@ describe("conservative URL credential redaction (pm-nhauur, pm-5htunt)", () => {
       }
     });
 
+    it("registers each plausible reading of a split URL's userinfo and keeps its placeholders stable (Codex review round 4)", () => {
+      const echo = (argv: string[], text: string) => runWithUrlCredentialInvocation(argv, () => redactUrlCredentialsInText(text));
+      // A username before an empty password and a plausible host may be the token itself.
+      expect(echo(["https://docs.test/help https://syntheticToken:@host.test/path@tag"], "failed for syntheticToken")).toBe("failed for [redacted]");
+      // A separator before text that cannot be a host and port reads no bare token.
+      expect(echo(["https://buildbot%40example.org:sample-pass@host.test"], "buildbot restored")).toBe("buildbot restored");
+      // A capital sigma folds the same in the registration and in its echo.
+      expect(echo(["https://docs.test/help https://u:\u03A312345@host.test"], "failed for u:\u03A312345")).toBe("failed for u:[redacted]");
+      // A registered secret that shares text with the placeholder never rewrites an earlier mask.
+      const once = echo(["https://redact-stage@example.test:8443/path@tag"], "failed for redact-stage");
+      expect(once).toBe("failed for [redacted]");
+      expect(echo(["https://redact-stage@example.test:8443/path@tag"], once)).toBe(once);
+      expect(echo(["https://redact-stage@example.test:8443/path@tag"], "[redacted]redact-stage")).toBe("[redacted][redacted]");
+    });
+
     it("keeps every invocation secret main registered when no split is provable (Codex review round 1)", () => {
       for (const [token, echo] of [
         ["https://u:secret/part value://tail@host", "secret/part"],
