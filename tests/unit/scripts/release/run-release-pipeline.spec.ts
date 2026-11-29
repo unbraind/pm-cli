@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import os from "node:os";
 import path from "node:path";
 import * as fs from "node:fs";
 import type * as ReleaseUtils from "../../../../scripts/release/utils.mjs";
@@ -646,14 +647,48 @@ describe("run-release-pipeline", () => {
       expect(JSON.parse(call![1][call![1].indexOf("-m") + 1])).toEqual({ ...record, target_sha: "b".repeat(40) });
     });
 
-    it("refuses rebasing a hosted target after its producer binding has been sealed", async () => {
-      const runCommand = vi.fn(() => ({ status: 1, stdout: "", stderr: "fetch first" }));
-      mockUtils(runCommand);
-      const mod = await harness.importModuleStable<PipelineModule>(SCRIPT);
-      const provenance = createReleaseProvenance("v2026.6.18", "a".repeat(40), "a".repeat(40), { GITHUB_EVENT_NAME: "workflow_dispatch", RELEASE_TRIGGER_ORIGIN: "operator", GITHUB_RUN_ID: "42", GITHUB_RUN_ATTEMPT: "1", GITHUB_REPOSITORY: "owner/project" });
-      expect(() => mod.pushReleaseRefs("v2026.6.18", {}, provenance)).toThrow("sealed producer binding");
-      expect(runCommand).toHaveBeenCalledTimes(1);
-      expect(runCommand).toHaveBeenCalledWith("git", ["push", "--atomic", "origin", "HEAD", "v2026.6.18"], expect.objectContaining({ allowFailure: true }));
+    it("refuses rebasing a hosted target after its producer binding has been sealed and records the advance", async () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "pm-advanced-"));
+      const record = path.join(root, "record.json");
+      process.env.RELEASE_FAILURE_RECORD = record;
+      try {
+        const runCommand = vi.fn((_command: string, args: string[]) => args[0] === "ls-remote"
+          ? { status: 0, stdout: `${"c".repeat(40)}\tHEAD\n`, stderr: "" }
+          : { status: 1, stdout: "", stderr: "fetch first" });
+        mockUtils(runCommand);
+        const mod = await harness.importModuleStable<PipelineModule>(SCRIPT);
+        const provenance = createReleaseProvenance("v2026.6.18", "a".repeat(40), "b".repeat(40), { GITHUB_EVENT_NAME: "workflow_dispatch", RELEASE_TRIGGER_ORIGIN: "operator", GITHUB_RUN_ID: "42", GITHUB_RUN_ATTEMPT: "1", GITHUB_REPOSITORY: "owner/project" });
+        expect(() => mod.pushReleaseRefs("v2026.6.18", {}, provenance)).toThrow(`sealed producer binding: the default branch advanced from ${"a".repeat(40)} to ${"c".repeat(40)}`);
+        expect(runCommand).toHaveBeenCalledTimes(2);
+        expect(runCommand).toHaveBeenCalledWith("git", ["push", "--atomic", "origin", "HEAD", "v2026.6.18"], expect.objectContaining({ allowFailure: true }));
+        expect(runCommand).toHaveBeenLastCalledWith("git", ["ls-remote", "origin", "HEAD"], expect.objectContaining({ allowFailure: true }));
+        expect(JSON.parse(fs.readFileSync(record, "utf8"))).toMatchObject({ kind: "default_branch_advanced", stage: "default-branch-advanced", sealed_sha: "a".repeat(40), current_sha: "c".repeat(40) });
+      } finally {
+        delete process.env.RELEASE_FAILURE_RECORD;
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it.each([
+      { status: 2, stdout: "" },
+      { status: 0, stdout: "not a ref listing\n" },
+    ])("records an unreadable default-branch head as null after a sealed refusal (%o)", async (remote) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "pm-advanced-"));
+      const record = path.join(root, "record.json");
+      process.env.RELEASE_FAILURE_RECORD = record;
+      try {
+        const runCommand = vi.fn((_command: string, args: string[]) => args[0] === "ls-remote"
+          ? { ...remote, stderr: "" }
+          : { status: 1, stdout: "", stderr: "non-fast-forward" });
+        mockUtils(runCommand);
+        const mod = await harness.importModuleStable<PipelineModule>(SCRIPT);
+        const provenance = createReleaseProvenance("v2026.6.18", "a".repeat(40), "b".repeat(40), { GITHUB_EVENT_NAME: "schedule", RELEASE_TRIGGER_ORIGIN: "native_schedule", GITHUB_RUN_ID: "42", GITHUB_RUN_ATTEMPT: "1", GITHUB_REPOSITORY: "owner/project" });
+        expect(() => mod.pushReleaseRefs("v2026.6.18", {}, provenance)).toThrow("to an unread head after this run captured its candidate");
+        expect(JSON.parse(fs.readFileSync(record, "utf8"))).toMatchObject({ sealed_sha: "a".repeat(40), current_sha: null });
+      } finally {
+        delete process.env.RELEASE_FAILURE_RECORD;
+        fs.rmSync(root, { recursive: true, force: true });
+      }
     });
 
     it("scopes RELEASE_PUSH_TOKEN to git push without leaving it in child environments", async () => {

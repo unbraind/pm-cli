@@ -7,7 +7,7 @@ import { collectReleaseReliability, completePages, main, validateReleaseObservat
 
 const transport = vi.hoisted(() => vi.fn());
 vi.mock("node:child_process", () => ({ execFileSync: transport }));
-const policy = { schema: "release-reliability-policy/1", window_days: 30, cron_hour_utc: 2, cron_minute_utc: 35, max_dispatch_delay_minutes: 60, max_failure_rate: 0.1, min_completed_runs: 1 };
+const policy = { schema: "release-reliability-policy/2", window_days: 30, cron_hour_utc: 2, cron_minute_utc: 35, max_dispatch_delay_minutes: 60, max_failure_rate: 0.1, min_completed_runs: 1, morning_dispatcher: { max_failure_rate: 0.1, min_completed_runs: 1 } };
 const run = { id: 42, event: "schedule", run_attempt: 1, created_at: "2026-09-24T02:40:00Z", run_started_at: "2026-09-24T02:42:00Z", status: "completed", conclusion: "success" };
 const receipt = { schema: "release-observation/1", run_id: 42, run_attempt: 1, event: "schedule", outcome: "same_day_verified", failure_stage: null };
 
@@ -78,6 +78,17 @@ describe("GitHub release reliability collector", () => {
     expect(collectReleaseReliability("owner/repo", policy, "2026-09-24T08:00:00Z", read).failure_stages).toEqual({ unrecorded: 1 });
   });
 
+  it("never looks up a failing stage for a run the job guard skipped", () => {
+    const read = vi.fn((args: string[]) => {
+      if (args[1]?.includes("/workflows/")) return JSON.stringify([{ total_count: 1, workflow_runs: [{ ...run, event: "issues", display_title: "Auto Release (blocker_retry)", conclusion: "skipped" }] }]);
+      if (args[1]?.includes("/artifacts")) return '[{"total_count":0,"artifacts":[]}]';
+      throw new Error(`unexpected read ${args.join(" ")}`);
+    });
+    const report = collectReleaseReliability("owner/repo", policy, "2026-09-24T08:00:00Z", read);
+    expect(report.origins.blocker_retry).toMatchObject({ completed: 0, failed: 0, pending: 0, skipped: 1, failure_rate: null });
+    expect(read.mock.calls.some(([args]) => args[1]?.includes("/jobs"))).toBe(false);
+  });
+
   it("attributes a dispatcher failure from its declared run name when setup could not upload a receipt", () => {
     const read = (args: string[]) => {
       if (args[1]?.includes("/workflows/")) return JSON.stringify([{ total_count: 1, workflow_runs: [{ ...run, event: "workflow_dispatch", display_title: "Auto Release (morning_dispatcher)", conclusion: "failure" }] }]);
@@ -102,6 +113,17 @@ describe("GitHub release reliability collector", () => {
         : JSON.stringify([{ total_count: 1, artifacts: [{ id: 1, name: "release-observation-1", expired: false }] }]);
     };
     expect(() => collectReleaseReliability("owner/repo", policy, "2026-09-24T08:00:00Z", read)).toThrow("origin disagrees");
+  });
+
+  it("attributes a re-preparation from its declared run name into its own origin series", () => {
+    const read = (args: string[]) => {
+      if (args[1]?.includes("/workflows/")) return JSON.stringify([{ total_count: 1, workflow_runs: [{ ...run, event: "workflow_dispatch", display_title: "Auto Release (re_preparation)" }] }]);
+      return '[{"total_count":0,"artifacts":[]}]';
+    };
+    const report = collectReleaseReliability("owner/repo", policy, "2026-09-24T08:00:00Z", read);
+    expect(report.origins.re_preparation).toMatchObject({ completed: 1, failed: 0 });
+    expect(report.dispatcher.completed).toBe(0);
+    expect(validateReleaseObservation({ ...receipt, event: "workflow_dispatch", trigger_origin: "re_preparation" }, { ...run, event: "workflow_dispatch" }).trigger_origin).toBe("re_preparation");
   });
 
   it.each([undefined, "morning_dispatcher"])("accepts run-name provenance with receipt origin %s", (origin) => {

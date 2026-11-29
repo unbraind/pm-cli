@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1435,7 +1435,7 @@ describe("GitHub workflow contract", () => {
       'echo "published_tag=${NEW_TAG}" >> "${GITHUB_OUTPUT}"',
       'echo "published_sha=${PUBLISHED_SHA}" >> "${GITHUB_OUTPUT}"',
       "name: Resolve blocked scheduled auto-release issue",
-      "if: success() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.trigger_origin == 'morning_dispatcher')) && (steps.publish_release.outputs.published_tag || steps.auto_release.outputs.published_tag)",
+      "if: success() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.trigger_origin == 'morning_dispatcher' || inputs.trigger_origin == 're_preparation'))) && (steps.publish_release.outputs.published_tag || steps.auto_release.outputs.published_tag)",
       "RELEASE_SHA: ${{ steps.publish_release.outputs.published_sha || steps.auto_release.outputs.published_sha }}",
       "RELEASE_TAG: ${{ steps.publish_release.outputs.published_tag || steps.auto_release.outputs.published_tag }}",
       "Could not query blocked auto-release issues after successful publish; leaving release status successful.",
@@ -1459,7 +1459,7 @@ describe("GitHub workflow contract", () => {
       "The retry was skipped because this blocker issue already recorded a current-day retry attempt.",
       "The retry completed but found no new pushed release tag",
       "name: Alert on blocked scheduled auto-release",
-      "if: \"${{ failure() && (github.event_name == 'schedule' || github.event_name == 'issues' || (github.event_name == 'workflow_dispatch' && inputs.trigger_origin == 'morning_dispatcher')) }}\"",
+      "if: \"${{ failure() && (github.event_name == 'schedule' || github.event_name == 'issues' || (github.event_name == 'workflow_dispatch' && (inputs.trigger_origin == 'morning_dispatcher' || inputs.trigger_origin == 're_preparation'))) }}\"",
       "GH_TOKEN: ${{ github.token }}",
       "RELEASE_SHA: ${{ github.sha }}",
       "CLOSED_ISSUE_NUMBER: ${{ github.event.issue.number || '' }}",
@@ -1542,6 +1542,7 @@ describe("GitHub workflow contract", () => {
     for (const [event, origin, automatic, retry] of [
       ["schedule", "native_schedule", true, false],
       ["workflow_dispatch", "morning_dispatcher", true, false],
+      ["workflow_dispatch", "re_preparation", true, false],
       ["workflow_dispatch", "operator", false, false],
       ["workflow_dispatch", "", false, false],
       ["issues", "blocker_retry", false, true],
@@ -1579,6 +1580,7 @@ describe("GitHub workflow contract", () => {
     expect(script).toBeTypeOf("string");
     for (const [event, origin] of [
       ["schedule", "native_schedule"], ["workflow_dispatch", "morning_dispatcher"],
+      ["workflow_dispatch", "re_preparation"],
     ]) {
       await withTempDir("pm-release-alert-", async (root) => {
         execFileSync("bash", ["-euo", "pipefail", "-s"], {
@@ -1606,6 +1608,161 @@ describe("GitHub workflow contract", () => {
         expect(calls).toContain("issue create --title Auto Release blocked");
         expect(calls).toContain(`Origin: \`${origin}\``);
         expect(calls).not.toContain("issue comment 41");
+      });
+    }
+  });
+
+  it("re-prepares once from an automatic run whose push found the default branch advanced (pm-td81nb)", async () => {
+    const workflow = parse(await readFile(
+      path.join(repoRoot, ".github/workflows/auto-release.yml"), "utf8",
+    )) as { on: { workflow_dispatch: { inputs: { trigger_origin: { options: string[] } } } }; jobs: { "auto-release": { steps: Array<{ name: string; id?: string; if?: string; run?: string; env?: Record<string, string> }> } } };
+    expect(workflow.on.workflow_dispatch.inputs.trigger_origin.options).toEqual(["operator", "morning_dispatcher", "re_preparation"]);
+    // A guarded-out issue event must never enter the group and replace a pending re-preparation.
+    expect(workflow).not.toHaveProperty("concurrency");
+    expect((workflow.jobs["auto-release"] as unknown as { concurrency: unknown }).concurrency).toEqual({ group: "auto-release-${{ github.workflow }}", "cancel-in-progress": false });
+    const steps = workflow.jobs["auto-release"].steps;
+    const names = steps.map((step) => step.name);
+    const rePrepare = steps.find((step) => step.id === "re_prepare");
+    expect(rePrepare?.run).toBe("node scripts/release/re-prepare-release.mjs");
+    expect(names.indexOf("Re-prepare after the default branch advanced")).toBe(names.indexOf("Publish prepared release refs") + 1);
+    expect(names.indexOf("Re-prepare after the default branch advanced")).toBeLessThan(names.indexOf("Alert on blocked scheduled auto-release"));
+    const alert = steps.find((step) => step.name === "Alert on blocked scheduled auto-release");
+    const evaluate = (expression: string | undefined, context: Record<string, unknown>): unknown => runInNewContext(
+      expression?.replace(/^\$\{\{\s*|\s*\}\}$/gu, "") ?? "false", context, { timeout: 1000 },
+    );
+    /** Judge one (event, origin, stage, failed, outcome) case against both expressions. */
+    const judge = (event: string, origin: string, eligible: boolean, stage: string, failed: boolean, outcome: string) => {
+      const context = {
+        github: { event_name: event }, inputs: { trigger_origin: origin },
+        failure: () => failed,
+        steps: { publish_release: { outputs: { failure_stage: stage } }, re_prepare: { outputs: { outcome } } },
+      };
+      const advanced = stage === "default-branch-advanced";
+      expect(Boolean(evaluate(rePrepare?.if, context)), `${event}/${origin}/${stage}/${failed}`).toBe(failed && advanced && eligible);
+      const fallback = advanced ? "not_eligible" : "not_applicable";
+      expect(evaluate(alert?.env?.RE_PREPARATION_OUTCOME, context)).toBe(outcome || fallback);
+    };
+    const origins = [
+      ["schedule", "", true], ["issues", "", true], ["workflow_dispatch", "morning_dispatcher", true],
+      ["workflow_dispatch", "re_preparation", false], ["workflow_dispatch", "operator", false],
+    ] as const;
+    for (const [event, origin, eligible] of origins) {
+      for (const stage of ["default-branch-advanced", "producer-binding-or-push", ""]) {
+        for (const failed of [true, false]) {
+          for (const outcome of ["dispatched", ""]) judge(event, origin, eligible, stage, failed, outcome);
+        }
+      }
+    }
+  });
+
+  it("fails a second advance closed into the open blocker, naming the re-preparation", async () => {
+    const workflow = parse(await readFile(
+      path.join(repoRoot, ".github/workflows/auto-release.yml"), "utf8",
+    )) as { jobs: { "auto-release": { steps: Array<{ name: string; run?: string }> } } };
+    const script = workflow.jobs["auto-release"].steps.find(
+      (step) => step.name === "Alert on blocked scheduled auto-release",
+    )?.run;
+    expect(script).toBeTypeOf("string");
+    for (const [origin, outcome, intro] of [
+      ["re_preparation", "not_eligible", "The automatic re-preparation after the default branch advanced did not complete, and no further re-preparation runs today."],
+      ["morning_dispatcher", "dispatched", "The scheduled daily Auto Release run did not complete."],
+    ]) {
+      await withTempDir("pm-release-alert-", async (root) => {
+        execFileSync("bash", ["-euo", "pipefail", "-s"], {
+          cwd: root, encoding: "utf8", timeout: 10_000,
+          env: {
+            ...process.env, GITHUB_EVENT_NAME: "workflow_dispatch", RELEASE_TRIGGER_ORIGIN: origin,
+            RUN_URL: "https://github.com/example/project/actions/runs/2", RELEASE_SHA: "fixture",
+            CLOSED_ISSUE_NUMBER: "", INPUT_PUSH: "true", INPUT_DRY_RUN: "false",
+            RELEASE_PAT_CONFIGURED: "true", SENTRY_PERSONAL_ADMIN_TOKEN_CONFIGURED: "true",
+            RECORDED_FAILURE_STAGE: "default-branch-advanced",
+            RECORDED_FAILURE_CAUSE: "The default branch advanced from a to b after this run captured its candidate.",
+            RE_PREPARATION_OUTCOME: outcome,
+          },
+          input: `gh() {
+            printf '%s\\n' "$*" >> calls
+            case "$1 $2" in
+              'issue list') printf '41\\n' ;;
+              'issue view') printf '2026-10-11T03:50:00Z\\n' ;;
+              'issue comment') ;;
+              *) return 9 ;;
+            esac
+          }
+          date() { printf '2026-10-11\\n'; }
+          ${script}`,
+        });
+        const calls = await readFile(path.join(root, "calls"), "utf8");
+        expect(calls).toContain("issue comment 41 --body");
+        expect(calls).toContain(intro);
+        expect(calls).toContain("failing_stage: `default-branch-advanced`");
+        expect(calls).toContain(`re_preparation: \`${outcome}\``);
+        expect(calls).not.toContain("issue create");
+        expect(calls).not.toContain("issue close");
+      });
+    }
+  });
+
+  it("provisions completion shells without depending on one apt mirror lookup (pm-vo4p8i)", async () => {
+    const workflow = parse(await readFile(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8")) as {
+      jobs: Record<string, { steps?: Array<{ name?: string; run?: string; if?: string }> }>;
+    };
+    const steps = Object.values(workflow.jobs).flatMap((job) => job.steps ?? []);
+    const names = steps.map((step) => step.name);
+    const provision = steps.find((step) => step.name === "Provision fish and zsh for completion boundaries");
+    const verify = steps.find((step) => step.name === "Verify native shell completion boundaries");
+    expect(verify?.run).toBe("node tests/acceptance/shell-completion.mjs");
+    expect(provision?.if).toBe(verify?.if);
+    expect(names.indexOf("Verify native shell completion boundaries")).toBe(names.indexOf("Provision fish and zsh for completion boundaries") + 1);
+    // The off-PATH Homebrew prefix is derived from the runner's home root, never a literal home path.
+    expect(provision?.run).toContain('linuxbrew_bin="$(dirname "${HOME}")/linuxbrew/.linuxbrew/bin/brew"');
+    for (const scenario of [
+      { name: "image ships both shells", shells: true, aptFailures: 0, brew: false, prefix: false, status: 0, source: "runner image", apt: 0, sleeps: [] as number[] },
+      { name: "apt recovers on the third attempt", shells: false, aptFailures: 2, brew: false, prefix: false, status: 0, source: "apt", apt: 3, sleeps: [20, 40] },
+      { name: "Homebrew bottles after three apt failures", shells: false, aptFailures: 3, brew: true, prefix: false, status: 0, source: "Homebrew bottles", apt: 3, sleeps: [20, 40] },
+      { name: "Homebrew off PATH in the linuxbrew prefix", shells: false, aptFailures: 3, brew: true, prefix: true, status: 0, source: "Homebrew bottles", apt: 3, sleeps: [20, 40] },
+      { name: "infrastructure error when every source fails", shells: false, aptFailures: 3, brew: false, prefix: false, status: 1, source: "", apt: 3, sleeps: [20, 40] },
+    ]) {
+      await withTempDir("pm-shell-provision-", async (root) => {
+        const githubPath = path.join(root, "github-path");
+        await writeFile(githubPath, "");
+        const home = path.join(root, "homes", "runner");
+        await mkdir(home, { recursive: true });
+        if (scenario.prefix) {
+          const prefixBin = path.join(root, "homes", "linuxbrew", ".linuxbrew", "bin");
+          await mkdir(prefixBin, { recursive: true });
+          await writeFile(path.join(prefixBin, "brew"), `#!/usr/bin/env bash\nprintf 'brew %s (prefix)\\n' "$*" >> calls\n[[ "$1" == --prefix ]] && printf '/opt/brew\\n'\nexit 0\n`, { mode: 0o755 });
+        }
+        const script = provision?.run ?? "";
+        const result = spawnSync("bash", ["-eo", "pipefail", "-s"], {
+          cwd: root, encoding: "utf8", timeout: 10_000,
+          env: { ...process.env, HOME: home, GITHUB_PATH: githubPath, APT_FAILURES: String(scenario.aptFailures) },
+          // Stubs shadow the host: command -v answers only what the scenario provides.
+          input: `apt_calls=0
+          command() {
+            if [[ "$1" == -v ]]; then
+              case "$2" in
+                fish|zsh) ${scenario.shells ? "printf '%s\\n' \"$2\"; return 0" : "return 1"} ;;
+                brew) ${scenario.brew && !scenario.prefix ? "printf 'brew\\n'; return 0" : "return 1"} ;;
+              esac
+            fi
+            builtin command "$@"
+          }
+          sudo() { if [[ "$4" == update ]]; then apt_calls=$((apt_calls + 1)); printf 'apt %s\\n' "$apt_calls" >> calls; (( apt_calls > APT_FAILURES )); else printf 'install %s\\n' "$*" >> calls; fi; }
+          sleep() { printf 'sleep %s\\n' "$1" >> calls; }
+          brew() { printf 'brew %s\\n' "$*" >> calls; [[ "$1" == --prefix ]] && printf '/opt/brew\\n'; return 0; }
+          : > calls
+          ${script}`,
+        });
+        const calls = await readFile(path.join(root, "calls"), "utf8");
+        expect(result.status, `${scenario.name}: ${result.stderr}`).toBe(scenario.status);
+        expect(calls.match(/^apt \d+$/gmu) ?? [], scenario.name).toHaveLength(scenario.apt);
+        expect([...calls.matchAll(/^sleep (\d+)$/gmu)].map((match) => Number(match[1])), scenario.name).toEqual(scenario.sleeps);
+        if (scenario.apt > scenario.aptFailures) expect(calls).toContain("install apt-get -o Acquire::Retries=5 install --yes --no-install-recommends fish zsh");
+        expect(calls.includes("brew install fish zsh"), scenario.name).toBe(scenario.brew);
+        expect(calls.includes("brew install fish zsh (prefix)"), scenario.name).toBe(scenario.prefix);
+        expect(await readFile(githubPath, "utf8")).toBe(scenario.brew ? "/opt/brew/bin\n" : "");
+        if (scenario.status === 0) expect(result.stdout).toContain(`Provisioned fish and zsh from ${scenario.source}.`);
+        else expect(result.stdout).toContain("::error title=Infrastructure: shell provisioning failed::");
       });
     }
   });

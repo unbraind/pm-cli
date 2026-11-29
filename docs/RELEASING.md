@@ -121,6 +121,40 @@ Disable the independent timer to roll back; the original hosted schedule and
 publication path continue unchanged. Host-specific unit files and authentication
 configuration belong in private operator documentation.
 
+### Release window and automatic re-preparation
+
+Tracked by [pm-td81nb](../.agents/pm/issues/pm-td81nb.toon).
+An automatic run captures its candidate commit when it is created, runs about
+40 minutes of gates, seals the producer binding and only then pushes the
+version commit and tag atomically. A merge to `main` anywhere in that window,
+before or after sealing, makes the push refuse as behind. The run never rebases
+the sealed candidate, because that would publish a tree the gates never judged.
+
+The refusal records its own failure stage, `default-branch-advanced`, naming
+the sealed source commit and the default branch head read after the refusal
+(recorded as null when that read fails). Every other push failure keeps
+`producer-binding-or-push`. For the three automatic origins
+(`native_schedule`, `morning_dispatcher` and `blocker_retry`) the run then
+dispatches one fresh candidate from the advanced default branch with origin
+`re_preparation`, `push=true` and production telemetry policy. The fresh run
+repeats every pre-push gate and the same-day guard, and closes the day's
+blocker issue when it publishes. The bound is one re-preparation per UTC day:
+the dispatch first lists the day's Auto Release dispatches and refuses when a
+`re_preparation` run already exists, whatever its state. A re-preparation never
+dispatches another, so a second advance during it fails closed into the open
+blocker issue, which then reports `re_preparation: not_eligible`. The blocker
+issue always reports the re-preparation outcome (`dispatched`,
+`already_attempted`, `unavailable` when the census or dispatch failed, or
+`not_applicable`).
+
+The fresh run waits behind the failing run in the release job's concurrency
+group. The group is declared on the job, not the workflow, so an issue event
+the job guard skips never enters it and cannot replace a pending release run;
+before this change, three unrelated issue closes on 2026-11-15 each cancelled
+the pending run within two seconds. A newer guarded run (a blocker close)
+still replaces a pending one, and either path prepares a fresh candidate.
+Operator dispatches never re-prepare; they are rerun by hand.
+
 ### Hosted release policy
 
 Pinned tool downloads retain their existing versions and mandatory acceptance

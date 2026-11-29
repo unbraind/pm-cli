@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_BRANCH_ADVANCED_STAGE,
   MAX_CAPTURE_CHARS,
   MAX_RENDERED_BLOCKERS,
   RECORD_SCHEMA,
@@ -22,6 +23,7 @@ import {
   main,
   parseGateVerdict,
   readFailureRecord,
+  recordDefaultBranchAdvanced,
   recordGateFailure,
   recordWorkflowFailure,
   renderFailureOutputs,
@@ -229,6 +231,37 @@ describe("recordGateFailure", () => {
 
     expect(document?.status).toBeNull();
     expect(document?.stdout).toBe("");
+  });
+});
+
+describe("recordDefaultBranchAdvanced", () => {
+  const sealed = "a".repeat(40);
+  const current = "b".repeat(40);
+
+  it("records its own stage with the sealed and current default-branch commits", async () => {
+    const target = path.join(await fixtureRoot(), "nested", "record.json");
+    const document = recordDefaultBranchAdvanced({ sealedSha: sealed, currentSha: current }, target);
+    expect(document).toEqual({
+      schema: RECORD_SCHEMA, kind: "default_branch_advanced", stage: DEFAULT_BRANCH_ADVANCED_STAGE,
+      status: 1, sealed_sha: sealed, current_sha: current,
+    });
+    expect(JSON.parse(await readFile(target, "utf8"))).toEqual(document);
+    expect(renderFailureOutputs(target)).toBe(
+      `failure_stage=default-branch-advanced\nfailure_cause=The default branch advanced from ${sealed} to ${current} after this run captured its candidate. The sealed candidate is never rebased; a fresh candidate must be prepared from the advanced branch.\n`,
+    );
+  });
+
+  it("keeps an unreadable head or malformed commit as null instead of guessing", async () => {
+    vi.stubEnv("RELEASE_FAILURE_RECORD", path.join(await fixtureRoot(), "record.json"));
+    const document = recordDefaultBranchAdvanced({ sealedSha: "abc", currentSha: null });
+    expect(document).toMatchObject({ sealed_sha: null, current_sha: null });
+    expect(describeFailureRecord(document)?.cause).toContain("from an unrecorded commit to a head that could not be read after");
+    expect(recordDefaultBranchAdvanced(undefined, path.join(await fixtureRoot(), "empty.json"))).toMatchObject({ sealed_sha: null, current_sha: null });
+  });
+
+  it("records nothing when no target path is declared", () => {
+    vi.stubEnv("RELEASE_FAILURE_RECORD", "");
+    expect(recordDefaultBranchAdvanced({ sealedSha: sealed, currentSha: current })).toBeNull();
   });
 });
 

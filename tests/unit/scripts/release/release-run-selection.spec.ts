@@ -216,6 +216,11 @@ describe("selectAuthoritativeReleaseRun", () => {
     );
     expect(selection.matched_count).toBe(1);
     expect(selection.selected?.database_id).toBe(26);
+    const rePrepared = selectAuthoritativeReleaseRun(
+      [run({ databaseId: 29, event: "workflow_dispatch", headBranch: "main", displayTitle: `Release ${tag} (re_preparation)` })],
+      { tag, tagSha, defaultBranch: "main" },
+    );
+    expect(rePrepared.selected?.database_id).toBe(29);
   });
 
   it("selects the newest active run when publication has not succeeded", () => {

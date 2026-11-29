@@ -38,7 +38,7 @@ export function validateReleaseObservation(value, run) {
   if (typeof value.outcome !== "string" || (value.failure_stage !== null && typeof value.failure_stage !== "string")) {
     throw new Error("Malformed release observation.");
   }
-  if (value.trigger_origin !== undefined && !["native_schedule", "blocker_retry", "morning_dispatcher", "operator"].includes(value.trigger_origin)) {
+  if (value.trigger_origin !== undefined && !["native_schedule", "blocker_retry", "morning_dispatcher", "operator", "re_preparation"].includes(value.trigger_origin)) {
     throw new Error("Malformed release observation origin.");
   }
   return { outcome: value.outcome, failure_stage: value.failure_stage, trigger_origin: value.trigger_origin ?? null };
@@ -49,7 +49,7 @@ function originalAttempt(listed, repository, read, root) {
   const base = `repos/${repository}/actions/runs/${listed.id}`;
   const run = listed.run_attempt === 1 ? listed : JSON.parse(read(["api", `${base}/attempts/1`]));
   if (run.id !== listed.id || run.run_attempt !== 1 || !["schedule", "workflow_dispatch", "issues"].includes(run.event)) throw new Error("Original attempt mismatch.");
-  const declaredOrigin = /^Auto Release \((native_schedule|blocker_retry|morning_dispatcher|operator)\)$/u.exec(String(run.display_title))?.[1];
+  const declaredOrigin = /^Auto Release \((native_schedule|blocker_retry|morning_dispatcher|operator|re_preparation)\)$/u.exec(String(run.display_title))?.[1];
   const artifacts = completePages(read(["api", `${base}/artifacts?per_page=100`, "--paginate", "--slurp"]), "artifacts");
   const receiptName = "release-observation-1";
   const candidates = artifacts.filter((artifact) => artifact.name === receiptName && !artifact.expired);
@@ -62,7 +62,8 @@ function originalAttempt(listed, repository, read, root) {
     Object.assign(run, { ...receipt, trigger_origin: receipt.trigger_origin ?? declaredOrigin });
   }
   run.trigger_origin ??= declaredOrigin;
-  if (run.status === "completed" && run.conclusion !== "success" && !run.failure_stage) {
+  // A skipped run never started a job, so it has no failing stage to look up.
+  if (run.status === "completed" && !["success", "skipped"].includes(run.conclusion) && !run.failure_stage) {
     const jobs = completePages(read(["api", `${base}/attempts/1/jobs?per_page=100`, "--paginate", "--slurp"]), "jobs");
     run.failure_stage = jobs.flatMap((job) => job.steps.filter((step) => step.conclusion === "failure").map((step) => `${job.name} / ${step.name}`)).join("; ") || "unrecorded";
   }

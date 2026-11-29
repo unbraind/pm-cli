@@ -440,12 +440,51 @@ jobs:
         timeout-minutes: 6
         run: node scripts/release/workspace-compatibility.mjs --json
 
+      - name: Provision fish and zsh for completion boundaries
+        if: matrix.gate == 'smokes'
+        # pm-vo4p8i: one Ubuntu mirror DNS outage must not fail a required
+        # check. Use shells the image ships, else apt with retries, else
+        # Homebrew bottles; a total miss is an infrastructure error, reported
+        # apart from the completion-boundary verdict below.
+        timeout-minutes: 12
+        run: |
+          set -uo pipefail
+          provisioned=""
+          if command -v fish >/dev/null 2>&1 && command -v zsh >/dev/null 2>&1; then
+            provisioned="runner image"
+          fi
+          for attempt in 1 2 3; do
+            [[ -n "${provisioned}" ]] && break
+            if sudo apt-get -o Acquire::Retries=5 update \
+              && sudo apt-get -o Acquire::Retries=5 install --yes --no-install-recommends fish zsh; then
+              provisioned="apt"
+              break
+            fi
+            echo "apt provisioning attempt ${attempt} of 3 failed."
+            [[ "${attempt}" -lt 3 ]] && sleep $((attempt * 20))
+          done
+          if [[ -z "${provisioned}" ]]; then
+            # Hosted Ubuntu images ship Homebrew off PATH, in the linuxbrew
+            # prefix beside the runner's own home directory.
+            brew_bin="$(command -v brew || true)"
+            linuxbrew_bin="$(dirname "${HOME}")/linuxbrew/.linuxbrew/bin/brew"
+            if [[ -z "${brew_bin}" && -x "${linuxbrew_bin}" ]]; then
+              brew_bin="${linuxbrew_bin}"
+            fi
+            if [[ -n "${brew_bin}" ]] && HOMEBREW_NO_AUTO_UPDATE=1 "${brew_bin}" install fish zsh; then
+              echo "$("${brew_bin}" --prefix)/bin" >> "${GITHUB_PATH}"
+              provisioned="Homebrew bottles"
+            fi
+          fi
+          if [[ -z "${provisioned}" ]]; then
+            echo "::error title=Infrastructure: shell provisioning failed::fish and zsh could not be installed from the apt mirrors or Homebrew bottles. This is a runner provisioning failure, not a completion-boundary failure; rerun the job."
+            exit 1
+          fi
+          echo "Provisioned fish and zsh from ${provisioned}."
+
       - name: Verify native shell completion boundaries
         if: matrix.gate == 'smokes'
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes fish zsh
-          node tests/acceptance/shell-completion.mjs
+        run: node tests/acceptance/shell-completion.mjs
 
       - name: Run npx + plugin smoke gates
         if: matrix.gate == 'smokes'

@@ -263,6 +263,16 @@ Add a proof as a step inside the job that owns its platform and runtime rather
 than as a new job: a sub-minute job still waits in the shared queue before it
 starts.
 
+The shell-completion proof needs real `fish` and `zsh` binaries, so `Gates
+(smokes)` provisions them in a separate step first
+([pm-vo4p8i](../.agents/pm/issues/pm-vo4p8i.toon)). It uses shells the runner
+image already ships, otherwise apt with `Acquire::Retries=5` and three attempts
+with backoff, otherwise Homebrew bottles, which do not depend on the Ubuntu
+mirrors. When every source fails, the step reports an
+`Infrastructure: shell provisioning failed` error and the job is safe to rerun.
+A failure in `Verify native shell completion boundaries` itself is always a
+completion-boundary regression.
+
 ## CI Retry and Timeout Diagnostics
 
 The required `Gates (coverage)` job runs after the coverage matrix settles and

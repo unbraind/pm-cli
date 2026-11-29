@@ -2,11 +2,13 @@ id: pm-vo4p8i
 title: "CI's shell-completion gate installs fish and zsh through apt at run time, so an Ubuntu mirror DNS outage fails a required check for every pull request"
 description: "Observed 2026-11-11 on PR 1705. The Gates (smokes) step 'Verify native shell completion boundaries' (.github/workflows/ci.yml) runs sudo apt-get update and then sudo apt-get install --yes fish zsh before tests/acceptance/shell-completion.mjs. Three consecutive attempts (14:49Z, 16:03Z, 16:33Z) failed with exit 100: the ubuntu-26.04 runner (image 20261101.186.1) could not resolve azure.archive.ubuntu.com, archive.ubuntu.com or security.ubuntu.com ('Temporary failure resolving'), while packages.microsoft.com resolved. The same image had installed both shells at 08:14Z. The acceptance check itself passes locally, but one mirror outage makes a required check red and blocks every merge. Each retry also waits behind the account's shared 20-job runner pool. Duplicate check: searched apt, mirror, DNS and the shell-completion CI step; the completion items (pm-7hx6, pm-6qi8, pm-mthy, pm-q4zx) cover completion content, not the gate's provisioning."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: ci,flaky-infra,github-actions,shell-completion
 created_at: "2026-11-11T16:44:27.983Z"
-updated_at: "2026-11-11T18:17:14.386Z"
+updated_at: "2026-11-29T10:24:56.030Z"
+closed_at: "2026-11-29T10:24:55.255Z"
+completed_at: "2026-11-29T10:24:55.255Z"
 author: "harness:claude-code"
 estimated_minutes: 45
 acceptance_criteria: "The shell-completion gate obtains fish and zsh without depending on one apt mirror lookup: apt retries with Acquire::Retries and a fallback source (Homebrew bottles or a cached package), or a runner image that ships both; A provisioning failure is reported as an infrastructure error distinct from a completion-boundary failure; The acceptance script still runs against real fish and zsh binaries"
@@ -14,13 +16,42 @@ parent: pm-u9d0
 risk: low
 confidence: high
 severity: medium
-expected_result: A transient Ubuntu mirror outage does not fail the required shell-completion gate
-actual_result: "Three attempts in two hours failed apt-get with exit 100 on DNS, blocking PR 1705's merge"
+resolution: "Gates (smokes) provisions fish and zsh in its own step, 'Provision fish and zsh for completion boundaries' (12-minute limit). It uses shells the runner image already ships, otherwise apt with Acquire::Retries=5 and three update/install attempts with 20 s and 40 s backoff, otherwise Homebrew bottles (brew on PATH or the Homebrew prefix under the runner home root, with HOMEBREW_NO_AUTO_UPDATE), whose bin directory is added through GITHUB_PATH. When every source fails, it emits '::error title=Infrastructure: shell provisioning failed::' and exits 1. 'Verify native shell completion boundaries' now only runs tests/acceptance/shell-completion.mjs against the real binaries, so a failure there is always a completion-boundary regression. docs/REPOSITORY_TESTING.md documents the sources and the error."
+expected_result: One Ubuntu mirror outage no longer fails a required check; a total provisioning miss is reported as an infrastructure error apart from the completion verdict; the acceptance script still runs real fish and zsh.
+actual_result: "The ci-workflow-contract spec executes the provisioning script under bash -eo pipefail with stubbed apt, brew and sleep. Preinstalled shells need no apt call. apt recovers on the third attempt after sleeps of 20 and 40 s. After three apt failures, Homebrew bottles are installed and its bin path written. With no source, the Infrastructure annotation is printed with exit 1. actionlint 1.7.12 with shellcheck is clean."
 dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-6qi8,related,"2026-11-11T16:44:27.983Z","harness:claude-code","cli:create:dep",detected
   pm-7hx6,related,"2026-11-11T16:44:27.983Z","harness:claude-code","cli:create:dep",detected
   pm-mthy,related,"2026-11-11T16:44:27.983Z","harness:claude-code","cli:create:dep",detected
   pm-q4zx,related,"2026-11-11T16:44:27.983Z","harness:claude-code","cli:create:dep",detected
-files[1]{path,scope}:
-  .github/workflows/ci.yml,project
+learnings[1]{created_at,author,text}:
+  "2026-11-29T10:01:17.683Z","harness:claude-code","To stub binaries in a bash contract test without emptying PATH (spawnSync resolves bash through the child's PATH), override the command builtin with a function that answers command -v per scenario and delegates the rest via builtin command."
+files[2]{path,scope,note}:
+  .github/workflows/ci.yml,project,"provision step: image, apt retries, Homebrew fallback, infrastructure error"
+  tests/integration/ci-workflow-contract.spec.ts,project,executed provisioning scenarios
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/integration/ci-workflow-contract.spec.ts,project,600,"harness:claude-code","2026-11-29T09:28:06.661Z",local_mutation,fix/release-reliability-skips-dispatcher-policy
+test_runs[1]:
+  - run_id: test-local-mx1oz3qw-m9xxdz
+    kind: test
+    status: passed
+    started_at: "2026-11-29T10:23:51.819Z"
+    finished_at: "2026-11-29T10:24:01.976Z"
+    recorded_at: "2026-11-29T10:24:01.976Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/integration/ci-workflow-contract.spec.ts,schema,schema,source,local_source_ref
+docs[1]{path,scope,note}:
+  docs/REPOSITORY_TESTING.md,project,shell provisioning sources and infrastructure error
+close_reason: "The shell-completion gate no longer depends on one apt mirror lookup, and a provisioning miss is an infrastructure error distinct from a completion failure"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-vo4p8i
+  gate_id: ci-shell-completion-provisioning
+  negative_control: "On PR 1705 (2026-11-11) three attempts failed with apt exit 100 when the Ubuntu mirrors did not resolve; the executed provisioning spec fails three apt attempts and asserts the Homebrew fallback, and with no source an Infrastructure error from the provisioning step instead of a completion-boundary failure"
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/integration/ci-workflow-contract.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""

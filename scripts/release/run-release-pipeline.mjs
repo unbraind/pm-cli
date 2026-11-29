@@ -20,6 +20,7 @@ import {
 import { distributionManifestPaths } from "./version-manifests.mjs";
 import { isReleaseRelevantPath } from "./release-relevance.mjs";
 import { createReleaseProvenance, parseReleaseProvenance } from "./release-tag-provenance.mjs";
+import { recordDefaultBranchAdvanced } from "./release-failure-record.mjs";
 
 const releasePushToken = process.env.RELEASE_PUSH_TOKEN?.trim() ?? "";
 delete process.env.RELEASE_PUSH_TOKEN;
@@ -234,7 +235,13 @@ export function pushReleaseRefs(tagName, gitOptions = {}, provenance = null) {
     fail(`Command failed: git push --atomic origin HEAD ${tagName}\n${detail}`);
   }
   if (provenance !== null && provenance.event !== "local") {
-    fail("Cannot rebase a hosted release after its sealed producer binding; prepare a new candidate from the advanced default branch.");
+    // Expected when a merge lands while the run prepares its candidate, before
+    // or after sealing. Record that cause with both commits so the workflow can
+    // prepare a fresh candidate instead of reporting a generic push failure.
+    const remote = git(["ls-remote", "origin", "HEAD"], { ...pushGitOptions, allowFailure: true });
+    const currentSha = remote.status === 0 ? /^([a-f\d]{40})\tHEAD$/mu.exec(remote.stdout)?.[1] ?? null : null;
+    recordDefaultBranchAdvanced({ sealedSha: provenance.source_sha, currentSha });
+    fail(`Cannot rebase a hosted release after its sealed producer binding: the default branch advanced from ${provenance.source_sha} to ${currentSha ?? "an unread head"} after this run captured its candidate; prepare a new candidate from the advanced default branch.`);
   }
 
   console.warn("Release branch push was rejected because origin/main advanced; fetching and rebasing before retry.");

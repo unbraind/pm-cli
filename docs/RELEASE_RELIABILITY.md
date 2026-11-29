@@ -1,7 +1,8 @@
 # Scheduled release reliability
 
 Tracked by [pm-e70zh5](../.agents/pm/issues/pm-e70zh5.toon) and
-[pm-44u3wt](../.agents/pm/issues/pm-44u3wt.toon). Trigger provenance and
+[pm-44u3wt](../.agents/pm/issues/pm-44u3wt.toon); skipped-run accounting and
+the morning dispatcher policy by [pm-riryrs](../.agents/pm/issues/pm-riryrs.toon). Trigger provenance and
 installed-package diagnostics are tracked by
 [pm-prrlce](../.agents/pm/issues/pm-prrlce.toon) and
 [pm-q7c36n](../.agents/pm/issues/pm-q7c36n.toon).
@@ -19,6 +20,15 @@ nominal release cron as 02:35 UTC, a 60-minute dispatch allowance, a maximum
 10% failure rate, and at least seven completed observations. These are explicit
 operational targets, not thresholds fitted to make the current history green.
 Missing samples yield an insufficient-data failure, never a healthy zero rate.
+
+The morning dispatcher is the primary release path, so the policy's
+`morning_dispatcher` block gives it its own `max_failure_rate` and
+`min_completed_runs` (also 10% and seven). The same evaluator judges it over the
+same window and reports `dispatcher_failure_rate` or
+`dispatcher_insufficient_completed_runs`, distinct from the native schedule's
+findings. The report's `dispatcher` object carries that verdict (`ok`,
+`violations`, `policy`) beside its failing stages, so a red dispatcher names
+the gates that failed it. The native schedule policy is unchanged.
 
 Dispatch delay measures `created_at` against the nearest preceding nominal
 daily occurrence. Queue delay separately measures `run_started_at - created_at`.
@@ -44,7 +54,12 @@ The collector paginates Auto Release runs over an explicit half-open UTC window
 and checks returned counts and unique IDs. It retrieves attempt 1
 when a run was rerun. A later successful attempt, manual dispatch, issue recovery,
 or closed blocker cannot change the original scheduled failure. Pending runs
-are listed separately; all completed non-success conclusions count as failures.
+are listed separately; all completed non-success conclusions count as failures,
+except `skipped`. A skipped run is one the job guard excluded (for example an
+issue event that is not a release blocker), so no release was attempted. Every
+series reports it under `skipped` and never under `completed` or `failed`;
+cancelled and timed-out runs still fail. A skipped scheduled run still proves
+the cron fired, so it stays in the dispatch-window and missing-run checks.
 The native scheduled denominator and policy remain separate from the morning
 dispatcher series. Each new dispatch declares `trigger_origin`; the workflow
 run name and attempt receipt preserve it. If setup fails before the receipt can
@@ -52,8 +67,9 @@ be uploaded, the collector reads the declared run name. Historical dispatches
 without either declaration appear in `pre_attribution_gap`; the failed
 2026-09-28 morning dispatch cannot be attributed from its old run record.
 Dispatcher rows retain creation time, queue delay, outcome, and failure stage.
-The `origins` map also retains independent `native_schedule`, `operator`, and
-`blocker_retry` series, each with original counts, failure stages and outcome
+The `origins` map also retains independent `native_schedule`, `operator`,
+`blocker_retry` and `re_preparation` series (the last is the automatic fresh
+candidate after the default branch advanced past a sealed one, pm-td81nb), each with original counts, failure stages and outcome
 evidence completeness. Undeclared historical runs remain explicit attribution
 gaps; event or actor never supplies an invented origin. These diagnostic series
 do not alter the native scheduled policy denominator.
