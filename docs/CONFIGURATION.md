@@ -465,7 +465,10 @@ registers each secret of the running invocation, including its shell and
 JSON escaping. Any echoed run that shares a six-character fragment with one
 of them is removed, so a split, truncated or re-cased echo exposes at most
 five consecutive characters (more only for a secret beyond the 65,536-fragment
-budget). The command taxonomy of an unknown
+budget). That bound is per URL. When a public prefix is split off an argument,
+the registry protects each later URL's secret at least as well as when that URL
+is given alone. It never registers the public prefix, so text only the prefix
+shares is not removed. The command taxonomy of an unknown
 command is derived from the already-redacted token.
 
 The separate local event and OTLP queues retain their existing formats. Turning

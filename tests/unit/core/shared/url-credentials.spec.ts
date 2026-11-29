@@ -172,6 +172,27 @@ describe("conservative URL credential redaction (pm-nhauur, pm-5htunt)", () => {
       }
     });
 
+    it("protects a URL after a public prefix at least as well as that URL given alone (Codex review round 6)", () => {
+      // The registry's contract is per URL: what main's wider span happened to cover beyond a URL's own
+      // secret is not part of it, but a split never protects that secret less than the URL alone does.
+      const prefixes = ["https://docs.test/help", "https://host.invalid:443/ x", "see https://docs.invalid/x and", "https://docs.test:443/\u0130"];
+      const urls = [
+        "https://u:SECRET1@two.invalid", "https://SECRET2@h/x", "https://user:SECRET3 more@host", "https://service:SECRT@host",
+        "https://SECRET4@host.test:8443/path@tag", "https://SECRET5:@host.test/path@tag", "https://u:\u03A3ECRET8@h",
+        "https://u:abcde\u03A3@host.test", "https://abcde@host.test", "https://u:l[reda,ECHOSECRET@host.test",
+      ];
+      for (const url of urls) {
+        const secret = /:\/\/(?:[^@\s]*:)?([^@]+)@/u.exec(url)![1]!;
+        for (const prefix of prefixes) {
+          for (const echo of [`echo ${secret}`, `echo ${secret.toLowerCase()}`, `x${secret.slice(0, 6)}y`, `echo ${url.slice(0, url.lastIndexOf("@"))}`]) {
+            const alone = runWithUrlCredentialInvocation([url], () => redactUrlCredentialsInText(echo));
+            const split = runWithUrlCredentialInvocation([`${prefix} ${url}`], () => redactUrlCredentialsInText(echo));
+            if (alone !== echo) expect(split, `${prefix} ${url} :: ${echo}`).not.toBe(echo);
+          }
+        }
+      }
+    });
+
     it("keeps every invocation secret main registered when no split is provable (Codex review round 1)", () => {
       for (const [token, echo] of [
         ["https://u:secret/part value://tail@host", "secret/part"],
