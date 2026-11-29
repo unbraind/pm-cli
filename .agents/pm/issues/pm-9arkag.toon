@@ -1,0 +1,41 @@
+id: pm-9arkag
+title: "Free-text URL redaction keeps a spaced password that runs into a later scheme: https://user:secret value://tail@host.invalid loses only tail"
+description: "Found while fixing pm-gh1799; the same must-redact case is unbraind/pm-rust#167 round 8 (published 2026.11.11, a persisted holder). redactUrlCredentialsInText (src/core/shared/url-credentials.ts) joins whitespace-bearing userinfo (GH-1773) but its scan stopped at any later word that starts a URL, so for text that no argv registration covers (stored item text a refusal echoes, telemetry and Sentry messages) 'https://user:secret value://tail@host.invalid' became 'https://user:secret value://[redacted]@host.invalid' and kept the password's first word. Verified on main c5e8a99ed through a start-task refusal echoing a blocker title; identity fields are judged whole by the identity rule and were not affected. Duplicate check: searched spaced userinfo password nested scheme value:// stored holder; pm-gh1773 (closed) owns spaced userinfo without a later scheme."
+type: Issue
+status: closed
+priority: 2
+tags[5]: agent-ux,privacy,redaction,security,telemetry
+created_at: "2026-11-29T16:03:00.904Z"
+updated_at: "2026-11-29T16:36:33.791Z"
+closed_at: "2026-11-29T16:36:33.022Z"
+completed_at: "2026-11-29T16:36:33.022Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: "A user:password opening whose separator has not appeared keeps reading through a later word that starts a URL, from after that word's scheme, so the whole userinfo is removed; An opening whose separator already came, a label without a password colon, a path, or the delimiter that opened the URL still ends it, so separate URLs stay separate and every existing leave-alone case holds; A differential against the published 2026.11.29 module reveals no secret the old rule hid"
+parent: pm-qwoy
+risk: medium
+confidence: high
+resolution: "spacedUserinfoEnd passes continuesPassword (colon seen and separator not seen) to readAuthorityWord, which reads such a word from after its schemes and authority slashes; SpacedOpening.terminated records an opening word that already holds a separator, so separate credential URLs still split, and a label without a password colon, a path or the opening quote still end the URL. The free-text bound of 16 words and 512 characters is unchanged; argv tokens keep the unbounded token rule."
+expected_result: "Text with no argv registration, such as a blocker title a start-task refusal echoes, shows https://[redacted]@example.invalid/path for https://fixture:<secret> value://tail@example.invalid/path"
+actual_result: "Verified: the start-task regression passes in JSON and text on this branch and fails with main c5e8a99ed sources; the published-module differential shows 181 stricter text verdicts, 0 looser and 0 newly revealed secrets"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1773,related,"2026-11-29T16:03:00.904Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1799,discovered_from,"2026-11-29T16:03:00.904Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-11-29T16:03:24.377Z","harness:claude-code","Fix: spacedUserinfoEnd keeps reading an open password (colon seen, separator not yet seen) through a later word that starts a URL, reading that word from after its scheme and authority slashes (embeddedSchemePrefixEnd, repeated for nested schemes). SpacedOpening gains 'terminated' (the opening word already holds a separator), so https://a:b@c https://d:e@f still splits; a label without a password colon, a path, and the delimiter that opened the URL (embeddedSchemePrefixEnd refuses to skip a scheme holding the closer) still end it, and every existing leave-alone case (another URL before the at sign, a later public URL holding an at sign, Markdown links) holds. The token rule's urlStarts uses the same open-password predicate, so a joined span is never re-split. Differential vs published 2026.11.29: text rule 181 verdicts stricter, 0 looser, 0 newly revealed secrets. End-to-end regression: a blocker title 'see https://fixture:<secret> value://tail@example.invalid/path' echoed by a start-task refusal now shows 'see https://[redacted]@example.invalid/path' in JSON and text."
+files[3]{path,scope}:
+  src/core/shared/url-credentials.ts,project
+  tests/integration/cli/credential-redaction.integration.spec.ts,project
+  tests/unit/core/shared/url-credentials.spec.ts,project
+docs[1]{path,scope}:
+  docs/SDK.md,project
+close_reason: "Free-text redaction reads an open password through a later word that starts a URL, so the whole spaced userinfo is removed"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-9arkag
+  gate_id: open-password-scheme-continuation
+  negative_control: "tests/integration/cli/credential-redaction.integration.spec.ts refuses pm start-task blocked by a task titled see https://fixture:<secret> value://tail@example.invalid/path, in JSON and text; with main c5e8a99ed url-credentials.ts the refusal prints the password first word, and url-credentials.spec.ts pins the continuation and every ending (separator, label, path, opening quote)"
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/core/shared/url-credentials.spec.ts tests/integration/cli/credential-redaction.integration.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
+body: ""

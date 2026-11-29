@@ -5,10 +5,10 @@
  * workspace configuration, and packages.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { attachExtensionReadOutputRows } from "./read-output/extension.js";
+import { attachExtensionReadOutputRows, resolveExtensionOutputCommand } from "./read-output/extension.js";
 import { quoteCommandArg, renderPmCommand } from "./command-line.js";
 import { attachOutputOmissionReceipt } from "./output-projection.js";
-import { encodeQueryCursor } from "./pagination.js";
+import { decodeQueryCursorEnvelope, encodeQueryCursor } from "./pagination.js";
 import {
   applyReadOutputDimensions,
   decodeReadOutputContinuationCursor,
@@ -1162,13 +1162,32 @@ export type PmReadOutputProducerContinuation<Result> = Result extends unknown
       }
   : never;
 
+/**
+ * Whether the caller's `--after` continues a producer page. A native read
+ * surface's `--after` is always its cursor. An extension command owns its
+ * `--after` (pm-gantt-chart's drift command reads a snapshot file from it), so
+ * only a value carrying the SDK query-cursor envelope that `paginateQueryRows`
+ * issues continues a page there (GH-1798).
+ */
+function continuesProducerPage(command: string, after: unknown): after is string {
+  if (typeof after !== "string" || after.length === 0) return false;
+  if (resolveExtensionOutputCommand(command) === undefined) return true;
+  try {
+    decodeQueryCursorEnvelope(after);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Replace repeated metadata with a cursor-bound reference on resumed producer pages. */
 function collapseContinuationMetadata(
+  command: string,
   options: Record<string, unknown>,
   result: Record<string, unknown>,
 ): Record<string, unknown> {
   // A budget omission is not a continuation page: its receipts stay whole.
-  if (typeof options.after !== "string" || options.after.length === 0 || isReadResultOmittedForBudget(result)) {
+  if (!continuesProducerPage(command, options.after) || isReadResultOmittedForBudget(result)) {
     return result;
   }
   const fingerprint =
@@ -1600,13 +1619,13 @@ function finalizeReadOutputEnvelope(
   registerReadOutputPassHooks(dimensionOptions, {
     ...(continuationBinding === undefined
       ? {}
-      : { continuationBinding: collapseContinuationMetadata(options, continuationBinding) }),
+      : { continuationBinding: collapseContinuationMetadata(command, options, continuationBinding) }),
     ...intentEstimateMirror(intentProjected.context_intent),
   });
   const projected = applyReadOutputDimensions(
     command,
     dimensionOptions,
-    collapseContinuationMetadata(options, intentProjected),
+    collapseContinuationMetadata(command, options, intentProjected),
   ) as Record<string, unknown>;
   propagateContextUsageServingReceipt(result, projected);
   if (

@@ -1,0 +1,41 @@
+id: pm-gh1798
+title: "GH-1798: an extension's own --after operand is read as a producer cursor, so the host drops the requested row contract and truncation flag and advises an impossible retry"
+description: "GitHub report https://github.com/unbraind/pm-cli/issues/1798 (found while checking unbraind/pm-gantt-chart#253). The published pm-gantt-chart 2026.11.27 drift command declares a 'moved' row collection and uses --after for its second snapshot file. 'pm gantt drift --before first.json --after later.json --limit 1 --output-row-contract --json' exits 0 with counts.moved 3 and one row, but the response omits the requested row_contract and the producer's truncated field and adds continuation_contract.restore_with 'omit --after'; following that advice exits 2 (invalid_estimate) because the snapshot operand is missing. Reproduced on 2026.11.24 and 2026.11.29. Cause: collapseContinuationMetadata in src/sdk/context-intent-contracts.ts treats any non-empty options.after as a continuation for every surface and strips applied_limit, completeness, row_contract, truncated and the other first-page metadata keys. A native read surface's --after is always its cursor, but an extension command's --after is the host's cursor only when it carries the SDK query-cursor envelope (paginateQueryRows/encodeQueryCursor). Duplicate check: searched continuation metadata extension after operand cursor recovery; pm-oybmsd (closed) typed the sparse envelope, nothing owns operand-vs-cursor admission."
+type: Issue
+status: closed
+priority: 2
+tags[5]: agent-ux,extensions,"gh:1798",pagination,read-output
+created_at: "2026-11-29T15:50:17.775Z"
+updated_at: "2026-11-29T16:36:35.581Z"
+closed_at: "2026-11-29T16:36:34.610Z"
+completed_at: "2026-11-29T16:36:34.610Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "An extension command whose --after value is not an SDK query cursor keeps its row contract, truncation flag and every first-page metadata key, and gains no continuation_contract; An extension command paging with the SDK query-cursor contract still receives the reference envelope on its continuation pages, and native read surfaces keep today's behavior; A regression exercises both an ordinary extension --after operand and a genuine cursor page through the CLI host"
+parent: pm-ugqx
+risk: low
+confidence: high
+resolution: "collapseContinuationMetadata now asks continuesProducerPage(command, after): a native read surface keeps today's rule, and an active extension command (resolveExtensionOutputCommand) continues a page only when decodeQueryCursorEnvelope accepts the value, which is the envelope paginateQueryRows and encodeQueryCursor issue. Any other value keeps row_contract, truncated and every first-page key and gains no continuation_contract."
+expected_result: "pm gantt drift --before first.json --after later.json --limit 1 --output-row-contract --json delivers the requested row_contract, the producer's truncated flag and its full comparison report, with no restore_with 'omit --after' advice"
+actual_result: "Verified: the CLI-host regression with a drift-shaped extension passes for the operand page and for a genuine SDK-cursor page on this branch, and fails with main c5e8a99ed sources (fingerprint opaque_cursor)"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-oybmsd,related,"2026-11-29T15:50:17.775Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-11-29T15:56:52.843Z","harness:claude-code","Root cause confirmed: collapseContinuationMetadata (src/sdk/context-intent-contracts.ts) read any non-empty options.after as a producer cursor for every surface, so an extension command's own --after operand lost applied_limit, completeness, row_contract, truncated and the other first-page keys and gained continuation_contract.restore_with 'omit --after'. Fix: continuesProducerPage(command, after) keeps today's rule for native read surfaces and, for an active extension command (resolveExtensionOutputCommand), admits only a value that decodeQueryCursorEnvelope accepts, which is the envelope paginateQueryRows/encodeQueryCursor issue. Not collapsing is never wrong (metadata stays whole); collapsing wrongly drops requested data and advises removing a required operand. Regression: tests/integration/read-output/extension-after-operand.integration.spec.ts drives a drift-shaped extension through the CLI host (operand page keeps row_contract/truncated/count/total/has_more/applied_limit; a real SDK cursor still gets the reference envelope) and failed before the fix with fingerprint opaque_cursor; tests/unit/sdk/read-output/extension.spec.ts covers the in-process branches."
+files[3]{path,scope}:
+  src/sdk/context-intent-contracts.ts,project
+  tests/integration/read-output/extension-after-operand.integration.spec.ts,project
+  tests/unit/sdk/read-output/extension.spec.ts,project
+docs[2]{path,scope}:
+  docs/READ_OUTPUT_CONTRACTS.md,project
+  docs/SDK.md,project
+close_reason: An extension command's own --after operand no longer collapses first-page metadata; only an SDK query cursor continues an extension page
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1798
+  gate_id: extension-after-operand-continuation
+  negative_control: tests/integration/read-output/extension-after-operand.integration.spec.ts runs a drift-shaped extension command through the CLI host with --after later.json --output-row-contract and with a real SDK query cursor; with main c5e8a99ed context-intent-contracts.ts the operand page carries continuation_contract fingerprint opaque_cursor and loses row_contract and truncated
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/integration/read-output/extension-after-operand.integration.spec.ts tests/unit/sdk/read-output/extension.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
+body: ""

@@ -1,0 +1,45 @@
+id: pm-gh1799
+title: "GH-1799: refusal recovery drops a public URL that precedes a separate credential URL in the same argument"
+description: "GitHub report https://github.com/unbraind/pm-cli/issues/1799 (follow-up to GH-1707, native counterpart unbraind/pm-rust#167). On @unbrained/pm-cli 2026.11.29, a refused 'pm claim <id> --author beta --message \"https://host.invalid:443/ x https://u2:secret2@two.invalid\" --json' exits 4 with recovery.normalized_args message '[redacted][redacted]@two.invalid' and the same loss in human attempted_command. Reproduced on main c5e8a99ed. Cause: the argv token rule (userinfoBounds in src/core/shared/url-credentials.ts) spans one whitespace-bearing token from its FIRST colon to its LAST at sign, so the public URL and the prose between the two URLs fall inside one possible-userinfo span; the invocation registry then records that span's 'password' (443/ x https://u2:secret2), whose six-character fragments (https:, ttps:/, tps://) also erase the surviving scheme of the second URL. Expected 'https://host.invalid:443/ x https://[redacted]@two.invalid'. Duplicate check: searched redaction public URL precedes credential URL separate URLs; pm-gh1707/pm-gh1773 are closed and own single-URL spans, no item owns cross-URL spans inside one argument."
+type: Issue
+status: closed
+priority: 2
+tags[6]: agent-ux,"gh:1799",privacy,recovery,redaction,security
+created_at: "2026-11-29T15:50:09.665Z"
+updated_at: "2026-11-29T16:36:26.049Z"
+closed_at: "2026-11-29T16:36:25.265Z"
+completed_at: "2026-11-29T16:36:25.265Z"
+author: "harness:claude-code"
+estimated_minutes: 150
+acceptance_criteria: "A whitespace-bearing argv token is judged as separate URLs at each word that starts a URL when no whitespace-bearing userinfo opened earlier in the token can still be running, and each part keeps the existing conservative token rule; The GH-1799 claim refusal projects the complete message https://host.invalid:443/ x https://[redacted]@two.invalid in normalized_args, attempted_command and human output, and the invocation registry no longer erases the public URL; Single-URL passwords stay redacted whole: another colon (https://u:pa:ss@h), an embedded scheme inside one word or after a spaced user:password opening (https://user:secret value://tail@host.invalid), and spaced userinfo (GH-1773)"
+parent: pm-qwoy
+risk: medium
+confidence: high
+resolution: "redactUrlCredentialsInToken, assertIdentityWithoutUrlCredentials and the invocation registry now read userinfoSpans: urlStarts splits a token with blanks at each word that starts a URL unless a user:password opened earlier is still open there (colon seen, separator not seen; only the separator closes it, since GH-1707 treats slash, query and quote as possible password text), and each part keeps the unchanged conservative first-colon-to-last-at span. embeddedSchemePrefixEnd reads nested schemes in one linear pass."
+expected_result: "pm claim <id> --author beta --message 'https://host.invalid:443/ x https://u2:<secret>@two.invalid' --json projects https://host.invalid:443/ x https://[redacted]@two.invalid in normalized_args, attempted_command and human output, and one-URL passwords with another colon, an embedded scheme or blanks are still removed whole"
+actual_result: "Verified: the regression passes on this branch and fails with main c5e8a99ed sources; a differential against the published 2026.11.29 module over 2,224 cases shows 0 newly revealed secrets on the token, text and registry paths, and every token-rule change reveals only public text"
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1707,related,"2026-11-29T15:50:09.665Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1773,related,"2026-11-29T15:50:09.665Z","harness:claude-code","cli:create:dep",detected
+  pm-nhauur,related,"2026-11-29T15:50:09.665Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-11-29T16:03:21.610Z","harness:claude-code","Fix: the token rule now judges a whitespace-bearing token per URL (urlStarts + userinfoSpans in src/core/shared/url-credentials.ts). A word that starts a URL after a blank begins a new URL unless a password opened earlier in the token is still open there: its user:password colon came (any colon, stricter than prose), its separator did not, and no path or closing delimiter ended its authority. Each part keeps the unchanged conservative span (first colon to last at sign), so https://u:pa:ss@h, https://u:pa://ss@h and https://user:secret value://tail@host.invalid stay whole. redactUrlCredentialsInToken, assertIdentityWithoutUrlCredentials and the invocation registry (describeInvocation) all read the same spans, so the registry no longer records the public URL's text as a password and its https: fragments no longer erase surviving schemes. End-to-end: the GH-1799 claim refusal now projects 'https://host.invalid:443/ x https://[redacted]@two.invalid' in normalized_args, attempted_command and human output. Differential against the published 2026.11.29 module over 2,223 cases (spec corpora plus 60,000 seeded compositions of public URLs, credential URLs, spaced passwords, prose and blanks): token rule 640 verdicts reveal more text, 0 stricter, and 0 newly revealed secrets (including spaced-password tails) on the token, text and registry paths."
+learnings[1]{created_at,author,text}:
+  "2026-11-29T16:03:25.076Z","harness:claude-code","One URL-boundary predicate must drive both the argv token rule and the free-text rule: whether a password opened earlier is still open (colon seen, separator not seen, authority not ended). Splitting a token without it reproduces the published leak class (https://user:secret value://tail@host) in argv; stopping the text scan without it leaks the password's first word. Prove such a change with a seeded differential against the published module's three paths (token, text, invocation registry) that checks no newly revealed secret, not only the new cases."
+files[3]{path,scope}:
+  src/core/shared/url-credentials.ts,project
+  tests/integration/cli/credential-redaction.integration.spec.ts,project
+  tests/unit/core/shared/url-credentials.spec.ts,project
+docs[2]{path,scope}:
+  docs/CONFIGURATION.md,project
+  docs/SDK.md,project
+close_reason: "A whitespace-bearing argument is judged per URL, so a public URL before a separate credential URL survives refusal recovery"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1799
+  gate_id: per-url-token-redaction
+  negative_control: "tests/integration/cli/credential-redaction.integration.spec.ts refuses pm claim with --message https://host.invalid:443/ x https://u2:<secret>@two.invalid and asserts the projected message in normalized_args, attempted_command and human output; with main c5e8a99ed url-credentials.ts it fails ([redacted][redacted]@two.invalid), and url-credentials.spec.ts pins both directions of the per-URL boundary"
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/core/shared/url-credentials.spec.ts tests/integration/cli/credential-redaction.integration.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
+body: ""

@@ -60,6 +60,53 @@ describe("conservative URL credential redaction (pm-nhauur, pm-5htunt)", () => {
     expect(redactUrlCredentialsInToken(token)).toBe(token);
   });
 
+  describe("one token holding several URLs (pm-gh1799)", () => {
+    it.each([
+      ["a public URL before a separate credential URL", "https://host.invalid:443/ x https://u2:fake2@two.invalid", "https://host.invalid:443/ x https://[redacted]@two.invalid"],
+      ["a pathless public URL before a credential URL", "see https://example.com or https://u:p@host", "see https://example.com or https://[redacted]@host"],
+      ["two credential URLs", "https://a:b@c https://d:e@f", "https://[redacted]@c https://[redacted]@f"],
+      ["two credential URLs with paths", "https://a:b@c/x and https://d:e@f/y", "https://[redacted]@c/x and https://[redacted]@f/y"],
+      ["prose with a colon before a credential URL", "Reminder: ping https://u:p@host", "Reminder: ping https://[redacted]@host"],
+      // A path, query or quote may be password text in a token (GH-1707), so only a separator ends an open password.
+      ["a slash in an open password before a later URL", "https://u:pa ss/x https://y:z@h", "https://[redacted]@h"],
+      ["a query mark in an open password before a later URL", "https://u:pa ss?x https://y:z@h", "https://[redacted]@h"],
+      ["a quote in an open password before a later URL", '"https://user:fake "https://x@h"', '"https://[redacted]@h"'],
+      ["a credential URL nested in a later word's query", "https://a:b@c x?next=https://u:fake more https://z@h", "https://[redacted]@h"],
+      // A password still open at the later scheme holds it as text, so the span stays whole.
+      ["a spaced password that runs into a later scheme", "https://user:fake value://tail@host.invalid", "https://[redacted]@host.invalid"],
+      ["a spaced password that runs into a later https URL", "https://user:fake https://tail@host.invalid/x", "https://[redacted]@host.invalid/x"],
+      ["a spaced username whose password colon comes before a later URL", "https://service account:pass https://x@host", "https://[redacted]@host"],
+      ["a spaced colon before a later URL", "https://service account: pass https://x@host", "https://[redacted]@host"],
+      ["a bare scheme before a later URL", "https:// then https://x@host", "https://[redacted]@host"],
+      ["another colon in a one-word password", "https://u:pa:ss@h", "https://[redacted]@h"],
+      ["an embedded scheme in a one-word password", "https://u:pa://ss@h", "https://[redacted]@h"],
+    ])("judges each URL on its own: %s", (_label, token, expected) => {
+      expect(redactUrlCredentialsInToken(token)).toBe(expected);
+      expect(redactUrlCredentialsInToken(expected)).toBe(expected);
+    });
+
+    it("stays linear over a word with many nested schemes, at a boundary and inside an open password", () => {
+      const nested = "https://".repeat(50_000);
+      const started = performance.now();
+      expect(redactUrlCredentialsInToken(`see ${nested}x y https://u:p@h`)).toBe(`see ${nested}x y https://[redacted]@h`);
+      expect(redactUrlCredentialsInToken(`https://user:p ${nested}tail@h`)).toBe("https://[redacted]@h");
+      // Free text reads at most 512 characters past an opening word, so only the token rule covers this one.
+      expect(performance.now() - started).toBeLessThan(2_000);
+    });
+
+    it("registers only each URL's own secret, so a public scheme elsewhere survives", () => {
+      runWithUrlCredentialInvocation(["--message", "https://host.invalid:443/ x https://u2:fakesecret2@two.invalid"], () => {
+        expect(invocationCarriesUrlCredentials()).toBe(true);
+        expect(redactUrlCredentialsInText("see https://docs.invalid/x, then fakesecret2 or FAKESECRET")).toBe("see https://docs.invalid/x, then [redacted] or [redacted]");
+      });
+    });
+
+    it("refuses an identity when any of its URLs carries userinfo", () => {
+      expect(() => assertIdentityWithoutUrlCredentials("https://host.invalid/ x https://u:p@two.invalid", "--author")).toThrow("must not carry URL credentials");
+      expect(() => assertIdentityWithoutUrlCredentials("see https://host.invalid/ and https://two.invalid/", "--author")).not.toThrow();
+    });
+  });
+
   it("documents the remaining conservative cost: anything not provably public is hidden", () => {
     expect(redactUrlCredentialsInToken("https://host:8080/a@b")).toBe(`https://${URL_CREDENTIAL_PLACEHOLDER}@b`);
     expect(redactUrlCredentialsInToken("Reminder: ping @bob")).toBe(`Reminder:${URL_CREDENTIAL_PLACEHOLDER}@bob`);
@@ -213,6 +260,25 @@ describe("conservative URL credential redaction (pm-nhauur, pm-5htunt)", () => {
   ])("removes URL userinfo that holds whitespace across words: %s", (_case, text, expected) => {
     expect(redactUrlCredentialsInText(text)).toBe(expected);
     expect(redactUrlCredentialsInText(expected)).toBe(expected);
+  });
+
+  it.each([
+    ["a later scheme", "note https://user:fake value://tail@host.invalid end", "note https://[redacted]@host.invalid end"],
+    ["a later https URL with a path", "https://user:fake https://tail@host.invalid/x", "https://[redacted]@host.invalid/x"],
+    ["two later schemes in one word", "https://user:fake value://https://tail@host", "https://[redacted]@host"],
+    ["a spaced username whose password colon came first", "https://service account:pass value://x@host", "https://[redacted]@host"],
+  ])("keeps reading an open password through a word that starts a URL (pm-gh1799): %s", (_case, text, expected) => {
+    expect(redactUrlCredentialsInText(text)).toBe(expected);
+    expect(redactUrlCredentialsInText(expected)).toBe(expected);
+  });
+
+  it.each([
+    // A password whose separator came already ends there, so a later URL is judged alone.
+    ["a credential URL before another one", "https://a:b@c https://d:e@f", "https://[redacted]@c https://[redacted]@f"],
+    // The quote that opened the URL closes it, even at a later scheme.
+    ["a quote that opened the URL", '"https://user:fake "https://x@h"', '"https://user:fake "https://[redacted]@h"'],
+  ])("ends an open password where its URL provably ended (pm-gh1799): %s", (_case, text, expected) => {
+    expect(redactUrlCredentialsInText(text)).toBe(expected);
   });
 
   it.each([

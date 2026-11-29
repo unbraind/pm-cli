@@ -304,3 +304,43 @@ it("masks whitespace-bearing userinfo with an encoded at sign in stored text a r
     expect(refused.stderr).toContain("https://[redacted]@example.invalid/x");
   });
 }, 120_000);
+
+it("judges each URL of one argument on its own, so a public URL before a credential URL survives a refusal (GH-1799)", async () => {
+  await withTempPmPath(async (context) => {
+    const created = context.runCli(["create", "--type", "Task", "--title", "probe", "--description", "d", "--acceptance-criteria", "a", "--json"], { expectJson: true });
+    const id = (created.json as { id?: string; item?: { id: string } }).item?.id ?? (created.json as { id: string }).id;
+    expect(context.runCli(["claim", id, "--author", "alpha", "--json"]).code).toBe(0);
+    const message = `https://host.invalid:443/ x https://u2:${SECRET}@two.invalid`;
+    const projected = "https://host.invalid:443/ x https://[redacted]@two.invalid";
+    const json = context.runCli(["claim", id, "--author", "beta", "--message", message, "--json"]);
+    expect(json.code, json.stderr).toBe(4);
+    expect(`${json.stdout}${json.stderr}`).not.toContain(SECRET);
+    const recovery = (JSON.parse(json.stderr) as { recovery: { normalized_args: string[]; attempted_command: string } }).recovery;
+    expect(recovery.normalized_args.slice(recovery.normalized_args.indexOf("claim"))).toEqual(["claim", id, "--author", "beta", "--message", projected, "--json"]);
+    expect(recovery.attempted_command).toMatch(new RegExp(`claim ${id} --author beta --message "${projected.replaceAll(/[.[\]/]/gu, "\\$&")}" --json$`, "u"));
+    const human = context.runCli(["claim", id, "--author", "beta", "--message", message]);
+    expect(human.code).toBe(4);
+    expect(`${human.stdout}${human.stderr}`).not.toContain(SECRET);
+    expect(`${human.stdout}${human.stderr}`).toContain(`--message "${projected}"`);
+    // One URL whose password holds blanks and a later scheme is still removed whole.
+    const nested = context.runCli(["claim", id, "--author", "beta", "--message", `https://user:${SECRET} value://tail@host.invalid`, "--json"]);
+    expect(nested.code).toBe(4);
+    expect(`${nested.stdout}${nested.stderr}`).not.toContain(SECRET);
+    expect((JSON.parse(nested.stderr) as { recovery: { normalized_args: string[] } }).recovery.normalized_args).toContain("https://[redacted]@host.invalid");
+  });
+}, 120_000);
+
+it("masks a stored spaced password that runs into a later scheme when a refusal echoes it (pm-gh1799 sibling)", async () => {
+  await withTempPmPath(async (context) => {
+    const idOf = (json: unknown) => (json as { id?: string; item?: { id?: string } }).id ?? (json as { item: { id: string } }).item.id;
+    const blocker = context.runCli(["create", "--type", "Task", "--title", `see https://fixture:${SECRET} value://tail@example.invalid/path`, "--json"], { expectJson: true });
+    const blocked = context.runCli(["create", "--type", "Task", "--title", "sample", "--dep", `id=${idOf(blocker.json)},kind=blocked_by`, "--json"], { expectJson: true });
+    for (const format of [["--json"], []]) {
+      const refused = context.runCli(["start-task", idOf(blocked.json), ...format]);
+      expect(refused.code, refused.stderr).toBe(4);
+      const output = `${refused.stdout}${refused.stderr}`;
+      expect(output).not.toContain(SECRET);
+      expect(output).toContain("see https://[redacted]@example.invalid/path");
+    }
+  });
+}, 120_000);
