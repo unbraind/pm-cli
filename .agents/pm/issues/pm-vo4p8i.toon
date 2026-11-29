@@ -2,11 +2,13 @@ id: pm-vo4p8i
 title: "CI's shell-completion gate installs fish and zsh through apt at run time, so an Ubuntu mirror DNS outage fails a required check for every pull request"
 description: "Observed 2026-11-11 on PR 1705. The Gates (smokes) step 'Verify native shell completion boundaries' (.github/workflows/ci.yml) runs sudo apt-get update and then sudo apt-get install --yes fish zsh before tests/acceptance/shell-completion.mjs. Three consecutive attempts (14:49Z, 16:03Z, 16:33Z) failed with exit 100: the ubuntu-26.04 runner (image 20261101.186.1) could not resolve azure.archive.ubuntu.com, archive.ubuntu.com or security.ubuntu.com ('Temporary failure resolving'), while packages.microsoft.com resolved. The same image had installed both shells at 08:14Z. The acceptance check itself passes locally, but one mirror outage makes a required check red and blocks every merge. Each retry also waits behind the account's shared 20-job runner pool. Duplicate check: searched apt, mirror, DNS and the shell-completion CI step; the completion items (pm-7hx6, pm-6qi8, pm-mthy, pm-q4zx) cover completion content, not the gate's provisioning."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: ci,flaky-infra,github-actions,shell-completion
 created_at: "2026-11-11T16:44:27.983Z"
-updated_at: "2026-11-11T18:17:14.386Z"
+updated_at: "2026-11-29T13:26:09.644Z"
+closed_at: "2026-11-29T10:24:55.255Z"
+completed_at: "2026-11-29T10:24:55.255Z"
 author: "harness:claude-code"
 estimated_minutes: 45
 acceptance_criteria: "The shell-completion gate obtains fish and zsh without depending on one apt mirror lookup: apt retries with Acquire::Retries and a fallback source (Homebrew bottles or a cached package), or a runner image that ships both; A provisioning failure is reported as an infrastructure error distinct from a completion-boundary failure; The acceptance script still runs against real fish and zsh binaries"
@@ -14,13 +16,48 @@ parent: pm-u9d0
 risk: low
 confidence: high
 severity: medium
-expected_result: A transient Ubuntu mirror outage does not fail the required shell-completion gate
-actual_result: "Three attempts in two hours failed apt-get with exit 100 on DNS, blocking PR 1705's merge"
+resolution: "Gates (smokes) provisions fish and zsh in its own step, 'Provision fish and zsh for completion boundaries' (12-minute limit; the smokes leg's job limit is 30 minutes). It uses shells the runner image already ships. Otherwise it runs apt with Acquire::Retries=5 and Acquire::http::Timeout=30, making three update/install attempts with 20 s and 40 s backoff; every apt command runs as sudo timeout --kill-after=10, bounded by a five-minute phase deadline, and no backoff sleeps past it, so a stalled mirror falls through in time. Otherwise it installs Homebrew bottles: brew on PATH, or the linuxbrew prefix derived from the runner home root, with HOMEBREW_NO_AUTO_UPDATE; the install is bounded to 290 s and the prefix lookup to 25 s. The checked brew --prefix bin directory is written to GITHUB_PATH only after fish and zsh are verified there. When every source fails, the step emits '::error title=Infrastructure: shell provisioning failed::' and exits 1. 'Verify native shell completion boundaries' now only runs tests/acceptance/shell-completion.mjs against the real binaries, so a failure there is always a completion-boundary regression. docs/REPOSITORY_TESTING.md documents the sources, the deadline and the error."
+expected_result: One Ubuntu mirror outage no longer fails a required check; a total provisioning miss is reported as an infrastructure error apart from the completion verdict; the acceptance script still runs real fish and zsh.
+actual_result: "The ci-workflow-contract spec executes the provisioning script under bash -eo pipefail with stubbed apt, brew and sleep. Preinstalled shells need no apt call. apt recovers on the third attempt after sleeps of 20 and 40 s. After three apt failures, Homebrew bottles are installed and its bin path written. With no source, the Infrastructure annotation is printed with exit 1. actionlint 1.7.12 with shellcheck is clean."
 dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-6qi8,related,"2026-11-11T16:44:27.983Z","harness:claude-code","cli:create:dep",detected
   pm-7hx6,related,"2026-11-11T16:44:27.983Z","harness:claude-code","cli:create:dep",detected
   pm-mthy,related,"2026-11-11T16:44:27.983Z","harness:claude-code","cli:create:dep",detected
   pm-q4zx,related,"2026-11-11T16:44:27.983Z","harness:claude-code","cli:create:dep",detected
-files[1]{path,scope}:
-  .github/workflows/ci.yml,project
+comments[5]{created_at,author,text}:
+  "2026-11-29T10:46:48.621Z","harness:claude-code","Codex review round 1 on PR 1797 (gpt-6.2-sol, xhigh). Two findings, both fixed. (P2) A mirror that accepts the connection but stalls could spend the whole step budget before the Homebrew fallback. apt now runs through apt_bounded: each command is wrapped in timeout with the seconds left before a seven-minute phase deadline, and Acquire::http::Timeout=30. When the deadline passes, the step falls through to Homebrew; its own limit is now 15 minutes. (P3) brew --prefix was not checked. The prefix is now a checked assignment, and GITHUB_PATH is written only after fish and zsh are verified executable there. New executed scenarios cover a stalled mirror reaching the deadline and a prefix without the shells."
+  "2026-11-29T11:08:57.310Z","harness:claude-code","Codex review round 2 (minor, fixed): a failed attempt near the deadline could still sleep its backoff past the apt deadline, taking up to 40 s from Homebrew. The loop now breaks to Homebrew whenever SECONDS plus the backoff would reach the deadline; an executed scenario stalls to 405 s and asserts no sleep."
+  "2026-11-29T11:22:55.824Z","harness:claude-code","Codex review round 3 (minor, fixed): a plain timeout outside sudo could wait indefinitely on an apt that ignores SIGTERM. Each apt command now runs as sudo timeout --kill-after=10 <remaining-10>, so the kill grace still ends inside the deadline. The spec checks that every apt call is bounded with --kill-after=10 and that seconds plus grace stays within 420."
+  "2026-11-29T11:36:23.465Z","harness:claude-code","Codex review round 4 (P2, fixed): the 15-minute provisioning step shared the smokes leg's 20-minute job limit, so during an outage Homebrew could be cut off. The apt phase deadline is now 5 minutes (normal apt runs finish in under one), the step limit is 12, and the smokes leg alone gets a 30-minute job limit (timeout-minutes: matrix.gate == 'smokes' && 30 || 20). Its usual duration is about 12 minutes (11.5 on run 46255947943)."
+  "2026-11-29T13:23:58.790Z","harness:claude-code","CodeRabbit full review on 8032b22b2 (minor, fixed): Homebrew was unbounded, so a stalled install could be killed by the 12-minute step limit before the Infrastructure annotation printed. brew install now runs under timeout --kill-after=10 290 and brew --prefix under timeout --kill-after=5 25; with apt's 5 minutes that fits inside the step. The executed spec runs real brew executables on PATH and in the linuxbrew prefix, uses a portable timeout stand-in (macOS has no GNU timeout), and asserts both bounds."
+learnings[1]{created_at,author,text}:
+  "2026-11-29T10:01:17.683Z","harness:claude-code","To stub binaries in a bash contract test without emptying PATH (spawnSync resolves bash through the child's PATH), override the command builtin with a function that answers command -v per scenario and delegates the rest via builtin command."
+files[2]{path,scope,note}:
+  .github/workflows/ci.yml,project,"provision step: image, apt retries, Homebrew fallback, infrastructure error"
+  tests/integration/ci-workflow-contract.spec.ts,project,executed provisioning scenarios
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/integration/ci-workflow-contract.spec.ts,project,600,"harness:claude-code","2026-11-29T09:28:06.661Z",local_mutation,fix/release-reliability-skips-dispatcher-policy
+test_runs[1]:
+  - run_id: test-local-mx1oz3qw-m9xxdz
+    kind: test
+    status: passed
+    started_at: "2026-11-29T10:23:51.819Z"
+    finished_at: "2026-11-29T10:24:01.976Z"
+    recorded_at: "2026-11-29T10:24:01.976Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/integration/ci-workflow-contract.spec.ts,schema,schema,source,local_source_ref
+docs[1]{path,scope,note}:
+  docs/REPOSITORY_TESTING.md,project,shell provisioning sources and infrastructure error
+close_reason: "The shell-completion gate no longer depends on one apt mirror lookup, and a provisioning miss is an infrastructure error distinct from a completion failure"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-vo4p8i
+  gate_id: ci-shell-completion-provisioning
+  negative_control: "On PR 1705 (2026-11-11) three attempts failed with apt exit 100 when the Ubuntu mirrors did not resolve; the executed provisioning spec fails three apt attempts and asserts the Homebrew fallback, and with no source an Infrastructure error from the provisioning step instead of a completion-boundary failure"
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/integration/ci-workflow-contract.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""

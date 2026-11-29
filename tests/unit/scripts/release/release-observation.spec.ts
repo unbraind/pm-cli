@@ -20,6 +20,8 @@ describe("release observations", () => {
     expect(createReleaseObservation(env, { schema: "foreign" }).failure_stage).toBeNull();
     expect(createReleaseObservation({ ...env, GITHUB_EVENT_NAME: "workflow_dispatch", RELEASE_TRIGGER_ORIGIN: "morning_dispatcher" }, null).trigger_origin).toBe("morning_dispatcher");
     expect(createReleaseObservation({ ...env, GITHUB_EVENT_NAME: "issues", RELEASE_TRIGGER_ORIGIN: "blocker_retry" }, null).trigger_origin).toBe("blocker_retry");
+    expect(createReleaseObservation({ ...env, GITHUB_EVENT_NAME: "workflow_dispatch", RELEASE_TRIGGER_ORIGIN: "re_preparation" }, null).trigger_origin).toBe("re_preparation");
+    expect(() => createReleaseObservation({ ...env, RELEASE_TRIGGER_ORIGIN: "re_preparation" }, null)).toThrow("origin");
     expect(() => createReleaseObservation({ ...env, GITHUB_EVENT_NAME: "workflow_dispatch" }, null)).toThrow("origin");
     expect(() => createReleaseObservation({ ...env, RELEASE_TRIGGER_ORIGIN: "operator" }, null)).toThrow("origin");
     for (const bad of [{ GITHUB_RUN_ID: "x" }, { GITHUB_RUN_ID: "0" }, { GITHUB_RUN_ATTEMPT: "0" }, { GITHUB_RUN_ATTEMPT: "x" }]) {

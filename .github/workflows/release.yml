@@ -21,6 +21,7 @@ on:
           - morning_dispatcher
           - native_schedule
           - blocker_retry
+          - re_preparation
 
 permissions:
   contents: read

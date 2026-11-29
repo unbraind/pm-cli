@@ -1,9 +1,13 @@
 {
-  "schema": "release-reliability-policy/1",
+  "schema": "release-reliability-policy/2",
   "window_days": 30,
   "cron_hour_utc": 2,
   "cron_minute_utc": 35,
   "max_dispatch_delay_minutes": 60,
   "max_failure_rate": 0.1,
-  "min_completed_runs": 7
+  "min_completed_runs": 7,
+  "morning_dispatcher": {
+    "max_failure_rate": 0.1,
+    "min_completed_runs": 7
+  }
 }

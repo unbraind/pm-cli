@@ -131,6 +131,50 @@ export function recordWorkflowFailure(failure, recordPath) {
   return document;
 }
 
+/** Stage recorded when the default branch advanced past a sealed candidate (pm-td81nb). */
+export const DEFAULT_BRANCH_ADVANCED_STAGE = "default-branch-advanced";
+
+function commitSha(value) {
+  return typeof value === "string" && /^[a-f\d]{40}$/u.test(value) ? value : null;
+}
+
+/**
+ * Write the failure document for a push the remote refused because the default
+ * branch advanced after this run captured its candidate commit.
+ *
+ * That cause is expected and recoverable by preparing a fresh candidate, so it
+ * gets its own stage instead of the generic producer-binding-or-push one. The
+ * sealed candidate's source commit and the default branch head read after the
+ * refusal are kept as structured fields; an unreadable head is recorded as
+ * null, never guessed.
+ */
+export function recordDefaultBranchAdvanced(advance, recordPath) {
+  const target = trimmedString(recordPath ?? process.env.RELEASE_FAILURE_RECORD);
+  if (target === "") {
+    return null;
+  }
+  const document = {
+    schema: RECORD_SCHEMA,
+    kind: "default_branch_advanced",
+    stage: DEFAULT_BRANCH_ADVANCED_STAGE,
+    status: 1,
+    sealed_sha: commitSha(advance?.sealedSha),
+    current_sha: commitSha(advance?.currentSha),
+  };
+  mkdirSync(path.dirname(path.resolve(target)), { recursive: true });
+  writeFileSync(target, `${JSON.stringify(document, null, 2)}\n`, "utf8");
+  return document;
+}
+
+function describeDefaultBranchAdvanced(document, stage) {
+  const sealed = commitSha(document.sealed_sha) ?? "an unrecorded commit";
+  const current = commitSha(document.current_sha) ?? "a head that could not be read";
+  return {
+    stage,
+    cause: `The default branch advanced from ${sealed} to ${current} after this run captured its candidate. The sealed candidate is never rebased; a fresh candidate must be prepared from the advanced branch.`,
+  };
+}
+
 /** Parse a gate's captured stdout as its JSON verdict, or null when it is not one. */
 export function parseGateVerdict(stdout) {
   const text = trimmedString(stdout);
@@ -229,6 +273,9 @@ export function describeFailureRecord(document) {
   const exit = status === null ? "an unreported status" : `status ${status}`;
   if (document?.kind === "workflow") {
     return describeWorkflowFailureRecord(document, stage, exit);
+  }
+  if (document?.kind === "default_branch_advanced") {
+    return describeDefaultBranchAdvanced(document, stage);
   }
   const blockers = collectBlockingSummaries(parseGateVerdict(document?.stdout));
   const shown = blockers.slice(0, MAX_RENDERED_BLOCKERS);

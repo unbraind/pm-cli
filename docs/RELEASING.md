@@ -121,6 +121,60 @@ Disable the independent timer to roll back; the original hosted schedule and
 publication path continue unchanged. Host-specific unit files and authentication
 configuration belong in private operator documentation.
 
+### Release window and automatic re-preparation
+
+Tracked by [pm-td81nb](../.agents/pm/issues/pm-td81nb.toon).
+An automatic run captures its candidate commit when it is created, runs about
+40 minutes of gates, seals the producer binding and only then pushes the
+version commit and tag atomically. A merge to `main` anywhere in that window,
+before or after sealing, makes the push refuse as behind. The run never rebases
+the sealed candidate, because that would publish a tree the gates never judged.
+
+The refusal records its own failure stage, `default-branch-advanced`, naming
+the sealed source commit and the default branch head read after the refusal
+(recorded as null when that read fails). The head decides it structurally:
+Git reports a ref that moved after it was advertised as a failed atomic
+transaction rather than as behind, so any hosted push refusal whose head
+differs from the sealed source counts as an advance. Every other push failure keeps
+`producer-binding-or-push`. For the three automatic origins
+(`native_schedule`, `morning_dispatcher` and `blocker_retry`) the run then
+dispatches one fresh candidate from the advanced default branch with origin
+`re_preparation`, `push=true` and production telemetry policy. The fresh run
+repeats every pre-push gate and the same-day guard, and closes the day's
+blocker issue when it publishes. The bound is one re-preparation per UTC day:
+the dispatch first lists the day's default-branch Auto Release dispatches and
+refuses when a `re_preparation` run already exists, whatever its state. A
+dispatch on another branch is a workflow test and spends no allowance. GitHub's
+run history is the durable record; even a duplicate dispatch could not publish
+twice, because the same-day guard admits one release per UTC day. A re-preparation never
+dispatches another, so a second advance during it fails closed into the open
+blocker issue, which then reports `re_preparation: not_eligible`. The blocker
+issue always reports the re-preparation outcome (`dispatched`,
+`already_attempted`, `unavailable` when the census or dispatch failed, or
+`not_applicable`).
+
+The fresh run waits behind the failing run in the release job's concurrency
+group. The group is declared on the job, not the workflow, so an issue event
+the job guard skips never enters it; before this change, three unrelated issue
+closes on 2026-11-15 each cancelled the pending run within two seconds. The
+group also sets `queue: max` (GitHub Actions, 2026-05-07), so guarded runs such
+as a blocker close or an operator dispatch wait in line instead of replacing a
+pending re-preparation. actionlint 1.7.12 predates that key, so
+`.github/actionlint.yaml` ignores exactly that diagnostic in this one workflow.
+Operator dispatches never re-prepare; they are rerun by hand.
+
+**Trust boundary for declared origins.** `morning_dispatcher` and
+`re_preparation` are declarations reserved for the morning timer and for the
+workflow itself. A dispatch may carry one only as a publishing default-branch
+run (`push=true`, `dry_run=false`, ref `refs/heads/<default branch>`); the job
+guard skips every other such dispatch. The `release` environment's deployment
+policy independently admits only the `main` branch and `v*.*.*` tags. A mislabeled rehearsal therefore cannot enter
+same-day recovery, open or update the blocker issue, spend the day's
+re-preparation allowance or count as a dispatcher attempt, because skipped runs
+are non-attempts in [Release Reliability](RELEASE_RELIABILITY.md). Rehearse with
+`trigger_origin=operator`. The same-day target step repeats the publishing
+check as defense in depth.
+
 ### Hosted release policy
 
 Pinned tool downloads retain their existing versions and mandatory acceptance

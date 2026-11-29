@@ -18,13 +18,14 @@ describe("tag-carried release provenance", () => {
     expect(parseReleaseProvenance(JSON.stringify(record), tag, target)).toEqual(record);
     expect(createReleaseProvenance(tag, source, target, {}).trigger_origin).toBe("operator");
     expect(createReleaseProvenance(tag, source, target, {}).event).toBe("local");
-    for (const [event, origin] of [["schedule", "native_schedule"], ["issues", "blocker_retry"], ["workflow_dispatch", "operator"]]) {
+    for (const [event, origin] of [["schedule", "native_schedule"], ["issues", "blocker_retry"], ["workflow_dispatch", "operator"], ["workflow_dispatch", "re_preparation"]]) {
       expect(createReleaseProvenance(tag, source, target, { ...env, GITHUB_EVENT_NAME: event, RELEASE_TRIGGER_ORIGIN: origin }).trigger_origin).toBe(origin);
     }
   });
 
   it.each([
     { RELEASE_TRIGGER_ORIGIN: "operator", GITHUB_EVENT_NAME: "schedule" },
+    { RELEASE_TRIGGER_ORIGIN: "re_preparation", GITHUB_EVENT_NAME: "issues" },
     { RELEASE_TRIGGER_ORIGIN: "unknown" }, { RELEASE_TRIGGER_ORIGIN: undefined }, { GITHUB_EVENT_NAME: "push" },
     { GITHUB_RUN_ID: "0" }, { GITHUB_RUN_ATTEMPT: "1.5" },
     { GITHUB_REPOSITORY: "invalid" },

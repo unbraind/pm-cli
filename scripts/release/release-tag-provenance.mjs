@@ -20,7 +20,7 @@ export function createReleaseProvenance(tag, sourceSha, targetSha, env = process
   if (!/^v\d{4}\.\d{1,2}\.\d{1,2}(?:-\d+)?$/u.test(tag) || !/^[a-f\d]{40}$/u.test(sourceSha) || !/^[a-f\d]{40}$/u.test(targetSha)) throw new Error("Invalid release provenance tag or commit identity.");
   const event = env.GITHUB_EVENT_NAME ?? "local";
   const origin = env.RELEASE_TRIGGER_ORIGIN ?? (event === "local" ? "operator" : undefined);
-  const allowed = { schedule: ["native_schedule"], issues: ["blocker_retry"], workflow_dispatch: ["morning_dispatcher", "operator"], local: ["operator"] };
+  const allowed = { schedule: ["native_schedule"], issues: ["blocker_retry"], workflow_dispatch: ["morning_dispatcher", "operator", "re_preparation"], local: ["operator"] };
   if (!allowed[event]?.includes(origin)) throw new Error("Invalid release provenance trigger origin.");
   return { schema: "pm-release-provenance/1", tag, source_sha: sourceSha, target_sha: targetSha, event, trigger_origin: origin, ...workflowIdentity(event, env) };
 }

@@ -2,6 +2,8 @@
  * Pure release reliability evaluation. Original scheduled attempts form the
  * denominator; manual and issue recovery can never rewrite their conclusions.
  * Unknown historical outcomes remain unknown instead of becoming publication.
+ * A run the job guard skipped is a non-attempt: it is counted as skipped and
+ * never as completed or failed (pm-riryrs).
  */
 const DAY_MS = 86_400_000;
 const MINUTE_MS = 60_000;
@@ -18,21 +20,36 @@ function timestamp(value) {
   return parsed;
 }
 
+/** Reject a rate threshold that is not a fraction in [0, 1). */
+function validateRate(value, name) {
+  if (!Number.isFinite(value) || value < 0 || value >= 1) throw new Error(`Invalid reliability policy ${name}.`);
+}
+
+/** Reject a sample-size threshold outside the bounded integer range. */
+function validateMinimum(value, name) {
+  if (!Number.isInteger(value) || value < 1 || value > 1000) throw new Error(`Invalid reliability policy ${name}.`);
+}
+
 /** Validate the versioned, bounded policy rather than accepting vacuous thresholds. */
 export function validateReliabilityPolicy(policy) {
   const integerRanges = {
     window_days: [1, 90], cron_hour_utc: [0, 23], cron_minute_utc: [0, 59],
-    max_dispatch_delay_minutes: [0, 1439], min_completed_runs: [1, 1000],
+    max_dispatch_delay_minutes: [0, 1439],
   };
-  if (policy?.schema !== "release-reliability-policy/1") throw new Error("Invalid reliability policy schema.");
+  if (policy?.schema !== "release-reliability-policy/2") throw new Error("Invalid reliability policy schema.");
   for (const [key, [minimum, maximum]] of Object.entries(integerRanges)) {
     if (!Number.isInteger(policy[key]) || policy[key] < minimum || policy[key] > maximum) {
       throw new Error(`Invalid reliability policy ${key}.`);
     }
   }
-  if (!Number.isFinite(policy.max_failure_rate) || policy.max_failure_rate < 0 || policy.max_failure_rate >= 1) {
-    throw new Error("Invalid reliability policy max_failure_rate.");
+  validateMinimum(policy.min_completed_runs, "min_completed_runs");
+  validateRate(policy.max_failure_rate, "max_failure_rate");
+  const dispatcher = policy.morning_dispatcher;
+  if (dispatcher === null || typeof dispatcher !== "object" || Array.isArray(dispatcher)) {
+    throw new Error("Invalid reliability policy morning_dispatcher.");
   }
+  validateMinimum(dispatcher.min_completed_runs, "morning_dispatcher.min_completed_runs");
+  validateRate(dispatcher.max_failure_rate, "morning_dispatcher.max_failure_rate");
   return policy;
 }
 
@@ -46,6 +63,20 @@ function nominalOccurrence(instant, policy) {
   return date.getTime() > instant ? date.getTime() - DAY_MS : date.getTime();
 }
 
+/**
+ * Classify one run's attempt state. A run the job guard skipped attempted no
+ * release, so it is neither completed nor failed; cancelled and timed-out runs
+ * were attempts and still fail.
+ */
+function attemptState(run) {
+  const skipped = run.status === "completed" && run.conclusion === "skipped";
+  const completed = run.status === "completed" && !skipped;
+  const failed = completed && run.conclusion !== "success";
+  if (!completed) return { completed, skipped, failed, outcome: skipped ? "skipped" : "pending" };
+  if (failed) return { completed, skipped, failed, outcome: "failed" };
+  return { completed, skipped, failed, outcome: KNOWN_OUTCOMES.has(run.outcome) ? run.outcome : "unknown_success" };
+}
+
 /** Convert one authoritative first-attempt run without assigning cron timing to dispatches. */
 function observation(run, policy, scheduled = true) {
   if (!Number.isSafeInteger(run.id) || run.id < 1 || run.run_attempt !== 1) {
@@ -54,16 +85,11 @@ function observation(run, policy, scheduled = true) {
   const created = timestamp(run.created_at);
   const started = run.run_started_at === null ? null : timestamp(run.run_started_at);
   if (started !== null && started < created) throw new Error("Run started before creation.");
-  const completed = run.status === "completed";
-  const failed = completed && run.conclusion !== "success";
-  let outcome = "pending";
-  if (completed) {
-    outcome = failed ? "failed" : KNOWN_OUTCOMES.has(run.outcome) ? run.outcome : "unknown_success";
-  }
+  const { completed, skipped, failed, outcome } = attemptState(run);
   const row = {
     id: run.id, created_at: new Date(created).toISOString(),
     queue_delay_minutes: started === null ? null : (started - created) / MINUTE_MS,
-    conclusion: run.conclusion, completed, failed, outcome,
+    conclusion: run.conclusion, completed, skipped, failed, outcome,
     failure_stage: failed ? run.failure_stage || "unrecorded" : null,
   };
   if (!scheduled) return row;
@@ -97,13 +123,19 @@ function reliabilitySeries(run, policy) {
   return { name: "excluded", row: run };
 }
 
+/** Count rows that are neither completed attempts nor skipped non-attempts. */
+function pendingCount(rows) {
+  return rows.filter((row) => !row.completed && !row.skipped).length;
+}
+
 /** Summarize a declared origin without changing the native scheduled policy. */
 function originSummary(rows) {
   rows.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id);
   const completed = rows.filter((row) => row.completed);
   const failed = completed.filter((row) => row.failed);
   return {
-    completed: completed.length, failed: failed.length, pending: rows.length - completed.length,
+    completed: completed.length, failed: failed.length, pending: pendingCount(rows),
+    skipped: rows.filter((row) => row.skipped).length,
     failure_rate: completed.length === 0 ? null : failed.length / completed.length,
     outcomes: counts(completed, "outcome"), failure_stages: counts(failed, "failure_stage"),
     outcome_evidence_complete: completed.every((row) => row.outcome !== "unknown_success" && (!row.failed || row.failure_stage !== "unrecorded")),
@@ -115,9 +147,23 @@ function originSummary(rows) {
 function recordDeclaredOrigin(run, origins, policy) {
   const origin = run.trigger_origin;
   if (origin === undefined || origin === null) return;
-  const events = { native_schedule: "schedule", morning_dispatcher: "workflow_dispatch", operator: "workflow_dispatch", blocker_retry: "issues" };
+  const events = { native_schedule: "schedule", morning_dispatcher: "workflow_dispatch", operator: "workflow_dispatch", blocker_retry: "issues", re_preparation: "workflow_dispatch" };
   if (!Object.hasOwn(events, origin) || events[origin] !== run.event) throw new Error("Release origin contradicts event.");
   origins[origin].push(observation(run, policy, origin === "native_schedule"));
+}
+
+/**
+ * Judge the morning dispatcher, the primary release path, against its own
+ * declared policy. Its violation is distinct from the native schedule's and
+ * travels with the failing stages that produced it. The rate is judged only
+ * once the window holds min_completed_runs attempts: the timer intentionally
+ * dispatches nothing when the native cron already released, so a thin sample
+ * is not a failure; those days' native runs stay under the native policy.
+ */
+function dispatcherVerdict(summary, policy) {
+  const rateJudged = summary.completed >= policy.min_completed_runs;
+  const violations = rateJudged && summary.failure_rate > policy.max_failure_rate ? ["dispatcher_failure_rate"] : [];
+  return { ...summary, policy, rate_judged: rateJudged, ok: violations.length === 0, violations };
 }
 
 /**
@@ -132,7 +178,7 @@ export function evaluateReleaseReliability(runs, policy, now) {
   const selected = [];
   const dispatcher = [];
   const excluded = [];
-  const origins = { native_schedule: [], morning_dispatcher: [], operator: [], blocker_retry: [] };
+  const origins = { native_schedule: [], morning_dispatcher: [], operator: [], blocker_retry: [], re_preparation: [] };
   for (const run of runs) {
     const created = timestamp(run.created_at);
     if (created < start || created >= end) continue;
@@ -150,17 +196,22 @@ export function evaluateReleaseReliability(runs, policy, now) {
   const violations = [];
   if (completed.length < policy.min_completed_runs) violations.push("insufficient_completed_runs");
   if (failureRate !== null && failureRate > policy.max_failure_rate) violations.push("scheduled_failure_rate");
+  // A skipped scheduled run still proves the cron fired, so the timing checks
+  // keep every scheduled row; only the failure-rate denominator drops it.
   if (selected.some((row) => row.dispatch_delay_minutes > policy.max_dispatch_delay_minutes)) violations.push("dispatch_window");
   if (!selected.some((row) => timestamp(row.nominal_occurrence) >= expected)) violations.push("missing_scheduled_run");
+  const dispatcherReport = dispatcherVerdict(originSummary(dispatcher), policy.morning_dispatcher);
+  violations.push(...dispatcherReport.violations);
   return {
-    schema: "release-reliability/1", ok: violations.length === 0, violations,
+    schema: "release-reliability/2", ok: violations.length === 0, violations,
     window_start: new Date(start).toISOString(), window_end: new Date(end).toISOString(),
     policy, attempt: 1, timing_attribution: "nearest_preceding_utc_occurrence",
     latest_expected_occurrence: new Date(expected).toISOString(),
-    completed: completed.length, failed: failed.length, pending: selected.length - completed.length,
+    completed: completed.length, failed: failed.length, pending: pendingCount(selected),
+    skipped: selected.filter((row) => row.skipped).length,
     failure_rate: failureRate, outcomes: counts(completed, "outcome"),
     failure_stages: counts(failed, "failure_stage"), excluded_events: counts(excluded, "event"),
-    dispatcher: originSummary(dispatcher),
+    dispatcher: dispatcherReport,
     pre_attribution_gap: excluded.filter((run) => run.event === "workflow_dispatch" && !run.trigger_origin).map((run) => run.id),
     origins: Object.fromEntries(Object.entries(origins).map(([origin, rows]) => [origin, originSummary(rows)])),
     outcome_evidence_complete: completed.every((row) => row.outcome !== "unknown_success" && (!row.failed || row.failure_stage !== "unrecorded")),

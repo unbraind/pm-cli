@@ -16,7 +16,7 @@ export function createReleaseObservation(env, failure) {
   const allowedOrigins = {
     schedule: ["native_schedule"],
     issues: ["blocker_retry"],
-    workflow_dispatch: ["morning_dispatcher", "operator"],
+    workflow_dispatch: ["morning_dispatcher", "operator", "re_preparation"],
   };
   if (!allowedOrigins[env.GITHUB_EVENT_NAME]?.includes(origin)) {
     throw new Error("Invalid release trigger origin.");

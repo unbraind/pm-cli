@@ -451,27 +451,46 @@ process.exit(0);
       const failureFile = path.join(root, "failure.json");
       const outputFile = path.join(root, "output");
       const logFile = path.join(root, "provider.log");
+      /** Assert the failure record and step outputs one publish scenario must leave behind. */
+      const expectPublishOutcome = async (index: number, status: number, files: { failureFile: string; outputFile: string; remote: string }) => {
+        const output = await readFile(files.outputFile, "utf8");
+        if (index === 3) {
+          // The refusal keeps its own stage and both commits; the generic stage never overwrites it.
+          expect(JSON.parse(await readFile(files.failureFile, "utf8"))).toMatchObject({ kind: "default_branch_advanced", stage: "default-branch-advanced", sealed_sha: sourceSha, current_sha: advancedSha });
+          expect(output).toBe(`failure_stage=default-branch-advanced\nfailure_cause=The default branch advanced from ${sourceSha} to ${advancedSha} after this run captured its candidate. The sealed candidate is never rebased; a fresh candidate must be prepared from the advanced branch.\n`);
+          expect(git(["--git-dir", files.remote, "rev-parse", "refs/heads/trunk"])).toBe(advancedSha);
+          return;
+        }
+        if (status === 0) {
+          expect(output).toBe(`published_tag=${releaseTag}\npublished_sha=${targetSha}\n`);
+          return;
+        }
+        expect(JSON.parse(await readFile(files.failureFile, "utf8")).stage).toBe(index === 0 ? "producer-binding-or-push" : "release-workflow");
+        expect(output).not.toContain("published_tag=");
+      };
       const responses = {
         "repos/owner/project": { default_branch: "trunk" },
         "repos/owner/project/actions/runs/42/attempts/1": { id: 42, run_attempt: 1, event: "schedule", head_sha: sourceSha, head_branch: "trunk", path: ".github/workflows/auto-release.yml@trunk", display_title: "Auto Release (native_schedule)", repository: { full_name: "owner/project" } },
         "repos/owner/project/actions/runs/42/artifacts?per_page=100": [{ total_count: 1, artifacts: [{ id: 7, name: "release-producer-binding-1", expired: false, size_in_bytes: 1024, workflow_run: { id: 42, head_sha: sourceSha, head_branch: "trunk" } }] }],
       };
-      for (const [index, scenario] of [{ object: sourceSha, watch: "0", status: 1 }, { object: tagObject, watch: "73", status: 73 }, { object: tagObject, watch: "0", status: 0 }].entries()) {
+      // pm-td81nb: the fourth remote's default branch advanced past the sealed source.
+      const advancedSha = git(["commit-tree", git(["rev-parse", `${sourceSha}^{tree}`]), "-p", sourceSha, "-m", "Merged while preparing"]);
+      for (const [index, scenario] of [{ object: sourceSha, watch: "0", status: 1 }, { object: tagObject, watch: "73", status: 73 }, { object: tagObject, watch: "0", status: 0 }, { object: tagObject, watch: "0", status: 1 }].entries()) {
         const remote = path.join(root, `remote-${index}.git`);
         git(["init", "--bare", "--initial-branch=trunk", remote]);
         git(index === 0 ? ["remote", "add", "origin", remote] : ["remote", "set-url", "origin", remote]);
+        if (index === 3) git(["push", "origin", `${advancedSha}:refs/heads/trunk`]);
         await writeFile(bindingFile, JSON.stringify({ schema: "pm-release-producer-binding/1", tag: releaseTag, tag_sha: targetSha, tag_object_sha: scenario.object, provenance }));
         await writeFile(outputFile, "");
         await writeFile(logFile, "");
         const result = spawnSync("bash", ["-e", "-o", "pipefail", "-c", prependFakeBinForBash(script)], { cwd: root, encoding: "utf8", env: { ...gitEnv, FAKE_BIN: root, NODE_OPTIONS: `--import=${pathToFileURL(providerFile).href}`, PROVIDER_LOG: logFile, PROVIDER_RESPONSES: JSON.stringify(responses), BINDING_SOURCE: bindingFile, WATCH_STATUS: scenario.watch, RELEASE_TAG: releaseTag, GITHUB_REPOSITORY: "owner/project", RELEASE_PROVENANCE_OUTPUT: path.join(root, "origin.json"), RELEASE_FAILURE_RECORD: failureFile, GITHUB_OUTPUT: outputFile, RELEASE_PUSH_TOKEN: "" } });
         expect(result.status, result.stderr).toBe(scenario.status);
         const refs = git(["--git-dir", remote, "for-each-ref", "--format=%(objectname)", "refs/tags"]).split("\n").filter(Boolean);
-        expect(refs).toEqual(index === 0 ? [] : [tagObject]);
-        if (index === 0) expect(await readFile(logFile, "utf8")).not.toContain("run list");
-        if (scenario.status !== 0) {
-          expect(JSON.parse(await readFile(failureFile, "utf8")).stage).toBe(index === 0 ? "producer-binding-or-push" : "release-workflow");
-          expect(await readFile(outputFile, "utf8")).not.toContain("published_tag=");
-        } else expect(await readFile(outputFile, "utf8")).toBe(`published_tag=${releaseTag}\npublished_sha=${targetSha}\n`);
+        const refused = index === 0 || index === 3;
+        expect(refs).toEqual(refused ? [] : [tagObject]);
+        if (refused) expect(await readFile(logFile, "utf8")).not.toContain("run list");
+        await expectPublishOutcome(index, scenario.status, { failureFile, outputFile, remote });
+        await rm(failureFile, { force: true });
       }
     } finally {
       await rm(root, { recursive: true, force: true });
