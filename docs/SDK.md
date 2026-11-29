@@ -3696,7 +3696,9 @@ a URL's first `:` and its last `@` with `URL_CREDENTIAL_PLACEHOLDER`
 (`[redacted]`). The token rule is complete for every spelling a URL parser
 normalizes, and it is idempotent. A token with blanks keeps that one span, but
 it starts after the longest provably public prefix that ends before a word that
-starts a URL. That prefix holds only words without a `:` or special-scheme URLs
+starts a URL. Such a word has a scheme of two or more characters, then a colon
+and a slash or backslash. A slashless URL such as `https:u:p@h` keeps the one
+span. That prefix holds only words without a `:` or special-scheme URLs
 whose host, with at most a numeric port, a `/` ends inside the word, no tab or
 line break, and no possible userinfo of its own. So a public URL before a
 separate credential URL is kept

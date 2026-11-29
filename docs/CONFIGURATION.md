@@ -451,6 +451,8 @@ whitespace-delimited words. In every such token, the span between the first
 `:` and the last `@` is replaced with `[redacted]`, and any scheme slashes are
 kept. An argument with blanks keeps that one span, but it starts after the
 longest provably public prefix that ends before a word that starts a URL. A
+word starts a URL with a scheme of two or more characters, then a colon and a
+slash or backslash. A slashless URL such as `https:u:p@h` keeps the one span. A
 provably public prefix holds only words without a `:` or special-scheme URLs
 whose host (with at most a numeric port) a `/` ends inside the word. It holds no
 tab or line break, and the token rule finds no possible userinfo in it. So a
@@ -467,7 +469,10 @@ of them is removed, so a split, truncated or re-cased echo exposes at most
 five consecutive characters (more only for a secret beyond the 65,536-fragment
 budget). Every secret of one invocation shares that budget, so secrets that
 together exceed it widen the bound for all of them. Below it, the five-character
-bound holds for each URL. When a public prefix is split off an argument, the
+bound holds for each URL. One exception is case folding: a capital sigma
+lower-cases to a final sigma at the end of a word, so a truncated or re-cased
+echo that moves a sigma to a word end can keep more. When a public prefix is
+split off an argument, the
 later URL's secret is registered exactly as when that URL is given alone.
 The public prefix is never registered, so text that only the prefix shares is
 not removed. The command taxonomy of an unknown
