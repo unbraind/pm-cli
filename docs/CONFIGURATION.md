@@ -448,13 +448,20 @@ URL credentials never reach telemetry or Sentry, whatever the host looks like
 tracker record excluded from npm). Before any other sanitizer runs, each
 command argument is treated as one token and each other string as
 whitespace-delimited words. In every such token, the span between the first
-`:` and the last `@` of each URL is replaced with `[redacted]`, and any scheme
-slashes are kept. An argument with blanks may hold several URLs. A word that
-starts a URL after a blank begins a new URL, unless a `user:password` opened
-earlier in the argument is still open there: no separator has come yet, and no
-path has ended its authority. So a public URL before a separate credential URL
-survives, while `https://user:secret value://tail@host` loses its whole userinfo
+`:` and the last `@` is replaced with `[redacted]`, and any scheme slashes are
+kept. An argument with blanks keeps that one span, but it starts after the
+longest provably public prefix that ends before a word that starts a URL. A
+provably public prefix holds only words without a `:` or special-scheme URLs
+whose host (with at most a numeric port) a `/` ends inside the word. It holds no
+tab or line break, and the token rule finds no possible userinfo in it. So a
+public URL before a separate credential URL survives, while
+`https://user:secret value://tail@host` or `https://u:pa/ss value://tail@host`
+loses its whole userinfo
 ([pm-gh1799](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1799.toon);
+tracker record excluded from npm). Free text also reads a `user:password` whose
+separator has not come yet through a later word that starts a URL, from after
+that word's scheme
+([pm-9arkag](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-9arkag.toon);
 tracker record excluded from npm). The rule is conservative so that it is complete: a single-label
 host, `host:port`, a backslash authority or a password with any characters is
 covered. A scoped package name after a colon is hidden too. The CLI also

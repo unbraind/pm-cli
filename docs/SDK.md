@@ -3694,14 +3694,16 @@ Apply `redactUrlCredentialsInToken(token)` to each argv token. Apply
 `redactUrlCredentialsInText(text)` to free text. Both replace the span between
 a URL's first `:` and its last `@` with `URL_CREDENTIAL_PLACEHOLDER`
 (`[redacted]`). The token rule is complete for every spelling a URL parser
-normalizes, and it is idempotent. A token with blanks is judged per URL. A word
-that starts a URL after a blank begins a new URL, unless a `user:password`
-opened earlier in the token is still open there: its separator has not come
-and no path or closing delimiter has ended its authority. So a public URL before
-a separate credential URL is kept
+normalizes, and it is idempotent. A token with blanks keeps that one span, but
+it starts after the longest provably public prefix that ends before a word that
+starts a URL. That prefix holds only words without a `:` or special-scheme URLs
+whose host, with at most a numeric port, a `/` ends inside the word, no tab or
+line break, and no possible userinfo of its own. So a public URL before a
+separate credential URL is kept
 ([pm-gh1799](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1799.toon);
-tracker record excluded from npm). Free text reads such an open password through
-a later word that starts a URL, from after that word's scheme. So
+tracker record excluded from npm). Free text reads a `user:password` whose
+separator has not come yet through a later word that starts a URL, from after
+that word's scheme. So
 `https://user:secret value://tail@host` loses its whole userinfo
 ([pm-9arkag](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-9arkag.toon);
 tracker record excluded from npm). The text rule judges whitespace-delimited

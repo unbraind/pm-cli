@@ -317,7 +317,7 @@ it("judges each URL of one argument on its own, so a public URL before a credent
     expect(`${json.stdout}${json.stderr}`).not.toContain(SECRET);
     const recovery = (JSON.parse(json.stderr) as { recovery: { normalized_args: string[]; attempted_command: string } }).recovery;
     expect(recovery.normalized_args.slice(recovery.normalized_args.indexOf("claim"))).toEqual(["claim", id, "--author", "beta", "--message", projected, "--json"]);
-    expect(recovery.attempted_command).toMatch(new RegExp(`claim ${id} --author beta --message "${projected.replaceAll(/[.[\]/]/gu, "\\$&")}" --json$`, "u"));
+    expect(recovery.attempted_command.endsWith(`claim ${id} --author beta --message "${projected}" --json`), recovery.attempted_command).toBe(true);
     const human = context.runCli(["claim", id, "--author", "beta", "--message", message]);
     expect(human.code).toBe(4);
     expect(`${human.stdout}${human.stderr}`).not.toContain(SECRET);

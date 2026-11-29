@@ -72,55 +72,60 @@ function userinfoBounds(token: string): readonly [start: number, end: number] | 
   return start === at || provablyWithoutUserinfo(token, colon) ? undefined : [start, at];
 }
 
-/** A whitespace-bearing userinfo a token scan has opened: its opening, and whether its password colon and its separator came. */
-interface OpenUserinfo {
-  opening: SpacedOpening;
-  colonSeen: boolean;
-  separatorSeen: boolean;
-}
-
-/** Whether a scanned userinfo is an open password: its colon came and its separator has not. */
-function isOpenPassword(open: OpenUserinfo | undefined): boolean {
-  return open !== undefined && open.colonSeen && !open.separatorSeen;
+/**
+ * Whether a word provably holds no userinfo that could continue past it
+ * (pm-gh1799): it has no `:`, or it is a special-scheme URL whose authority a
+ * `/` inside the word ends, holds no `@` or `%`, and is a host with at most a
+ * dotted or `localhost` host's numeric port (`https://host.invalid:443/x`),
+ * with no nested URL after it. The token rule's own exemption reads the same
+ * shape as public, apart from that port.
+ */
+function closedWord(word: string): boolean {
+  const colon = word.indexOf(":");
+  if (colon < 0) return true;
+  if (!/(?:^|[^A-Za-z0-9+.-])(?:https?|wss?|ftp)$/iu.test(word.slice(0, colon))) return false;
+  let authority = colon + 1;
+  while (word[authority] === "/" || word[authority] === "\\") authority += 1;
+  const authorityEnd = word.indexOf("/", authority);
+  if (authorityEnd < 0) return false;
+  const host = word.slice(authority, authorityEnd);
+  if (/[@%]/u.test(host) || (host.includes(":") && !(host.length <= HOST_PORT_MAX_LENGTH && HOST_PORT.test(host)))) return false;
+  return !/[:%]|[/\\][/\\]/u.test(word.slice(authorityEnd));
 }
 
 /**
- * Where each separately judged URL of one token starts (pm-gh1799). In a
+ * Where each separately judged part of one token starts (pm-gh1799). In a
  * token with blanks, such as a message argument, a word that starts a URL
- * begins a new URL unless a password opened earlier in the token is still
- * open there: its `user:password` colon came and its separator did not. Such
- * a password holds the later scheme as text (`https://user:secret
- * value://tail@host`), so its span stays whole, and so does every URL
- * without blanks. Only the separator ends an open password here; a path,
- * query or quote may be password text in a token (GH-1707), so the scan can
- * split a token only where no reading puts both URLs in one userinfo. Each
- * word is read once.
+ * begins a new part only when the text since the previous start is provably
+ * public: every word in it is closed ({@link closedWord}), no blank in it is a
+ * tab or line break (URL parsers drop those), and the token rule finds no
+ * possible userinfo in it. No userinfo can then begin before the new part and
+ * end inside it, and redaction leaves every split-off part unchanged, so only
+ * the last part can hold a span and the rule stays idempotent. Any other token
+ * keeps its one conservative span, so a password with blanks, a slash, an
+ * encoded at sign or a later scheme stays whole. Each part is judged once, so
+ * the scan is linear.
  */
 function urlStarts(token: string): number[] {
   const starts = [0];
   if (!/\s/u.test(token)) return starts;
-  let open: OpenUserinfo | undefined;
+  let closed = true;
+  let previousEnd = 0;
   for (const match of token.matchAll(/\S+/gu)) {
     const word = match[0];
-    if (!isOpenPassword(open) && match.index > 0 && embeddedSchemePrefixEnd(word, undefined) > 0) {
-      starts.push(match.index);
-      open = undefined;
+    if (/[\t\r\n]/u.test(token.slice(previousEnd, match.index))) closed = false;
+    if (closed && match.index > 0 && embeddedSchemePrefixEnd(word, undefined) > 0) {
+      // A part with a possible userinfo of its own stays joined to the rest, whose span then covers it.
+      if (userinfoBounds(token.slice(starts.at(-1), match.index)) === undefined) starts.push(match.index);
+      else closed = false;
     }
-    if (open !== undefined) {
-      const read = readAuthorityWord(word, word.length, open.opening, isOpenPassword(open));
-      // Any colon counts here, even one a space follows: a token is judged more strictly than prose.
-      open.colonSeen ||= read.colon || read.trailingColon;
-      open.separatorSeen ||= read.separator;
-    }
-    if (isOpenPassword(open)) continue;
-    // Any word may open a userinfo of its own, such as a credential URL in a query (`x?next=https://u:p`).
-    const opening = spacedUserinfoOpening(word, /[\t\r\n]/u.test(token.charAt(match.index + word.length)));
-    if (opening !== undefined) open = { opening, colonSeen: opening.kind !== "label", separatorSeen: opening.terminated };
+    closed &&= closedWord(word);
+    previousEnd = match.index + word.length;
   }
   return starts;
 }
 
-/** Start and end (exclusive, at that URL's last `@`) of the possible userinfo span of each URL a token holds. */
+/** Start and end (exclusive, at that part's last `@`) of the possible userinfo span of each part of a token; only the last part can hold one. */
 function userinfoSpans(token: string): (readonly [start: number, end: number])[] {
   const starts = urlStarts(token);
   const spans: (readonly [start: number, end: number])[] = [];
@@ -138,9 +143,9 @@ function userinfoSpans(token: string): (readonly [start: number, end: number])[]
  * `@`. Replacing that whole span (after any scheme slashes) is complete for
  * every spelling a parser normalizes: backslash authorities, tabs inside a
  * scheme, wrapper chains such as `git+https:` or `npm:`, inline `--flag=value`
- * tokens and single-label or `host:port` authorities. A token with blanks is
- * judged per URL, so a public URL before a separate credential URL survives
- * (pm-gh1799). Only a URL that
+ * tokens and single-label or `host:port` authorities. In a token with blanks
+ * the span starts after its longest provably public prefix ({@link urlStarts}),
+ * so a public URL before a separate credential URL survives (pm-gh1799). Only a URL that
  * provably holds no userinfo is left alone, such as a scoped-package or blob
  * URL. The remaining cost is deliberate: prose such as `Reminder: ping @bob`
  * or `alias@npm:@scope/pkg@1.0.0` is treated as possible userinfo. Such a
@@ -148,11 +153,13 @@ function userinfoSpans(token: string): (readonly [start: number, end: number])[]
  * executable retries. The rule is idempotent.
  */
 export function redactUrlCredentialsInToken(token: string): string {
-  let redacted = token;
-  for (const [start, end] of userinfoSpans(token).reverse()) {
-    redacted = `${redacted.slice(0, start)}${URL_CREDENTIAL_PLACEHOLDER}${redacted.slice(end)}`;
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const [start, end] of userinfoSpans(token)) {
+    parts.push(token.slice(cursor, start), URL_CREDENTIAL_PLACEHOLDER);
+    cursor = end;
   }
-  return redacted;
+  return cursor === 0 ? token : `${parts.join("")}${token.slice(cursor)}`;
 }
 
 /**
@@ -821,19 +828,26 @@ function openingAt(text: string, word: string, from: number): { opening: SpacedO
  */
 function redactSpacedUserinfo(text: string): string {
   if (!/:[/\\]/u.test(text)) return text;
-  const word = /\S+/gu;
-  let result = "";
-  let cursor = 0;
-  for (let match = word.exec(text); match !== null; match = word.exec(text)) {
+  const spans: [start: number, end: number][] = [];
+  for (const match of text.matchAll(/\S+/gu)) {
     const opened = openingAt(text, match[0], match.index + match[0].length);
     if (opened === undefined) continue;
     const end = opened.final ? opened.seed : spacedUserinfoEnd(text, opened.from, opened.opening, opened.seed);
     if (end === -1) continue;
-    result += `${text.slice(cursor, match.index)}${redactUrlCredentialsInToken(text.slice(match.index, end))}`;
-    cursor = end;
-    word.lastIndex = end;
+    const last = spans.at(-1);
+    // A word inside an earlier join may open a userinfo that reaches farther, such as a
+    // credential URL in a query (pm-gh1799), so spans only ever grow and merge.
+    if (last !== undefined && match.index < last[1]) last[1] = Math.max(last[1], end);
+    else spans.push([match.index, end]);
   }
-  return cursor === 0 ? text : `${result}${text.slice(cursor)}`;
+  if (spans.length === 0) return text;
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const [start, end] of spans) {
+    parts.push(text.slice(cursor, start), redactUrlCredentialsInToken(text.slice(start, end)));
+    cursor = end;
+  }
+  return `${parts.join("")}${text.slice(cursor)}`;
 }
 
 /**

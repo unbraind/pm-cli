@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[5]: agent-ux,privacy,redaction,security,telemetry
 created_at: "2026-11-29T16:03:00.904Z"
-updated_at: "2026-11-29T16:36:33.791Z"
+updated_at: "2026-11-29T17:01:10.915Z"
 closed_at: "2026-11-29T16:36:33.022Z"
 completed_at: "2026-11-29T16:36:33.022Z"
 author: "harness:claude-code"
@@ -21,8 +21,9 @@ actual_result: "Verified: the start-task regression passes in JSON and text on t
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1773,related,"2026-11-29T16:03:00.904Z","harness:claude-code","cli:create:dep",detected
   pm-gh1799,discovered_from,"2026-11-29T16:03:00.904Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-11-29T16:03:24.377Z","harness:claude-code","Fix: spacedUserinfoEnd keeps reading an open password (colon seen, separator not yet seen) through a later word that starts a URL, reading that word from after its scheme and authority slashes (embeddedSchemePrefixEnd, repeated for nested schemes). SpacedOpening gains 'terminated' (the opening word already holds a separator), so https://a:b@c https://d:e@f still splits; a label without a password colon, a path, and the delimiter that opened the URL (embeddedSchemePrefixEnd refuses to skip a scheme holding the closer) still end it, and every existing leave-alone case (another URL before the at sign, a later public URL holding an at sign, Markdown links) holds. The token rule's urlStarts uses the same open-password predicate, so a joined span is never re-split. Differential vs published 2026.11.29: text rule 181 verdicts stricter, 0 looser, 0 newly revealed secrets. End-to-end regression: a blocker title 'see https://fixture:<secret> value://tail@example.invalid/path' echoed by a start-task refusal now shows 'see https://[redacted]@example.invalid/path' in JSON and text."
+  "2026-11-29T17:01:10.915Z","harness:claude-code","Review round 1 on PR #1801 (Codex P1): continuing through a URL-start word consumed it, so a credential URL nested in that word's query (https://u:first https://u@x/?next=https://u:secret<TAB>more@h) never got its own scan. redactSpacedUserinfo now evaluates every word for an opening, including words inside an earlier join, and merges overlapping spans, so each span only grows relative to main; a merged span starts at an opening word, which is never a closed word, so the token rule keeps it whole. That case now yields https://[redacted]@h (main kept https://u:first). Differential: 181 stricter text verdicts, 0 looser."
 files[3]{path,scope}:
   src/core/shared/url-credentials.ts,project
   tests/integration/cli/credential-redaction.integration.spec.ts,project
