@@ -465,8 +465,10 @@ registers each secret of the running invocation, including its shell and
 JSON escaping. Any echoed run that shares a six-character fragment with one
 of them is removed, so a split, truncated or re-cased echo exposes at most
 five consecutive characters (more only for a secret beyond the 65,536-fragment
-budget). That bound is per URL. When a public prefix is split off an argument,
-the later URL's secret is registered exactly as when that URL is given alone.
+budget). Every secret of one invocation shares that budget, so secrets that
+together exceed it widen the bound for all of them. Below it, the five-character
+bound holds for each URL. When a public prefix is split off an argument, the
+later URL's secret is registered exactly as when that URL is given alone.
 The public prefix is never registered, so text that only the prefix shares is
 not removed. The command taxonomy of an unknown
 command is derived from the already-redacted token.
