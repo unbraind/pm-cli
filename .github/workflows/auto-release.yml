@@ -51,7 +51,7 @@ jobs:
     # re_preparation) only as a publishing default-branch run; anything else is
     # skipped, so a mislabeled rehearsal can never recover, alert, publish or
     # count as an attempt (pm-td81nb). Rehearsals use trigger_origin=operator.
-    if: "${{ (github.event_name != 'issues' || (github.actor != 'github-actions[bot]' && github.event.issue.title == 'Auto Release blocked: scheduled run failed' && github.event.issue.user.login == 'github-actions[bot]')) && (github.event_name != 'workflow_dispatch' || inputs.trigger_origin == 'operator' || (inputs.push && !inputs.dry_run && github.ref_name == github.event.repository.default_branch)) }}"
+    if: "${{ (github.event_name != 'issues' || (github.actor != 'github-actions[bot]' && github.event.issue.title == 'Auto Release blocked: scheduled run failed' && github.event.issue.user.login == 'github-actions[bot]')) && (github.event_name != 'workflow_dispatch' || inputs.trigger_origin == 'operator' || (inputs.push && !inputs.dry_run && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) }}"
     # pm-td81nb: the group sits on the job, not the workflow. An issue event
     # the guard above skips then never enters it, so it cannot replace a
     # pending release run such as a re-preparation or a blocker retry.

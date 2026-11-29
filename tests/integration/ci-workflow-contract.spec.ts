@@ -1399,7 +1399,7 @@ describe("GitHub workflow contract", () => {
       "issues: write",
       "concurrency:",
       "cancel-in-progress: false",
-      "if: \"${{ (github.event_name != 'issues' || (github.actor != 'github-actions[bot]' && github.event.issue.title == 'Auto Release blocked: scheduled run failed' && github.event.issue.user.login == 'github-actions[bot]')) && (github.event_name != 'workflow_dispatch' || inputs.trigger_origin == 'operator' || (inputs.push && !inputs.dry_run && github.ref_name == github.event.repository.default_branch)) }}\"",
+      "if: \"${{ (github.event_name != 'issues' || (github.actor != 'github-actions[bot]' && github.event.issue.title == 'Auto Release blocked: scheduled run failed' && github.event.issue.user.login == 'github-actions[bot]')) && (github.event_name != 'workflow_dispatch' || inputs.trigger_origin == 'operator' || (inputs.push && !inputs.dry_run && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) }}\"",
       PINNED_ACTIONS.checkout,
       "persist-credentials: false",
       PINNED_ACTIONS.pnpmSetup,
@@ -1713,21 +1713,25 @@ describe("GitHub workflow contract", () => {
     const workflow = parse(await readFile(
       path.join(repoRoot, ".github/workflows/auto-release.yml"), "utf8",
     )) as { jobs: { "auto-release": { if: string } } };
+    // Actions' format() is evaluated here with the same positional substitution.
+    const format = (template: string, ...values: string[]) => template.replace(/\{(\d+)\}/gu, (_match, index: string) => values[Number(index)] ?? "");
     const guard = workflow.jobs["auto-release"].if.replace(/^\$\{\{\s*|\s*\}\}$/gu, "");
     const issue = { title: "Auto Release blocked: scheduled run failed", user: { login: "github-actions[bot]" } };
     const cases = [
-      ["schedule", "", true, false, "main", true],
-      ["workflow_dispatch", "morning_dispatcher", true, false, "main", true],
-      ["workflow_dispatch", "re_preparation", true, false, "main", true],
-      ["workflow_dispatch", "re_preparation", true, true, "main", false],
-      ["workflow_dispatch", "re_preparation", false, false, "main", false],
-      ["workflow_dispatch", "morning_dispatcher", true, false, "test/workflow", false],
-      ["workflow_dispatch", "operator", false, true, "test/workflow", true],
-      ["issues", "", true, false, "main", true],
+      ["schedule", "", true, false, "refs/heads/main", true],
+      ["workflow_dispatch", "morning_dispatcher", true, false, "refs/heads/main", true],
+      ["workflow_dispatch", "re_preparation", true, false, "refs/heads/main", true],
+      ["workflow_dispatch", "re_preparation", true, true, "refs/heads/main", false],
+      ["workflow_dispatch", "re_preparation", false, false, "refs/heads/main", false],
+      ["workflow_dispatch", "morning_dispatcher", true, false, "refs/heads/test/workflow", false],
+      ["workflow_dispatch", "re_preparation", true, false, "refs/tags/main", false],
+      ["workflow_dispatch", "operator", false, true, "refs/heads/test/workflow", true],
+      ["issues", "", true, false, "refs/heads/main", true],
     ] as const;
     for (const [event, origin, push, dryRun, ref, runs] of cases) {
       const context = {
-        github: { event_name: event, actor: "maintainer", ref_name: ref, event: { issue, repository: { default_branch: "main" } } },
+        format,
+        github: { event_name: event, actor: "maintainer", ref, event: { issue, repository: { default_branch: "main" } } },
         inputs: { trigger_origin: origin, push, dry_run: dryRun },
       };
       expect(Boolean(runInNewContext(guard, context, { timeout: 1000 })), `${event}/${origin}/push=${push}/dry_run=${dryRun}/${ref}`).toBe(runs);
