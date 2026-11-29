@@ -356,15 +356,16 @@ hold:
 - **The history is plain and settled.** The issue's activity (read through the
   API token the listing used, never through the `sentry` CLI) records a plain
   `set_resolved` (a release-scoped resolution does not qualify), followed by a
-  regression at least an hour old, so queued merges and outbox rows have landed.
-  Every transition is dated and ordered (a regression stamped at the
-  resolution's own instant is not, and no two resolutions, or two regressions,
-  may share the latest instant), the feed holds the issue's persisted
-  `first_seen` row (the legacy path appends a synthetic one with id `0`) and is
-  below the 100-row cap (issue details cut the feed silently), it advertises no
-  further page, and it records no merge, unmerge or reprocess (Sentry records a
-  merge when it queues it and moves the events later, so no timestamp proves
-  which events the resolution judged).
+  regression at least an hour old (a minimum age, not a guarantee that queued
+  merges or outbox rows have landed; that is the trust boundary below). Every
+  transition is dated and ordered (a regression stamped at the resolution's own
+  instant is not, and no two resolutions, or two regressions, may share the
+  latest instant), the feed holds the issue's persisted `first_seen` row (the
+  legacy path appends a synthetic one with id `0`) and is below the 100-row cap
+  (issue details cut the feed silently), it advertises no further page, and it
+  records no merge, unmerge or reprocess (Sentry records a merge when it queues
+  it and moves the events later, so no timestamp proves which events the
+  resolution judged).
 - **The trigger is test traffic.** The event Sentry recorded as reopening the issue
   (the regression's `event_id`; not necessarily the first event received after the
   resolution, since Sentry can decline to regress on an event with an old
@@ -393,16 +394,21 @@ Receipt time decides, not the event's own timestamp, so a late production event
 with an old timestamp still blocks. Lookups run one at a time within the request
 budget, no request starts or response is accepted once it is spent, and a
 throttled lookup is retried after its `Retry-After` (delay seconds or an
-IMF-fixdate HTTP date). Only Sentry's exact wire shapes are evidence: a complete
-`200` response, a `count` sent as a decimal string, ISO 8601 timestamps with a
-zone naming a real calendar instant, Link entries of the form `<target>;
-key="value"` with exactly one `rel` each (a present pagination header needs
-exactly one well-formed next link carrying one `results="false"` marker), and an
-IMF-fixdate that round-trips. A failed, throttled or malformed lookup keeps the
-issue blocking. The waiver's trust boundary is explicit: it assumes Sentry's
-queues (outbox rows, regression checks) settle within a day, and that a merge's
-activity row is written when the merge is queued. A provider state that no API
-read exposes is outside what the gate can check.
+IMF-fixdate HTTP date, and one second when the header is missing or unusable),
+so a retry that succeeds can still carry the waiver. Only Sentry's exact wire
+shapes are evidence: a complete `200` response, a `count` sent as a decimal
+string, ISO 8601 timestamps with a zone naming a real calendar instant, Link
+entries of the form `<target>; key="value"` with exactly one `rel` each (a
+present pagination header needs exactly one well-formed next link carrying one
+`results="false"` marker), and an IMF-fixdate that round-trips. A failed or
+malformed lookup keeps the issue blocking, and so does a throttled one once its
+retries run out or its next wait would pass the budget. A Link parameter counts
+only after the target's closing `>`, a lookup by id must return the trigger the
+activity names on one page, and an issue without a short id is never waived. The
+waiver's trust boundary is explicit: it assumes Sentry's queues (outbox rows,
+regression checks) settle within a day, and that a merge's activity row is
+written when the merge is queued. A provider state that no API read exposes is
+outside what the gate can check.
 
 Sentry API requests use a 120-second deadline by default. Operators can set
 `--sentry-request-timeout-ms` between `1` and `300000` when reproducing

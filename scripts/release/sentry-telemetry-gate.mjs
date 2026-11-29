@@ -719,7 +719,8 @@ function sentryLinkHasNextPage(link) {
   if (link === null || link === undefined) return false;
   const entries = String(link).split(",").map((entry) => entry.trim());
   if (!entries.every((entry) => SENTRY_LINK_ENTRY.test(entry))) return true;
-  const parameters = entries.map((entry) => [...entry.matchAll(/;\s*([a-z]+)="([^"]*)"/gu)].map(([, key, value]) => [key, value]));
+  // Parameters follow the target: text inside `<…>` is part of the URL, never a parameter (CodeRabbit review).
+  const parameters = entries.map((entry) => [...entry.slice(entry.indexOf(">") + 1).matchAll(/;\s*([a-z]+)="([^"]*)"/gu)].map(([, key, value]) => [key, value]));
   // Every entry names exactly one relation, so no entry can be both the previous and the next page.
   if (!parameters.every((entry) => entry.filter(([key]) => key === "rel").length === 1)) return true;
   const nexts = parameters.filter((entry) => entry.some(([key, value]) => key === "rel" && value === "next"));
@@ -867,12 +868,15 @@ async function readLatestRegression(issueUrl, token, deadline) {
 /**
  * The latest resolution and regression of a complete activity feed, or
  * undefined when they cannot carry a waiver. The resolution must be a plain
- * `set_resolved`: after it the first new event regresses the issue, so the
- * triggering event marks the end of the judged history (a release-scoped
- * resolution lets older-release events arrive without regressing it). The
- * regression must follow the resolution and be an hour old, so queued
- * merges and outbox rows have landed, and no merge, unmerge or reprocess may
- * appear at all (Sentry queues a merge before writing its row).
+ * `set_resolved` (a release-scoped resolution lets older-release events
+ * arrive without regressing it). The trigger is the event Sentry recorded as
+ * reopening the issue, not necessarily the first event received after the
+ * resolution: Sentry can decline to regress on a backdated event, which is
+ * why receipts are judged against a cutoff with a day's margin. The
+ * regression must follow the resolution and be at least an hour old (a
+ * minimum age; the waiver's trust boundary assumes queues settle within a
+ * day), and no merge, unmerge or reprocess may appear at all (Sentry queues a
+ * merge before writing its row).
  */
 function readRegressionRecord(activity) {
   const transitions = activity.filter(
@@ -904,7 +908,9 @@ function readRegressionRecord(activity) {
 async function readTestTriggerReceipt(issueUrl, triggerId, token, deadline) {
   const page = await fetchSentryPage(new URL(`events/${encodeURIComponent(triggerId)}/`, issueUrl), token, deadline);
   const received = parseSentryTime(page?.json?.dateReceived);
-  return page !== undefined && isTestTrafficEvent(page.json) && Number.isFinite(received) ? received : undefined;
+  // The response must be the event the activity names, whole (CodeRabbit review).
+  const theTrigger = page !== undefined && !page.hasNext && page.json?.eventID === triggerId;
+  return theTrigger && isTestTrafficEvent(page.json) && Number.isFinite(received) ? received : undefined;
 }
 
 /**
@@ -963,7 +969,8 @@ function pageAccountsForIssue(events, { count, triggerId, triggerReceived }) {
  * record, keeps the issue blocking.
  */
 async function isTestOnlyRegression(issue, org, token, deadline) {
-  if (issue?.substatus !== "regressed" || typeof issue.id !== "string") return false;
+  // A waived issue must be reportable by its short id (CodeRabbit review).
+  if (issue?.substatus !== "regressed" || typeof issue.id !== "string" || typeof issue.shortId !== "string" || issue.shortId.length === 0) return false;
   const issueUrl = new URL(`/api/0/organizations/${encodeURIComponent(org)}/issues/${encodeURIComponent(issue.id)}/`, sentryBaseUrl());
   try {
     const regression = await readLatestRegression(issueUrl, token, deadline);

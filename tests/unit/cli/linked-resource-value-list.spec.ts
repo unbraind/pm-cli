@@ -170,6 +170,14 @@ describe("value-list recovery", () => {
     expect(resolve("test", argv, TEST)?.retryArgs).toBeDefined();
   });
 
+  it("withholds the retry when an earlier file or doc value is not a plain path (CodeRabbit review)", () => {
+    const structured = resolve("files", ["files", "pm-x", "--add", "scope=project", "--add", "b.ts", "c.ts"]);
+    expect(structured?.extraValues).toEqual(["c.ts"]);
+    expect(structured?.retryArgs).toBeUndefined();
+    expect(resolve("docs", ["docs", "pm-x", "--add", "[notes](README.md)", "--add", "a.md", "b.md"])?.retryArgs).toBeUndefined();
+    expect(resolve("files", ["files", "pm-x", "--add", "a.ts", "--add", "b.ts", "c.ts"])?.retryArgs).toEqual(["files", "pm-x", "--add", "a.ts", "--add", "b.ts", "--add", "c.ts"]);
+  });
+
   it("withholds the retry when an earlier linked-test occurrence would fail its own parser (CodeRabbit review)", () => {
     const invalid = resolve("test", ["test", "pm-x", "--remove-index", "0", "--remove-index", "1", "2"], TEST);
     expect(invalid?.extraValues).toEqual(["2"]);

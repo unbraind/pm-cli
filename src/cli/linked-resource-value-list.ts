@@ -178,8 +178,12 @@ function followingOperands(tokens: readonly string[], index: number): number[] {
   return following;
 }
 
-/** Linked-test mutation flags whose values the retry replays, each judged by its own parser. */
-const LINKED_TEST_REPLAYED_FLAGS = new Set(["--add", "--add-json", "--remove", "--remove-index"]);
+/** Per command, the flags whose single values the retry replays and must judge: linked-test entries, and bare paths or globs. */
+const REPLAYED_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
+  test: new Set(["--add", "--add-json", "--remove", "--remove-index"]),
+  files: BARE_VALUE_ARTIFACT_FLAGS,
+  docs: BARE_VALUE_ARTIFACT_FLAGS,
+};
 
 /** The item operand, and every value written after a repeatable flag's own value with the flag it belongs to. */
 interface ValueListScan {
@@ -203,8 +207,8 @@ function scanOption(command: string, argv: readonly string[], index: number, tab
   const following = option.arity.repeatable && option.value !== undefined ? followingOperands(argv, option.end) : [];
   // Before the item id, the next operand is the id, as Commander assigns operands; a later one is then a stray.
   if (following.length === 0 || scan.idAt === undefined) {
-    // The retry replays every linked-test occurrence, so a single value must also pass its flag's own parser (CodeRabbit review).
-    if (command === "test" && option.value !== undefined && LINKED_TEST_REPLAYED_FLAGS.has(option.arity.name)) scan.exact &&= admitsLinkedTestFlagValue(option.arity.name, option.value);
+    // The retry replays every occurrence, so a single value is judged as a list's values are (CodeRabbit review).
+    if (option.value !== undefined && REPLAYED_VALUE_FLAGS[command]?.has(option.arity.name)) scan.exact &&= readValueList(command, option.arity.name, [option.value]) === "exact";
     return option.end;
   }
   const reading = readValueList(command, option.arity.name, [option.value!, ...following.map((at) => argv[at]!)]);

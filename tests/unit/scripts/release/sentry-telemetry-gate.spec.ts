@@ -305,6 +305,7 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
     detailsLink?: string;
     trigger?: unknown;
     triggerStatus?: number;
+    triggerLink?: string;
     activityAfter?: unknown;
     detailsReads?: number;
     count?: unknown;
@@ -315,7 +316,7 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
     eventsThrows?: boolean;
     throttle?: number;
     delayMs?: number;
-    finalDetailsBodyDelayMs?: number;
+    onFinalDetailsBody?: () => void;
   }
   type FixtureResponse = ReturnType<typeof fixtureResponse>;
   function fixtureResponse(body: unknown, status = 200, extra: { retryAfter?: string; link?: string } = {}) {
@@ -345,29 +346,31 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
     const link = issue.nextPage ? `<${url}&cursor=n>; rel="next"; results="true"` : issue.link;
     return fixtureResponse(listedEvents(issue), issue.eventsStatus, link === undefined ? {} : { link });
   }
-  /** Issue details or its events, after any delay or throttling the fixture asks for. */
+  /** Issue details: the activity (changed after the first read when the fixture asks) and the count of the listed events. */
+  function detailsResponse(issue: RegressionFixture): FixtureResponse {
+    // A fixture may change its history after the first read, as a merge between the gate's reads would.
+    issue.detailsReads = (issue.detailsReads ?? 0) + 1;
+    const activity = issue.detailsReads > 1 && issue.activityAfter !== undefined ? issue.activityAfter : issue.activity;
+    // The issue counts the events its list holds unless the fixture says otherwise.
+    const listed = listedEvents(issue);
+    const count = issue.count ?? String(Array.isArray(listed) ? listed.length : 0);
+    const details = fixtureResponse({ activity, count }, issue.detailsStatus, issue.detailsLink === undefined ? {} : { link: issue.detailsLink });
+    // A fixture may act while the body of the final read is read, the last response the gate accepts.
+    const onBody = issue.detailsReads > 1 ? issue.onFinalDetailsBody : undefined;
+    if (onBody === undefined) return details;
+    return { ...details, text: async () => { onBody(); return details.text(); } };
+  }
   /** The event that triggered the regression, a test event unless the fixture says otherwise. */
   const TEST_TRIGGER = { eventID: "evt-test", dateReceived: "2026-11-28T13:39:37Z", tags: [{ key: "environment", value: "test" }] };
+  /** Issue details or its events, after any delay or throttling the fixture asks for. */
   async function issueResponse(issue: RegressionFixture, url: URL, eventId: string | undefined, seen: Array<{ start: string; end: string }>): Promise<FixtureResponse> {
     if (issue.delayMs !== undefined) await new Promise((resolve) => setTimeout(resolve, issue.delayMs));
     if (issue.throttle !== undefined && issue.throttle > 0) {
       issue.throttle -= 1;
       return fixtureResponse({ detail: "slow down" }, 429, { retryAfter: "0" });
     }
-    if (eventId === undefined) {
-      // A fixture may change its history after the first read, as a merge between the gate's reads would.
-      issue.detailsReads = (issue.detailsReads ?? 0) + 1;
-      const activity = issue.detailsReads > 1 && issue.activityAfter !== undefined ? issue.activityAfter : issue.activity;
-      // The issue counts the events its list holds unless the fixture says otherwise.
-      const listed = listedEvents(issue);
-      const count = issue.count ?? String(Array.isArray(listed) ? listed.length : 0);
-      const details = fixtureResponse({ activity, count }, issue.detailsStatus, issue.detailsLink === undefined ? {} : { link: issue.detailsLink });
-      // A fixture may delay the body of the final read, the last response the gate accepts.
-      const delay = issue.detailsReads > 1 ? issue.finalDetailsBodyDelayMs : undefined;
-      if (delay === undefined) return details;
-      return { ...details, text: async () => { await new Promise((resolve) => setTimeout(resolve, delay)); return details.text(); } };
-    }
-    if (eventId.length > 0) return fixtureResponse(issue.trigger ?? TEST_TRIGGER, issue.triggerStatus);
+    if (eventId === undefined) return detailsResponse(issue);
+    if (eventId.length > 0) return fixtureResponse(issue.trigger ?? TEST_TRIGGER, issue.triggerStatus, issue.triggerLink === undefined ? {} : { link: issue.triggerLink });
     return eventsResponse(issue, url, seen);
   }
   function regressionSearch(issues: RegressionFixture[], seen: Array<{ start: string; end: string }> = []) {
@@ -627,17 +630,29 @@ describe("scripts/release/sentry-telemetry-gate: recent-activity window", () => 
       { shortId: "PM-RESOLUTION-TIE", id: "163", substatus: "regressed", activity: history([RESOLVED_AT]).concat([{ type: "set_resolved_in_release", dateCreated: RESOLVED_AT }]), nonTest: judged },
       // So are two regressions at the latest instant: the trigger, and with it the cutoff, would depend on feed order.
       { shortId: "PM-REGRESSION-TIE", id: "165", substatus: "regressed", activity: history([RESOLVED_AT]).concat([{ type: "set_regression", dateCreated: "2026-11-28T13:39:40Z", data: { event_id: "evt-other" } }]), nonTest: judged },
+      // The lookup by id must return the trigger the activity names, on one page (CodeRabbit review).
+      { shortId: "PM-TRIGGER-OTHER-ID", id: "166", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, trigger: { ...TEST_TRIGGER, eventID: "evt-other" }, listedTrigger: TEST_TRIGGER },
+      { shortId: "PM-TRIGGER-PAGED", id: "167", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, triggerLink: '<https://example.test/n>; rel="next"; results="true"' },
+      // A parameter written inside the target is part of the URL, never pagination evidence (CodeRabbit review).
+      { shortId: "PM-LINK-IN-TARGET", id: "168", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, link: '<https://example.test/;rel="next";results="false">' },
+      // An issue the output could not name is never waived (CodeRabbit review).
+      { shortId: "", id: "169", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged },
     ]));
     expect(json.sentry.blocking_short_ids).toEqual([
       "PM-COUNT-ARRAY", "PM-TRIGGER-UNLISTED", "PM-DUPLICATE-EVENT", "PM-EVENT-NO-ID", "PM-TRIGGER-DISAGREES", "PM-TRIGGER-LISTED-NON-TEST", "PM-TRIGGER-RECEIPT-DIFFERS",
-      "PM-RESOLUTION-TIE", "PM-REGRESSION-TIE",
+      "PM-RESOLUTION-TIE", "PM-REGRESSION-TIE", "PM-TRIGGER-OTHER-ID", "PM-TRIGGER-PAGED", "PM-LINK-IN-TARGET", "",
     ]);
     expect(json.sentry.ignored_test_only_regression_short_ids).toEqual([]);
   });
 
   it("accepts no page whose body is read after the shared budget (pm-kxmu54, Codex review)", async () => {
     // The final details read is the last response, so no later request can mask a missing post-body check (CodeRabbit review).
-    const slow: RegressionFixture = { shortId: "PM-SLOW-BODY", id: "401", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, finalDetailsBodyDelayMs: 150 };
+    // The clock stands still until that body is read and then passes the budget, so no runner pause can stop the
+    // gate earlier (CodeRabbit review).
+    let now = ANCHOR;
+    vi.mocked(Date.now).mockImplementation(() => now);
+    // One second passes the 100 ms budget and stays inside the harness's own three-second wait, which reads this clock too.
+    const slow: RegressionFixture = { shortId: "PM-SLOW-BODY", id: "401", substatus: "regressed", activity: history([RESOLVED_AT]), nonTest: judged, onFinalDetailsBody: () => { now += 1000; } };
     const { json } = await gate(regressionSearch([slow]), ["--sentry-request-timeout-ms", "100"]);
     expect(slow.detailsReads).toBe(2);
     expect(json.sentry.blocking_short_ids).toEqual(["PM-SLOW-BODY"]);
