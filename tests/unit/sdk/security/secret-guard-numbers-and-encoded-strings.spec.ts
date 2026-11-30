@@ -343,7 +343,9 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     const inputs = (size: number) => [
       `{"${PASSWORD}": [a${"1".repeat(size * 10)}]}`, `{"${PASSWORD}": [${"1, ".repeat(size)}1]}`, `{"${PASSWORD}": [${" ".repeat(size * 7)}12]}`,
     ];
-    for (const text of inputs(30_000)) expect(textRules(text)).toEqual([]);
+    expect(textRules(`{"${PASSWORD}": [a${"1".repeat(300_000)}]}`)).toEqual([]);
+    expect(textRules(`{"${PASSWORD}": [${"1, ".repeat(30_000)}1]}`)).toEqual([]);
+    expect(textRules(`{"${PASSWORD}": [${" ".repeat(200_000)}12]}`)).toEqual([]);
     expect(growth((size) => inputs(size).forEach(textRules), 7_500)).toBeLessThan(LINEAR_GROWTH);
   });
 });
@@ -458,7 +460,9 @@ describe("an escaped JSON string is judged as the text it encodes (pm-rzojed)", 
 
   it("decodes each escaped span once per scan, in linear time", () => {
     const inputs = (size: number) => ["\"\\n12345678\"".repeat(size), `"${"\\n".repeat(size * 4)}"`, "\"\\n\"".repeat(size * 7)];
-    for (const text of inputs(3_750)) expect(textRules(text)).toEqual([]);
+    expect(textRules("\"\\n12345678\"".repeat(15_000))).toEqual([]);
+    expect(textRules(`"${"\\n".repeat(60_000)}"`)).toEqual([]);
+    expect(textRules("\"\\n\"".repeat(100_000))).toEqual([]);
     expect(growth((size) => inputs(size).forEach(textRules), 3_750)).toBeLessThan(LINEAR_GROWTH);
   });
 
