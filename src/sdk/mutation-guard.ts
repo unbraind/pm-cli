@@ -301,7 +301,7 @@ function pushReversed<T>(pending: T[], children: readonly T[]): void {
   for (let index = children.length - 1; index >= 0; index -= 1) pending.push(children[index]!);
 }
 
-/** Keep credential matching lazy while preserving incomplete inspection anywhere in a home-path leaf. */
+/** A rule's first match, keeping incomplete inspection anywhere in the leaf; a value too large to judge is reported for review. */
 function preflightRuleMatch(rule: SecretRule, value: string, decoded: SecretDecodedText): SecretRuleMatch | undefined {
   try {
     return firstRuleMatch(rule, value, decoded);
@@ -321,12 +321,17 @@ function judgeTooLarge(error: unknown): SecretRuleMatch {
   return { index: 0, normalization_incomplete: true };
 }
 
-/** The first match of a rule, keeping incomplete inspection anywhere in a home-path leaf. */
+/**
+ * The first match of a rule, keeping incomplete inspection anywhere in the
+ * leaf: an incomplete match after an ordinary one still needs review whatever
+ * the policy says about the rule, so the scan goes on until it finds one. A
+ * leaf with no match is scanned to its end anyway, so the scan stays linear.
+ */
 function firstRuleMatch(rule: SecretRule, value: string, decoded: SecretDecodedText): SecretRuleMatch | undefined {
   // A mutation payload string is also judged as the text each escaped JSON string in it encodes (pm-rzojed).
   const matches = findSecretRuleMatches(rule, value, { decodeStrings: true, decoded });
   const first = matches.next().value;
-  if (!first || rule.mutationRule !== "absolute_home_path" || first.normalization_incomplete) return first;
+  if (!first || first.normalization_incomplete) return first;
   for (const later of matches) {
     if (later.normalization_incomplete) {
       return {

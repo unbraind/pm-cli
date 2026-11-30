@@ -602,9 +602,10 @@ judged numbers as a numeric scalar at the same offset (a bare carriage return
 after digits belongs to a YAML plain scalar, so there the value is a string,
 while JSON reads the carriage return as whitespace). A container too deep
 for the YAML parser (it records the stack overflow as `RESOURCE_EXHAUSTION`)
-was never read, so a pending number there is reported with
-`normalization_incomplete` for review instead of being dropped as invalid
-syntax; JSON of any depth is read by `JSON.parse`. The hand-written walk
+was never read, so when that is the only parse error a pending number there
+is reported with `normalization_incomplete` for review instead of being
+dropped; any other parse error settles the container as invalid syntax. JSON
+of any depth is read by `JSON.parse`. The hand-written walk
 stops early at constructs outside JSON-compatible flow; the parse makes the
 boundary exact, so YAML's own rules apply too: no empty entries, one colon per
 entry, the implicit key of a single-pair entry in a flow sequence on one line
@@ -754,7 +755,10 @@ characters that exhausts the regex stack) fails closed for itself: the guard
 reports it under that rule with `normalization_incomplete: true` for explicit
 review, and keeps scanning every other leaf, instead of letting the error make
 the whole scan fail open. Any other detector error still yields the
-`secret_guard_scan_failed_open` advisory.
+`secret_guard_scan_failed_open` advisory. A rule that reports an ordinary
+match in a leaf keeps scanning that leaf for an incomplete one, so the flag
+survives for every rule (it once did only for the home-path rule): a policy
+that allows the ordinary finding still sees that the leaf needs review.
 
 A private address or host path can be legitimate project context. The default
 remains advisory; a workspace selecting `block` must replace those literals

@@ -394,6 +394,16 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     const json = scanMutationSecrets({ description: `{"${PASSWORD}": ${"[".repeat(5_000)}${NINE}${"]".repeat(5_000)}}` });
     expect(json.map(({ rule }) => rule)).toContain("password_assignment");
     expect(json.some(({ normalization_incomplete }) => normalization_incomplete)).toBe(false);
+    // A syntax error the parser reports beside the exhaustion settles the container as invalid.
+    expect(confirmsNumbers(`[${NINE}, @x, ${"[".repeat(5_000)}1${"]".repeat(5_000)}]`, [1])).toBe(false);
+  });
+
+  it("keeps the review flag of an incomplete finding after an ordinary one for the same rule", () => {
+    // An ordinary finding first, then a number the YAML parser cannot reach: review is still required.
+    const text = `{"${PASSWORD}": "${credential}"} {${PASSWORD}: ${"[".repeat(5_000)}x, ${NINE}${"]".repeat(5_000)}}`;
+    expect(scanMutationSecrets({ description: text })).toEqual(expect.arrayContaining([
+      expect.objectContaining({ rule: "password_assignment", normalization_incomplete: true }),
+    ]));
   });
 
   it("confirms a number on the YAML route only where the parser reads a number at its offset", () => {

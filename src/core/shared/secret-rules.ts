@@ -1230,18 +1230,20 @@ let yamlParser: typeof import("yaml") | undefined;
  * finding is confirmed only where a real parser reads that number. JSON.parse
  * never sees a long string literal in key position (see parsesAsJson). YAML's
  * indentation rules relative to an enclosing block are not applied, since the
- * container is read alone. A container too deep for the YAML parser yields
- * `incomplete`, reported for review.
+ * container is read alone. A container too deep for the YAML parser, with no
+ * other parse error, yields `incomplete`, reported for review.
  */
 function confirmsNumbers(text: string, candidates: readonly number[]): boolean | "incomplete" {
   if (parsesAsJson(text)) return true;
   yamlParser ??= requireParser("yaml") as typeof import("yaml");
   // The parser's own duplicate-key check compares each key with every earlier one (quadratic); repeatsKey is one pass.
   const document = yamlParser.parseDocument(text, { strict: true, uniqueKeys: false, prettyErrors: false });
-  // The parser records a stack overflow on deep nesting as an error: that container was never read, so its
-  // candidate is reported for review instead of being dropped as invalid syntax.
-  if (document.errors.some(({ code }) => code === "RESOURCE_EXHAUSTION")) return "incomplete";
-  return document.errors.length === 0 && !repeatsKey(yamlParser, document.contents) && readsNumberAt(yamlParser, document.contents, candidates);
+  // Any other error is syntax the parser rejected, whatever else happened: the container is not YAML flow.
+  if (document.errors.some(({ code }) => code !== "RESOURCE_EXHAUSTION")) return false;
+  // The parser records a stack overflow on deep nesting as an error; when it is the only one, the
+  // container's validity is undecided, so its candidate is reported for review instead of dropped.
+  if (document.errors.length > 0) return "incomplete";
+  return !repeatsKey(yamlParser, document.contents) && readsNumberAt(yamlParser, document.contents, candidates);
 }
 
 /** Whether the parser reads a numeric scalar starting at one of the offsets. */
