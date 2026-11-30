@@ -604,10 +604,13 @@ while JSON reads the carriage return as whitespace). A container too deep
 for the YAML parser (it records the stack overflow as `RESOURCE_EXHAUSTION`)
 was never read, so when that is the only parse error a pending number there
 is reported with `normalization_incomplete` for review instead of being
-dropped, and it takes precedence over a string finding in the same
-container, so the review flag reaches the caller; any other parse error, or a
-repeated key in the part the parser did read, settles the container as
-invalid. JSON of any depth is read by `JSON.parse`. The numeric metadata
+dropped, unless every judged number was read in the part the parser did
+compose and none qualifies (a number under a metadata key stays exempt). It
+takes precedence over a string finding in the same container, so the review
+flag reaches the caller; after a string finding the number walk only looks
+for such a number and leaves its range unrecorded, so keys nested inside keep
+their own walks. Any other parse error, or a repeated key in the part the
+parser did read, settles the container as invalid. JSON of any depth is read by `JSON.parse`. The numeric metadata
 exemption follows the same split: JSON reads a member name exactly as the
 walk does, while on the YAML route it is judged by the key the parser
 resolves (a bare carriage return before the colon stays in a YAML plain

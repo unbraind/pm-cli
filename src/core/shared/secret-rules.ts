@@ -1249,25 +1249,30 @@ function confirmsNumbers(text: string, candidates: readonly number[], exempt: re
   // Any other error is syntax the parser rejected, whatever else happened: the container is not YAML flow,
   // and neither is one whose read part repeats a key.
   if (document.errors.some(({ code }) => code !== "RESOURCE_EXHAUSTION") || repeatsKey(yamlParser, document.contents)) return false;
-  // The parser records a stack overflow on deep nesting as an error; when it is the only one, the
-  // container's validity is undecided, so its candidate is reported for review instead of dropped.
-  if (document.errors.length > 0) return "incomplete";
-  return readsNumberAt(yamlParser, document.contents, [...candidates, ...exempt]);
+  const read = readCandidates(yamlParser, document.contents, [...candidates, ...exempt]);
+  // The parser records a stack overflow on deep nesting as an error; when it is the only one, the container's
+  // validity is undecided, so it needs review unless every candidate was read and none is a qualifying number.
+  if (document.errors.length > 0) return read.counts || !read.resolved ? "incomplete" : false;
+  return read.counts;
 }
 
 /**
- * Whether the parser reads a numeric scalar starting at one of the offsets,
- * outside a member whose key, as the parser resolves it, is numeric metadata.
+ * How the parser reads the candidate offsets: `counts` when one starts a
+ * numeric scalar outside a member whose key, as the parser resolves it, is
+ * numeric metadata; `resolved` when every one starts a scalar the parser read.
  */
-function readsNumberAt(yaml: typeof import("yaml"), root: unknown, offsets: readonly number[]): boolean {
-  const starts = new Set(offsets);
-  const counts = (value: unknown, key: unknown) =>
-    yaml.isScalar(value) && typeof value.value === "number" && starts.has(value.range![0])
-    && !isNumericMetadataKey(yaml.isScalar(key) ? String(key.value) : "");
+function readCandidates(yaml: typeof import("yaml"), root: unknown, offsets: readonly number[]): { counts: boolean; resolved: boolean } {
+  const unread = new Set(offsets);
+  let counts = false;
+  const visit = (value: unknown, key: unknown) => {
+    if (!yaml.isScalar(value) || !unread.delete(value.range![0])) return;
+    counts ||= typeof value.value === "number" && !isNumericMetadataKey(yaml.isScalar(key) ? String(key.value) : "");
+  };
   for (const node of yamlNodes(yaml, root)) {
-    if (yaml.isPair(node) ? counts(node.value, node.key) : yaml.isSeq(node) && node.items.some((item) => counts(item, undefined))) return true;
+    if (yaml.isPair(node)) visit(node.value, node.key);
+    else if (yaml.isSeq(node)) for (const item of node.items) visit(item, undefined);
   }
-  return false;
+  return { counts, resolved: unread.size === 0 };
 }
 
 /** Every node of a YAML tree, keys included (pairs outside mappings, as in `!!pairs`, too), through an explicit stack. */
@@ -2643,13 +2648,19 @@ function walkedContainerFinds(content: string, valueStart: number, compact: bool
     walks.walkedEnd[compact ? "compact" : "exact"] = walked.end;
     strings = walked.found;
   }
-  const numbers = numberWalkFinds(content, valueStart, compact, walks);
+  // After a string finding the number walk only looks for a number that needs review: it leaves its range
+  // unrecorded, so keys nested inside keep their own number walks, exactly as without it.
+  const numbers = numberWalkFinds(content, valueStart, compact, walks, !strings);
   // A number the parser could not reach makes the container need review even when a string matched.
   return numbers === "incomplete" ? numbers : strings || numbers;
 }
 
-/** The number walk of a container value, once per range of its lexical scope (see walkedContainerFinds). */
-function numberWalkFinds(content: string, valueStart: number, compact: boolean, walks: ContainerWalks): boolean | "incomplete" {
+/**
+ * The number walk of a container value, once per range of its lexical scope
+ * (see walkedContainerFinds); `record` leaves the walked range on record so
+ * keys nested inside are not walked again.
+ */
+function numberWalkFinds(content: string, valueStart: number, compact: boolean, walks: ContainerWalks, record: boolean): boolean | "incomplete" {
   const range = compact ? "compact" : "exact";
   const scope = numberWalkScope(walks, valueStart);
   if (scope === undefined) return false;
@@ -2662,7 +2673,7 @@ function numberWalkFinds(content: string, valueStart: number, compact: boolean, 
   // The walk reads the scope's text; the judges read the same characters at their offset in `content`.
   const at = (judge: (position: number) => boolean) => (position: number) => judge(position + scope.base);
   const numbers = walkNumbers(scope.strings.content, valueStart - scope.base, at(walks.accepts), at(walks.judge.accepts(true)));
-  ranges[range] = numbers.end + scope.base;
+  if (record) ranges[range] = numbers.end + scope.base;
   return numbers.found;
 }
 

@@ -409,6 +409,27 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     expect(confirmsNumbers(repeated, [repeated.indexOf(`${NINE}`)])).toBe(false);
   });
 
+  it("keeps a nested container's review flag when the enclosing number walk is rejected", () => {
+    // The outer container matches a string and holds a scalar YAML rejects; the nested credential key's own
+    // number walk still runs and reports the number the parser cannot reach.
+    const deep = `${"[".repeat(5_000)}x, ${NINE}${"]".repeat(5_000)}`;
+    expect(scanMutationSecrets({ description: `{${PASSWORD}: ["${credential}", @bad, {${PASSWORD}: ${deep}}]}` })).toEqual(
+      expect.arrayContaining([expect.objectContaining({ rule: "password_assignment", normalization_incomplete: true })]),
+    );
+  });
+
+  it("needs review after exhaustion only for a candidate that qualifies or was not read", () => {
+    const { confirmsNumbers } = _testOnly;
+    const deepSibling = `${"[".repeat(5_000)}x${"]".repeat(5_000)}`;
+    // A number the parser read under a metadata key stays exempt, whatever a sibling exhausted.
+    const exempt = `{exp: ${NINE}, x: ${deepSibling}}`;
+    expect(confirmsNumbers(exempt, [], [exempt.indexOf(`${NINE}`)])).toBe(false);
+    expect(textRules(`{${PASSWORD}: ${exempt}}`)).toEqual([]);
+    // A qualifying number the parser read still needs review, since the container's validity is undecided.
+    const read = `{pin: ${NINE}, x: ${deepSibling}}`;
+    expect(confirmsNumbers(read, [read.indexOf(`${NINE}`)])).toBe("incomplete");
+  });
+
   it("judges the numeric metadata exemption by the key YAML resolves", () => {
     const { confirmsNumbers } = _testOnly;
     // YAML keeps a bare carriage return in a plain key, so it is another key than `exp`, while JSON reads the
