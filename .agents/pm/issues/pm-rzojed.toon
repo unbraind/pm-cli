@@ -2,11 +2,13 @@ id: pm-rzojed
 title: Secret guard misses a credential in a rendered POSIX recovery command once that command is embedded in a JSON string
 description: "quotePosixCommandArg single-quotes an argument that holds !, CR or LF, or ends in a backslash (pm-oq893h, pm-jzrtsr), and spells each apostrophe as the splice '\\\\''. Re-measured 2026-11-29 on main c5e8a99ed: the detector now finds a key-named assignment in the rendered command itself in all 15 tested spellings (prefix 'note' plus line break, 'wow! ', trailing backslash; values single-quoted, double-quoted, with or without !, unquoted), so the original symptom (key in the first single-quoted piece, value after a closing quote) no longer reproduces. The open gap is the same rendering inside a JSON string, alone or as an object member, as a recovery envelope or a pasted refusal carries it: 11 of 15 spellings are missed, every line-break case and every double-quoted value. Found by the Codex round 4 review of PR #1789; the 2026-11-29 note keeps the measurement."
 type: Issue
-status: open
+status: in_progress
 priority: 2
 tags[4]: "area:security",recovery,secret-guard,shell-quoting
 created_at: "2026-11-26T17:15:46.601Z"
-updated_at: "2026-11-29T20:20:27.016Z"
+updated_at: "2026-11-30T07:16:29.057Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#69855371756f5c507c38be7f"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "The detector reads a POSIX single-quoted word with '\\'' splices as the shell word it spells before judging a key-named assignment inside it; A rendered recovery command, raw and inside a JSON string, carries the same findings as its unrendered argument for every spelling quotePosixCommandArg emits; A differential against the published bundle shows no other verdict change"
@@ -15,10 +17,23 @@ risk: medium
 confidence: medium
 expected_result: A credential in an argument is reported in the rendered recovery command whatever quoting the renderer chose
 actual_result: "The rendered command is detected, but JSON.stringify of it misses 11 of 15 spellings, including every line-break case and every double-quoted value"
-dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[6]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1781,related,"2026-11-26T17:15:46.601Z","harness:claude-code","cli:create:dep",detected
   pm-jzrtsr,discovered_from,"2026-11-26T17:15:46.601Z","harness:claude-code","cli:create:dep",detected
   pm-oq893h,related,"2026-11-26T17:15:46.601Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1699,related,"2026-11-30T07:16:28.762Z","harness:claude-code","cli:update:dep",detected
+  pm-gh1802,related,"2026-11-30T07:16:28.762Z","harness:claude-code","cli:update:dep",detected
+  pm-ycgb5g,related,"2026-11-30T07:16:28.762Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-11-30T06:59:28.073Z","harness:claude-code","Implementation (branch fix/secret-guard-structured-values). findSecretRuleMatches takes an opt-in decodeStrings reading: every span between consecutive unescaped double quotes on one line that holds a backslash escape is decoded (JSON, YAML and Python escapes, the existing decoder factored out as decodeEscapeSequences) and judged again by every reading of the rule, up to three string levels deep; a finding points to the span's opening quote and records json_unescape. Spans between consecutive quotes partition a line, so a stray prose quote never misaligns a literal and each level reads each character once. The mutation guard opts in, with the decoded spans shared across rules in its per-scan cache; the repository gate keeps reading files as written, because tracker history records synthetic detector fixtures in escaped JSON (13 new repository findings in pm-gh1699, pm-ycgb5g and the pm-gh1802 create entry when the gate decoded too). Measured: the 15 spellings of the 2026-11-29 note (and a CRLF prefix) are now found raw, as JSON.stringify of the rendered command, as an object member and inside a second JSON encoding (before: 9 of 15 missed inside a JSON string). Property over 20,000 seeded strings: every string with a finding keeps it in its JSON spelling (0 violations of 2,487; the published module loses 230, including github_token and private_ip after an escaped line break). Cost on real multi-MB JSON (pm list --full, gh api pulls, sdk/public-surface.json, contracts full.json) is within noise of the published module; adversarial inputs stay linear (200k tiny spans 0.27 s, 2M escapes in one span 0.7 s). Scope note on AC 3 (no other verdict change): the decoded reading adds findings to any escaped JSON string that encodes an assignment, not only rendered commands; the differential shows additions only, never a lost finding."
 notes[1]{created_at,author,text}:
   "2026-11-29T16:04:30.857Z","harness:claude-code","Scope re-measured 2026-11-29 on main c5e8a99ed (scanMutationSecrets over renderPmCommand(['comments','pm-x','--add',arg],'linux','posix'), 15 spellings: prefixes 'note\\\\n' / 'wow! ' / trailing backslash x values '...' / \\\"...\\\" / with and without ! / unquoted). The rendered POSIX command is now detected in all 15, like the raw argument, so the original symptom (key in the first single-quoted piece, value after a closing quote) no longer reproduces. The remaining gap is the rendering inside a JSON string (JSON.stringify(rendered), alone or as an object member): 11 of 15 are missed, every line-break case and every double-quoted value; only the !-prefixed and trailing-backslash single-quoted or unquoted values are found. So AC 2's 'inside a JSON string' half is the open work; AC 1's raw half holds."
+files[3]{path,scope}:
+  src/core/shared/secret-rules.ts,project
+  src/sdk/mutation-guard.ts,project
+  tests/unit/sdk/security/secret-guard-numbers-and-encoded-strings.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/security/secret-guard-numbers-and-encoded-strings.spec.ts tests/unit/sdk/security/secret-guard-references-and-members.spec.ts,project,"harness:claude-code","2026-11-30T07:01:42.270Z",local_mutation,fix/secret-guard-structured-values
+docs[1]{path,scope}:
+  docs/MUTATION_INTEGRITY.md,project
 body: ""

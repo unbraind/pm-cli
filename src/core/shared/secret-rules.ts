@@ -440,15 +440,135 @@ export const SECRET_RULES = [
   },
 ] as const satisfies readonly SecretRule[];
 
+/** Decoded escaped spans per string, shared by every rule that judges the string within one scan. */
+export type SecretRuleScanCache = Map<string, readonly DecodedSpan[]>;
+
+/** A cache for one scan; drop it with the scan, so no judged text outlives it. */
+export function createSecretRuleScanCache(): SecretRuleScanCache {
+  return new Map();
+}
+
+/** How {@link findSecretRuleMatches} reads content. */
+export interface SecretRuleScanOptions {
+  /**
+   * Also judge the text each escaped double-quoted span decodes to (see
+   * decodedStringMatches). Mutation payloads opt in; the repository gate reads
+   * files as written, so tracker history that records synthetic detector
+   * fixtures in escaped JSON stays a fixture.
+   */
+  decodeStrings?: boolean;
+  /** Decoded spans shared across rules within one scan; a fresh one per call when omitted. */
+  cache?: SecretRuleScanCache;
+}
+
 /** Share matching and normalization, returning locations rather than matched values. */
-export function* findSecretRuleMatches(rule: SecretRule, content: string): Generator<SecretRuleMatch> {
+export function* findSecretRuleMatches(rule: SecretRule, content: string, options: SecretRuleScanOptions = {}): Generator<SecretRuleMatch> {
   if (rule.mutationRule === "absolute_home_path") {
     yield* findPrivateHomePathMatches(content, rule.regex);
     return;
   }
+  const decode = options.decodeStrings === true ? options.cache ?? createSecretRuleScanCache() : undefined;
+  yield* findRuleReadingMatches(rule, content, decode, 0);
+}
+
+/**
+ * How many string encodings deep a value is decoded and judged again: a
+ * command in a JSON string, that string in a JSON envelope, and that envelope
+ * in one more string.
+ */
+const MAX_STRING_DECODE_DEPTH = 3;
+
+/**
+ * Every reading of a rule over `content`, then, with a decode cache, over the
+ * text each escaped double-quoted span in it decodes to.
+ */
+function* findRuleReadingMatches(
+  rule: SecretRule,
+  content: string,
+  decode: SecretRuleScanCache | undefined,
+  depth: number,
+): Generator<SecretRuleMatch> {
   for (const reading of ruleReadings(rule)) {
     yield* flatMatches(reading, content);
     if (reading.structured) yield* findStructuredSpellingMatches(reading, reading.structured, content);
+  }
+  if (decode !== undefined && depth < MAX_STRING_DECODE_DEPTH) yield* decodedStringMatches(rule, content, decode, depth);
+}
+
+/**
+ * Judge the text that each double-quoted span holding an escape decodes to,
+ * as a JSON string literal spells it (pm-rzojed). An escape can hide an
+ * assignment from the text reading: `\\n` joins the letter `n` to the key
+ * after a line break (`\\npassword=`), and `\\"` hides a quoted value. The
+ * decoded text is judged by every reading of the rule, so a string carries at
+ * least the findings of the text it encodes. A finding points to the span's
+ * opening quote and records `json_unescape`. Spans run between consecutive
+ * unescaped quotes on one line, so they partition the line and a prose quote
+ * that pairs differently cannot hide a literal; this reading only adds
+ * findings, and each decoding level reads each character once.
+ */
+function* decodedStringMatches(rule: SecretRule, content: string, decode: SecretRuleScanCache, depth: number): Generator<SecretRuleMatch> {
+  for (const span of decodedStringSpans(content, decode)) {
+    const inner = findRuleReadingMatches(rule, span.decoded, decode, depth + 1).next().value;
+    if (inner === undefined) continue;
+    const match: SecretRuleMatch = { index: span.start, normalizations: [...new Set<SecretNormalizationKind>(["json_unescape", ...(inner.normalizations ?? [])])] };
+    if (inner.normalization_incomplete) match.normalization_incomplete = true;
+    yield match;
+  }
+}
+
+/**
+ * The shortest text a rule this reading covers reports: a private IPv4 address
+ * whose first octet is `10` and whose other three octets are one digit each,
+ * eight characters. Every key-named finding is longer (a key, a separator and
+ * a value of at least eight literal characters), so shorter decoded text is
+ * never judged. The home-path rule, whose shortest path is shorter, never
+ * reaches this reading: it decodes escapes in its own normalized views.
+ */
+const SHORTEST_FINDING = 8;
+
+/** One escaped double-quoted span and the text it decodes to. */
+export interface DecodedSpan {
+  /** Offset of the span's opening quote. */
+  readonly start: number;
+  /** The span body with every escape decoded. */
+  readonly decoded: string;
+}
+
+/** The escaped spans of `content` that decode to text long enough to hold a finding, decoded once per string and scan. */
+function decodedStringSpans(content: string, decode: SecretRuleScanCache): readonly DecodedSpan[] {
+  if (!content.includes("\\")) return [];
+  let spans = decode.get(content);
+  if (spans === undefined) {
+    spans = [...escapedStringSpans(content)]
+      .map(({ start, end }) => ({ start, decoded: decodeEscapeSequences(content.slice(start + 1, end)) }))
+      .filter(({ decoded }) => decoded.length >= SHORTEST_FINDING);
+    decode.set(content, spans);
+  }
+  return spans;
+}
+
+/** A raw line break, which a JSON string never holds (JSON allows a raw U+2028 or U+2029 inside one). */
+const isJsonLineBreak = (character: string | undefined): boolean => character === "\n" || character === "\r";
+
+/** The spans between consecutive unescaped double quotes on one line that hold a backslash escape. */
+function* escapedStringSpans(content: string): Generator<{ start: number; end: number }> {
+  let open = -1;
+  let escaped = false;
+  for (let index = 0; index < content.length; index += 1) {
+    const character = content[index]!;
+    if (isJsonLineBreak(character)) {
+      open = -1;
+      escaped = false;
+    } else if (character === "\\") {
+      escaped = true;
+      // A backslash escapes the next character, unless that character ends the line.
+      if (index + 1 < content.length && !isJsonLineBreak(content[index + 1])) index += 1;
+    } else if (character === "\"") {
+      if (open >= 0 && escaped) yield { start: open, end: index };
+      open = index;
+      escaped = false;
+    }
   }
 }
 
@@ -771,12 +891,47 @@ function judgeFor(closers: readonly string[], accepts: (at: number) => boolean, 
   return closers.at(-1) === "}" ? acceptsMember : accepts;
 }
 
+/** A JSON number token (`123456789`, `-1.5e10`), read from its first character. */
+const NUMBER_TOKEN = /-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+/** What may follow a number value inside a container: a delimiter, a closer or the end, after optional whitespace. */
+const AFTER_NUMBER_VALUE = /\s*(?:[,\]}]|$)/y;
+/** A character that continues a token, so a number cannot start right after it (`abc123`, `1.5`, `-12`). */
+const TOKEN_CONTINUES = /[\p{L}\p{N}_.$-]/u;
+
+/** Whether the last non-whitespace character before `index` starts a value: an array opener, a separator or a member's colon. */
+function startsValue(content: string, index: number): boolean {
+  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+    const character = content[cursor]!;
+    if (!/\s/u.test(character)) return character === "[" || character === "," || character === ":";
+  }
+  return false;
+}
+
 /**
- * Walk one array/object once, testing every quoted string in value position.
- * Keys, bare tokens and placeholders such as `[scrubbed]` are never judged.
- * An array element is judged by `accepts`. An object member's value is judged
- * by `acceptsMember`, because a member such as `"description"` in a JSON
- * Schema holds prose, not a credential.
+ * The end of a JSON number that is a whole value at `index` (`[123456789]`,
+ * `{"pin": 123456789}`), or -1. A number must start a token, a delimiter must
+ * end it, and a separator must precede it, so `123abc`, `abc123` and the
+ * second word of `[abc 123]` are not numbers; each digit run is read once.
+ */
+function numberValueEnd(content: string, index: number): number {
+  const code = content.charCodeAt(index);
+  if (code !== 45 && (code < 48 || code > 57)) return -1;
+  if (index > 0 && TOKEN_CONTINUES.test(content[index - 1]!)) return -1;
+  NUMBER_TOKEN.lastIndex = index;
+  if (!NUMBER_TOKEN.test(content)) return -1;
+  const end = NUMBER_TOKEN.lastIndex;
+  AFTER_NUMBER_VALUE.lastIndex = end;
+  return AFTER_NUMBER_VALUE.test(content) && startsValue(content, index) ? end : -1;
+}
+
+/**
+ * Walk one array/object once, testing every quoted string and every number
+ * in value position: a number is judged exactly as it is directly after its
+ * key (`{"password": <digits>}`), so nesting never hides it (GH-1802).
+ * Keys, other bare tokens and placeholders such as `[scrubbed]` are never
+ * judged. An array element is judged by `accepts`. An object member's value
+ * is judged by `acceptsMember`, because a member such as `"description"` in
+ * a JSON Schema holds prose, not a credential.
  */
 function walkContainer(
   content: string,
@@ -787,34 +942,47 @@ function walkContainer(
   const closers: string[] = [];
   let expectKey = false;
   for (let index = start; index < content.length; index += 1) {
-    const character = content[index];
-    switch (character) {
-      case "[":
-      case "{":
-        closers.push(character === "[" ? "]" : "}");
-        expectKey = character === "{";
-        break;
-      case "]":
-      case "}":
-        if (closers.pop() !== character || closers.length === 0) return { found: false, end: index + 1 };
-        expectKey = false;
-        break;
-      case ",":
-        expectKey = closers.at(-1) === "}";
-        break;
-      case ":":
-        expectKey = false;
-        break;
-      case "\"":
-      case "'":
-        if (!expectKey && judgeFor(closers, accepts, acceptsMember)(index)) return { found: true, end: index };
-        index = endOfQuoted(content, index) - 1;
-        break;
-      default:
-        break;
+    const structure = structureStep(content[index]!, closers);
+    if (structure === "end") return { found: false, end: index + 1 };
+    if (structure !== undefined) {
+      expectKey = structure;
+      continue;
     }
+    const valueEnd = judgedValueEnd(content, index);
+    if (valueEnd < 0) continue;
+    if (!expectKey && judgeFor(closers, accepts, acceptsMember)(index)) return { found: true, end: index };
+    index = valueEnd - 1;
   }
   return { found: false, end: content.length };
+}
+
+/**
+ * The walk's next expect-key state after a structural character, `end` when
+ * the walked container closes (or a closer does not match), and undefined for
+ * any other character.
+ */
+function structureStep(character: string, closers: string[]): boolean | "end" | undefined {
+  switch (character) {
+    case "[":
+    case "{":
+      closers.push(character === "[" ? "]" : "}");
+      return character === "{";
+    case "]":
+    case "}":
+      return closers.pop() !== character || closers.length === 0 ? "end" : false;
+    case ",":
+      return closers.at(-1) === "}";
+    case ":":
+      return false;
+    default:
+      return undefined;
+  }
+}
+
+/** The end of a quoted string or a number value that starts at `index`, or -1 when neither starts there. */
+function judgedValueEnd(content: string, index: number): number {
+  const character = content[index];
+  return character === "\"" || character === "'" ? endOfQuoted(content, index) : numberValueEnd(content, index);
 }
 
 /** One complete escape sequence in a JSON, Python or YAML string literal. */
@@ -822,16 +990,11 @@ const ESCAPE_SEQUENCE = /\\(?:U[0-9a-fA-F]{8}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[0
 const SIMPLE_ESCAPES: Readonly<Record<string, string>> = { n: "\n", r: "\r", t: "\t", b: "\b", f: "\f", v: "\v" };
 
 /**
- * Decode a quoted literal (JSON, YAML and Python escapes, including
- * eight-digit `\\U` code points and octal escapes) so the value grammar judges what it represents:
- * its length, whitespace, placeholder prefix and entropy. In the grammar's
- * reading a decoded quote of the literal's own kind becomes the other quote
- * and a line break produced by an escape becomes a space; the original keeps
- * both. The caller rejects raw line breaks first.
+ * Decode every JSON, YAML and Python escape sequence in a string literal's
+ * body, including eight-digit `\\U` code points and octal escapes.
  */
-function decodeQuotedLiteral(literal: string, terminated: boolean): DecodedLiteral {
-  const quote = literal[0]!;
-  const body = literal.slice(1, terminated ? -1 : undefined).replaceAll(ESCAPE_SEQUENCE, (sequence) => {
+function decodeEscapeSequences(body: string): string {
+  return body.replaceAll(ESCAPE_SEQUENCE, (sequence) => {
     const kind = sequence[1]!;
     // An incomplete `\\u` or `\\x` (too few hex digits) falls back to its letter below.
     if ((kind === "u" || kind === "x") && sequence.length > 2) return String.fromCharCode(Number.parseInt(sequence.slice(2), 16));
@@ -844,6 +1007,19 @@ function decodeQuotedLiteral(literal: string, terminated: boolean): DecodedLiter
     }
     return SIMPLE_ESCAPES[kind] ?? kind;
   });
+}
+
+/**
+ * Decode a quoted literal (JSON, YAML and Python escapes, including
+ * eight-digit `\\U` code points and octal escapes) so the value grammar judges what it represents:
+ * its length, whitespace, placeholder prefix and entropy. In the grammar's
+ * reading a decoded quote of the literal's own kind becomes the other quote
+ * and a line break produced by an escape becomes a space; the original keeps
+ * both. The caller rejects raw line breaks first.
+ */
+function decodeQuotedLiteral(literal: string, terminated: boolean): DecodedLiteral {
+  const quote = literal[0]!;
+  const body = decodeEscapeSequences(literal.slice(1, terminated ? -1 : undefined));
   const neutral = body.replaceAll(quote, quote === "\"" ? "'" : "\"").replaceAll(/[\r\n\u2028\u2029]/gu, " ");
   const close = terminated ? quote : "";
   return { reading: `${quote}${neutral}${close}`, ...literalBody(`${quote}${body}${close}`, terminated) };
@@ -1739,17 +1915,30 @@ export function structuredKeyShape(rule: SecretRule, name: string): "exact" | "p
 }
 
 /**
- * Judge one string as a quoted structured value of a key-named rule, exactly
- * as the structured pass judges a quoted value in text: `compact` for a
- * prefixed key's value or an object member's value, lenient for an exact key's
- * value or an array element.
+ * The JSON spelling of a payload scalar the structured pass judges: a string
+ * quoted, a finite number or a bigint as its digits (GH-1802). JSON.stringify
+ * leaves U+2028 and U+2029 raw, and a raw line break marks a host-language
+ * artifact in text; in a payload string they are data, so they are escaped
+ * like `\n` and judged in the decoded reading. Undefined for a non-finite
+ * number, which has no JSON spelling of its own.
  */
-export function acceptsStructuredValue(rule: SecretRule, value: string, compact: boolean): boolean {
+function structuredSpelling(value: string | number | bigint): string | undefined {
+  if (typeof value === "bigint") return value.toString();
+  if (typeof value === "number") return Number.isFinite(value) ? JSON.stringify(value) : undefined;
+  return JSON.stringify(value).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
+}
+
+/**
+ * Judge one payload scalar as a structured value of a key-named rule, exactly
+ * as the structured pass judges its JSON spelling in text: a string as a
+ * quoted value, a number as the bare number after a key or inside a container.
+ * `compact` for a prefixed key's value or an object member's value, lenient
+ * for an exact key's value or an array element.
+ */
+export function acceptsStructuredValue(rule: SecretRule, value: string | number | bigint, compact: boolean): boolean {
   if (!rule.structured) return false;
-  // JSON.stringify leaves U+2028 and U+2029 raw, and a raw line break marks a
-  // host-language artifact in text. In a payload string they are data, so they
-  // are escaped like `\n` and judged in the decoded reading.
-  const content = JSON.stringify(value).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
+  const content = structuredSpelling(value);
+  if (content === undefined) return false;
   // A serialized payload string is complete data, so it is always judged as
   // decoded data, never by the source-text rules for values the grammar cuts.
   // Either reading of the rule reports it, as in text.

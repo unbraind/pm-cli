@@ -4,7 +4,18 @@
  * Provides SDK-first pre-write provenance and secret-detection guardrails for
  * CLI, MCP, and package-owned mutation dispatchers.
  */
-import { SECRET_RULES, acceptsStructuredValue, findSecretRuleMatches, structuredKeyShape, type SecretNormalizationKind, type SecretRule, type SecretRuleCategory, type SecretRuleMatch } from "../core/shared/secret-rules.js";
+import {
+  SECRET_RULES,
+  acceptsStructuredValue,
+  createSecretRuleScanCache,
+  findSecretRuleMatches,
+  structuredKeyShape,
+  type SecretNormalizationKind,
+  type SecretRule,
+  type SecretRuleCategory,
+  type SecretRuleMatch,
+  type SecretRuleScanCache,
+} from "../core/shared/secret-rules.js";
 export type { SecretNormalizationKind } from "../core/shared/secret-rules.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
@@ -215,13 +226,15 @@ interface PayloadEntry {
 interface ScanCache {
   readonly entries: WeakMap<object, readonly PayloadEntry[]>;
   readonly names: Map<string, readonly RuleMatch[]>;
+  /** Decoded escaped JSON strings, shared by every rule that judges one string (pm-rzojed). */
+  readonly decoded: SecretRuleScanCache;
 }
 
 /** Every rule that matches `value` on its own text, in inventory order. */
-function ruleMatches(value: string): RuleMatch[] {
+function ruleMatches(value: string, cache: ScanCache): RuleMatch[] {
   const matches: RuleMatch[] = [];
   for (const rule of SECRET_RULES) {
-    const match = preflightRuleMatch(rule, value);
+    const match = preflightRuleMatch(rule, value, cache.decoded);
     if (match) matches.push({ rule, match });
   }
   return matches;
@@ -231,7 +244,7 @@ function ruleMatches(value: string): RuleMatch[] {
 function nameMatches(name: string, cache: ScanCache): readonly RuleMatch[] {
   let matches = cache.names.get(name);
   if (matches === undefined) {
-    matches = ruleMatches(name);
+    matches = ruleMatches(name, cache);
     cache.names.set(name, matches);
   }
   return matches;
@@ -276,9 +289,9 @@ function pushReversed<T>(pending: T[], children: readonly T[]): void {
 }
 
 /** Keep credential matching lazy while preserving incomplete inspection anywhere in a home-path leaf. */
-function preflightRuleMatch(rule: SecretRule, value: string): SecretRuleMatch | undefined {
+function preflightRuleMatch(rule: SecretRule, value: string, decoded: SecretRuleScanCache): SecretRuleMatch | undefined {
   try {
-    return firstRuleMatch(rule, value);
+    return firstRuleMatch(rule, value, decoded);
   } catch (error) {
     return judgeTooLarge(error);
   }
@@ -296,8 +309,9 @@ function judgeTooLarge(error: unknown): SecretRuleMatch {
 }
 
 /** The first match of a rule, keeping incomplete inspection anywhere in a home-path leaf. */
-function firstRuleMatch(rule: SecretRule, value: string): SecretRuleMatch | undefined {
-  const matches = findSecretRuleMatches(rule, value);
+function firstRuleMatch(rule: SecretRule, value: string, decoded: SecretRuleScanCache): SecretRuleMatch | undefined {
+  // A mutation payload string is also judged as the text each escaped JSON string in it encodes (pm-rzojed).
+  const matches = findSecretRuleMatches(rule, value, { decodeStrings: true, cache: decoded });
   const first = matches.next().value;
   if (!first || rule.mutationRule !== "absolute_home_path" || first.normalization_incomplete) return first;
   for (const later of matches) {
@@ -326,7 +340,7 @@ function scanStringLeaves(payload: unknown, cache: ScanCache): SecretGuardFindin
   for (let step = pending.pop(); step !== undefined; step = pending.pop()) {
     const { value, path } = step;
     if (typeof value === "string") {
-      for (const match of ruleMatches(value)) findings.push(findingFor(match, path, false));
+      for (const match of ruleMatches(value, cache)) findings.push(findingFor(match, path, false));
     } else if (typeof value === "object" && value !== null && !seen.has(value)) {
       seen.add(value);
       const entries = ownEntries(value, cache);
@@ -344,7 +358,7 @@ function scanStringLeaves(payload: unknown, cache: ScanCache): SecretGuardFindin
  * credential_key_assignment) need the key and its value together. A text
  * field carries both in its own text, but a structured SDK or MCP payload
  * carries the key only as a property name, so these rules also judge string
- * leaves under a property whose name ends with one of their keys.
+ * and number leaves under a property whose name ends with one of their keys.
  */
 const KEY_NAMED_RULES = SECRET_RULES.filter(
   (rule): rule is Extract<(typeof SECRET_RULES)[number], { structured: unknown }> => "structured" in rule,
@@ -358,7 +372,7 @@ interface KeyContext {
   readonly exact: boolean;
 }
 
-/** How a key-named rule judges one string leaf; undefined when no credential key names it. */
+/** How a key-named rule judges one string or number leaf; undefined when no credential key names it. */
 type LeafJudgment = "lenient" | "compact" | undefined;
 
 const NO_KEY_CONTEXT: readonly KeyContext[] = KEY_NAMED_RULES.map(() => ({ named: false, exact: false }));
@@ -410,7 +424,7 @@ function memberKeyShapes(name: string): Array<"exact" | "prefixed" | undefined> 
 interface MemberStep extends PayloadStep {
   /** Credential-key context of the value's ancestors, per key-named rule. */
   contexts: readonly KeyContext[];
-  /** How each key-named rule judges the value when it is a string. */
+  /** How each key-named rule judges the value when it is a string or number. */
   judgments: readonly LeafJudgment[];
 }
 
@@ -440,9 +454,15 @@ function memberChildSteps(value: object, path: string, contexts: readonly KeyCon
   });
 }
 
+/** A leaf the member pass judges: a string, or a number or bigint judged as its JSON digits (GH-1802). */
+function isJudgedScalar(value: unknown): value is string | number | bigint {
+  return typeof value === "string" || typeof value === "number" || typeof value === "bigint";
+}
+
 /**
  * Judge credential-named payload members the way the structured pass judges
- * their JSON spelling `{"<name>": <value>}`, one string leaf at a time. In that
+ * their JSON spelling `{"<name>": <value>}`, one string or number leaf at a
+ * time (a number as its bare JSON digits, a bigint as its digits). In that
  * pass a quoted value is judged leniently under an exact key and compactly
  * (whitespace-free) under a prefixed key; inside a container, an array element
  * takes its key's judgment and an object member's value is always compact, and
@@ -462,7 +482,7 @@ function scanPayloadMembers(payload: unknown, cache: ScanCache): SecretGuardFind
   const pending: MemberStep[] = [{ value: payload, path: "$", contexts: NO_KEY_CONTEXT, judgments: NO_JUDGMENTS }];
   for (let step = pending.pop(); step !== undefined; step = pending.pop()) {
     const { value, path, contexts, judgments } = step;
-    if (typeof value === "string") {
+    if (isJudgedScalar(value)) {
       judgments.forEach((judgment, index) => {
         const rule = KEY_NAMED_RULES[index]!;
         if (judgment === undefined) return;
@@ -495,7 +515,7 @@ function scanPayloadMembers(payload: unknown, cache: ScanCache): SecretGuardFind
  */
 export function scanMutationSecrets(payload: unknown): SecretGuardFinding[] {
   const reported = new Set<string>();
-  const cache: ScanCache = { entries: new WeakMap(), names: new Map() };
+  const cache: ScanCache = { entries: new WeakMap(), names: new Map(), decoded: createSecretRuleScanCache() };
   return [...scanStringLeaves(payload, cache), ...scanPayloadMembers(payload, cache)].filter((finding) => {
     const key = `${finding.rule}\u0000${finding.path}\u0000${finding.property_name === true}`;
     if (reported.has(key)) return false;

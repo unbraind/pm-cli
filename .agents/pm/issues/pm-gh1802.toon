@@ -1,0 +1,34 @@
+id: pm-gh1802
+title: "GH-1802: the structured secret scanner never judges a number nested under a password member, in a payload or in its JSON and single-quoted object text"
+description: "GitHub report https://github.com/unbraind/pm-cli/issues/1802 (pm-memory parity tracked in unbraind/pm-memory#66). The published mutation scanner returns no finding for a nine-digit numeric scalar nested under a password member, in JSON and in single-quoted object text, on SDK 2026.11.27 and 2026.11.29, while a quoted string in the same position is a password_assignment finding. Reproduced on main 70d5f8eb5 with scanMutationSecrets, N standing for nine digits: text {\"password\": {\"value\": N}}, {\"password\": [N]} and the single-quoted spellings report nothing, while {\"password\": N} and the quoted-string forms report password_assignment; {\"db_password\": {\"value\": N}} misses credential_key_assignment the same way. Two causes. (1) The text spelling's container walk (walkContainer in src/core/shared/secret-rules.ts) judges only quoted strings in value position, so a bare number inside an array or nested object is never judged, although the same number directly after a quoted key is. (2) The structured payload pass (scanPayloadMembers in src/sdk/mutation-guard.ts) judges only string leaves, so a payload number under a password key is never judged at all, while its JSON spelling is. Expected: a number is judged as its JSON spelling wherever it sits, so a nine-digit number under a password member is reported, a short number and a whole environment reference are not. Duplicate check: searched structured numeric password member scanner number; pm-gh1704 (closed) owns short values under credential keys, and no item owns number leaves."
+type: Issue
+status: in_progress
+priority: 2
+tags[5]: false-negative,"gh:1802",sdk,secret-guard,security
+created_at: "2026-11-30T06:35:54.784Z"
+updated_at: "2026-11-30T07:16:28.057Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#69855371756f5c507c38be7f"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "A number in an array or nested object under a password or credential key in JSON, single-quoted or YAML-flow text is judged by the rule's value grammar exactly as the same number directly after the key; A payload number or bigint leaf is judged as its JSON spelling, so a payload and its JSON text report the same findings; Paired numeric, string, short-number and reference cases are pinned in JSON and non-JSON text and in payloads, and a differential against the published module only adds number findings"
+parent: pm-qwoy
+risk: medium
+confidence: high
+expected_result: "A nine-digit number under a password member is a password_assignment finding wherever it sits, as its quoted string is"
+actual_result: "Nested in an array or object, in text or as a payload number, it is never judged"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1704,related,"2026-11-30T06:35:54.784Z","harness:claude-code","cli:create:dep",detected
+  pm-3fbj1f,related,"2026-11-30T07:16:27.833Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-11-30T06:59:27.329Z","harness:claude-code","Implementation (branch fix/secret-guard-structured-values). Text: walkContainer in src/core/shared/secret-rules.ts now judges a JSON number in value position (after an array opener, a separator or a member colon, ended by a delimiter) with the same accepts function as a quoted value there, so a number nested in an array or object is judged exactly as the same number directly after its key; a number must start a token, so each digit run is read once (abc123, [abc 123], 123abc stay unjudged, as bare tokens always were). Payloads: scanPayloadMembers in src/sdk/mutation-guard.ts judges number and bigint leaves, and acceptsStructuredValue judges them as their JSON spelling (digits, unquoted); NaN and Infinity have no JSON spelling and stay unjudged, booleans and null too. Deliberate behavior change: the pm-3fbj1f contract pinned a numeric password payload clean, while the published 2026.11.30 module already flags that payload's JSON text ({\"password\":<8 digits>} reports password_assignment as text, nothing as a payload); the pinned case now uses a short number, and the new grid pins payload = JSON text for 840 one-number payloads (7 shapes x 10 keys x 12 numbers). camelCase names keep their payload-only split (pm-3fbj1f), so accessToken reads a number as it reads a string. Differential against the published 2026.11.30 module: 100,000 seeded inputs (raw text, JSON-encoded text and number/string payloads), 0 findings lost."
+files[4]{path,scope}:
+  src/core/shared/secret-rules.ts,project
+  src/sdk/mutation-guard.ts,project
+  tests/unit/sdk/security/secret-guard-numbers-and-encoded-strings.spec.ts,project
+  tests/unit/sdk/security/secret-guard-references-and-members.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/security/secret-guard-numbers-and-encoded-strings.spec.ts tests/unit/sdk/security/secret-guard-references-and-members.spec.ts,project,"harness:claude-code","2026-11-30T07:01:39.292Z",local_mutation,fix/secret-guard-structured-values
+docs[1]{path,scope}:
+  docs/MUTATION_INTEGRITY.md,project
+body: ""

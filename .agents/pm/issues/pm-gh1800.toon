@@ -1,0 +1,20 @@
+id: pm-gh1800
+title: "GH-1800: PmClient.restore cannot restore a file's exact bytes (BOM, CRLF, storage format), so a lifecycle compensation under the writer lock loses its preimage representation"
+description: "GitHub report https://github.com/unbraind/pm-cli/issues/1800, from the durable close coordinator in unbraind/pm-swarm#34. A lifecycle compensation must restore each admitted item file's exact bytes under the native writer lock, but PmClient.restore(id, version, { force: true }) serializes the parsed historical document in TOON: a BOM, CRLF line endings, optional whitespace and a JSON Markdown storage format are lost. The reporter's native-only control on 2026.11.24 (non-Git tracker) turned a 219-byte CRLF file into 208 bytes with LF endings while metadata and history prefix matched. RestoreCommandOptions accepts only author, message and force, and an extension that rewrites the file after the native return adds a second storage write outside the item and index transaction, with a path change on mixed-format trackers. Requested: an opt-in exact-representation restore that accepts a captured UTF-8 preimage (or a validated durable preimage reference) with its format and digest, validates it against the actual historical target and the locked current revision, keeps append-only restore history, refreshes the native index and recovers from interruption; existing callers keep canonical serialization. Duplicate check: searched restore exact bytes preimage representation lifecycle compensation and pm-swarm close coordinator restore; pm-eqlsg9 (open) owns the item-transaction compensation edges, and no item owns a byte-exact restore."
+type: Issue
+status: open
+priority: 2
+tags[6]: compensation,"gh:1800",history,pm-swarm,restore,sdk
+created_at: "2026-11-30T06:36:54.304Z"
+updated_at: "2026-11-30T06:36:54.304Z"
+author: "harness:claude-code"
+estimated_minutes: 480
+acceptance_criteria: "An opt-in SDK restore accepts a captured UTF-8 preimage or a validated durable preimage reference with its format and digest, and refuses one that does not match the historical target or the locked current revision; The restore keeps append-only history, refreshes the native index and recovers after a crash between item publication and history recording; Regressions cover a same-format CRLF and BOM file, a JSON Markdown item in a TOON tracker and a concurrent peer edit, and the default restore keeps canonical serialization"
+parent: pm-o2kc
+risk: high
+confidence: medium
+expected_result: "An opt-in restore puts back the admitted preimage byte for byte under the native writer lock, with append-only history and a refreshed index"
+actual_result: "restore re-serializes the historical document as TOON, so a CRLF or BOM file and a JSON Markdown item change representation"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-eqlsg9,related,"2026-11-30T06:36:54.304Z","harness:claude-code","cli:create:dep",detected
+body: ""

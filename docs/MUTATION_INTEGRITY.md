@@ -542,21 +542,48 @@ compactly (whitespace-free) under a prefixed key or as an object member's
 value under any credential key above it. The finding reports the leaf's path,
 never its value. `{ api_key: "…" }`, `{ clientSecret: "…" }` and
 `{ password: ["…"] }` are therefore judged like `{"api_key":"…"}`, and pm's
-own fields such as `token_budget`, `max_tokens` and numeric counts stay clean.
+own fields such as `token_budget`, `max_tokens` and `estimated_minutes` stay
+clean, because no credential key names them.
 A payload string is complete data, so it is judged as a decoded literal
 whether or not its JSON spelling needs escapes: its quote characters are
 data, and an unclosed reference in it is literal text (the source-text rule
-for a reference cut by the grammar never applies). Only strings are judged: a
-number, boolean, null or boxed value under a credential key is not a
-credential, and the pass never serializes a value or
-calls `toJSON`. Each leaf is judged once per rule, so the pass is linear in
-the payload. Both passes walk the payload with their own stack, so payload
+for a reference cut by the grammar never applies). A finite number or a
+bigint under a credential key is judged as its JSON spelling, the bare digits
+(GH-1802,
+[pm-gh1802](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1802.toon);
+tracker record excluded from npm): `{ password: { pin: <nine digits> } }` is
+reported like `{"password":{"pin":<nine digits>}}`, while a number shorter
+than the rule's literal minimum stays clean. In text, a number inside an array
+or a nested object under a credential key is judged exactly as the same number
+directly after the key, in JSON, single-quoted and YAML-flow spellings; a
+number must start its own token and a delimiter must end it, so `abc123` and
+other bare tokens stay unjudged. A boolean, null, non-finite number or boxed
+value is not judged, and the pass never serializes a value or calls `toJSON`.
+Each leaf is judged once per rule, so the pass is linear in the payload. Both passes walk the payload with their own stack, so payload
 depth is not limited by the call stack, and a deeply nested credential is
 blocked like a shallow one
 ([pm-wq9njf](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-wq9njf.toon);
 tracker record excluded from npm). A value that is clean only as unquoted code, such as a call or a
 statement constant, is a string literal in a payload, as it already is in its
 JSON spelling.
+
+A mutation string is also judged as the text each escaped JSON string in it
+encodes
+([pm-rzojed](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-rzojed.toon);
+tracker record excluded from npm). An escape can hide an assignment from the
+text reading: in `"pm comments pm-x --add 'note\npassword=\"…\"'"` the `\n`
+joins the letter `n` to the key and `\"` hides the quoted value. Every span
+between consecutive unescaped double quotes on one line that holds a
+backslash escape is decoded (JSON, YAML and Python escapes) and judged again by
+every reading of every rule, up to three string levels deep, so a rendered
+recovery command keeps its findings inside a JSON envelope. A finding from
+this reading records the `json_unescape` normalization and never returns the
+decoded text. Because spans between consecutive quotes partition a line, a
+stray prose quote cannot misalign a literal, and each level reads each
+character once. The reading only adds findings, and each string's spans are
+decoded once per scan. The repository gate reads files as written, so tracker
+history that records synthetic detector fixtures in escaped JSON is not
+reported.
 
 Property names are text too
 ([pm-x07qz2](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-x07qz2.toon);
