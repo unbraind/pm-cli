@@ -610,11 +610,16 @@ number qualifies only as a numeric scalar starting at its offset). It takes
 precedence over a string finding in the same container, so the review flag
 reaches the caller; after a string finding the number walk only probes for
 such a number and leaves the range of recorded walks alone, so keys nested
-inside keep their own walks. Probes record their own ranges, so a probe never
-walks inside a range an earlier probe walked and nested string findings keep
-the scan linear; a nested key that also matches a string inside a rejected
-probe is not probed again (a recorded miss of the same kind as a discarded
-walk's, owned by pm-o1ntjo). Any other parse error, or a repeated key in the part the
+inside keep their own walks. Probes record their own ranges per key class
+(exact and prefixed keys, as the other walks do), so a probe never walks
+inside a range an earlier probe of its class walked, each character is
+probed at most twice, and nested string findings keep the scan linear. A
+probe suppresses the later probes inside its range whatever its verdict: a
+nested key that also matches a string is not probed again, so when both
+levels would report an unreachable number only the outer match carries
+`normalization_incomplete` (the leaf still needs review), and when the outer
+probe was rejected the nested one is a recorded miss of the same kind as a
+discarded walk's, owned by pm-o1ntjo. Any other parse error, or a repeated key in the part the
 parser did read, settles the container as invalid. JSON of any depth is read by `JSON.parse`. The numeric metadata
 exemption follows the same split: JSON reads a member name exactly as the
 walk does, while on the YAML route it is judged by the key the parser

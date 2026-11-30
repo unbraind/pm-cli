@@ -1249,7 +1249,7 @@ function confirmsNumbers(text: string, candidates: readonly number[], exempt: re
   // Any other error is syntax the parser rejected, whatever else happened: the container is not YAML flow,
   // and neither is one whose read part repeats a key.
   if (document.errors.some(({ code }) => code !== "RESOURCE_EXHAUSTION") || repeatsKey(yamlParser, document.contents)) return false;
-  const read = readCandidates(yamlParser, document.contents, [...candidates, ...exempt]);
+  const read = readCandidates(yamlParser, document.contents, [...candidates, ...exempt], text.length);
   // The parser records a stack overflow on deep nesting as an error; when it is the only one, the container's
   // validity is undecided, so it needs review unless every candidate was read and none is a qualifying number.
   if (document.errors.length > 0) return read.counts || !read.resolved ? "incomplete" : false;
@@ -1262,37 +1262,27 @@ function confirmsNumbers(text: string, candidates: readonly number[], exempt: re
  * numeric metadata; `resolved` when every one lies inside a scalar the parser
  * composed.
  */
-function readCandidates(yaml: typeof import("yaml"), root: unknown, offsets: readonly number[]): { counts: boolean; resolved: boolean } {
+function readCandidates(
+  yaml: typeof import("yaml"),
+  root: unknown,
+  offsets: readonly number[],
+  length: number,
+): { counts: boolean; resolved: boolean } {
   const starts = new Set(offsets);
-  const sorted = [...starts].sort((left, right) => left - right);
-  const read = sorted.map(() => false);
+  // Composed scalars never overlap, so marking every code unit of every scalar's source span costs at most
+  // the text's length; a candidate was read when it lies inside one (a bare carriage return before digits
+  // starts the YAML plain scalar earlier than the digits).
+  const covered = new Uint8Array(length);
   const qualifies = (value: unknown, key: unknown) =>
     yaml.isScalar(value) && typeof value.value === "number" && starts.has(value.range![0])
     && !isNumericMetadataKey(yaml.isScalar(key) ? String(key.value) : "");
   let counts = false;
   for (const node of yamlNodes(yaml, root)) {
-    if (yaml.isScalar(node)) markRead(sorted, read, node.range![0], node.range![1]);
+    if (yaml.isScalar(node)) covered.fill(1, node.range![0], node.range![1]);
     else if (yaml.isPair(node)) counts ||= qualifies(node.value, node.key);
     else if (yaml.isSeq(node)) counts ||= node.items.some((item) => qualifies(item, undefined));
   }
-  return { counts, resolved: read.every(Boolean) };
-}
-
-/**
- * Mark the sorted candidate offsets inside one composed scalar's source span
- * as read: a candidate may sit inside a scalar that starts earlier (a bare
- * carriage return before digits belongs to a YAML plain scalar). Scalars do
- * not overlap, so each candidate is marked once after a binary search.
- */
-function markRead(sorted: readonly number[], read: boolean[], start: number, end: number): void {
-  let low = 0;
-  let high = sorted.length;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if (sorted[middle]! < start) low = middle + 1;
-    else high = middle;
-  }
-  for (let index = low; index < sorted.length && sorted[index]! < end; index += 1) read[index] = true;
+  return { counts, resolved: offsets.every((offset) => covered[offset] === 1) };
 }
 
 /** Every node of a YAML tree, keys included (pairs outside mappings, as in `!!pairs`, too), through an explicit stack. */
