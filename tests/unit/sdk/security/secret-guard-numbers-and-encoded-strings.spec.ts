@@ -444,6 +444,9 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     } finally {
       parse.mockRestore();
     }
+    // Without a number to parse the probes still walk: the walking stays linear in the nesting too.
+    const nested = (levels: number) => `${`{"${PASSWORD}":["${credential}",`.repeat(levels)}0${"]}".repeat(levels)}`;
+    expect(growth((levels) => Array.from(findSecretRuleMatches(rule, nested(levels))), 250)).toBeLessThan(LINEAR_GROWTH);
   });
 
   it("counts a candidate inside a scalar the parser read as read, even when the scalar starts earlier", () => {
