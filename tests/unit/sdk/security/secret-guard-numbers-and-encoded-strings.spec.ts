@@ -297,7 +297,7 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     expect(textRules(text)).toEqual([]);
   });
 
-  it("adds no finding from a number in flow text that neither JSON nor YAML reads (seeded)", () => {
+  it("adds no finding from a number in flow text that neither JSON nor YAML reads, and in YAML-only text none its payload lacks (seeded)", () => {
     const tokens = ["[", "]", "{", "}", ", ", ",", ": ", ":", " ", "\"a\"", "'a'", "a", "1", "\"k\": ", "k: ", "\"\": ", "x y", "@", "- ", "#", "\n---\n"];
     // The number sits only between delimiters, so replacing it cannot change what a string reading sees.
     const wrappers = [
@@ -305,6 +305,8 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
       (value: string) => `{"${PASSWORD}": [${value}, ${NINE}]}`,
       (value: string) => `{"${PASSWORD}": {"pin": ${NINE}, "x": ${value}}}`,
       (value: string) => `{${PASSWORD}: [${value}, k: ${NINE}]}`,
+      // A bare carriage return after the number makes it part of a YAML plain scalar (a string).
+      (value: string) => `{${PASSWORD}: {pin: ${NINE}\r, x: ${value}}}`,
     ];
     // MINSTD: every product stays below 2^53, so no low bits are rounded away.
     let seed = 1802;
@@ -317,14 +319,16 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
       }
       return closers.length === 0;
     };
-    const parses = (text: string) => {
+    const parsesJson = (text: string) => {
       try {
         JSON.parse(text);
         return true;
       } catch {
-        return yaml.parseDocument(text, { strict: true, uniqueKeys: true, prettyErrors: false }).errors.length === 0;
+        return false;
       }
     };
+    const parses = (text: string) =>
+      parsesJson(text) || yaml.parseDocument(text, { strict: true, uniqueKeys: true, prettyErrors: false }).errors.length === 0;
     const unreadable = wrappers.map(() => 0);
     let judged = 0;
     while (unreadable.reduce((sum, count) => sum + count, 0) < 1_500) {
@@ -335,7 +339,12 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
       const wrapper = next(wrappers.length);
       const text = wrappers[wrapper]!(value);
       if (parses(text)) {
-        judged += textRules(text).length > 0 ? 1 : 0;
+        const rules = textRules(text);
+        judged += rules.length > 0 ? 1 : 0;
+        // Readable YAML-only text reports a number finding only where its parsed payload does.
+        if (rules.includes("password_assignment") && !parsesJson(text)) {
+          expect(payloadRules(yaml.parse(text, { uniqueKeys: false })), text).toContain("password_assignment");
+        }
         continue;
       }
       unreadable[wrapper]! += 1;
@@ -347,29 +356,41 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
   });
 
   it("judges YAML keys for repeats as the parser does, in one pass", () => {
-    const { readsAsFlow } = _testOnly;
+    const { parsesAsJson, repeatsKey } = _testOnly;
+    const repeats = (text: string) => repeatsKey(yaml, yaml.parseDocument(text, { strict: true, uniqueKeys: false }).contents);
     // JSON keeps duplicate names; YAML compares scalar keys by value, so plain and quoted spellings repeat.
-    expect(readsAsFlow(`{"a": 1, "a": 2}`)).toBe(true);
-    expect(readsAsFlow(`{a: 1, 'a': 2}`)).toBe(false);
-    expect(readsAsFlow(`{: 1, : 2}`)).toBe(false);
-    expect(readsAsFlow(`[{a: 1}, {a: 2}, a: 3, a: 4]`)).toBe(true);
-    expect(readsAsFlow(`{a: {b: 1, b: 2}}`)).toBe(false);
+    expect(parsesAsJson(`{"a": 1, "a": 2}`)).toBe(true);
+    expect(repeats(`{a: 1, 'a': 2}`)).toBe(true);
+    expect(repeats(`{: 1, : 2}`)).toBe(true);
+    expect(repeats(`[{a: 1}, {a: 2}, a: 3, a: 4]`)).toBe(false);
+    expect(repeats(`{a: {b: 1, b: 2}}`)).toBe(true);
     // A number and a string with the same digits are different keys; collection keys compare by identity.
-    expect(readsAsFlow(`{1: a, "1": b}`)).toBe(true);
-    expect(readsAsFlow(`{[1]: a, [1]: b}`)).toBe(true);
+    expect(repeats(`{1: a, "1": b}`)).toBe(false);
+    expect(repeats(`{[1]: a, [1]: b}`)).toBe(false);
     // Not-a-number keys count as repeats, which only withholds a finding; -0 and 0 repeat as for the parser.
-    expect(readsAsFlow(`{.nan: 1, .NaN: 2}`)).toBe(false);
-    expect(readsAsFlow(`{-0: a, 0: b}`)).toBe(false);
+    expect(repeats(`{.nan: 1, .NaN: 2}`)).toBe(true);
+    expect(repeats(`{-0: a, 0: b}`)).toBe(true);
     // A mapping used as a key is checked too, and tagged object keys compare by identity.
-    expect(readsAsFlow(`[{x: a, x: b}: c]`)).toBe(false);
-    expect(readsAsFlow(`{!!binary aGk=: a, !!binary aGk=: b}`)).toBe(true);
+    expect(repeats(`[{x: a, x: b}: c]`)).toBe(true);
+    expect(repeats(`{!!binary aGk=: a, !!binary aGk=: b}`)).toBe(false);
     // A pair outside a mapping (`!!pairs`) is checked too.
-    expect(readsAsFlow(`!!pairs [a: 1, b: {x: 1, x: 2}]`)).toBe(false);
-    expect(readsAsFlow(`!!pairs [a: 1, b: {x: 1, y: 2}]`)).toBe(true);
+    expect(repeats(`!!pairs [a: 1, b: {x: 1, x: 2}]`)).toBe(true);
+    expect(repeats(`!!pairs [a: 1, b: {x: 1, y: 2}]`)).toBe(false);
     // Long keys are compared by digest, with the same verdicts.
     const long = (tail: string) => `${"k".repeat(2_000)}${tail}`;
-    expect(readsAsFlow(`{${long("a")}: 1, ${long("a")}: 2}`)).toBe(false);
-    expect(readsAsFlow(`{${long("a")}: 1, ${long("b")}: 2}`)).toBe(true);
+    expect(repeats(`{${long("a")}: 1, ${long("a")}: 2}`)).toBe(true);
+    expect(repeats(`{${long("a")}: 1, ${long("b")}: 2}`)).toBe(false);
+  });
+
+  it("confirms a number on the YAML route only where the parser reads a number at its offset", () => {
+    const { confirmsNumbers } = _testOnly;
+    expect(confirmsNumbers(`{pin: ${NINE}}`, [6])).toBe(true);
+    expect(confirmsNumbers(`{pin: ${NINE}}`, [5])).toBe(false);
+    // A bare carriage return after digits belongs to a YAML plain scalar, so the value is a string there.
+    expect(confirmsNumbers(`{pin: ${NINE}\r, other: 0}`, [6])).toBe(false);
+    expect(textRules(`{${PASSWORD}: {pin: ${NINE}\r, other: 0}}`)).toEqual([]);
+    // In JSON a carriage return is whitespace, so the same number is judged.
+    expect(textRules(`{"${PASSWORD}": {"pin": ${NINE}\r, "other": 0}}`)).toEqual(["password_assignment"]);
   });
 
   it("keeps long YAML keys out of hash sets, so distinct keys of one length cost linear time", () => {
@@ -401,11 +422,11 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
   it("parses JSON holding long strings without letting JSON.parse intern a long key", () => {
     // V8 interns the keys JSON.parse builds, so many long keys of one length make it quadratic: a literal
     // of 1,024 or more code units is parsed alone, as a value, and shrunk to "" before the text around it.
-    const { readsAsFlow } = _testOnly;
+    const { parsesAsJson } = _testOnly;
     const parse = vi.spyOn(JSON, "parse");
     const parsed = (text: string) => {
       parse.mockClear();
-      const verdict = readsAsFlow(text);
+      const verdict = parsesAsJson(text);
       return { verdict, calls: parse.mock.calls.map(([argument]) => argument) };
     };
     const key = (units: number) => "k".repeat(units);

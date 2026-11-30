@@ -1140,8 +1140,8 @@ interface NumberWalk {
   quotedKey: string | undefined;
   /** The name a separator colon read for the member whose value follows. */
   memberKey: string | undefined;
-  /** A number in the container was judged a finding; settled only when the container ends JSON-compatible. */
-  found: boolean;
+  /** Offsets of the numbers in the container judged findings; settled only when the container ends readable. */
+  readonly found: number[];
 }
 
 /**
@@ -1163,7 +1163,7 @@ interface NumberWalk {
  * walks started after it never overlap this one. A number whose member name,
  * decoded, is numeric metadata (see isNumericMetadataKey) is not judged, and
  * a finding is confirmed only when the closed container reads as JSON or YAML
- * flow on its own (see settleNumberWalk and readsAsFlow).
+ * flow on its own (see settleNumberWalk and confirmsNumbers).
  */
 function walkNumbers(
   content: string,
@@ -1173,7 +1173,7 @@ function walkNumbers(
 ): { found: boolean; end: number } {
   const walk: NumberWalk = {
     closers: [], valueStart: false, valueEnded: false, inKey: false, colonSeen: false, tokenStart: -1, tokenEnd: -1, quotedKey: undefined,
-    memberKey: undefined, found: false,
+    memberKey: undefined, found: [],
   };
   for (let index = start; index < content.length; index += 1) {
     if (isBlank(content[index])) continue;
@@ -1182,7 +1182,7 @@ function walkNumbers(
     if (structure === "structure") continue;
     const token = numberTokenStep(content, index, walk);
     if (token.yamlOnly) return { found: false, end: index };
-    if (token.judge && !walk.found) walk.found = judgeFor(walk.closers, accepts, acceptsMember)(index);
+    if (token.judge && judgeFor(walk.closers, accepts, acceptsMember)(index)) walk.found.push(index);
     index = token.end - 1;
   }
   // A container still open where its text ends (the scanned text, or a string body) is not a container.
@@ -1193,11 +1193,13 @@ function walkNumbers(
  * The number walk's verdict where it stops. A finding counts only when the
  * walked container closed with its matching closer, is a value rather than a
  * key (no separator colon follows it, as in `{"pin":[1]: 0}`), and reads as
- * JSON or YAML flow on its own (see readsAsFlow).
+ * JSON or YAML flow on its own with a judged number read as a number (see
+ * confirmsNumbers).
  */
 function settleNumberWalk(content: string, start: number, walk: NumberWalk, stop: "yaml" | "end", index: number): { found: boolean; end: number } {
   if (stop === "yaml") return { found: false, end: index };
-  const found = walk.found && !colonFollows(content, index) && readsAsFlow(content.slice(start, index + 1));
+  const candidates = walk.found.map((at) => at - start);
+  const found = candidates.length > 0 && !colonFollows(content, index) && confirmsNumbers(content.slice(start, index + 1), candidates);
   return { found, end: index + 1 };
 }
 
@@ -1206,25 +1208,53 @@ const requireParser = createRequire(import.meta.url);
 let yamlParser: typeof import("yaml") | undefined;
 
 /**
- * Whether a walked container, read on its own, is JSON or YAML flow: JSON.parse
- * accepts it, or a strict YAML 1.2 parse reports no error and no mapping
- * repeats a key (YAML rejects, among others, empty entries, a second colon in
- * one entry, an implicit key of a single-pair entry in a flow sequence that
- * spans lines or exceeds 1,024 UTF-16 code units up to its colon, scalars starting with a reserved
+ * Whether a walked container, read on its own, confirms one of the numbers the
+ * walk judged (`candidates`, offsets into `text`). JSON.parse accepts it (every
+ * unquoted value the walk judges in valid JSON is a JSON number), or a strict
+ * YAML 1.2 parse reports no error, no mapping repeats a key, and the parser
+ * reads a candidate as a numeric scalar starting at its offset (a bare
+ * carriage return after digits belongs to a YAML plain scalar, so there
+ * `pin: 123456789` followed by one is a string). YAML rejects, among others,
+ * empty entries, a second colon in one entry, an implicit key of a
+ * single-pair entry in a flow sequence that spans lines or exceeds 1,024
+ * UTF-16 code units up to its colon, scalars starting with a reserved
  * indicator, document markers and duplicate keys; JSON accepts duplicate
- * names). The hand-written walk before it stops early at constructs outside
+ * names. The hand-written walk before it stops early at constructs outside
  * JSON-compatible flow; this check makes the boundary exact, so a number
- * finding is confirmed only where a real parser reads the container. JSON.parse
+ * finding is confirmed only where a real parser reads that number. JSON.parse
  * never sees a long string literal in key position (see parsesAsJson). YAML's
  * indentation rules relative to an enclosing block are not applied, since the
  * container is read alone.
  */
-function readsAsFlow(text: string): boolean {
+function confirmsNumbers(text: string, candidates: readonly number[]): boolean {
   if (parsesAsJson(text)) return true;
   yamlParser ??= requireParser("yaml") as typeof import("yaml");
   // The parser's own duplicate-key check compares each key with every earlier one (quadratic); repeatsKey is one pass.
   const document = yamlParser.parseDocument(text, { strict: true, uniqueKeys: false, prettyErrors: false });
-  return document.errors.length === 0 && !repeatsKey(yamlParser, document.contents);
+  return document.errors.length === 0 && !repeatsKey(yamlParser, document.contents) && readsNumberAt(yamlParser, document.contents, candidates);
+}
+
+/** Whether the parser reads a numeric scalar starting at one of the offsets. */
+function readsNumberAt(yaml: typeof import("yaml"), root: unknown, offsets: readonly number[]): boolean {
+  const starts = new Set(offsets);
+  for (const node of yamlNodes(yaml, root)) {
+    if (yaml.isScalar(node) && typeof node.value === "number" && starts.has(node.range![0])) return true;
+  }
+  return false;
+}
+
+/** Every node of a YAML tree, keys included (pairs outside mappings, as in `!!pairs`, too), through an explicit stack. */
+function* yamlNodes(yaml: typeof import("yaml"), root: unknown): Generator<unknown> {
+  const pending: unknown[] = [root];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    yield node;
+    if (yaml.isMap(node) || yaml.isSeq(node)) {
+      for (const item of node.items) pending.push(item);
+    } else if (yaml.isPair(node)) {
+      pending.push(node.key, node.value);
+    }
+  }
 }
 
 /**
@@ -1289,17 +1319,8 @@ function shrinkLongStrings(text: string): string | undefined {
  * at any depth.
  */
 function repeatsKey(yaml: typeof import("yaml"), root: unknown): boolean {
-  const pending: unknown[] = [root];
-  while (pending.length > 0) {
-    const node = pending.pop();
-    if (yaml.isMap(node)) {
-      if (mapRepeatsKey(yaml, node, pending)) return true;
-    } else if (yaml.isSeq(node)) {
-      for (const item of node.items) pending.push(item);
-    } else if (yaml.isPair(node)) {
-      // A pair outside a mapping (a `!!pairs` or `!!omap` entry) holds collections to check too.
-      pending.push(node.key, node.value);
-    }
+  for (const node of yamlNodes(yaml, root)) {
+    if (yaml.isMap(node) && mapRepeatsKey(yaml, node)) return true;
   }
   return false;
 }
@@ -1313,11 +1334,11 @@ function repeatsKey(yaml: typeof import("yaml"), root: unknown): boolean {
  */
 const LONG_KEY = 1_024;
 
-/** Whether one mapping repeats a key; its keys and values join the caller's pending nodes. */
-function mapRepeatsKey(yaml: typeof import("yaml"), map: import("yaml").YAMLMap, pending: unknown[]): boolean {
+/** Whether one mapping repeats a key. */
+function mapRepeatsKey(yaml: typeof import("yaml"), map: import("yaml").YAMLMap): boolean {
   const keys = new Set<unknown>();
   const longKeys = new Set<string>();
-  for (const { key, value } of map.items) {
+  for (const { key } of map.items) {
     const identity = yaml.isScalar(key) ? key.value : key;
     const long = typeof identity === "string" && identity.length >= LONG_KEY;
     const seen = long ? longKeys : keys;
@@ -1325,7 +1346,6 @@ function mapRepeatsKey(yaml: typeof import("yaml"), map: import("yaml").YAMLMap,
     const entry = long ? createHash("sha256").update(identity, "utf16le").digest("base64") : identity;
     if (seen.has(entry)) return true;
     seen.add(entry);
-    pending.push(key, value);
   }
   return false;
 }
@@ -3015,4 +3035,4 @@ export function acceptsSecretMatch(rule: SecretRule, match: RegExpMatchArray): b
 }
 
 /** Internal scanners exposed for unit tests only; not part of any public surface. */
-export const _testOnly = { leadingReferencesEnd, readsAsFlow, repeatsKey };
+export const _testOnly = { leadingReferencesEnd, parsesAsJson, repeatsKey, confirmsNumbers };

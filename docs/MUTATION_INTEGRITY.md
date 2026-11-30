@@ -597,7 +597,10 @@ mismatched closer, or text or an enclosing string that ends first, means no
 finding. The closed container must also be a value, not a key (no separator
 colon follows it, as in `{"pin":[1]: 0}`), and, read on its own, a real
 parser must accept it: `JSON.parse`, or a strict YAML 1.2 parse (the `yaml`
-dependency, loaded on first use) that reports no error. The hand-written walk
+dependency, loaded on first use) that reports no error and reads one of the
+judged numbers as a numeric scalar at the same offset (a bare carriage return
+after digits belongs to a YAML plain scalar, so there the value is a string,
+while JSON reads the carriage return as whitespace). The hand-written walk
 stops early at constructs outside JSON-compatible flow; the parse makes the
 boundary exact, so YAML's own rules apply too: no empty entries, one colon per
 entry, the implicit key of a single-pair entry in a flow sequence on one line
@@ -622,7 +625,9 @@ so JSON verdicts hold exactly (repeated names, any JSON whitespace, nesting
 deeper than the YAML parser reads). The whole confirmation path (walk, parse,
 key check) is linear in the container's length. YAML's indentation rules relative to
 an enclosing block are not applied, since the container is read alone. A seeded property in the spec checks that, in nested
-flow text neither parser reads, a number never adds a finding. The number walk stops at that construct
+flow text neither parser reads, a number never adds a finding, and that
+readable YAML-only text reports a number finding only where its parsed
+payload does. The number walk stops at that construct
 without a finding, so inside a walked container YAML-only syntax may hide a
 number but never creates or names one, and the walks stay linear. A walk that
 ends without a finding, at such a construct, at a mismatched closer or at the
