@@ -1202,7 +1202,7 @@ function isSeparatorColon(content: string, index: number, walk: NumberWalk): boo
 function numberTokenStep(content: string, index: number, walk: NumberWalk): { end: number; judge: boolean; yamlOnly: boolean } {
   const character = content[index];
   const startsToken = walk.tokenStart < 0;
-  // A quote opens a string only where it opens the token; inside a plain scalar (`pin's`) it is data.
+  // A quote opens a string only where it opens the token.
   if (startsToken && (character === "\"" || character === "'")) {
     const end = endOfQuoted(content, index);
     const text = quotedTokenText(content.slice(index, end), content[end]);
@@ -1212,8 +1212,9 @@ function numberTokenStep(content: string, index: number, walk: NumberWalk): { en
     walk.valueStart = false;
     return { end, judge: false, yamlOnly: text === undefined };
   }
-  // JSON never has a backslash outside a string: escaped text read raw is not JSON structure.
-  if (character === "\\") return { end: index + 1, judge: false, yamlOnly: true };
+  // JSON never has a backslash outside a string, nor a quote inside a bare token (`pin's`, `item-"x`):
+  // escaped text read raw, or a quote the text lexer may pair differently, is not JSON structure.
+  if (character === "\\" || character === "\"" || character === "'") return { end: index + 1, judge: false, yamlOnly: true };
   if (startsToken) walk.tokenStart = index;
   walk.quotedKey = undefined;
   const reads = walk.valueStart && startsToken && !isNumericMetadataKey(walk.memberKey ?? "");

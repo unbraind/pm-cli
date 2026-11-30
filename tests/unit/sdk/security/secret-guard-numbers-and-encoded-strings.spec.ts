@@ -180,10 +180,8 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
   });
 
   it("reads key tokens the way YAML flow spells them", () => {
-    // An empty key before a separator colon, and a plain key holding a quote, still name a member.
+    // An empty key before a separator colon still names a member.
     expect(textRules(`{${PASSWORD}: {: ${NINE}}}`)).toEqual(["password_assignment"]);
-    expect(textRules(`{${PASSWORD}: {pin"x": ${NINE}}}`)).toEqual(["password_assignment"]);
-    expect(textRules(`{${PASSWORD}: {pin's: ${NINE}}}`)).toEqual(["password_assignment"]);
     // An unterminated quoted key runs to the end of the text, so nothing after it is a value.
     expect(textRules(`{${PASSWORD}: {'pin: ${NINE}}}`)).toEqual([]);
     // A quoted key folded over a line break is YAML-only syntax, so its member's number is not judged.
@@ -216,6 +214,9 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     ["a value with an escape only YAML defines", `{${PASSWORD}: ["a\\x62", ${NINE}]}`],
     ["a single-quoted value folded over a line break", `{${PASSWORD}: ['a\n b', ${NINE}]}`],
     ["escaped quotes read raw after a plain key holding an apostrophe", `{pin's: "api_key: [\\"x, ${NINE}, y\\"]"}`],
+    ["a plain key holding an apostrophe", `{${PASSWORD}: {pin's: ${NINE}}}`],
+    ["a plain key holding a double quote", `{${PASSWORD}: {pin"x": ${NINE}}}`],
+    ["a quote the text lexer distrusts after an apostrophe", `{pin's: 0, note: ["${PASSWORD}: [x", ${NINE}]}`],
     ["a mismatched closer", `${PASSWORD}: [${NINE}}`],
     ["a mismatched closer after a quoted key", `{"${PASSWORD}":[${NINE}}`],
     ["a YAML-only escape in a later value", `{${PASSWORD}: [${NINE}, "\\x41"]}`],

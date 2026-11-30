@@ -568,14 +568,15 @@ stay unjudged. A value starts after an array opener, a separator, or a colon
 that YAML flow reads as a separator: one after a quoted key (`"pin":1`) or one
 before a blank (`pin: 1`, also as an implicit mapping inside an array), so the
 digits after a colon inside a plain scalar (`{ref:2026…}`, `[ref:2026…]`) are
-not a value; a quote inside a plain key (`pin's`) is data. A container that
+not a value. A container that
 holds a construct only YAML has is not judged for numbers at all: a
 blank-separated comment, an anchor, alias or tag, an explicit key (`?` before
 a blank, a delimiter, an opener or the end), a collection used as a key, a doubled quote
 inside a single-quoted string, a quoted string folded over a line break, a
-double-quoted string with an escape JSON does not define, or a backslash
-outside a string (JSON never has one there, so escaped text read raw is not
-structure). A single-quoted string that holds a backslash also stops the walk,
+double-quoted string with an escape JSON does not define, a backslash outside
+a string, or a quote inside a bare token (`pin's`, `item-"x`): JSON has neither,
+so escaped text read raw, or a quote the text lexer may pair differently, is
+never read as structure. A single-quoted string that holds a backslash also stops the walk,
 because YAML reads the backslash literally and Python reads it as an escape,
 so the two dialects disagree on where the string ends. A number is reported
 only once the container it sits in closes with its matching closer: a
