@@ -301,7 +301,10 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     const tokens = ["[", "]", "{", "}", ", ", ",", ": ", ":", " ", "\"a\"", "'a'", "a", "1", "\"k\": ", "k: ", "\"\": ", "x y", "@", "- ", "#", "\n---\n"];
     // The number sits only between delimiters, so replacing it cannot change what a string reading sees.
     const wrappers = [
-      `{"${PASSWORD}": [${NINE}, %]}`, `{"${PASSWORD}": [%, ${NINE}]}`, `{"${PASSWORD}": {"pin": ${NINE}, "x": %}}`, `{${PASSWORD}: [%, k: ${NINE}]}`,
+      (value: string) => `{"${PASSWORD}": [${NINE}, ${value}]}`,
+      (value: string) => `{"${PASSWORD}": [${value}, ${NINE}]}`,
+      (value: string) => `{"${PASSWORD}": {"pin": ${NINE}, "x": ${value}}}`,
+      (value: string) => `{${PASSWORD}: [${value}, k: ${NINE}]}`,
     ];
     // MINSTD: every product stays below 2^53, so no low bits are rounded away.
     let seed = 1802;
@@ -330,7 +333,7 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
       if (!nests(value)) continue;
       // The wrapper's container is the walked one, since the value's own collections nest inside it.
       const wrapper = next(wrappers.length);
-      const text = wrappers[wrapper]!.replace("%", value);
+      const text = wrappers[wrapper]!(value);
       if (parses(text)) {
         judged += textRules(text).length > 0 ? 1 : 0;
         continue;
