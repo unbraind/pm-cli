@@ -6,6 +6,7 @@
  * pm-8oetjo (the jwt_like_token scan is linear with the pattern's exact matches).
  */
 import { describe, expect, it } from "vitest";
+import { parseDocument } from "yaml";
 import { scanMutationSecrets } from "../../../../src/sdk/mutation-guard.js";
 import { SECRET_RULES, createSecretDecodedText, findSecretRuleMatches, type SecretRule, type SecretRuleMatch } from "../../../../src/core/shared/secret-rules.js";
 import { renderPmCommand } from "../../../../src/core/shared/command-line.js";
@@ -276,9 +277,65 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     ["a second separator colon in a plain object member", `{${PASSWORD}: {x: y: ${NINE}}}`],
     ["a second separator colon in an array element", `{"${PASSWORD}": ["a": "b": ${NINE}]}`],
     ["a second separator colon in a plain array element", `{${PASSWORD}: [a: b: ${NINE}]}`],
+    ["an empty entry before the number", `{"${PASSWORD}":[,${NINE}]}`],
+    ["a repeated comma after the number", `{"${PASSWORD}":[${NINE},,0]}`],
+    ["an empty member before the number", `{${PASSWORD}: {, pin: ${NINE}}}`],
+    ["a collection followed by a separator colon", `{"${PASSWORD}":[${NINE}]: 0}`],
+    ["a scalar starting with a reserved indicator", `{"${PASSWORD}":[${NINE}, @name]}`],
+    ["a block sequence entry", `{"${PASSWORD}":[${NINE}, - item]}`],
+    ["a comment marker right after a comma", `{"${PASSWORD}":[${NINE},#x]}`],
+    ["a document start marker", `{"${PASSWORD}":[${NINE},\n---\n0]}`],
+    ["a document end marker", `{"${PASSWORD}":[${NINE},\n...\n0]}`],
+    ["duplicate keys only YAML spells", `{"${PASSWORD}":{pin: ${NINE}, 'pin': 0}}`],
+    ["a multi-line implicit key", `{"${PASSWORD}":["pin"\n : ${NINE}]}`],
+    // A key of references, which the string reading never judges as a value, YAML limits to 1,024 characters.
+    ["an implicit key over 1,024 characters", `{"${PASSWORD}":["${"$".concat("{X}").repeat(260)}": ${NINE}]}`],
     ["a collection right after an object value", `{"${PASSWORD}":{"pin": ${NINE}, "x": {} []}}`],
   ])("does not judge numbers in a container holding %s", (_construct, text) => {
     expect(textRules(text)).toEqual([]);
+  });
+
+  it("adds no finding from a number in flow text that neither JSON nor YAML reads (seeded)", () => {
+    const tokens = ["[", "]", "{", "}", ", ", ",", ": ", ":", " ", "\"a\"", "'a'", "a", "1", "\"k\": ", "k: ", "\"\": ", "x y", "@", "- ", "#", "\n---\n"];
+    // The number sits only between delimiters, so replacing it cannot change what a string reading sees.
+    const wrappers = [
+      `{"${PASSWORD}": [${NINE}, %]}`, `{"${PASSWORD}": [%, ${NINE}]}`, `{"${PASSWORD}": {"pin": ${NINE}, "x": %}}`, `{${PASSWORD}: [%, k: ${NINE}]}`,
+    ];
+    let seed = 1802;
+    const next = (bound: number) => (seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) % bound;
+    const nests = (value: string) => {
+      const closers: string[] = [];
+      for (const character of value) {
+        if (character === "[" || character === "{") closers.push(character === "[" ? "]" : "}");
+        else if ((character === "]" || character === "}") && closers.pop() !== character) return false;
+      }
+      return closers.length === 0;
+    };
+    const parses = (text: string) => {
+      try {
+        JSON.parse(text);
+        return true;
+      } catch {
+        return parseDocument(text, { strict: true, uniqueKeys: true, prettyErrors: false }).errors.length === 0;
+      }
+    };
+    let unreadable = 0;
+    let judged = 0;
+    while (unreadable < 1_500) {
+      let value = "";
+      for (let count = 1 + next(7); count > 0; count -= 1) value += tokens[next(tokens.length)];
+      if (!nests(value)) continue;
+      // The wrapper's container is the walked one, since the value's own collections nest inside it.
+      const text = wrappers[next(wrappers.length)]!.replace("%", value);
+      if (parses(text)) {
+        judged += textRules(text).length > 0 ? 1 : 0;
+        continue;
+      }
+      unreadable += 1;
+      expect(textRules(text), text).toEqual(textRules(text.replaceAll(`${NINE}`, "1")));
+    }
+    // The generator also reaches readable text whose number is judged.
+    expect(judged).toBeGreaterThan(100);
   });
 
   it("walks inside a single-quoted shell word whose backslashes are literal", () => {
@@ -299,6 +356,12 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     // Separated by commas, adjacent collections and strings are ordinary values.
     expect(textRules(`{"${PASSWORD}":[${NINE}, [], {}, "a", [] ]}`)).toEqual(["password_assignment"]);
     expect(textRules(`{"${PASSWORD}":{"x": {}, "pin": ${NINE}, "y": "a" }}`)).toEqual(["password_assignment"]);
+    // What JSON or YAML flow reads stays judged: duplicate JSON names, indicator characters inside plain
+    // scalars, an empty value or key, and a trailing comma.
+    expect(textRules(`{"${PASSWORD}":{"pin": ${NINE}, "pin": 0}}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{"${PASSWORD}":[x@y, -item, x#y, ${NINE}]}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: {a: , b: ${NINE}, : 1}}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{"${PASSWORD}":[${NINE}, ]}`)).toEqual(["password_assignment"]);
     // One separator colon per member or implicit array mapping, and colons inside plain scalars, stay ordinary.
     expect(textRules(`{${PASSWORD}: [a: 1, b: ${NINE}, url: http://x]}`)).toEqual(["password_assignment"]);
     expect(textRules(`{"${PASSWORD}": {"x": {"y": 1}, "z": ${NINE}}}`)).toEqual(["password_assignment"]);

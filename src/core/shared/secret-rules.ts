@@ -3,6 +3,7 @@
  * Single credential and private-context detector inventory for mutation preflight
  * and repository scanning. Diagnostics must never include matched text.
  */
+import { createRequire } from "node:module";
 /** Safe transformation identities; neither original nor decoded values escape. */
 export type SecretNormalizationKind = "percent_decode" | "json_unescape" | "unicode_fold";
 
@@ -1159,7 +1160,9 @@ interface NumberWalk {
  * numbers: the walk stops at that construct without
  * a finding, so YAML-only syntax never creates or names a number finding and
  * walks started after it never overlap this one. A number whose member name,
- * decoded, is numeric metadata (see isNumericMetadataKey) is not judged.
+ * decoded, is numeric metadata (see isNumericMetadataKey) is not judged, and
+ * a finding is confirmed only when the closed container reads as JSON or YAML
+ * flow on its own (see settleNumberWalk and readsAsFlow).
  */
 function walkNumbers(
   content: string,
@@ -1174,7 +1177,7 @@ function walkNumbers(
   for (let index = start; index < content.length; index += 1) {
     if (isBlank(content[index])) continue;
     const structure = startsYamlOnlyToken(content, index, walk) ? "yaml" : numberStructureStep(content, index, walk);
-    if (structure === "yaml" || structure === "end") return settleNumberWalk(walk, structure, index);
+    if (structure === "yaml" || structure === "end") return settleNumberWalk(content, start, walk, structure, index);
     if (structure === "structure") continue;
     const token = numberTokenStep(content, index, walk);
     if (token.yamlOnly) return { found: false, end: index };
@@ -1185,9 +1188,42 @@ function walkNumbers(
   return { found: false, end: content.length };
 }
 
-/** The number walk's verdict where it stops: a finding counts only when its container closed JSON-compatible. */
-function settleNumberWalk(walk: NumberWalk, stop: "yaml" | "end", index: number): { found: boolean; end: number } {
-  return stop === "end" ? { found: walk.found, end: index + 1 } : { found: false, end: index };
+/**
+ * The number walk's verdict where it stops. A finding counts only when the
+ * walked container closed with its matching closer, is a value rather than a
+ * key (no separator colon follows it, as in `{"pin":[1]: 0}`), and reads as
+ * JSON or YAML flow on its own (see readsAsFlow).
+ */
+function settleNumberWalk(content: string, start: number, walk: NumberWalk, stop: "yaml" | "end", index: number): { found: boolean; end: number } {
+  if (stop === "yaml") return { found: false, end: index };
+  const found = walk.found && !colonFollows(content, index) && readsAsFlow(content.slice(start, index + 1));
+  return { found, end: index + 1 };
+}
+
+/** Loads the YAML parser on first use, so a scan that confirms no number never loads it. */
+const requireParser = createRequire(import.meta.url);
+let yamlParser: typeof import("yaml") | undefined;
+
+/**
+ * Whether a walked container, read on its own, is JSON or YAML flow: JSON.parse
+ * accepts it, or a strict YAML 1.2 parse reports no error (YAML rejects, among
+ * others, empty entries, a second colon in one entry, multi-line or over-long
+ * implicit keys, scalars starting with a reserved indicator, document markers
+ * and duplicate keys; JSON accepts duplicate names). The hand-written walk
+ * before it stops early at constructs outside JSON-compatible flow; this check
+ * makes the boundary exact, so a number finding is confirmed only where a
+ * real parser reads the container. YAML's indentation rules relative to an
+ * enclosing block are not applied, since the container is read alone.
+ */
+function readsAsFlow(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    // Not JSON; YAML flow may still read it.
+  }
+  yamlParser ??= requireParser("yaml") as typeof import("yaml");
+  return yamlParser.parseDocument(text, { strict: true, uniqueKeys: true, prettyErrors: false }).errors.length === 0;
 }
 
 /** Whether `index` starts a token only YAML has: a blank-separated comment, an anchor, alias or tag, or an explicit key (`? `). */
@@ -1224,29 +1260,47 @@ function colonFollows(content: string, index: number): boolean {
  */
 function numberStructureStep(content: string, index: number, walk: NumberWalk): "structure" | "end" | "yaml" | undefined {
   const character = content[index]!;
-  const { closers } = walk;
   if (character === "[" || character === "{") return openNumberContainer(character, walk);
   if (character === "]" || character === "}") return closeNumberContainer(content, index, walk);
-  if (character === ",") {
-    walk.inKey = closers.at(-1) === "}";
-    walk.valueStart = closers.at(-1) === "]";
-    walk.colonSeen = false;
-  } else if (character === ":" && isSeparatorColon(content, index, walk)) {
-    // A second separator in one member or element is a mapping where a value belongs: YAML-only.
-    if (walk.colonSeen) return "yaml";
-    const key = walk.quotedKey !== undefined ? walk.quotedKey : walk.tokenStart < 0 ? "" : content.slice(walk.tokenStart, walk.tokenEnd);
-    // A bare YAML 1.1 merge key (`<<`) merges defaults a later member may override: YAML-only.
-    if (walk.quotedKey === undefined && key === "<<") return "yaml";
-    resetNumberToken(walk);
-    walk.memberKey = key;
-    walk.inKey = false;
-    walk.valueStart = true;
-    walk.colonSeen = true;
-    return "structure";
-  } else {
-    return undefined;
-  }
+  if (character === ",") return numberSeparatorStep(walk);
+  if (character === ":" && isSeparatorColon(content, index, walk)) return numberColonStep(content, walk);
+  return undefined;
+}
+
+/**
+ * A comma ends an array entry or object member. Right after an opener or
+ * another comma there is none to end (`[, 1]`, `[1,, 2]`, `{, a: 1}`): an
+ * empty entry neither JSON nor YAML flow allows, so the walk stops. An empty
+ * value after a colon (`{a: , b: 1}`) and a key with no colon (`{a, b: 1}`)
+ * are YAML flow, which reads them as null.
+ */
+function numberSeparatorStep(walk: NumberWalk): "structure" | "yaml" {
+  const emptyEntry = walk.inKey ? walk.tokenStart < 0 : walk.valueStart && !walk.colonSeen;
+  if (emptyEntry) return "yaml";
+  const inObject = walk.closers.at(-1) === "}";
   resetNumberToken(walk);
+  walk.inKey = inObject;
+  walk.valueStart = !inObject;
+  walk.colonSeen = false;
+  return "structure";
+}
+
+/**
+ * A separator colon follows a member's key, once per object member or array
+ * element: a second one is a mapping where a value belongs (`{a: b: 1}`),
+ * which neither JSON nor YAML flow allows, so the walk stops. An empty key
+ * before it (`{: 1}`) is YAML flow and still names a member.
+ */
+function numberColonStep(content: string, walk: NumberWalk): "structure" | "yaml" {
+  if (walk.colonSeen) return "yaml";
+  const key = walk.quotedKey ?? (walk.tokenStart < 0 ? "" : content.slice(walk.tokenStart, walk.tokenEnd));
+  // A bare YAML 1.1 merge key (`<<`) merges defaults a later member may override: YAML-only.
+  if (walk.quotedKey === undefined && key === "<<") return "yaml";
+  resetNumberToken(walk);
+  walk.memberKey = key;
+  walk.inKey = false;
+  walk.valueStart = true;
+  walk.colonSeen = true;
   return "structure";
 }
 
@@ -1266,7 +1320,7 @@ function openNumberContainer(character: "[" | "{", walk: NumberWalk): "structure
   return "structure";
 }
 
-/** Close a container in the number walk: `end` for the walked container (or a mismatch), `yaml` for a collection used as a key. */
+/** Close a container in the number walk: `end` for the walked container, `yaml` for a mismatched closer or a collection used as a key. */
 function closeNumberContainer(content: string, index: number, walk: NumberWalk): "structure" | "end" | "yaml" {
   if (walk.closers.pop() !== content[index]) return "yaml";
   if (walk.closers.length === 0) return "end";
