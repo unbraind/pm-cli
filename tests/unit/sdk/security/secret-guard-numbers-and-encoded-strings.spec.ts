@@ -8,7 +8,9 @@
 import { describe, expect, it } from "vitest";
 import { parseDocument } from "yaml";
 import { scanMutationSecrets } from "../../../../src/sdk/mutation-guard.js";
-import { SECRET_RULES, createSecretDecodedText, findSecretRuleMatches, type SecretRule, type SecretRuleMatch } from "../../../../src/core/shared/secret-rules.js";
+import {
+  SECRET_RULES, _testOnly, createSecretDecodedText, findSecretRuleMatches, type SecretRule, type SecretRuleMatch,
+} from "../../../../src/core/shared/secret-rules.js";
 import { renderPmCommand } from "../../../../src/core/shared/command-line.js";
 import { createScriptHarness } from "../../../helpers/scriptModule.js";
 
@@ -301,8 +303,9 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     const wrappers = [
       `{"${PASSWORD}": [${NINE}, %]}`, `{"${PASSWORD}": [%, ${NINE}]}`, `{"${PASSWORD}": {"pin": ${NINE}, "x": %}}`, `{${PASSWORD}: [%, k: ${NINE}]}`,
     ];
+    // MINSTD: every product stays below 2^53, so no low bits are rounded away.
     let seed = 1802;
-    const next = (bound: number) => (seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) % bound;
+    const next = (bound: number) => (seed = (seed * 48_271) % 2_147_483_647) % bound;
     const nests = (value: string) => {
       const closers: string[] = [];
       for (const character of value) {
@@ -319,23 +322,46 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
         return parseDocument(text, { strict: true, uniqueKeys: true, prettyErrors: false }).errors.length === 0;
       }
     };
-    let unreadable = 0;
+    const unreadable = wrappers.map(() => 0);
     let judged = 0;
-    while (unreadable < 1_500) {
+    while (unreadable.reduce((sum, count) => sum + count, 0) < 1_500) {
       let value = "";
       for (let count = 1 + next(7); count > 0; count -= 1) value += tokens[next(tokens.length)];
       if (!nests(value)) continue;
       // The wrapper's container is the walked one, since the value's own collections nest inside it.
-      const text = wrappers[next(wrappers.length)]!.replace("%", value);
+      const wrapper = next(wrappers.length);
+      const text = wrappers[wrapper]!.replace("%", value);
       if (parses(text)) {
         judged += textRules(text).length > 0 ? 1 : 0;
         continue;
       }
-      unreadable += 1;
+      unreadable[wrapper]! += 1;
       expect(textRules(text), text).toEqual(textRules(text.replaceAll(`${NINE}`, "1")));
     }
-    // The generator also reaches readable text whose number is judged.
+    // Every wrapper contributes unreadable text, and the generator also reaches readable text whose number is judged.
+    for (const count of unreadable) expect(count).toBeGreaterThan(200);
     expect(judged).toBeGreaterThan(100);
+  });
+
+  it("judges YAML keys for repeats as the parser does, in one pass", () => {
+    const { readsAsFlow } = _testOnly;
+    // JSON keeps duplicate names; YAML compares scalar keys by value, so plain and quoted spellings repeat.
+    expect(readsAsFlow(`{"a": 1, "a": 2}`)).toBe(true);
+    expect(readsAsFlow(`{a: 1, 'a': 2}`)).toBe(false);
+    expect(readsAsFlow(`{: 1, : 2}`)).toBe(false);
+    expect(readsAsFlow(`[{a: 1}, {a: 2}, a: 3, a: 4]`)).toBe(true);
+    expect(readsAsFlow(`{a: {b: 1, b: 2}}`)).toBe(false);
+    // A number and a string with the same digits are different keys; collection keys compare by identity.
+    expect(readsAsFlow(`{1: a, "1": b}`)).toBe(true);
+    expect(readsAsFlow(`{[1]: a, [1]: b}`)).toBe(true);
+    // Not-a-number keys count as repeats, which only withholds a finding.
+    expect(readsAsFlow(`{.nan: 1, .NaN: 2}`)).toBe(false);
+  });
+
+  it("confirms a number in a wide YAML-only map in linear time", () => {
+    const map = (fields: number) => `{${PASSWORD}: {${Array.from({ length: fields }, (_, field) => `k${field}: ${field}, `).join("")}pin: ${NINE}}}`;
+    expect(textRules(map(4_000))).toEqual(["password_assignment"]);
+    expect(growth((fields) => textRules(map(fields)), 1_000)).toBeLessThan(LINEAR_GROWTH);
   });
 
   it("walks inside a single-quoted shell word whose backslashes are literal", () => {

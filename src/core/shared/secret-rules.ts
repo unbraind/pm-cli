@@ -1206,14 +1206,16 @@ let yamlParser: typeof import("yaml") | undefined;
 
 /**
  * Whether a walked container, read on its own, is JSON or YAML flow: JSON.parse
- * accepts it, or a strict YAML 1.2 parse reports no error (YAML rejects, among
- * others, empty entries, a second colon in one entry, multi-line or over-long
- * implicit keys, scalars starting with a reserved indicator, document markers
- * and duplicate keys; JSON accepts duplicate names). The hand-written walk
- * before it stops early at constructs outside JSON-compatible flow; this check
- * makes the boundary exact, so a number finding is confirmed only where a
- * real parser reads the container. YAML's indentation rules relative to an
- * enclosing block are not applied, since the container is read alone.
+ * accepts it, or a strict YAML 1.2 parse reports no error and no mapping
+ * repeats a key (YAML rejects, among others, empty entries, a second colon in
+ * one entry, an implicit key of a single-pair entry in a flow sequence that
+ * spans lines or exceeds 1,024 characters, scalars starting with a reserved
+ * indicator, document markers and duplicate keys; JSON accepts duplicate
+ * names). The hand-written walk before it stops early at constructs outside
+ * JSON-compatible flow; this check makes the boundary exact, so a number
+ * finding is confirmed only where a real parser reads the container. YAML's
+ * indentation rules relative to an enclosing block are not applied, since the
+ * container is read alone.
  */
 function readsAsFlow(text: string): boolean {
   try {
@@ -1223,7 +1225,41 @@ function readsAsFlow(text: string): boolean {
     // Not JSON; YAML flow may still read it.
   }
   yamlParser ??= requireParser("yaml") as typeof import("yaml");
-  return yamlParser.parseDocument(text, { strict: true, uniqueKeys: true, prettyErrors: false }).errors.length === 0;
+  // The parser's own duplicate-key check compares each key with every earlier one (quadratic); repeatsKey is one pass.
+  const document = yamlParser.parseDocument(text, { strict: true, uniqueKeys: false, prettyErrors: false });
+  return document.errors.length === 0 && !repeatsKey(yamlParser, document.contents);
+}
+
+/**
+ * Whether a YAML mapping in the tree repeats a key, judged as the parser's
+ * own check judges keys (a scalar by its value, anything else by identity),
+ * with one set per mapping and an explicit stack, so the check is linear and
+ * any depth is safe. `.nan` keys count as repeats, which only withholds a
+ * finding.
+ */
+function repeatsKey(yaml: typeof import("yaml"), root: unknown): boolean {
+  const pending: unknown[] = [root];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (yaml.isMap(node)) {
+      if (mapRepeatsKey(yaml, node, pending)) return true;
+    } else if (yaml.isSeq(node)) {
+      for (const item of node.items) pending.push(item);
+    }
+  }
+  return false;
+}
+
+/** Whether one mapping repeats a key; its values join the caller's pending nodes. */
+function mapRepeatsKey(yaml: typeof import("yaml"), map: import("yaml").YAMLMap, pending: unknown[]): boolean {
+  const keys = new Set<unknown>();
+  for (const { key, value } of map.items) {
+    const identity = yaml.isScalar(key) ? `${typeof key.value}:${String(key.value)}` : key;
+    if (keys.has(identity)) return true;
+    keys.add(identity);
+    pending.push(value);
+  }
+  return false;
 }
 
 /** Whether `index` starts a token only YAML has: a blank-separated comment, an anchor, alias or tag, or an explicit key (`? `). */
@@ -2911,4 +2947,4 @@ export function acceptsSecretMatch(rule: SecretRule, match: RegExpMatchArray): b
 }
 
 /** Internal scanners exposed for unit tests only; not part of any public surface. */
-export const _testOnly = { leadingReferencesEnd };
+export const _testOnly = { leadingReferencesEnd, readsAsFlow };

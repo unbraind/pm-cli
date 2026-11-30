@@ -599,12 +599,16 @@ colon follows it, as in `{"pin":[1]: 0}`), and, read on its own, a real
 parser must accept it: `JSON.parse`, or a strict YAML 1.2 parse (the `yaml`
 dependency, loaded on first use) that reports no error. The hand-written walk
 stops early at constructs outside JSON-compatible flow; the parse makes the
-boundary exact, so YAML's own rules apply too (no empty entries, one colon per
-entry, implicit keys on one line and at most 1,024 characters, no scalar
-starting with a reserved indicator such as `@` or `- `, no document markers,
-unique keys), while a JSON text with duplicate names still counts. YAML's
-indentation rules relative to an enclosing block are not applied, since the
-container is read alone. A seeded property in the spec checks that, in nested
+boundary exact, so YAML's own rules apply too: no empty entries, one colon per
+entry, the implicit key of a single-pair entry in a flow sequence on one line
+and at most 1,024 characters (YAML sets no such limit for keys inside a flow
+mapping), no scalar starting with a reserved indicator such as `@` or `- `, no
+document markers, and unique keys, while a JSON text with duplicate names
+still counts. Key uniqueness is checked in one pass with a set per mapping,
+judging keys as the parser does (a scalar by its value), since the parser's
+own check compares each key with every earlier one; a `.nan` key counts as a
+repeat, which only withholds a finding. YAML's indentation rules relative to
+an enclosing block are not applied, since the container is read alone. A seeded property in the spec checks that, in nested
 flow text neither parser reads, a number never adds a finding. The number walk stops at that construct
 without a finding, so inside a walked container YAML-only syntax may hide a
 number but never creates or names one, and the walks stay linear. A walk that
