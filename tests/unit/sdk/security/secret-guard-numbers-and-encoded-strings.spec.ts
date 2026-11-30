@@ -269,6 +269,13 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     ["a collection right after a quoted string", `{"${PASSWORD}":[${NINE}, "a" []]}`],
     ["a token right after a collection", `{"${PASSWORD}":[${NINE}, [] x]}`],
     ["a token right after a quoted string", `{"${PASSWORD}":[${NINE}, "a" b]}`],
+    ["a quoted string right after a collection", `{"${PASSWORD}":[${NINE}, [] "a"]}`],
+    ["a single-quoted string right after a collection", `{${PASSWORD}: [${NINE}, {} 'a']}`],
+    ["a quoted string right after a spaced quoted string", `{"${PASSWORD}":[${NINE}, "a" "b"]}`],
+    ["a second separator colon in an object member", `{"${PASSWORD}": {"x": "y": ${NINE}}}`],
+    ["a second separator colon in a plain object member", `{${PASSWORD}: {x: y: ${NINE}}}`],
+    ["a second separator colon in an array element", `{"${PASSWORD}": ["a": "b": ${NINE}]}`],
+    ["a second separator colon in a plain array element", `{${PASSWORD}: [a: b: ${NINE}]}`],
     ["a collection right after an object value", `{"${PASSWORD}":{"pin": ${NINE}, "x": {} []}}`],
   ])("does not judge numbers in a container holding %s", (_construct, text) => {
     expect(textRules(text)).toEqual([]);
@@ -292,6 +299,9 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     // Separated by commas, adjacent collections and strings are ordinary values.
     expect(textRules(`{"${PASSWORD}":[${NINE}, [], {}, "a", [] ]}`)).toEqual(["password_assignment"]);
     expect(textRules(`{"${PASSWORD}":{"x": {}, "pin": ${NINE}, "y": "a" }}`)).toEqual(["password_assignment"]);
+    // One separator colon per member or implicit array mapping, and colons inside plain scalars, stay ordinary.
+    expect(textRules(`{${PASSWORD}: [a: 1, b: ${NINE}, url: http://x]}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{"${PASSWORD}": {"x": {"y": 1}, "z": ${NINE}}}`)).toEqual(["password_assignment"]);
   });
 
   it("still judges strings in such containers as main does", () => {
