@@ -366,6 +366,9 @@ const CREDENTIAL_VALUE = new RegExp(
 );
 const HIGH_ENTROPY_VALUE = /["']?([A-Za-z0-9+/=_-]{24,})/;
 
+/** The JWT-like token pattern; its linear scan (findJwtLikeTokenMatches) applies only while a rule keeps this exact pattern. */
+const JWT_LIKE_TOKEN = /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g;
+
 /** Canonical patterns; repository exemptions never exempt mutation payloads. */
 export const SECRET_RULES = [
   { name: "private-key", mutationRule: "private_key", category: "credential", regex: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g },
@@ -381,7 +384,7 @@ export const SECRET_RULES = [
   { name: "openai-api-key", mutationRule: "openai_api_key", category: "credential", regex: /\bsk-(?!ant-)[A-Za-z0-9_-]{20,}\b/g },
   // Dot included for GitLab's newer routable PAT format (glpat-<base64>.<len>.<crc>).
   { name: "gitlab-token", mutationRule: "gitlab_token", category: "credential", regex: /\bglpat-[A-Za-z0-9_.-]{20,}\b/g },
-  { name: "jwt-like-token", mutationRule: "jwt_like_token", category: "credential", regex: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g },
+  { name: "jwt-like-token", mutationRule: "jwt_like_token", category: "credential", regex: JWT_LIKE_TOKEN },
   { name: "npm-auth-token-assignment", mutationRule: "npm_auth_token_assignment", category: "credential", regex: /_authToken\s*=\s*\S+/g },
   { name: "sentry-user-token", mutationRule: "sentry_user_token", category: "credential", regex: /\bsntryu_[A-Za-z0-9]{20,}\b/g },
   { name: "sentry-org-token", mutationRule: "sentry_org_token", category: "credential", regex: /\bsntrys_[A-Za-z0-9_-]{20,}\b/g },
@@ -508,7 +511,8 @@ function* ruleReadingMatches(rule: SecretRule, content: string): Generator<Secre
     yield* findPrivateHomePathMatches(content, rule.regex);
     return;
   }
-  if (rule.mutationRule === "jwt_like_token") {
+  // The linear scan reproduces the canonical pattern only; a customized pattern keeps the ordinary reading.
+  if (rule.regex.source === JWT_LIKE_TOKEN.source && rule.regex.flags === JWT_LIKE_TOKEN.flags) {
     yield* findJwtLikeTokenMatches(rule.regex, content);
     return;
   }

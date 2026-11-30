@@ -153,6 +153,8 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
   it("reads a colon as YAML flow does: a separator after a quoted key or before a blank", () => {
     // A plain scalar key with a null value, never a number.
     expect(textRules(`{${PASSWORD}: {ref:20261130120000}}`)).toEqual([]);
+    // A colon right before a flow indicator separates a plain key from its value.
+    expect(textRules(`{${PASSWORD}: {items:[${NINE}]}}`)).toEqual(["password_assignment"]);
     // An implicit single-pair mapping in a flow sequence, judged as its parsed payload is.
     expect(textRules(`{${PASSWORD}: [pin: ${NINE}]}`)).toEqual(["password_assignment"]);
     expect(payloadRules({ [PASSWORD]: [{ pin: NINE }] })).toEqual(["password_assignment"]);
@@ -481,6 +483,11 @@ describe("jwt_like_token scans in linear time with the pattern's exact matches (
   const rule = SECRET_RULES.find(({ mutationRule }) => mutationRule === "jwt_like_token")!;
   const patternMatches = (content: string) => [...content.matchAll(new RegExp(rule.regex.source, "g"))].map(({ index }) => index);
   const scannerMatches = (content: string) => [...findSecretRuleMatches(rule, content)].map(({ index }) => index);
+
+  it("keeps a customized pattern on the ordinary reading", () => {
+    const customized = { ...rule, regex: /SYNTHETIC_MARKER/g };
+    expect([...findSecretRuleMatches(customized, "x SYNTHETIC_MARKER y")]).toEqual([{ index: 2 }]);
+  });
 
   it("finishes runs of -eyJ prefixes that made the plain pattern quadratic", () => {
     const run = `-eyJ${"aaaaaaaaaa-eyJ".repeat(12_000)}`;

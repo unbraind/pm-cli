@@ -567,8 +567,9 @@ JSON-compatible subset of YAML flow. There a number (a JSON number, or a YAML
 decimal such as `+5`, `.5` or `5.`) must start where a value starts and a
 delimiter, a closer or the end must end it, so `abc123` and other bare tokens
 stay unjudged. A value starts after an array opener, a separator, or a colon
-that YAML flow reads as a separator: one after a quoted key (`"pin":1`) or one
-before a blank (`pin: 1`, also as an implicit mapping inside an array), so the
+that YAML flow reads as a separator: one after a quoted key (`"pin":1`), or one
+before a blank, a flow indicator or the end (`pin: 1`, `items:[1]`, also as an
+implicit mapping inside an array), so the
 digits after a colon inside a plain scalar (`{ref:2026…}`, `[ref:2026…]`) are
 not a value. A container that
 holds a construct only YAML has is not judged for numbers at all: a
@@ -607,10 +608,10 @@ never suppresses the walk inside it. No container walk starts inside a string
 whose backslashes the text lexer reads as escapes. A valid double-quoted JSON
 string with an escape is judged through the text it decodes to (the decoded
 reading below); any other such string, such as an escaping single-quoted Python
-string, is not decoded, so a number inside a container in it is not judged (a
-recorded miss). A number directly after its key there is still judged by the
-flat reading, and a single-quoted form the lexer reads as shell text keeps its
-container walk.
+string, is not decoded, so the raw number walk does not read a container in it
+(a recorded miss). A number directly after its key there is still judged by the
+flat reading, a valid JSON literal inside it is still decoded on its own, and a
+single-quoted form the lexer reads as shell text keeps its container walk.
 A double-quoted key is read as JSON decodes it. Text is judged as written and a payload number as
 `JSON.stringify` spells it, so `1e10` in text is the four characters written
 there. The key scan reads key names as written; escaped and camelCase key
