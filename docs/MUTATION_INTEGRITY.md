@@ -661,7 +661,9 @@ text reading: in `"pm comments pm-x --add 'note\npassword=\"…\"'"` the `\n`
 joins the letter `n` to the key and `\"` hides the quoted value. Every span
 between consecutive unescaped double quotes on one line that holds a backslash
 is decoded when it is a valid JSON string literal, and, when the decoded text
-has at least seven UTF-16 code units (the shortest text any rule reports), it is
+has at least seven UTF-16 code units (the shortest text any inventory rule
+reports; a rule outside the inventory, which carries no such minimum, judges
+every decoded literal), it is
 judged again by every reading of every rule (the home-path views included), up
 to three string levels deep, so a rendered recovery command keeps its findings inside a JSON
 envelope. A span with a backslash JSON

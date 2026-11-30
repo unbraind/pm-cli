@@ -448,6 +448,9 @@ export const SECRET_RULES = [
   },
 ] as const satisfies readonly SecretRule[];
 
+/** The inventory's own rule objects, whose shortest finding is known (see SHORTEST_FINDING). */
+const INVENTORY_RULES: ReadonlySet<SecretRule> = new Set<SecretRule>(SECRET_RULES);
+
 /**
  * A text and, once read, the escaped JSON string literals in it with their
  * decoded texts, so every rule judging one string decodes it once. Nodes hang
@@ -457,8 +460,10 @@ export const SECRET_RULES = [
 export interface SecretDecodedText {
   /** The text itself. */
   readonly text: string;
-  /** Escaped JSON string literals of the text, decoded; read on first use. */
+  /** Escaped JSON string literals of the text whose decoded text can hold an inventory finding, decoded; read on first use. */
   spans?: readonly DecodedSpan[];
+  /** Every escaped JSON string literal of the text, decoded, for a rule outside the inventory; read on first use. */
+  allSpans?: readonly DecodedSpan[];
 }
 
 /** One escaped JSON string literal and the text it decodes to. */
@@ -584,8 +589,7 @@ function* findDecodedReadingMatches(rule: SecretRule, node: SecretDecodedText, d
  * each decoding level reads each character once.
  */
 function* decodedStringMatches(rule: SecretRule, node: SecretDecodedText, depth: number): Generator<SecretRuleMatch> {
-  node.spans ??= decodedStringSpans(node.text);
-  for (const span of node.spans) {
+  for (const span of decodedSpansFor(rule, node)) {
     for (const inner of findDecodedReadingMatches(rule, span.decoded, depth + 1)) {
       const match: SecretRuleMatch = {
         index: span.start,
@@ -598,13 +602,25 @@ function* decodedStringMatches(rule: SecretRule, node: SecretDecodedText, depth:
 }
 
 /**
- * The shortest text any rule reports: a private home path made of a slash,
- * `home`, a slash and a one-character account name (seven characters). Every
- * other finding is longer (a private IPv4 address has at least eight
- * characters, a key-named finding a key, a separator and a value of at least
- * eight literal characters), so shorter decoded text is never judged.
+ * The shortest text an inventory rule reports: a private home path made of a
+ * slash, `home`, a slash and a one-character account name (seven characters).
+ * Every other inventory finding is longer (a private IPv4 address has at least
+ * eight characters, a key-named finding a key, a separator and a value of at
+ * least eight literal characters), so the inventory rules never judge shorter
+ * decoded text. A rule outside the inventory carries no such minimum and
+ * judges every decoded literal.
  */
 const SHORTEST_FINDING = 7;
+
+/**
+ * The decoded literals a rule judges, read once per node: the inventory rules
+ * share the spans long enough to hold one of their findings, and any other
+ * rule reads every span, so the cutoff never narrows what a custom rule sees.
+ */
+function decodedSpansFor(rule: SecretRule, node: SecretDecodedText): readonly DecodedSpan[] {
+  if (INVENTORY_RULES.has(rule)) return node.spans ??= decodedStringSpans(node.text, SHORTEST_FINDING);
+  return node.allSpans ??= decodedStringSpans(node.text, 0);
+}
 
 /** The decoded value of a span as a JSON string literal, or undefined when it is not one. */
 function decodeJsonString(literal: string): string | undefined {
@@ -615,13 +631,13 @@ function decodeJsonString(literal: string): string | undefined {
   }
 }
 
-/** The escaped JSON string literals of `text` long enough to hold a finding, decoded. */
-function decodedStringSpans(text: string): readonly DecodedSpan[] {
+/** The escaped JSON string literals of `text` that decode to at least `shortest` code units, decoded. */
+function decodedStringSpans(text: string, shortest: number): readonly DecodedSpan[] {
   if (!text.includes("\\")) return [];
   const spans: DecodedSpan[] = [];
   for (const { start, end } of escapedStringSpans(text)) {
     const decoded = decodeJsonString(text.slice(start, end + 1));
-    if (decoded !== undefined && decoded.length >= SHORTEST_FINDING) spans.push({ start, decoded: createSecretDecodedText(decoded) });
+    if (decoded !== undefined && decoded.length >= shortest) spans.push({ start, decoded: createSecretDecodedText(decoded) });
   }
   return spans;
 }

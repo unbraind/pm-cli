@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { scanMutationSecrets } from "../../../../src/sdk/mutation-guard.js";
-import { SECRET_RULES, findSecretRuleMatches } from "../../../../src/core/shared/secret-rules.js";
+import { SECRET_RULES, createSecretDecodedText, findSecretRuleMatches, type SecretRule } from "../../../../src/core/shared/secret-rules.js";
 import { renderPmCommand } from "../../../../src/core/shared/command-line.js";
 import { createScriptHarness } from "../../../helpers/scriptModule.js";
 
@@ -473,6 +473,21 @@ describe("an escaped JSON string is judged as the text it encodes (pm-rzojed)", 
     const rule = SECRET_RULES.find(({ mutationRule }) => mutationRule === "password_assignment")!;
     expect([...findSecretRuleMatches(rule, JSON.stringify(rendered))]).toEqual([]);
     expect([...findSecretRuleMatches(rule, JSON.stringify(rendered), { decodeStrings: true })]).toHaveLength(1);
+  });
+
+  it("judges every decoded literal for a rule outside the inventory, however short", () => {
+    // The seven-unit cutoff is the inventory's own minimum; a custom rule carries none.
+    const rule: SecretRule = { name: "short-word", mutationRule: "short_word", category: "credential", regex: /\bOK\b/g };
+    const literal = String.raw`note "\u004fK"`;
+    const decoded = createSecretDecodedText(literal);
+    expect([...findSecretRuleMatches(rule, literal)]).toEqual([]);
+    expect([...findSecretRuleMatches(rule, literal, { decodeStrings: true, decoded })]).toEqual([
+      { index: 5, normalizations: ["json_unescape"] },
+    ]);
+    // An inventory rule judging the same node keeps its own, shorter span list.
+    expect(SECRET_RULES.flatMap((inventory) => [...findSecretRuleMatches(inventory, literal, { decodeStrings: true, decoded })])).toEqual([]);
+    expect(decoded.spans).toEqual([]);
+    expect(decoded.allSpans).toHaveLength(1);
   });
 
   it("decodes each escaped span once per scan, in linear time", () => {
