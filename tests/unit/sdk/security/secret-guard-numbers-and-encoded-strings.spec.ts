@@ -230,6 +230,10 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     expect(textRules(text)).toEqual([]);
   });
 
+  it("walks inside a single-quoted shell word whose backslashes are literal", () => {
+    expect(textRules(`pm comments x --add='{"${PASSWORD}": [${NINE}]} C:\\tmp'`)).toEqual(["password_assignment"]);
+  });
+
   it("still judges a container outside every string after a contraction on its line", () => {
     expect(textRules(`don't paste {"${PASSWORD}": [${NINE}]} here`)).toEqual(["password_assignment"]);
   });

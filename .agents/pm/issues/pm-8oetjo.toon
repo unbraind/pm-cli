@@ -2,21 +2,22 @@ id: pm-8oetjo
 title: "The jwt_like_token pattern rescans a long segment run from every -eyJ inside it, so the secret scan is quadratic: 19 s for 168 KB of text"
 description: "Found by the Codex review round 4 of PR #1805 through an escaped JSON string; pre-existing on the published 2026.11.30 module for raw text. The jwt_like_token rule is a plain global pattern whose first segment is a maximal run of segment characters ([A-Za-z0-9_-], which includes the hyphen). Every -eyJ inside one run is a new word-boundary start, and each start scans the run to its end again before failing at the missing dot, so text made of -eyJ runs costs time quadratic in its length: 1.2 s for 42 KB, 4.4 s for 84 KB and 19 s for 168 KB in the mutation guard on the published module, raw or inside a JSON string. Both the mutation guard and the repository gate read the rule. Fix: a scanner that tries the pattern at each start but, when the leftmost start of a run fails, resumes after the run, because every later start in it shares the first segment's end and continuation and fails too; after a match it resumes after the match, as a global pattern does. Duplicate check: searched jwt like token quadratic scan regex eyJ; pm-3627y1 (closed) fixed the same restart shape for user_at_private_host."
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags[4]: performance,redos,secret-guard,security
 created_at: "2026-11-30T08:46:25.869Z"
-updated_at: "2026-11-30T08:52:31.720Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#69855371756f5c507c38be7f"
+updated_at: "2026-11-30T11:37:25.344Z"
+closed_at: "2026-11-30T11:37:23.165Z"
+completed_at: "2026-11-30T11:37:23.165Z"
 author: "harness:claude-code"
 estimated_minutes: 60
 acceptance_criteria: "The jwt_like_token rule scans in linear time: 168 KB of -eyJ runs, raw and inside a JSON string, completes in well under a second; A seeded property test over token-shaped text pins the scanner's match indices equal to the global pattern's"
 parent: pm-qwoy
 risk: medium
 confidence: high
-expected_result: "Scanning text of any length for JWT-shaped tokens is linear, with exactly the pattern's matches"
-actual_result: 168 KB of -eyJ runs takes 19 s to scan
+resolution: "findJwtLikeTokenMatches tries the sticky pattern at each eyJ word-boundary start and, when the leftmost start of a segment run fails, resumes after the run, since every later start in it shares the first segment's end and continuation; after a match it resumes after the match. Both the mutation guard and the repository gate read it."
+expected_result: Text of any length scans in linear time for JWT-shaped tokens with exactly the global pattern's matches
+actual_result: "168 KB of -eyJ runs scans in 17 ms (19 s on the published module); 200,000 seeded strings and the spec's 20,000 token-shaped samples give match indices identical to the global pattern; Codex rounds 5 to 12 confirmed the equivalence argument on up to 50,000 samples each"
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-3627y1,related,"2026-11-30T08:46:25.869Z","harness:claude-code","cli:create:dep",detected
   pm-rzojed,discovered_from,"2026-11-30T08:46:25.869Z","harness:claude-code","cli:create:dep",detected
@@ -29,4 +30,13 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/unit/sdk/security/secret-guard-numbers-and-encoded-strings.spec.ts,project,"harness:claude-code","2026-11-30T08:52:16.652Z",local_mutation,fix/secret-guard-structured-values
 docs[1]{path,scope}:
   docs/MUTATION_INTEGRITY.md,project
+close_reason: The jwt_like_token scan is linear with exactly the pattern's matches (PR 1805)
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-8oetjo
+  gate_id: secret-rule-linear-scan
+  negative_control: "tests/unit/sdk/security/secret-guard-numbers-and-encoded-strings.spec.ts scans 168 KB of -eyJ runs within 2 s and pins 20,000 seeded token-shaped samples to the global pattern's match indices; with main's plain global pattern the same 168 KB takes about 19 s"
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/security/secret-guard-numbers-and-encoded-strings.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""

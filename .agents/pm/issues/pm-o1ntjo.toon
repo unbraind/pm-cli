@@ -1,0 +1,25 @@
+id: pm-o1ntjo
+title: "Secret guard key scan is lexical: a credential key inside a YAML-only span (a tag URI, a folded quoted-string continuation line) starts a number walk YAML would not read"
+description: "Found by the Codex reviews of PR #1805 (pm-gh1802), rounds 6, 7, 11 and 12. The structured key scan finds credential keys lexically anywhere in the text, as main's string reading always has, including inside spans that only YAML gives meaning to. Inside a walked container the number walk stops at every YAML-only construct, but a key found inside such a span starts a walk of its own over the text that follows: a verbatim tag URI ({note: [!<tag:example.org,2026:password:[<digits>]> value]}), and the continuation line of a double-quoted string folded over a line break (the text lexer resets at the break, so a walk there can take a number and closer from a sibling string). YAML reads no password member in either, so each is a number finding the parsed payload does not make; comments and anchor names are documented as text at the key scan for the same reason. A fix gives the key scan a YAML-aware tokenizer (or a tokenizer shared with the number walk) that marks comment, tag, anchor and folded-string spans, and starts no number walk inside them, while keeping main's string verdicts. Duplicate check: searched yaml aware key scan secret guard tag uri folded; no item owns YAML-aware key positions."
+type: Issue
+status: open
+priority: 3
+tags[4]: false-positive,secret-guard,security,yaml
+created_at: "2026-11-30T11:24:29.766Z"
+updated_at: "2026-11-30T11:35:29.814Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "The key scan marks YAML comment, anchor, tag and folded-string spans and starts no number walk inside them; String verdicts stay equal to main's, and the round 6, 7, 11 and 12 corpus from PR 1805 reports what its parsed payload reports"
+parent: pm-qwoy
+risk: medium
+confidence: medium
+expected_result: "A credential key inside a YAML-only span starts no number walk, so the text reports what its parsed payload reports"
+actual_result: A key inside a tag URI or a folded string's continuation line starts a walk that reports a number the parsed payload does not
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-f89x9c,related,"2026-11-30T11:24:29.766Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1802,discovered_from,"2026-11-30T11:24:29.766Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-11-30T11:35:29.812Z","harness:claude-code","Scope addition from CodeRabbit on PR #1805 (5637fdc97): a number walk discarded at a YAML-only construct still records the range it read, so a complete JSON-compatible container inside that range, holding its own credential key, is not walked again and its numbers are not judged (for example an outer password object whose inner password array is complete, followed later in the outer object by a YAML comment). It is a miss, never a false positive, and is documented in MUTATION_INTEGRITY.md. A linear fix memoizes, during the outer walk, the verdict of every nested container that closes before the discard point (judging every number rather than stopping at the first finding) and reports a later key's verdict from that memo; nested containers still open at the discard point hold the construct and stay unjudged."
+docs[1]{path,scope}:
+  docs/MUTATION_INTEGRITY.md,project
+body: ""

@@ -2280,7 +2280,7 @@ interface EnclosingString {
   readonly opener: number;
   /** Offset of its closing quote, or of the line break that ends it. */
   readonly end: number;
-  /** Whether it holds a backslash, so its raw text may differ from the text it spells. */
+  /** Whether it holds a backslash that escapes, so its raw text may differ from the text it spells. */
   readonly escaped: boolean;
 }
 
@@ -2301,7 +2301,7 @@ function enclosingString(strings: EnclosingStrings, position: number): Enclosing
   if (!trustsOpenString(lexer)) return "ambiguous";
   const known = strings.found.get(lexer.opener);
   if (known !== undefined) return known;
-  const { opener, state: kind } = lexer;
+  const { opener, state: kind, escapes } = lexer;
   let end = content.length;
   while (lexer.index < content.length) {
     const closed = lexStep(lexer);
@@ -2310,7 +2310,8 @@ function enclosingString(strings: EnclosingStrings, position: number): Enclosing
       break;
     }
   }
-  const enclosing = { opener, end, escaped: content.slice(opener, end).includes("\\") };
+  // Where the lexer reads backslashes as literal (a single-quoted shell word), raw text is the string's text.
+  const enclosing = { opener, end, escaped: escapes && content.slice(opener, end).includes("\\") };
   strings.found.set(opener, enclosing);
   return enclosing;
 }

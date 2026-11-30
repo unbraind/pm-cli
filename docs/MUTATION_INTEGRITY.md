@@ -552,7 +552,9 @@ A payload string is complete data, so it is judged as a decoded literal
 whether or not its JSON spelling needs escapes: its quote characters are
 data, and an unclosed reference in it is literal text (the source-text rule
 for a reference cut by the grammar never applies). A finite number or a
-bigint under a credential key is judged as its JSON spelling, the bare digits
+bigint under a credential key is judged as its JSON spelling: the unquoted
+`JSON.stringify` spelling of a finite number (with its sign, decimal point or
+exponent, such as `1e+21`), or the base-10 digits of a bigint
 (GH-1802,
 [pm-gh1802](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1802.toon);
 tracker record excluded from npm): `{ password: { pin: <nine digits> } }` is
@@ -582,11 +584,19 @@ so the two dialects disagree on where the string ends. A number is reported
 only once the container it sits in closes with its matching closer: a
 mismatched closer, or text or an enclosing string that ends first, means no
 finding. The number walk stops at that construct
-without a finding, so YAML-only syntax may hide a number but never creates or
-names one, and the walks stay linear. Strings in such a container are judged
-exactly as before. A comment is still text where the key scan reads keys, as
-it is for strings and flat assignments: a `password` key written inside a
-comment, or in a YAML anchor name, starts its own walk. A walk that starts
+without a finding, so inside a walked container YAML-only syntax may hide a
+number but never creates or names one, and the walks stay linear. A walk
+discarded at such a construct also covers the complete containers it read
+before it, so a credential key inside one of them is not walked again and its
+numbers are not judged either (a recorded miss, owned with the key scan by
+pm-o1ntjo). Strings in
+such a container are judged exactly as before. The key scan that starts each
+walk is lexical, as it is for strings and flat assignments: a `password` key
+written inside a comment, an anchor name, a tag URI or the continuation line of
+a quoted string folded over a line break is read as text and starts its own
+walk, so such a span can yield a number finding that YAML would not read
+([pm-o1ntjo](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-o1ntjo.toon)
+owns a YAML-aware key scan; tracker record excluded from npm). A walk that starts
 inside a quoted string value ends where that string ends, and none starts
 where a quote earlier on the line leaves the text lexer unsure whether it is
 inside a string: a container that

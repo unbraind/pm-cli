@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- The jwt_like_token pattern rescans a long segment run from every -eyJ inside it, so the secret scan is quadratic: 19 s for 168 KB of text ([pm-8oetjo](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-8oetjo.toon))
+- Secret guard misses a credential in a rendered POSIX recovery command once that command is embedded in a JSON string ([pm-rzojed](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-rzojed.toon))
+- GH-1802: the structured secret scanner never judges a number nested under a password member, in a payload or in its JSON and single-quoted object text ([pm-gh1802](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1802.toon))
+
+### Other
+
+- Adopt CodeQL 4.39.4, CodSpeed action 5.8.0, Scorecard 2.6.0 and TruffleHog 3.100.1 from Dependabot PR 1803 with the matching workflow contract and executed TruffleHog version ([pm-tfdo2p](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-tfdo2p.toon))
+
 ## 2026.11.30 - 2026-11-30
 
 ### Fixed
