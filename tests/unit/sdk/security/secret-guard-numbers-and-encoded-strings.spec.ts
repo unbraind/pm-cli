@@ -156,23 +156,14 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     // An implicit single-pair mapping in a flow sequence, judged as its parsed payload is.
     expect(textRules(`{${PASSWORD}: [pin: ${NINE}]}`)).toEqual(["password_assignment"]);
     expect(payloadRules({ [PASSWORD]: [{ pin: NINE }] })).toEqual(["password_assignment"]);
-    // A blank-separated YAML comment ends a number.
-    expect(textRules(`{${PASSWORD}: [${NINE} # note\n]}`)).toEqual(["password_assignment"]);
-    expect(textRules(`{${PASSWORD}: [${NINE}#note]}`)).toEqual([]);
   });
 
-  it("never reads a number from a YAML comment's text, and resumes after it", () => {
-    expect(textRules(`{${PASSWORD}: [1 # example: ${NINE}\n]}`)).toEqual([]);
-    expect(textRules(`{${PASSWORD}: [ # first the pin\n ${NINE}]}`)).toEqual(["password_assignment"]);
-    expect(textRules(`{${PASSWORD}: { # the pin\n pin: ${NINE}}}`)).toEqual(["password_assignment"]);
-    // A string in a comment is judged as it always was.
-    expect(textRules(`{${PASSWORD}: [1 # "${credential}"\n]}`)).toEqual(["password_assignment"]);
-  });
-
-  it("reads a YAML decimal with a leading plus sign as it reads the same value after its key", () => {
+  it("reads YAML decimals as it reads the same value directly after its key", () => {
     expect(textRules(`{${PASSWORD}: +${NINE}}`)).toEqual(["password_assignment"]);
     expect(textRules(`{${PASSWORD}: [+${NINE}]}`)).toEqual(["password_assignment"]);
     expect(textRules(`{${PASSWORD}: {pin: +${NINE}}}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: [.${NINE}]}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: [${NINE}.]}`)).toEqual(["password_assignment"]);
     expect(textRules(`{${PASSWORD}: [+12]}`)).toEqual([]);
   });
 
@@ -180,49 +171,67 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     const escapedBound = `{"${PASSWORD}":{"maxim\\u0075m":999999999}}`;
     expect(textRules(escapedBound)).toEqual([]);
     expect(payloadRules({ [PASSWORD]: { maximum: 999_999_999 } })).toEqual([]);
+    // YAML and Python key escapes are decoded too.
+    expect(textRules(`{${PASSWORD}: {"maxim\\x75m": 999999999}}`)).toEqual([]);
     const spacedName = { [PASSWORD]: { "pin maximum": NINE } };
     expect(textRules(`{${PASSWORD}: {pin maximum: ${NINE}}}`)).toEqual(["password_assignment"]);
     expect(payloadRules(spacedName)).toEqual(["password_assignment"]);
     expect(textRules(JSON.stringify(spacedName))).toEqual(["password_assignment"]);
   });
 
-  it("walks numbers apart from strings, so YAML comment punctuation never closes a container", () => {
-    expect(textRules(`{${PASSWORD}: [ # ]\n ${NINE}]}`)).toEqual(["password_assignment"]);
-    expect(textRules(`{${PASSWORD}: [ # don't\n ${NINE}]}`)).toEqual(["password_assignment"]);
-  });
-
-  it("reads YAML decimals, node properties and explicit keys as YAML flow does", () => {
-    expect(textRules(`{${PASSWORD}: [.${NINE}]}`)).toEqual(["password_assignment"]);
-    expect(textRules(`{${PASSWORD}: [${NINE}.]}`)).toEqual(["password_assignment"]);
-    expect(textRules(`{${PASSWORD}: [&pin ${NINE}]}`)).toEqual(["password_assignment"]);
-    // A tag may make the scalar a non-number (!!binary), so a tagged value is never judged as one.
-    expect(textRules(`{${PASSWORD}: [!!binary 123456789012]}`)).toEqual([]);
-    expect(textRules(`{${PASSWORD}: [!!int ${NINE}]}`)).toEqual([]);
-    // A number inside an explicit key is a key, never a value: the number walk stops there.
-    expect(textRules(`{${PASSWORD}: {? [${NINE}] : null}}`)).toEqual([]);
-    // YAML key escapes are decoded before the metadata check.
-    expect(textRules(`{${PASSWORD}: {"maxim\\x75m": 999999999}}`)).toEqual([]);
-  });
-
   it("reads key tokens the way YAML flow spells them", () => {
     // An empty key before a separator colon, and a plain key holding a quote, still name a member.
     expect(textRules(`{${PASSWORD}: {: ${NINE}}}`)).toEqual(["password_assignment"]);
     expect(textRules(`{${PASSWORD}: {pin"x": ${NINE}}}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: {pin's: ${NINE}}}`)).toEqual(["password_assignment"]);
     // An unterminated quoted key runs to the end of the text, so nothing after it is a value.
     expect(textRules(`{${PASSWORD}: {'pin: ${NINE}}}`)).toEqual([]);
-    // A quote inside a plain key is data, not an opening quote.
-    expect(textRules(`{${PASSWORD}: {pin's: ${NINE}}}`)).toEqual(["password_assignment"]);
     // A quoted key folded over a line break is YAML-only syntax, so its member's number is not judged.
     expect(textRules(`{${PASSWORD}: {"maxim\\\n  um": ${NINE}}}`)).toEqual([]);
   });
 
-  it("reads comments as text at the key scan, never as values inside a walked container", () => {
-    // A key written inside a comment is still text, as main reads strings and assignments there.
+  // The number walk reads only JSON-compatible flow: a container that holds a
+  // construct only YAML has is not judged for numbers, so YAML-only syntax may
+  // hide a number but never creates or names one. Strings keep main's walk.
+  it.each([
+    ["a comment after the number", `{${PASSWORD}: [${NINE} # note\n]}`],
+    ["a comment holding digits", `{${PASSWORD}: [1 # example: ${NINE}\n]}`],
+    ["a comment before the number", `{${PASSWORD}: [ # first the pin\n ${NINE}]}`],
+    ["a closer inside a comment", `{${PASSWORD}: [ # ]\n ${NINE}]}`],
+    ["an apostrophe inside a comment", `{${PASSWORD}: [ # don't\n ${NINE}]}`],
+    ["an anchor", `{${PASSWORD}: [&pin ${NINE}]}`],
+    ["an alias", `{${PASSWORD}: [*pin, ${NINE}]}`],
+    ["a tag that makes the scalar binary", `{${PASSWORD}: [!!binary 123456789012]}`],
+    ["a verbatim tag holding digits", `{${PASSWORD}: [!<tag:example.org,${NINE},2026:x> foo]}`],
+    ["an explicit key", `{${PASSWORD}: {? [${NINE}] : null}}`],
+    ["a collection as a mapping key", `{${PASSWORD}: {[${NINE}]: null}}`],
+    ["a collection as an implicit key in a sequence", `{${PASSWORD}: [[${NINE}]: x]}`],
+    ["a collection as a spaced implicit key", `{${PASSWORD}: [[${NINE}] : x]}`],
+    ["a doubled quote inside a single-quoted key", `{${PASSWORD}: {'x'': ${NINE}, tail': 0}}`],
+    ["a decorated metadata key", `{${PASSWORD}: {&id maximum: ${NINE}}}`],
+  ])("does not judge numbers in a container holding %s", (_construct, text) => {
+    expect(textRules(text)).toEqual([]);
+  });
+
+  it("judges a number after a nested collection that is a value, not a key", () => {
+    expect(textRules(`{${PASSWORD}: [[1] , ${NINE}]}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: {pins: [1] , pin: ${NINE}}}`)).toEqual(["password_assignment"]);
+  });
+
+  it("still judges strings in such containers as main does", () => {
+    expect(textRules(`{${PASSWORD}: [1 # "${credential}"\n]}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: [&pin "${credential}"]}`)).toEqual(["password_assignment"]);
+  });
+
+  it("reads comments as text at the key scan", () => {
+    // A key written inside a comment is text, as main reads strings and assignments there.
     expect(textRules(`{note: [ # ${PASSWORD}: [${NINE}]\n 0 ]}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: [ # ${PASSWORD}: [${NINE}]\n 0 ]}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: [ # ] ${PASSWORD}: [${NINE}]\n 0]}`)).toEqual(["password_assignment"]);
     expect(textRules(`{${PASSWORD}: [ # pin: ${NINE}\n 0 ]}`)).toEqual([]);
   });
 
-  it("walks nested containers once each when comment punctuation desynchronizes the string walk", () => {
+  it("walks nested containers in linear time when comments stop each number walk", () => {
     const depth = 3_000;
     const text = `${`{${PASSWORD}: [ # ]\n `.repeat(depth)}0${" ]}".repeat(depth)}`;
     const started = performance.now();

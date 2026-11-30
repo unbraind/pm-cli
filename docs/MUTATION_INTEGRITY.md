@@ -560,28 +560,30 @@ reported like `{"password":{"pin":<nine digits>}}`, while a number shorter
 than the rule's literal minimum stays clean. In text, a number inside an array
 or a nested object under a credential key is judged exactly as the same number
 directly after the key. Strings keep their container walk unchanged; numbers
-get a walk of their own, which reads JSON and JSON-like text and the
+get a walk of their own, which reads JSON, JSON-like text and the
 JSON-compatible subset of YAML flow. There a number (a JSON number, or a YAML
 decimal such as `+5`, `.5` or `5.`) must start where a value starts and a
-delimiter, a closer, the end or a blank-separated comment must end it, so
-`abc123` and other bare tokens stay unjudged. A value starts after an array
-opener, a separator, or a colon that YAML flow reads as a separator: one after
-a quoted key (`"pin":1`) or one before a blank (`pin: 1`, also as an implicit
-mapping inside an array), so the digits after a colon inside a plain scalar
-(`{ref:2026…}`, `[ref:2026…]`) are not a value. Inside a walked container a
-blank-separated comment is skipped through its line break without touching
-the structure, an anchor before a value (`&pin`) is not the value, a tag
-(`!!binary`) ends the value because it may make the scalar a non-number, a
-quote inside a plain key (`pin's`) is data, a quoted key folded over a line
-break is not read as a member name, and an explicit key (`? `) ends the number
-walk for its container, so no YAML-only construct makes a number finding;
-YAML-only constructs may instead be missed (a node property before a
-container, a folded key). A comment is still text where the key scan reads
-keys, as it is for strings and flat assignments: `# password: [<digits>]` is
-judged like the same words anywhere else. Text is judged as written and a
-payload number as `JSON.stringify` spells it, so `1e10` in text is the
-four characters written there. A number whose member name, decoded (JSON, YAML and Python
-escapes), is numeric metadata is not judged in either reading: a JSON Schema
+delimiter, a closer or the end must end it, so `abc123` and other bare tokens
+stay unjudged. A value starts after an array opener, a separator, or a colon
+that YAML flow reads as a separator: one after a quoted key (`"pin":1`) or one
+before a blank (`pin: 1`, also as an implicit mapping inside an array), so the
+digits after a colon inside a plain scalar (`{ref:2026…}`, `[ref:2026…]`) are
+not a value; a quote inside a plain key (`pin's`) is data. A container that
+holds a construct only YAML has is not judged for numbers at all: a
+blank-separated comment, an anchor, alias or tag, an explicit key (`? `), a
+collection used as a key, a doubled quote inside a single-quoted string, or a
+quoted key folded over a line break. The number walk stops at that construct
+without a finding, so YAML-only syntax may hide a number but never creates or
+names one, and the walks stay linear. Strings in such a container are judged
+exactly as before. A comment is still text where the key scan reads keys, as
+it is for strings and flat assignments: a `password` key written inside a
+comment starts its own walk. Text is judged as written and a payload number as
+`JSON.stringify` spells it, so `1e10` in text is the four characters written
+there. The key scan reads key names as written; escaped and camelCase key
+spellings, which a payload reads too, are
+[pm-f89x9c](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-f89x9c.toon)
+(tracker record excluded from npm). A number whose member name, decoded (JSON,
+YAML and Python escapes), is numeric metadata is not judged in either reading: a JSON Schema
 bound (`maximum`, `minimum`, `exclusiveMaximum`, `exclusiveMinimum`,
 `multipleOf`, and the `max`/`min` `Length`, `Items`, `Properties` and
 `Contains` keywords) or a time field of a token or session record (`exp`,

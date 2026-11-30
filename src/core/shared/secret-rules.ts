@@ -1031,16 +1031,10 @@ function isBlank(character: string | undefined): boolean {
   return character === " " || character === "\t" || character === "\n" || character === "\r";
 }
 
-/** Whether `character` ends a YAML comment. */
-function isLineBreak(character: string | undefined): boolean {
-  return character === "\n" || character === "\r";
-}
-
 /**
  * The end of a number that is a whole value at `index` (`[123456789]`,
- * `{"pin": 123456789}`), or -1: a delimiter, a closer, the end or a
- * blank-separated YAML comment (`123456789 # note`) must end it, so `123abc`
- * and `[123 abc]` are not numbers.
+ * `{"pin": 123456789}`), or -1: a delimiter, a closer or the end must end
+ * it, so `123abc` and `[123 abc]` are not numbers.
  */
 function numberValueEnd(content: string, index: number): number {
   NUMBER_TOKEN.lastIndex = index;
@@ -1049,16 +1043,17 @@ function numberValueEnd(content: string, index: number): number {
   let after = end;
   while (after < content.length && isBlank(content[after])) after += 1;
   const next = content[after];
-  const delimited = next === undefined || next === "," || next === "]" || next === "}" || (next === "#" && after > end);
-  return delimited ? end : -1;
+  return next === undefined || next === "," || next === "]" || next === "}" ? end : -1;
 }
 
 /** The number walk's position in the container structure. */
 interface NumberWalk {
   /** Closers of the open containers, innermost last. */
   readonly closers: string[];
-  /** Only blanks, comments or node properties came since an array opener, a separator or a separator colon. */
+  /** Only blanks came since an array opener, a separator or a separator colon. */
   valueStart: boolean;
+  /** In an object, between a member's start and its separator colon. */
+  inKey: boolean;
   /** Start of the current token since the last structural character, or -1. */
   tokenStart: number;
   /** End of the current token. */
@@ -1067,6 +1062,8 @@ interface NumberWalk {
   quotedKey: string | null | undefined;
   /** The name a separator colon read for the member whose value follows; null when YAML-only syntax spells it. */
   memberKey: string | null | undefined;
+  /** A number in the container was judged a finding; settled only when the container ends JSON-compatible. */
+  found: boolean;
 }
 
 /**
@@ -1074,14 +1071,16 @@ interface NumberWalk {
  * exactly as the same number is judged directly after its key
  * (`{"password": <digits>}`), so nesting never hides it (GH-1802). This walk
  * judges numbers only; strings keep the walk above, which is main's verbatim.
- * It reads JSON and JSON-like text and the JSON-compatible subset of YAML
- * flow: a colon is a separator after a quoted key or before a blank, a flow
- * indicator or the end, also as an implicit mapping inside an array; a
- * blank-separated comment is skipped through its line break; an anchor or tag
- * before a value is a node property, not the value; quoted strings are
- * skipped whole. An explicit YAML key (`? `) ends the walk without a finding,
- * so no YAML-only construct makes a number finding. A number whose member
- * name, decoded, is numeric metadata (see isNumericMetadataKey) is not judged.
+ * It reads JSON, JSON-like text and the JSON-compatible subset of YAML flow:
+ * plain and quoted keys, a colon that is a separator after a quoted key or
+ * before a blank, a flow indicator or the end (also as an implicit mapping
+ * inside an array), and YAML decimals. A container that holds a construct
+ * only YAML has (a comment, an anchor, alias or tag, an explicit key, a
+ * collection in key position, or a doubled quote inside a single-quoted
+ * string) is not judged for numbers: the walk stops at that construct without
+ * a finding, so YAML-only syntax never creates or names a number finding and
+ * walks started after it never overlap this one. A number whose member name,
+ * decoded, is numeric metadata (see isNumericMetadataKey) is not judged.
  */
 function walkNumbers(
   content: string,
@@ -1089,36 +1088,29 @@ function walkNumbers(
   accepts: (at: number) => boolean,
   acceptsMember: (at: number) => boolean,
 ): { found: boolean; end: number } {
-  const walk: NumberWalk = { closers: [], valueStart: false, tokenStart: -1, tokenEnd: -1, quotedKey: undefined, memberKey: undefined };
+  const walk: NumberWalk = {
+    closers: [], valueStart: false, inKey: false, tokenStart: -1, tokenEnd: -1, quotedKey: undefined, memberKey: undefined, found: false,
+  };
   for (let index = start; index < content.length; index += 1) {
     if (isBlank(content[index])) continue;
-    const commentEnd = yamlCommentEnd(content, index);
-    if (commentEnd >= 0) {
-      index = commentEnd - 1;
-      continue;
-    }
-    const structure = numberStructureStep(content, index, walk);
-    if (structure === "end") return { found: false, end: index + 1 };
-    if (structure === undefined && opensExplicitKey(content, index, walk)) return { found: false, end: index };
+    const structure = startsYamlOnlyToken(content, index, walk) ? "yaml" : numberStructureStep(content, index, walk);
+    if (structure === "yaml") return { found: false, end: index };
+    if (structure === "end") return { found: walk.found, end: index + 1 };
     if (structure === "structure") continue;
     const token = numberTokenStep(content, index, walk);
-    if (token.judge && judgeFor(walk.closers, accepts, acceptsMember)(index)) return { found: true, end: index };
+    if (token.yamlOnly) return { found: false, end: index };
+    if (token.judge && !walk.found) walk.found = judgeFor(walk.closers, accepts, acceptsMember)(index);
     index = token.end - 1;
   }
-  return { found: false, end: content.length };
+  return { found: walk.found, end: content.length };
 }
 
-/** The index of the line break that ends a blank-separated YAML comment starting at `index`, or -1 when none starts there. */
-function yamlCommentEnd(content: string, index: number): number {
-  if (content[index] !== "#" || !isBlank(content[index - 1])) return -1;
-  let end = index + 1;
-  while (end < content.length && !isLineBreak(content[end])) end += 1;
-  return end;
-}
-
-/** Whether `index` opens an explicit YAML key (`? `) where a token starts. */
-function opensExplicitKey(content: string, index: number, walk: NumberWalk): boolean {
-  return content[index] === "?" && walk.tokenStart < 0 && isBlank(content[index + 1]);
+/** Whether `index` starts a token only YAML has: a blank-separated comment, an anchor, alias or tag, or an explicit key (`? `). */
+function startsYamlOnlyToken(content: string, index: number, walk: NumberWalk): boolean {
+  const character = content[index];
+  if (character === "#") return isBlank(content[index - 1]);
+  if (walk.tokenStart >= 0) return false;
+  return character === "&" || character === "*" || character === "!" || (character === "?" && isBlank(content[index + 1]));
 }
 
 /** Forget the current token, after a structural character. */
@@ -1128,31 +1120,58 @@ function resetNumberToken(walk: NumberWalk): void {
   walk.memberKey = undefined;
 }
 
+/** Whether the next non-blank character after `index` is a colon. */
+function colonFollows(content: string, index: number): boolean {
+  let next = index + 1;
+  while (next < content.length && isBlank(content[next])) next += 1;
+  return content[next] === ":";
+}
+
 /**
  * Apply a structural character to the number walk: `structure` when it is
  * one, `end` when the walked container closes (or a closer does not match),
- * and undefined for a token character.
+ * `yaml` for a collection in key position (a container opened where an
+ * object key belongs, or closed right before a colon), and undefined for a
+ * token character.
  */
-function numberStructureStep(content: string, index: number, walk: NumberWalk): "structure" | "end" | undefined {
-  const character = content[index];
+function numberStructureStep(content: string, index: number, walk: NumberWalk): "structure" | "end" | "yaml" | undefined {
+  const character = content[index]!;
   const { closers } = walk;
-  if (character === "[" || character === "{") {
-    closers.push(character === "[" ? "]" : "}");
-    walk.valueStart = character === "[";
-  } else if (character === "]" || character === "}") {
-    if (closers.pop() !== character || closers.length === 0) return "end";
-    walk.valueStart = false;
-  } else if (character === ",") {
+  if (character === "[" || character === "{") return openNumberContainer(character, walk);
+  if (character === "]" || character === "}") return closeNumberContainer(content, index, walk);
+  if (character === ",") {
+    walk.inKey = closers.at(-1) === "}";
     walk.valueStart = closers.at(-1) === "]";
   } else if (character === ":" && isSeparatorColon(content, index, walk)) {
     const key = walk.quotedKey !== undefined ? walk.quotedKey : walk.tokenStart < 0 ? "" : content.slice(walk.tokenStart, walk.tokenEnd);
     resetNumberToken(walk);
     walk.memberKey = key;
+    walk.inKey = false;
     walk.valueStart = true;
     return "structure";
   } else {
     return undefined;
   }
+  resetNumberToken(walk);
+  return "structure";
+}
+
+/** Open a container in the number walk, or report a collection where an object key belongs (`{[1]: x}`). */
+function openNumberContainer(character: "[" | "{", walk: NumberWalk): "structure" | "yaml" {
+  if (walk.inKey && walk.closers.at(-1) === "}") return "yaml";
+  walk.closers.push(character === "[" ? "]" : "}");
+  walk.inKey = character === "{";
+  walk.valueStart = character === "[";
+  resetNumberToken(walk);
+  return "structure";
+}
+
+/** Close a container in the number walk: `end` for the walked container (or a mismatch), `yaml` for a collection used as a key. */
+function closeNumberContainer(content: string, index: number, walk: NumberWalk): "structure" | "end" | "yaml" {
+  if (walk.closers.pop() !== content[index] || walk.closers.length === 0) return "end";
+  if (colonFollows(content, index)) return "yaml";
+  walk.inKey = false;
+  walk.valueStart = false;
   resetNumberToken(walk);
   return "structure";
 }
@@ -1164,22 +1183,24 @@ function isSeparatorColon(content: string, index: number, walk: NumberWalk): boo
 }
 
 /**
- * Read the token at `index` for the number walk: a quoted string (skipped
- * whole, and recorded as the token's key name when it starts the token), a
- * node property before a value (an anchor or tag, skipped while the value is
- * still awaited), or, where a value starts and its member is not numeric
- * metadata, a number to judge. Returns where the token part ends and whether
- * the number at `index` is judged.
+ * Read the token at `index` for the number walk: a quoted string that opens
+ * the token (skipped whole and recorded as the token's key name; a doubled
+ * quote right after a single-quoted string is YAML-only), or, where a value
+ * starts and its member is not numeric metadata, a number to judge. Returns
+ * where the token part ends, whether the number at `index` is judged, and
+ * whether the token is YAML-only.
  */
-function numberTokenStep(content: string, index: number, walk: NumberWalk): { end: number; judge: boolean } {
+function numberTokenStep(content: string, index: number, walk: NumberWalk): { end: number; judge: boolean; yamlOnly: boolean } {
   const character = content[index];
   const startsToken = walk.tokenStart < 0;
   // A quote opens a string only where it opens the token; inside a plain scalar (`pin's`) it is data.
-  if (startsToken && (character === "\"" || character === "'")) return quotedTokenStep(content, index, walk);
-  if (walk.valueStart && startsToken && (character === "&" || character === "!")) {
-    // An anchor names the value that follows; a tag may make it a non-number (`!!binary`), so it ends the value.
-    walk.valueStart = character === "&";
-    return { end: nodePropertyEnd(content, index), judge: false };
+  if (startsToken && (character === "\"" || character === "'")) {
+    const end = endOfQuoted(content, index);
+    walk.tokenStart = index;
+    walk.quotedKey = quotedKeyName(content.slice(index, end));
+    walk.tokenEnd = end;
+    walk.valueStart = false;
+    return { end, judge: false, yamlOnly: character === "'" && content[end] === "'" };
   }
   if (startsToken) walk.tokenStart = index;
   walk.quotedKey = undefined;
@@ -1187,24 +1208,7 @@ function numberTokenStep(content: string, index: number, walk: NumberWalk): { en
   const numberEnd = reads ? numberValueEnd(content, index) : -1;
   walk.valueStart = false;
   walk.tokenEnd = numberEnd < 0 ? index + 1 : numberEnd;
-  return { end: walk.tokenEnd, judge: numberEnd >= 0 };
-}
-
-/** Skip a quoted string that opens a token whole, recording it as the token's key name. */
-function quotedTokenStep(content: string, index: number, walk: NumberWalk): { end: number; judge: boolean } {
-  const end = endOfQuoted(content, index);
-  walk.tokenStart = index;
-  walk.quotedKey = quotedKeyName(content.slice(index, end));
-  walk.tokenEnd = end;
-  walk.valueStart = false;
-  return { end, judge: false };
-}
-
-/** The end of a YAML node property (an anchor `&pin` or a tag `!!int`) that starts at `index`. */
-function nodePropertyEnd(content: string, index: number): number {
-  let end = index + 1;
-  while (end < content.length && !isBlank(content[end]) && !",[]{}".includes(content[end]!)) end += 1;
-  return end;
+  return { end: walk.tokenEnd, judge: numberEnd >= 0, yamlOnly: false };
 }
 
 /**

@@ -6,10 +6,10 @@ status: open
 priority: 2
 tags[6]: compensation,"gh:1800",history,pm-swarm,restore,sdk
 created_at: "2026-11-30T06:36:54.304Z"
-updated_at: "2026-11-30T06:36:54.304Z"
+updated_at: "2026-11-30T09:24:53.676Z"
 author: "harness:claude-code"
 estimated_minutes: 480
-acceptance_criteria: "An opt-in SDK restore accepts a captured UTF-8 preimage or a validated durable preimage reference with its format and digest, and refuses one that does not match the historical target or the locked current revision; The restore keeps append-only history, refreshes the native index and recovers after a crash between item publication and history recording; Regressions cover a same-format CRLF and BOM file, a JSON Markdown item in a TOON tracker and a concurrent peer edit, and the default restore keeps canonical serialization"
+acceptance_criteria: "The restore keeps append-only history, refreshes the native index and recovers after a crash between item publication and history recording; Regressions cover a same-format CRLF and BOM file, a JSON Markdown item in a TOON tracker and a concurrent peer edit, and the default restore keeps canonical serialization; An opt-in SDK restore accepts a captured UTF-8 preimage or a validated durable preimage reference with its format and digest only when it matches the historical target version, and separately refuses the restore when the locked current revision differs from the revision the caller expects"
 parent: pm-o2kc
 risk: high
 confidence: medium
