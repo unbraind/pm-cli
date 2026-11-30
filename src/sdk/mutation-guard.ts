@@ -7,7 +7,7 @@
 import {
   SECRET_RULES,
   acceptsStructuredValue,
-  createSecretRuleScanCache,
+  createSecretDecodedText,
   findSecretRuleMatches,
   isNumericBoundKey,
   structuredKeyShape,
@@ -15,7 +15,7 @@ import {
   type SecretRule,
   type SecretRuleCategory,
   type SecretRuleMatch,
-  type SecretRuleScanCache,
+  type SecretDecodedText,
 } from "../core/shared/secret-rules.js";
 export type { SecretNormalizationKind } from "../core/shared/secret-rules.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
@@ -188,12 +188,13 @@ interface PayloadStep {
   /** Payload path of the value. */
   path: string;
   /**
-   * Structural identity of the value: its exact property names and indices,
-   * so two locations that render the same path (a flagged name's `[key 0]`
-   * placeholder and a literal property named `x[key 0]`) never collapse into
-   * one finding.
+   * Structural identity of the value's location, interned per scan from its
+   * parent's identity and its entry position, so two locations that render
+   * the same path (a flagged name's `[key 0]` placeholder and a literal
+   * property named `x[key 0]`) never collapse into one finding, and the
+   * identity stays short however long or deep the names above it are.
    */
-  identity: string;
+  identity: number;
 }
 
 /** A canonical array index property name (`0`, `17`), never `01`, `-1` or `length`. */
@@ -228,23 +229,25 @@ interface PayloadEntry {
   readonly segment: string;
   /** Rules that match the property name itself; always empty for an array element. */
   readonly nameMatches: readonly RuleMatch[];
-  /** Unambiguous identity segment: `[<index>]`, or `.` and the JSON-quoted property name. */
-  readonly identity: string;
+  /** Position among the object's own entries, which with the parent's identity locates the entry. */
+  readonly position: number;
 }
 
 /** Per-scan state shared by both passes: each object's entries, and each distinct property name's matches. */
 interface ScanCache {
   readonly entries: WeakMap<object, readonly PayloadEntry[]>;
   readonly names: Map<string, readonly RuleMatch[]>;
-  /** Decoded escaped JSON strings, shared by every rule that judges one string (pm-rzojed). */
-  readonly decoded: SecretRuleScanCache;
+  /** Interned location identities, keyed by parent identity and entry position; the root is 0. */
+  readonly locations: Map<string, number>;
 }
 
 /** Every rule that matches `value` on its own text, in inventory order. */
-function ruleMatches(value: string, cache: ScanCache): RuleMatch[] {
+function ruleMatches(value: string): RuleMatch[] {
   const matches: RuleMatch[] = [];
+  // One decode node per judged string, so its escaped JSON strings are decoded once for every rule (pm-rzojed).
+  const decoded = createSecretDecodedText(value);
   for (const rule of SECRET_RULES) {
-    const match = preflightRuleMatch(rule, value, cache.decoded);
+    const match = preflightRuleMatch(rule, value, decoded);
     if (match) matches.push({ rule, match });
   }
   return matches;
@@ -254,7 +257,7 @@ function ruleMatches(value: string, cache: ScanCache): RuleMatch[] {
 function nameMatches(name: string, cache: ScanCache): readonly RuleMatch[] {
   let matches = cache.names.get(name);
   if (matches === undefined) {
-    matches = ruleMatches(name, cache);
+    matches = ruleMatches(name);
     cache.names.set(name, matches);
   }
   return matches;
@@ -274,11 +277,10 @@ function ownEntries(value: object, cache: ScanCache): readonly PayloadEntry[] {
   if (entries === undefined) {
     entries = Array.isArray(value)
       ? Object.getOwnPropertyNames(value).filter(isArrayIndex)
-        .map((name) => ({ name, value: (value as unknown[])[Number(name)], segment: `[${name}]`, nameMatches: [], identity: `[${name}]` }))
+        .map((name, position) => ({ name, value: (value as unknown[])[Number(name)], segment: `[${name}]`, nameMatches: [], position }))
       : Object.entries(value).map(([name, entry], position) => {
         const matches = nameMatches(name, cache);
-        const segment = matches.length > 0 ? `[key ${position}]` : `.${name}`;
-        return { name, value: entry, segment, nameMatches: matches, identity: `.${JSON.stringify(name)}` };
+        return { name, value: entry, segment: matches.length > 0 ? `[key ${position}]` : `.${name}`, nameMatches: matches, position };
       });
     cache.entries.set(value, entries);
   }
@@ -300,7 +302,7 @@ function pushReversed<T>(pending: T[], children: readonly T[]): void {
 }
 
 /** Keep credential matching lazy while preserving incomplete inspection anywhere in a home-path leaf. */
-function preflightRuleMatch(rule: SecretRule, value: string, decoded: SecretRuleScanCache): SecretRuleMatch | undefined {
+function preflightRuleMatch(rule: SecretRule, value: string, decoded: SecretDecodedText): SecretRuleMatch | undefined {
   try {
     return firstRuleMatch(rule, value, decoded);
   } catch (error) {
@@ -320,9 +322,9 @@ function judgeTooLarge(error: unknown): SecretRuleMatch {
 }
 
 /** The first match of a rule, keeping incomplete inspection anywhere in a home-path leaf. */
-function firstRuleMatch(rule: SecretRule, value: string, decoded: SecretRuleScanCache): SecretRuleMatch | undefined {
+function firstRuleMatch(rule: SecretRule, value: string, decoded: SecretDecodedText): SecretRuleMatch | undefined {
   // A mutation payload string is also judged as the text each escaped JSON string in it encodes (pm-rzojed).
-  const matches = findSecretRuleMatches(rule, value, { decodeStrings: true, cache: decoded });
+  const matches = findSecretRuleMatches(rule, value, { decodeStrings: true, decoded });
   const first = matches.next().value;
   if (!first || rule.mutationRule !== "absolute_home_path" || first.normalization_incomplete) return first;
   for (const later of matches) {
@@ -347,20 +349,20 @@ function firstRuleMatch(rule: SecretRule, value: string, decoded: SecretRuleScan
 function scanStringLeaves(payload: unknown, cache: ScanCache): LocatedFinding[] {
   const findings: LocatedFinding[] = [];
   const seen = new WeakSet<object>();
-  const pending: PayloadStep[] = [{ value: payload, path: "$", identity: "$" }];
+  const pending: PayloadStep[] = [{ value: payload, path: "$", identity: ROOT_LOCATION }];
   for (let step = pending.pop(); step !== undefined; step = pending.pop()) {
     const { value, path, identity } = step;
     if (typeof value === "string") {
-      for (const match of ruleMatches(value, cache)) findings.push({ finding: findingFor(match, path, false), identity });
+      for (const match of ruleMatches(value)) findings.push({ finding: findingFor(match, path, false), identity });
     } else if (typeof value === "object" && value !== null && !seen.has(value)) {
       seen.add(value);
       const entries = ownEntries(value, cache);
       for (const entry of entries) {
         for (const match of entry.nameMatches) {
-          findings.push({ finding: findingFor(match, `${path}${entry.segment}`, true), identity: `${identity}${entry.identity}` });
+          findings.push({ finding: findingFor(match, `${path}${entry.segment}`, true), identity: locate(cache, identity, entry) });
         }
       }
-      pushReversed(pending, entries.map((entry) => ({ value: entry.value, path: `${path}${entry.segment}`, identity: `${identity}${entry.identity}` })));
+      pushReversed(pending, entries.map((entry) => ({ value: entry.value, path: `${path}${entry.segment}`, identity: locate(cache, identity, entry) })));
     }
   }
   return findings;
@@ -369,7 +371,21 @@ function scanStringLeaves(payload: unknown, cache: ScanCache): LocatedFinding[] 
 /** A finding with the structural identity of the value it was made at, which deduplication reads. */
 interface LocatedFinding {
   readonly finding: SecretGuardFinding;
-  readonly identity: string;
+  readonly identity: number;
+}
+
+/** The identity of the payload root. */
+const ROOT_LOCATION = 0;
+
+/** The interned identity of `entry` under the location `parent`, shared by both passes of one scan. */
+function locate(cache: ScanCache, parent: number, entry: PayloadEntry): number {
+  const key = `${parent}:${entry.position}`;
+  let identity = cache.locations.get(key);
+  if (identity === undefined) {
+    identity = cache.locations.size + 1;
+    cache.locations.set(key, identity);
+  }
+  return identity;
 }
 
 /**
@@ -457,15 +473,16 @@ function memberChildSteps(value: object, { path, identity, contexts }: MemberSte
   if (Array.isArray(value)) {
     const judgments = contexts.map(({ named, exact }): LeafJudgment => (exact ? "lenient" : named ? "compact" : undefined));
     return entries.map((entry) => ({
-      value: entry.value, path: `${path}${entry.segment}`, identity: `${identity}${entry.identity}`, contexts, judgments, bound: false,
+      value: entry.value, path: `${path}${entry.segment}`, identity: locate(cache, identity, entry), contexts, judgments, bound: false,
     }));
   }
-  return entries.map(({ name, value: entry, segment, identity: entryIdentity }) => {
+  return entries.map((entry) => {
+    const { name, value: child, segment } = entry;
     const shapes = memberKeyShapes(name);
     return {
-      value: entry,
+      value: child,
       path: `${path}${segment}`,
-      identity: `${identity}${entryIdentity}`,
+      identity: locate(cache, identity, entry),
       bound: isNumericBoundKey(name),
       contexts: contexts.map(({ named, exact }, index) => ({
         named: named || shapes[index] !== undefined,
@@ -504,7 +521,7 @@ function scanPayloadMembers(payload: unknown, cache: ScanCache): LocatedFinding[
   // each rule has three context states, so an object is visited a bounded
   // number of times and cycles terminate.
   const visited = new WeakMap<object, Set<string>>();
-  const pending: MemberStep[] = [{ value: payload, path: "$", identity: "$", contexts: NO_KEY_CONTEXT, judgments: NO_JUDGMENTS, bound: false }];
+  const pending: MemberStep[] = [{ value: payload, path: "$", identity: ROOT_LOCATION, contexts: NO_KEY_CONTEXT, judgments: NO_JUDGMENTS, bound: false }];
   for (let step = pending.pop(); step !== undefined; step = pending.pop()) {
     const { value, path, identity, contexts, judgments } = step;
     if (isJudgedScalar(value)) {
@@ -541,7 +558,7 @@ function scanPayloadMembers(payload: unknown, cache: ScanCache): LocatedFinding[
  */
 export function scanMutationSecrets(payload: unknown): SecretGuardFinding[] {
   const reported = new Set<string>();
-  const cache: ScanCache = { entries: new WeakMap(), names: new Map(), decoded: createSecretRuleScanCache() };
+  const cache: ScanCache = { entries: new WeakMap(), names: new Map(), locations: new Map() };
   const findings: SecretGuardFinding[] = [];
   for (const { finding, identity } of [...scanStringLeaves(payload, cache), ...scanPayloadMembers(payload, cache)]) {
     const key = `${finding.rule}\u0000${identity}\u0000${finding.property_name === true}`;

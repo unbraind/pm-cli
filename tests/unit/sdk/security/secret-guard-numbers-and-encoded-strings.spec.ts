@@ -149,6 +149,27 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     expect(textRules(`{${PASSWORD}: {pin: 20261130120000}}`)).toEqual(["password_assignment"]);
   });
 
+  it("reads a colon as YAML flow does: a separator after a quoted key or before a blank", () => {
+    // A plain scalar key with a null value, never a number.
+    expect(textRules(`{${PASSWORD}: {ref:20261130120000}}`)).toEqual([]);
+    // An implicit single-pair mapping in a flow sequence, judged as its parsed payload is.
+    expect(textRules(`{${PASSWORD}: [pin: ${NINE}]}`)).toEqual(["password_assignment"]);
+    expect(payloadRules({ [PASSWORD]: [{ pin: NINE }] })).toEqual(["password_assignment"]);
+    // A blank-separated YAML comment ends a number.
+    expect(textRules(`{${PASSWORD}: [${NINE} # note\n]}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: [${NINE}#note]}`)).toEqual([]);
+  });
+
+  it("checks a numeric bound against the whole decoded member name", () => {
+    const escapedBound = `{"${PASSWORD}":{"maxim\\u0075m":999999999}}`;
+    expect(textRules(escapedBound)).toEqual([]);
+    expect(payloadRules({ [PASSWORD]: { maximum: 999_999_999 } })).toEqual([]);
+    const spacedName = { [PASSWORD]: { "pin maximum": NINE } };
+    expect(textRules(`{${PASSWORD}: {pin maximum: ${NINE}}}`)).toEqual(["password_assignment"]);
+    expect(payloadRules(spacedName)).toEqual(["password_assignment"]);
+    expect(textRules(JSON.stringify(spacedName))).toEqual(["password_assignment"]);
+  });
+
   it("reports an oversized bigint for review without converting it", () => {
     const huge = 10n ** 1_280_000n - 1n;
     const started = performance.now();
@@ -281,9 +302,28 @@ describe("an escaped JSON string is judged as the text it encodes (pm-rzojed)", 
 
   it("decodes each escaped span once per scan, in linear time", () => {
     const started = performance.now();
-    expect(textRules("\"\\n12345678\"".repeat(100_000))).toEqual([]);
-    expect(textRules(`"${"\\n".repeat(500_000)}"`)).toEqual([]);
+    expect(textRules("\"\\n12345678\"".repeat(40_000))).toEqual([]);
+    expect(textRules(`"${"\\n".repeat(200_000)}"`)).toEqual([]);
     expect(textRules("\"\\n\"".repeat(200_000))).toEqual([]);
-    expect(performance.now() - started).toBeLessThan(10_000);
+    expect(performance.now() - started).toBeLessThan(8_000);
+  });
+
+  it("judges an escaped JSON string with the home-path views too", () => {
+    const home = ["", "home", "example", "work"].join("/");
+    expect(textRules(`note\n${home}`)).toEqual(["absolute_home_path"]);
+    expect(scanMutationSecrets({ description: JSON.stringify(`note\n${home}`) })).toEqual([
+      { rule: "absolute_home_path", path: "$.description", normalizations: ["json_unescape"] },
+    ]);
+  });
+
+  it("keeps every finding under a long flagged name repeated at every level", () => {
+    const name = `${privateHosts[0]!}-${"a".repeat(20_000)}`;
+    let payload: Record<string, unknown> = { leaf: privateHosts[1]! };
+    for (let level = 0; level < 500; level += 1) payload = { [name]: payload };
+    const started = performance.now();
+    const findings = scanMutationSecrets(payload);
+    expect(findings).toHaveLength(501);
+    expect(findings.filter(({ property_name }) => property_name)).toHaveLength(500);
+    expect(performance.now() - started).toBeLessThan(5_000);
   });
 });

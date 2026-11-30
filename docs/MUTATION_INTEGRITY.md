@@ -556,20 +556,25 @@ reported like `{"password":{"pin":<nine digits>}}`, while a number shorter
 than the rule's literal minimum stays clean. In text, a number inside an array
 or a nested object under a credential key is judged exactly as the same number
 directly after the key, in JSON, single-quoted and YAML-flow spellings. A
-number must start where a value starts (after an array opener, a separator or
-the colon that ends a key) and a delimiter must end it, so `abc123`, other bare
-tokens and the digits after a colon inside a plain scalar (`[ref:2026…]`) stay
-unjudged. A number that is the value of a JSON Schema numeric bound
-(`maximum`, `minimum`, `exclusiveMaximum`, `exclusiveMinimum`, `multipleOf`,
-and the `max`/`min` `Length`, `Items`, `Properties` and `Contains` keywords)
-states a bound, not a value, and is not judged in either reading. A bigint of
+number must start where a value starts and a delimiter, a closer, the end or a
+blank-separated YAML comment must end it, so `abc123` and other bare tokens
+stay unjudged. A value starts after an array opener, a separator, or a colon
+that YAML flow reads as a separator: one after a quoted key (`"pin":1`) or one
+before a blank (`pin: 1`, also as an implicit mapping inside an array), so the
+digits after a colon inside a plain scalar (`{ref:2026…}`, `[ref:2026…]`) are
+not a value. A number whose member name, decoded, is a JSON Schema numeric
+bound (`maximum`, `minimum`, `exclusiveMaximum`, `exclusiveMinimum`,
+`multipleOf`, and the `max`/`min` `Length`, `Items`, `Properties` and
+`Contains` keywords) states a bound, not a value, and is not judged in either
+reading. A bigint of
 more than 4096 digits is not converted: it is reported for review with
 `normalization_incomplete: true`, like a value too large for a rule's pattern.
 A boolean, null, non-finite number or boxed value is not judged, and the pass
 never serializes a value or calls `toJSON`. Each leaf is judged once per rule,
-so the pass is linear in the payload. Findings are deduplicated by the exact
-property names and indices of their location, so a flagged name's `[key <n>]`
-placeholder and a literal property spelled the same way never merge. Both passes walk the payload with their own stack, so payload
+so the pass is linear in the payload. Findings are deduplicated by their
+structural location (each entry's position under its parent, interned once per
+scan), so a flagged name's `[key <n>]` placeholder and a literal property
+spelled the same way never merge, however long the names above them are. Both passes walk the payload with their own stack, so payload
 depth is not limited by the call stack, and a deeply nested credential is
 blocked like a shallow one
 ([pm-wq9njf](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-wq9njf.toon);
@@ -585,16 +590,17 @@ text reading: in `"pm comments pm-x --add 'note\npassword=\"…\"'"` the `\n`
 joins the letter `n` to the key and `\"` hides the quoted value. Every span
 between consecutive unescaped double quotes on one line that holds a backslash
 is decoded when it is a valid JSON string literal, and judged again by every
-reading of every rule, up to three string levels deep, so a rendered recovery
-command keeps its findings inside a JSON envelope. A span with a backslash JSON
+reading of every rule (the home-path views included), up to three string
+levels deep, so a rendered recovery command keeps its findings inside a JSON
+envelope. A span with a backslash JSON
 does not define as an escape (a regular expression's `\.`, a Windows path, a
 YAML-only or Python-only escape) is not a JSON string and keeps its text as
 written. A finding from
 this reading records the `json_unescape` normalization and never returns the
 decoded text. Because spans between consecutive quotes partition a line, a
 stray prose quote cannot misalign a literal, and each level reads each
-character once. The reading only adds findings, and each string's spans are
-decoded once per scan. The repository gate reads files as written, so tracker
+character once. The reading only adds findings, and each judged string's
+literals are decoded once, on a decode node shared by every rule. The repository gate reads files as written, so tracker
 history that records synthetic detector fixtures in escaped JSON is not
 reported.
 
