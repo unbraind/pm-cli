@@ -430,6 +430,30 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     expect(confirmsNumbers(read, [read.indexOf(`${NINE}`)])).toBe("incomplete");
   });
 
+  it("probes each container at most once after nested string findings", () => {
+    // Every level matches a string before the next key, so every level's string walk finds; the number
+    // probes after them must not walk and parse the same suffix again at each level.
+    const rule = SECRET_RULES.find(({ mutationRule }) => mutationRule === "password_assignment")!;
+    let text = `${NINE}`;
+    for (let level = 0; level < 50; level += 1) text = `{"${PASSWORD}": ["${credential}", ${text}]}`;
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      expect([...findSecretRuleMatches(rule, text)].length).toBeGreaterThan(0);
+      const containers = parse.mock.calls.filter(([argument]) => argument.startsWith("[") || argument.startsWith("{"));
+      expect(containers.length).toBeLessThanOrEqual(2);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("counts a candidate inside a scalar the parser read as read, even when the scalar starts earlier", () => {
+    const { confirmsNumbers } = _testOnly;
+    // A bare carriage return before the digits starts the YAML plain scalar, so the digits are read inside it.
+    const exempt = `{exp:\r${NINE}, x: ${"[".repeat(5_000)}x${"]".repeat(5_000)}}`;
+    expect(confirmsNumbers(exempt, [], [exempt.indexOf(`${NINE}`)])).toBe(false);
+    expect(textRules(`{${PASSWORD}: ${exempt}}`)).toEqual([]);
+  });
+
   it("judges the numeric metadata exemption by the key YAML resolves", () => {
     const { confirmsNumbers } = _testOnly;
     // YAML keeps a bare carriage return in a plain key, so it is another key than `exp`, while JSON reads the

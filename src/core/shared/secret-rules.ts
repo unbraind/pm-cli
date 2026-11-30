@@ -1259,20 +1259,40 @@ function confirmsNumbers(text: string, candidates: readonly number[], exempt: re
 /**
  * How the parser reads the candidate offsets: `counts` when one starts a
  * numeric scalar outside a member whose key, as the parser resolves it, is
- * numeric metadata; `resolved` when every one starts a scalar the parser read.
+ * numeric metadata; `resolved` when every one lies inside a scalar the parser
+ * composed.
  */
 function readCandidates(yaml: typeof import("yaml"), root: unknown, offsets: readonly number[]): { counts: boolean; resolved: boolean } {
-  const unread = new Set(offsets);
+  const starts = new Set(offsets);
+  const sorted = [...starts].sort((left, right) => left - right);
+  const read = sorted.map(() => false);
+  const qualifies = (value: unknown, key: unknown) =>
+    yaml.isScalar(value) && typeof value.value === "number" && starts.has(value.range![0])
+    && !isNumericMetadataKey(yaml.isScalar(key) ? String(key.value) : "");
   let counts = false;
-  const visit = (value: unknown, key: unknown) => {
-    if (!yaml.isScalar(value) || !unread.delete(value.range![0])) return;
-    counts ||= typeof value.value === "number" && !isNumericMetadataKey(yaml.isScalar(key) ? String(key.value) : "");
-  };
   for (const node of yamlNodes(yaml, root)) {
-    if (yaml.isPair(node)) visit(node.value, node.key);
-    else if (yaml.isSeq(node)) for (const item of node.items) visit(item, undefined);
+    if (yaml.isScalar(node)) markRead(sorted, read, node.range![0], node.range![1]);
+    else if (yaml.isPair(node)) counts ||= qualifies(node.value, node.key);
+    else if (yaml.isSeq(node)) counts ||= node.items.some((item) => qualifies(item, undefined));
   }
-  return { counts, resolved: unread.size === 0 };
+  return { counts, resolved: read.every(Boolean) };
+}
+
+/**
+ * Mark the sorted candidate offsets inside one composed scalar's source span
+ * as read: a candidate may sit inside a scalar that starts earlier (a bare
+ * carriage return before digits belongs to a YAML plain scalar). Scalars do
+ * not overlap, so each candidate is marked once after a binary search.
+ */
+function markRead(sorted: readonly number[], read: boolean[], start: number, end: number): void {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (sorted[middle]! < start) low = middle + 1;
+    else high = middle;
+  }
+  for (let index = low; index < sorted.length && sorted[index]! < end; index += 1) read[index] = true;
 }
 
 /** Every node of a YAML tree, keys included (pairs outside mappings, as in `!!pairs`, too), through an explicit stack. */
@@ -2580,6 +2600,12 @@ interface ContainerWalks {
    * container that skipped over that string.
    */
   readonly numberRanges: Map<number, { exact: number; compact: number }>;
+  /**
+   * Where the number probes after a string finding ended, per lexical scope
+   * as above: a probe never walks inside a range an earlier probe walked, so
+   * nested string findings cannot make probes overlap.
+   */
+  readonly probedRanges: Map<number, { exact: number; compact: number }>;
   /** The strings of the scanned text, read on demand for the number walk's scope. */
   readonly strings: EnclosingStrings;
   /** The strings of each string body a walk descended into, keyed by the body's offset in the scanned text. */
@@ -2661,20 +2687,26 @@ function walkedContainerFinds(content: string, valueStart: number, compact: bool
  * keys nested inside are not walked again.
  */
 function numberWalkFinds(content: string, valueStart: number, compact: boolean, walks: ContainerWalks, record: boolean): boolean | "incomplete" {
-  const range = compact ? "compact" : "exact";
   const scope = numberWalkScope(walks, valueStart);
   if (scope === undefined) return false;
-  let ranges = walks.numberRanges.get(scope.base);
-  if (ranges === undefined) {
-    ranges = { exact: 0, compact: 0 };
-    walks.numberRanges.set(scope.base, ranges);
-  }
-  if (alreadyWalked(ranges, valueStart, compact)) return false;
+  const ranges = scopeRanges(walks.numberRanges, scope.base);
+  const probed = scopeRanges(walks.probedRanges, scope.base);
+  if (alreadyWalked(ranges, valueStart, compact) || (!record && alreadyWalked(probed, valueStart, compact))) return false;
   // The walk reads the scope's text; the judges read the same characters at their offset in `content`.
   const at = (judge: (position: number) => boolean) => (position: number) => judge(position + scope.base);
   const numbers = walkNumbers(scope.strings.content, valueStart - scope.base, at(walks.accepts), at(walks.judge.accepts(true)));
-  if (record) ranges[range] = numbers.end + scope.base;
+  (record ? ranges : probed)[compact ? "compact" : "exact"] = numbers.end + scope.base;
   return numbers.found;
+}
+
+/** The walked ranges of one lexical scope, created on first use. */
+function scopeRanges(map: Map<number, { exact: number; compact: number }>, base: number): { exact: number; compact: number } {
+  let ranges = map.get(base);
+  if (ranges === undefined) {
+    ranges = { exact: 0, compact: 0 };
+    map.set(base, ranges);
+  }
+  return ranges;
 }
 
 /**
@@ -2746,6 +2778,7 @@ function* findStructuredSpellingMatches(
   // The number walk records its own ranges, per lexical scope: it may walk past where the string
   // walk stopped (a closer inside a YAML comment), and a nested key inside its range is never walked again.
   const numberRanges = new Map<number, { exact: number; compact: number }>();
+  const probedRanges = new Map<number, { exact: number; compact: number }>();
   const strings: EnclosingStrings = { content, found: new Map() };
   const bodies = new Map<number, EnclosingStrings>();
   for (let match = key.exec(content); match; match = key.exec(content)) {
@@ -2757,7 +2790,7 @@ function* findStructuredSpellingMatches(
     const valueStart = match.index + match[0].length;
     const opener = content[valueStart];
     if (opener === "[" || opener === "{") {
-      const finds = walkedContainerFinds(content, valueStart, compact, { judge, accepts, walkedEnd, numberRanges, strings, bodies });
+      const finds = walkedContainerFinds(content, valueStart, compact, { judge, accepts, walkedEnd, numberRanges, probedRanges, strings, bodies });
       if (finds) yield finds === "incomplete" ? { index: match.index, normalization_incomplete: true } : { index: match.index };
     } else if (scalarFinds(judge, accepts, quote, valueStart)) {
       yield { index: match.index };
