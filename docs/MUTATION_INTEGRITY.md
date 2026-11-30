@@ -239,8 +239,9 @@ private keys, JWT-shaped tokens, npm authentication assignments, password
 assignments, inline sshpass passwords, private IPv4 addresses, private SSH
 hosts, and absolute home-directory paths. Every repository rule also runs
 against mutation string leaves in `advise` and `block` modes. JWT-shaped tokens
-are found by a scan with exactly the pattern's matches that reads each segment
-run once, so text made of repeated `-eyJ` runs stays linear
+are found by a scan with exactly the pattern's matches that examines each
+segment run a bounded number of times, so text made of repeated `-eyJ` runs
+stays linear
 ([pm-8oetjo](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-8oetjo.toon);
 tracker record excluded from npm).
 
@@ -588,9 +589,10 @@ finding. The number walk stops at that construct
 without a finding, so inside a walked container YAML-only syntax may hide a
 number but never creates or names one, and the walks stay linear. A walk
 discarded at such a construct also covers the complete containers it read
-before it, so a credential key inside one of them is not walked again and its
-numbers are not judged either (a recorded miss, owned with the key scan by
-pm-o1ntjo). Strings in
+before it: a discarded walk of an exact key suppresses the walk of any key
+inside that range, and one of a prefixed key suppresses only prefixed keys, so
+such a key's numbers are not judged (a recorded miss, owned with the key scan
+by pm-o1ntjo). Strings in
 such a container are judged exactly as before. The key scan that starts each
 walk is lexical, as it is for strings and flat assignments: a `password` key
 written inside a comment, an anchor name, a tag URI or the continuation line of
@@ -604,8 +606,9 @@ fragments), descending into each enclosing string in turn, and none starts where
 quote earlier on the line leaves the text lexer unsure whether it is inside a
 string: a container that closes inside the string's text is judged, one that
 does not is not a container, and an outer container that skipped the string
-never suppresses the walk inside it. No container walk starts inside a string
-whose backslashes the text lexer reads as escapes. A valid double-quoted JSON
+never suppresses the walk inside it. No raw number walk starts inside a string
+whose backslashes the text lexer reads as escapes (the string walk there is
+unchanged). A valid double-quoted JSON
 string with an escape is judged through the text it decodes to (the decoded
 reading below); any other such string, such as an escaping single-quoted Python
 string, is not decoded, so the raw number walk does not read a container in it

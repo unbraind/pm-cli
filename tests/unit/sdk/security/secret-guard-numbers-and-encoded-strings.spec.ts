@@ -484,9 +484,11 @@ describe("jwt_like_token scans in linear time with the pattern's exact matches (
   const patternMatches = (content: string) => [...content.matchAll(new RegExp(rule.regex.source, "g"))].map(({ index }) => index);
   const scannerMatches = (content: string) => [...findSecretRuleMatches(rule, content)].map(({ index }) => index);
 
-  it("keeps a customized pattern on the ordinary reading", () => {
+  it("keeps a customized pattern or an added reading on the ordinary reading", () => {
     const customized = { ...rule, regex: /SYNTHETIC_MARKER/g };
     expect([...findSecretRuleMatches(customized, "x SYNTHETIC_MARKER y")]).toEqual([{ index: 2 }]);
+    const withBaseline = { ...rule, baseline: { regex: /SYNTHETIC_MARKER/g, value: "(x)" } };
+    expect([...findSecretRuleMatches(withBaseline, "x SYNTHETIC_MARKER y")]).toEqual([{ index: 2 }]);
   });
 
   it("finishes runs of -eyJ prefixes that made the plain pattern quadratic", () => {

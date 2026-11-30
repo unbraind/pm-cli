@@ -511,11 +511,6 @@ function* ruleReadingMatches(rule: SecretRule, content: string): Generator<Secre
     yield* findPrivateHomePathMatches(content, rule.regex);
     return;
   }
-  // The linear scan reproduces the canonical pattern only; a customized pattern keeps the ordinary reading.
-  if (rule.regex.source === JWT_LIKE_TOKEN.source && rule.regex.flags === JWT_LIKE_TOKEN.flags) {
-    yield* findJwtLikeTokenMatches(rule.regex, content);
-    return;
-  }
   for (const reading of ruleReadings(rule)) {
     yield* flatMatches(reading, content);
     if (reading.structured) yield* findStructuredSpellingMatches(reading, reading.structured, content);
@@ -528,7 +523,20 @@ const JWT_START = /\beyJ/g;
 const JWT_SEGMENT_CHARACTER = /[A-Za-z0-9_-]/u;
 
 /**
- * Exactly the matches of the JWT-like token pattern, in linear time. The
+ * Whether a flat reading is the canonical JWT-like token pattern with no value
+ * predicate, whose matches the linear scan reproduces exactly; a customized
+ * pattern or a reading with any predicate keeps the ordinary flat reading.
+ */
+function isCanonicalJwtReading(rule: SecretRule): boolean {
+  return rule.regex.source === JWT_LIKE_TOKEN.source && rule.regex.flags === JWT_LIKE_TOKEN.flags
+    && rule.minimumLiteralLength === undefined && rule.minimumEntropy === undefined && rule.literalValue === undefined
+    && rule.rejectValue === undefined && rule.rejectStatementReference === undefined;
+}
+
+/**
+ * Exactly the matches of the JWT-like token pattern, in linear time: each
+ * segment run is examined a bounded number of times (the sticky attempt at its
+ * leftmost start, and the skip past it). The
  * pattern's first segment is a maximal run of segment characters, so every
  * start inside one run (after a `-`) shares its end and its continuation:
  * when the leftmost start of a run fails, every later start in that run fails
@@ -806,6 +814,10 @@ const ENCLOSING_STRING_CLOSE = new WeakMap<RegExpMatchArray, number>();
  * rescanDepth for how far it reaches while staying linear.
  */
 function* flatMatches(rule: SecretRule, content: string): Generator<SecretRuleMatch> {
+  if (isCanonicalJwtReading(rule)) {
+    yield* findJwtLikeTokenMatches(rule.regex, content);
+    return;
+  }
   // Every scan owns its cursor, so a scan suspended at a yield never moves another one's.
   const regex = new RegExp(rule.regex);
   const rescan = rescanDepth(rule);
