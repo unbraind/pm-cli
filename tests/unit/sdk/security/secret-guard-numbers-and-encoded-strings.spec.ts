@@ -70,6 +70,29 @@ function growth(scan: (size: number) => void, size: number): number {
 /** A generous ceiling between linear (about 4) and quadratic (about 16) growth. */
 const LINEAR_GROWTH = 10;
 
+/** A plain scalar standing for a subtree too deep for the YAML parser. */
+const EXHAUSTED = "deep-subtree";
+
+/**
+ * Run `check` with a YAML parser that adds RESOURCE_EXHAUSTION, the error the
+ * real parser records when composing a subtree overflows the stack, to every
+ * text holding EXHAUSTED. How deep a container must be for that depends on the
+ * runtime's stack, so the specs simulate it instead of relying on depth.
+ */
+function withExhaustion<T>(check: () => T): T {
+  const parseDocument = (text: string, options: Parameters<typeof yaml.parseDocument>[1]) => {
+    const document = yaml.parseDocument(text, options);
+    if (text.includes(EXHAUSTED)) document.errors.push(new yaml.YAMLParseError([0, 0], "RESOURCE_EXHAUSTION", "simulated stack overflow"));
+    return document;
+  };
+  _testOnly.useYamlParser({ ...yaml, parseDocument: parseDocument as typeof yaml.parseDocument });
+  try {
+    return check();
+  } finally {
+    _testOnly.useYamlParser(undefined);
+  }
+}
+
 /** The same structure in JSON, Python-style single-quoted and YAML-flow (unquoted key) text. */
 const spellings = (structure: unknown): Array<[string, string]> => {
   const json = JSON.stringify(structure);
@@ -382,52 +405,59 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     expect(repeats(`{${long("a")}: 1, ${long("b")}: 2}`)).toBe(false);
   });
 
-  it("reports a number in a container too deep for the YAML parser for review, not as invalid syntax", () => {
+  it("reports a number in a container the YAML parser could not finish for review, not as invalid syntax", () => {
     const { confirmsNumbers } = _testOnly;
-    // A plain scalar keeps the container off the JSON route; 5,000 levels exhaust the parser's stack.
-    const deep = `${"[".repeat(5_000)}x, ${NINE}${"]".repeat(5_000)}`;
-    expect(confirmsNumbers(deep, [5_003])).toBe("incomplete");
-    expect(scanMutationSecrets({ description: `{${PASSWORD}: ${deep}}` })).toEqual(expect.arrayContaining([
-      expect.objectContaining({ rule: "password_assignment", normalization_incomplete: true }),
-    ]));
-    // The same depth in JSON is read, and judged as an ordinary finding.
+    withExhaustion(() => {
+      // A plain scalar keeps the container off the JSON route.
+      const exhausted = `[x, ${EXHAUSTED}, ${NINE}]`;
+      expect(confirmsNumbers(exhausted, [exhausted.indexOf(`${NINE}`)])).toBe("incomplete");
+      expect(scanMutationSecrets({ description: `{${PASSWORD}: ${exhausted}}` })).toEqual(expect.arrayContaining([
+        expect.objectContaining({ rule: "password_assignment", normalization_incomplete: true }),
+      ]));
+      // A syntax error the parser reports beside the exhaustion settles the container as invalid.
+      expect(confirmsNumbers(`[${NINE}, @x, ${EXHAUSTED}]`, [1])).toBe(false);
+    });
+    // JSON of any depth is read by JSON.parse, never by the YAML parser, and judged as an ordinary finding.
     const json = scanMutationSecrets({ description: `{"${PASSWORD}": ${"[".repeat(5_000)}${NINE}${"]".repeat(5_000)}}` });
     expect(json.map(({ rule }) => rule)).toContain("password_assignment");
     expect(json.some(({ normalization_incomplete }) => normalization_incomplete)).toBe(false);
-    // A syntax error the parser reports beside the exhaustion settles the container as invalid.
-    expect(confirmsNumbers(`[${NINE}, @x, ${"[".repeat(5_000)}1${"]".repeat(5_000)}]`, [1])).toBe(false);
   });
 
-  it("lets a number the YAML parser cannot reach mark a container whose string matched for review", () => {
-    const deep = `${"[".repeat(5_000)}x, ${NINE}${"]".repeat(5_000)}`;
-    expect(scanMutationSecrets({ description: `{${PASSWORD}: ["${credential}", ${deep}]}` })).toEqual(expect.arrayContaining([
-      expect.objectContaining({ rule: "password_assignment", normalization_incomplete: true }),
-    ]));
-    // A mapping the parser did read that repeats a key settles the container as invalid, exhaustion or not.
+  it("lets a number the YAML parser cannot finish mark a container whose string matched for review", () => {
     const { confirmsNumbers } = _testOnly;
-    const repeated = `[{a: 1, a: 2}, ${NINE}, ${"[".repeat(5_000)}x${"]".repeat(5_000)}]`;
-    expect(confirmsNumbers(repeated, [repeated.indexOf(`${NINE}`)])).toBe(false);
+    withExhaustion(() => {
+      expect(scanMutationSecrets({ description: `{${PASSWORD}: ["${credential}", [x, ${EXHAUSTED}, ${NINE}]]}` })).toEqual(
+        expect.arrayContaining([expect.objectContaining({ rule: "password_assignment", normalization_incomplete: true })]),
+      );
+      // A mapping the parser did read that repeats a key settles the container as invalid, exhaustion or not.
+      const repeated = `[{a: 1, a: 2}, ${NINE}, ${EXHAUSTED}]`;
+      expect(confirmsNumbers(repeated, [repeated.indexOf(`${NINE}`)])).toBe(false);
+    });
   });
 
   it("keeps a nested container's review flag when the enclosing number walk is rejected", () => {
     // The outer container matches a string and holds a scalar YAML rejects; the nested credential key's own
     // number walk still runs and reports the number the parser cannot reach.
-    const deep = `${"[".repeat(5_000)}x, ${NINE}${"]".repeat(5_000)}`;
-    expect(scanMutationSecrets({ description: `{${PASSWORD}: ["${credential}", @bad, {${PASSWORD}: ${deep}}]}` })).toEqual(
-      expect.arrayContaining([expect.objectContaining({ rule: "password_assignment", normalization_incomplete: true })]),
-    );
+    withExhaustion(() => {
+      expect(scanMutationSecrets({ description: `{${PASSWORD}: ["${credential}", @bad, {${PASSWORD}: [x, ${EXHAUSTED}, ${NINE}]}]}` }))
+        .toEqual(expect.arrayContaining([expect.objectContaining({ rule: "password_assignment", normalization_incomplete: true })]));
+    });
   });
 
   it("needs review after exhaustion only for a candidate that qualifies or was not read", () => {
     const { confirmsNumbers } = _testOnly;
-    const deepSibling = `${"[".repeat(5_000)}x${"]".repeat(5_000)}`;
-    // A number the parser read under a metadata key stays exempt, whatever a sibling exhausted.
-    const exempt = `{exp: ${NINE}, x: ${deepSibling}}`;
-    expect(confirmsNumbers(exempt, [], [exempt.indexOf(`${NINE}`)])).toBe(false);
-    expect(textRules(`{${PASSWORD}: ${exempt}}`)).toEqual([]);
-    // A qualifying number the parser read still needs review, since the container's validity is undecided.
-    const read = `{pin: ${NINE}, x: ${deepSibling}}`;
-    expect(confirmsNumbers(read, [read.indexOf(`${NINE}`)])).toBe("incomplete");
+    withExhaustion(() => {
+      // A number the parser read under a metadata key stays exempt, whatever a sibling exhausted.
+      const exempt = `{exp: ${NINE}, x: ${EXHAUSTED}}`;
+      expect(confirmsNumbers(exempt, [], [exempt.indexOf(`${NINE}`)])).toBe(false);
+      expect(textRules(`{${PASSWORD}: ${exempt}}`)).toEqual([]);
+      // A qualifying number the parser read still needs review, since the container's validity is undecided.
+      const read = `{pin: ${NINE}, x: ${EXHAUSTED}}`;
+      expect(confirmsNumbers(read, [read.indexOf(`${NINE}`)])).toBe("incomplete");
+      // A candidate outside every scalar the parser composed was not read (a blank offset stands for a part the
+      // parser never reached), so the container needs review even though no read candidate qualifies.
+      expect(confirmsNumbers(exempt, [], [exempt.indexOf(" ")])).toBe("incomplete");
+    });
   });
 
   it("probes each container at most once after nested string findings", () => {
@@ -452,9 +482,11 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
   it("counts a candidate inside a scalar the parser read as read, even when the scalar starts earlier", () => {
     const { confirmsNumbers } = _testOnly;
     // A bare carriage return before the digits starts the YAML plain scalar, so the digits are read inside it.
-    const exempt = `{exp:\r${NINE}, x: ${"[".repeat(5_000)}x${"]".repeat(5_000)}}`;
-    expect(confirmsNumbers(exempt, [], [exempt.indexOf(`${NINE}`)])).toBe(false);
-    expect(textRules(`{${PASSWORD}: ${exempt}}`)).toEqual([]);
+    withExhaustion(() => {
+      const exempt = `{exp:\r${NINE}, x: ${EXHAUSTED}}`;
+      expect(confirmsNumbers(exempt, [], [exempt.indexOf(`${NINE}`)])).toBe(false);
+      expect(textRules(`{${PASSWORD}: ${exempt}}`)).toEqual([]);
+    });
   });
 
   it("judges the numeric metadata exemption by the key YAML resolves", () => {
@@ -472,10 +504,12 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
 
   it("keeps the review flag of an incomplete finding after an ordinary one for the same rule", () => {
     // An ordinary finding first, then a number the YAML parser cannot reach: review is still required.
-    const text = `{"${PASSWORD}": "${credential}"} {${PASSWORD}: ${"[".repeat(5_000)}x, ${NINE}${"]".repeat(5_000)}}`;
-    expect(scanMutationSecrets({ description: text })).toEqual(expect.arrayContaining([
-      expect.objectContaining({ rule: "password_assignment", normalization_incomplete: true }),
-    ]));
+    const text = `{"${PASSWORD}": "${credential}"} {${PASSWORD}: [x, ${EXHAUSTED}, ${NINE}]}`;
+    withExhaustion(() => {
+      expect(scanMutationSecrets({ description: text })).toEqual(expect.arrayContaining([
+        expect.objectContaining({ rule: "password_assignment", normalization_incomplete: true }),
+      ]));
+    });
   });
 
   it("confirms a number on the YAML route only where the parser reads a number at its offset", () => {
