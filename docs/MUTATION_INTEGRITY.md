@@ -615,11 +615,13 @@ as the other walks do: a probe of an exact key suppresses later probes of
 both classes inside its range, and a probe of a prefixed key only later
 prefixed ones, so within one rule reading and lexical scope each character
 is probed at most twice and nested string findings keep the scan linear. A
-probe suppresses those later probes whatever its verdict: when nested levels
-would both report an unreachable number, only the outer match carries
-`normalization_incomplete` (the leaf still needs review), unless a prefixed
-outer probe encloses an exact inner one, when both can; and when the outer
-probe was rejected a suppressed nested one is a recorded miss of the same
+probe suppresses those later probes whatever its verdict, and only probes: a
+nested key that matched no string runs its own recorded number walk, so both
+matches can carry `normalization_incomplete`. When the nested key also
+matched a string and its probe is suppressed, only the outer match carries
+the flag (the leaf still needs review), unless a prefixed outer probe
+encloses an exact inner one, which is not suppressed; and when the outer
+probe was rejected, a suppressed nested probe is a recorded miss of the same
 kind as a discarded walk's, owned by pm-o1ntjo. Any other parse error, or a repeated key in the part the
 parser did read, settles the container as invalid. JSON of any depth is read by `JSON.parse`. The numeric metadata
 exemption follows the same split: JSON reads a member name exactly as the
