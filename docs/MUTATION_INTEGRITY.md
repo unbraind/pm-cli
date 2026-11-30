@@ -571,7 +571,7 @@ digits after a colon inside a plain scalar (`{ref:2026…}`, `[ref:2026…]`) ar
 not a value. A container that
 holds a construct only YAML has is not judged for numbers at all: a
 blank-separated comment, an anchor, alias or tag, an explicit key (`?` before
-a blank, a delimiter, an opener or the end), a collection used as a key, a doubled quote
+a blank, a delimiter, an opener or the end), a bare YAML 1.1 merge key (`<<`), a collection used as a key, a doubled quote
 inside a single-quoted string, a quoted string folded over a line break, a
 double-quoted string with an escape JSON does not define, a backslash outside
 a string, or a quote inside a bare token (`pin's`, `item-"x`): JSON has neither,
@@ -587,7 +587,9 @@ names one, and the walks stay linear. Strings in such a container are judged
 exactly as before. A comment is still text where the key scan reads keys, as
 it is for strings and flat assignments: a `password` key written inside a
 comment, or in a YAML anchor name, starts its own walk. A walk that starts
-inside a quoted string value ends where that string ends: a container that
+inside a quoted string value ends where that string ends, and none starts
+where a quote earlier on the line leaves the text lexer unsure whether it is
+inside a string: a container that
 closes inside the string is text in it and is judged, one that does not is not
 a container, and an outer container that skipped the string never suppresses
 the walk inside it. A string that holds an escape is judged through the text it

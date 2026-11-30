@@ -217,6 +217,8 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     ["a plain key holding an apostrophe", `{${PASSWORD}: {pin's: ${NINE}}}`],
     ["a plain key holding a double quote", `{${PASSWORD}: {pin"x": ${NINE}}}`],
     ["a quote the text lexer distrusts after an apostrophe", `{pin's: 0, note: ["${PASSWORD}: [x", ${NINE}]}`],
+    ["a string the text lexer cannot bound after an apostrophe", `{pin's: 0, note: ["${PASSWORD}: [", ", ${NINE}]"]}`],
+    ["a bare YAML merge key", `{${PASSWORD}: {<<: {pin: ${NINE}}, pin: 0}}`],
     ["a mismatched closer", `${PASSWORD}: [${NINE}}`],
     ["a mismatched closer after a quoted key", `{"${PASSWORD}":[${NINE}}`],
     ["a YAML-only escape in a later value", `{${PASSWORD}: [${NINE}, "\\x41"]}`],
@@ -226,6 +228,14 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     ["a single-quoted string holding a backslash before the number", `{reset-${PASSWORD}: ['a\\', ${NINE}]}`],
   ])("does not judge numbers in a container holding %s", (_construct, text) => {
     expect(textRules(text)).toEqual([]);
+  });
+
+  it("still judges a container outside every string after a contraction on its line", () => {
+    expect(textRules(`don't paste {"${PASSWORD}": [${NINE}]} here`)).toEqual(["password_assignment"]);
+  });
+
+  it("reads a quoted merge-key spelling as an ordinary member name", () => {
+    expect(textRules(`{"${PASSWORD}": {"<<": {"pin": ${NINE}}}}`)).toEqual(["password_assignment"]);
   });
 
   it("judges a number after a nested collection that is a value, not a key", () => {

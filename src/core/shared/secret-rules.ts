@@ -1152,6 +1152,8 @@ function numberStructureStep(content: string, index: number, walk: NumberWalk): 
     walk.valueStart = closers.at(-1) === "]";
   } else if (character === ":" && isSeparatorColon(content, index, walk)) {
     const key = walk.quotedKey !== undefined ? walk.quotedKey : walk.tokenStart < 0 ? "" : content.slice(walk.tokenStart, walk.tokenEnd);
+    // A bare YAML 1.1 merge key (`<<`) merges defaults a later member may override: YAML-only.
+    if (walk.quotedKey === undefined && key === "<<") return "yaml";
     resetNumberToken(walk);
     walk.memberKey = key;
     walk.inKey = false;
@@ -2284,13 +2286,19 @@ interface EnclosingString {
 
 /**
  * The trusted string that encloses `position` (`{"note": "password: [...]"}`),
- * or undefined. A number walk started inside it never reads past its end.
+ * undefined outside any string, or `ambiguous` when the text lexer places
+ * `position` inside a string it distrusts because a quote earlier on the line
+ * was declined (`pin's`). A declined quote leaves the pairing of later quotes
+ * unchanged, so a position outside every string stays outside. A number walk
+ * started inside a string never reads past its end, and none starts where the
+ * scope is ambiguous.
  */
-function enclosingString(strings: EnclosingStrings, position: number): EnclosingString | undefined {
+function enclosingString(strings: EnclosingStrings, position: number): EnclosingString | "ambiguous" | undefined {
   const { content } = strings;
   strings.lexerAt ??= createLexerCursor(content);
   const lexer = strings.lexerAt(position);
-  if (lexer.state === NO_STRING || !trustsOpenString(lexer)) return undefined;
+  if (lexer.state === NO_STRING) return undefined;
+  if (!trustsOpenString(lexer)) return "ambiguous";
   const known = strings.found.get(lexer.opener);
   if (known !== undefined) return known;
   const { opener, state: kind } = lexer;
@@ -2323,7 +2331,7 @@ function walkedContainerFinds(content: string, valueStart: number, compact: bool
   // Inside a string with an escape, the raw text is not the text the string spells: the decoded
   // JSON-string reading judges that text instead. Without an escape, raw and decoded text are equal.
   const enclosing = enclosingString(walks.strings, valueStart);
-  if (enclosing?.escaped === true) return false;
+  if (enclosing === "ambiguous" || enclosing?.escaped === true) return false;
   const scope = enclosing?.opener ?? -1;
   let ranges = walks.numberRanges.get(scope);
   if (ranges === undefined) {
