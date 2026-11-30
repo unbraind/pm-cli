@@ -11,6 +11,8 @@ const BROKEN = "broken-sentinel";
 // Raised only by the member judge, so the member pass's own handling is what the test observes.
 const MEMBER_OVERFLOW = "judge-only-range";
 const MEMBER_BROKEN = "judge-only-type";
+// A member value the text pass still judges, while the member judge overflows on it.
+const MEMBER_TAIL = "judge-only-tail";
 
 vi.mock("../../../../src/core/shared/secret-rules.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../../../src/core/shared/secret-rules.js")>();
@@ -28,6 +30,7 @@ vi.mock("../../../../src/core/shared/secret-rules.js", async (importOriginal) =>
       raise(value);
       if (value === MEMBER_OVERFLOW) throw new RangeError("Maximum call stack size exceeded");
       if (value === MEMBER_BROKEN) throw new TypeError("unexpected");
+      if (value.endsWith(MEMBER_TAIL)) throw new RangeError("Invalid string length");
       return original.acceptsStructuredValue(rule, value, compact);
     },
   };
@@ -48,6 +51,15 @@ describe("an oversized value fails closed for itself (Codex round 34)", () => {
       { rule: "high_entropy_assignment", path: "$.api_key", normalization_incomplete: true },
       { rule: "credential_key_assignment", path: "$.api_key", normalization_incomplete: true },
     ]);
+  });
+
+  it("keeps the review flag when an ordinary finding shares its deduplication key (CodeRabbit)", () => {
+    // The text pass reports the assignment in the string; the member pass cannot judge the same member and
+    // reports it for review under the same rule and location. The single finding left keeps the flag.
+    const credential = ["Zq7v9", "Kx2Lm4P"].join("");
+    const findings = scanMutationSecrets({ api_key: `api_key=${credential} ${MEMBER_TAIL}` });
+    const assignments = findings.filter(({ rule }) => rule === "credential_key_assignment");
+    expect(assignments).toEqual([expect.objectContaining({ path: "$.api_key", normalization_incomplete: true })]);
   });
 
   it("blocks instead of failing open", () => {

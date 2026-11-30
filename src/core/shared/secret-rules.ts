@@ -2666,7 +2666,7 @@ function walkedContainerFinds(content: string, valueStart: number, compact: bool
   }
   // After a string finding the number walk only looks for a number that needs review: it leaves its range
   // unrecorded, so keys nested inside keep their own number walks, exactly as without it.
-  const numbers = numberWalkFinds(content, valueStart, compact, walks, !strings);
+  const numbers = numberWalkFinds(valueStart, compact, walks, !strings);
   // A number the parser could not reach makes the container need review even when a string matched.
   return numbers === "incomplete" ? numbers : strings || numbers;
 }
@@ -2676,7 +2676,7 @@ function walkedContainerFinds(content: string, valueStart: number, compact: bool
  * (see walkedContainerFinds); `record` leaves the walked range on record so
  * keys nested inside are not walked again.
  */
-function numberWalkFinds(content: string, valueStart: number, compact: boolean, walks: ContainerWalks, record: boolean): boolean | "incomplete" {
+function numberWalkFinds(valueStart: number, compact: boolean, walks: ContainerWalks, record: boolean): boolean | "incomplete" {
   const scope = numberWalkScope(walks, valueStart);
   if (scope === undefined) return false;
   const ranges = scopeRanges(walks.numberRanges, scope.base);

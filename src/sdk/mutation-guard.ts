@@ -562,14 +562,19 @@ function scanPayloadMembers(payload: unknown, cache: ScanCache): LocatedFinding[
  * in a path only as its positional placeholder.
  */
 export function scanMutationSecrets(payload: unknown): SecretGuardFinding[] {
-  const reported = new Set<string>();
+  const reported = new Map<string, SecretGuardFinding>();
   const cache: ScanCache = { entries: new WeakMap(), names: new Map(), locations: new Map() };
   const findings: SecretGuardFinding[] = [];
   for (const { finding, identity } of [...scanStringLeaves(payload, cache), ...scanPayloadMembers(payload, cache)]) {
     const key = `${finding.rule}\u0000${identity}\u0000${finding.property_name === true}`;
-    if (reported.has(key)) continue;
-    reported.add(key);
-    findings.push(finding);
+    const retained = reported.get(key);
+    if (retained === undefined) {
+      reported.set(key, finding);
+      findings.push(finding);
+    } else if (finding.normalization_incomplete) {
+      // A duplicate keeps its review flag: inspection that did not complete anywhere needs review.
+      retained.normalization_incomplete = true;
+    }
   }
   return findings;
 }

@@ -721,7 +721,11 @@ calls a `toJSON` method. Each leaf is judged once per rule,
 so the pass is linear in the payload. Findings are deduplicated by their
 structural location (each entry's position under its parent, interned once per
 scan), so a flagged name's `[key <n>]` placeholder and a literal property
-spelled the same way never merge, however long the names above them are. Both passes walk the payload with their own stack, so payload
+spelled the same way never merge, however long the names above them are. When
+the text pass and the member pass report the same rule at the same location,
+the finding kept carries `normalization_incomplete` if either did, so a member
+the member pass could not judge still needs review after the text pass found
+an ordinary match there. Both passes walk the payload with their own stack, so payload
 depth is not limited by the call stack, and a deeply nested credential is
 blocked like a shallow one
 ([pm-wq9njf](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-wq9njf.toon);
