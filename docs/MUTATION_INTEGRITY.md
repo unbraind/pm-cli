@@ -603,8 +603,11 @@ fragments), descending into each enclosing string in turn, and none starts where
 quote earlier on the line leaves the text lexer unsure whether it is inside a
 string: a container that closes inside the string's text is judged, one that
 does not is not a container, and an outer container that skipped the string
-never suppresses the walk inside it. A string that holds an escape is judged through the text it
-decodes to (the decoded reading below), never by a raw walk over its escapes.
+never suppresses the walk inside it. No raw walk starts inside a string whose
+backslashes escape. A valid double-quoted JSON string with an escape is judged
+through the text it decodes to (the decoded reading below); any other escaped
+string, such as a single-quoted Python string or an ANSI-C `$'…'` shell string,
+is not decoded, so the numbers inside it are not judged (a recorded miss).
 A double-quoted key is read as JSON decodes it. Text is judged as written and a payload number as
 `JSON.stringify` spells it, so `1e10` in text is the four characters written
 there. The key scan reads key names as written; escaped and camelCase key

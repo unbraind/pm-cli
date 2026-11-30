@@ -6,7 +6,7 @@ status: open
 priority: 3
 tags[4]: false-positive,secret-guard,security,yaml
 created_at: "2026-11-30T11:24:29.766Z"
-updated_at: "2026-11-30T11:35:29.814Z"
+updated_at: "2026-11-30T12:46:06.234Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "The key scan marks YAML comment, anchor, tag and folded-string spans and starts no number walk inside them; String verdicts stay equal to main's, and the round 6, 7, 11 and 12 corpus from PR 1805 reports what its parsed payload reports"
@@ -18,8 +18,9 @@ actual_result: A key inside a tag URI or a folded string's continuation line sta
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-f89x9c,related,"2026-11-30T11:24:29.766Z","harness:claude-code","cli:create:dep",detected
   pm-gh1802,discovered_from,"2026-11-30T11:24:29.766Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-11-30T11:35:29.812Z","harness:claude-code","Scope addition from CodeRabbit on PR #1805 (5637fdc97): a number walk discarded at a YAML-only construct still records the range it read, so a complete JSON-compatible container inside that range, holding its own credential key, is not walked again and its numbers are not judged (for example an outer password object whose inner password array is complete, followed later in the outer object by a YAML comment). It is a miss, never a false positive, and is documented in MUTATION_INTEGRITY.md. A linear fix memoizes, during the outer walk, the verdict of every nested container that closes before the discard point (judging every number rather than stopping at the first finding) and reports a later key's verdict from that memo; nested containers still open at the discard point hold the construct and stay unjudged."
+  "2026-11-30T12:46:06.234Z","harness:claude-code","Scope addition from CodeRabbit on PR #1805 (b1322b27b): no raw number walk starts inside a string whose backslashes escape, and the decoded reading only decodes valid double-quoted JSON literals, so the numbers inside an escaped single-quoted string (a Python string, an ANSI-C $'...' shell string) are not judged; documented as a recorded miss. A dialect-aware decoder for single-quoted strings would close it alongside the YAML-aware key scan."
 docs[1]{path,scope}:
   docs/MUTATION_INTEGRITY.md,project
 body: ""

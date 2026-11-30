@@ -171,7 +171,7 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     const escapedBound = `{"${PASSWORD}":{"maxim\\u0075m":999999999}}`;
     expect(textRules(escapedBound)).toEqual([]);
     expect(payloadRules({ [PASSWORD]: { maximum: 999_999_999 } })).toEqual([]);
-    // YAML and Python key escapes are decoded too.
+    // A key with an escape only YAML or Python defines is not JSON, so its container is discarded unjudged.
     expect(textRules(`{${PASSWORD}: {"maxim\\x75m": 999999999}}`)).toEqual([]);
     const spacedName = { [PASSWORD]: { "pin maximum": NINE } };
     expect(textRules(`{${PASSWORD}: {pin maximum: ${NINE}}}`)).toEqual(["password_assignment"]);
