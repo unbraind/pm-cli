@@ -480,8 +480,9 @@ decodes to `$`, as JSON and JavaScript readers decode it.
 
 Each candidate key/value is judged by the rule's own value grammar. The
 password rule's literal minimum, the credential-key placeholder exclusions
-and the high-entropy predicate therefore carry over. Bare tokens inside a
-container are never judged, so `password=[scrubbed]` stays clean. A
+and the high-entropy predicate therefore carry over. The string walk never
+judges a bare token inside a container, so `password=[scrubbed]` stays clean;
+numbers in a container are judged by the separate number walk described below. A
 structured string literal that spans a raw line break is a host-language
 artifact, not a credential. The pass is linear. Nested keys inside a
 walked container still get their own scalar check. Each container is walked
@@ -589,8 +590,9 @@ finding. The number walk stops at that construct
 without a finding, so inside a walked container YAML-only syntax may hide a
 number but never creates or names one, and the walks stay linear. A walk
 discarded at such a construct also covers the complete containers it read
-before it: a discarded walk of an exact key suppresses the walk of any key
-inside that range, and one of a prefixed key suppresses only prefixed keys, so
+before it: within the same lexical scope, a discarded walk of an exact key
+suppresses the walk of any key inside that range, and one of a prefixed key
+suppresses only prefixed keys, so
 such a key's numbers are not judged (a recorded miss, owned with the key scan
 by pm-o1ntjo). Strings in
 such a container are judged exactly as before. The key scan that starts each
@@ -616,7 +618,9 @@ string, is not decoded, so the raw number walk does not read a container in it
 raw scalar (by the flat reading for a bare key, by the structured reading for a
 quoted key), a valid JSON literal inside it is still decoded on its own, and a
 single-quoted form the lexer reads as shell text keeps its container walk.
-A double-quoted key is read as JSON decodes it. Text is judged as written and a payload number as
+For the numeric metadata exemption, the number walk reads a double-quoted
+member name as JSON decodes it (`"\u0065xp"` is `exp`); the key scan that
+recognizes credential keys reads key names as written. Text is judged as written and a payload number as
 `JSON.stringify` spells it, so `1e10` in text is the four characters written
 there. The key scan reads key names as written; escaped and camelCase key
 spellings, which a payload reads too, are
