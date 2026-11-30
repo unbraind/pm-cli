@@ -904,11 +904,18 @@ function* flatMatches(rule: SecretRule, content: string): Generator<SecretRuleMa
  * unit, or a whole surrogate pair when the pattern reads code points.
  */
 function nextMatch(regex: RegExp, content: string, previous: RegExpExecArray): RegExpExecArray | null {
-  if (previous[0] === "") {
-    const codePoints = regex.unicode || regex.flags.includes("v");
-    regex.lastIndex = previous.index + (codePoints && (content.codePointAt(previous.index) ?? 0) > 0xffff ? 2 : 1);
-  }
+  if (previous[0] === "") regex.lastIndex = stepPast(regex, content, previous.index);
   return regex.exec(content);
+}
+
+/**
+ * The index one code point past `index`: past a whole surrogate pair when the
+ * pattern reads code points, since a cursor inside one can make `exec` restart
+ * at the pair's start.
+ */
+function stepPast(regex: RegExp, content: string, index: number): number {
+  const codePoints = regex.unicode || regex.flags.includes("v");
+  return index + (codePoints && (content.codePointAt(index) ?? 0) > 0xffff ? 2 : 1);
 }
 
 /**
@@ -964,7 +971,7 @@ function* keysInsideRejectedValue(
       if (span.command && !insideQuotedRange(span, found.index)) INNER_SHELL_MATCHES.add(found);
     }
     if (acceptsSecretMatch(rule, found)) yield { index: found.index };
-    else if (deep && VALUE_REFERENCE.test(found[1])) inner.lastIndex = Math.max(found.index + 1, found.index + found[0].length - found[1].length);
+    else if (deep && VALUE_REFERENCE.test(found[1])) inner.lastIndex = Math.max(stepPast(inner, content, found.index), found.index + found[0].length - found[1].length);
   }
 }
 

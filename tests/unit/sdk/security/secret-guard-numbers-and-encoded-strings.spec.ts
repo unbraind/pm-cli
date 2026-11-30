@@ -891,16 +891,20 @@ describe("an escaped JSON string is judged as the text it encodes (pm-rzojed)", 
     // start forever, without yielding, so the scan runs in a child process with a deadline: a regression fails
     // here instead of hanging the suite.
     const rules = new URL("../../../../src/core/shared/secret-rules.ts", import.meta.url).href;
+    // The second rule reads code points and its capture starts with an astral character: resuming one code unit
+    // later would land inside the surrogate pair, where `exec` can restart at the same match.
     const script = [
       `const { findSecretRuleMatches } = await import(${JSON.stringify(rules)});`,
-      `const rule = { name: "whole", mutationRule: "whole", category: "credential", regex: /(\\$\\(a\\))/g, minimumLiteralLength: 8 };`,
-      `let count = 0;`,
-      `for (const _ of findSecretRuleMatches(rule, "$(a)")) if (++count > 100) break;`,
-      `console.log(count);`,
+      `const rules = [`,
+      `  [{ name: "whole", mutationRule: "whole", category: "credential", regex: /(\\$\\(a\\))/g, minimumLiteralLength: 8 }, "$(a)"],`,
+      `  [{ name: "astral", mutationRule: "astral", category: "credential", regex: /(\\u{1F600}\\$\\(a\\))/gu, minimumLiteralLength: 8 }, "\\u{1F600}$(a)"],`,
+      `];`,
+      `const counts = rules.map(([rule, text]) => { let count = 0; for (const _ of findSecretRuleMatches(rule, text)) if (++count > 100) break; return count; });`,
+      `console.log(JSON.stringify(counts));`,
     ].join("\n");
     const run = spawnSync(process.execPath, ["--input-type=module", "--eval", script], { encoding: "utf8", timeout: 20_000 });
     expect(run.error).toBeUndefined();
-    expect({ status: run.status, stdout: run.stdout.trim() }).toEqual({ status: 0, stdout: "0" });
+    expect({ status: run.status, stdout: run.stdout.trim() }).toEqual({ status: 0, stdout: "[0,0]" });
   });
 
   it("steps past empty matches of a custom pattern, by code point when the pattern reads code points", () => {
