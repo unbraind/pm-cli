@@ -264,6 +264,12 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     ["no closer before the text ends", `${PASSWORD}: [${NINE}`],
     ["a single-quoted string ending in a backslash", `{reset-${PASSWORD}: ['a\\', 'x, ${NINE}, y']}`],
     ["a single-quoted string holding a backslash before the number", `{reset-${PASSWORD}: ['a\\', ${NINE}]}`],
+    ["a collection right after another collection", `{"${PASSWORD}":[${NINE}, [] {}]}`],
+    ["a collection right after a number", `{"${PASSWORD}":[${NINE}, 1 []]}`],
+    ["a collection right after a quoted string", `{"${PASSWORD}":[${NINE}, "a" []]}`],
+    ["a token right after a collection", `{"${PASSWORD}":[${NINE}, [] x]}`],
+    ["a token right after a quoted string", `{"${PASSWORD}":[${NINE}, "a" b]}`],
+    ["a collection right after an object value", `{"${PASSWORD}":{"pin": ${NINE}, "x": {} []}}`],
   ])("does not judge numbers in a container holding %s", (_construct, text) => {
     expect(textRules(text)).toEqual([]);
   });
@@ -283,6 +289,9 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
   it("judges a number after a nested collection that is a value, not a key", () => {
     expect(textRules(`{${PASSWORD}: [[1] , ${NINE}]}`)).toEqual(["password_assignment"]);
     expect(textRules(`{${PASSWORD}: {pins: [1] , pin: ${NINE}}}`)).toEqual(["password_assignment"]);
+    // Separated by commas, adjacent collections and strings are ordinary values.
+    expect(textRules(`{"${PASSWORD}":[${NINE}, [], {}, "a", [] ]}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{"${PASSWORD}":{"x": {}, "pin": ${NINE}, "y": "a" }}`)).toEqual(["password_assignment"]);
   });
 
   it("still judges strings in such containers as main does", () => {

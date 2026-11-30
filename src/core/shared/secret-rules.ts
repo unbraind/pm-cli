@@ -1124,6 +1124,8 @@ interface NumberWalk {
   readonly closers: string[];
   /** Only blanks came since an array opener, a separator or a separator colon. */
   valueStart: boolean;
+  /** A nested collection or a quoted string just ended: only a separator, a closer or a separator colon may follow. */
+  valueEnded: boolean;
   /** In an object, between a member's start and its separator colon. */
   inKey: boolean;
   /** Start of the current token since the last structural character, or -1. */
@@ -1149,7 +1151,9 @@ interface NumberWalk {
  * inside an array), and YAML decimals. A container that holds a construct
  * only YAML has (a comment, an anchor, alias or tag, an explicit key, a
  * collection in key position, or a doubled quote inside a single-quoted
- * string) is not judged for numbers: the walk stops at that construct without
+ * string), or two values with no separator between them (`[[] {}]`,
+ * `["a" b]`), which neither JSON nor YAML flow allows, is not judged for
+ * numbers: the walk stops at that construct without
  * a finding, so YAML-only syntax never creates or names a number finding and
  * walks started after it never overlap this one. A number whose member name,
  * decoded, is numeric metadata (see isNumericMetadataKey) is not judged.
@@ -1161,7 +1165,8 @@ function walkNumbers(
   acceptsMember: (at: number) => boolean,
 ): { found: boolean; end: number } {
   const walk: NumberWalk = {
-    closers: [], valueStart: false, inKey: false, tokenStart: -1, tokenEnd: -1, quotedKey: undefined, memberKey: undefined, found: false,
+    closers: [], valueStart: false, valueEnded: false, inKey: false, tokenStart: -1, tokenEnd: -1, quotedKey: undefined, memberKey: undefined,
+    found: false,
   };
   for (let index = start; index < content.length; index += 1) {
     if (isBlank(content[index])) continue;
@@ -1197,6 +1202,7 @@ function resetNumberToken(walk: NumberWalk): void {
   walk.tokenStart = -1;
   walk.quotedKey = undefined;
   walk.memberKey = undefined;
+  walk.valueEnded = false;
 }
 
 /** Whether the next non-blank character after `index` is a colon. */
@@ -1237,9 +1243,14 @@ function numberStructureStep(content: string, index: number, walk: NumberWalk): 
   return "structure";
 }
 
-/** Open a container in the number walk, or report a collection where an object key belongs (`{[1]: x}`). */
+/**
+ * Open a container in the number walk. Inside the walked container a
+ * collection opens only where a value starts; anywhere else it is a
+ * collection where an object key belongs (`{[1]: x}`) or a second value with
+ * no separator before it (`[[] {}]`, `[1 []]`).
+ */
 function openNumberContainer(character: "[" | "{", walk: NumberWalk): "structure" | "yaml" {
-  if (walk.inKey && walk.closers.at(-1) === "}") return "yaml";
+  if (walk.closers.length > 0 && !walk.valueStart) return "yaml";
   walk.closers.push(character === "[" ? "]" : "}");
   walk.inKey = character === "{";
   walk.valueStart = character === "[";
@@ -1255,6 +1266,7 @@ function closeNumberContainer(content: string, index: number, walk: NumberWalk):
   walk.inKey = false;
   walk.valueStart = false;
   resetNumberToken(walk);
+  walk.valueEnded = true;
   return "structure";
 }
 
@@ -1283,11 +1295,13 @@ function numberTokenStep(content: string, index: number, walk: NumberWalk): { en
     walk.quotedKey = text;
     walk.tokenEnd = end;
     walk.valueStart = false;
+    walk.valueEnded = true;
     return { end, judge: false, yamlOnly: text === undefined };
   }
   // JSON never has a backslash outside a string, nor a quote inside a bare token (`pin's`, `item-"x`):
   // escaped text read raw, or a quote the text lexer may pair differently, is not JSON structure.
-  if (character === "\\" || character === "\"" || character === "'") return { end: index + 1, judge: false, yamlOnly: true };
+  // Nor does a token follow a collection or a quoted string without a separator (`[] x`, `"a" b`).
+  if (walk.valueEnded || character === "\\" || character === "\"" || character === "'") return { end: index + 1, judge: false, yamlOnly: true };
   if (startsToken) walk.tokenStart = index;
   walk.quotedKey = undefined;
   const reads = walk.valueStart && startsToken && !isNumericMetadataKey(walk.memberKey ?? "");

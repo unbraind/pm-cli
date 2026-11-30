@@ -581,7 +581,10 @@ inside a single-quoted string, a quoted string folded over a line break, a
 double-quoted string with an escape JSON does not define, a backslash outside
 a string, or a quote inside a bare token (`pin's`, `item-"x`): JSON has neither,
 so escaped text read raw, or a quote the text lexer may pair differently, is
-never read as structure. A YAML-only scalar spelling that is not
+never read as structure. Two values with no separator between them (a
+collection or a token right after a collection, a number or a quoted string:
+`[[] {}]`, `[1 []]`, `["a" b]`) also stop the walk, since neither JSON nor YAML
+flow allows them; separated by commas they are ordinary values. A YAML-only scalar spelling that is not
 one of them (a hexadecimal `0x2a`, `.inf`) is a bare token the walk skips: it is
 not judged, and a decimal beside it still is. A single-quoted string that holds a backslash also stops the walk,
 because YAML reads the backslash literally and Python reads it as an escape,
