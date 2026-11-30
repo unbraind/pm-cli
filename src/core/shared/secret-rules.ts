@@ -3117,17 +3117,4 @@ export function acceptsSecretMatch(rule: SecretRule, match: RegExpMatchArray): b
 }
 
 /** Internal scanners exposed for unit tests only; not part of any public surface. */
-export const _testOnly = {
-  leadingReferencesEnd,
-  parsesAsJson,
-  repeatsKey,
-  confirmsNumbers,
-  /**
-   * Replace the YAML parser the number confirmation uses (undefined loads the
-   * real one again on next use), so a spec can make the parser report a stack
-   * overflow without depending on the runtime's stack depth.
-   */
-  useYamlParser(parser: typeof import("yaml") | undefined): void {
-    yamlParser = parser;
-  },
-};
+export const _testOnly = { leadingReferencesEnd, parsesAsJson, repeatsKey, confirmsNumbers };
