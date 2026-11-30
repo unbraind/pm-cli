@@ -549,11 +549,11 @@ function* decodedStringMatches(rule: SecretRule, node: SecretDecodedText, depth:
 }
 
 /**
- * The shortest text any rule reports: a private home path such as `/home/a`
- * (seven characters). Every other finding is longer (a private IPv4 address
- * has at least eight characters, a key-named finding a key, a separator and a
- * value of at least eight literal characters), so shorter decoded text is
- * never judged.
+ * The shortest text any rule reports: a private home path made of a slash,
+ * `home`, a slash and a one-character account name (seven characters). Every
+ * other finding is longer (a private IPv4 address has at least eight
+ * characters, a key-named finding a key, a separator and a value of at least
+ * eight literal characters), so shorter decoded text is never judged.
  */
 const SHORTEST_FINDING = 7;
 
