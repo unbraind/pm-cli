@@ -947,7 +947,9 @@ function* keysInsideRejectedValue(
   // Matches arrive in increasing order, so one sweep finds each one's innermost
   // enclosing reference; the spans are walked only once a key is found inside.
   let closerAt: ((position: number) => ReferenceSpan | undefined) | undefined;
-  for (let found = inner.exec(content); found !== null && found.index < end; found = inner.exec(content)) {
+  // The cursor always moves past each match: an empty match steps past it (nextMatch), and the deep rescan
+  // resumes after the match start even when the value capture spans the whole match (a caller-supplied rule).
+  for (let found = inner.exec(content); found !== null && found.index < end; found = nextMatch(inner, content, found)) {
     // A key word that names a braced reference's parameter (`${PASSWORD:OFFSET:8}`) is not an
     // assignment, but its word may hold one (`${PASSWORD:-$(echo password=…)}`): scan on from the key.
     if (isParameterName(content, found.index)) {
@@ -962,7 +964,7 @@ function* keysInsideRejectedValue(
       if (span.command && !insideQuotedRange(span, found.index)) INNER_SHELL_MATCHES.add(found);
     }
     if (acceptsSecretMatch(rule, found)) yield { index: found.index };
-    else if (deep && VALUE_REFERENCE.test(found[1])) inner.lastIndex = found.index + found[0].length - found[1].length;
+    else if (deep && VALUE_REFERENCE.test(found[1])) inner.lastIndex = Math.max(found.index + 1, found.index + found[0].length - found[1].length);
   }
 }
 

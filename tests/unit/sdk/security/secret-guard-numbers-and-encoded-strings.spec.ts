@@ -5,6 +5,7 @@
  * rendered recovery command keeps its findings inside a JSON string) and
  * pm-8oetjo (the jwt_like_token scan is linear with the pattern's exact matches).
  */
+import { spawnSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
 import * as yaml from "yaml";
 
@@ -883,6 +884,23 @@ describe("an escaped JSON string is judged as the text it encodes (pm-rzojed)", 
     const decodedMatches = [...findSecretRuleMatches(home, literal, { decodeStrings: true })]
       .filter(({ normalizations }) => normalizations?.includes("json_unescape"));
     expect(decodedMatches).toEqual([expect.objectContaining({ index: 0, normalization_incomplete: true })]);
+  });
+
+  it("ends the rescan of a rejected value whose capture spans the whole match (CodeRabbit)", () => {
+    // A caller-supplied rule whose value capture is its whole match made the deep rescan resume at the match
+    // start forever, without yielding, so the scan runs in a child process with a deadline: a regression fails
+    // here instead of hanging the suite.
+    const rules = new URL("../../../../src/core/shared/secret-rules.ts", import.meta.url).href;
+    const script = [
+      `const { findSecretRuleMatches } = await import(${JSON.stringify(rules)});`,
+      `const rule = { name: "whole", mutationRule: "whole", category: "credential", regex: /(\\$\\(a\\))/g, minimumLiteralLength: 8 };`,
+      `let count = 0;`,
+      `for (const _ of findSecretRuleMatches(rule, "$(a)")) if (++count > 100) break;`,
+      `console.log(count);`,
+    ].join("\n");
+    const run = spawnSync(process.execPath, ["--input-type=module", "--eval", script], { encoding: "utf8", timeout: 20_000 });
+    expect(run.error).toBeUndefined();
+    expect({ status: run.status, stdout: run.stdout.trim() }).toEqual({ status: 0, stdout: "0" });
   });
 
   it("steps past empty matches of a custom pattern, by code point when the pattern reads code points", () => {
