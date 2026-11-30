@@ -613,12 +613,14 @@ included), since the
 parser's own check compares each key with every earlier one; a `.nan` key
 counts as a repeat, which only withholds a finding, and a key of 1,024 or more
 characters is remembered by the SHA-256 digest of its UTF-16 code units,
-because V8 hashes a long string by its length alone. For the same reason a
-container holding a double-quoted run of 1,024 or more code units skips
-`JSON.parse`, which interns the keys it builds and so is quadratic over many
-long keys of one length, and is read by the YAML parser alone; there a
-repeated JSON name only withholds a finding. The whole confirmation path
-(walk, parse, key check) is linear in the container's length. YAML's indentation rules relative to
+because V8 hashes a long string by its length alone. For the same reason
+`JSON.parse`, which interns the keys it builds, is quadratic over many long
+keys of one length: each double-quoted run of 1,024 or more code units is
+parsed alone, as a value, and shrunk to `""` before the text around it is
+parsed. One string token in place of another leaves JSON validity unchanged,
+so JSON verdicts hold exactly (repeated names, any JSON whitespace, nesting
+deeper than the YAML parser reads). The whole confirmation path (walk, parse,
+key check) is linear in the container's length. YAML's indentation rules relative to
 an enclosing block are not applied, since the container is read alone. A seeded property in the spec checks that, in nested
 flow text neither parser reads, a number never adds a finding. The number walk stops at that construct
 without a finding, so inside a walked container YAML-only syntax may hide a

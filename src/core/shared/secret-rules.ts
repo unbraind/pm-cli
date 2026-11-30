@@ -1214,21 +1214,35 @@ let yamlParser: typeof import("yaml") | undefined;
  * indicator, document markers and duplicate keys; JSON accepts duplicate
  * names). The hand-written walk before it stops early at constructs outside
  * JSON-compatible flow; this check makes the boundary exact, so a number
- * finding is confirmed only where a real parser reads the container. Text
- * holding a long string skips JSON.parse (see holdsLongString). YAML's
+ * finding is confirmed only where a real parser reads the container. JSON.parse
+ * never sees a long string literal in key position (see parsesAsJson). YAML's
  * indentation rules relative to an enclosing block are not applied, since the
  * container is read alone.
  */
 function readsAsFlow(text: string): boolean {
-  if (!holdsLongString(text) && parsesAsJson(text)) return true;
+  if (parsesAsJson(text)) return true;
   yamlParser ??= requireParser("yaml") as typeof import("yaml");
   // The parser's own duplicate-key check compares each key with every earlier one (quadratic); repeatsKey is one pass.
   const document = yamlParser.parseDocument(text, { strict: true, uniqueKeys: false, prettyErrors: false });
   return document.errors.length === 0 && !repeatsKey(yamlParser, document.contents);
 }
 
-/** Whether JSON.parse accepts a text. */
+/**
+ * Whether JSON.parse accepts a text, in linear time. V8 interns the keys
+ * JSON.parse builds and hashes a long string by its length alone, so parsing
+ * many long keys of one length is quadratic. Each double-quoted run of
+ * LONG_KEY or more code units is therefore parsed alone, as a value (never
+ * interned), and then shrunk to `""` before the whole text is parsed: one
+ * string token in place of another leaves JSON validity unchanged, duplicate
+ * names included.
+ */
 function parsesAsJson(text: string): boolean {
+  const shrunk = shrinkLongStrings(text);
+  return shrunk !== undefined && parsesWhole(shrunk);
+}
+
+/** Whether JSON.parse accepts a text as it stands. */
+function parsesWhole(text: string): boolean {
   try {
     JSON.parse(text);
     return true;
@@ -1238,24 +1252,32 @@ function parsesAsJson(text: string): boolean {
 }
 
 /**
- * Whether a text holds a double-quoted run of LONG_KEY or more code units. V8
- * interns the keys JSON.parse builds, and hashes a long string by its length
- * alone, so parsing many long keys of one length is quadratic; such text takes
- * the linear YAML route instead, where a repeated JSON name only withholds a
- * finding. Escapes are skipped, so an escaped quote never splits a run.
+ * The text with each double-quoted run of LONG_KEY or more code units
+ * replaced by `""`, or undefined when such a run is not a JSON string literal
+ * (so the text is not JSON). Runs are read as a JSON tokenizer reads a valid
+ * text: a quote opens or closes one, and a backslash escapes the next code
+ * unit, so an escaped quote never splits a run.
  */
-function holdsLongString(text: string): boolean {
+function shrinkLongStrings(text: string): string | undefined {
   let open = -1;
+  let shrunk = "";
+  let copied = 0;
   for (let index = 0; index < text.length; index += 1) {
     const character = text[index];
     if (character === "\\") {
       index += 1;
+    } else if (character === "\"" && open < 0) {
+      open = index;
     } else if (character === "\"") {
-      if (open >= 0 && index - open > LONG_KEY) return true;
-      open = open >= 0 ? -1 : index;
+      if (index - open > LONG_KEY) {
+        if (!parsesWhole(text.slice(open, index + 1))) return undefined;
+        shrunk += `${text.slice(copied, open)}""`;
+        copied = index + 1;
+      }
+      open = -1;
     }
   }
-  return false;
+  return copied === 0 ? text : shrunk + text.slice(copied);
 }
 
 /**
@@ -1286,7 +1308,8 @@ function repeatsKey(yaml: typeof import("yaml"), root: unknown): boolean {
  * The string length from which V8's length-only hash matters to the
  * confirmation path: a key this long is remembered by its digest, since a set
  * of long keys of one length would compare each new key with every earlier
- * one, and text holding a string this long skips JSON.parse.
+ * one, and a string literal this long is parsed alone before JSON.parse reads
+ * the text around it.
  */
 const LONG_KEY = 1_024;
 
