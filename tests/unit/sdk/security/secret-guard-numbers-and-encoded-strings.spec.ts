@@ -886,7 +886,7 @@ describe("an escaped JSON string is judged as the text it encodes (pm-rzojed)", 
     expect(decodedMatches).toEqual([expect.objectContaining({ index: 0, normalization_incomplete: true })]);
   });
 
-  it("ends the rescan of a rejected value whose capture spans the whole match (CodeRabbit)", () => {
+  it("ends the rescan of a rejected value for caller patterns that could hold its cursor (CodeRabbit, Codex)", () => {
     // A caller-supplied rule whose value capture is its whole match made the deep rescan resume at the match
     // start forever, without yielding, so the scan runs in a child process with a deadline: a regression fails
     // here instead of hanging the suite.
@@ -898,13 +898,15 @@ describe("an escaped JSON string is judged as the text it encodes (pm-rzojed)", 
       `const rules = [`,
       `  [{ name: "whole", mutationRule: "whole", category: "credential", regex: /(\\$\\(a\\))/g, minimumLiteralLength: 8 }, "$(a)"],`,
       `  [{ name: "astral", mutationRule: "astral", category: "credential", regex: /(\\u{1F600}\\$\\(a\\))/gu, minimumLiteralLength: 8 }, "\\u{1F600}$(a)"],`,
+      // An inner match at an astral character right after `${` takes the parameter-name skip.
+      `  [{ name: "named", mutationRule: "named", category: "credential", regex: /k=(\\$\\{\\u{1F600}\\})|\\u{1F600}()/gu, minimumLiteralLength: 8 }, "k=\\u0024{\\u{1F600}}"],`,
       `];`,
       `const counts = rules.map(([rule, text]) => { let count = 0; for (const _ of findSecretRuleMatches(rule, text)) if (++count > 100) break; return count; });`,
       `console.log(JSON.stringify(counts));`,
     ].join("\n");
     const run = spawnSync(process.execPath, ["--input-type=module", "--eval", script], { encoding: "utf8", timeout: 20_000 });
     expect(run.error).toBeUndefined();
-    expect({ status: run.status, stdout: run.stdout.trim() }).toEqual({ status: 0, stdout: "[0,0]" });
+    expect({ status: run.status, stdout: run.stdout.trim() }).toEqual({ status: 0, stdout: "[0,0,0]" });
   });
 
   it("steps past empty matches of a custom pattern, by code point when the pattern reads code points", () => {

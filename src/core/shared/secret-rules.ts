@@ -960,7 +960,7 @@ function* keysInsideRejectedValue(
     // A key word that names a braced reference's parameter (`${PASSWORD:OFFSET:8}`) is not an
     // assignment, but its word may hold one (`${PASSWORD:-$(echo password=…)}`): scan on from the key.
     if (isParameterName(content, found.index)) {
-      inner.lastIndex = found.index + 1;
+      inner.lastIndex = stepPast(inner, content, found.index);
       continue;
     }
     closerAt ??= enclosingCloser(referenceSpans(content, end - match[1].length, match[1]));
