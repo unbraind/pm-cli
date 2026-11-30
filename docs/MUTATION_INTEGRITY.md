@@ -597,12 +597,13 @@ a quoted string folded over a line break is read as text and starts its own
 walk, so such a span can yield a number finding that YAML would not read
 ([pm-o1ntjo](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-o1ntjo.toon)
 owns a YAML-aware key scan; tracker record excluded from npm). A walk that starts
-inside a quoted string value ends where that string ends, and none starts
-where a quote earlier on the line leaves the text lexer unsure whether it is
-inside a string: a container that
-closes inside the string is text in it and is judged, one that does not is not
-a container, and an outer container that skipped the string never suppresses
-the walk inside it. A string that holds an escape is judged through the text it
+inside a quoted string value reads that string's text as standalone text with
+its own quotes (a note string holding single-quoted fragments is read as those
+fragments), descending into each enclosing string in turn, and none starts where a
+quote earlier on the line leaves the text lexer unsure whether it is inside a
+string: a container that closes inside the string's text is judged, one that
+does not is not a container, and an outer container that skipped the string
+never suppresses the walk inside it. A string that holds an escape is judged through the text it
 decodes to (the decoded reading below), never by a raw walk over its escapes.
 A double-quoted key is read as JSON decodes it. Text is judged as written and a payload number as
 `JSON.stringify` spells it, so `1e10` in text is the four characters written

@@ -1087,12 +1087,11 @@ function walkNumbers(
   start: number,
   accepts: (at: number) => boolean,
   acceptsMember: (at: number) => boolean,
-  limit = content.length,
 ): { found: boolean; end: number } {
   const walk: NumberWalk = {
     closers: [], valueStart: false, inKey: false, tokenStart: -1, tokenEnd: -1, quotedKey: undefined, memberKey: undefined, found: false,
   };
-  for (let index = start; index < limit; index += 1) {
+  for (let index = start; index < content.length; index += 1) {
     if (isBlank(content[index])) continue;
     const structure = startsYamlOnlyToken(content, index, walk) ? "yaml" : numberStructureStep(content, index, walk);
     if (structure === "yaml" || structure === "end") return settleNumberWalk(walk, structure, index);
@@ -1102,8 +1101,8 @@ function walkNumbers(
     if (token.judge && !walk.found) walk.found = judgeFor(walk.closers, accepts, acceptsMember)(index);
     index = token.end - 1;
   }
-  // A container still open where its text or its enclosing string ends is not a container.
-  return { found: false, end: limit };
+  // A container still open where its text ends (the scanned text, or a string body) is not a container.
+  return { found: false, end: content.length };
 }
 
 /** The number walk's verdict where it stops: a finding counts only when its container closed JSON-compatible. */
@@ -2263,8 +2262,10 @@ interface ContainerWalks {
    * container that skipped over that string.
    */
   readonly numberRanges: Map<number, { exact: number; compact: number }>;
-  /** The strings of the scanned text, read on demand for the number walk's bounds. */
+  /** The strings of the scanned text, read on demand for the number walk's scope. */
   readonly strings: EnclosingStrings;
+  /** The strings of each string body a walk descended into, keyed by the body's offset in the scanned text. */
+  readonly bodies: Map<number, EnclosingStrings>;
 }
 
 /** A lazily created string lexer over one text, with each enclosing string memoized by its opening quote. */
@@ -2329,20 +2330,48 @@ function walkedContainerFinds(content: string, valueStart: number, compact: bool
     walks.walkedEnd[range] = walked.end;
     if (walked.found) return true;
   }
-  // Inside a string with an escape, the raw text is not the text the string spells: the decoded
-  // JSON-string reading judges that text instead. Without an escape, raw and decoded text are equal.
-  const enclosing = enclosingString(walks.strings, valueStart);
-  if (enclosing === "ambiguous" || enclosing?.escaped === true) return false;
-  const scope = enclosing?.opener ?? -1;
-  let ranges = walks.numberRanges.get(scope);
+  const scope = numberWalkScope(walks, valueStart);
+  if (scope === undefined) return false;
+  let ranges = walks.numberRanges.get(scope.base);
   if (ranges === undefined) {
     ranges = { exact: 0, compact: 0 };
-    walks.numberRanges.set(scope, ranges);
+    walks.numberRanges.set(scope.base, ranges);
   }
   if (alreadyWalked(ranges, valueStart, compact)) return false;
-  const numbers = walkNumbers(content, valueStart, walks.accepts, walks.judge.accepts(true), enclosing?.end ?? content.length);
-  ranges[range] = numbers.end;
+  // The walk reads the scope's text; the judges read the same characters at their offset in `content`.
+  const at = (judge: (position: number) => boolean) => (position: number) => judge(position + scope.base);
+  const numbers = walkNumbers(scope.strings.content, valueStart - scope.base, at(walks.accepts), at(walks.judge.accepts(true)));
+  ranges[range] = numbers.end + scope.base;
   return numbers.found;
+}
+
+/**
+ * The text a number walk started at `valueStart` reads: the scanned text when
+ * the key is outside every string, or else the body of the string that
+ * encloses it, read as standalone text with its own quotes (a note string
+ * holding single-quoted fragments), descending until the key is outside every
+ * string of the body. Each body is shorter than the text holding it and holds
+ * no unescaped quote of its own kind, so the descent ends within three
+ * levels. Undefined, so no walk starts, where the scope is ambiguous or where
+ * a string holds an escape (the decoded JSON-string reading judges the text it
+ * spells).
+ */
+function numberWalkScope(
+  walks: ContainerWalks,
+  valueStart: number,
+  strings = walks.strings,
+  base = 0,
+): { strings: EnclosingStrings; base: number } | undefined {
+  const enclosing = enclosingString(strings, valueStart - base);
+  if (enclosing === undefined) return { strings, base };
+  if (enclosing === "ambiguous" || enclosing.escaped) return undefined;
+  const bodyBase = base + enclosing.opener + 1;
+  let body = walks.bodies.get(bodyBase);
+  if (body === undefined) {
+    body = { content: strings.content.slice(enclosing.opener + 1, enclosing.end), found: new Map() };
+    walks.bodies.set(bodyBase, body);
+  }
+  return numberWalkScope(walks, valueStart, body, bodyBase);
 }
 
 /** An exact key's walk covers everything inside it; a prefixed key's compact walk covers only prefixed keys. */
@@ -2386,6 +2415,7 @@ function* findStructuredSpellingMatches(
   // walk stopped (a closer inside a YAML comment), and a nested key inside its range is never walked again.
   const numberRanges = new Map<number, { exact: number; compact: number }>();
   const strings: EnclosingStrings = { content, found: new Map() };
+  const bodies = new Map<number, EnclosingStrings>();
   for (let match = key.exec(content); match; match = key.exec(content)) {
     const quote = match[1];
     const shape = keyShape(content, match.index, quote);
@@ -2395,7 +2425,7 @@ function* findStructuredSpellingMatches(
     const valueStart = match.index + match[0].length;
     const opener = content[valueStart];
     if (opener === "[" || opener === "{") {
-      if (walkedContainerFinds(content, valueStart, compact, { judge, accepts, walkedEnd, numberRanges, strings })) yield { index: match.index };
+      if (walkedContainerFinds(content, valueStart, compact, { judge, accepts, walkedEnd, numberRanges, strings, bodies })) yield { index: match.index };
     } else if (scalarFinds(judge, accepts, quote, valueStart)) {
       yield { index: match.index };
     }

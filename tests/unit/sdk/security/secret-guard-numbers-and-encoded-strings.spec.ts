@@ -257,6 +257,13 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     expect(textRules(`{"note":"${PASSWORD}: [","count, ${NINE}]":0}`)).toEqual([]);
     // A container that closes inside the string is text in it, judged as text.
     expect(textRules(`{"note":"${PASSWORD}: [${NINE}]"}`)).toEqual(["password_assignment"]);
+    // Two walks inside one string read the same body.
+    expect(textRules(`{"note":"x ${PASSWORD}: [1] and ${PASSWORD}: [${NINE}]"}`)).toEqual(["password_assignment"]);
+    // A walk inside a string reads the string's text as its own text, with its own quotes.
+    const fragments = { note: `'${PASSWORD}: [' ', ${NINE}]'` };
+    expect(payloadRules(fragments)).toEqual([]);
+    expect(textRules(JSON.stringify(fragments))).toEqual([]);
+    expect(textRules(JSON.stringify({ note: `'${PASSWORD}: [${NINE}]'` }))).toEqual(payloadRules({ note: `'${PASSWORD}: [${NINE}]'` }));
     // A walk inside a string has its own scope: an outer container that skipped the string never suppresses it.
     expect(textRules(`{"api_key":["api_key: [${NINE}]"]}`)).toEqual(["credential_key_assignment"]);
     expect(payloadRules({ api_key: [`api_key: [${NINE}]`] })).toEqual(["credential_key_assignment"]);
