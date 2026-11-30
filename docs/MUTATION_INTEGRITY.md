@@ -604,8 +604,19 @@ while JSON reads the carriage return as whitespace). A container too deep
 for the YAML parser (it records the stack overflow as `RESOURCE_EXHAUSTION`)
 was never read, so when that is the only parse error a pending number there
 is reported with `normalization_incomplete` for review instead of being
-dropped; any other parse error settles the container as invalid syntax. JSON
-of any depth is read by `JSON.parse`. The hand-written walk
+dropped, and it takes precedence over a string finding in the same
+container, so the review flag reaches the caller; any other parse error, or a
+repeated key in the part the parser did read, settles the container as
+invalid. JSON of any depth is read by `JSON.parse`. The numeric metadata
+exemption follows the same split: JSON reads a member name exactly as the
+walk does, while on the YAML route it is judged by the key the parser
+resolves (a bare carriage return before the colon stays in a YAML plain
+key, so `exp` followed by one is another key than `exp`). A container that
+reads as JSON on its own is judged as JSON even when the text around it is
+YAML, where a bare carriage return after digits would make the value a
+string: the walk cannot know the surrounding language, and valid JSON keeps
+its findings (a recorded limit; a bare carriage return outside a string is
+rare, and `JSON.stringify` never writes one). The hand-written walk
 stops early at constructs outside JSON-compatible flow; the parse makes the
 boundary exact, so YAML's own rules apply too: no empty entries, one colon per
 entry, the implicit key of a single-pair entry in a flow sequence on one line

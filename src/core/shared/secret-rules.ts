@@ -1148,6 +1148,13 @@ interface NumberWalk {
   memberKey: string | undefined;
   /** Offsets of the numbers in the container judged findings; settled only when the container ends readable. */
   readonly found: number[];
+  /**
+   * Offsets of numbers that would be findings but sit under a member the walk
+   * reads as numeric metadata: JSON reads that key exactly as the walk does,
+   * but YAML may resolve it differently (`exp` followed by a bare carriage
+   * return is another key), so the YAML route judges them by the parsed key.
+   */
+  readonly exempt: number[];
 }
 
 /**
@@ -1179,7 +1186,7 @@ function walkNumbers(
 ): NumberWalkResult {
   const walk: NumberWalk = {
     closers: [], valueStart: false, valueEnded: false, inKey: false, colonSeen: false, tokenStart: -1, tokenEnd: -1, quotedKey: undefined,
-    memberKey: undefined, found: [],
+    memberKey: undefined, found: [], exempt: [],
   };
   for (let index = start; index < content.length; index += 1) {
     if (isBlank(content[index])) continue;
@@ -1188,7 +1195,7 @@ function walkNumbers(
     if (structure === "structure") continue;
     const token = numberTokenStep(content, index, walk);
     if (token.yamlOnly) return { found: false, end: index };
-    if (token.judge && judgeFor(walk.closers, accepts, acceptsMember)(index)) walk.found.push(index);
+    if (token.judge) recordNumber(walk, token.metadata, index, judgeFor(walk.closers, accepts, acceptsMember));
     index = token.end - 1;
   }
   // A container still open where its text ends (the scanned text, or a string body) is not a container.
@@ -1204,8 +1211,9 @@ function walkNumbers(
  */
 function settleNumberWalk(content: string, start: number, walk: NumberWalk, stop: "yaml" | "end", index: number): NumberWalkResult {
   if (stop === "yaml") return { found: false, end: index };
-  const candidates = walk.found.map((at) => at - start);
-  const found = candidates.length > 0 && !colonFollows(content, index) && confirmsNumbers(content.slice(start, index + 1), candidates);
+  if (walk.found.length === 0 && walk.exempt.length === 0) return { found: false, end: index + 1 };
+  const relative = (offsets: readonly number[]) => offsets.map((at) => at - start);
+  const found = !colonFollows(content, index) && confirmsNumbers(content.slice(start, index + 1), relative(walk.found), relative(walk.exempt));
   return { found, end: index + 1 };
 }
 
@@ -1233,24 +1241,31 @@ let yamlParser: typeof import("yaml") | undefined;
  * container is read alone. A container too deep for the YAML parser, with no
  * other parse error, yields `incomplete`, reported for review.
  */
-function confirmsNumbers(text: string, candidates: readonly number[]): boolean | "incomplete" {
-  if (parsesAsJson(text)) return true;
+function confirmsNumbers(text: string, candidates: readonly number[], exempt: readonly number[] = []): boolean | "incomplete" {
+  if (parsesAsJson(text)) return candidates.length > 0;
   yamlParser ??= requireParser("yaml") as typeof import("yaml");
   // The parser's own duplicate-key check compares each key with every earlier one (quadratic); repeatsKey is one pass.
   const document = yamlParser.parseDocument(text, { strict: true, uniqueKeys: false, prettyErrors: false });
-  // Any other error is syntax the parser rejected, whatever else happened: the container is not YAML flow.
-  if (document.errors.some(({ code }) => code !== "RESOURCE_EXHAUSTION")) return false;
+  // Any other error is syntax the parser rejected, whatever else happened: the container is not YAML flow,
+  // and neither is one whose read part repeats a key.
+  if (document.errors.some(({ code }) => code !== "RESOURCE_EXHAUSTION") || repeatsKey(yamlParser, document.contents)) return false;
   // The parser records a stack overflow on deep nesting as an error; when it is the only one, the
   // container's validity is undecided, so its candidate is reported for review instead of dropped.
   if (document.errors.length > 0) return "incomplete";
-  return !repeatsKey(yamlParser, document.contents) && readsNumberAt(yamlParser, document.contents, candidates);
+  return readsNumberAt(yamlParser, document.contents, [...candidates, ...exempt]);
 }
 
-/** Whether the parser reads a numeric scalar starting at one of the offsets. */
+/**
+ * Whether the parser reads a numeric scalar starting at one of the offsets,
+ * outside a member whose key, as the parser resolves it, is numeric metadata.
+ */
 function readsNumberAt(yaml: typeof import("yaml"), root: unknown, offsets: readonly number[]): boolean {
   const starts = new Set(offsets);
+  const counts = (value: unknown, key: unknown) =>
+    yaml.isScalar(value) && typeof value.value === "number" && starts.has(value.range![0])
+    && !isNumericMetadataKey(yaml.isScalar(key) ? String(key.value) : "");
   for (const node of yamlNodes(yaml, root)) {
-    if (yaml.isScalar(node) && typeof node.value === "number" && starts.has(node.range![0])) return true;
+    if (yaml.isPair(node) ? counts(node.value, node.key) : yaml.isSeq(node) && node.items.some((item) => counts(item, undefined))) return true;
   }
   return false;
 }
@@ -1474,6 +1489,19 @@ function isSeparatorColon(content: string, index: number, walk: NumberWalk): boo
   return walk.quotedKey !== undefined || next === undefined || isBlank(next) || ",[]{}".includes(next);
 }
 
+/** Record a number the judge finds: among the findings, or among the exempt offsets under a numeric metadata member. */
+function recordNumber(walk: NumberWalk, metadata: boolean, index: number, judge: (at: number) => boolean): void {
+  if (judge(index)) (metadata ? walk.exempt : walk.found).push(index);
+}
+
+/** One token step of the number walk; `metadata` marks a number under a member the walk reads as numeric metadata. */
+interface NumberToken {
+  readonly end: number;
+  readonly judge: boolean;
+  readonly yamlOnly: boolean;
+  readonly metadata: boolean;
+}
+
 /**
  * Read the token at `index` for the number walk: a quoted string that opens
  * the token (skipped whole and recorded as the token's key name; a doubled
@@ -1482,11 +1510,11 @@ function isSeparatorColon(content: string, index: number, walk: NumberWalk): boo
  * where the token part ends, whether the number at `index` is judged, and
  * whether the token is YAML-only.
  */
-function numberTokenStep(content: string, index: number, walk: NumberWalk): { end: number; judge: boolean; yamlOnly: boolean } {
+function numberTokenStep(content: string, index: number, walk: NumberWalk): NumberToken {
   const character = content[index];
   // Neither JSON nor YAML flow lets a token, quoted or bare, follow a collection or a quoted string
   // without a separator (`[] "a"`, `[] x`, `"a" b`).
-  if (walk.valueEnded) return { end: index + 1, judge: false, yamlOnly: true };
+  if (walk.valueEnded) return { end: index + 1, judge: false, yamlOnly: true, metadata: false };
   const startsToken = walk.tokenStart < 0;
   // A quote opens a string only where it opens the token.
   if (startsToken && (character === "\"" || character === "'")) {
@@ -1497,18 +1525,17 @@ function numberTokenStep(content: string, index: number, walk: NumberWalk): { en
     walk.tokenEnd = end;
     walk.valueStart = false;
     walk.valueEnded = true;
-    return { end, judge: false, yamlOnly: text === undefined };
+    return { end, judge: false, yamlOnly: text === undefined, metadata: false };
   }
   // JSON never has a backslash outside a string, nor a quote inside a bare token (`pin's`, `item-"x`):
   // escaped text read raw, or a quote the text lexer may pair differently, is not JSON structure.
-  if (character === "\\" || character === "\"" || character === "'") return { end: index + 1, judge: false, yamlOnly: true };
+  if (character === "\\" || character === "\"" || character === "'") return { end: index + 1, judge: false, yamlOnly: true, metadata: false };
   if (startsToken) walk.tokenStart = index;
   walk.quotedKey = undefined;
-  const reads = walk.valueStart && startsToken && !isNumericMetadataKey(walk.memberKey ?? "");
-  const numberEnd = reads ? numberValueEnd(content, index) : -1;
+  const numberEnd = walk.valueStart && startsToken ? numberValueEnd(content, index) : -1;
   walk.valueStart = false;
   walk.tokenEnd = numberEnd < 0 ? index + 1 : numberEnd;
-  return { end: walk.tokenEnd, judge: numberEnd >= 0, yamlOnly: false };
+  return { end: walk.tokenEnd, judge: numberEnd >= 0, yamlOnly: false, metadata: isNumericMetadataKey(walk.memberKey ?? "") };
 }
 
 /**
@@ -2610,12 +2637,20 @@ function enclosingString(strings: EnclosingStrings, position: number): Enclosing
  * walked), so each walk reads each character at most twice.
  */
 function walkedContainerFinds(content: string, valueStart: number, compact: boolean, walks: ContainerWalks): boolean | "incomplete" {
-  const range = compact ? "compact" : "exact";
+  let strings = false;
   if (!alreadyWalked(walks.walkedEnd, valueStart, compact)) {
     const walked = walkContainer(content, valueStart, walks.accepts, walks.judge.accepts(true));
-    walks.walkedEnd[range] = walked.end;
-    if (walked.found) return true;
+    walks.walkedEnd[compact ? "compact" : "exact"] = walked.end;
+    strings = walked.found;
   }
+  const numbers = numberWalkFinds(content, valueStart, compact, walks);
+  // A number the parser could not reach makes the container need review even when a string matched.
+  return numbers === "incomplete" ? numbers : strings || numbers;
+}
+
+/** The number walk of a container value, once per range of its lexical scope (see walkedContainerFinds). */
+function numberWalkFinds(content: string, valueStart: number, compact: boolean, walks: ContainerWalks): boolean | "incomplete" {
+  const range = compact ? "compact" : "exact";
   const scope = numberWalkScope(walks, valueStart);
   if (scope === undefined) return false;
   let ranges = walks.numberRanges.get(scope.base);

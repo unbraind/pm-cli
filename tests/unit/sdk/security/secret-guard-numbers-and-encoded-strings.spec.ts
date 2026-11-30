@@ -398,6 +398,30 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     expect(confirmsNumbers(`[${NINE}, @x, ${"[".repeat(5_000)}1${"]".repeat(5_000)}]`, [1])).toBe(false);
   });
 
+  it("lets a number the YAML parser cannot reach mark a container whose string matched for review", () => {
+    const deep = `${"[".repeat(5_000)}x, ${NINE}${"]".repeat(5_000)}`;
+    expect(scanMutationSecrets({ description: `{${PASSWORD}: ["${credential}", ${deep}]}` })).toEqual(expect.arrayContaining([
+      expect.objectContaining({ rule: "password_assignment", normalization_incomplete: true }),
+    ]));
+    // A mapping the parser did read that repeats a key settles the container as invalid, exhaustion or not.
+    const { confirmsNumbers } = _testOnly;
+    const repeated = `[{a: 1, a: 2}, ${NINE}, ${"[".repeat(5_000)}x${"]".repeat(5_000)}]`;
+    expect(confirmsNumbers(repeated, [repeated.indexOf(`${NINE}`)])).toBe(false);
+  });
+
+  it("judges the numeric metadata exemption by the key YAML resolves", () => {
+    const { confirmsNumbers } = _testOnly;
+    // YAML keeps a bare carriage return in a plain key, so it is another key than `exp`, while JSON reads the
+    // quoted key exactly as the walk does.
+    expect(textRules(`{${PASSWORD}: {exp\r: ${NINE}}}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: {exp: ${NINE}}}`)).toEqual([]);
+    expect(textRules(`{"${PASSWORD}": {"exp":\r${NINE}}}`)).toEqual([]);
+    const yamlKey = `{exp\r: ${NINE}}`;
+    expect(confirmsNumbers(yamlKey, [], [yamlKey.indexOf(`${NINE}`)])).toBe(true);
+    const jsonKey = `{"exp": ${NINE}}`;
+    expect(confirmsNumbers(jsonKey, [], [jsonKey.indexOf(`${NINE}`)])).toBe(false);
+  });
+
   it("keeps the review flag of an incomplete finding after an ordinary one for the same rule", () => {
     // An ordinary finding first, then a number the YAML parser cannot reach: review is still required.
     const text = `{"${PASSWORD}": "${credential}"} {${PASSWORD}: ${"[".repeat(5_000)}x, ${NINE}${"]".repeat(5_000)}}`;
