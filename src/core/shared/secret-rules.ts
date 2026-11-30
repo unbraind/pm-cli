@@ -1058,10 +1058,10 @@ interface NumberWalk {
   tokenStart: number;
   /** End of the current token. */
   tokenEnd: number;
-  /** The current token is one quoted string, read as this key name, or null when YAML-only syntax spells it. */
-  quotedKey: string | null | undefined;
-  /** The name a separator colon read for the member whose value follows; null when YAML-only syntax spells it. */
-  memberKey: string | null | undefined;
+  /** The current token is one quoted string, read as this key name. */
+  quotedKey: string | undefined;
+  /** The name a separator colon read for the member whose value follows. */
+  memberKey: string | undefined;
   /** A number in the container was judged a finding; settled only when the container ends JSON-compatible. */
   found: boolean;
 }
@@ -1102,8 +1102,8 @@ function walkNumbers(
     if (token.judge && !walk.found) walk.found = judgeFor(walk.closers, accepts, acceptsMember)(index);
     index = token.end - 1;
   }
-  // A container still open where its enclosing string closes is text in that string, not a container.
-  return { found: limit === content.length && walk.found, end: limit };
+  // A container still open where its text or its enclosing string ends is not a container.
+  return { found: false, end: limit };
 }
 
 /** The number walk's verdict where it stops: a finding counts only when its container closed JSON-compatible. */
@@ -1152,8 +1152,6 @@ function numberStructureStep(content: string, index: number, walk: NumberWalk): 
     walk.valueStart = closers.at(-1) === "]";
   } else if (character === ":" && isSeparatorColon(content, index, walk)) {
     const key = walk.quotedKey !== undefined ? walk.quotedKey : walk.tokenStart < 0 ? "" : content.slice(walk.tokenStart, walk.tokenEnd);
-    // A quoted key folded over a line break is YAML-only: the container is not judged for numbers.
-    if (key === null) return "yaml";
     resetNumberToken(walk);
     walk.memberKey = key;
     walk.inKey = false;
@@ -1178,7 +1176,8 @@ function openNumberContainer(character: "[" | "{", walk: NumberWalk): "structure
 
 /** Close a container in the number walk: `end` for the walked container (or a mismatch), `yaml` for a collection used as a key. */
 function closeNumberContainer(content: string, index: number, walk: NumberWalk): "structure" | "end" | "yaml" {
-  if (walk.closers.pop() !== content[index] || walk.closers.length === 0) return "end";
+  if (walk.closers.pop() !== content[index]) return "yaml";
+  if (walk.closers.length === 0) return "end";
   if (colonFollows(content, index)) return "yaml";
   walk.inKey = false;
   walk.valueStart = false;
@@ -1206,18 +1205,18 @@ function numberTokenStep(content: string, index: number, walk: NumberWalk): { en
   // A quote opens a string only where it opens the token; inside a plain scalar (`pin's`) it is data.
   if (startsToken && (character === "\"" || character === "'")) {
     const end = endOfQuoted(content, index);
+    const text = quotedTokenText(content.slice(index, end), content[end]);
     walk.tokenStart = index;
-    walk.quotedKey = quotedKeyName(content.slice(index, end));
+    walk.quotedKey = text;
     walk.tokenEnd = end;
     walk.valueStart = false;
-    // A single-quoted string is not JSON: with a doubled quote it is YAML-only, and with a backslash
-    // YAML (literal) and Python (escape) read its end differently, so the container is not judged.
-    const dialectOnly = character === "'" && (content[end] === "'" || content.slice(index, end).includes("\\"));
-    return { end, judge: false, yamlOnly: dialectOnly };
+    return { end, judge: false, yamlOnly: text === undefined };
   }
+  // JSON never has a backslash outside a string: escaped text read raw is not JSON structure.
+  if (character === "\\") return { end: index + 1, judge: false, yamlOnly: true };
   if (startsToken) walk.tokenStart = index;
   walk.quotedKey = undefined;
-  const reads = walk.valueStart && startsToken && walk.memberKey !== null && !isNumericMetadataKey(walk.memberKey ?? "");
+  const reads = walk.valueStart && startsToken && !isNumericMetadataKey(walk.memberKey ?? "");
   const numberEnd = reads ? numberValueEnd(content, index) : -1;
   walk.valueStart = false;
   walk.tokenEnd = numberEnd < 0 ? index + 1 : numberEnd;
@@ -1225,20 +1224,23 @@ function numberTokenStep(content: string, index: number, walk: NumberWalk): { en
 }
 
 /**
- * The name a quoted key spells: a double-quoted key decoded as a JSON string,
- * a single-quoted key's text as written. Null for a key only YAML or Python
- * reads (an escape JSON does not define, or a fold over a line break), so its
- * container is not judged for numbers.
+ * The text a quoted token spells in JSON-compatible flow: a double-quoted
+ * token decoded as a JSON string, a single-quoted one as written between its
+ * quotes. Undefined for a token only YAML or Python reads: an escape JSON does
+ * not define, a raw line break (a fold), or, in single quotes, a backslash
+ * (literal in YAML, an escape in Python) or a doubled quote (`''`).
  */
-function quotedKeyName(literal: string): string | null {
-  const quote = literal[0]!;
-  const terminated = literal.length >= 2 && literal.endsWith(quote);
-  if (quote === "'") return literal.slice(1, terminated ? -1 : undefined);
-  try {
-    return JSON.parse(literal) as string;
-  } catch {
-    return null;
+function quotedTokenText(literal: string, after: string | undefined): string | undefined {
+  if (literal[0] === "\"") {
+    try {
+      return JSON.parse(literal) as string;
+    } catch {
+      return undefined;
+    }
   }
+  const terminated = literal.length >= 2 && literal.endsWith("'");
+  if (after === "'" || /[\\\r\n]/u.test(literal)) return undefined;
+  return literal.slice(1, terminated ? -1 : undefined);
 }
 
 /** One complete escape sequence in a JSON, Python or YAML string literal. */

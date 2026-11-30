@@ -572,10 +572,15 @@ not a value; a quote inside a plain key (`pin's`) is data. A container that
 holds a construct only YAML has is not judged for numbers at all: a
 blank-separated comment, an anchor, alias or tag, an explicit key (`?` before
 a blank, a delimiter, an opener or the end), a collection used as a key, a doubled quote
-inside a single-quoted string, or a quoted key folded over a line break. A
-single-quoted string that holds a backslash also stops the walk, because YAML
-reads the backslash literally and Python reads it as an escape, so the two
-dialects disagree on where the string ends. The number walk stops at that construct
+inside a single-quoted string, a quoted string folded over a line break, a
+double-quoted string with an escape JSON does not define, or a backslash
+outside a string (JSON never has one there, so escaped text read raw is not
+structure). A single-quoted string that holds a backslash also stops the walk,
+because YAML reads the backslash literally and Python reads it as an escape,
+so the two dialects disagree on where the string ends. A number is reported
+only once the container it sits in closes with its matching closer: a
+mismatched closer, or text or an enclosing string that ends first, means no
+finding. The number walk stops at that construct
 without a finding, so YAML-only syntax may hide a number but never creates or
 names one, and the walks stay linear. Strings in such a container are judged
 exactly as before. A comment is still text where the key scan reads keys, as
@@ -586,9 +591,7 @@ closes inside the string is text in it and is judged, one that does not is not
 a container, and an outer container that skipped the string never suppresses
 the walk inside it. A string that holds an escape is judged through the text it
 decodes to (the decoded reading below), never by a raw walk over its escapes.
-A double-quoted key is read as JSON decodes it; a key with an escape only YAML
-or Python defines is not read as a member name, so its container is not judged
-for numbers. Text is judged as written and a payload number as
+A double-quoted key is read as JSON decodes it. Text is judged as written and a payload number as
 `JSON.stringify` spells it, so `1e10` in text is the four characters written
 there. The key scan reads key names as written; escaped and camelCase key
 spellings, which a payload reads too, are
@@ -602,8 +605,10 @@ bound (`maximum`, `minimum`, `exclusiveMaximum`, `exclusiveMinimum`,
 `created_at`, `updated_at` and their camelCase spellings). A bigint of
 more than 4096 digits is not converted: it is reported for review with
 `normalization_incomplete: true`, like a value too large for a rule's pattern.
-A boolean, null, non-finite number or boxed value is not judged, and the pass
-never serializes a value or calls `toJSON`. Each leaf is judged once per rule,
+A boolean, null, non-finite number or boxed value is not judged. The pass
+spells only a judged string or finite number with `JSON.stringify` (a bigint
+as its digits); it never serializes the payload or any object in it, and never
+calls a `toJSON` method. Each leaf is judged once per rule,
 so the pass is linear in the payload. Findings are deduplicated by their
 structural location (each entry's position under its parent, interned once per
 scan), so a flagged name's `[key <n>]` placeholder and a literal property
