@@ -612,8 +612,9 @@ unchanged). A valid double-quoted JSON
 string with an escape is judged through the text it decodes to (the decoded
 reading below); any other such string, such as an escaping single-quoted Python
 string, is not decoded, so the raw number walk does not read a container in it
-(a recorded miss). A number directly after its key there is still judged by the
-flat reading, a valid JSON literal inside it is still decoded on its own, and a
+(a recorded miss). A number directly after its key there is still judged as a
+raw scalar (by the flat reading for a bare key, by the structured reading for a
+quoted key), a valid JSON literal inside it is still decoded on its own, and a
 single-quoted form the lexer reads as shell text keeps its container walk.
 A double-quoted key is read as JSON decodes it. Text is judged as written and a payload number as
 `JSON.stringify` spells it, so `1e10` in text is the four characters written
@@ -651,9 +652,10 @@ tracker record excluded from npm). An escape can hide an assignment from the
 text reading: in `"pm comments pm-x --add 'note\npassword=\"…\"'"` the `\n`
 joins the letter `n` to the key and `\"` hides the quoted value. Every span
 between consecutive unescaped double quotes on one line that holds a backslash
-is decoded when it is a valid JSON string literal, and judged again by every
-reading of every rule (the home-path views included), up to three string
-levels deep, so a rendered recovery command keeps its findings inside a JSON
+is decoded when it is a valid JSON string literal, and, when the decoded text
+has at least seven UTF-16 code units (the shortest text any rule reports), it is
+judged again by every reading of every rule (the home-path views included), up
+to three string levels deep, so a rendered recovery command keeps its findings inside a JSON
 envelope. A span with a backslash JSON
 does not define as an escape (a regular expression's `\.`, a Windows path, a
 YAML-only or Python-only escape) is not a JSON string and keeps its text as
