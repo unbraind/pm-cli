@@ -508,9 +508,45 @@ function* ruleReadingMatches(rule: SecretRule, content: string): Generator<Secre
     yield* findPrivateHomePathMatches(content, rule.regex);
     return;
   }
+  if (rule.mutationRule === "jwt_like_token") {
+    yield* findJwtLikeTokenMatches(rule.regex, content);
+    return;
+  }
   for (const reading of ruleReadings(rule)) {
     yield* flatMatches(reading, content);
     if (reading.structured) yield* findStructuredSpellingMatches(reading, reading.structured, content);
+  }
+}
+
+/** Where a JWT-shaped token can start: `eyJ` at a word boundary. */
+const JWT_START = /\beyJ/g;
+/** One character of a JWT segment. */
+const JWT_SEGMENT_CHARACTER = /[A-Za-z0-9_-]/u;
+
+/**
+ * Exactly the matches of the JWT-like token pattern, in linear time. The
+ * pattern's first segment is a maximal run of segment characters, so every
+ * start inside one run (after a `-`) shares its end and its continuation:
+ * when the leftmost start of a run fails, every later start in that run fails
+ * too, and the scan resumes after the run instead of rescanning it from each
+ * start, which made the plain global pattern quadratic (19 s for 168 KB of
+ * `-eyJ` runs). After a match the scan resumes after it, as a global pattern
+ * does. Every match is a finding: the rule has no value predicate.
+ */
+function* findJwtLikeTokenMatches(pattern: RegExp, content: string): Generator<SecretRuleMatch> {
+  const starts = new RegExp(JWT_START);
+  const token = new RegExp(pattern.source, "y");
+  for (let start = starts.exec(content); start !== null; start = starts.exec(content)) {
+    token.lastIndex = start.index;
+    const match = token.exec(content);
+    if (match !== null) {
+      yield { index: start.index };
+      starts.lastIndex = start.index + match[0].length;
+      continue;
+    }
+    let runEnd = start.index + 3;
+    while (runEnd < content.length && JWT_SEGMENT_CHARACTER.test(content[runEnd]!)) runEnd += 1;
+    starts.lastIndex = runEnd;
   }
 }
 
@@ -921,23 +957,73 @@ function judgeFor(closers: readonly string[], accepts: (at: number) => boolean, 
   return closers.at(-1) === "}" ? acceptsMember : accepts;
 }
 
-/** A JSON or YAML decimal number token (`123456789`, `-1.5e10`, `+42`), read from its first character. */
-const NUMBER_TOKEN = /[-+]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+/**
+ * Walk one array/object once, testing every quoted string in value position.
+ * Keys, bare tokens and placeholders such as `[scrubbed]` are never judged.
+ * An array element is judged by `accepts`. An object member's value is judged
+ * by `acceptsMember`, because a member such as `"description"` in a JSON
+ * Schema holds prose, not a credential.
+ */
+function walkContainer(
+  content: string,
+  start: number,
+  accepts: (at: number) => boolean,
+  acceptsMember: (at: number) => boolean = accepts,
+): { found: boolean; end: number } {
+  const closers: string[] = [];
+  let expectKey = false;
+  for (let index = start; index < content.length; index += 1) {
+    const character = content[index];
+    switch (character) {
+      case "[":
+      case "{":
+        closers.push(character === "[" ? "]" : "}");
+        expectKey = character === "{";
+        break;
+      case "]":
+      case "}":
+        if (closers.pop() !== character || closers.length === 0) return { found: false, end: index + 1 };
+        expectKey = false;
+        break;
+      case ",":
+        expectKey = closers.at(-1) === "}";
+        break;
+      case ":":
+        expectKey = false;
+        break;
+      case "\"":
+      case "'":
+        if (!expectKey && judgeFor(closers, accepts, acceptsMember)(index)) return { found: true, end: index };
+        index = endOfQuoted(content, index) - 1;
+        break;
+      default:
+        break;
+    }
+  }
+  return { found: false, end: content.length };
+}
+
+/** A JSON number or YAML decimal token (`123456789`, `-1.5e10`, `+42`, `.5`, `5.`), read from its first character. */
+const NUMBER_TOKEN = /[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/y;
 
 /**
- * JSON Schema keywords whose number states a bound, never a value
- * (`{"password": {"type": "integer", "maximum": 9999999999}}`). A number that
- * is the value of one of these members is not judged, in text or in a
- * payload; any other number under a credential key is.
+ * Member names whose number is metadata, never a value: the JSON Schema
+ * numeric bounds (`{"password": {"type": "integer", "maximum": 9999999999}}`)
+ * and the time fields of token and session records
+ * (`{"token": {"expires_at": 1764529380}}`). A number that is the value of
+ * one of these members is not judged, in text or in a payload; any other
+ * number under a credential key is.
  */
-const NUMERIC_BOUND_KEYS: ReadonlySet<string> = new Set([
+const NUMERIC_METADATA_KEYS: ReadonlySet<string> = new Set([
   "maximum", "minimum", "exclusiveMaximum", "exclusiveMinimum", "multipleOf",
   "maxLength", "minLength", "maxItems", "minItems", "maxProperties", "minProperties", "maxContains", "minContains",
+  "exp", "iat", "nbf", "expires_at", "expires_in", "issued_at", "not_before", "created_at", "updated_at",
+  "expiresAt", "expiresIn", "issuedAt", "notBefore", "createdAt", "updatedAt",
 ]);
 
-/** Whether a member named `name` holds a JSON Schema numeric bound, so a number in it is not judged. */
-export function isNumericBoundKey(name: string): boolean {
-  return NUMERIC_BOUND_KEYS.has(name);
+/** Whether a member named `name` holds numeric metadata (a JSON Schema bound or a time field), so a number in it is not judged. */
+export function isNumericMetadataKey(name: string): boolean {
+  return NUMERIC_METADATA_KEYS.has(name);
 }
 
 /** JSON and YAML-flow insignificant whitespace. */
@@ -945,16 +1031,18 @@ function isBlank(character: string | undefined): boolean {
   return character === " " || character === "\t" || character === "\n" || character === "\r";
 }
 
+/** Whether `character` ends a YAML comment. */
+function isLineBreak(character: string | undefined): boolean {
+  return character === "\n" || character === "\r";
+}
+
 /**
- * The end of a JSON number that is a whole value at `index` (`[123456789]`,
- * `{"pin": 123456789}`), or -1. The walker calls it only where a value
- * starts, and a delimiter, a closer, the end or a blank-separated YAML comment
- * (`123456789 # note`) must end the number, so `123abc` and `[123 abc]` are
- * not numbers.
+ * The end of a number that is a whole value at `index` (`[123456789]`,
+ * `{"pin": 123456789}`), or -1: a delimiter, a closer, the end or a
+ * blank-separated YAML comment (`123456789 # note`) must end it, so `123abc`
+ * and `[123 abc]` are not numbers.
  */
 function numberValueEnd(content: string, index: number): number {
-  const code = content.charCodeAt(index);
-  if (code !== 43 && code !== 45 && (code < 48 || code > 57)) return -1;
   NUMBER_TOKEN.lastIndex = index;
   if (!NUMBER_TOKEN.test(content)) return -1;
   const end = NUMBER_TOKEN.lastIndex;
@@ -965,13 +1053,11 @@ function numberValueEnd(content: string, index: number): number {
   return delimited ? end : -1;
 }
 
-/** The walk's position in the container structure. */
-interface WalkState {
+/** The number walk's position in the container structure. */
+interface NumberWalk {
   /** Closers of the open containers, innermost last. */
   readonly closers: string[];
-  /** The next string in an object is a key; any colon ends it, as the string judgment always read it. */
-  expectKey: boolean;
-  /** Only blanks came since an array opener, a separator or a key's separator colon, so a number value starts here. */
+  /** Only blanks, comments or node properties came since an array opener, a separator or a separator colon. */
   valueStart: boolean;
   /** Start of the current token since the last structural character, or -1. */
   tokenStart: number;
@@ -981,161 +1067,153 @@ interface WalkState {
   quotedKey: string | undefined;
   /** The name a separator colon read for the member whose value follows. */
   memberKey: string | undefined;
-  /** Inside a blank-separated YAML comment: the number state to resume at its line break. */
-  comment: NumberState | undefined;
-}
-
-/** The part of the walk state that reads numbers, frozen across a YAML comment. */
-type NumberState = Pick<WalkState, "valueStart" | "tokenStart" | "tokenEnd" | "quotedKey" | "memberKey">;
-
-/**
- * Track a blank-separated YAML comment (`# note` up to the line break) for
- * the number reading: its text never starts or names a number value, and the
- * number state before it resumes after it (`[ # note` then a number on the
- * next line). Strings inside it are still walked and judged as before.
- * Returns whether `index` starts or ends a comment.
- */
-function commentStep(content: string, index: number, state: WalkState): boolean {
-  const character = content[index];
-  if (state.comment !== undefined) {
-    if (character !== "\n" && character !== "\r") return false;
-    Object.assign(state, state.comment);
-    state.comment = undefined;
-    return true;
-  }
-  if (character !== "#" || !isBlank(content[index - 1])) return false;
-  const { valueStart, tokenStart, tokenEnd, quotedKey, memberKey } = state;
-  state.comment = { valueStart, tokenStart, tokenEnd, quotedKey, memberKey };
-  state.valueStart = false;
-  return true;
 }
 
 /**
- * Walk one array/object once, testing every quoted string and every number
- * in value position: a number is judged exactly as it is directly after its
- * key (`{"password": <digits>}`), so nesting never hides it (GH-1802).
- * Keys, other bare tokens and placeholders such as `[scrubbed]` are never
- * judged. An array element is judged by `accepts`. An object member's value
- * is judged by `acceptsMember`, because a member such as `"description"` in
- * a JSON Schema holds prose, not a credential.
+ * Walk one array/object once more, judging each number in value position
+ * exactly as the same number is judged directly after its key
+ * (`{"password": <digits>}`), so nesting never hides it (GH-1802). This walk
+ * judges numbers only; strings keep the walk above, which is main's verbatim.
+ * It reads JSON and JSON-like text and the JSON-compatible subset of YAML
+ * flow: a colon is a separator after a quoted key or before a blank, a flow
+ * indicator or the end, also as an implicit mapping inside an array; a
+ * blank-separated comment is skipped through its line break; an anchor or tag
+ * before a value is a node property, not the value; quoted strings are
+ * skipped whole. An explicit YAML key (`? `) ends the walk without a finding,
+ * so no YAML-only construct makes a number finding. A number whose member
+ * name, decoded, is numeric metadata (see isNumericMetadataKey) is not judged.
  */
-function walkContainer(
+function walkNumbers(
   content: string,
   start: number,
   accepts: (at: number) => boolean,
-  acceptsMember: (at: number) => boolean = accepts,
-): { found: boolean; end: number } {
-  const state: WalkState = {
-    closers: [], expectKey: false, valueStart: false, tokenStart: -1, tokenEnd: -1, quotedKey: undefined, memberKey: undefined, comment: undefined,
-  };
+  acceptsMember: (at: number) => boolean,
+): boolean {
+  const walk: NumberWalk = { closers: [], valueStart: false, tokenStart: -1, tokenEnd: -1, quotedKey: undefined, memberKey: undefined };
   for (let index = start; index < content.length; index += 1) {
-    if (commentStep(content, index, state) || isBlank(content[index])) continue;
-    const structure = structureStep(content, index, state);
-    if (structure === "end") return { found: false, end: index + 1 };
+    if (isBlank(content[index])) continue;
+    const commentEnd = yamlCommentEnd(content, index);
+    if (commentEnd >= 0) {
+      index = commentEnd - 1;
+      continue;
+    }
+    const structure = numberStructureStep(content, index, walk);
+    if (structure === "end" || (structure === undefined && opensExplicitKey(content, index, walk))) return false;
     if (structure === "structure") continue;
-    const valueEnd = tokenStep(content, index, state);
-    if (valueEnd < 0) continue;
-    if (!state.expectKey && judgeFor(state.closers, accepts, acceptsMember)(index)) return { found: true, end: index };
-    index = valueEnd - 1;
+    const token = numberTokenStep(content, index, walk);
+    if (token.judge && judgeFor(walk.closers, accepts, acceptsMember)(index)) return true;
+    index = token.end - 1;
   }
-  return { found: false, end: content.length };
+  return false;
+}
+
+/** The index of the line break that ends a blank-separated YAML comment starting at `index`, or -1 when none starts there. */
+function yamlCommentEnd(content: string, index: number): number {
+  if (content[index] !== "#" || !isBlank(content[index - 1])) return -1;
+  let end = index + 1;
+  while (end < content.length && !isLineBreak(content[end])) end += 1;
+  return end;
+}
+
+/** Whether `index` opens an explicit YAML key (`? `) where a token starts. */
+function opensExplicitKey(content: string, index: number, walk: NumberWalk): boolean {
+  return content[index] === "?" && walk.tokenStart < 0 && isBlank(content[index + 1]);
 }
 
 /** Forget the current token, after a structural character. */
-function resetToken(state: WalkState): void {
-  state.tokenStart = -1;
-  state.quotedKey = undefined;
-  state.memberKey = undefined;
+function resetNumberToken(walk: NumberWalk): void {
+  walk.tokenStart = -1;
+  walk.quotedKey = undefined;
+  walk.memberKey = undefined;
 }
 
 /**
- * Apply a structural character to the walk: `structure` when it is one,
- * `end` when the walked container closes (or a closer does not match), and
- * undefined for a token character.
+ * Apply a structural character to the number walk: `structure` when it is
+ * one, `end` when the walked container closes (or a closer does not match),
+ * and undefined for a token character.
  */
-function structureStep(content: string, index: number, state: WalkState): "structure" | "end" | undefined {
+function numberStructureStep(content: string, index: number, walk: NumberWalk): "structure" | "end" | undefined {
   const character = content[index];
-  const { closers } = state;
+  const { closers } = walk;
   if (character === "[" || character === "{") {
     closers.push(character === "[" ? "]" : "}");
-    state.expectKey = character === "{";
-    state.valueStart = character === "[";
+    walk.valueStart = character === "[";
   } else if (character === "]" || character === "}") {
     if (closers.pop() !== character || closers.length === 0) return "end";
-    state.expectKey = false;
-    state.valueStart = false;
+    walk.valueStart = false;
   } else if (character === ",") {
-    state.expectKey = closers.at(-1) === "}";
-    state.valueStart = closers.at(-1) === "]";
-  } else if (character === ":") {
-    colonStep(content, index, state);
+    walk.valueStart = closers.at(-1) === "]";
+  } else if (character === ":" && isSeparatorColon(content, index, walk)) {
+    const key = walk.quotedKey ?? (walk.tokenStart < 0 ? "" : content.slice(walk.tokenStart, walk.tokenEnd));
+    resetNumberToken(walk);
+    walk.memberKey = key;
+    walk.valueStart = true;
     return "structure";
   } else {
     return undefined;
   }
-  resetToken(state);
+  resetNumberToken(walk);
   return "structure";
 }
 
-/**
- * A colon ends a string key, as the string judgment always read it. It starts
- * a number value only where YAML flow reads a separator, in an object or as
- * an implicit mapping in an array: after a quoted key (`"pin":1`), or before
- * a blank, a flow indicator or the end (`pin: 1`). Any other colon belongs to
- * a plain scalar (`ref:2026`), so the digits after it are not a value.
- */
-function colonStep(content: string, index: number, state: WalkState): void {
-  state.expectKey = false;
+/** A colon YAML flow reads as a separator: after a quoted key (`"pin":1`), or before a blank, a flow indicator or the end. */
+function isSeparatorColon(content: string, index: number, walk: NumberWalk): boolean {
   const next = content[index + 1];
-  const afterQuotedKey = state.quotedKey !== undefined;
-  if (!afterQuotedKey && !(next === undefined || isBlank(next) || ",[]{}".includes(next))) {
-    // Part of a plain scalar: the token runs on.
-    if (state.tokenStart < 0) state.tokenStart = index;
-    state.tokenEnd = index + 1;
-    state.valueStart = false;
-    return;
-  }
-  const key = state.quotedKey ?? (state.tokenStart < 0 ? "" : content.slice(state.tokenStart, state.tokenEnd));
-  resetToken(state);
-  state.memberKey = key;
-  state.valueStart = true;
+  return walk.quotedKey !== undefined || next === undefined || isBlank(next) || ",[]{}".includes(next);
 }
 
 /**
- * Read the token character at `index`: a quoted string (recording it as the
- * token's key name when it starts the token) or, where a value starts and
- * its member is not a JSON Schema numeric bound, a number. Returns the end of
- * the string or number to judge, or -1.
+ * Read the token at `index` for the number walk: a quoted string (skipped
+ * whole, and recorded as the token's key name when it starts the token), a
+ * node property before a value (an anchor or tag, skipped while the value is
+ * still awaited), or, where a value starts and its member is not numeric
+ * metadata, a number to judge. Returns where the token part ends and whether
+ * the number at `index` is judged.
  */
-function tokenStep(content: string, index: number, state: WalkState): number {
+function numberTokenStep(content: string, index: number, walk: NumberWalk): { end: number; judge: boolean } {
   const character = content[index];
-  const startsToken = state.tokenStart < 0;
-  if (startsToken) state.tokenStart = index;
-  if (character === "\"" || character === "'") {
-    const end = endOfQuoted(content, index);
-    state.quotedKey = startsToken ? quotedKeyName(content.slice(index, end)) : undefined;
-    state.tokenEnd = end;
-    state.valueStart = false;
-    return end;
-  }
-  state.quotedKey = undefined;
-  const reads = state.valueStart && state.comment === undefined && !isNumericBoundKey(state.memberKey ?? "");
+  const startsToken = walk.tokenStart < 0;
+  if (character === "\"" || character === "'") return quotedTokenStep(content, index, walk, startsToken);
+  if (walk.valueStart && startsToken && (character === "&" || character === "!")) return { end: nodePropertyEnd(content, index), judge: false };
+  if (startsToken) walk.tokenStart = index;
+  walk.quotedKey = undefined;
+  const reads = walk.valueStart && startsToken && !isNumericMetadataKey(walk.memberKey ?? "");
   const numberEnd = reads ? numberValueEnd(content, index) : -1;
-  state.valueStart = false;
-  state.tokenEnd = numberEnd < 0 ? index + 1 : numberEnd;
-  return numberEnd;
+  walk.valueStart = false;
+  walk.tokenEnd = numberEnd < 0 ? index + 1 : numberEnd;
+  return { end: walk.tokenEnd, judge: numberEnd >= 0 };
 }
 
-/** The name a quoted key spells: a JSON string decoded, any other quoted text as written between its quotes. */
+/** Skip a quoted string whole, recording it as the token's key name when it starts the token. */
+function quotedTokenStep(content: string, index: number, walk: NumberWalk, startsToken: boolean): { end: number; judge: boolean } {
+  const end = endOfQuoted(content, index);
+  if (startsToken) walk.tokenStart = index;
+  walk.quotedKey = startsToken ? quotedKeyName(content.slice(index, end)) : undefined;
+  walk.tokenEnd = end;
+  walk.valueStart = false;
+  return { end, judge: false };
+}
+
+/** The end of a YAML node property (an anchor `&pin` or a tag `!!int`) that starts at `index`. */
+function nodePropertyEnd(content: string, index: number): number {
+  let end = index + 1;
+  while (end < content.length && !isBlank(content[end]) && !",[]{}".includes(content[end]!)) end += 1;
+  return end;
+}
+
+/**
+ * The name a quoted key spells, its escapes decoded as the JSON, YAML and
+ * Python reading of a double-quoted literal decodes them, or a single-quoted
+ * YAML literal's text with its doubled quotes joined.
+ */
 function quotedKeyName(literal: string): string {
-  if (literal.length >= 2 && literal.startsWith("\"")) {
-    try {
-      return JSON.parse(literal) as string;
-    } catch {
-      // Not a JSON string: read its text as written.
-    }
+  const quote = literal[0]!;
+  const terminated = literal.length >= 2 && literal.endsWith(quote);
+  if (quote === "\"") {
+    const { original, bodyStart, bodyEnd } = decodeQuotedLiteral(literal, terminated);
+    return original.slice(bodyStart, bodyEnd);
   }
-  return literal.slice(1, literal.length >= 2 && literal.endsWith(literal[0]!) ? -1 : undefined);
+  return literal.slice(1, terminated ? -1 : undefined).replaceAll("''", "'");
 }
 
 /** One complete escape sequence in a JSON, Python or YAML string literal. */
@@ -2191,7 +2269,7 @@ function* findStructuredSpellingMatches(
       if (alreadyWalked(walkedEnd, valueStart, compact)) continue;
       const walked = walkContainer(content, valueStart, accepts, judge.accepts(true));
       walkedEnd[compact ? "compact" : "exact"] = walked.end;
-      if (walked.found) yield { index: match.index };
+      if (walked.found || walkNumbers(content, valueStart, accepts, judge.accepts(true))) yield { index: match.index };
     } else if (scalarFinds(judge, accepts, quote, valueStart)) {
       yield { index: match.index };
     }

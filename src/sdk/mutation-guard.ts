@@ -9,7 +9,7 @@ import {
   acceptsStructuredValue,
   createSecretDecodedText,
   findSecretRuleMatches,
-  isNumericBoundKey,
+  isNumericMetadataKey,
   structuredKeyShape,
   type SecretNormalizationKind,
   type SecretRule,
@@ -483,7 +483,7 @@ function memberChildSteps(value: object, { path, identity, contexts }: MemberSte
       value: child,
       path: `${path}${segment}`,
       identity: locate(cache, identity, entry),
-      bound: isNumericBoundKey(name),
+      bound: isNumericMetadataKey(name),
       contexts: contexts.map(({ named, exact }, index) => ({
         named: named || shapes[index] !== undefined,
         exact: exact || shapes[index] === "exact",

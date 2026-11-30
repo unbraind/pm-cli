@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[4]: "area:security",recovery,secret-guard,shell-quoting
 created_at: "2026-11-26T17:15:46.601Z"
-updated_at: "2026-11-30T08:28:22.873Z"
+updated_at: "2026-11-30T08:52:30.979Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#69855371756f5c507c38be7f"
 author: "harness:claude-code"
@@ -24,7 +24,7 @@ dependencies[6]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1699,related,"2026-11-30T07:16:28.762Z","harness:claude-code","cli:update:dep",detected
   pm-gh1802,related,"2026-11-30T07:16:28.762Z","harness:claude-code","cli:update:dep",detected
   pm-ycgb5g,related,"2026-11-30T07:16:28.762Z","harness:claude-code","cli:update:dep",detected
-comments[4]:
+comments[5]:
   - created_at: "2026-11-30T06:59:28.073Z"
     author: "harness:claude-code"
     text: "Implementation (branch fix/secret-guard-structured-values). findSecretRuleMatches takes an opt-in decodeStrings reading: every span between consecutive unescaped double quotes on one line that holds a backslash escape is decoded (JSON, YAML and Python escapes, the existing decoder factored out as decodeEscapeSequences) and judged again by every reading of the rule, up to three string levels deep; a finding points to the span's opening quote and records json_unescape. Spans between consecutive quotes partition a line, so a stray prose quote never misaligns a literal and each level reads each character once. The mutation guard opts in, with the decoded spans shared across rules in its per-scan cache; the repository gate keeps reading files as written, because tracker history records synthetic detector fixtures in escaped JSON (13 new repository findings in pm-gh1699, pm-ycgb5g and the pm-gh1802 create entry when the gate decoded too). Measured: the 15 spellings of the 2026-11-29 note (and a CRLF prefix) are now found raw, as JSON.stringify of the rendered command, as an object member and inside a second JSON encoding (before: 9 of 15 missed inside a JSON string). Property over 20,000 seeded strings: every string with a finding keeps it in its JSON spelling (0 violations of 2,487; the published module loses 230, including github_token and private_ip after an escaped line break). Cost on real multi-MB JSON (pm list --full, gh api pulls, sdk/public-surface.json, contracts full.json) is within noise of the published module; adversarial inputs stay linear (200k tiny spans 0.27 s, 2M escapes in one span 0.7 s). Scope note on AC 3 (no other verdict change): the decoded reading adds findings to any escaped JSON string that encodes an assignment, not only rendered commands; the differential shows additions only, never a lost finding."
@@ -38,6 +38,9 @@ comments[4]:
   - created_at: "2026-11-30T08:28:22.872Z"
     author: "harness:claude-code"
     text: "Codex review round 3 (gpt-6.2-sol, xhigh) on 0efb911d1: docs and the SecretRuleScanOptions comment now state the repository gate's scope precisely: it still reports whatever a file's text matches as written, but not a finding that only the decoded reading makes (a synthetic fixture inside an escaped JSON string in tracker history), instead of implying serialized fixtures are exempt. No code finding against the decoded reading in this round; the reviewer's 1,400-input differential found no lost detection and the decode workloads scaled linearly."
+  - created_at: "2026-11-30T08:52:30.978Z"
+    author: "harness:claude-code"
+    text: "Codex review round 4 (gpt-6.2-sol, xhigh) on 75e512df0: its P1 was a 2.1 s scan of a 72 KB escaped JSON string of JWT-like prefixes. It is pre-existing on raw text (the published module takes 19 s for 168 KB of -eyJ runs, raw or escaped); the decoded reading only exposed it through one more spelling. Filed and fixed as pm-8oetjo (a linear scanner with exactly the pattern's matches, pinned by a seeded parity test). The decoded reading itself had no new finding."
 notes[1]{created_at,author,text}:
   "2026-11-29T16:04:30.857Z","harness:claude-code","Scope re-measured 2026-11-29 on main c5e8a99ed (scanMutationSecrets over renderPmCommand(['comments','pm-x','--add',arg],'linux','posix'), 15 spellings: prefixes 'note\\\\n' / 'wow! ' / trailing backslash x values '...' / \\\"...\\\" / with and without ! / unquoted). The rendered POSIX command is now detected in all 15, like the raw argument, so the original symptom (key in the first single-quoted piece, value after a closing quote) no longer reproduces. The remaining gap is the rendering inside a JSON string (JSON.stringify(rendered), alone or as an object member): 11 of 15 are missed, every line-break case and every double-quoted value; only the !-prefixed and trailing-backslash single-quoted or unquoted values are found. So AC 2's 'inside a JSON string' half is the open work; AC 1's raw half holds."
 files[3]{path,scope}:

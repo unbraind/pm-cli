@@ -1,8 +1,9 @@
 /**
  * Regression coverage for pm-gh1802 (GH-1802: a number under a password or
- * credential member is judged as its JSON spelling, in text and in payloads)
- * and pm-rzojed (an escaped JSON string is judged as the text it encodes, so a
- * rendered recovery command keeps its findings inside a JSON string).
+ * credential member is judged as its JSON spelling, in text and in payloads),
+ * pm-rzojed (an escaped JSON string is judged as the text it encodes, so a
+ * rendered recovery command keeps its findings inside a JSON string) and
+ * pm-8oetjo (the jwt_like_token scan is linear with the pattern's exact matches).
  */
 import { describe, expect, it } from "vitest";
 import { scanMutationSecrets } from "../../../../src/sdk/mutation-guard.js";
@@ -185,6 +186,41 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     expect(textRules(JSON.stringify(spacedName))).toEqual(["password_assignment"]);
   });
 
+  it("walks numbers apart from strings, so YAML comment punctuation never closes a container", () => {
+    expect(textRules(`{${PASSWORD}: [ # ]\n ${NINE}]}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: [ # don't\n ${NINE}]}`)).toEqual(["password_assignment"]);
+  });
+
+  it("reads YAML decimals, node properties and explicit keys as YAML flow does", () => {
+    expect(textRules(`{${PASSWORD}: [.${NINE}]}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: [${NINE}.]}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: [&pin ${NINE}]}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: [!!int ${NINE}]}`)).toEqual(["password_assignment"]);
+    // A number inside an explicit key is a key, never a value: the number walk stops there.
+    expect(textRules(`{${PASSWORD}: {? [${NINE}] : null}}`)).toEqual([]);
+    // YAML key escapes are decoded before the metadata check.
+    expect(textRules(`{${PASSWORD}: {"maxim\\x75m": 999999999}}`)).toEqual([]);
+  });
+
+  it("reads key tokens the way YAML flow spells them", () => {
+    // An empty key before a separator colon, and a plain key holding a quote, still name a member.
+    expect(textRules(`{${PASSWORD}: {: ${NINE}}}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: {pin"x": ${NINE}}}`)).toEqual(["password_assignment"]);
+    // An unterminated quoted key runs to the end of the text, so nothing after it is a value.
+    expect(textRules(`{${PASSWORD}: {'pin: ${NINE}}}`)).toEqual([]);
+  });
+
+  it("leaves the time fields of a token record unjudged, in text and in a payload", () => {
+    const record = { token: { expires_at: 1_764_529_380, scope: "read" } };
+    expect(textRules(JSON.stringify(record))).toEqual([]);
+    expect(payloadRules(record)).toEqual([]);
+    expect(payloadRules({ token: { expiresIn: 1_764_529_380, iat: 1_764_529_380 } })).toEqual([]);
+    // Any other member of the record is still a value.
+    const valued = { token: { value: 1_764_529_380 } };
+    expect(textRules(JSON.stringify(valued))).toEqual(["credential_key_assignment"]);
+    expect(payloadRules(valued)).toEqual(["credential_key_assignment"]);
+  });
+
   it("reports an oversized bigint for review without converting it", () => {
     const huge = 10n ** 1_280_000n - 1n;
     const started = performance.now();
@@ -331,6 +367,17 @@ describe("an escaped JSON string is judged as the text it encodes (pm-rzojed)", 
     ]);
   });
 
+  it("keeps a decoded literal's incomplete-inspection provenance", () => {
+    const home = ["", "home", "synthetic-user", "project"].join("/");
+    let encoded = home;
+    for (let pass = 0; pass < 6; pass += 1) encoded = encodeURIComponent(encoded);
+    const rule = SECRET_RULES.find(({ mutationRule }) => mutationRule === "absolute_home_path")!;
+    const matches = [...findSecretRuleMatches(rule, JSON.stringify(`x\n${home} ${encoded}`), { decodeStrings: true })];
+    expect(matches).toContainEqual(expect.objectContaining({
+      normalizations: expect.arrayContaining(["json_unescape"]), normalization_incomplete: true,
+    }));
+  });
+
   it("keeps every finding under a long flagged name repeated at every level", () => {
     const name = `${privateHosts[0]!}-${"a".repeat(20_000)}`;
     let payload: Record<string, unknown> = { leaf: privateHosts[1]! };
@@ -340,5 +387,42 @@ describe("an escaped JSON string is judged as the text it encodes (pm-rzojed)", 
     expect(findings).toHaveLength(501);
     expect(findings.filter(({ property_name }) => property_name)).toHaveLength(500);
     expect(performance.now() - started).toBeLessThan(5_000);
+  });
+});
+
+describe("jwt_like_token scans in linear time with the pattern's exact matches (pm-8oetjo)", () => {
+  const rule = SECRET_RULES.find(({ mutationRule }) => mutationRule === "jwt_like_token")!;
+  const patternMatches = (content: string) => [...content.matchAll(new RegExp(rule.regex.source, "g"))].map(({ index }) => index);
+  const scannerMatches = (content: string) => [...findSecretRuleMatches(rule, content)].map(({ index }) => index);
+
+  it("finishes runs of -eyJ prefixes that made the plain pattern quadratic", () => {
+    const run = `-eyJ${"aaaaaaaaaa-eyJ".repeat(12_000)}`;
+    const started = performance.now();
+    expect(scannerMatches(run)).toEqual([]);
+    expect(textRules(run)).toEqual([]);
+    expect(textRules(JSON.stringify(`\n${run}`))).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
+  it("matches exactly where the global pattern matches, over seeded token-shaped text", () => {
+    let seed = 1_802;
+    const next = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let value = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
+      return ((value ^ (value >>> 14)) >>> 0) / 4_294_967_296;
+    };
+    const pieces = ["eyJ", "-", ".", "_", " ", "a", "aaaaaaaaaa", "Z9", "-eyJ", "\n", "..", "eyJaaaaaaaaaaa", ".bbbbbbbbbbbb", ".cccccccccc", "é"];
+    let matched = 0;
+    for (let sample = 0; sample < 20_000; sample += 1) {
+      let content = "";
+      const count = 1 + Math.floor(next() * 14);
+      for (let piece = 0; piece < count; piece += 1) content += pieces[Math.floor(next() * pieces.length)];
+      const expected = patternMatches(content);
+      expect(scannerMatches(content), JSON.stringify(content)).toEqual(expected);
+      if (expected.length > 0) matched += 1;
+    }
+    // The corpus is not vacuous: many samples hold a token.
+    expect(matched).toBeGreaterThan(200);
   });
 });

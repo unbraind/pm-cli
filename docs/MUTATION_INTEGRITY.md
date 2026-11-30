@@ -238,7 +238,11 @@ keys (including temporary keys), Google, Anthropic, OpenAI, GitLab, Sentry,
 private keys, JWT-shaped tokens, npm authentication assignments, password
 assignments, inline sshpass passwords, private IPv4 addresses, private SSH
 hosts, and absolute home-directory paths. Every repository rule also runs
-against mutation string leaves in `advise` and `block` modes.
+against mutation string leaves in `advise` and `block` modes. JWT-shaped tokens
+are found by a scan with exactly the pattern's matches that reads each segment
+run once, so text made of repeated `-eyJ` runs stays linear
+([pm-8oetjo](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-8oetjo.toon);
+tracker record excluded from npm).
 
 Two repository fixture exemptions apply only to `tests/` and `examples/`:
 absolute home paths and user-at-private-host matches. They never exempt
@@ -555,21 +559,26 @@ tracker record excluded from npm): `{ password: { pin: <nine digits> } }` is
 reported like `{"password":{"pin":<nine digits>}}`, while a number shorter
 than the rule's literal minimum stays clean. In text, a number inside an array
 or a nested object under a credential key is judged exactly as the same number
-directly after the key, in JSON, single-quoted and YAML-flow spellings. A
-number (a JSON number, or a YAML decimal with a leading `+`) must start where
-a value starts and a delimiter, a closer, the end or a blank-separated YAML
-comment must end it, so `abc123` and other bare tokens stay unjudged. The text
-of a blank-separated YAML comment never starts or names a number value, and
-the number reading resumes after it on the next line; strings inside a
-comment are judged as before. A value starts after an array opener, a separator, or a colon
-that YAML flow reads as a separator: one after a quoted key (`"pin":1`) or one
-before a blank (`pin: 1`, also as an implicit mapping inside an array), so the
-digits after a colon inside a plain scalar (`{ref:2026…}`, `[ref:2026…]`) are
-not a value. A number whose member name, decoded, is a JSON Schema numeric
+directly after the key. Strings keep their container walk unchanged; numbers
+get a walk of their own, which reads JSON and JSON-like text and the
+JSON-compatible subset of YAML flow. There a number (a JSON number, or a YAML
+decimal such as `+5`, `.5` or `5.`) must start where a value starts and a
+delimiter, a closer, the end or a blank-separated comment must end it, so
+`abc123` and other bare tokens stay unjudged. A value starts after an array
+opener, a separator, or a colon that YAML flow reads as a separator: one after
+a quoted key (`"pin":1`) or one before a blank (`pin: 1`, also as an implicit
+mapping inside an array), so the digits after a colon inside a plain scalar
+(`{ref:2026…}`, `[ref:2026…]`) are not a value. A blank-separated comment is
+skipped through its line break without touching the structure, an anchor or a
+tag before a value (`&pin`, `!!int`) is not the value, and an explicit key
+(`? `) ends the number walk for its container, so no YAML-only construct makes
+a number finding. A number whose member name, decoded (JSON, YAML and Python
+escapes), is numeric metadata is not judged in either reading: a JSON Schema
 bound (`maximum`, `minimum`, `exclusiveMaximum`, `exclusiveMinimum`,
 `multipleOf`, and the `max`/`min` `Length`, `Items`, `Properties` and
-`Contains` keywords) states a bound, not a value, and is not judged in either
-reading. A bigint of
+`Contains` keywords) or a time field of a token or session record (`exp`,
+`iat`, `nbf`, `expires_at`, `expires_in`, `issued_at`, `not_before`,
+`created_at`, `updated_at` and their camelCase spellings). A bigint of
 more than 4096 digits is not converted: it is reported for review with
 `normalization_incomplete: true`, like a value too large for a rule's pattern.
 A boolean, null, non-finite number or boxed value is not judged, and the pass
