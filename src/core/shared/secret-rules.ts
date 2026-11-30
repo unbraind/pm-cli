@@ -1219,7 +1219,20 @@ function settleNumberWalk(content: string, start: number, walk: NumberWalk, stop
 
 /** Loads the YAML parser on first use, so a scan that confirms no number never loads it. */
 const requireParser = createRequire(import.meta.url);
-let yamlParser: typeof import("yaml") | undefined;
+let yamlParser: YamlParser | undefined;
+
+/** The parts of the YAML parser the confirmation uses, captured privately on first use. */
+type YamlParser = Readonly<Pick<typeof import("yaml"), "parseDocument" | "isMap" | "isSeq" | "isPair" | "isScalar">>;
+
+/**
+ * Load the YAML parser and keep its functions in a frozen private snapshot, so
+ * a later change to the shared module exports in the same process cannot
+ * change the guard's verdicts.
+ */
+function loadYamlParser(): YamlParser {
+  const { parseDocument, isMap, isSeq, isPair, isScalar } = requireParser("yaml") as typeof import("yaml");
+  return Object.freeze({ parseDocument, isMap, isSeq, isPair, isScalar });
+}
 
 /**
  * Whether a walked container, read on its own, confirms one of the numbers the
@@ -1243,7 +1256,7 @@ let yamlParser: typeof import("yaml") | undefined;
  */
 function confirmsNumbers(text: string, candidates: readonly number[], exempt: readonly number[] = []): boolean | "incomplete" {
   if (parsesAsJson(text)) return candidates.length > 0;
-  yamlParser ??= requireParser("yaml") as typeof import("yaml");
+  yamlParser ??= loadYamlParser();
   // The parser's own duplicate-key check compares each key with every earlier one (quadratic); repeatsKey is one pass.
   const document = yamlParser.parseDocument(text, { strict: true, uniqueKeys: false, prettyErrors: false });
   // Any other error is syntax the parser rejected, whatever else happened: the container is not YAML flow,
@@ -1263,7 +1276,7 @@ function confirmsNumbers(text: string, candidates: readonly number[], exempt: re
  * composed.
  */
 function readCandidates(
-  yaml: typeof import("yaml"),
+  yaml: YamlParser,
   root: unknown,
   offsets: readonly number[],
   length: number,
@@ -1286,7 +1299,7 @@ function readCandidates(
 }
 
 /** Every node of a YAML tree, keys included (pairs outside mappings, as in `!!pairs`, too), through an explicit stack. */
-function* yamlNodes(yaml: typeof import("yaml"), root: unknown): Generator<unknown> {
+function* yamlNodes(yaml: YamlParser, root: unknown): Generator<unknown> {
   const pending: unknown[] = [root];
   while (pending.length > 0) {
     const node = pending.pop();
@@ -1360,7 +1373,7 @@ function shrinkLongStrings(text: string): string | undefined {
  * identity. One set per mapping and an explicit stack keep the check linear
  * at any depth.
  */
-function repeatsKey(yaml: typeof import("yaml"), root: unknown): boolean {
+function repeatsKey(yaml: YamlParser, root: unknown): boolean {
   for (const node of yamlNodes(yaml, root)) {
     if (yaml.isMap(node) && mapRepeatsKey(yaml, node)) return true;
   }
@@ -1377,7 +1390,7 @@ function repeatsKey(yaml: typeof import("yaml"), root: unknown): boolean {
 const LONG_KEY = 1_024;
 
 /** Whether one mapping repeats a key. */
-function mapRepeatsKey(yaml: typeof import("yaml"), map: import("yaml").YAMLMap): boolean {
+function mapRepeatsKey(yaml: YamlParser, map: import("yaml").YAMLMap): boolean {
   const keys = new Set<unknown>();
   const longKeys = new Set<string>();
   for (const { key } of map.items) {
