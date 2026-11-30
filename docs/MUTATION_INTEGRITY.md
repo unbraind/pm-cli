@@ -574,14 +574,16 @@ before a blank, a flow indicator or the end (`pin: 1`, `items:[1]`, also as an
 implicit mapping inside an array), so the
 digits after a colon inside a plain scalar (`{ref:2026…}`, `[ref:2026…]`) are
 not a value. A container that
-holds a construct only YAML has is not judged for numbers at all: a
+holds one of these constructs only YAML has is not judged for numbers at all: a
 blank-separated comment, an anchor, alias or tag, an explicit key (`?` before
 a blank, a delimiter, an opener or the end), a bare YAML 1.1 merge key (`<<`), a collection used as a key, a doubled quote
 inside a single-quoted string, a quoted string folded over a line break, a
 double-quoted string with an escape JSON does not define, a backslash outside
 a string, or a quote inside a bare token (`pin's`, `item-"x`): JSON has neither,
 so escaped text read raw, or a quote the text lexer may pair differently, is
-never read as structure. A single-quoted string that holds a backslash also stops the walk,
+never read as structure. A YAML-only scalar spelling that is not
+one of them (a hexadecimal `0x2a`, `.inf`) is a bare token the walk skips: it is
+not judged, and a decimal beside it still is. A single-quoted string that holds a backslash also stops the walk,
 because YAML reads the backslash literally and Python reads it as an escape,
 so the two dialects disagree on where the string ends. A number is reported
 only once the container it sits in closes with its matching closer: a
@@ -609,7 +611,8 @@ quote earlier on the line leaves the text lexer unsure whether it is inside a
 string: a container that closes inside the string's text is judged, one that
 does not is not a container, and an outer container that skipped the string
 never suppresses the walk inside it. No raw number walk starts inside a string
-whose backslashes the text lexer reads as escapes (the string walk there is
+that holds a backslash where the text lexer reads backslashes as escapes, even
+a trailing one with nothing after it to escape (the string walk there is
 unchanged). A valid double-quoted JSON
 string with an escape is judged through the text it decodes to (the decoded
 reading below); any other such string, such as an escaping single-quoted Python
