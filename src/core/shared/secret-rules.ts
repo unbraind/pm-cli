@@ -476,8 +476,9 @@ export interface SecretRuleScanOptions {
   /**
    * Also judge the text each escaped JSON string literal decodes to (see
    * decodedStringMatches). Mutation payloads opt in; the repository gate reads
-   * files as written, so tracker history that records synthetic detector
-   * fixtures in escaped JSON stays a fixture.
+   * files as written, so it reports what a file's text matches as written but
+   * not a finding only this reading makes, such as a synthetic detector
+   * fixture that tracker history records inside an escaped JSON string.
    */
   decodeStrings?: boolean;
   /** The decode node for `content`, shared across rules; a fresh one is made when omitted or made for other text. */
@@ -920,8 +921,8 @@ function judgeFor(closers: readonly string[], accepts: (at: number) => boolean, 
   return closers.at(-1) === "}" ? acceptsMember : accepts;
 }
 
-/** A JSON number token (`123456789`, `-1.5e10`), read from its first character. */
-const NUMBER_TOKEN = /-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+/** A JSON or YAML decimal number token (`123456789`, `-1.5e10`, `+42`), read from its first character. */
+const NUMBER_TOKEN = /[-+]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
 
 /**
  * JSON Schema keywords whose number states a bound, never a value
@@ -953,7 +954,7 @@ function isBlank(character: string | undefined): boolean {
  */
 function numberValueEnd(content: string, index: number): number {
   const code = content.charCodeAt(index);
-  if (code !== 45 && (code < 48 || code > 57)) return -1;
+  if (code !== 43 && code !== 45 && (code < 48 || code > 57)) return -1;
   NUMBER_TOKEN.lastIndex = index;
   if (!NUMBER_TOKEN.test(content)) return -1;
   const end = NUMBER_TOKEN.lastIndex;
@@ -980,6 +981,33 @@ interface WalkState {
   quotedKey: string | undefined;
   /** The name a separator colon read for the member whose value follows. */
   memberKey: string | undefined;
+  /** Inside a blank-separated YAML comment: the number state to resume at its line break. */
+  comment: NumberState | undefined;
+}
+
+/** The part of the walk state that reads numbers, frozen across a YAML comment. */
+type NumberState = Pick<WalkState, "valueStart" | "tokenStart" | "tokenEnd" | "quotedKey" | "memberKey">;
+
+/**
+ * Track a blank-separated YAML comment (`# note` up to the line break) for
+ * the number reading: its text never starts or names a number value, and the
+ * number state before it resumes after it (`[ # note` then a number on the
+ * next line). Strings inside it are still walked and judged as before.
+ * Returns whether `index` starts or ends a comment.
+ */
+function commentStep(content: string, index: number, state: WalkState): boolean {
+  const character = content[index];
+  if (state.comment !== undefined) {
+    if (character !== "\n" && character !== "\r") return false;
+    Object.assign(state, state.comment);
+    state.comment = undefined;
+    return true;
+  }
+  if (character !== "#" || !isBlank(content[index - 1])) return false;
+  const { valueStart, tokenStart, tokenEnd, quotedKey, memberKey } = state;
+  state.comment = { valueStart, tokenStart, tokenEnd, quotedKey, memberKey };
+  state.valueStart = false;
+  return true;
 }
 
 /**
@@ -997,9 +1025,11 @@ function walkContainer(
   accepts: (at: number) => boolean,
   acceptsMember: (at: number) => boolean = accepts,
 ): { found: boolean; end: number } {
-  const state: WalkState = { closers: [], expectKey: false, valueStart: false, tokenStart: -1, tokenEnd: -1, quotedKey: undefined, memberKey: undefined };
+  const state: WalkState = {
+    closers: [], expectKey: false, valueStart: false, tokenStart: -1, tokenEnd: -1, quotedKey: undefined, memberKey: undefined, comment: undefined,
+  };
   for (let index = start; index < content.length; index += 1) {
-    if (isBlank(content[index])) continue;
+    if (commentStep(content, index, state) || isBlank(content[index])) continue;
     const structure = structureStep(content, index, state);
     if (structure === "end") return { found: false, end: index + 1 };
     if (structure === "structure") continue;
@@ -1089,7 +1119,8 @@ function tokenStep(content: string, index: number, state: WalkState): number {
     return end;
   }
   state.quotedKey = undefined;
-  const numberEnd = state.valueStart && !isNumericBoundKey(state.memberKey ?? "") ? numberValueEnd(content, index) : -1;
+  const reads = state.valueStart && state.comment === undefined && !isNumericBoundKey(state.memberKey ?? "");
+  const numberEnd = reads ? numberValueEnd(content, index) : -1;
   state.valueStart = false;
   state.tokenEnd = numberEnd < 0 ? index + 1 : numberEnd;
   return numberEnd;

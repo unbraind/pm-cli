@@ -160,6 +160,21 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     expect(textRules(`{${PASSWORD}: [${NINE}#note]}`)).toEqual([]);
   });
 
+  it("never reads a number from a YAML comment's text, and resumes after it", () => {
+    expect(textRules(`{${PASSWORD}: [1 # example: ${NINE}\n]}`)).toEqual([]);
+    expect(textRules(`{${PASSWORD}: [ # first the pin\n ${NINE}]}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: { # the pin\n pin: ${NINE}}}`)).toEqual(["password_assignment"]);
+    // A string in a comment is judged as it always was.
+    expect(textRules(`{${PASSWORD}: [1 # "${credential}"\n]}`)).toEqual(["password_assignment"]);
+  });
+
+  it("reads a YAML decimal with a leading plus sign as it reads the same value after its key", () => {
+    expect(textRules(`{${PASSWORD}: +${NINE}}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: [+${NINE}]}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: {pin: +${NINE}}}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: [+12]}`)).toEqual([]);
+  });
+
   it("checks a numeric bound against the whole decoded member name", () => {
     const escapedBound = `{"${PASSWORD}":{"maxim\\u0075m":999999999}}`;
     expect(textRules(escapedBound)).toEqual([]);
