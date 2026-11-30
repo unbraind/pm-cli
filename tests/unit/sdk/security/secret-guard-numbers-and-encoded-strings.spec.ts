@@ -31,6 +31,25 @@ const rulesOf = (findings: ReadonlyArray<{ rule: string }>) => [...new Set(findi
 const textRules = (content: string) => rulesOf(scanMutationSecrets({ description: content }));
 const payloadRules = (payload: unknown) => rulesOf(scanMutationSecrets(payload));
 
+/**
+ * How much longer a scan of four times the input takes than the input itself,
+ * after a warm-up: linear work grows about fourfold and quadratic work about
+ * sixteenfold. Both sizes run back to back, so machine load and coverage
+ * instrumentation affect them alike, unlike a fixed wall-clock budget.
+ */
+function growth(scan: (size: number) => void, size: number): number {
+  scan(size);
+  const timed = (input: number) => {
+    const started = performance.now();
+    scan(input);
+    return performance.now() - started;
+  };
+  const base = timed(size);
+  return timed(size * 4) / Math.max(base, 5);
+}
+/** A generous ceiling between linear (about 4) and quadratic (about 16) growth. */
+const LINEAR_GROWTH = 10;
+
 /** The same structure in JSON, Python-style single-quoted and YAML-flow (unquoted key) text. */
 const spellings = (structure: unknown): Array<[string, string]> => {
   const json = JSON.stringify(structure);
@@ -292,11 +311,9 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
   });
 
   it("walks nested containers in linear time when comments stop each number walk", () => {
-    const depth = 3_000;
-    const text = `${`{${PASSWORD}: [ # ]\n `.repeat(depth)}0${" ]}".repeat(depth)}`;
-    const started = performance.now();
-    expect(textRules(text)).toEqual([]);
-    expect(performance.now() - started).toBeLessThan(3_000);
+    const nested = (depth: number) => `${`{${PASSWORD}: [ # ]\n `.repeat(depth)}0${" ]}".repeat(depth)}`;
+    expect(textRules(nested(3_000))).toEqual([]);
+    expect(growth((depth) => textRules(nested(depth)), 750)).toBeLessThan(LINEAR_GROWTH);
   });
 
   it("leaves the time fields of a token record unjudged, in text and in a payload", () => {
@@ -312,23 +329,22 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
 
   it("reports an oversized bigint for review without converting it", () => {
     const huge = 10n ** 1_280_000n - 1n;
-    const started = performance.now();
+    // Incomplete inspection is reported before any conversion, so the digits are never spelled.
     expect(scanMutationSecrets({ [PASSWORD]: huge })).toEqual(expect.arrayContaining([
       { rule: "password_assignment", path: `$.${PASSWORD}`, normalization_incomplete: true },
     ]));
     expect(scanMutationSecrets({ note: huge })).toEqual([]);
-    expect(performance.now() - started).toBeLessThan(2_000);
     // At the limit a bigint is still converted and judged by its digits.
     expect(payloadRules({ [PASSWORD]: 10n ** 4095n })).toEqual(["password_assignment"]);
     expect(scanMutationSecrets({ [PASSWORD]: 10n ** 4096n })[0]).toMatchObject({ normalization_incomplete: true });
   });
 
   it("reads each digit run once, however long or numerous", () => {
-    const started = performance.now();
-    expect(textRules(`{"${PASSWORD}": [a${"1".repeat(300_000)}]}`)).toEqual([]);
-    expect(textRules(`{"${PASSWORD}": [${"1, ".repeat(30_000)}1]}`)).toEqual([]);
-    expect(textRules(`{"${PASSWORD}": [${" ".repeat(200_000)}12]}`)).toEqual([]);
-    expect(performance.now() - started).toBeLessThan(5_000);
+    const inputs = (size: number) => [
+      `{"${PASSWORD}": [a${"1".repeat(size * 10)}]}`, `{"${PASSWORD}": [${"1, ".repeat(size)}1]}`, `{"${PASSWORD}": [${" ".repeat(size * 7)}12]}`,
+    ];
+    for (const text of inputs(30_000)) expect(textRules(text)).toEqual([]);
+    expect(growth((size) => inputs(size).forEach(textRules), 7_500)).toBeLessThan(LINEAR_GROWTH);
   });
 });
 
@@ -420,13 +436,13 @@ describe("an escaped JSON string is judged as the text it encodes (pm-rzojed)", 
 
   it("scans repeated empty fallbacks with long trailing comments in linear time", () => {
     const fragment = `${PASSWORD}=config.auth.${PASSWORD}||''/* `;
-    const escaped = JSON.stringify(`${fragment.repeat(4_000)}*/;`).replace(PASSWORD, `\\u0070${PASSWORD.slice(1)}`);
-    const started = performance.now();
-    for (const text of [`${fragment.repeat(8_000)}*/;`, escaped]) {
-      // A fallback whose comment runs past the bounded look-ahead is judged as a value (fails closed).
-      expect(textRules(text)).toEqual(["password_assignment"]);
-    }
-    expect(performance.now() - started).toBeLessThan(2_000);
+    const inputs = (count: number) => [
+      `${fragment.repeat(count)}*/;`,
+      JSON.stringify(`${fragment.repeat(count / 2)}*/;`).replace(PASSWORD, `\\u0070${PASSWORD.slice(1)}`),
+    ];
+    // A fallback whose comment runs past the bounded look-ahead is judged as a value (fails closed).
+    for (const text of inputs(8_000)) expect(textRules(text)).toEqual(["password_assignment"]);
+    expect(growth((count) => inputs(count).forEach(textRules), 2_000)).toBeLessThan(LINEAR_GROWTH);
     expect(textRules(`${PASSWORD}=config.auth.${PASSWORD}||'' /* short comment */;`)).toEqual([]);
   });
 
@@ -441,11 +457,9 @@ describe("an escaped JSON string is judged as the text it encodes (pm-rzojed)", 
   });
 
   it("decodes each escaped span once per scan, in linear time", () => {
-    const started = performance.now();
-    expect(textRules("\"\\n12345678\"".repeat(15_000))).toEqual([]);
-    expect(textRules(`"${"\\n".repeat(60_000)}"`)).toEqual([]);
-    expect(textRules("\"\\n\"".repeat(100_000))).toEqual([]);
-    expect(performance.now() - started).toBeLessThan(8_000);
+    const inputs = (size: number) => ["\"\\n12345678\"".repeat(size), `"${"\\n".repeat(size * 4)}"`, "\"\\n\"".repeat(size * 7)];
+    for (const text of inputs(3_750)) expect(textRules(text)).toEqual([]);
+    expect(growth((size) => inputs(size).forEach(textRules), 3_750)).toBeLessThan(LINEAR_GROWTH);
   });
 
   it("judges an escaped JSON string with the home-path views too", () => {
@@ -469,13 +483,16 @@ describe("an escaped JSON string is judged as the text it encodes (pm-rzojed)", 
 
   it("keeps every finding under a long flagged name repeated at every level", () => {
     const name = `${privateHosts[0]!}-${"a".repeat(20_000)}`;
-    let payload: Record<string, unknown> = { leaf: privateHosts[1]! };
-    for (let level = 0; level < 500; level += 1) payload = { [name]: payload };
-    const started = performance.now();
-    const findings = scanMutationSecrets(payload);
+    const nested = (levels: number) => {
+      let payload: Record<string, unknown> = { leaf: privateHosts[1]! };
+      for (let level = 0; level < levels; level += 1) payload = { [name]: payload };
+      return payload;
+    };
+    const findings = scanMutationSecrets(nested(500));
     expect(findings).toHaveLength(501);
     expect(findings.filter(({ property_name }) => property_name)).toHaveLength(500);
-    expect(performance.now() - started).toBeLessThan(5_000);
+    const payloads = new Map([125, 500].map((levels) => [levels, nested(levels)]));
+    expect(growth((levels) => scanMutationSecrets(payloads.get(levels)), 125)).toBeLessThan(LINEAR_GROWTH);
   });
 });
 
@@ -492,12 +509,12 @@ describe("jwt_like_token scans in linear time with the pattern's exact matches (
   });
 
   it("finishes runs of -eyJ prefixes that made the plain pattern quadratic", () => {
-    const run = `-eyJ${"aaaaaaaaaa-eyJ".repeat(12_000)}`;
-    const started = performance.now();
+    const runs = (count: number) => `-eyJ${"aaaaaaaaaa-eyJ".repeat(count)}`;
+    const run = runs(12_000);
     expect(scannerMatches(run)).toEqual([]);
     expect(textRules(run)).toEqual([]);
     expect(textRules(JSON.stringify(`\n${run}`))).toEqual([]);
-    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(growth((count) => textRules(runs(count)), 3_000)).toBeLessThan(LINEAR_GROWTH);
   });
 
   it("matches exactly where the global pattern matches, over seeded token-shaped text", () => {

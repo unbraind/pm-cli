@@ -590,9 +590,10 @@ only once the container it sits in closes with its matching closer: a
 mismatched closer, or text or an enclosing string that ends first, means no
 finding. The number walk stops at that construct
 without a finding, so inside a walked container YAML-only syntax may hide a
-number but never creates or names one, and the walks stay linear. A walk
-discarded at such a construct also covers the complete containers it read
-before it: within the same lexical scope, a discarded walk of an exact key
+number but never creates or names one, and the walks stay linear. A walk that
+ends without a finding, at such a construct, at a mismatched closer or at the
+end of its text, also covers the complete containers it read before it: within
+the same lexical scope, a discarded walk of an exact key
 suppresses the walk of any key inside that range, and one of a prefixed key
 suppresses only prefixed keys, so
 such a key's numbers are not judged (a recorded miss, owned with the key scan
