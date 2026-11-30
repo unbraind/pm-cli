@@ -209,6 +209,10 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     ["a collection as a spaced implicit key", `{${PASSWORD}: [[${NINE}] : x]}`],
     ["a doubled quote inside a single-quoted key", `{${PASSWORD}: {'x'': ${NINE}, tail': 0}}`],
     ["a decorated metadata key", `{${PASSWORD}: {&id maximum: ${NINE}}}`],
+    ["a folded quoted key after the number", `{${PASSWORD}: {pin: ${NINE}, "folded\n key": 0}}`],
+    ["an empty explicit key before a delimiter", `{${PASSWORD}: [${NINE},?]}`],
+    ["a single-quoted string ending in a backslash", `{reset-${PASSWORD}: ['a\\', 'x, ${NINE}, y']}`],
+    ["a single-quoted string holding a backslash before the number", `{reset-${PASSWORD}: ['a\\', ${NINE}]}`],
   ])("does not judge numbers in a container holding %s", (_construct, text) => {
     expect(textRules(text)).toEqual([]);
   });
@@ -221,6 +225,22 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
   it("still judges strings in such containers as main does", () => {
     expect(textRules(`{${PASSWORD}: [1 # "${credential}"\n]}`)).toEqual(["password_assignment"]);
     expect(textRules(`{${PASSWORD}: [&pin "${credential}"]}`)).toEqual(["password_assignment"]);
+  });
+
+  it("keeps a number walk inside the string it starts in", () => {
+    // The key sits in a string value; the container it opens never closes inside that string.
+    expect(textRules(`{"note":"${PASSWORD}: [","count, ${NINE}]":0}`)).toEqual([]);
+    // A container that closes inside the string is text in it, judged as text.
+    expect(textRules(`{"note":"${PASSWORD}: [${NINE}]"}`)).toEqual(["password_assignment"]);
+    // Several walks inside one string share its end, read once; a line break ends a string too.
+    expect(textRules(`{"note":"${PASSWORD}: [ # a ${PASSWORD}: [ # b","x":${NINE}}`)).toEqual([]);
+    expect(textRules(`say "${PASSWORD}: [1,\n${NINE}]" done`)).toEqual([]);
+    expect(textRules(`say "${PASSWORD}: [${NINE}]\n" done`)).toEqual(["password_assignment"]);
+  });
+
+  it("reads YAML anchor names as text at the key scan, as main reads strings there", () => {
+    expect(textRules(`{note: [&${PASSWORD}: [${NINE}]]}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{note: [&${PASSWORD}: ["${credential}"]]}`)).toEqual(["password_assignment"]);
   });
 
   it("reads comments as text at the key scan", () => {

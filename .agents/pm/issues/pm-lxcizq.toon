@@ -1,0 +1,20 @@
+id: pm-lxcizq
+title: "Home-path normalization is superlinear on long runs of percent-encoded combining marks: NFKC reorders them in quadratic time (2.7 s for 192 KB)"
+description: "Found by the Codex review round 7 of PR #1805 through the decoded JSON-string reading; pre-existing on the published 2026.11.30 module for raw text. The absolute_home_path rule's normalized views percent-decode a line and then apply NFKC. Text made of many percent-encoded combining marks (n copies of %cc%95 followed by n copies of %cc%80) decodes to a long run of combining marks that NFKC must reorder, which costs superlinear time: on the published module the mutation guard takes 245 ms at n=4000, 638 ms at n=8000 and 2.7 s at n=16000 (192 KB). The decoded reading of an escaped JSON string costs what its decoded text costs raw, so it inherits this. A fix bounds combining-sequence work before NFKC (for example, normalize bounded segments split at starters, or cap the combining run length and report incomplete inspection above the cap) and keeps every existing home-path verdict. Duplicate check: searched home path normalization NFKC combining marks percent; no item owns normalization cost."
+type: Issue
+status: open
+priority: 3
+tags[4]: home-path,performance,secret-guard,security
+created_at: "2026-11-30T09:41:37.780Z"
+updated_at: "2026-11-30T09:41:37.780Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "A long run of percent-encoded combining marks scans in linear time, raw and inside a JSON string; Every existing home-path verdict holds, and work beyond the bound is reported with normalization_incomplete"
+parent: pm-qwoy
+risk: medium
+confidence: medium
+expected_result: "Home-path normalization costs time linear in the text, and an over-budget combining run is reported as incomplete inspection"
+actual_result: 192 KB of percent-encoded combining marks takes 2.7 s to scan
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-rzojed,discovered_from,"2026-11-30T09:41:37.780Z","harness:claude-code","cli:create:dep",detected
+body: ""

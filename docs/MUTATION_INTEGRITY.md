@@ -570,14 +570,21 @@ before a blank (`pin: 1`, also as an implicit mapping inside an array), so the
 digits after a colon inside a plain scalar (`{ref:2026…}`, `[ref:2026…]`) are
 not a value; a quote inside a plain key (`pin's`) is data. A container that
 holds a construct only YAML has is not judged for numbers at all: a
-blank-separated comment, an anchor, alias or tag, an explicit key (`? `), a
-collection used as a key, a doubled quote inside a single-quoted string, or a
-quoted key folded over a line break. The number walk stops at that construct
+blank-separated comment, an anchor, alias or tag, an explicit key (`?` before
+a blank, a delimiter or the end), a collection used as a key, a doubled quote
+inside a single-quoted string, or a quoted key folded over a line break. A
+single-quoted string that holds a backslash also stops the walk, because YAML
+reads the backslash literally and Python reads it as an escape, so the two
+dialects disagree on where the string ends. The number walk stops at that construct
 without a finding, so YAML-only syntax may hide a number but never creates or
 names one, and the walks stay linear. Strings in such a container are judged
 exactly as before. A comment is still text where the key scan reads keys, as
 it is for strings and flat assignments: a `password` key written inside a
-comment starts its own walk. Text is judged as written and a payload number as
+comment, or in a YAML anchor name, starts its own walk. A walk that starts
+inside a quoted string value (a `note` string holding a password key and an
+opening bracket) ends where that string
+ends: a container that closes inside the string is text in it and is judged,
+one that does not is not a container. Text is judged as written and a payload number as
 `JSON.stringify` spells it, so `1e10` in text is the four characters written
 there. The key scan reads key names as written; escaped and camelCase key
 spellings, which a payload reads too, are
