@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { scanMutationSecrets } from "../../../../src/sdk/mutation-guard.js";
-import { SECRET_RULES, createSecretDecodedText, findSecretRuleMatches, type SecretRule } from "../../../../src/core/shared/secret-rules.js";
+import { SECRET_RULES, createSecretDecodedText, findSecretRuleMatches, type SecretRule, type SecretRuleMatch } from "../../../../src/core/shared/secret-rules.js";
 import { renderPmCommand } from "../../../../src/core/shared/command-line.js";
 import { createScriptHarness } from "../../../helpers/scriptModule.js";
 
@@ -508,13 +508,20 @@ describe("an escaped JSON string is judged as the text it encodes (pm-rzojed)", 
 
   it("steps past empty matches of a custom pattern, by code point when the pattern reads code points", () => {
     const rule = (regex: RegExp): SecretRule => ({ name: "empty-probe", mutationRule: "empty_probe", category: "credential", regex });
-    const indexes = (regex: RegExp, content: string) => [...findSecretRuleMatches(rule(regex), content)].map(({ index }) => index);
-    expect(indexes(/(?=OK)/g, "OK OK")).toEqual([0, 3]);
-    expect(indexes(/(?=\u{1F600})/gu, "\u{1F600}\u{1F600}")).toEqual([0, 2]);
-    expect(indexes(/(?=\u00e9)/gu, "\u00e9\u00e9")).toEqual([0, 1]);
-    expect(indexes(/$/gu, "a")).toEqual([1]);
+    // Read at most one result past the expected ones, so a scan that never ends fails instead of filling memory.
+    const firstMatches = (matches: Iterable<SecretRuleMatch>, expected: number) => {
+      const read: SecretRuleMatch[] = [];
+      for (const match of matches) if (read.push(match) > expected) break;
+      return read;
+    };
+    const indexes = (regex: RegExp, content: string, expected: number) =>
+      firstMatches(findSecretRuleMatches(rule(regex), content), expected).map(({ index }) => index);
+    expect(indexes(/(?=OK)/g, "OK OK", 2)).toEqual([0, 3]);
+    expect(indexes(/(?=\u{1F600})/gu, "\u{1F600}\u{1F600}", 2)).toEqual([0, 2]);
+    expect(indexes(/(?=\u00e9)/gu, "\u00e9\u00e9", 2)).toEqual([0, 1]);
+    expect(indexes(/$/gu, "a", 1)).toEqual([1]);
     // The decoded reading reaches a short literal for a custom rule, and that scan ends too.
-    expect([...findSecretRuleMatches(rule(/(?=OK)/g), String.raw`"\u004fK"`, { decodeStrings: true })]).toEqual([
+    expect(firstMatches(findSecretRuleMatches(rule(/(?=OK)/g), String.raw`"\u004fK"`, { decodeStrings: true }), 1)).toEqual([
       { index: 0, normalizations: ["json_unescape"] },
     ]);
   });

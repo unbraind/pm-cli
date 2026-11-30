@@ -667,11 +667,16 @@ envelope. A span with a backslash JSON
 does not define as an escape (a regular expression's `\.`, a Windows path, a
 YAML-only or Python-only escape) is not a JSON string and keeps its text as
 written. The inventory rules skip a decoded text shorter than seven UTF-16 code
-units (the shortest text any of them reports) only when it is ASCII without
-`%` or a backslash: no home-path view changes such text, while a view can
-lengthen any other (NFKC folds a circled 25 to two digits), so a short literal
-can still raise an incomplete-inspection warning. A rule outside the
-inventory carries no such minimum and judges every decoded literal. A finding from
+units only under a conservative test: the text is ASCII without `%` or a
+backslash. Seven units is the shortest concrete finding any inventory rule
+reports in text as it stands; it does not bound warnings, because a home-path
+view can rewrite text before judging it (NFKC folds a circled 25 to two
+digits, so a five-unit literal can stay encoded after the last pass and raise
+an incomplete-inspection warning). Every view leaves ASCII without `%` or a
+backslash unchanged, so such text holds no finding and raises no warning; any
+other short text is judged, including some that no view would change (`é`).
+A rule outside the inventory carries no such minimum and judges every decoded
+literal. A finding from
 this reading records the `json_unescape` normalization and never returns the
 decoded text. Because spans between consecutive quotes partition a line, a
 stray prose quote cannot misalign a literal, and each level reads each

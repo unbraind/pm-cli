@@ -607,19 +607,22 @@ function* decodedStringMatches(rule: SecretRule, node: SecretDecodedText, depth:
  * slash, `home`, a slash and a one-character account name (seven characters).
  * Every other inventory finding is longer (a private IPv4 address has at least
  * eight characters, a key-named finding a key, a separator and a value of at
- * least eight literal characters). Only the home-path views rewrite text
- * before judging it, and they can lengthen it (a circled number folds to two
- * digits), so a shorter decoded text is skipped only when no view changes it
- * (see isViewInert): then it holds no finding and raises no incomplete
- * inspection warning. A rule outside the inventory carries no such minimum
- * and judges every decoded literal.
+ * least eight literal characters). The floor bounds concrete findings in text
+ * as it stands, not warnings: only the home-path views rewrite text before
+ * judging it, and they can lengthen it (a circled number folds to two digits)
+ * or leave it encoded after their last pass. So a shorter decoded text is
+ * skipped only under the conservative test isViewInert, which guarantees that
+ * no view changes it: then it holds no finding and raises no incomplete
+ * inspection warning. Any other short text is judged. A rule outside the
+ * inventory carries no such minimum and judges every decoded literal.
  */
 const SHORTEST_FINDING = 7;
 
 /**
- * Whether every home-path view leaves a text as it is: it is ASCII (which the
- * Unicode fold keeps) without `%` (percent decoding) or a backslash (escape
- * decoding).
+ * Whether a text is ASCII (which the Unicode fold keeps) without `%` (percent
+ * decoding) or a backslash (escape decoding), which guarantees that every
+ * home-path view leaves it as it is. The test is sufficient, not necessary:
+ * some other texts are kept too (`é`), and they are judged anyway.
  */
 function isViewInert(text: string): boolean {
   for (let index = 0; index < text.length; index += 1) {
