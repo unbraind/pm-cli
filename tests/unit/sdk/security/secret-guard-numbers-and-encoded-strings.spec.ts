@@ -211,6 +211,8 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     ["a decorated metadata key", `{${PASSWORD}: {&id maximum: ${NINE}}}`],
     ["a folded quoted key after the number", `{${PASSWORD}: {pin: ${NINE}, "folded\n key": 0}}`],
     ["an empty explicit key before a delimiter", `{${PASSWORD}: [${NINE},?]}`],
+    ["an explicit collection key", `{${PASSWORD}: [?[${NINE}]]}`],
+    ["a key with an escape only YAML defines", `{token: {"expires\\_at": ${NINE}}}`],
     ["a single-quoted string ending in a backslash", `{reset-${PASSWORD}: ['a\\', 'x, ${NINE}, y']}`],
     ["a single-quoted string holding a backslash before the number", `{reset-${PASSWORD}: ['a\\', ${NINE}]}`],
   ])("does not judge numbers in a container holding %s", (_construct, text) => {
@@ -232,6 +234,12 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     expect(textRules(`{"note":"${PASSWORD}: [","count, ${NINE}]":0}`)).toEqual([]);
     // A container that closes inside the string is text in it, judged as text.
     expect(textRules(`{"note":"${PASSWORD}: [${NINE}]"}`)).toEqual(["password_assignment"]);
+    // A walk inside a string has its own scope: an outer container that skipped the string never suppresses it.
+    expect(textRules(`{"api_key":["api_key: [${NINE}]"]}`)).toEqual(["credential_key_assignment"]);
+    expect(payloadRules({ api_key: [`api_key: [${NINE}]`] })).toEqual(["credential_key_assignment"]);
+    // A string with an escape is judged through its decoded text, never by a raw walk over its escapes.
+    expect(textRules(JSON.stringify({ note: `api_key: ["x, ${NINE}, y"]` }))).toEqual([]);
+    expect(textRules(JSON.stringify({ note: `api_key: ["x", ${NINE}]` }))).toEqual(["credential_key_assignment"]);
     // Several walks inside one string share its end, read once; a line break ends a string too.
     expect(textRules(`{"note":"${PASSWORD}: [ # a ${PASSWORD}: [ # b","x":${NINE}}`)).toEqual([]);
     expect(textRules(`say "${PASSWORD}: [1,\n${NINE}]" done`)).toEqual([]);

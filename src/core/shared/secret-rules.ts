@@ -1118,7 +1118,7 @@ function startsYamlOnlyToken(content: string, index: number, walk: NumberWalk): 
   if (walk.tokenStart >= 0) return false;
   if (character !== "?") return character === "&" || character === "*" || character === "!";
   const next = content[index + 1];
-  return next === undefined || isBlank(next) || ",]}".includes(next);
+  return next === undefined || isBlank(next) || ",]}[{".includes(next);
 }
 
 /** Forget the current token, after a structural character. */
@@ -1225,21 +1225,20 @@ function numberTokenStep(content: string, index: number, walk: NumberWalk): { en
 }
 
 /**
- * The name a quoted key spells, its escapes decoded as the JSON, YAML and
- * Python reading of a double-quoted literal decodes them, or a single-quoted
- * YAML literal's text with its doubled quotes joined. Null for a key that
- * spans a line break, which only YAML's line folding reads, so its member's
- * number is not judged.
+ * The name a quoted key spells: a double-quoted key decoded as a JSON string,
+ * a single-quoted key's text as written. Null for a key only YAML or Python
+ * reads (an escape JSON does not define, or a fold over a line break), so its
+ * container is not judged for numbers.
  */
 function quotedKeyName(literal: string): string | null {
-  if (/[\r\n]/u.test(literal)) return null;
   const quote = literal[0]!;
   const terminated = literal.length >= 2 && literal.endsWith(quote);
-  if (quote === "\"") {
-    const { original, bodyStart, bodyEnd } = decodeQuotedLiteral(literal, terminated);
-    return original.slice(bodyStart, bodyEnd);
+  if (quote === "'") return literal.slice(1, terminated ? -1 : undefined);
+  try {
+    return JSON.parse(literal) as string;
+  } catch {
+    return null;
   }
-  return literal.slice(1, terminated ? -1 : undefined).replaceAll("''", "'");
 }
 
 /** One complete escape sequence in a JSON, Python or YAML string literal. */
@@ -2252,34 +2251,46 @@ interface ContainerWalks {
   readonly accepts: (at: number) => boolean;
   /** Where the string walks of exact and prefixed keys ended, as main reads them. */
   readonly walkedEnd: { exact: number; compact: number };
-  /** Where the number walks of exact and prefixed keys ended. */
-  readonly numbersWalkedEnd: { exact: number; compact: number };
+  /**
+   * Where the number walks of exact and prefixed keys ended, per lexical
+   * scope: -1 outside any string, or the opening quote of the string a walk
+   * started in, so a walk inside a string is never suppressed by an outer
+   * container that skipped over that string.
+   */
+  readonly numberRanges: Map<number, { exact: number; compact: number }>;
   /** The strings of the scanned text, read on demand for the number walk's bounds. */
   readonly strings: EnclosingStrings;
 }
 
-/** A lazily created string lexer over one text, with each enclosing string's end memoized by its opening quote. */
+/** A lazily created string lexer over one text, with each enclosing string memoized by its opening quote. */
 interface EnclosingStrings {
   readonly content: string;
   lexerAt?: (position: number) => StringLexer;
-  readonly ends: Map<number, number>;
+  readonly found: Map<number, EnclosingString>;
+}
+
+/** A trusted string that encloses a position. */
+interface EnclosingString {
+  /** Offset of its opening quote. */
+  readonly opener: number;
+  /** Offset of its closing quote, or of the line break that ends it. */
+  readonly end: number;
+  /** Whether it holds a backslash, so its raw text may differ from the text it spells. */
+  readonly escaped: boolean;
 }
 
 /**
- * Where the string that encloses `position` closes (its closing quote, or the
- * line break that ends it), or the text's length when no trusted string
- * encloses it, so a number walk started inside a string value
- * (a `note` string holding a password key and an opening bracket) never
- * reads past that string.
+ * The trusted string that encloses `position` (`{"note": "password: [...]"}`),
+ * or undefined. A number walk started inside it never reads past its end.
  */
-function enclosingStringEnd(strings: EnclosingStrings, position: number): number {
+function enclosingString(strings: EnclosingStrings, position: number): EnclosingString | undefined {
   const { content } = strings;
   strings.lexerAt ??= createLexerCursor(content);
   const lexer = strings.lexerAt(position);
-  if (lexer.state === NO_STRING || !trustsOpenString(lexer)) return content.length;
-  const known = strings.ends.get(lexer.opener);
+  if (lexer.state === NO_STRING || !trustsOpenString(lexer)) return undefined;
+  const known = strings.found.get(lexer.opener);
   if (known !== undefined) return known;
-  const kind = lexer.state;
+  const { opener, state: kind } = lexer;
   let end = content.length;
   while (lexer.index < content.length) {
     const closed = lexStep(lexer);
@@ -2288,8 +2299,9 @@ function enclosingStringEnd(strings: EnclosingStrings, position: number): number
       break;
     }
   }
-  strings.ends.set(lexer.opener, end);
-  return end;
+  const enclosing = { opener, end, escaped: content.slice(opener, end).includes("\\") };
+  strings.found.set(opener, enclosing);
+  return enclosing;
 }
 
 /**
@@ -2305,10 +2317,19 @@ function walkedContainerFinds(content: string, valueStart: number, compact: bool
     walks.walkedEnd[range] = walked.end;
     if (walked.found) return true;
   }
-  if (alreadyWalked(walks.numbersWalkedEnd, valueStart, compact)) return false;
-  const limit = enclosingStringEnd(walks.strings, valueStart);
-  const numbers = walkNumbers(content, valueStart, walks.accepts, walks.judge.accepts(true), limit);
-  walks.numbersWalkedEnd[range] = numbers.end;
+  // Inside a string with an escape, the raw text is not the text the string spells: the decoded
+  // JSON-string reading judges that text instead. Without an escape, raw and decoded text are equal.
+  const enclosing = enclosingString(walks.strings, valueStart);
+  if (enclosing?.escaped === true) return false;
+  const scope = enclosing?.opener ?? -1;
+  let ranges = walks.numberRanges.get(scope);
+  if (ranges === undefined) {
+    ranges = { exact: 0, compact: 0 };
+    walks.numberRanges.set(scope, ranges);
+  }
+  if (alreadyWalked(ranges, valueStart, compact)) return false;
+  const numbers = walkNumbers(content, valueStart, walks.accepts, walks.judge.accepts(true), enclosing?.end ?? content.length);
+  ranges[range] = numbers.end;
   return numbers.found;
 }
 
@@ -2349,10 +2370,10 @@ function* findStructuredSpellingMatches(
   // prefixed key too; a prefixed key's compact walk covers only prefixed keys.
   // Each character is therefore walked at most twice.
   const walkedEnd = { exact: 0, compact: 0 };
-  // The number walk records its own ranges: it may walk past where the string walk stopped
-  // (a closer inside a YAML comment), and a nested key inside its range is never walked again.
-  const numbersWalkedEnd = { exact: 0, compact: 0 };
-  const strings: EnclosingStrings = { content, ends: new Map() };
+  // The number walk records its own ranges, per lexical scope: it may walk past where the string
+  // walk stopped (a closer inside a YAML comment), and a nested key inside its range is never walked again.
+  const numberRanges = new Map<number, { exact: number; compact: number }>();
+  const strings: EnclosingStrings = { content, found: new Map() };
   for (let match = key.exec(content); match; match = key.exec(content)) {
     const quote = match[1];
     const shape = keyShape(content, match.index, quote);
@@ -2362,7 +2383,7 @@ function* findStructuredSpellingMatches(
     const valueStart = match.index + match[0].length;
     const opener = content[valueStart];
     if (opener === "[" || opener === "{") {
-      if (walkedContainerFinds(content, valueStart, compact, { judge, accepts, walkedEnd, numbersWalkedEnd, strings })) yield { index: match.index };
+      if (walkedContainerFinds(content, valueStart, compact, { judge, accepts, walkedEnd, numberRanges, strings })) yield { index: match.index };
     } else if (scalarFinds(judge, accepts, quote, valueStart)) {
       yield { index: match.index };
     }
