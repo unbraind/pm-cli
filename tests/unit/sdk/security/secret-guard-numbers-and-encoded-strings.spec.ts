@@ -31,21 +31,34 @@ const rulesOf = (findings: ReadonlyArray<{ rule: string }>) => [...new Set(findi
 const textRules = (content: string) => rulesOf(scanMutationSecrets({ description: content }));
 const payloadRules = (payload: unknown) => rulesOf(scanMutationSecrets(payload));
 
+/** The shortest baseline the timer resolves well enough to compare against. */
+const MEASURABLE_MS = 25;
+/** Doublings allowed before a baseline that stays below MEASURABLE_MS is used as measured. */
+const MAX_RUN_DOUBLINGS = 10;
+
 /**
  * How much longer a scan of four times the input takes than the input itself,
  * after a warm-up: linear work grows about fourfold and quadratic work about
  * sixteenfold. Both sizes run back to back, so machine load and coverage
- * instrumentation affect them alike, unlike a fixed wall-clock budget.
+ * instrumentation affect them alike, unlike a fixed wall-clock budget. A fast
+ * scan is repeated (doubling the run count) until the baseline is measurable,
+ * and the larger input runs the same number of times, so the ratio compares
+ * measured totals instead of dividing by an assumed floor.
  */
 function growth(scan: (size: number) => void, size: number): number {
   scan(size);
-  const timed = (input: number) => {
+  const timed = (input: number, runs: number) => {
     const started = performance.now();
-    scan(input);
+    for (let run = 0; run < runs; run += 1) scan(input);
     return performance.now() - started;
   };
-  const base = timed(size);
-  return timed(size * 4) / Math.max(base, 5);
+  let runs = 1;
+  let base = timed(size, runs);
+  for (let doubling = 0; base < MEASURABLE_MS && doubling < MAX_RUN_DOUBLINGS; doubling += 1) {
+    runs *= 2;
+    base = timed(size, runs);
+  }
+  return timed(size * 4, runs) / base;
 }
 /** A generous ceiling between linear (about 4) and quadratic (about 16) growth. */
 const LINEAR_GROWTH = 10;

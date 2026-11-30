@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: performance,redos,secret-guard,security
 created_at: "2026-11-30T08:46:25.869Z"
-updated_at: "2026-11-30T11:37:25.344Z"
+updated_at: "2026-11-30T16:26:03.497Z"
 closed_at: "2026-11-30T11:37:23.165Z"
 completed_at: "2026-11-30T11:37:23.165Z"
 author: "harness:claude-code"
@@ -21,8 +21,9 @@ actual_result: "168 KB of -eyJ runs scans in 17 ms (19 s on the published module
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-3627y1,related,"2026-11-30T08:46:25.869Z","harness:claude-code","cli:create:dep",detected
   pm-rzojed,discovered_from,"2026-11-30T08:46:25.869Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-11-30T08:52:31.720Z","harness:claude-code","Implementation in PR #1805: findJwtLikeTokenMatches in src/core/shared/secret-rules.ts tries the sticky pattern at each eyJ word-boundary start and, when it fails, resumes after the segment run, since every later start in that run shares the first segment's end and continuation (a shorter later segment fails the minimum too); after a match it resumes after the match, as the global pattern does. The rule has no value predicate, so every match is a finding. Measured: 168 KB of -eyJ runs takes 17 ms (19 s on the published module); 200,000 seeded strings gave identical match indices to the global pattern, and the spec pins 20,000 token-shaped samples (more than 200 with a token). The repository gate reads the same scanner."
+  "2026-11-30T16:26:03.497Z","harness:claude-code","Gate evidence updated after PR #1805 replaced the fixed 2 s budget with a same-run growth check (CodeRabbit): the negative control now names the growth ceiling and the measured quadratic growth of the plain global pattern (about 15x from 3,000 to 12,000 repeats) instead of the removed wall-clock limit. The growth helper repeats a fast scan until its baseline reaches 25 ms and times the larger input the same number of times, so a sub-floor baseline can no longer hide quadratic growth."
 files[2]{path,scope}:
   src/core/shared/secret-rules.ts,project
   tests/unit/sdk/security/secret-guard-numbers-and-encoded-strings.spec.ts,project
@@ -36,7 +37,7 @@ gate_evidence:
   disposition: gate_strengthened
   owner: pm-8oetjo
   gate_id: secret-rule-linear-scan
-  negative_control: "tests/unit/sdk/security/secret-guard-numbers-and-encoded-strings.spec.ts scans 168 KB of -eyJ runs within 2 s and pins 20,000 seeded token-shaped samples to the global pattern's match indices; with main's plain global pattern the same 168 KB takes about 19 s"
+  negative_control: "tests/unit/sdk/security/secret-guard-numbers-and-encoded-strings.spec.ts asserts that 168 KB of -eyJ runs (12,000 repeats) report no finding, judges speed by same-run growth (the scan at 3,000 and at 12,000 repeats, after a warm-up, repeated until the baseline is measurable) below a ceiling of 10, and pins 20,000 seeded token-shaped samples to the global pattern match indices; main plain global pattern grows about 15x over the same two sizes (410 ms to 6.3 s measured), so it fails the ceiling, while the linear scan grows about 4x"
   local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/security/secret-guard-numbers-and-encoded-strings.spec.ts
   hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""
