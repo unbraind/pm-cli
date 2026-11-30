@@ -6,7 +6,7 @@
  * pm-8oetjo (the jwt_like_token scan is linear with the pattern's exact matches).
  */
 import { describe, expect, it } from "vitest";
-import { parseDocument } from "yaml";
+import * as yaml from "yaml";
 import { scanMutationSecrets } from "../../../../src/sdk/mutation-guard.js";
 import {
   SECRET_RULES, _testOnly, createSecretDecodedText, findSecretRuleMatches, type SecretRule, type SecretRuleMatch,
@@ -319,7 +319,7 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
         JSON.parse(text);
         return true;
       } catch {
-        return parseDocument(text, { strict: true, uniqueKeys: true, prettyErrors: false }).errors.length === 0;
+        return yaml.parseDocument(text, { strict: true, uniqueKeys: true, prettyErrors: false }).errors.length === 0;
       }
     };
     const unreadable = wrappers.map(() => 0);
@@ -354,14 +354,38 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     // A number and a string with the same digits are different keys; collection keys compare by identity.
     expect(readsAsFlow(`{1: a, "1": b}`)).toBe(true);
     expect(readsAsFlow(`{[1]: a, [1]: b}`)).toBe(true);
-    // Not-a-number keys count as repeats, which only withholds a finding.
+    // Not-a-number keys count as repeats, which only withholds a finding; -0 and 0 repeat as for the parser.
     expect(readsAsFlow(`{.nan: 1, .NaN: 2}`)).toBe(false);
+    expect(readsAsFlow(`{-0: a, 0: b}`)).toBe(false);
+    // A mapping used as a key is checked too, and tagged object keys compare by identity.
+    expect(readsAsFlow(`[{x: a, x: b}: c]`)).toBe(false);
+    expect(readsAsFlow(`{!!binary aGk=: a, !!binary aGk=: b}`)).toBe(true);
+    // Long keys are compared by digest, with the same verdicts.
+    const long = (tail: string) => `${"k".repeat(2_000)}${tail}`;
+    expect(readsAsFlow(`{${long("a")}: 1, ${long("a")}: 2}`)).toBe(false);
+    expect(readsAsFlow(`{${long("a")}: 1, ${long("b")}: 2}`)).toBe(true);
+  });
+
+  it("checks distinct long YAML keys of one length in linear time", () => {
+    // V8 hashes long strings by length, so a plain set would compare each key with every earlier one.
+    // The keys share one long prefix, so building thousands of them stays cheap; the check is timed alone.
+    const prefix = "k".repeat(17_000);
+    const map = (keys: number) => {
+      const node = new yaml.YAMLMap();
+      for (let key = 0; key < keys; key += 1) node.items.push(new yaml.Pair(new yaml.Scalar(`${prefix}${String(key).padStart(6, "0")}`), new yaml.Scalar(key)));
+      return node;
+    };
+    const { repeatsKey } = _testOnly;
+    expect(repeatsKey(yaml, map(2_048))).toBe(false);
+    const maps = new Map([512, 2_048].map((keys) => [keys, map(keys)]));
+    expect(growth((keys) => repeatsKey(yaml, maps.get(keys)), 512)).toBeLessThan(LINEAR_GROWTH);
   });
 
   it("confirms a number in a wide YAML-only map in linear time", () => {
     const map = (fields: number) => `{${PASSWORD}: {${Array.from({ length: fields }, (_, field) => `k${field}: ${field}, `).join("")}pin: ${NINE}}}`;
     expect(textRules(map(4_000))).toEqual(["password_assignment"]);
-    expect(growth((fields) => textRules(map(fields)), 1_000)).toBeLessThan(LINEAR_GROWTH);
+    // From 4,000 fields the parser's own pairwise key check grows well past the ceiling.
+    expect(growth((fields) => textRules(map(fields)), 4_000)).toBeLessThan(LINEAR_GROWTH);
   });
 
   it("walks inside a single-quoted shell word whose backslashes are literal", () => {
