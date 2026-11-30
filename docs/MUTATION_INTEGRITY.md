@@ -608,21 +608,21 @@ dropped, unless every judged number lies inside a scalar the parser did
 compose and none qualifies (a number under a metadata key stays exempt; a
 number qualifies only as a numeric scalar starting at its offset). It takes
 precedence over a string finding in the same container, so the review flag
-reaches the caller; after a string finding the number walk only probes for
-such a number and leaves the range of recorded walks alone, so keys nested
-inside keep their own walks. Probes record their own ranges per key class,
-as the other walks do: a probe of an exact key suppresses later probes of
-both classes inside its range, and a probe of a prefixed key only later
-prefixed ones, so within one rule reading and lexical scope each character
-is probed at most twice and nested string findings keep the scan linear. A
-probe suppresses those later probes whatever its verdict, and only probes: a
-nested key that matched no string runs its own recorded number walk, so both
-matches can carry `normalization_incomplete`. When the nested key also
-matched a string and its probe is suppressed, only the outer match carries
-the flag (the leaf still needs review), unless a prefixed outer probe
-encloses an exact inner one, which is not suppressed; and when the outer
-probe was rejected, a suppressed nested probe is a recorded miss of the same
-kind as a discarded walk's, owned by pm-o1ntjo. Any other parse error, or a repeated key in the part the
+reaches the caller. After a string finding the number walk runs only as a
+probe for such a number. Every number walk, probe or not, is skipped inside
+a range a recorded walk already covered; a probe is also skipped inside a
+range an earlier probe covered, whatever that probe's verdict, and records
+only probe ranges, so recorded walks never see probes. Ranges are kept per
+key class, as for the other walks (a walk or probe of an exact key covers
+later ones of both classes in its range, one of a prefixed key only later
+prefixed ones), so within one rule reading and lexical scope each character
+is walked at most twice and probed at most twice, and nested string findings
+keep the scan linear. A match therefore carries `normalization_incomplete`
+only from its own walk's or probe's verdict: a nested container whose walk
+or probe was skipped is judged only through the covering one, so its
+unreachable number is reported only if that covering verdict was
+`incomplete`, and is otherwise a recorded miss of the same kind as a
+discarded walk's, owned by pm-o1ntjo. Any other parse error, or a repeated key in the part the
 parser did read, settles the container as invalid. JSON of any depth is read by `JSON.parse`. The numeric metadata
 exemption follows the same split: JSON reads a member name exactly as the
 walk does, while on the YAML route it is judged by the key the parser
