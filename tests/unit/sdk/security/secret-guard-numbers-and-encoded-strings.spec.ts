@@ -382,6 +382,20 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     expect(repeats(`{${long("a")}: 1, ${long("b")}: 2}`)).toBe(false);
   });
 
+  it("reports a number in a container too deep for the YAML parser for review, not as invalid syntax", () => {
+    const { confirmsNumbers } = _testOnly;
+    // A plain scalar keeps the container off the JSON route; 5,000 levels exhaust the parser's stack.
+    const deep = `${"[".repeat(5_000)}x, ${NINE}${"]".repeat(5_000)}`;
+    expect(confirmsNumbers(deep, [5_003])).toBe("incomplete");
+    expect(scanMutationSecrets({ description: `{${PASSWORD}: ${deep}}` })).toEqual(expect.arrayContaining([
+      expect.objectContaining({ rule: "password_assignment", normalization_incomplete: true }),
+    ]));
+    // The same depth in JSON is read, and judged as an ordinary finding.
+    const json = scanMutationSecrets({ description: `{"${PASSWORD}": ${"[".repeat(5_000)}${NINE}${"]".repeat(5_000)}}` });
+    expect(json.map(({ rule }) => rule)).toContain("password_assignment");
+    expect(json.some(({ normalization_incomplete }) => normalization_incomplete)).toBe(false);
+  });
+
   it("confirms a number on the YAML route only where the parser reads a number at its offset", () => {
     const { confirmsNumbers } = _testOnly;
     expect(confirmsNumbers(`{pin: ${NINE}}`, [6])).toBe(true);
@@ -391,6 +405,10 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     expect(textRules(`{${PASSWORD}: {pin: ${NINE}\r, other: 0}}`)).toEqual([]);
     // In JSON a carriage return is whitespace, so the same number is judged.
     expect(textRules(`{"${PASSWORD}": {"pin": ${NINE}\r, "other": 0}}`)).toEqual(["password_assignment"]);
+    // Every judged number is a candidate: when the first is a string to the parser, a later number still counts.
+    expect(textRules(`{${PASSWORD}: {pin: ${NINE}\r, code: 987654321}}`)).toEqual(["password_assignment"]);
+    expect(confirmsNumbers(`{pin: ${NINE}\r, code: 987654321}`, [6, 24])).toBe(true);
+    expect(confirmsNumbers(`{pin: ${NINE}\r, code: 987654321}`, [6])).toBe(false);
   });
 
   it("keeps long YAML keys out of hash sets, so distinct keys of one length cost linear time", () => {

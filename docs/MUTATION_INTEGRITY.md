@@ -600,7 +600,11 @@ parser must accept it: `JSON.parse`, or a strict YAML 1.2 parse (the `yaml`
 dependency, loaded on first use) that reports no error and reads one of the
 judged numbers as a numeric scalar at the same offset (a bare carriage return
 after digits belongs to a YAML plain scalar, so there the value is a string,
-while JSON reads the carriage return as whitespace). The hand-written walk
+while JSON reads the carriage return as whitespace). A container too deep
+for the YAML parser (it records the stack overflow as `RESOURCE_EXHAUSTION`)
+was never read, so a pending number there is reported with
+`normalization_incomplete` for review instead of being dropped as invalid
+syntax; JSON of any depth is read by `JSON.parse`. The hand-written walk
 stops early at constructs outside JSON-compatible flow; the parse makes the
 boundary exact, so YAML's own rules apply too: no empty entries, one colon per
 entry, the implicit key of a single-pair entry in a flow sequence on one line
@@ -625,9 +629,13 @@ so JSON verdicts hold exactly (repeated names, any JSON whitespace, nesting
 deeper than the YAML parser reads). The whole confirmation path (walk, parse,
 key check) is linear in the container's length. YAML's indentation rules relative to
 an enclosing block are not applied, since the container is read alone. A seeded property in the spec checks that, in nested
-flow text neither parser reads, a number never adds a finding, and that
-readable YAML-only text reports a number finding only where its parsed
-payload does. The number walk stops at that construct
+flow text neither parser reads, a number never adds a finding, and that, for
+its generated texts, readable YAML-only text reports a number finding only
+where the scan of its parsed payload reports the same rule. That compares rule
+names, not members: the YAML route confirms a numeric scalar at the judged
+offset, while a payload built from the same YAML can differ (YAML keys `0` and
+`"0"` are distinct, but a JavaScript object merges them), so it is not a
+member-for-member parity claim. The number walk stops at that construct
 without a finding, so inside a walked container YAML-only syntax may hide a
 number but never creates or names one, and the walks stay linear. A walk that
 ends without a finding, at such a construct, at a mismatched closer or at the

@@ -1120,6 +1120,12 @@ function numberValueEnd(content: string, index: number): number {
   return next === undefined || next === "," || next === "]" || next === "}" ? end : -1;
 }
 
+/** Where a number walk stopped, and whether it found a number: `incomplete` when its container could not be read. */
+interface NumberWalkResult {
+  readonly found: boolean | "incomplete";
+  readonly end: number;
+}
+
 /** The number walk's position in the container structure. */
 interface NumberWalk {
   /** Closers of the open containers, innermost last. */
@@ -1170,7 +1176,7 @@ function walkNumbers(
   start: number,
   accepts: (at: number) => boolean,
   acceptsMember: (at: number) => boolean,
-): { found: boolean; end: number } {
+): NumberWalkResult {
   const walk: NumberWalk = {
     closers: [], valueStart: false, valueEnded: false, inKey: false, colonSeen: false, tokenStart: -1, tokenEnd: -1, quotedKey: undefined,
     memberKey: undefined, found: [],
@@ -1196,7 +1202,7 @@ function walkNumbers(
  * JSON or YAML flow on its own with a judged number read as a number (see
  * confirmsNumbers).
  */
-function settleNumberWalk(content: string, start: number, walk: NumberWalk, stop: "yaml" | "end", index: number): { found: boolean; end: number } {
+function settleNumberWalk(content: string, start: number, walk: NumberWalk, stop: "yaml" | "end", index: number): NumberWalkResult {
   if (stop === "yaml") return { found: false, end: index };
   const candidates = walk.found.map((at) => at - start);
   const found = candidates.length > 0 && !colonFollows(content, index) && confirmsNumbers(content.slice(start, index + 1), candidates);
@@ -1224,13 +1230,17 @@ let yamlParser: typeof import("yaml") | undefined;
  * finding is confirmed only where a real parser reads that number. JSON.parse
  * never sees a long string literal in key position (see parsesAsJson). YAML's
  * indentation rules relative to an enclosing block are not applied, since the
- * container is read alone.
+ * container is read alone. A container too deep for the YAML parser yields
+ * `incomplete`, reported for review.
  */
-function confirmsNumbers(text: string, candidates: readonly number[]): boolean {
+function confirmsNumbers(text: string, candidates: readonly number[]): boolean | "incomplete" {
   if (parsesAsJson(text)) return true;
   yamlParser ??= requireParser("yaml") as typeof import("yaml");
   // The parser's own duplicate-key check compares each key with every earlier one (quadratic); repeatsKey is one pass.
   const document = yamlParser.parseDocument(text, { strict: true, uniqueKeys: false, prettyErrors: false });
+  // The parser records a stack overflow on deep nesting as an error: that container was never read, so its
+  // candidate is reported for review instead of being dropped as invalid syntax.
+  if (document.errors.some(({ code }) => code === "RESOURCE_EXHAUSTION")) return "incomplete";
   return document.errors.length === 0 && !repeatsKey(yamlParser, document.contents) && readsNumberAt(yamlParser, document.contents, candidates);
 }
 
@@ -2597,7 +2607,7 @@ function enclosingString(strings: EnclosingStrings, position: number): Enclosing
  * nothing, the number walk (skipped inside a range a number walk already
  * walked), so each walk reads each character at most twice.
  */
-function walkedContainerFinds(content: string, valueStart: number, compact: boolean, walks: ContainerWalks): boolean {
+function walkedContainerFinds(content: string, valueStart: number, compact: boolean, walks: ContainerWalks): boolean | "incomplete" {
   const range = compact ? "compact" : "exact";
   if (!alreadyWalked(walks.walkedEnd, valueStart, compact)) {
     const walked = walkContainer(content, valueStart, walks.accepts, walks.judge.accepts(true));
@@ -2699,7 +2709,8 @@ function* findStructuredSpellingMatches(
     const valueStart = match.index + match[0].length;
     const opener = content[valueStart];
     if (opener === "[" || opener === "{") {
-      if (walkedContainerFinds(content, valueStart, compact, { judge, accepts, walkedEnd, numberRanges, strings, bodies })) yield { index: match.index };
+      const finds = walkedContainerFinds(content, valueStart, compact, { judge, accepts, walkedEnd, numberRanges, strings, bodies });
+      if (finds) yield finds === "incomplete" ? { index: match.index, normalization_incomplete: true } : { index: match.index };
     } else if (scalarFinds(judge, accepts, quote, valueStart)) {
       yield { index: match.index };
     }
