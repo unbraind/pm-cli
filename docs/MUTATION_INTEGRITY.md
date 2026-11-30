@@ -615,14 +615,15 @@ range an earlier probe covered, whatever that probe's verdict, and records
 only probe ranges, so recorded walks never see probes. Ranges are kept per
 key class, as for the other walks (a walk or probe of an exact key covers
 later ones of both classes in its range, one of a prefixed key only later
-prefixed ones), so within one rule reading and lexical scope each character
-is walked at most twice and probed at most twice, and nested string findings
-keep the scan linear. A match therefore carries `normalization_incomplete`
-only from its own walk's or probe's verdict: a nested container whose walk
-or probe was skipped is judged only through the covering one, so its
-unreachable number is reported only if that covering verdict was
-`incomplete`, and is otherwise a recorded miss of the same kind as a
-discarded walk's, owned by pm-o1ntjo. Any other parse error, or a repeated key in the part the
+prefixed ones), so within one rule reading and lexical scope at most two
+recorded ranges and two probe ranges cover any offset, and nested string
+findings keep the scan linear. A match therefore carries
+`normalization_incomplete` only from its own walk's or probe's verdict, which
+flags that container's match rather than a particular number. A nested key
+whose walk or probe was skipped contributes no number verdict or review flag
+of its own; only the earlier walks and probes covering it report, each for
+its own container, so a number reachable only through the skipped scan is a
+recorded miss of the same kind as a discarded walk's, owned by pm-o1ntjo. Any other parse error, or a repeated key in the part the
 parser did read, settles the container as invalid. JSON of any depth is read by `JSON.parse`. The numeric metadata
 exemption follows the same split: JSON reads a member name exactly as the
 walk does, while on the YAML route it is judged by the key the parser
