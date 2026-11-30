@@ -5,7 +5,7 @@
  * rendered recovery command keeps its findings inside a JSON string) and
  * pm-8oetjo (the jwt_like_token scan is linear with the pattern's exact matches).
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as yaml from "yaml";
 import { scanMutationSecrets } from "../../../../src/sdk/mutation-guard.js";
 import {
@@ -363,15 +363,18 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     // A mapping used as a key is checked too, and tagged object keys compare by identity.
     expect(readsAsFlow(`[{x: a, x: b}: c]`)).toBe(false);
     expect(readsAsFlow(`{!!binary aGk=: a, !!binary aGk=: b}`)).toBe(true);
+    // A pair outside a mapping (`!!pairs`) is checked too.
+    expect(readsAsFlow(`!!pairs [a: 1, b: {x: 1, x: 2}]`)).toBe(false);
+    expect(readsAsFlow(`!!pairs [a: 1, b: {x: 1, y: 2}]`)).toBe(true);
     // Long keys are compared by digest, with the same verdicts.
     const long = (tail: string) => `${"k".repeat(2_000)}${tail}`;
     expect(readsAsFlow(`{${long("a")}: 1, ${long("a")}: 2}`)).toBe(false);
     expect(readsAsFlow(`{${long("a")}: 1, ${long("b")}: 2}`)).toBe(true);
   });
 
-  it("checks distinct long YAML keys of one length in linear time", () => {
-    // V8 hashes long strings by length, so a plain set would compare each key with every earlier one.
-    // The keys share one long prefix, so building thousands of them stays cheap; the check is timed alone.
+  it("keeps long YAML keys out of hash sets, so distinct keys of one length cost linear time", () => {
+    // V8 hashes long strings by length, so a set of long keys would compare each key with every earlier
+    // one. The check is structural, so it does not depend on timing: no long string enters a set.
     const prefix = "k".repeat(17_000);
     const map = (keys: number) => {
       const node = new yaml.YAMLMap();
@@ -379,9 +382,41 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
       return node;
     };
     const { repeatsKey } = _testOnly;
-    expect(repeatsKey(yaml, map(2_048))).toBe(false);
-    const maps = new Map([512, 2_048].map((keys) => [keys, map(keys)]));
-    expect(growth((keys) => repeatsKey(yaml, maps.get(keys)), 512)).toBeLessThan(LINEAR_GROWTH);
+    const add = vi.spyOn(Set.prototype, "add");
+    let longest = 0;
+    try {
+      expect(repeatsKey(yaml, map(256))).toBe(false);
+      for (const [value] of add.mock.calls) if (typeof value === "string") longest = Math.max(longest, value.length);
+    } finally {
+      add.mockRestore();
+    }
+    expect(longest).toBeGreaterThan(0);
+    expect(longest).toBeLessThan(1_024);
+    // Every code unit counts: keys that differ only in an unpaired surrogate stay distinct.
+    const surrogates = new yaml.YAMLMap();
+    for (const tail of ["\ud800", "\udc00"]) surrogates.items.push(new yaml.Pair(new yaml.Scalar(`${prefix}${tail}`), new yaml.Scalar(1)));
+    expect(repeatsKey(yaml, surrogates)).toBe(false);
+  });
+
+  it("reads text holding a long string on the linear YAML route, never through JSON.parse", () => {
+    // V8 interns the keys JSON.parse builds, so many long keys of one length make it quadratic.
+    const { readsAsFlow } = _testOnly;
+    const parse = vi.spyOn(JSON, "parse");
+    const long = "k".repeat(1_100);
+    // An escaped quote does not split a run.
+    const escapedRun = `${"a\\\"".repeat(400)}`;
+    try {
+      expect(readsAsFlow(`{"${long}a": 1, "${long}b": 2}`)).toBe(true);
+      expect(readsAsFlow(`["${escapedRun}", 1]`)).toBe(true);
+      expect(parse).not.toHaveBeenCalled();
+      // On that route a repeated JSON name counts as a repeat, which only withholds a finding.
+      expect(readsAsFlow(`{"${long}": 1, "${long}": 2}`)).toBe(false);
+      // Short keys keep the JSON route, where repeated names are allowed.
+      expect(readsAsFlow(`{"a": 1, "a": 2}`)).toBe(true);
+      expect(parse).toHaveBeenCalledTimes(1);
+    } finally {
+      parse.mockRestore();
+    }
   });
 
   it("confirms a number in a wide YAML-only map in linear time", () => {

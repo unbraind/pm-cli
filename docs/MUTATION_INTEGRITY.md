@@ -608,11 +608,17 @@ reserved indicator such as `@` or `- `, no
 document markers, and unique keys, while a JSON text with duplicate names
 still counts. Key uniqueness is checked in one pass with a set per mapping,
 judging keys as the parser does (a scalar by its resolved value, a collection
-or tagged object by identity, mappings used as keys included), since the
+or tagged object by identity, mappings used as keys and `!!pairs` entries
+included), since the
 parser's own check compares each key with every earlier one; a `.nan` key
 counts as a repeat, which only withholds a finding, and a key of 1,024 or more
-characters is remembered by its SHA-256 digest, because V8 hashes a long
-string by its length alone. YAML's indentation rules relative to
+characters is remembered by the SHA-256 digest of its UTF-16 code units,
+because V8 hashes a long string by its length alone. For the same reason a
+container holding a double-quoted run of 1,024 or more code units skips
+`JSON.parse`, which interns the keys it builds and so is quadratic over many
+long keys of one length, and is read by the YAML parser alone; there a
+repeated JSON name only withholds a finding. The whole confirmation path
+(walk, parse, key check) is linear in the container's length. YAML's indentation rules relative to
 an enclosing block are not applied, since the container is read alone. A seeded property in the spec checks that, in nested
 flow text neither parser reads, a number never adds a finding. The number walk stops at that construct
 without a finding, so inside a walked container YAML-only syntax may hide a

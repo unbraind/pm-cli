@@ -1214,21 +1214,48 @@ let yamlParser: typeof import("yaml") | undefined;
  * indicator, document markers and duplicate keys; JSON accepts duplicate
  * names). The hand-written walk before it stops early at constructs outside
  * JSON-compatible flow; this check makes the boundary exact, so a number
- * finding is confirmed only where a real parser reads the container. YAML's
+ * finding is confirmed only where a real parser reads the container. Text
+ * holding a long string skips JSON.parse (see holdsLongString). YAML's
  * indentation rules relative to an enclosing block are not applied, since the
  * container is read alone.
  */
 function readsAsFlow(text: string): boolean {
-  try {
-    JSON.parse(text);
-    return true;
-  } catch {
-    // Not JSON; YAML flow may still read it.
-  }
+  if (!holdsLongString(text) && parsesAsJson(text)) return true;
   yamlParser ??= requireParser("yaml") as typeof import("yaml");
   // The parser's own duplicate-key check compares each key with every earlier one (quadratic); repeatsKey is one pass.
   const document = yamlParser.parseDocument(text, { strict: true, uniqueKeys: false, prettyErrors: false });
   return document.errors.length === 0 && !repeatsKey(yamlParser, document.contents);
+}
+
+/** Whether JSON.parse accepts a text. */
+function parsesAsJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a text holds a double-quoted run of LONG_KEY or more code units. V8
+ * interns the keys JSON.parse builds, and hashes a long string by its length
+ * alone, so parsing many long keys of one length is quadratic; such text takes
+ * the linear YAML route instead, where a repeated JSON name only withholds a
+ * finding. Escapes are skipped, so an escaped quote never splits a run.
+ */
+function holdsLongString(text: string): boolean {
+  let open = -1;
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (character === "\\") {
+      index += 1;
+    } else if (character === "\"") {
+      if (open >= 0 && index - open > LONG_KEY) return true;
+      open = open >= 0 ? -1 : index;
+    }
+  }
+  return false;
 }
 
 /**
@@ -1247,15 +1274,19 @@ function repeatsKey(yaml: typeof import("yaml"), root: unknown): boolean {
       if (mapRepeatsKey(yaml, node, pending)) return true;
     } else if (yaml.isSeq(node)) {
       for (const item of node.items) pending.push(item);
+    } else if (yaml.isPair(node)) {
+      // A pair outside a mapping (a `!!pairs` or `!!omap` entry) holds collections to check too.
+      pending.push(node.key, node.value);
     }
   }
   return false;
 }
 
 /**
- * A string key at least this long is remembered by its digest: V8 hashes a
- * long string by its length alone, so a set of long keys of one length would
- * compare each new key with every earlier one.
+ * The string length from which V8's length-only hash matters to the
+ * confirmation path: a key this long is remembered by its digest, since a set
+ * of long keys of one length would compare each new key with every earlier
+ * one, and text holding a string this long skips JSON.parse.
  */
 const LONG_KEY = 1_024;
 
@@ -1267,7 +1298,8 @@ function mapRepeatsKey(yaml: typeof import("yaml"), map: import("yaml").YAMLMap,
     const identity = yaml.isScalar(key) ? key.value : key;
     const long = typeof identity === "string" && identity.length >= LONG_KEY;
     const seen = long ? longKeys : keys;
-    const entry = long ? createHash("sha256").update(identity).digest("base64") : identity;
+    // UTF-16LE keeps every code unit (UTF-8 would fold unpaired surrogates together).
+    const entry = long ? createHash("sha256").update(identity, "utf16le").digest("base64") : identity;
     if (seen.has(entry)) return true;
     seen.add(entry);
     pending.push(key, value);
