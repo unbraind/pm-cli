@@ -195,7 +195,9 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     expect(textRules(`{${PASSWORD}: [.${NINE}]}`)).toEqual(["password_assignment"]);
     expect(textRules(`{${PASSWORD}: [${NINE}.]}`)).toEqual(["password_assignment"]);
     expect(textRules(`{${PASSWORD}: [&pin ${NINE}]}`)).toEqual(["password_assignment"]);
-    expect(textRules(`{${PASSWORD}: [!!int ${NINE}]}`)).toEqual(["password_assignment"]);
+    // A tag may make the scalar a non-number (!!binary), so a tagged value is never judged as one.
+    expect(textRules(`{${PASSWORD}: [!!binary 123456789012]}`)).toEqual([]);
+    expect(textRules(`{${PASSWORD}: [!!int ${NINE}]}`)).toEqual([]);
     // A number inside an explicit key is a key, never a value: the number walk stops there.
     expect(textRules(`{${PASSWORD}: {? [${NINE}] : null}}`)).toEqual([]);
     // YAML key escapes are decoded before the metadata check.
@@ -208,6 +210,24 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     expect(textRules(`{${PASSWORD}: {pin"x": ${NINE}}}`)).toEqual(["password_assignment"]);
     // An unterminated quoted key runs to the end of the text, so nothing after it is a value.
     expect(textRules(`{${PASSWORD}: {'pin: ${NINE}}}`)).toEqual([]);
+    // A quote inside a plain key is data, not an opening quote.
+    expect(textRules(`{${PASSWORD}: {pin's: ${NINE}}}`)).toEqual(["password_assignment"]);
+    // A quoted key folded over a line break is YAML-only syntax, so its member's number is not judged.
+    expect(textRules(`{${PASSWORD}: {"maxim\\\n  um": ${NINE}}}`)).toEqual([]);
+  });
+
+  it("reads comments as text at the key scan, never as values inside a walked container", () => {
+    // A key written inside a comment is still text, as main reads strings and assignments there.
+    expect(textRules(`{note: [ # ${PASSWORD}: [${NINE}]\n 0 ]}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: [ # pin: ${NINE}\n 0 ]}`)).toEqual([]);
+  });
+
+  it("walks nested containers once each when comment punctuation desynchronizes the string walk", () => {
+    const depth = 3_000;
+    const text = `${`{${PASSWORD}: [ # ]\n `.repeat(depth)}0${" ]}".repeat(depth)}`;
+    const started = performance.now();
+    expect(textRules(text)).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(3_000);
   });
 
   it("leaves the time fields of a token record unjudged, in text and in a payload", () => {

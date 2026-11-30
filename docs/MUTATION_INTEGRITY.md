@@ -568,11 +568,19 @@ delimiter, a closer, the end or a blank-separated comment must end it, so
 opener, a separator, or a colon that YAML flow reads as a separator: one after
 a quoted key (`"pin":1`) or one before a blank (`pin: 1`, also as an implicit
 mapping inside an array), so the digits after a colon inside a plain scalar
-(`{ref:2026…}`, `[ref:2026…]`) are not a value. A blank-separated comment is
-skipped through its line break without touching the structure, an anchor or a
-tag before a value (`&pin`, `!!int`) is not the value, and an explicit key
-(`? `) ends the number walk for its container, so no YAML-only construct makes
-a number finding. A number whose member name, decoded (JSON, YAML and Python
+(`{ref:2026…}`, `[ref:2026…]`) are not a value. Inside a walked container a
+blank-separated comment is skipped through its line break without touching
+the structure, an anchor before a value (`&pin`) is not the value, a tag
+(`!!binary`) ends the value because it may make the scalar a non-number, a
+quote inside a plain key (`pin's`) is data, a quoted key folded over a line
+break is not read as a member name, and an explicit key (`? `) ends the number
+walk for its container, so no YAML-only construct makes a number finding;
+YAML-only constructs may instead be missed (a node property before a
+container, a folded key). A comment is still text where the key scan reads
+keys, as it is for strings and flat assignments: `# password: [<digits>]` is
+judged like the same words anywhere else. Text is judged as written and a
+payload number as `JSON.stringify` spells it, so `1e10` in text is the
+four characters written there. A number whose member name, decoded (JSON, YAML and Python
 escapes), is numeric metadata is not judged in either reading: a JSON Schema
 bound (`maximum`, `minimum`, `exclusiveMaximum`, `exclusiveMinimum`,
 `multipleOf`, and the `max`/`min` `Length`, `Items`, `Properties` and

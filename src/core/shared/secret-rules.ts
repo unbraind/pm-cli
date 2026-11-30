@@ -1063,10 +1063,10 @@ interface NumberWalk {
   tokenStart: number;
   /** End of the current token. */
   tokenEnd: number;
-  /** The current token is one quoted string, read as this key name. */
-  quotedKey: string | undefined;
-  /** The name a separator colon read for the member whose value follows. */
-  memberKey: string | undefined;
+  /** The current token is one quoted string, read as this key name, or null when YAML-only syntax spells it. */
+  quotedKey: string | null | undefined;
+  /** The name a separator colon read for the member whose value follows; null when YAML-only syntax spells it. */
+  memberKey: string | null | undefined;
 }
 
 /**
@@ -1088,7 +1088,7 @@ function walkNumbers(
   start: number,
   accepts: (at: number) => boolean,
   acceptsMember: (at: number) => boolean,
-): boolean {
+): { found: boolean; end: number } {
   const walk: NumberWalk = { closers: [], valueStart: false, tokenStart: -1, tokenEnd: -1, quotedKey: undefined, memberKey: undefined };
   for (let index = start; index < content.length; index += 1) {
     if (isBlank(content[index])) continue;
@@ -1098,13 +1098,14 @@ function walkNumbers(
       continue;
     }
     const structure = numberStructureStep(content, index, walk);
-    if (structure === "end" || (structure === undefined && opensExplicitKey(content, index, walk))) return false;
+    if (structure === "end") return { found: false, end: index + 1 };
+    if (structure === undefined && opensExplicitKey(content, index, walk)) return { found: false, end: index };
     if (structure === "structure") continue;
     const token = numberTokenStep(content, index, walk);
-    if (token.judge && judgeFor(walk.closers, accepts, acceptsMember)(index)) return true;
+    if (token.judge && judgeFor(walk.closers, accepts, acceptsMember)(index)) return { found: true, end: index };
     index = token.end - 1;
   }
-  return false;
+  return { found: false, end: content.length };
 }
 
 /** The index of the line break that ends a blank-separated YAML comment starting at `index`, or -1 when none starts there. */
@@ -1144,7 +1145,7 @@ function numberStructureStep(content: string, index: number, walk: NumberWalk): 
   } else if (character === ",") {
     walk.valueStart = closers.at(-1) === "]";
   } else if (character === ":" && isSeparatorColon(content, index, walk)) {
-    const key = walk.quotedKey ?? (walk.tokenStart < 0 ? "" : content.slice(walk.tokenStart, walk.tokenEnd));
+    const key = walk.quotedKey !== undefined ? walk.quotedKey : walk.tokenStart < 0 ? "" : content.slice(walk.tokenStart, walk.tokenEnd);
     resetNumberToken(walk);
     walk.memberKey = key;
     walk.valueStart = true;
@@ -1173,22 +1174,27 @@ function isSeparatorColon(content: string, index: number, walk: NumberWalk): boo
 function numberTokenStep(content: string, index: number, walk: NumberWalk): { end: number; judge: boolean } {
   const character = content[index];
   const startsToken = walk.tokenStart < 0;
-  if (character === "\"" || character === "'") return quotedTokenStep(content, index, walk, startsToken);
-  if (walk.valueStart && startsToken && (character === "&" || character === "!")) return { end: nodePropertyEnd(content, index), judge: false };
+  // A quote opens a string only where it opens the token; inside a plain scalar (`pin's`) it is data.
+  if (startsToken && (character === "\"" || character === "'")) return quotedTokenStep(content, index, walk);
+  if (walk.valueStart && startsToken && (character === "&" || character === "!")) {
+    // An anchor names the value that follows; a tag may make it a non-number (`!!binary`), so it ends the value.
+    walk.valueStart = character === "&";
+    return { end: nodePropertyEnd(content, index), judge: false };
+  }
   if (startsToken) walk.tokenStart = index;
   walk.quotedKey = undefined;
-  const reads = walk.valueStart && startsToken && !isNumericMetadataKey(walk.memberKey ?? "");
+  const reads = walk.valueStart && startsToken && walk.memberKey !== null && !isNumericMetadataKey(walk.memberKey ?? "");
   const numberEnd = reads ? numberValueEnd(content, index) : -1;
   walk.valueStart = false;
   walk.tokenEnd = numberEnd < 0 ? index + 1 : numberEnd;
   return { end: walk.tokenEnd, judge: numberEnd >= 0 };
 }
 
-/** Skip a quoted string whole, recording it as the token's key name when it starts the token. */
-function quotedTokenStep(content: string, index: number, walk: NumberWalk, startsToken: boolean): { end: number; judge: boolean } {
+/** Skip a quoted string that opens a token whole, recording it as the token's key name. */
+function quotedTokenStep(content: string, index: number, walk: NumberWalk): { end: number; judge: boolean } {
   const end = endOfQuoted(content, index);
-  if (startsToken) walk.tokenStart = index;
-  walk.quotedKey = startsToken ? quotedKeyName(content.slice(index, end)) : undefined;
+  walk.tokenStart = index;
+  walk.quotedKey = quotedKeyName(content.slice(index, end));
   walk.tokenEnd = end;
   walk.valueStart = false;
   return { end, judge: false };
@@ -1204,9 +1210,12 @@ function nodePropertyEnd(content: string, index: number): number {
 /**
  * The name a quoted key spells, its escapes decoded as the JSON, YAML and
  * Python reading of a double-quoted literal decodes them, or a single-quoted
- * YAML literal's text with its doubled quotes joined.
+ * YAML literal's text with its doubled quotes joined. Null for a key that
+ * spans a line break, which only YAML's line folding reads, so its member's
+ * number is not judged.
  */
-function quotedKeyName(literal: string): string {
+function quotedKeyName(literal: string): string | null {
+  if (/[\r\n]/u.test(literal)) return null;
   const quote = literal[0]!;
   const terminated = literal.length >= 2 && literal.endsWith(quote);
   if (quote === "\"") {
@@ -2220,6 +2229,35 @@ function elementBodyEnd(element: CompiledElement, content: string, start: number
   return undefined;
 }
 
+/** What the container walks of one structured scan share. */
+interface ContainerWalks {
+  readonly judge: ValueJudge;
+  readonly accepts: (at: number) => boolean;
+  /** Where the string walks of exact and prefixed keys ended, as main reads them. */
+  readonly walkedEnd: { exact: number; compact: number };
+  /** Where the number walks of exact and prefixed keys ended. */
+  readonly numbersWalkedEnd: { exact: number; compact: number };
+}
+
+/**
+ * Walk the container a key opens at `valueStart`: the string walk exactly as
+ * main does (skipped inside a range it already walked), then, when it found
+ * nothing, the number walk (skipped inside a range a number walk already
+ * walked), so each walk reads each character at most twice.
+ */
+function walkedContainerFinds(content: string, valueStart: number, compact: boolean, walks: ContainerWalks): boolean {
+  const range = compact ? "compact" : "exact";
+  if (!alreadyWalked(walks.walkedEnd, valueStart, compact)) {
+    const walked = walkContainer(content, valueStart, walks.accepts, walks.judge.accepts(true));
+    walks.walkedEnd[range] = walked.end;
+    if (walked.found) return true;
+  }
+  if (alreadyWalked(walks.numbersWalkedEnd, valueStart, compact)) return false;
+  const numbers = walkNumbers(content, valueStart, walks.accepts, walks.judge.accepts(true));
+  walks.numbersWalkedEnd[range] = numbers.end;
+  return numbers.found;
+}
+
 /** An exact key's walk covers everything inside it; a prefixed key's compact walk covers only prefixed keys. */
 function alreadyWalked(walkedEnd: { exact: number; compact: number }, valueStart: number, compact: boolean): boolean {
   return valueStart < walkedEnd.exact || (compact && valueStart < walkedEnd.compact);
@@ -2257,6 +2295,9 @@ function* findStructuredSpellingMatches(
   // prefixed key too; a prefixed key's compact walk covers only prefixed keys.
   // Each character is therefore walked at most twice.
   const walkedEnd = { exact: 0, compact: 0 };
+  // The number walk records its own ranges: it may walk past where the string walk stopped
+  // (a closer inside a YAML comment), and a nested key inside its range is never walked again.
+  const numbersWalkedEnd = { exact: 0, compact: 0 };
   for (let match = key.exec(content); match; match = key.exec(content)) {
     const quote = match[1];
     const shape = keyShape(content, match.index, quote);
@@ -2266,10 +2307,7 @@ function* findStructuredSpellingMatches(
     const valueStart = match.index + match[0].length;
     const opener = content[valueStart];
     if (opener === "[" || opener === "{") {
-      if (alreadyWalked(walkedEnd, valueStart, compact)) continue;
-      const walked = walkContainer(content, valueStart, accepts, judge.accepts(true));
-      walkedEnd[compact ? "compact" : "exact"] = walked.end;
-      if (walked.found || walkNumbers(content, valueStart, accepts, judge.accepts(true))) yield { index: match.index };
+      if (walkedContainerFinds(content, valueStart, compact, { judge, accepts, walkedEnd, numbersWalkedEnd })) yield { index: match.index };
     } else if (scalarFinds(judge, accepts, quote, valueStart)) {
       yield { index: match.index };
     }
