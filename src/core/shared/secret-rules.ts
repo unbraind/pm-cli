@@ -259,8 +259,13 @@ const PASSWORD_PIECE = String.raw`${PASSWORD_REFERENCE}|<[^<>\r\n]*>|${maximalRu
 // piece and is cut there contributes nothing (see literalAfterReferences).
 const PASSWORD_QUOTED = String.raw`"[^"]*"|'[^']*'`;
 const PASSWORD_QUOTED_PIECE = String.raw`(?:"[^"\s]*"|'[^'\s]*')(?:${PASSWORD_PIECE}){0,${PASSWORD_REPEAT_BOUND}}`;
+// The empty-fallback exclusion reads at most this many trailing block comments, each of at most
+// PASSWORD_REPEAT_BOUND characters, and a trailing line comment of at most that length: an unbounded
+// comment scan restarted at every repeated fallback made the scan quadratic. A longer comment only
+// stops the exclusion from applying, so the value is judged (fails closed).
+const PASSWORD_FALLBACK_COMMENTS = 16;
 const PASSWORD_VALUE = new RegExp(
-  String.raw`(?!config\.auth\.password\s*(?:\|\|\s*(?:''|"")|\?\s*unescape\(encodeURIComponent\(config\.auth\.password\)\)\s*:\s*(?:''|""))(?=[ \t]*(?:\/\*(?:[^*]|\*(?!\/))*\*\/[ \t]*)*(?:;|$|\/\/[^\r\n\u2028\u2029]*(?:\r\n)?$)))`
+  String.raw`(?!config\.auth\.password\s*(?:\|\|\s*(?:''|"")|\?\s*unescape\(encodeURIComponent\(config\.auth\.password\)\)\s*:\s*(?:''|""))(?=[ \t]*(?:\/\*(?:[^*]|\*(?!\/)){0,${PASSWORD_REPEAT_BOUND}}\*\/[ \t]*){0,${PASSWORD_FALLBACK_COMMENTS}}(?:;|$|\/\/[^\r\n\u2028\u2029]{0,${PASSWORD_REPEAT_BOUND}}(?:\r\n)?$)))`
     + `((?:${PASSWORD_PIECE}){1,${PASSWORD_REPEAT_BOUND}}(?:${PASSWORD_QUOTED_PIECE}){0,${PASSWORD_QUOTED_PIECES}}`
     + `|(?:${PASSWORD_QUOTED_PIECE}){1,${PASSWORD_QUOTED_PIECES}}|${PASSWORD_QUOTED})`,
 );
@@ -496,12 +501,14 @@ function* findRuleReadingMatches(
 }
 
 /**
- * Judge the text that each double-quoted span holding an escape decodes to,
- * as a JSON string literal spells it (pm-rzojed). An escape can hide an
- * assignment from the text reading: `\\n` joins the letter `n` to the key
- * after a line break (`\\npassword=`), and `\\"` hides a quoted value. The
- * decoded text is judged by every reading of the rule, so a string carries at
- * least the findings of the text it encodes. A finding points to the span's
+ * Judge the text each JSON string literal with an escape decodes to
+ * (pm-rzojed). An escape can hide an assignment from the text reading: `\\n`
+ * joins the letter `n` to the key after a line break (`\\npassword=`), and
+ * `\\"` hides a quoted value. A span is decoded only when it is a valid JSON
+ * string literal, so a backslash that JSON does not define as an escape (a
+ * regex's `\\.`, a Windows path) keeps the text as written. The decoded text
+ * is judged by every reading of the rule, so a JSON string carries at least
+ * the findings of the text it encodes. A finding points to the literal's
  * opening quote and records `json_unescape`. Spans run between consecutive
  * unescaped quotes on one line, so they partition the line and a prose quote
  * that pairs differently cannot hide a literal; this reading only adds
@@ -509,11 +516,10 @@ function* findRuleReadingMatches(
  */
 function* decodedStringMatches(rule: SecretRule, content: string, decode: SecretRuleScanCache, depth: number): Generator<SecretRuleMatch> {
   for (const span of decodedStringSpans(content, decode)) {
-    const inner = findRuleReadingMatches(rule, span.decoded, decode, depth + 1).next().value;
-    if (inner === undefined) continue;
-    const match: SecretRuleMatch = { index: span.start, normalizations: [...new Set<SecretNormalizationKind>(["json_unescape", ...(inner.normalizations ?? [])])] };
-    if (inner.normalization_incomplete) match.normalization_incomplete = true;
-    yield match;
+    // Only this reading records a normalization, so an inner finding's provenance is json_unescape too.
+    if (findRuleReadingMatches(rule, span.decoded, decode, depth + 1).next().done !== true) {
+      yield { index: span.start, normalizations: ["json_unescape"] };
+    }
   }
 }
 
@@ -527,31 +533,41 @@ function* decodedStringMatches(rule: SecretRule, content: string, decode: Secret
  */
 const SHORTEST_FINDING = 8;
 
-/** One escaped double-quoted span and the text it decodes to. */
+/** One escaped JSON string literal and the text it decodes to. */
 export interface DecodedSpan {
-  /** Offset of the span's opening quote. */
+  /** Offset of the literal's opening quote. */
   readonly start: number;
-  /** The span body with every escape decoded. */
+  /** The literal's decoded value. */
   readonly decoded: string;
 }
 
-/** The escaped spans of `content` that decode to text long enough to hold a finding, decoded once per string and scan. */
+/** The decoded value of a span as a JSON string literal, or undefined when it is not one. */
+function decodeJsonString(literal: string): string | undefined {
+  try {
+    return JSON.parse(literal) as string;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The escaped JSON string literals of `content` long enough to hold a finding, decoded once per string and scan. */
 function decodedStringSpans(content: string, decode: SecretRuleScanCache): readonly DecodedSpan[] {
   if (!content.includes("\\")) return [];
-  let spans = decode.get(content);
-  if (spans === undefined) {
-    spans = [...escapedStringSpans(content)]
-      .map(({ start, end }) => ({ start, decoded: decodeEscapeSequences(content.slice(start + 1, end)) }))
-      .filter(({ decoded }) => decoded.length >= SHORTEST_FINDING);
-    decode.set(content, spans);
+  const cached = decode.get(content);
+  if (cached !== undefined) return cached;
+  const spans: DecodedSpan[] = [];
+  for (const { start, end } of escapedStringSpans(content)) {
+    const decoded = decodeJsonString(content.slice(start, end + 1));
+    if (decoded !== undefined && decoded.length >= SHORTEST_FINDING) spans.push({ start, decoded });
   }
+  decode.set(content, spans);
   return spans;
 }
 
 /** A raw line break, which a JSON string never holds (JSON allows a raw U+2028 or U+2029 inside one). */
 const isJsonLineBreak = (character: string | undefined): boolean => character === "\n" || character === "\r";
 
-/** The spans between consecutive unescaped double quotes on one line that hold a backslash escape. */
+/** The spans between consecutive unescaped double quotes on one line that hold a backslash. */
 function* escapedStringSpans(content: string): Generator<{ start: number; end: number }> {
   let open = -1;
   let escaped = false;
@@ -893,35 +909,83 @@ function judgeFor(closers: readonly string[], accepts: (at: number) => boolean, 
 
 /** A JSON number token (`123456789`, `-1.5e10`), read from its first character. */
 const NUMBER_TOKEN = /-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
-/** What may follow a number value inside a container: a delimiter, a closer or the end, after optional whitespace. */
-const AFTER_NUMBER_VALUE = /\s*(?:[,\]}]|$)/y;
-/** A character that continues a token, so a number cannot start right after it (`abc123`, `1.5`, `-12`). */
-const TOKEN_CONTINUES = /[\p{L}\p{N}_.$-]/u;
 
-/** Whether the last non-whitespace character before `index` starts a value: an array opener, a separator or a member's colon. */
-function startsValue(content: string, index: number): boolean {
-  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
-    const character = content[cursor]!;
-    if (!/\s/u.test(character)) return character === "[" || character === "," || character === ":";
-  }
-  return false;
+/**
+ * JSON Schema keywords whose number states a bound, never a value
+ * (`{"password": {"type": "integer", "maximum": 9999999999}}`). A number that
+ * is the value of one of these members is not judged, in text or in a
+ * payload; any other number under a credential key is.
+ */
+const NUMERIC_BOUND_KEYS: ReadonlySet<string> = new Set([
+  "maximum", "minimum", "exclusiveMaximum", "exclusiveMinimum", "multipleOf",
+  "maxLength", "minLength", "maxItems", "minItems", "maxProperties", "minProperties", "maxContains", "minContains",
+]);
+
+/** Whether a member named `name` holds a JSON Schema numeric bound, so a number in it is not judged. */
+export function isNumericBoundKey(name: string): boolean {
+  return NUMERIC_BOUND_KEYS.has(name);
+}
+
+/** The longest bound keyword, so the key before a value is read within a bounded distance. */
+const LONGEST_BOUND_KEY = Math.max(...[...NUMERIC_BOUND_KEYS].map((key) => key.length));
+
+/** The index of the last non-blank character before `index`, or -1. */
+function lastNonBlankBefore(content: string, index: number): number {
+  let cursor = index - 1;
+  while (cursor >= 0 && isBlank(content[cursor]!)) cursor -= 1;
+  return cursor;
+}
+
+/**
+ * Whether the number at `index` is the value of a JSON Schema numeric bound
+ * member: the colon before it ends a key (quoted or bare) that is a bound
+ * keyword. The key is read back at most the longest keyword's length.
+ */
+function isNumericBoundValue(content: string, index: number): boolean {
+  const colon = lastNonBlankBefore(content, index);
+  if (content[colon] !== ":") return false;
+  let end = lastNonBlankBefore(content, colon) + 1;
+  const quote = content[end - 1];
+  const quoted = quote === "\"" || quote === "'";
+  if (quoted) end -= 1;
+  let start = end;
+  while (start > 0 && end - start <= LONGEST_BOUND_KEY && /[A-Za-z]/u.test(content[start - 1]!)) start -= 1;
+  if (quoted ? content[start - 1] !== quote : start > 0 && !/[\s{,]/u.test(content[start - 1]!)) return false;
+  return isNumericBoundKey(content.slice(start, end));
+}
+
+/** JSON and YAML-flow insignificant whitespace. */
+function isBlank(character: string): boolean {
+  return character === " " || character === "\t" || character === "\n" || character === "\r";
 }
 
 /**
  * The end of a JSON number that is a whole value at `index` (`[123456789]`,
- * `{"pin": 123456789}`), or -1. A number must start a token, a delimiter must
- * end it, and a separator must precede it, so `123abc`, `abc123` and the
- * second word of `[abc 123]` are not numbers; each digit run is read once.
+ * `{"pin": 123456789}`), or -1. The walker calls it only where a value
+ * starts, and a delimiter must end the number, so `abc123`, `123abc`, the
+ * second word of `[abc 123]` and the digits after a colon inside a plain
+ * scalar (`[ref:2026]`) are not numbers.
  */
 function numberValueEnd(content: string, index: number): number {
   const code = content.charCodeAt(index);
   if (code !== 45 && (code < 48 || code > 57)) return -1;
-  if (index > 0 && TOKEN_CONTINUES.test(content[index - 1]!)) return -1;
   NUMBER_TOKEN.lastIndex = index;
   if (!NUMBER_TOKEN.test(content)) return -1;
   const end = NUMBER_TOKEN.lastIndex;
-  AFTER_NUMBER_VALUE.lastIndex = end;
-  return AFTER_NUMBER_VALUE.test(content) && startsValue(content, index) ? end : -1;
+  let after = end;
+  while (after < content.length && isBlank(content[after]!)) after += 1;
+  const delimited = after === content.length || content[after] === "," || content[after] === "]" || content[after] === "}";
+  return delimited && !isNumericBoundValue(content, index) ? end : -1;
+}
+
+/** The walk's position in the container structure. */
+interface WalkState {
+  /** Closers of the open containers, innermost last. */
+  readonly closers: string[];
+  /** The next token in an object is a key. */
+  expectKey: boolean;
+  /** Only blanks came since an array opened, a separator or a member's colon, so a value starts here. */
+  valueStart: boolean;
 }
 
 /**
@@ -939,50 +1003,60 @@ function walkContainer(
   accepts: (at: number) => boolean,
   acceptsMember: (at: number) => boolean = accepts,
 ): { found: boolean; end: number } {
-  const closers: string[] = [];
-  let expectKey = false;
+  const state: WalkState = { closers: [], expectKey: false, valueStart: false };
   for (let index = start; index < content.length; index += 1) {
-    const structure = structureStep(content[index]!, closers);
+    const character = content[index]!;
+    const structure = structureStep(character, state);
     if (structure === "end") return { found: false, end: index + 1 };
-    if (structure !== undefined) {
-      expectKey = structure;
-      continue;
-    }
-    const valueEnd = judgedValueEnd(content, index);
+    if (structure === "structure" || isBlank(character)) continue;
+    const valueEnd = judgedValueEnd(content, index, state.valueStart);
+    state.valueStart = false;
     if (valueEnd < 0) continue;
-    if (!expectKey && judgeFor(closers, accepts, acceptsMember)(index)) return { found: true, end: index };
+    if (!state.expectKey && judgeFor(state.closers, accepts, acceptsMember)(index)) return { found: true, end: index };
     index = valueEnd - 1;
   }
   return { found: false, end: content.length };
 }
 
 /**
- * The walk's next expect-key state after a structural character, `end` when
- * the walked container closes (or a closer does not match), and undefined for
- * any other character.
+ * Apply a structural character to the walk: `structure` when it is one,
+ * `end` when the walked container closes (or a closer does not match), and
+ * undefined for any other character. A colon starts a value only where it
+ * ends an object key; a colon inside a plain scalar (`[ref:2026]`) does not.
  */
-function structureStep(character: string, closers: string[]): boolean | "end" | undefined {
+function structureStep(character: string, state: WalkState): "structure" | "end" | undefined {
+  const { closers } = state;
   switch (character) {
     case "[":
     case "{":
       closers.push(character === "[" ? "]" : "}");
-      return character === "{";
+      state.expectKey = character === "{";
+      state.valueStart = character === "[";
+      return "structure";
     case "]":
     case "}":
-      return closers.pop() !== character || closers.length === 0 ? "end" : false;
+      if (closers.pop() !== character || closers.length === 0) return "end";
+      state.expectKey = false;
+      state.valueStart = false;
+      return "structure";
     case ",":
-      return closers.at(-1) === "}";
+      state.expectKey = closers.at(-1) === "}";
+      state.valueStart = closers.at(-1) === "]";
+      return "structure";
     case ":":
-      return false;
+      state.valueStart = state.expectKey && closers.at(-1) === "}";
+      state.expectKey = false;
+      return "structure";
     default:
       return undefined;
   }
 }
 
-/** The end of a quoted string or a number value that starts at `index`, or -1 when neither starts there. */
-function judgedValueEnd(content: string, index: number): number {
+/** The end of a quoted string, or of a number where a value starts, at `index`; -1 when neither starts there. */
+function judgedValueEnd(content: string, index: number, valueStart: boolean): number {
   const character = content[index];
-  return character === "\"" || character === "'" ? endOfQuoted(content, index) : numberValueEnd(content, index);
+  if (character === "\"" || character === "'") return endOfQuoted(content, index);
+  return valueStart ? numberValueEnd(content, index) : -1;
 }
 
 /** One complete escape sequence in a JSON, Python or YAML string literal. */
@@ -990,11 +1064,16 @@ const ESCAPE_SEQUENCE = /\\(?:U[0-9a-fA-F]{8}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[0
 const SIMPLE_ESCAPES: Readonly<Record<string, string>> = { n: "\n", r: "\r", t: "\t", b: "\b", f: "\f", v: "\v" };
 
 /**
- * Decode every JSON, YAML and Python escape sequence in a string literal's
- * body, including eight-digit `\\U` code points and octal escapes.
+ * Decode a quoted literal (JSON, YAML and Python escapes, including
+ * eight-digit `\\U` code points and octal escapes) so the value grammar judges what it represents:
+ * its length, whitespace, placeholder prefix and entropy. In the grammar's
+ * reading a decoded quote of the literal's own kind becomes the other quote
+ * and a line break produced by an escape becomes a space; the original keeps
+ * both. The caller rejects raw line breaks first.
  */
-function decodeEscapeSequences(body: string): string {
-  return body.replaceAll(ESCAPE_SEQUENCE, (sequence) => {
+function decodeQuotedLiteral(literal: string, terminated: boolean): DecodedLiteral {
+  const quote = literal[0]!;
+  const body = literal.slice(1, terminated ? -1 : undefined).replaceAll(ESCAPE_SEQUENCE, (sequence) => {
     const kind = sequence[1]!;
     // An incomplete `\\u` or `\\x` (too few hex digits) falls back to its letter below.
     if ((kind === "u" || kind === "x") && sequence.length > 2) return String.fromCharCode(Number.parseInt(sequence.slice(2), 16));
@@ -1007,19 +1086,6 @@ function decodeEscapeSequences(body: string): string {
     }
     return SIMPLE_ESCAPES[kind] ?? kind;
   });
-}
-
-/**
- * Decode a quoted literal (JSON, YAML and Python escapes, including
- * eight-digit `\\U` code points and octal escapes) so the value grammar judges what it represents:
- * its length, whitespace, placeholder prefix and entropy. In the grammar's
- * reading a decoded quote of the literal's own kind becomes the other quote
- * and a line break produced by an escape becomes a space; the original keeps
- * both. The caller rejects raw line breaks first.
- */
-function decodeQuotedLiteral(literal: string, terminated: boolean): DecodedLiteral {
-  const quote = literal[0]!;
-  const body = decodeEscapeSequences(literal.slice(1, terminated ? -1 : undefined));
   const neutral = body.replaceAll(quote, quote === "\"" ? "'" : "\"").replaceAll(/[\r\n\u2028\u2029]/gu, " ");
   const close = terminated ? quote : "";
   return { reading: `${quote}${neutral}${close}`, ...literalBody(`${quote}${body}${close}`, terminated) };
@@ -1914,16 +1980,27 @@ export function structuredKeyShape(rule: SecretRule, name: string): "exact" | "p
   return undefined;
 }
 
+/** A bigint with this many decimal digits or more is not converted (see structuredSpelling). */
+const BIGINT_JUDGED_DIGITS = 4097;
+const BIGINT_JUDGED_LIMIT = 10n ** BigInt(BIGINT_JUDGED_DIGITS - 1);
+
 /**
  * The JSON spelling of a payload scalar the structured pass judges: a string
- * quoted, a finite number or a bigint as its digits (GH-1802). JSON.stringify
+ * quoted, a finite number or a bigint as its digits (GH-1802); a bigint of
+ * more than 4096 digits throws a RangeError, which the guard reports as
+ * incomplete inspection. JSON.stringify
  * leaves U+2028 and U+2029 raw, and a raw line break marks a host-language
  * artifact in text; in a payload string they are data, so they are escaped
  * like `\n` and judged in the decoded reading. Undefined for a non-finite
  * number, which has no JSON spelling of its own.
  */
 function structuredSpelling(value: string | number | bigint): string | undefined {
-  if (typeof value === "bigint") return value.toString();
+  if (typeof value === "bigint") {
+    // Decimal conversion of a huge bigint is superlinear in its size, so such a value is
+    // reported for review as too large to judge, like a string too long for a rule's pattern.
+    if (value >= BIGINT_JUDGED_LIMIT || value <= -BIGINT_JUDGED_LIMIT) throw new RangeError("bigint too large to judge");
+    return value.toString();
+  }
   if (typeof value === "number") return Number.isFinite(value) ? JSON.stringify(value) : undefined;
   return JSON.stringify(value).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
 }

@@ -555,11 +555,21 @@ tracker record excluded from npm): `{ password: { pin: <nine digits> } }` is
 reported like `{"password":{"pin":<nine digits>}}`, while a number shorter
 than the rule's literal minimum stays clean. In text, a number inside an array
 or a nested object under a credential key is judged exactly as the same number
-directly after the key, in JSON, single-quoted and YAML-flow spellings; a
-number must start its own token and a delimiter must end it, so `abc123` and
-other bare tokens stay unjudged. A boolean, null, non-finite number or boxed
-value is not judged, and the pass never serializes a value or calls `toJSON`.
-Each leaf is judged once per rule, so the pass is linear in the payload. Both passes walk the payload with their own stack, so payload
+directly after the key, in JSON, single-quoted and YAML-flow spellings. A
+number must start where a value starts (after an array opener, a separator or
+the colon that ends a key) and a delimiter must end it, so `abc123`, other bare
+tokens and the digits after a colon inside a plain scalar (`[ref:2026…]`) stay
+unjudged. A number that is the value of a JSON Schema numeric bound
+(`maximum`, `minimum`, `exclusiveMaximum`, `exclusiveMinimum`, `multipleOf`,
+and the `max`/`min` `Length`, `Items`, `Properties` and `Contains` keywords)
+states a bound, not a value, and is not judged in either reading. A bigint of
+more than 4096 digits is not converted: it is reported for review with
+`normalization_incomplete: true`, like a value too large for a rule's pattern.
+A boolean, null, non-finite number or boxed value is not judged, and the pass
+never serializes a value or calls `toJSON`. Each leaf is judged once per rule,
+so the pass is linear in the payload. Findings are deduplicated by the exact
+property names and indices of their location, so a flagged name's `[key <n>]`
+placeholder and a literal property spelled the same way never merge. Both passes walk the payload with their own stack, so payload
 depth is not limited by the call stack, and a deeply nested credential is
 blocked like a shallow one
 ([pm-wq9njf](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-wq9njf.toon);
@@ -573,10 +583,13 @@ encodes
 tracker record excluded from npm). An escape can hide an assignment from the
 text reading: in `"pm comments pm-x --add 'note\npassword=\"…\"'"` the `\n`
 joins the letter `n` to the key and `\"` hides the quoted value. Every span
-between consecutive unescaped double quotes on one line that holds a
-backslash escape is decoded (JSON, YAML and Python escapes) and judged again by
-every reading of every rule, up to three string levels deep, so a rendered
-recovery command keeps its findings inside a JSON envelope. A finding from
+between consecutive unescaped double quotes on one line that holds a backslash
+is decoded when it is a valid JSON string literal, and judged again by every
+reading of every rule, up to three string levels deep, so a rendered recovery
+command keeps its findings inside a JSON envelope. A span with a backslash JSON
+does not define as an escape (a regular expression's `\.`, a Windows path, a
+YAML-only or Python-only escape) is not a JSON string and keeps its text as
+written. A finding from
 this reading records the `json_unescape` normalization and never returns the
 decoded text. Because spans between consecutive quotes partition a line, a
 stray prose quote cannot misalign a literal, and each level reads each

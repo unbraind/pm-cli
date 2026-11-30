@@ -23,6 +23,9 @@ const NINE = Number(["1234", "56789"].join(""));
 const REFERENCE = ["$", "{DB_PASSWORD}"].join("");
 const credential = ["Zq7v9", "Kx2Lm4P"].join("");
 
+// Private addresses built at runtime, as in the other secret-guard specs.
+const privateHosts = [["10", "0", "0", "1"], ["192", "168", "7", "9"]].map((parts) => parts.join("."));
+
 const rulesOf = (findings: ReadonlyArray<{ rule: string }>) => [...new Set(findings.map(({ rule }) => rule))].sort();
 const textRules = (content: string) => rulesOf(scanMutationSecrets({ description: content }));
 const payloadRules = (payload: unknown) => rulesOf(scanMutationSecrets(payload));
@@ -126,6 +129,39 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     expect(textRules(text)).toEqual([]);
   });
 
+  it("leaves a JSON Schema numeric bound unjudged and still judges a value beside it", () => {
+    const schema = { properties: { [PASSWORD]: { type: "integer", minimum: 0, maximum: 9_999_999_999, exclusiveMaximum: NINE } } };
+    expect(textRules(JSON.stringify(schema))).toEqual([]);
+    expect(payloadRules(schema)).toEqual([]);
+    // A bound keyword names only its own member: a pin beside it, or an array under it, is still a value.
+    const valued = { [PASSWORD]: { maximum: 9_999_999_999, pin: NINE } };
+    expect(textRules(JSON.stringify(valued))).toEqual(["password_assignment"]);
+    expect(payloadRules(valued)).toEqual(["password_assignment"]);
+    const listed = { [PASSWORD]: { maximum: [NINE] } };
+    expect(payloadRules(listed)).toEqual(textRules(JSON.stringify(listed)));
+    expect(payloadRules(listed)).toEqual(["password_assignment"]);
+  });
+
+  it("starts a number only where a value starts, never after a colon inside a plain scalar", () => {
+    expect(textRules(`{${PASSWORD}: [ref:20261130120000]}`)).toEqual([]);
+    expect(textRules(`{${PASSWORD}: ref:20261130120000}`)).toEqual([]);
+    expect(textRules(`{${PASSWORD}: [20261130120000]}`)).toEqual(["password_assignment"]);
+    expect(textRules(`{${PASSWORD}: {pin: 20261130120000}}`)).toEqual(["password_assignment"]);
+  });
+
+  it("reports an oversized bigint for review without converting it", () => {
+    const huge = 10n ** 1_280_000n - 1n;
+    const started = performance.now();
+    expect(scanMutationSecrets({ [PASSWORD]: huge })).toEqual(expect.arrayContaining([
+      { rule: "password_assignment", path: `$.${PASSWORD}`, normalization_incomplete: true },
+    ]));
+    expect(scanMutationSecrets({ note: huge })).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    // At the limit a bigint is still converted and judged by its digits.
+    expect(payloadRules({ [PASSWORD]: 10n ** 4095n })).toEqual(["password_assignment"]);
+    expect(scanMutationSecrets({ [PASSWORD]: 10n ** 4096n })[0]).toMatchObject({ normalization_incomplete: true });
+  });
+
   it("reads each digit run once, however long or numerous", () => {
     const started = performance.now();
     expect(textRules(`{"${PASSWORD}": [a${"1".repeat(1_000_000)}]}`)).toEqual([]);
@@ -196,6 +232,41 @@ describe("an escaped JSON string is judged as the text it encodes (pm-rzojed)", 
     const token = ["ghp", "_", "a".repeat(36)].join("");
     expect(textRules(`x\n${token}`)).toContain("github_token");
     expect(textRules(JSON.stringify(`x\n${token}`))).toContain("github_token");
+  });
+
+  it("decodes only a valid JSON string literal, so other backslashes keep the text as written", () => {
+    const dotted = privateHosts[0]!.replaceAll(".", "\\.");
+    expect(textRules(`Retain the regex "${dotted}" for the test.`)).toEqual([]);
+    // A span with any escape JSON does not define is not a JSON string, so it is not decoded.
+    expect(textRules(`"x\\n${PASSWORD}=${credential} \\q"`)).toEqual([]);
+    expect(textRules(`"x\\n${PASSWORD}=${credential} \\t"`)).toEqual(["password_assignment"]);
+    expect(textRules(`"x \\u0070assword=${credential}"`)).toEqual(["password_assignment"]);
+  });
+
+  it("keeps findings whose rendered paths collide with a literal property name", () => {
+    // A property name that is a JSON string literal encoding a private address.
+    const name = `"${privateHosts[0]!.replace("0", "\\u0030")}"`;
+    const payload = { x: { [name]: [...privateHosts] }, "x[key 0]": [...privateHosts] };
+    const findings = scanMutationSecrets(payload);
+    expect(findings.filter(({ property_name }) => property_name)).toEqual([
+      { rule: "private_ip", path: "$.x[key 0]", property_name: true, normalizations: ["json_unescape"] },
+    ]);
+    // Both arrays render as $.x[key 0][n], and each of their four leaves is reported.
+    expect(findings.filter(({ property_name }) => !property_name).map(({ path }) => path).sort()).toEqual([
+      "$.x[key 0][0]", "$.x[key 0][0]", "$.x[key 0][1]", "$.x[key 0][1]",
+    ]);
+  });
+
+  it("scans repeated empty fallbacks with long trailing comments in linear time", () => {
+    const fragment = `${PASSWORD}=config.auth.${PASSWORD}||''/* `;
+    const escaped = JSON.stringify(`${fragment.repeat(4_000)}*/;`).replace(PASSWORD, `\\u0070${PASSWORD.slice(1)}`);
+    const started = performance.now();
+    for (const text of [`${fragment.repeat(8_000)}*/;`, escaped]) {
+      // A fallback whose comment runs past the bounded look-ahead is judged as a value (fails closed).
+      expect(textRules(text)).toEqual(["password_assignment"]);
+    }
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(textRules(`${PASSWORD}=config.auth.${PASSWORD}||'' /* short comment */;`)).toEqual([]);
   });
 
   it("leaves the repository gate reading files as written", async () => {
