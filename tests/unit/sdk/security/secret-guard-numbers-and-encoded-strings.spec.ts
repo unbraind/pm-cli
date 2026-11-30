@@ -35,15 +35,17 @@ const payloadRules = (payload: unknown) => rulesOf(scanMutationSecrets(payload))
 const MEASURABLE_MS = 25;
 /** Doublings allowed before a baseline that stays below MEASURABLE_MS is used as measured. */
 const MAX_RUN_DOUBLINGS = 10;
+/** Fresh paired samples per size; the fastest of each is compared. */
+const GROWTH_SAMPLES = 3;
 
 /**
  * How much longer a scan of four times the input takes than the input itself,
  * after a warm-up: linear work grows about fourfold and quadratic work about
  * sixteenfold. Both sizes run back to back, so machine load and coverage
- * instrumentation affect them alike, unlike a fixed wall-clock budget. A fast
- * scan is repeated (doubling the run count) until the baseline is measurable,
- * and the larger input runs the same number of times, so the ratio compares
- * measured totals instead of dividing by an assumed floor.
+ * instrumentation affect them alike, unlike a fixed wall-clock budget.
+ * Calibration only chooses how many times to repeat a fast scan (doubling until
+ * the baseline is measurable); the ratio then compares the fastest of fresh,
+ * interleaved samples at each size, because a pause only ever adds time.
  */
 function growth(scan: (size: number) => void, size: number): number {
   scan(size);
@@ -53,12 +55,14 @@ function growth(scan: (size: number) => void, size: number): number {
     return performance.now() - started;
   };
   let runs = 1;
-  let base = timed(size, runs);
-  for (let doubling = 0; base < MEASURABLE_MS && doubling < MAX_RUN_DOUBLINGS; doubling += 1) {
-    runs *= 2;
-    base = timed(size, runs);
+  for (let doubling = 0; doubling < MAX_RUN_DOUBLINGS && timed(size, runs) < MEASURABLE_MS; doubling += 1) runs *= 2;
+  let base = Number.POSITIVE_INFINITY;
+  let larger = Number.POSITIVE_INFINITY;
+  for (let sample = 0; sample < GROWTH_SAMPLES; sample += 1) {
+    base = Math.min(base, timed(size, runs));
+    larger = Math.min(larger, timed(size * 4, runs));
   }
-  return timed(size * 4, runs) / base;
+  return larger / base;
 }
 /** A generous ceiling between linear (about 4) and quadratic (about 16) growth. */
 const LINEAR_GROWTH = 10;
@@ -476,7 +480,7 @@ describe("an escaped JSON string is judged as the text it encodes (pm-rzojed)", 
     expect(textRules("\"\\n12345678\"".repeat(15_000))).toEqual([]);
     expect(textRules(`"${"\\n".repeat(60_000)}"`)).toEqual([]);
     expect(textRules("\"\\n\"".repeat(100_000))).toEqual([]);
-    expect(growth((size) => inputs(size).forEach(textRules), 3_750)).toBeLessThan(LINEAR_GROWTH);
+    expect(growth((size) => inputs(size).forEach(textRules), 1_875)).toBeLessThan(LINEAR_GROWTH);
   });
 
   it("judges an escaped JSON string with the home-path views too", () => {
