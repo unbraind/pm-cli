@@ -399,28 +399,29 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
   });
 
   it("parses JSON holding long strings without letting JSON.parse intern a long key", () => {
-    // V8 interns the keys JSON.parse builds, so many long keys of one length make it quadratic: a long
-    // literal is parsed alone, as a value, and shrunk to "" before the text around it is parsed.
+    // V8 interns the keys JSON.parse builds, so many long keys of one length make it quadratic: a literal
+    // of 1,024 or more code units is parsed alone, as a value, and shrunk to "" before the text around it.
     const { readsAsFlow } = _testOnly;
     const parse = vi.spyOn(JSON, "parse");
-    const long = "k".repeat(1_100);
-    // An escaped quote does not split a run.
-    const escapedRun = `${"a\\\"".repeat(400)}`;
+    const parsed = (text: string) => {
+      parse.mockClear();
+      const verdict = readsAsFlow(text);
+      return { verdict, calls: parse.mock.calls.map(([argument]) => argument) };
+    };
+    const key = (units: number) => "k".repeat(units);
+    // An escaped quote does not split a run: 400 escaped quotes make one key of 1,200 code units.
+    const escapedKey = "a\\\"".repeat(400);
     try {
-      expect(readsAsFlow(`{"${long}a": 1, "${long}b": 2}`)).toBe(true);
-      expect(readsAsFlow(`["${escapedRun}", 1]`)).toBe(true);
-      // JSON verdicts hold: repeated long names, a bare carriage return, and nesting deeper than YAML reads.
-      expect(readsAsFlow(`{"${long}": 1, "${long}": 2}`)).toBe(true);
-      expect(readsAsFlow(`["${long}",\r1]`)).toBe(true);
-      expect(readsAsFlow(`${"[".repeat(1_500)}"${long}"${"]".repeat(1_500)}`)).toBe(true);
+      expect(parsed(`{"${key(1_023)}": 1}`)).toEqual({ verdict: true, calls: [`{"${key(1_023)}": 1}`] });
+      expect(parsed(`{"${key(1_024)}": 1}`)).toEqual({ verdict: true, calls: [`"${key(1_024)}"`, `{"": 1}`] });
+      expect(parsed(`{"${escapedKey}": 1, "b": 2}`)).toEqual({ verdict: true, calls: [`"${escapedKey}"`, `{"": 1, "b": 2}`] });
+      // JSON verdicts hold: repeated long names, a bare carriage return YAML rejects, and nesting deeper
+      // than YAML reads.
+      expect(parsed(`{"${key(1_100)}": 1, "${key(1_100)}": 2}`).verdict).toBe(true);
+      expect(parsed(`["${key(1_100)}"\r, 1]`).verdict).toBe(true);
+      expect(parsed(`${"[".repeat(1_500)}"${key(1_100)}"${"]".repeat(1_500)}`).verdict).toBe(true);
       // A long run that is not a JSON string literal makes the text not JSON.
-      expect(readsAsFlow(`["${long}\\q", 1]`)).toBe(false);
-      // Only a lone literal reaches JSON.parse with a long string in it: in every other call, the text
-      // between each pair of quotes is short.
-      for (const [text] of parse.mock.calls) {
-        const strings = text.split("\"").filter((_piece, index) => index % 2 === 1);
-        expect(text.startsWith("\"") || strings.every((piece) => piece.length < 1_024)).toBe(true);
-      }
+      expect(parsed(`["${key(1_100)}\\q", 1]`).verdict).toBe(false);
     } finally {
       parse.mockRestore();
     }
@@ -432,7 +433,8 @@ describe("a number under a credential member is judged as its JSON spelling (GH-
     const deep = (value: string) => `{"${PASSWORD}": ${"[".repeat(1_500)}"${note}",\r${value}${"]".repeat(1_500)}}`;
     expect(textRules(deep(`${NINE}`))).toEqual(["password_assignment"]);
     expect(textRules(deep("1"))).toEqual([]);
-    expect(textRules(`{"${PASSWORD}": {"note": "${note}", "pin":\r${NINE}}}`)).toEqual(["password_assignment"]);
+    // A bare carriage return right after the long string, which the YAML parser rejects.
+    expect(textRules(`{"${PASSWORD}": {"note": "${note}"\r, "pin": ${NINE}}}`)).toEqual(["password_assignment"]);
   });
 
   it("confirms a number in a wide YAML-only map in linear time", () => {
