@@ -610,16 +610,17 @@ number qualifies only as a numeric scalar starting at its offset). It takes
 precedence over a string finding in the same container, so the review flag
 reaches the caller; after a string finding the number walk only probes for
 such a number and leaves the range of recorded walks alone, so keys nested
-inside keep their own walks. Probes record their own ranges per key class
-(exact and prefixed keys, as the other walks do), so a probe never walks
-inside a range an earlier probe of its class walked, each character is
-probed at most twice, and nested string findings keep the scan linear. A
-probe suppresses the later probes inside its range whatever its verdict: a
-nested key that also matches a string is not probed again, so when both
-levels would report an unreachable number only the outer match carries
-`normalization_incomplete` (the leaf still needs review), and when the outer
-probe was rejected the nested one is a recorded miss of the same kind as a
-discarded walk's, owned by pm-o1ntjo. Any other parse error, or a repeated key in the part the
+inside keep their own walks. Probes record their own ranges per key class,
+as the other walks do: a probe of an exact key suppresses later probes of
+both classes inside its range, and a probe of a prefixed key only later
+prefixed ones, so within one rule reading and lexical scope each character
+is probed at most twice and nested string findings keep the scan linear. A
+probe suppresses those later probes whatever its verdict: when nested levels
+would both report an unreachable number, only the outer match carries
+`normalization_incomplete` (the leaf still needs review), unless a prefixed
+outer probe encloses an exact inner one, when both can; and when the outer
+probe was rejected a suppressed nested one is a recorded miss of the same
+kind as a discarded walk's, owned by pm-o1ntjo. Any other parse error, or a repeated key in the part the
 parser did read, settles the container as invalid. JSON of any depth is read by `JSON.parse`. The numeric metadata
 exemption follows the same split: JSON reads a member name exactly as the
 walk does, while on the YAML route it is judged by the key the parser
