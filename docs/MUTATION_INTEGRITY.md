@@ -660,21 +660,25 @@ tracker record excluded from npm). An escape can hide an assignment from the
 text reading: in `"pm comments pm-x --add 'note\npassword=\"…\"'"` the `\n`
 joins the letter `n` to the key and `\"` hides the quoted value. Every span
 between consecutive unescaped double quotes on one line that holds a backslash
-is decoded when it is a valid JSON string literal, and, when the decoded text
-has at least seven UTF-16 code units (the shortest text any inventory rule
-reports; a rule outside the inventory, which carries no such minimum, judges
-every decoded literal), it is
+is decoded when it is a valid JSON string literal, and the decoded text is
 judged again by every reading of every rule (the home-path views included), up
 to three string levels deep, so a rendered recovery command keeps its findings inside a JSON
 envelope. A span with a backslash JSON
 does not define as an escape (a regular expression's `\.`, a Windows path, a
 YAML-only or Python-only escape) is not a JSON string and keeps its text as
-written. A finding from
+written. The inventory rules skip a decoded text shorter than seven UTF-16 code
+units (the shortest text any of them reports) only when it is ASCII without
+`%` or a backslash: no home-path view changes such text, while a view can
+lengthen any other (NFKC folds a circled 25 to two digits), so a short literal
+can still raise an incomplete-inspection warning. A rule outside the
+inventory carries no such minimum and judges every decoded literal. A finding from
 this reading records the `json_unescape` normalization and never returns the
 decoded text. Because spans between consecutive quotes partition a line, a
 stray prose quote cannot misalign a literal, and each level reads each
 character once. The reading only adds findings, and each judged string's
-literals are decoded once, on a decode node shared by every rule. The
+literals are decoded once for the inventory rules, on a decode node they
+share (a scan that also runs rules outside the inventory decodes them once more
+for those). The
 repository gate reads files as written: it still reports whatever a file's
 text matches as written, but not a finding that only this decoded reading
 makes, such as a synthetic detector fixture that tracker history records

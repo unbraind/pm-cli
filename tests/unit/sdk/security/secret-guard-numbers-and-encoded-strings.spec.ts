@@ -490,6 +490,35 @@ describe("an escaped JSON string is judged as the text it encodes (pm-rzojed)", 
     expect(decoded.allSpans).toHaveLength(1);
   });
 
+  it("skips only short decoded literals that no home-path view changes", () => {
+    const node = createSecretDecodedText(String.raw`"\n" "\u0025" "a\\b" "\u00e9" "\n1234567"`);
+    for (const rule of SECRET_RULES) Array.from(findSecretRuleMatches(rule, node.text, { decodeStrings: true, decoded: node }));
+    // A percent sign, a backslash or a non-ASCII character can change under a view, so it is judged however short.
+    expect(node.spans?.map(({ decoded }) => decoded.text)).toEqual(["%", "a\\b", "\u00e9", "\n1234567"]);
+  });
+
+  it("reports a short decoded literal that a home-path view lengthens into remaining encoding", () => {
+    const home = SECRET_RULES.find(({ mutationRule }) => mutationRule === "absolute_home_path")!;
+    // A fullwidth percent sign and four circled 25s fold to %25252525, still encoded after four passes.
+    const literal = `"\\n\uff05${"\u3255".repeat(4)}"`;
+    const decodedMatches = [...findSecretRuleMatches(home, literal, { decodeStrings: true })]
+      .filter(({ normalizations }) => normalizations?.includes("json_unescape"));
+    expect(decodedMatches).toEqual([expect.objectContaining({ index: 0, normalization_incomplete: true })]);
+  });
+
+  it("steps past empty matches of a custom pattern, by code point when the pattern reads code points", () => {
+    const rule = (regex: RegExp): SecretRule => ({ name: "empty-probe", mutationRule: "empty_probe", category: "credential", regex });
+    const indexes = (regex: RegExp, content: string) => [...findSecretRuleMatches(rule(regex), content)].map(({ index }) => index);
+    expect(indexes(/(?=OK)/g, "OK OK")).toEqual([0, 3]);
+    expect(indexes(/(?=\u{1F600})/gu, "\u{1F600}\u{1F600}")).toEqual([0, 2]);
+    expect(indexes(/(?=\u00e9)/gu, "\u00e9\u00e9")).toEqual([0, 1]);
+    expect(indexes(/$/gu, "a")).toEqual([1]);
+    // The decoded reading reaches a short literal for a custom rule, and that scan ends too.
+    expect([...findSecretRuleMatches(rule(/(?=OK)/g), String.raw`"\u004fK"`, { decodeStrings: true })]).toEqual([
+      { index: 0, normalizations: ["json_unescape"] },
+    ]);
+  });
+
   it("decodes each escaped span once per scan, in linear time", () => {
     const inputs = (size: number) => ["\"\\n12345678\"".repeat(size), `"${"\\n".repeat(size * 4)}"`, "\"\\n\"".repeat(size * 7)];
     expect(textRules("\"\\n12345678\"".repeat(15_000))).toEqual([]);

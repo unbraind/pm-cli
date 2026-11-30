@@ -453,14 +453,15 @@ const INVENTORY_RULES: ReadonlySet<SecretRule> = new Set<SecretRule>(SECRET_RULE
 
 /**
  * A text and, once read, the escaped JSON string literals in it with their
- * decoded texts, so every rule judging one string decodes it once. Nodes hang
+ * decoded texts, so the inventory rules judging one string share one decoding
+ * of it, and any other rules share another. Nodes hang
  * off the value they were made for, never off a table keyed by text, so no
  * lookup compares long strings and nothing outlives the caller's reference.
  */
 export interface SecretDecodedText {
   /** The text itself. */
   readonly text: string;
-  /** Escaped JSON string literals of the text whose decoded text can hold an inventory finding, decoded; read on first use. */
+  /** Escaped JSON string literals of the text whose decoded text can yield an inventory finding or warning, decoded; read on first use. */
   spans?: readonly DecodedSpan[];
   /** Every escaped JSON string literal of the text, decoded, for a rule outside the inventory; read on first use. */
   allSpans?: readonly DecodedSpan[];
@@ -606,20 +607,43 @@ function* decodedStringMatches(rule: SecretRule, node: SecretDecodedText, depth:
  * slash, `home`, a slash and a one-character account name (seven characters).
  * Every other inventory finding is longer (a private IPv4 address has at least
  * eight characters, a key-named finding a key, a separator and a value of at
- * least eight literal characters), so the inventory rules never judge shorter
- * decoded text. A rule outside the inventory carries no such minimum and
- * judges every decoded literal.
+ * least eight literal characters). Only the home-path views rewrite text
+ * before judging it, and they can lengthen it (a circled number folds to two
+ * digits), so a shorter decoded text is skipped only when no view changes it
+ * (see isViewInert): then it holds no finding and raises no incomplete
+ * inspection warning. A rule outside the inventory carries no such minimum
+ * and judges every decoded literal.
  */
 const SHORTEST_FINDING = 7;
 
 /**
- * The decoded literals a rule judges, read once per node: the inventory rules
- * share the spans long enough to hold one of their findings, and any other
- * rule reads every span, so the cutoff never narrows what a custom rule sees.
+ * Whether every home-path view leaves a text as it is: it is ASCII (which the
+ * Unicode fold keeps) without `%` (percent decoding) or a backslash (escape
+ * decoding).
+ */
+function isViewInert(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code > 0x7f || code === 0x25 || code === 0x5c) return false;
+  }
+  return true;
+}
+
+/** Whether an inventory rule can report anything in a decoded text (see SHORTEST_FINDING). */
+const mayHoldInventoryFinding = (decoded: string): boolean => decoded.length >= SHORTEST_FINDING || !isViewInert(decoded);
+/** Every decoded text, for a rule outside the inventory. */
+const judgeEveryDecodedText = (): boolean => true;
+
+/**
+ * The decoded literals a rule judges. Each list is read once per node: the
+ * inventory rules share the literals that can yield one of their findings or
+ * warnings, and any other rule reads every literal, so the cutoff never
+ * narrows what a custom rule sees. A scan mixing both kinds decodes the
+ * literals once for each list.
  */
 function decodedSpansFor(rule: SecretRule, node: SecretDecodedText): readonly DecodedSpan[] {
-  if (INVENTORY_RULES.has(rule)) return node.spans ??= decodedStringSpans(node.text, SHORTEST_FINDING);
-  return node.allSpans ??= decodedStringSpans(node.text, 0);
+  if (INVENTORY_RULES.has(rule)) return node.spans ??= decodedStringSpans(node.text, mayHoldInventoryFinding);
+  return node.allSpans ??= decodedStringSpans(node.text, judgeEveryDecodedText);
 }
 
 /** The decoded value of a span as a JSON string literal, or undefined when it is not one. */
@@ -631,13 +655,13 @@ function decodeJsonString(literal: string): string | undefined {
   }
 }
 
-/** The escaped JSON string literals of `text` that decode to at least `shortest` code units, decoded. */
-function decodedStringSpans(text: string, shortest: number): readonly DecodedSpan[] {
+/** The escaped JSON string literals of `text` whose decoded text `judged` keeps, decoded. */
+function decodedStringSpans(text: string, judged: (decoded: string) => boolean): readonly DecodedSpan[] {
   if (!text.includes("\\")) return [];
   const spans: DecodedSpan[] = [];
   for (const { start, end } of escapedStringSpans(text)) {
     const decoded = decodeJsonString(text.slice(start, end + 1));
-    if (decoded !== undefined && decoded.length >= shortest) spans.push({ start, decoded: createSecretDecodedText(decoded) });
+    if (decoded !== undefined && judged(decoded)) spans.push({ start, decoded: createSecretDecodedText(decoded) });
   }
   return spans;
 }
@@ -842,7 +866,7 @@ function* flatMatches(rule: SecretRule, content: string): Generator<SecretRuleMa
   // Only a rule with a literal minimum reads quoted pieces after a value, so only it ends
   // a value at the string it sits in (GH-1775); the lexer is created on first use.
   let lexer: StringLexer | undefined;
-  for (let found = regex.exec(content); found !== null; found = regex.exec(content)) {
+  for (let found = regex.exec(content); found !== null; found = nextMatch(regex, content, found)) {
     let match = found;
     if (rule.minimumLiteralLength !== undefined) {
       lexer ??= createStringLexer(content);
@@ -867,6 +891,19 @@ function* flatMatches(rule: SecretRule, content: string): Generator<SecretRuleMa
       yield* keysInsideRejectedValue(rule, inner, content, match, rescan === "deep");
     }
   }
+}
+
+/**
+ * The next match of a global pattern. An empty match leaves the cursor in
+ * place, so the scan steps past it as String.prototype.matchAll does: one code
+ * unit, or a whole surrogate pair when the pattern reads code points.
+ */
+function nextMatch(regex: RegExp, content: string, previous: RegExpExecArray): RegExpExecArray | null {
+  if (previous[0] === "") {
+    const codePoints = regex.unicode || regex.flags.includes("v");
+    regex.lastIndex = previous.index + (codePoints && (content.codePointAt(previous.index) ?? 0) > 0xffff ? 2 : 1);
+  }
+  return regex.exec(content);
 }
 
 /**
