@@ -3,6 +3,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rm,
@@ -11,7 +12,7 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { create as createTar } from "tar";
+import { create as createTar, list as listTar } from "tar";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   _testOnlyInstallSources,
@@ -475,6 +476,49 @@ describe("local npm package archives", () => {
     ).rejects.toThrow(/package\/ root/);
   });
 
+  it("counts a PAX-headed long path as one entry, so extended headers never consume the entry limit", async () => {
+    const longName = `${"a".repeat(140)}.js`;
+    const { archive, root } = await createPackageArchive(async (packageRoot) => {
+      await writeFile(path.join(packageRoot, longName), "long", "utf8");
+    });
+    const seen: Array<{ path: string; extended: boolean }> = [];
+    await listTar({
+      file: archive,
+      strict: true,
+      onEntry: (entry) => {
+        seen.push({ path: entry.path, extended: entry.extended !== undefined });
+      },
+    });
+    // The archive really carries a PAX header for the long path; tar applies it to the entry.
+    expect(seen).toContainEqual({ path: `package/${longName}`, extended: true });
+    const fileSystemEntries =
+      1 + (await readdir(path.join(root, "package"), { recursive: true })).length;
+    expect(seen).toHaveLength(fileSystemEntries);
+    const limits = (maxEntries: number) => ({
+      maxArchiveBytes: 1024 * 1024,
+      maxEntries,
+      maxExpandedBytes: 1024 * 1024,
+      maxEntryBytes: 1024 * 1024,
+    });
+    const extracted = await _testOnlyInstallSources.extractLocalPackageArchive(
+      archive,
+      limits(fileSystemEntries),
+    );
+    expect(
+      await readFile(
+        path.join(path.dirname(path.dirname(extracted.directory)), longName),
+        "utf8",
+      ),
+    ).toBe("long");
+    await extracted.cleanup();
+    await expect(
+      _testOnlyInstallSources.extractLocalPackageArchive(
+        archive,
+        limits(fileSystemEntries - 1),
+      ),
+    ).rejects.toThrow(/entry limit/);
+  });
+
   it("enforces entry and expanded-byte limits before extraction", async () => {
     const { archive } = await createPackageArchive();
     await expect(
@@ -547,21 +591,6 @@ describe("local npm package archives", () => {
       maxExpandedBytes: 100,
       maxEntryBytes: 100,
     };
-    const metaState = {
-      entries: 0,
-      expandedBytes: 0,
-      packageJsonEntries: 0,
-    };
-    _testOnlyInstallSources.validateLocalPackageArchiveEntry(
-      { meta: true } as never,
-      limits,
-      metaState,
-    );
-    expect(metaState).toEqual({
-      entries: 0,
-      expandedBytes: 0,
-      packageJsonEntries: 0,
-    });
     for (const entry of [
       { path: "package\\escape", type: "File", size: 0 },
       { path: "/package/escape", type: "File", size: 0 },

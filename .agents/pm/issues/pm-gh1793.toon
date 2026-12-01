@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[6]: "gh:1793",importers,merge,merge-driver,multi-agent,sdk
 created_at: "2026-11-28T13:31:59.328Z"
-updated_at: "2026-11-28T13:31:59.328Z"
+updated_at: "2026-12-01T19:44:20.729Z"
 author: "harness:claude-code"
 estimated_minutes: 480
 acceptance_criteria: "A fixture with two branches that each import the same external issue, one adding comments and status changes and the other a sync import, merges without conflict markers; the merged item carries both sides' comments, pm history --verify passes and a repeat import is a no-op; Add/add with different external identities or without importer provenance still refuses with today's message; The SDK exposes the identity rule so importer extensions declare their identity fields, and pm merge reconcile --dry-run names the rule it applied"
@@ -15,6 +15,8 @@ risk: high
 confidence: 60
 severity: medium
 expected_result: Two branches that import the same external issue merge field-aware with a verifiable history
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-mn4zas,related,"2026-12-01T19:44:20.411Z","harness:claude-code","cli:update:dep",detected
 comments[1]{created_at,author,text}:
   "2026-11-28T13:31:59.328Z","harness:claude-code","Duplicate check: searched 'merge driver add/add duplicate item identity importer'; no open or closed item owns same-identity add/add merges. Filed from GH-1793 on 2026-11-28; not in this session's PR (large feature)."
 body: ""

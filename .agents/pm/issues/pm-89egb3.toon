@@ -1,0 +1,24 @@
+id: pm-89egb3
+title: "Unknown-option recovery says a workspace-schema field flag exists on no command path, because the cross-command flag index reads only static contracts: pm close --escape-class reports declared_nowhere although update and create accept it"
+description: "Found 2026-12-01 while closing pm-64yye3. pm close <id> --escape-class scanner_finding --gate-evidence '<json>' is refused with option_scope declared_nowhere and 'this spelling exists nowhere in the command lexicon', and its next step says --escape-class is not declared on any command path. But escape_class and gate_evidence are workspace-schema fields (.agents/pm/schema/fields.json, cli flags --escape-class and --gate-evidence on context, create, list, search and update): pm update <id> --escape-class ... accepts them, and so does create. getCrossCommandFlagIndex (src/cli/commander-usage.ts) builds the lexicon from PM_CORE_COMMAND_NAMES through collectKnownLongFlags plus nested subcommand contract paths, so runtime schema field flags never enter it; a control flag that core contracts declare (pm close --add-tags) correctly reads declared_elsewhere. An agent following the refusal concludes the field cannot be set from the CLI at all, when the working recovery is pm update <id> --escape-class ... before close. Expected: the unknown-option scope and other-commands list read the same active flag surface the parser accepts, including runtime schema fields, so the refusal reads declared_elsewhere and names update and create (and the retry stays withheld because the value is a schema field, not a close flag). Duplicate check: searched unknown option declared_nowhere schema field flag lexicon; pm-wftvem (closed) routes project-schema KEYS in field refusals, pm-9ke7h9 (closed) added nested subcommand paths to the same index; nothing covers schema field flags in the unknown-option lexicon."
+type: Issue
+status: open
+priority: 2
+tags[5]: agent-ux,"area:cli","area:schema",contracts,error-recovery
+created_at: "2026-12-01T20:34:46.014Z"
+updated_at: "2026-12-01T20:34:46.014Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "pm close <id> --escape-class x is refused with option_scope declared_elsewhere and names update and create among the accepting paths; a flag that no core contract and no active schema field declares still reads declared_nowhere; the index reads schema fields from the same registry the parser uses, so a field removed with pm schema remove-field leaves the lexicon; a unit spec pins both directions"
+parent: pm-doxj
+risk: low
+confidence: high
+expected_result: Unknown-option refusals never claim a flag exists nowhere while a workspace-schema field declares it on another command
+actual_result: "pm close pm-64yye3 ... --escape-class scanner_finding is refused with option_scope declared_nowhere and 'this spelling exists nowhere in the command lexicon', while pm update pm-64yye3 --escape-class scanner_finding succeeds"
+dependencies[5]{id,kind,created_at,author,source_kind,author_source}:
+  pm-64yye3,discovered_from,"2026-12-01T20:34:46.014Z","harness:claude-code","cli:create:dep",detected
+  pm-9ke7h9,related,"2026-12-01T20:34:46.014Z","harness:claude-code","cli:create:dep",detected
+  pm-jw0fzv,related,"2026-12-01T20:34:46.014Z","harness:claude-code","cli:create:dep",detected
+  pm-oehf5s,related,"2026-12-01T20:34:46.014Z","harness:claude-code","cli:create:dep",detected
+  pm-wftvem,related,"2026-12-01T20:34:46.014Z","harness:claude-code","cli:create:dep",detected
+body: ""

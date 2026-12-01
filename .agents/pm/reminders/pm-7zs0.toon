@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[3]: "area:release",living-map,reliability
 created_at: "2026-06-07T10:24:45.889Z"
-updated_at: "2026-11-29T18:01:52.227Z"
+updated_at: "2026-12-01T19:46:01.128Z"
 reminders[1]{at,text}:
   "2026-11-16T07:00:00.000Z",Independently verify the current UTC-day automatic release or guarded skip and the latest merged delivery. Require at most one automatic daily identity while allowing explicit manual triggers. Check npm latest and GitHub advertisement plus npm/npx/Bun/bunx and fresh Sentry/telemetry. Inspect and preserve any active publication child before recovery; older successful recoveries do not prove today's release. Retain original reliability failures and schedule the following daily check even when this occurrence cannot complete.
 events[1]{start_at,end_at,title,recurrence{freq}}:
@@ -98,7 +98,7 @@ dependencies[15]:
     author: "harness:claude-code"
     source_kind: "cli:update:dep"
     author_source: detected
-comments[277]:
+comments[278]:
   - created_at: "2026-06-10T14:44:30.277Z"
     author: maintainer-agent
     text: "2026-06-10 daily auto-release (scheduled run 27258655654, 06:50Z) FAILED at sentry-telemetry-gate: PM-CLI-1J 'CommandError: {' — a CommandError whose message was the raw guided-error JSON envelope (code tracker_not_initialized) thrown by an ephemeral temp-dir script (readPmItemsForUpsert, source no longer on disk; 2 events 2026-06-09T21:34Z). Gate classifier fix already landed in PR #197 (fba75fb0, merged 11:34Z, adds 'tracker_not_initialized' to KNOWN_EXPECTED_HANDLED_CLI_ISSUE_PATTERNS) but AFTER the scheduled run. Recovery: resolved PM-CLI-1J in Sentry + re-dispatched auto-release.yml with push=true (run 27284359777). Will verify v2026.6.10 npm publish before closing."
@@ -936,6 +936,9 @@ comments[277]:
   - created_at: "2026-11-29T18:01:52.226Z"
     author: "harness:claude-code"
     text: "Correction to the 2026-11-29T16:05:30Z comment, whose Sentry time '16:2xZ' was a placeholder. That check ran shortly before the comment was written, at about 16:04Z. Re-checked at 2026-11-29T18:01:50Z: Sentry project pm-cli shows 0 unresolved issues over 14 days (query is:unresolved, statsPeriod=14d)."
+  - created_at: "2026-12-01T19:46:01.127Z"
+    author: "harness:claude-code"
+    text: "Release health 2026-12-01: shipped v2026.12.1 after two blocks; one release, one tag. (1) The 03:45Z morning_dispatcher run 46570783369 stopped at the dependency advisory gate on GHSA-ghv9-86vm-4v8m (critical, cross-spawn <7.1.0), published 02:58Z, about 45 minutes before the run; blocker GH-1806 opened. The fix (cross-spawn 7.1.2 plus a pnpm override, pm-0fffm9) merged in PR #1807 as 5bcfbecbd. (2) Closing GH-1806 started blocker_retry run 46621914913, which tagged v2026.12.1 on 1ce339e59; Release run 46627980289 attempt 1 failed before publish because 'Prepublication Bun bootstrap (macos-latest)' was never acquired by a hosted runner (macOS arm64 capacity), so the retry run reported failure and the bot reopened GH-1806. Nothing had been published, so a failed-jobs rerun was safe: attempt 2 passed all 14 jobs including 9 registry acceptance legs; npm 2026.12.1 published 11:52:52Z, GitHub Latest 11:56:48Z, npx and bunx resolve 2026.12.1. GH-1806 was closed again at 19:32Z; that issues run 46727417434 took the resolved-issue retry skip, so no second release. Lesson: a 'job was not acquired by Runner' cancellation is hosted capacity, not code. Watch item for 2026-12-02: three minimatch advisories published 18:00-18:07Z (GHSA-cf2h-pxjq-68xw high, GHSA-hqmv-qgp3-jx75, GHSA-c859-jr93-m5j4) make the advisory gate refuse main; pm-64yye3 raises the floor to 11.0.8 and must merge before the 03:45Z dispatch."
 notes[12]:
   - created_at: "2026-07-02T06:41:55.766Z"
     author: claude-code-agent

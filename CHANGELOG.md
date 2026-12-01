@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- Adopt tar 8.0.4 for GHSA-25mm-r35j-6hgm, the first runtime-closure advisory fixed only in a tar major ([pm-tiwlde](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-tiwlde.toon))
+- Adopt minimatch 11.0.8+ for GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 and GHSA-hqmv-qgp3-jx75 before they block the 2026-12-02 cut ([pm-64yye3](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-64yye3.toon))
+
 ## 2026.12.1 - 2026-12-01
 
 ### Fixed

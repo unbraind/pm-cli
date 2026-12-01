@@ -1,0 +1,64 @@
+id: pm-tiwlde
+title: "Adopt tar 8.0.4 for GHSA-25mm-r35j-6hgm, the first runtime-closure advisory fixed only in a tar major"
+description: "GHSA-25mm-r35j-6hgm / CVE-2026-140252 (high, published 2026-12-01T19:27Z): node-tar UnpackSync never completes sync-stream extraction after a failing entry (PEND/UNPEND imbalance), for tar >=7.5.22 <8.0.0; the only fix is tar 8.0.0. pm-cli pins tar 7.5.23 as a RUNTIME dependency: src/sdk/extension/install-sources.ts validates and extracts local npm package archives with the async list() and extract() commands, so the vulnerable UnpackSync path is not reached, but tar ships in the staged runtime closure and the dependency advisory gate never waives a package the published artifact installs (pm-3mdmtd), so the gate refused main within minutes of publication and would stop the 2026-12-02 03:45Z cut. tar 8 is a rewrite on web streams: zero dependencies (tar 7 pulled minipass, minizlib, chownr, yallist and @isaacs/fs-minipass), engines node >=22 (pm-cli requires >=22.18.0), v7 option aliases kept (onReadEntry -> onEntry), and ReadEntry no longer has a meta flag because PAX and GNU long-name headers are applied to the entry they describe and are never surfaced. Duplicate check: searched tar 8, tar major and node-tar advisory; pm-rnrefn (closed) adopted 7.5.23, nothing covers the 8.x major."
+type: Chore
+status: closed
+priority: 0
+tags[5]: "area:extensions","area:release",dependencies,security,supply-chain
+created_at: "2026-12-01T19:55:18.595Z"
+updated_at: "2026-12-01T20:33:49.030Z"
+closed_at: "2026-12-01T20:33:47.502Z"
+completed_at: "2026-12-01T20:33:47.502Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "package.json pins tar 8.0.4 and runtime-dependencies.json is re-applied, so runtime-lock check passes and the closure drops tar 7's five dependencies; install-sources.ts compiles against tar 8 types (no ReadEntry.meta, onEntry spelled canonically); a real archive whose long path forces a PAX header extracts with the entry count equal to its filesystem entries and fails at one entry fewer; the dependency advisory gate, the package artifact gate and the extension install specs pass; the built CLI installs a local .tgz and refuses an escaping archive under both Node and Bun."
+parent: pm-qwoy
+risk: medium
+confidence: high
+resolution: "package.json pins tar 8.0.4 and runtime-dependencies.json is re-applied (34 runtime packages; tar 7's minipass, minizlib, chownr, yallist and @isaacs/fs-minipass are gone). install-sources.ts drops the ReadEntry.meta skip, which tar 8 removed because PAX and GNU long-name headers are applied to the entry they describe, and spells the list() callback onEntry. The synthetic meta-entry assertion is replaced by a real-archive spec: a long path that forces a PAX header extracts at an entry limit equal to the filesystem entry count and fails at one fewer. docs/DEVELOPMENT_DEPENDENCY_SECURITY.md records the advisory and the migration."
+expected_result: "tar 8.0.4 is the only tar in the lockfile and runtime closure, the advisory gate passes, and local archive installs behave the same on Node and Bun"
+actual_result: "pnpm why tar -r lists only 8.0.4; runtime-lock check and the package artifact gate pass (distribution 18,625,283 bytes); linked tests pass (extension-install-security, runtime-lock and package-distribution specs, 73 tests; advisory gate verdict pass over 520 packages); the coverage suite passes at 100/100/100/100 and pnpm quality:static passes end to end. The built CLI installs an npm-packed extension with a 134-character file name and refuses an archive containing package/../escape.txt (exit 2, nothing written outside) on node v26.13.1 and bun 1.4.3"
+dependencies[5]{id,kind,created_at,author,source_kind,author_source}:
+  pm-3mdmtd,related,"2026-12-01T19:55:18.595Z","harness:claude-code","cli:create:dep",detected
+  pm-64yye3,related,"2026-12-01T19:55:18.595Z","harness:claude-code","cli:create:dep",detected
+  pm-6ixn,implements,"2026-12-01T19:55:18.595Z","harness:claude-code","cli:create:dep",detected
+  pm-7zs0,related,"2026-12-01T19:55:18.595Z","harness:claude-code","cli:create:dep",detected
+  pm-rnrefn,related,"2026-12-01T19:55:18.595Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-01T19:55:33.007Z","harness:claude-code","Evidence 2026-12-01 ~19:55Z: (1) Typecheck: only error against tar 8 was install-sources.ts TS2339 'meta' does not exist on ReadEntry; removed the guard and renamed onReadEntry to onEntry; pnpm typecheck (all four tsconfigs) passes. (2) A tar 8 probe confirmed a 151-character path is written with a PAX header that list() applies to the entry (entry.extended set) and never surfaces: three entries for a directory plus two files. The old spec fed a synthetic { meta: true } entry; it is replaced by a real-archive spec that pins the entry count to the filesystem count and fails at one fewer. (3) node scripts/release/runtime-lock.mjs apply: 34 runtime packages, tar's five v7 dependencies gone. pnpm quality:package-artifact passes: distribution 18,625,283 bytes under the 20,000,000 ceiling. (4) Built-CLI E2E in sandboxed trackers (PM_PATH/PM_GLOBAL_PATH under the scratch directory, telemetry disabled): an npm-packed extension with a 134-character file name installs and lists on node v26.13.1 and bun 1.4.3, and the long file is extracted; a python-crafted archive with package/../escape.txt is refused on both runtimes with 'Local package archive contains an escaping path' (exit 2) and nothing is written outside. (5) pnpm quality:dependencies passes: advisory gate verdict pass over 520 packages."
+files[5]{path,scope}:
+  package.json,project
+  pnpm-lock.yaml,project
+  runtime-dependencies.json,project
+  src/sdk/extension/install-sources.ts,project
+  tests/unit/extensions/extension-install-security.spec.ts,project
+tests[3]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/extensions/extension-install-security.spec.ts tests/unit/scripts/runtime-lock.spec.ts tests/unit/scripts/package-distribution.spec.ts,project,"harness:claude-code","2026-12-01T19:55:32.026Z",local_mutation,fix/minimatch-advisories
+  node scripts/release/dependency-advisories/gate.mjs,project,"harness:claude-code","2026-12-01T19:55:32.026Z",local_mutation,fix/minimatch-advisories
+  node scripts/release/runtime-lock.mjs check,project,"harness:claude-code","2026-12-01T19:55:32.026Z",local_mutation,fix/minimatch-advisories
+test_runs[1]:
+  - run_id: test-local-mx55idb2-eipw9h
+    kind: test
+    status: passed
+    started_at: "2026-12-01T20:29:39.442Z"
+    finished_at: "2026-12-01T20:30:13.213Z"
+    recorded_at: "2026-12-01T20:30:13.213Z"
+    passed: 3
+    failed: 0
+    skipped: 0
+    executions[3]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test tests/unit/extensions/extension-install-security.spec.ts tests/unit/scripts/runtime-lock.spec.ts tests/unit/scripts/package-distribution.spec.ts,schema,schema,source,local_source_ref
+      node scripts/release/dependency-advisories/gate.mjs,schema,schema,source,local_source_ref
+      node scripts/release/runtime-lock.mjs check,schema,schema,source,local_source_ref
+docs[1]{path,scope}:
+  docs/DEVELOPMENT_DEPENDENCY_SECURITY.md,project
+close_reason: tar 8.0.4 adopted in the runtime closure; the advisory gate passes again
+escape_class: scanner_finding
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-tiwlde
+  gate_id: dependency-advisories
+  negative_control: "Run node scripts/release/dependency-advisories/gate.mjs with tar 7.5.23 resolved (main at 1ce339e59 after 2026-12-01T19:27Z): it refuses tar@7.5.23 for GHSA-25mm-r35j-6hgm; with tar 8.0.4 it returns verdict pass. In the spec, removing one slot from the entry limit makes the PAX-headed archive fail with the entry-limit refusal"
+  local_checks[4]: node scripts/release/dependency-advisories/gate.mjs,node scripts/run-tests.mjs test tests/unit/extensions/extension-install-security.spec.ts tests/unit/scripts/runtime-lock.spec.ts tests/unit/scripts/package-distribution.spec.ts,"pnpm quality:package-artifact",built-CLI local archive install and escape refusal under node and bun
+  hosted_checks[2]: Gates (coverage),Gates (static)
+body: ""

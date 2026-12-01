@@ -248,6 +248,43 @@ inferred, which hid the real cause (a non-empty registry id list); read
 `.cache/dependency-security/receipt.json` before treating that message as a
 feed outage.
 
+## December 1, 2026 advisories: cross-spawn, minimatch and tar
+
+Three advisory events reached the gate on one day. Each was refused within
+hours of publication, before any daily release could carry it.
+
+- [pm-0fffm9](../.agents/pm/chores/pm-0fffm9.toon):
+  [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)
+  (critical, `cross-spawn` before 7.1.0 runs arbitrary commands on Windows
+  when it spawns a batch file) stopped that morning's release run. The pinned
+  development dependency moved to 7.1.2, and an override of
+  `>=7.1.2 <8.0.0` moves the ESLint and MCP client copies with it.
+- [pm-64yye3](../.agents/pm/chores/pm-64yye3.toon):
+  [GHSA-cf2h-pxjq-68xw](https://github.com/advisories/GHSA-cf2h-pxjq-68xw)
+  (high, quadratic compile time for long wildcard patterns),
+  [GHSA-hqmv-qgp3-jx75](https://github.com/advisories/GHSA-hqmv-qgp3-jx75)
+  (the global pattern cache retains large expansions) and
+  [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4)
+  (`minimatch.escape()` output matches more or less than its input) all
+  affect `minimatch` 11.0.3. The override floor rises from 11.0.1 to 11.0.8,
+  which fixes all three; the ESLint and Stryker paths remain
+  development-only.
+- [pm-tiwlde](../.agents/pm/chores/pm-tiwlde.toon):
+  [GHSA-25mm-r35j-6hgm](https://github.com/advisories/GHSA-25mm-r35j-6hgm)
+  (high, `UnpackSync` never completes after a failing entry) affects `tar`
+  7.5.22 and every later 7.x release; only tar 8 fixes it. `tar` is a runtime
+  dependency: local package archive installs validate entries with the async
+  `list()` and extract with the async `extract()`, so the synchronous path was
+  never reached. The gate never waives a package that the published artifact
+  installs, so the fix is the major upgrade. tar 8 has no dependencies, which
+  removes five packages from the staged runtime closure, and it requires
+  Node.js 22, which pm-cli already does. PAX and GNU long-name headers are
+  applied to the entry they describe and are no longer surfaced, so the entry
+  validator dropped its metadata-entry skip. A real archive whose long path
+  forces a PAX header is now pinned to count one entry per filesystem entry.
+  The built CLI installs such an archive and refuses an escaping one under
+  both Node.js and Bun.
+
 ## CodSpeed 6.1.0 patch
 
 CodSpeed's declared dependency previously resolved Axios 1.19.0, and both

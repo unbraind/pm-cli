@@ -932,7 +932,6 @@ function validateLocalPackageArchiveEntry(
   limits: LocalPackageArchiveLimits,
   state: { entries: number; expandedBytes: number; packageJsonEntries: number },
 ): void {
-  if (entry.meta) return;
   state.entries += 1;
   if (state.entries > limits.maxEntries) {
     failLocalPackageArchive(
@@ -1014,7 +1013,7 @@ async function extractLocalPackageArchive(
       file: archivePath,
       strict: true,
       maxDecompressionRatio: 100,
-      onReadEntry: (entry) => {
+      onEntry: (entry) => {
         if (validationError !== undefined) return;
         try {
           validateLocalPackageArchiveEntry(entry, limits, state);
