@@ -62,10 +62,19 @@ describe("unknown-option lexicon scope contract", () => {
     expect(context.unknownOptionOtherCommands?.[0]).toBe("item files lookup");
   });
 
-  it("names no same-family subcommand when the unknown option precedes any command", async () => {
+  it("names the accepting leaf from the index when the unknown option precedes any command", async () => {
     process.argv = ["node", "pm", "--decision-depth", "2"];
     const context = await resolveCommanderUsageContext({ message: "unknown option '--decision-depth'" }, createPmCliProgram("test"), new Map());
-    expect(context.unknownOptionOtherCommands ?? []).not.toContain(undefined);
+    expect(context.unknownOptionScope).toBe("declared_elsewhere");
+    expect(context.unknownOptionOtherCommands).toEqual(["item files lookup"]);
+  });
+
+  it("gives the packages alias the same leaf-first guidance as package (cubic review)", async () => {
+    for (const root of ["package", "packages"]) {
+      process.argv = ["node", "pm", root, "--fields", "name"];
+      const context = await resolveCommanderUsageContext({ message: "unknown option '--fields'" }, createPmCliProgram("test"), new Map());
+      expect(context.unknownOptionOtherCommands?.[0]).toMatch(/^package /u);
+    }
   });
 
   it("fails the negative control when a known flag is treated as undeclared", async () => {

@@ -968,6 +968,10 @@ describe("pm cli error guidance context plumbing", () => {
     // An invocation that asks for JSON keeps it when the domain allows json (Codex review round 5).
     expect(enumRefusal("List --format must be one of csv|json", ["list", "--format", "invalid", "--json"]).examples?.[0]).toBe("pm list --format json --json");
     expect(enumRefusal("List --format must be one of csv|json", ["list", "--format", "invalid"]).examples?.[0]).toBe("pm list --format csv");
+    // --json as another option's value is not the JSON output flag (cubic review).
+    expect(enumRefusal("List --format must be one of csv|json", ["list", "--assignee", "--json", "--format", "invalid"], { field: "format" }).examples?.[0]).toBe(
+      "pm list --assignee --json --format csv",
+    );
     // A producer flag bound to an unreadable argv (an unknown option leaves arities ambiguous) withholds the retry.
     expect(enumRefusal("Value must be one of brief|full", ["context", "--bogus-flag", "--depth", "invalid"], { field: "depth" }).examples?.[0]).toBe(
       "pm context --help",

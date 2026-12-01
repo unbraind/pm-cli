@@ -1445,7 +1445,9 @@ function buildAllowedValueRetryCommand(
   if (!Array.isArray(args) || refusedFlag === undefined || allowedValues.length === 0) return undefined;
   const operand = locateRefusedOperand(args, binding, refusedFlag);
   if (operand === undefined || !isRewritableOperand(operand, allowedValues)) return undefined;
-  const replacement = args.includes("--json") && allowedValues.includes("json") ? "json" : allowedValues[0]!;
+  // Only a parsed --json option asks for JSON; the same text as another option's value does not (cubic review).
+  const jsonRequested = [...(scanOptionTokens(args, binding.commandPath)?.values() ?? [])].some((option) => option.flag === "--json");
+  const replacement = jsonRequested && allowedValues.includes("json") ? "json" : allowedValues[0]!;
   const nextArgs = [...args];
   if (operand.attached) nextArgs[operand.index] = `${operand.spelling}=${replacement}`;
   else nextArgs[operand.index + 1] = replacement;

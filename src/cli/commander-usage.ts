@@ -547,7 +547,8 @@ function findOtherCommandsForFlag(
  */
 function sameFamilySubcommandsForFlag(unknownOption: string, currentCommand: string | undefined): string[] {
   if (currentCommand === undefined) return [];
-  const root = resolvePmCommandOperation(currentCommand).split(" ", 1)[0];
+  // packages is Commander's alias of package, whose lifecycle paths carry the nested flag tables.
+  const root = resolvePmCommandOperation(currentCommand).split(" ", 1)[0]!.replace(/^packages$/u, "package");
   const flag = normalizeLongFlag(unknownOption);
   return listNestedSubcommandFlagContractPaths().filter(
     (path) => path.split(" ", 1)[0] === root && collectKnownLongFlags(path).includes(flag),
