@@ -62,6 +62,12 @@ describe("unknown-option lexicon scope contract", () => {
     expect(context.unknownOptionOtherCommands?.[0]).toBe("item files lookup");
   });
 
+  it("names no same-family subcommand when the unknown option precedes any command", async () => {
+    process.argv = ["node", "pm", "--decision-depth", "2"];
+    const context = await resolveCommanderUsageContext({ message: "unknown option '--decision-depth'" }, createPmCliProgram("test"), new Map());
+    expect(context.unknownOptionOtherCommands ?? []).not.toContain(undefined);
+  });
+
   it("fails the negative control when a known flag is treated as undeclared", async () => {
     const known = await resolveScope("--command");
     expect(known.unknownOptionScope).not.toBe("declared_nowhere");

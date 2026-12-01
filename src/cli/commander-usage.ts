@@ -522,7 +522,7 @@ function findOtherCommandsForFlag(
   }
   const normalizedCurrent = currentCommand?.trim().toLowerCase();
   const currentFlags = new Set(collectKnownLongFlags(normalizedCurrent));
-  return [...new Set([...sameFamilySubcommandsForFlag(unknownOption, normalizedCurrent), ...commands
+  const ranked = commands
     .filter((command) => command !== normalizedCurrent)
     .map((command) => ({
       command,
@@ -535,12 +535,13 @@ function findOtherCommandsForFlag(
         ? right.sharedFlagCount - left.sharedFlagCount
         : left.command.localeCompare(right.command),
     )
-    .map(({ command }) => resolvePmCommandAlias(command)?.canonical ?? command)])];
+    .map(({ command }) => command);
+  return [...new Set([...sameFamilySubcommandsForFlag(unknownOption, normalizedCurrent), ...ranked].map((command) => resolvePmCommandAlias(command)?.canonical ?? command))];
 }
 
 /**
- * The current command's own subcommands that declare the flag, canonical and
- * first: a flag moved off a parent (files --scope) names its leaf (item files
+ * The current command's own subcommands that declare the flag, in
+ * contract-table order and first (the caller maps them to canonical paths): a flag moved off a parent (files --scope) names its leaf (item files
  * lookup) ahead of unrelated commands that share the spelling (Codex review
  * round 5 of PR #1807).
  */
@@ -548,10 +549,9 @@ function sameFamilySubcommandsForFlag(unknownOption: string, currentCommand: str
   if (currentCommand === undefined) return [];
   const root = resolvePmCommandOperation(currentCommand).split(" ", 1)[0];
   const flag = normalizeLongFlag(unknownOption);
-  return listNestedSubcommandFlagContractPaths()
-    .filter((path) => path.split(" ", 1)[0] === root && collectKnownLongFlags(path).includes(flag))
-    .sort((left, right) => left.localeCompare(right))
-    .map((path) => resolvePmCommandAlias(path)?.canonical ?? path);
+  return listNestedSubcommandFlagContractPaths().filter(
+    (path) => path.split(" ", 1)[0] === root && collectKnownLongFlags(path).includes(flag),
+  );
 }
 
 function rewriteUnknownOptionArgv(

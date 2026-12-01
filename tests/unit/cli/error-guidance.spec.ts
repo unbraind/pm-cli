@@ -1010,6 +1010,10 @@ describe("pm cli error guidance context plumbing", () => {
       "pm context --section hierarchy --json",
     );
     expect(enumRefusal("Context --section must be one of hierarchy|blockers", ["context", "--section", "oops", "blockers"]).examples?.[0]).toBe("pm context --help");
+    // Without a command path a switch read by the root grammar never binds an operand.
+    expect(enumRefusal("Value must be one of a|b", ["--quiet", "oops"], { flag: "--quiet" }).examples?.join(" ")).not.toContain("--quiet a");
+    // An argv with no command token at all reads the flag with the root grammar only.
+    expect(enumRefusal("Value must be one of a|b", ["--quiet"], { flag: "--quiet" }).examples?.join(" ")).not.toContain("--quiet a");
     // A markdown-style key: value operand is structured too (cubic review round 3).
     expect(enumRefusal("--add shared_host_safe must be one of true|false", ["test", "pm-a1", "--add", "command: npm test\nshared_host_safe: bogus"]).examples?.[0]).toBe(
       "pm test --help",
