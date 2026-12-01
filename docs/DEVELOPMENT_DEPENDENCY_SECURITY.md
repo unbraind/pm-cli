@@ -298,9 +298,11 @@ hours of publication, before any daily release could carry it.
     footer would install, although tar 7 refused it.
   - tar 8's strict `Parser` checks every entry against the entry, size and
     path limits, and stops early when a limit is exceeded.
-  - After the tar end of archive, only zero bytes are allowed. tar 8 stops at
-    a lone zero block, while tar 7 read past it, so a later file would
-    otherwise be left out of the installed package without notice.
+  - After the last complete entry, only zero bytes are allowed. tar 8 stops
+    at a lone zero block, while tar 7 read past it, so a later file would
+    otherwise be left out of the installed package without notice. A
+    trailing PAX or GNU header with no entry after it is refused for the same
+    reason: extraction would drop it.
   - The decompression ratio is at most 100. While streaming, it is judged
     against the whole archive, because tar 8's running ratio over the chunks
     read so far refused a valid archive whose compressible content came first.

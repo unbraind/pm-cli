@@ -1046,9 +1046,10 @@ function contentEndOf(chunk: Uint8Array): number {
  *   padding;
  * - a strict tar parse whose entries pass the archive limits, which also ends
  *   the pass early for an oversized archive;
- * - only zero bytes after the tar end of archive, so content after a lone zero
- *   block, which tar 8 stops before but tar 7 read, is refused rather than
- *   silently left out of the installed package;
+ * - only zero bytes after the last complete entry, so content after a lone zero
+ *   block (tar 8 stops before it, tar 7 read it) and a trailing PAX or GNU
+ *   header with no entry are refused rather than silently left out of the
+ *   installed package;
  * - the decompression ratio judged against the whole archive while streaming
  *   and against the compressed bytes the gzip stream consumed at the end.
  */
@@ -1082,7 +1083,9 @@ async function inspectLocalPackageArchive(
       if (event.type === "entry") {
         validateLocalPackageArchiveEntry(event.entry, limits, state);
       }
-      if (event.type === "end") endOfArchive = parser.offset;
+      // The end of the last complete non-meta entry: a PAX or GNU header with no
+      // entry after it is content that extraction would drop, so it counts as data.
+      if (event.type === "end") endOfArchive = parser.position;
     }
   };
   const consume = (chunk: Uint8Array): void => {

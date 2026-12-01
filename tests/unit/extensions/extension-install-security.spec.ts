@@ -612,6 +612,27 @@ describe("local npm package archives", () => {
     );
     await expect(extract(loneZero)).rejects.toThrow(/after its end of archive/);
 
+    // A PAX header cut from a real long-path archive, with no entry after it: extraction drops it.
+    const paxDir = await mkdtemp(path.join(root, "pax-"));
+    const longName = `package/${"p".repeat(140)}.js`;
+    await mkdir(path.join(paxDir, "package"));
+    await writeFile(path.join(paxDir, longName), "pax", "utf8");
+    const paxTar = await rawTar(paxDir, [longName]);
+    expect(String.fromCharCode(paxTar[156]!)).toBe("x");
+    const paxSize = Number.parseInt(paxTar.toString("ascii", 124, 136).replace(/\0.*$/su, "").trim(), 8);
+    const danglingPax = paxTar.subarray(0, 512 + Math.ceil(paxSize / 512) * 512);
+    const trailingMeta = await write(
+      "trailing-pax.tgz",
+      gzipSync(Buffer.concat([body, danglingPax, Buffer.alloc(1024)])),
+    );
+    await expect(extract(trailingMeta)).rejects.toThrow(/after its end of archive/);
+    // The same package with its own end of archive still installs.
+    const terminated = await extract(
+      await write("terminated.tgz", gzipSync(Buffer.concat([body, Buffer.alloc(1024)]))),
+    );
+    expect(terminated.package).toBe("@example/pm-archive-demo");
+    await terminated.cleanup();
+
     const padded = await extract(
       await write("zero-padded.tgz", Buffer.concat([listed, Buffer.alloc(64)])),
     );
