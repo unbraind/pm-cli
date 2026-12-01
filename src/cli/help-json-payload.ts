@@ -11,6 +11,7 @@ import {
   resolvePmCommandAlias,
   resolvePmCommandOperation,
 } from "../sdk/cli-contracts.js";
+import { hasCoreInheritedFlagSurface } from "../sdk/cli-contracts/flag-contracts.js";
 import {
   commandOptionFlagLabel,
   resolveCommandOptionPolicyState,
@@ -645,8 +646,8 @@ function buildPositionalActionHelpProjection(
 
 /**
  * Host flags the command inherits beyond its own options: an extension-created
- * command's (pm-gh1666), or, on a core path with a flag contract, the rows
- * `pm contracts --command <command>` publishes (pm-6vk110). A core command an
+ * command's (pm-gh1666), or, on a core path `hasCoreInheritedFlagSurface`
+ * admits, the rows `pm contracts --command <command>` publishes (pm-6vk110). A core command an
  * extension augments is still a core path. The root lists the host flags as
  * its own options.
  */
@@ -659,7 +660,7 @@ function inheritedHelpOptions(
   if (isExtensionCreatedCommand(targetCommand)) {
     return extensionDescriptor === undefined ? {} : { inherited_options: buildExtensionInheritedHelpOptionSummaries(extensionDescriptor) };
   }
-  return commandPath !== undefined && hasSubcommandFlagContractsForCommand(commandPath)
+  return commandPath !== undefined && hasCoreInheritedFlagSurface(commandPath)
     ? { inherited_options: buildCoreInheritedHelpOptionSummaries(commandPath, options) }
     : {};
 }

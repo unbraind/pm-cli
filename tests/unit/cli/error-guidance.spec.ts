@@ -15,6 +15,13 @@ import {
 import { PmCliError } from "../../../src/core/shared/errors.js";
 import { projectLeanRecoveryPayload } from "../../../src/sdk/cli-contracts/agent-output-contracts.js";
 
+/** Format an enum refusal with a recovery built from the given invocation (pm-s1fw0x). */
+const enumRefusal = (message: string, normalizedArgs: string[], extra: Record<string, unknown> = {}) =>
+  formatPmCliErrorForJson(message, 2, {
+    ...extra,
+    recovery: { normalized_args: normalizedArgs, provided_fields: normalizedArgs.filter((token) => token.startsWith("--")).map((token) => token.split("=", 1)[0]!) },
+  });
+
 describe("pm cli error guidance context plumbing", () => {
   it("keeps close-evidence headlines actionable without cutting a flag (GH-1693)", () => {
     const message = "Cannot close pm-example: missing resolution (--resolution), expected_result (--expected-result), actual_result (--actual-result).";
@@ -916,11 +923,6 @@ describe("pm cli error guidance context plumbing", () => {
   });
 
   it("binds an enum retry to the refused operand only, and withholds it when the binding is missing or ambiguous (pm-s1fw0x)", () => {
-    const enumRefusal = (message: string, normalizedArgs: string[], extra: Record<string, unknown> = {}) =>
-      formatPmCliErrorForJson(message, 2, {
-        ...extra,
-        recovery: { normalized_args: normalizedArgs, provided_fields: normalizedArgs.filter((token) => token.startsWith("--")).map((token) => token.split("=", 1)[0]!) },
-      });
     // The reported corruption: the first value flag was the tracker selector, so the example became pm --pm-path brief context --depth invalid.
     const selected = enumRefusal("Context --depth must be one of brief|full", ["--pm-path", "/selected", "context", "--depth", "invalid"]);
     expect(selected.examples?.[0]).toBe("pm --pm-path /selected context --depth brief");
@@ -942,6 +944,10 @@ describe("pm cli error guidance context plumbing", () => {
     expect(enumRefusal("Context --depth must be one of brief|full", ["context", "--", "--depth", "invalid"]).examples).toEqual(contractGuidance);
     // A message naming only a host option never binds it.
     expect(enumRefusal("--pm-path must be one of a|b", ["--pm-path", "/selected", "context"]).examples).toEqual(contractGuidance);
+  });
+
+  it("withholds or narrows enum retries for declared domains, ambiguous names, structured operands and aliases (pm-s1fw0x review rounds)", () => {
+    const contractGuidance = ["pm context --help", "pm contracts --command context --flags-only --json"];
     // A producer-declared domain withholds the prose-derived retry even when the flag is bound (PR #1696).
     const declared = formatPmCliErrorForJson("Context --depth must be one of brief|full", 2, {
       flag: "--depth",
@@ -968,10 +974,27 @@ describe("pm cli error guidance context plumbing", () => {
     expect(enumRefusal("Value must be one of alpha|beta", ["list", "--tags", "bogus"], { flag: "--tag" }).examples?.[0]).toBe("pm list --tags alpha");
     // A switch occurrence has no operand to rewrite.
     expect(enumRefusal("Value must be one of alpha|beta", ["list", "--full", "--json"], { flag: "--full" }).examples?.[0]).toBe("pm list --help");
+    // A quoted rejected value is not a flag name: --limit inside the quotes never binds (Codex review round 3).
+    const groupBy = ["aggregate", "--group-by=--limit", "--limit=2"];
+    const quoted = 'Aggregate group fields must be one of priority|status; received "--limit"';
+    expect(enumRefusal(quoted, groupBy).examples?.[0]).toBe("pm aggregate --help");
+    // The producer's field binds --group-by and leaves --limit=2 unchanged.
+    expect(enumRefusal(quoted, groupBy, { field: "groupBy" }).examples?.[0]).toBe("pm aggregate --group-by=priority --limit=2");
+    // The contract example names a path the catalog accepts: the lifecycle init for scaffold, context next for ctx next.
+    expect(enumRefusal("Value must be one of toon|json", ["package", "scaffold", "target", "--output-format", "xml"]).examples?.[1]).toBe(
+      'pm contracts --command "package init" --flags-only --json',
+    );
+    expect(enumRefusal("Value must be one of brief|full", ["ctx", "next", "--limit", "x"]).examples?.[1]).toBe(
+      'pm contracts --command "context next" --flags-only --json',
+    );
     // A value-taking flag that ends the argv has no operand, so the formatter withholds instead of throwing.
     expect(enumRefusal("Context --depth must be one of brief|full", ["context", "--depth"]).examples?.[0]).toBe("pm context --help");
     // A structured operand keeps the refused value in one field, so it is never replaced whole (Codex review round 2).
     expect(enumRefusal("--add shared_host_safe must be one of true|false", ["test", "pm-a1", "--add=command=npm test,shared_host_safe=bogus"]).examples?.[0]).toBe(
+      "pm test --help",
+    );
+    // A markdown-style key: value operand is structured too (cubic review round 3).
+    expect(enumRefusal("--add shared_host_safe must be one of true|false", ["test", "pm-a1", "--add", "command: npm test\nshared_host_safe: bogus"]).examples?.[0]).toBe(
       "pm test --help",
     );
     // The withheld-retry contract example names the addressed leaf, quoted as one argument.

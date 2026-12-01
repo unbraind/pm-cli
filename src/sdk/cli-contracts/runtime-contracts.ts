@@ -154,9 +154,10 @@ import {
   FILES_DISCOVER_FLAG_CONTRACTS,
   FILES_LOOKUP_FLAG_CONTRACTS,
   HISTORY_ATTEST_FLAG_CONTRACTS,
+  PACKAGE_OWNED_COMMANDS,
+  hasCoreInheritedFlagSurface,
   PM_POSITIONAL_ACTION_FLAG_CONTRACTS,
   cliFlagContractSpellings,
-  hasSubcommandFlagContractsForCommand,
   resolveCoreCommandInheritedFlagContracts,
   resolveExtensionCommandInheritedFlagContracts,
   resolveSubcommandFlagContractsForCommand,
@@ -648,34 +649,7 @@ const PACKAGE_OWNED_ACTIONS = new Set<string>([
   "templates-show",
 ]);
 
-const PACKAGE_OWNED_COMMANDS = new Set<string>([
-  "meet",
-  "event",
-  "remind",
-  "search-advanced",
-  "dedupe-audit",
-  "dedupe-merge",
-  "comments-audit",
-  "cal",
-  "calendar",
-  "completion",
-  "completion-statuses",
-  "completion-tags",
-  "completion-types",
-  "guide",
-  "reindex",
-  "normalize",
-  "templates",
-  "templates list",
-  "templates save",
-  "templates show",
-  "test-runs",
-  "test-runs list",
-  "test-runs status",
-  "test-runs logs",
-  "test-runs stop",
-  "test-runs resume",
-]);
+
 
 const PACKAGE_OWNED_COMMAND_INSTALL_HINTS = new Map<string, string>([
   ["meet", "calendar"],
@@ -2054,8 +2028,8 @@ function coreInheritedFlagRows(
   commandScoped: boolean,
 ): Pick<CommandFlagSurface, "inherited_flags"> {
   // Every spelling `flags` already publishes (including the `--output-format` encoding row) keeps its one row.
-  // JSON help applies the same eligibility (a path with its own flag table), so a bare namespace such as ops has neither.
-  return commandScoped && provider !== "extension" && hasSubcommandFlagContractsForCommand(command)
+  // JSON help applies the same eligibility, so a bare namespace (ops, item) or a package-owned path has neither.
+  return commandScoped && provider !== "extension" && hasCoreInheritedFlagSurface(command)
     ? {
         inherited_flags: resolveCoreCommandInheritedFlagContracts(command, cliFlagContractSpellings(flags), {
           expectHashAdmissible: isExpectHashAdmissibleAction(resolvePmCommandOperation(command)),

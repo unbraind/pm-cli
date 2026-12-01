@@ -5,6 +5,7 @@
  */
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
+import { resolvePmCommandOperation } from "./cli-contracts/command-aliases.js";
 
 /** One field group that a richer output projection can restore. */
 export interface OutputProjectionFieldGroup {
@@ -356,7 +357,8 @@ export function resolveReadRowContract(
   command: string,
   result: Record<string, unknown>,
 ): ReadRowContract | undefined {
-  const rawRootCommand = command.trim().toLowerCase().split(/\s+/u, 1)[0]!;
+  // A namespaced spelling (item files lookup) resolves to its operation first, as the budget path does.
+  const rawRootCommand = resolvePmCommandOperation(command.trim().toLowerCase()).split(/\s+/u, 1)[0]!;
   const rootCommand = rawRootCommand?.startsWith("list-")
     ? "list"
     : rawRootCommand;

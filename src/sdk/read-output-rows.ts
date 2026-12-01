@@ -302,6 +302,9 @@ function refreshItemCount(result: Record<string, unknown>, source: Record<string
     if (typeof source.count === "number") result.count = source.count;
   } else if (Array.isArray(result.items)) {
     result.count = result.items.length;
+  } else if (Array.isArray(result.matches)) {
+    // A files lookup page counts its matches, so a cursor slice reports the rows it delivers (Greptile review of PR #1807).
+    result.count = result.matches.length;
   }
 }
 

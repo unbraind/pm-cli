@@ -250,9 +250,11 @@ function parseGroupBy(raw: string | undefined): AggregateGroupField[] {
   }
   for (const field of requested) {
     if (!AGGREGATE_GROUP_FIELDS.includes(field as AggregateGroupField)) {
+      // The option key binds the refusal to --group-by, so guidance never rewrites another flag (Codex review round 3).
       throw new PmCliError(
         `Aggregate group fields must be one of ${AGGREGATE_GROUP_FIELDS.join("|")}; received "${field}"`,
         EXIT_CODE.USAGE,
+        { field: "groupBy" },
       );
     }
   }

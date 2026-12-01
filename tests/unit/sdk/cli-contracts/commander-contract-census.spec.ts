@@ -16,6 +16,7 @@ import { registerSetupCommands } from "../../../../src/cli/register-setup.js";
 import { createPmCliProgram } from "../../../../src/sdk/cli-program.js";
 import {
   GLOBAL_FLAG_CONTRACTS,
+  hasCoreInheritedFlagSurface,
   hasSubcommandFlagContractsForCommand,
   resolveSubcommandFlagContractsForCommand,
   type CliFlagContract,
@@ -161,13 +162,14 @@ describe("Commander and flag-contract census (pm-9ke7h9)", () => {
     expect(censusCommanderContracts(program, omittedShort)).toEqual(["close: parser flag -r has no contract row"]);
   });
 
-  it("keeps help and contracts on one eligibility set: only the bare ops namespace lacks a flag table", async () => {
+  it("keeps help and contracts on one eligibility set (hasCoreInheritedFlagSurface)", async () => {
     const { runContracts } = await import("../../../../src/sdk/cli-contracts/runtime-contracts.js");
     const catalog = await runContracts({ flagsOnly: true, outputBudget: "unbounded" }, { json: true });
-    const core = (catalog.command_flags ?? []).filter((entry) => entry.provider !== "extension").map((entry) => entry.command);
-    expect(core.length).toBeGreaterThan(100);
-    // Both surfaces publish inherited host rows exactly where hasSubcommandFlagContractsForCommand holds.
-    expect(core.filter((command) => !hasSubcommandFlagContractsForCommand(command))).toEqual(["ops"]);
+    const entries = catalog.command_flags ?? [];
+    expect(entries.filter((entry) => entry.provider !== "extension").length).toBeGreaterThan(100);
+    // No path is help-eligible while contracts classify it as an extension, and the bare namespaces and package-owned paths are excluded.
+    expect(entries.filter((entry) => entry.provider === "extension" && hasCoreInheritedFlagSurface(entry.command)).map((entry) => entry.command)).toEqual([]);
+    for (const command of ["ops", "item", "calendar", "cal"]) expect(hasCoreInheritedFlagSurface(command)).toBe(false);
     const ops = await runContracts({ command: "ops", flagsOnly: true }, { json: true });
     expect(ops.command_flags?.[0]?.inherited_flags).toBeUndefined();
     const close = await runContracts({ command: "close", flagsOnly: true }, { json: true });

@@ -148,6 +148,54 @@ export const STATIC_INVENTORY_COMMAND_PATHS: ReadonlySet<string> = new Set(
   ["package", "packages", "extension"].flatMap((root) => [`${root} inventory`, `${root} list`]),
 );
 
+/** Command operations an optional package owns; core keeps only compatibility paths for them. */
+export const PACKAGE_OWNED_COMMANDS: ReadonlySet<string> = new Set<string>([
+  "meet",
+  "event",
+  "remind",
+  "search-advanced",
+  "dedupe-audit",
+  "dedupe-merge",
+  "comments-audit",
+  "cal",
+  "calendar",
+  "completion",
+  "completion-statuses",
+  "completion-tags",
+  "completion-types",
+  "guide",
+  "reindex",
+  "normalize",
+  "templates",
+  "templates list",
+  "templates save",
+  "templates show",
+  "test-runs",
+  "test-runs list",
+  "test-runs status",
+  "test-runs logs",
+  "test-runs stop",
+  "test-runs resume",
+]);
+
+/** Command groups without an action or flags of their own. */
+const BARE_NAMESPACE_COMMANDS: ReadonlySet<string> = new Set(["item", "ops"]);
+
+/**
+ * Whether a core command path publishes inherited host rows (pm-6vk110): it
+ * has its own flag table and is neither a package-owned compatibility path
+ * (calendar, guide) nor a bare namespace (item, ops). `pm contracts` and
+ * `pm help --json` both read this, so the two surfaces always agree.
+ */
+export function hasCoreInheritedFlagSurface(command: string): boolean {
+  const operation = normalizeCommandNameForContracts(command);
+  return (
+    hasSubcommandFlagContractsForCommand(command) &&
+    !PACKAGE_OWNED_COMMANDS.has(operation) &&
+    !BARE_NAMESPACE_COMMANDS.has(operation)
+  );
+}
+
 /** Project one reserved host flag as a per-command inherited row owned by the host. */
 function toInheritedHostFlagContract(
   definition: (typeof RESERVED_EXTENSION_HOST_FLAGS)[number],

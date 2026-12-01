@@ -110,9 +110,33 @@ describe("reserved host spellings", () => {
   });
 });
 
+describe("files lookup page counts", () => {
+  it("recounts matches after a cursor slice, as for items (Greptile review)", async () => {
+    const { sliceReadOutputRowCollection } = await import("../../../../src/sdk/read-output-rows.js");
+    const page = sliceReadOutputRowCollection(
+      { paths: ["README.md"], matches: [{ id: "pm-a" }, { id: "pm-b" }, { id: "pm-c" }], count: 3, row_contract: { command: "files", row_keys: ["matches"] } },
+      "matches",
+      2,
+    );
+    expect(page.matches).toEqual([{ id: "pm-c" }]);
+    expect(page.count).toBe(1);
+  });
+});
+
+describe("direct host option keys", () => {
+  it("does not treat help's reserved -h short spelling as an option key", async () => {
+    const { normalizeDirectExtensionCommandOptions } = await import("../../../../src/sdk/extension/command-options.js");
+    // H (the key -h would derive) is refused as an undeclared option; a real host key such as json passes through.
+    expect(() => normalizeDirectExtensionCommandOptions({ H: true }, [{ long: "--status-filter" }], "demo")).toThrow(/H/u);
+    expect(normalizeDirectExtensionCommandOptions({ json: true }, [{ long: "--status-filter" }], "demo")).toMatchObject({ json: true });
+  });
+});
+
 describe("files row contract", () => {
   it("names matches for a lookup result and files for a link listing", () => {
     expect(resolveReadRowContract("files lookup", { paths: ["README.md"], matches: [{ id: "pm-a1" }], count: 1 })?.row_keys).toEqual(["matches"]);
     expect(resolveReadRowContract("files", { id: "pm-a1", files: [], count: 0 })?.row_keys).toEqual(["files"]);
+    // The namespaced spelling resolves the same contract (Codex review round 3).
+    expect(resolveReadRowContract("item files lookup", { paths: ["README.md"], matches: [{ id: "pm-a1" }], count: 1 })?.row_keys).toEqual(["matches"]);
   });
 });

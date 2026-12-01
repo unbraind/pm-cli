@@ -34,8 +34,10 @@ import type { LinkedResourceValueListRecovery } from "./linked-resource-value-li
 import { discoverNearbyPmRoot } from "../sdk/tracker-root-discovery.js";
 import { stripGlobalBootstrapTokens } from "../sdk/cli-bootstrap.js";
 import {
+  PM_NAMESPACED_COMMAND_ALIASES,
   findPmNamespacedCommand,
   resolvePmCommandAlias,
+  resolvePmCommandOperation,
 } from "../sdk/cli-contracts/command-aliases.js";
 import { redactGuidanceCredentials } from "./runtime/refusal-credential-redaction.js";
 import { resolveInvocationCommandPath } from "./runtime/invocation-command-path.js";
@@ -1310,6 +1312,23 @@ function inferAllowedValuesFromMessage(message: string): string[] {
     .filter((entry) => /^[A-Za-z0-9_.-]+$/.test(entry));
 }
 
+/**
+ * The spelling `pm contracts --command` catalogs for an invocation path: the
+ * namespaced canonical form (`item files lookup`, `context next` for
+ * `ctx next`) and `init` for the lifecycle `scaffold` alias (Codex review
+ * round 3).
+ */
+function catalogContractsCommand(path: string | undefined): string | undefined {
+  if (path === undefined) return undefined;
+  const spaced = path
+    .trim()
+    .replace(/\s+/gu, " ")
+    .replace(/^ctx(?= |$)/u, "context")
+    .replace(/^(package|packages|extension) scaffold$/u, "$1 init");
+  const operation = resolvePmCommandOperation(spaced);
+  return PM_NAMESPACED_COMMAND_ALIASES.find((alias) => alias.alias === operation)?.canonical ?? spaced;
+}
+
 /** The executable command an enum refusal's invocation addresses, and the flag it refused. */
 interface EnumRetryBinding {
   /** Leaf command path whose own flag contract the invocation is read with (`item files lookup`). */
@@ -1342,8 +1361,10 @@ function resolveEnumRetryBinding(
       .flatMap((contract) => [contract.flag, ...(contract.aliases ?? [])]),
   );
   const supplied = new Set([...(scanOptionTokens(args, commandPath)?.keys() ?? [])].map((index) => args[index]!.split("=", 1)[0]!));
+  // A quoted span is the rejected value, not a flag name ("received \"--limit\""; Codex review round 3).
+  const prose = message.replace(/"[^"]*"|'[^']*'/gu, " ");
   const candidates = new Set(
-    [...message.matchAll(/--[A-Za-z0-9][A-Za-z0-9_-]*/gu)]
+    [...prose.matchAll(/--[A-Za-z0-9][A-Za-z0-9_-]*/gu)]
       .map((match) => match[0])
       .filter((flag) => declared.has(flag) && supplied.has(flag)),
   );
@@ -1384,9 +1405,10 @@ function buildAllowedValueRetryCommand(
   // A value-taking flag that ends the argv has no operand to rewrite (CodeRabbit, cubic and Greptile review).
   if (value === undefined) return undefined;
   // A spaced value that looks like an option may be the next option, not the refused operand. A structured
-  // operand (key=value entries or a comma list) may hold the refused value in one field, so replacing the
-  // whole operand would discard the rest (pm test --add command=npm test,shared_host_safe=bogus; Codex round 2).
-  if ((!attached && value.startsWith("-")) || /[=,]/u.test(value) || allowedValues.includes(value)) return undefined;
+  // operand (key=value or key: value entries, a comma list, several lines) may hold the refused value in one
+  // field, so replacing the whole operand would discard the rest (pm test --add command=npm test,...; Codex
+  // round 2, cubic round 3).
+  if ((!attached && value.startsWith("-")) || /[=,:\n]/u.test(value) || allowedValues.includes(value)) return undefined;
   const nextArgs = [...args];
   if (attached) nextArgs[index] = `${spelling}=${replacement}`;
   else nextArgs[index + 1] = replacement;
@@ -1821,7 +1843,7 @@ function buildInvalidArgumentGuidance(
   const binding = resolveEnumRetryBinding(message, context, recovery);
   const retryExample = buildAllowedValueRetryCommand(recovery, allowedValues, binding);
   // The contract example names the addressed leaf (item files lookup), so it shows the refused flag's domain.
-  const contractCommand = binding.commandPath ?? commandName;
+  const contractCommand = catalogContractsCommand(binding.commandPath ?? commandName);
   const examples = retryExample
     ? [retryExample, helpExample]
     : [
