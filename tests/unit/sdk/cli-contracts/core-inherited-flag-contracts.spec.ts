@@ -157,5 +157,8 @@ describe("files row contract", () => {
     expect(resolveReadRowContract("files", { id: "pm-a1", files: [], count: 0 })?.row_keys).toEqual(["files"]);
     // The namespaced spelling resolves the same contract (Codex review round 3).
     expect(resolveReadRowContract("item files lookup", { paths: ["README.md"], matches: [{ id: "pm-a1" }], count: 1 })?.row_keys).toEqual(["matches"]);
+    // A root with its own declaration keeps it for its subcommands (cubic review).
+    expect(resolveReadRowContract("search advanced", { items: [{ id: "pm-a1" }], count: 1 })?.command).toBe("search");
+    expect(resolveReadRowContract("history restore", { history: [{ op: "x" }], count: 1 })?.command).toBe("history");
   });
 });
