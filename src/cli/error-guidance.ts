@@ -1393,6 +1393,8 @@ interface RefusedOperand {
   attached: boolean;
   spelling: string;
   value: string;
+  /** Whether the invocation parses --json as an option (not as another option's value). */
+  jsonRequested: boolean;
 }
 
 /**
@@ -1404,7 +1406,9 @@ interface RefusedOperand {
  * unreadable, the flag occurs more than once, or it carries no operand.
  */
 function locateRefusedOperand(args: readonly string[], binding: EnumRetryBinding, refusedFlag: string): RefusedOperand | undefined {
-  const occurrences = [...(scanOptionTokens(args, binding.commandPath) ?? new Map())].filter(
+  const options = scanOptionTokens(args, binding.commandPath);
+  if (options === undefined) return undefined;
+  const occurrences = [...options].filter(
     ([index, option]) => args[index]!.split("=", 1)[0] === refusedFlag || option.flag === refusedFlag,
   );
   if (occurrences.length !== 1) return undefined;
@@ -1414,7 +1418,9 @@ function locateRefusedOperand(args: readonly string[], binding: EnumRetryBinding
   const spelling = args[index]!.split("=", 1)[0]!;
   const value = attached ? args[index]!.slice(spelling.length + 1) : args[index + 1];
   // A value-taking flag that ends the argv has no operand to rewrite (CodeRabbit, cubic and Greptile review).
-  return value === undefined ? undefined : { index, attached, spelling, value };
+  // Only a parsed --json option asks for JSON; the same text as another option's value does not (cubic review).
+  const jsonRequested = [...options.values()].some((scanned) => scanned.flag === "--json");
+  return value === undefined ? undefined : { index, attached, spelling, value, jsonRequested };
 }
 
 /**
@@ -1445,9 +1451,7 @@ function buildAllowedValueRetryCommand(
   if (!Array.isArray(args) || refusedFlag === undefined || allowedValues.length === 0) return undefined;
   const operand = locateRefusedOperand(args, binding, refusedFlag);
   if (operand === undefined || !isRewritableOperand(operand, allowedValues)) return undefined;
-  // Only a parsed --json option asks for JSON; the same text as another option's value does not (cubic review).
-  const jsonRequested = [...(scanOptionTokens(args, binding.commandPath)?.values() ?? [])].some((option) => option.flag === "--json");
-  const replacement = jsonRequested && allowedValues.includes("json") ? "json" : allowedValues[0]!;
+  const replacement = operand.jsonRequested && allowedValues.includes("json") ? "json" : allowedValues[0]!;
   const nextArgs = [...args];
   if (operand.attached) nextArgs[operand.index] = `${operand.spelling}=${replacement}`;
   else nextArgs[operand.index + 1] = replacement;
