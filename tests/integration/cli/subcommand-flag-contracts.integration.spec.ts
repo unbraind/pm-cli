@@ -37,8 +37,6 @@ describe("subcommand flag contracts on the built CLI (pm-9ke7h9)", () => {
       const id = createTestItemId(context, { title: "Discovery source mentions README.md" });
       expect(context.runCli(["files", "lookup", "README.md", "--decision_depth", "2", "--json"]).code).toBe(0);
       expect(context.runCli(["files", "discover", id, "--append_stable", "--json"]).code).toBe(0);
-      // A note without --apply is a preview, so the output controls bound it.
-      expect(context.runCli(["files", "discover", id, "--note", "ctx", "--output-limit", "3", "--json"]).code).toBe(0);
       const refused = context.runCli(["files", "discover", id, "--apply", "--output-limit", "3", "--json"]);
       expect(refused.code).toBe(2);
       const body = JSON.parse(refused.stdout || refused.stderr) as { code: string; recovery: { suggested_retry_args?: string[] } };
@@ -50,17 +48,21 @@ describe("subcommand flag contracts on the built CLI (pm-9ke7h9)", () => {
     });
   }, 60_000);
 
-  it("bounds a discovery preview's candidates, names the leaf that declares a moved flag, and reads past host flags (Codex review round 1)", async () => {
+  it("bounds lookup matches with a truthful count, names the leaf that declares a moved flag, and reads past host flags (Codex review rounds 1-2)", async () => {
     await withTempPmPath(async (context) => {
       for (const name of ["README.md", "package.json"]) writeFileSync(path.join(context.tempRoot, name), "x\n");
       const id = createTestItemId(context, { title: "Discovery names README.md and package.json" });
-      const preview = context.runCli(["files", "discover", id, "--note", "ctx", "--output-limit", "1", "--output-row-contract", "--json"], {
+      for (const title of ["First reader", "Second reader", "Third reader"]) {
+        const reader = createTestItemId(context, { title });
+        expect(context.runCli(["files", reader, "--add", "path=README.md", "--json"], { cwd: context.tempRoot }).code).toBe(0);
+      }
+      const lookup = context.runCli(["files", "lookup", "README.md", "--output-limit", "1", "--output-row-contract", "--output-budget", "unbounded", "--json"], {
         expectJson: true,
         cwd: context.tempRoot,
-      }).json as { candidates: unknown[]; row_contract: { row_keys: string[] }; has_more: boolean };
-      expect(preview.candidates).toHaveLength(1);
-      expect(preview.row_contract.row_keys).toContain("candidates");
-      expect(preview.has_more).toBe(true);
+      }).json as { matches: unknown[]; count: number; row_contract: { row_keys: string[] } };
+      expect(lookup.matches).toHaveLength(1);
+      expect(lookup.count).toBe(1);
+      expect(lookup.row_contract.row_keys).toEqual(["matches"]);
       // --id is the named spelling of the item id on the discovery leaf too.
       expect(context.runCli(["files", "discover", "--id", id, "--json"], { cwd: context.tempRoot }).code).toBe(0);
       // A lookup flag given to files is declared on files lookup, not nowhere.
@@ -71,6 +73,7 @@ describe("subcommand flag contracts on the built CLI (pm-9ke7h9)", () => {
       const refused = context.runCli(["files", "--json", "discover", id, "--apply", "--output-limit", "2"]);
       const retry = (JSON.parse(refused.stdout || refused.stderr) as { recovery: { suggested_retry_args?: string[] } }).recovery.suggested_retry_args;
       expect(retry?.slice(retry.indexOf("item"))).toEqual(["item", "files", "--json", "discover", id, "--apply"]);
+      expect(context.runCli(retry!, { cwd: context.tempRoot }).code).toBe(0);
     });
   }, 60_000);
 

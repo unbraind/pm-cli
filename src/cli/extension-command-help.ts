@@ -771,7 +771,8 @@ export function buildExtensionInheritedFlagHelp(
   return [
     "",
     "Inherited host flags (delivered through context.global):",
-    `  ${flags.join(", ")}`,
+    // A spelling can hold its own comma (-h, --help), so spellings are separated by a bar.
+    `  ${flags.join(" | ")}`,
     `  Run pm contracts --command ${descriptor.command} --flags-only --json for each flag's owner and sdk_option key.`,
   ].join("\n");
 }

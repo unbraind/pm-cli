@@ -32,7 +32,7 @@ describe("deferred row compaction", () => {
     // Negative control: without the deferral the larger primary collection is cut first.
     const plain = compactReadOutputToBudget(source(), { estimated_tokens: 0 } as PmReadOutputReceipt, 560, new Map(), "json");
     expect((plain.secondary as string[]).length).toBe(10);
-    expect((plain.primary as string[]).length).toBeLessThan((deferred.primary as string[]).length + 10);
+    expect((plain.primary as string[]).length).toBeLessThan((deferred.primary as string[]).length);
   });
 
   it("still trims a deferred collection when nothing else can move", () => {

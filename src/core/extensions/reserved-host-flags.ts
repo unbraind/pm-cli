@@ -56,10 +56,11 @@ export const RESERVED_EXTENSION_HOST_FLAGS: readonly ReservedExtensionHostFlag[]
     { flag: "--expect-hash", value_name: "revision" },
   ]);
 
-/** Every canonical and aliased host flag spelling reserved from extensions. */
+/** Every canonical, aliased and short host flag spelling reserved from extensions (`-h` belongs to help). */
 export const RESERVED_EXTENSION_HOST_FLAG_NAMES: ReadonlySet<string> = new Set(
   RESERVED_EXTENSION_HOST_FLAGS.flatMap((definition) => [
     definition.flag,
     ...(definition.aliases ?? []),
+    ...(definition.short === undefined ? [] : [definition.short]),
   ]),
 );

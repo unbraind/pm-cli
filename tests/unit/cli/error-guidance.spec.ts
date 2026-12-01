@@ -960,6 +960,20 @@ describe("pm cli error guidance context plumbing", () => {
     );
     // A command-local spelling that is also a host alias still binds (list owns --format).
     expect(enumRefusal("List --format must be one of csv|json", ["list", "--format", "invalid", "--json"]).examples?.[0]).toBe("pm list --format csv --json");
+    // A producer flag bound to an unreadable argv (an unknown option leaves arities ambiguous) withholds the retry.
+    expect(enumRefusal("Value must be one of brief|full", ["context", "--bogus-flag", "--depth", "invalid"], { field: "depth" }).examples?.[0]).toBe(
+      "pm context --help",
+    );
+    // An alias spelling is an occurrence of its canonical flag.
+    expect(enumRefusal("Value must be one of alpha|beta", ["list", "--tags", "bogus"], { flag: "--tag" }).examples?.[0]).toBe("pm list --tags alpha");
+    // A switch occurrence has no operand to rewrite.
+    expect(enumRefusal("Value must be one of alpha|beta", ["list", "--full", "--json"], { flag: "--full" }).examples?.[0]).toBe("pm list --help");
+    // A value-taking flag that ends the argv has no operand, so the formatter withholds instead of throwing.
+    expect(enumRefusal("Context --depth must be one of brief|full", ["context", "--depth"]).examples?.[0]).toBe("pm context --help");
+    // A structured operand keeps the refused value in one field, so it is never replaced whole (Codex review round 2).
+    expect(enumRefusal("--add shared_host_safe must be one of true|false", ["test", "pm-a1", "--add=command=npm test,shared_host_safe=bogus"]).examples?.[0]).toBe(
+      "pm test --help",
+    );
     // The withheld-retry contract example names the addressed leaf, quoted as one argument.
     expect(enumRefusal("Value must be one of project|global", ["item", "files", "lookup", "README.md", "--scope", "all"]).examples?.[1]).toBe(
       'pm contracts --command "item files lookup" --flags-only --json',

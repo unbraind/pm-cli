@@ -6,7 +6,7 @@ status: closed
 priority: 0
 tags[4]: "area:release",dependencies,security,supply-chain
 created_at: "2026-12-01T03:51:21.644Z"
-updated_at: "2026-12-01T04:51:42.920Z"
+updated_at: "2026-12-01T05:30:51.993Z"
 closed_at: "2026-12-01T03:51:56.518Z"
 completed_at: "2026-12-01T03:51:56.518Z"
 author: "harness:claude-code"
@@ -57,7 +57,7 @@ gate_evidence:
   disposition: gate_strengthened
   owner: pm-0fffm9
   gate_id: dependency-advisories
-  negative_control: "With cross-spawn 7.0.6 in the lockfile, node scripts/release/dependency-advisories/gate.mjs fails closed on GHSA-ghv9-86vm-4v8m (the 03:45Z morning_dispatcher run 46570783369); with 7.1.2 resolved through the pnpm override it passes"
+  negative_control: "Run node scripts/release/dependency-advisories/gate.mjs on a checkout of ceef6ca85 (cross-spawn 7.0.6): it exits 1 naming cross-spawn@7.0.6 GHSA-ghv9-86vm-4v8m, as the 03:45Z morning_dispatcher run 46570783369 did; on this branch, with cross-spawn 7.1.2 resolved through the pnpm override, it exits 0"
   local_checks[3]: node scripts/release/dependency-advisories/gate.mjs,node scripts/release/agent-recovery-acceptance.mjs,node scripts/run-tests.mjs test tests/unit/scripts/smoke-npx-from-pack.spec.ts tests/integration/cli/agent-receipt-recovery.integration.spec.ts
   hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""

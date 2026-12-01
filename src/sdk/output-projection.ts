@@ -110,8 +110,8 @@ export const PM_READ_ROW_CONTRACTS = {
   comments: { row_keys: ["comments"], fields: "unsupported" },
   notes: { row_keys: ["notes"], fields: "unsupported" },
   learnings: { row_keys: ["learnings"], fields: "unsupported" },
-  // A discovery preview (pm files discover) returns its rows as candidates (pm-9ke7h9).
-  files: { row_keys: ["files", "candidates"], fields: "unsupported" },
+  // files lookup returns its referencing items under matches (pm-9ke7h9).
+  files: { row_keys: ["files", "matches"], fields: "unsupported" },
   docs: { row_keys: ["docs"], fields: "unsupported" },
   validate: { row_keys: ["checks", "warnings"], fields: "unsupported" },
   contracts: {
@@ -345,7 +345,7 @@ const READ_RESULT_SENTINEL_KEYS: Readonly<Record<string, readonly string[]>> = {
   comments: ["comments"],
   notes: ["notes"],
   learnings: ["learnings"],
-  files: ["files"],
+  files: ["files", "matches"],
   docs: ["docs"],
   validate: ["checks", "warnings"],
   contracts: ["command_summaries", "commands", "selected"],

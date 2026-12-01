@@ -3558,7 +3558,8 @@ tracker record excluded from npm):
 `inherited_options`, and text help prints an "Inherited host flags" section.
 Core commands publish the same split when the request names one command, with
 `--no-extensions` included (a core command survives it), the read-output
-controls only on read surfaces (on the `package` root only with `--catalog`),
+controls only on read surfaces (on the `package`, `packages` and `extension`
+roots only with `--catalog`),
 and `--expect-hash` only where the command writes items
 ([pm-6vk110](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6vk110.toon),
 tracker record excluded from npm).

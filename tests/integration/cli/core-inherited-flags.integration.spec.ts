@@ -11,6 +11,7 @@ import { withTempPmPath, type TempPmContext } from "../../helpers/withTempPmPath
 
 interface ContractRow {
   flag: string;
+  values?: string[];
   short?: string;
   aliases?: string[];
   owner?: string;
@@ -89,10 +90,20 @@ describe("core command inherited host flags (pm-6vk110)", () => {
       expect(inheritedRows(context, "list").map((row) => row.flag)).toContain("--output-limit");
       expect(inheritedRows(context, "list").map((row) => row.flag)).not.toContain("--expect-hash");
       expect(inheritedRows(context, "close").map((row) => row.flag)).toEqual(expect.arrayContaining(["--no-extensions", "--expect-hash"]));
-      // Both spellings of the package manager resolve one read surface.
+      // Both spellings of the package manager resolve one read surface, and neither writes items (Codex review round 2).
       for (const spelling of ["package manage", "packages manage"]) {
         expect(inheritedRows(context, spelling).map((row) => row.flag)).toContain("--output-limit");
+        expect(inheritedRows(context, spelling).map((row) => row.flag)).not.toContain("--expect-hash");
       }
+      // The static inventory refuses a revision guard and accepts only an unbounded output budget.
+      for (const spelling of ["package list", "package inventory"]) {
+        const rows = inheritedRows(context, spelling);
+        expect(rows.map((row) => row.flag)).not.toContain("--expect-hash");
+        expect(rows.find((row) => row.flag === "--output-budget")).toMatchObject({ values: ["unbounded"] });
+      }
+      const guarded = context.runCli(["package", "list", "--expect-hash", `pm-zzzzzz=${"0".repeat(64)}`, "--json"]);
+      expect(guarded.stdout + guarded.stderr).toContain("expect_hash_requires_mutation");
+      expect(context.runCli(["package", "list", "--output-budget", "unbounded", "--json"]).code).toBe(0);
     });
   }, 180_000);
 

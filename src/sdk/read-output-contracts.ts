@@ -551,30 +551,6 @@ const HYBRID_READ_MUTATION_KEYS: Readonly<
   ],
 };
 
-/**
- * The mutation keys of a hybrid surface for one invocation. File discovery
- * (`pm files discover <id>`, or the `discover` option of a direct files call)
- * writes only with `apply`: its `note` labels the links an apply would add, so
- * a discovery `note` without `apply` is a read-only preview (pm-9ke7h9). Every
- * other files mutation key still counts, and with `apply` the note is part of
- * the write it names.
- */
-function hybridReadMutationKeys(
-  command: string,
-  surface: HybridReadOutputSurface,
-  options: Record<string, unknown>,
-): readonly string[] {
-  const discoveryPreview =
-    surface === "files" &&
-    (options.apply === undefined || options.apply === false) &&
-    (resolvePmHistoryOperation(command.trim().toLowerCase()) === "files discover" ||
-      options.discover === true);
-  return discoveryPreview ? FILES_DISCOVERY_PREVIEW_MUTATION_KEYS : HYBRID_READ_MUTATION_KEYS[surface];
-}
-
-/** Files mutation keys of a discovery preview, where `note` alone writes nothing. */
-const FILES_DISCOVERY_PREVIEW_MUTATION_KEYS: readonly string[] = HYBRID_READ_MUTATION_KEYS.files.filter((key) => key !== "note");
-
 /** Detect shaping controls separately from a renderer-only format selection. */
 function hasCanonicalReadOutputOptions(
   options: Record<string, unknown>,
@@ -737,7 +713,7 @@ export function validateReadOutputOptions(
   }
   if (Object.hasOwn(HYBRID_READ_MUTATION_KEYS, normalizedCommand)) {
     const surface = normalizedCommand as HybridReadOutputSurface;
-    const mutationOptions = hybridReadMutationKeys(command, surface, options).filter(
+    const mutationOptions = HYBRID_READ_MUTATION_KEYS[surface].filter(
       (key) => options[key] !== undefined && options[key] !== false,
     );
     if (mutationOptions.length > 0) {
@@ -2253,7 +2229,8 @@ function compactReadOutputProjection(
   session: PmReadOutputSessionState | undefined,
   continuationState: ReadOutputContinuationState,
   measuredResultTokens: number,
-  format?: "json" | "toon",
+  format: "json" | "toon" | undefined,
+  deferredPath: (path: string) => boolean,
 ): Record<string, unknown> {
   const deliveredSource = { ...source, count_only: countOnly };
   const assuranceMinimumRows =
@@ -2320,7 +2297,7 @@ function compactReadOutputProjection(
     resolved.command === "history" && Array.isArray(projected.diff),
     (path) => readOutputRetainsTail(resolved.command, path),
     resolved.command,
-    contractsDeclaredFlagsDeferred(resolved.command, projected),
+    deferredPath,
   );
 }
 
@@ -2331,16 +2308,18 @@ const SCOPED_DECLARED_FLAGS_PATH = /^command_flags\.\d+\.flags$/u;
  * In a command-scoped `pm contracts` result, the command's declared flags are
  * the rows a caller asked for, so the budget sheds per-flag invocation detail
  * and inherited host rows before it trims them (pm-6vk110). An unscoped
- * catalog keeps the default order, which drops whole commands first.
+ * catalog keeps the default order, which drops whole commands first. Callers
+ * pass the unprojected result, so an --output-include that drops `selected`
+ * keeps the scope.
  */
 function contractsDeclaredFlagsDeferred(
   command: string,
-  projected: Record<string, unknown>,
+  source: Record<string, unknown>,
 ): (path: string) => boolean {
   const scoped =
     command === "contracts" &&
-    isRecord(projected.selected) &&
-    projected.selected.command_scoped === true;
+    isRecord(source.selected) &&
+    source.selected.command_scoped === true;
   return (path) => scoped && SCOPED_DECLARED_FLAGS_PATH.test(path);
 }
 
@@ -2448,6 +2427,8 @@ export function applyReadOutputDimensions<
         projection.continuationState,
         receipt.estimated_tokens,
         format,
+        // The scope is read from the unprojected result, so an --output-include that drops selected keeps it.
+        contractsDeclaredFlagsDeferred(resolved.command, continuationReadyResult),
       );
     }
   }

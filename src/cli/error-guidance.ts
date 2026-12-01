@@ -1357,7 +1357,8 @@ function resolveEnumRetryBinding(
  * consumed is not an occurrence, and nothing after a bare `--` is one. The
  * retry is withheld when the binding is missing or ambiguous: no refused flag,
  * an unreadable argv, the flag supplied more than once, a switch occurrence,
- * a spaced value that looks like an option, or a value that is already allowed.
+ * a spaced value that looks like an option, a structured operand, or a value
+ * that is already allowed.
  */
 function buildAllowedValueRetryCommand(
   recovery: PmCliErrorRecoveryPayload | undefined,
@@ -1379,9 +1380,13 @@ function buildAllowedValueRetryCommand(
   const attached = args[index]!.includes("=");
   if (!attached && !option.consumesValue) return undefined;
   const spelling = args[index]!.split("=", 1)[0]!;
-  const value = attached ? args[index]!.slice(spelling.length + 1) : args[index + 1]!;
-  // A spaced value that looks like an option may be the next option, not the refused operand.
-  if ((!attached && value.startsWith("-")) || allowedValues.includes(value)) return undefined;
+  const value = attached ? args[index]!.slice(spelling.length + 1) : args[index + 1];
+  // A value-taking flag that ends the argv has no operand to rewrite (CodeRabbit, cubic and Greptile review).
+  if (value === undefined) return undefined;
+  // A spaced value that looks like an option may be the next option, not the refused operand. A structured
+  // operand (key=value entries or a comma list) may hold the refused value in one field, so replacing the
+  // whole operand would discard the rest (pm test --add command=npm test,shared_host_safe=bogus; Codex round 2).
+  if ((!attached && value.startsWith("-")) || /[=,]/u.test(value) || allowedValues.includes(value)) return undefined;
   const nextArgs = [...args];
   if (attached) nextArgs[index] = `${spelling}=${replacement}`;
   else nextArgs[index + 1] = replacement;

@@ -387,7 +387,7 @@ export const _testOnly = { settleCandidateEstimate };
 function selectCompactionCollection(
   result: Record<string, unknown>,
   minimumRowsByPath: ReadonlyMap<string, number>,
-  deferredPath: (path: string) => boolean = () => false,
+  deferredPath: (path: string) => boolean,
 ): ReturnType<typeof readOutputBudgetCollections>[number] | undefined {
   return readOutputBudgetCollections(result)
     .filter((collection) => {

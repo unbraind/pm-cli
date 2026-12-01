@@ -1,0 +1,20 @@
+id: pm-n5hd3b
+title: "Nested subcommands lose their own flags across interleaved host or ancestor options: pm files --json discover --id <id> is refused, and recovery skips the leaf after an ancestor option"
+description: "Found by the PR #1807 Codex review round 2 (2026-12-01); both predate the PR and both fail safe today (a typed refusal or a withheld retry). (1) Bootstrap's item-id slot resolver checks only the token right after the command, so pm files --json discover --id pm-a1 is rewritten to item files pm-a1 --json discover and refused as too many arguments, while pm files discover --id pm-a1 works. (2) resolveInvocationCommandPath (src/cli/runtime/invocation-command-path.ts) strips host options but stops at an ancestor option such as files --note ctx or a host flag outside the bootstrap token set, so pm files --note ctx discover <id> --apply --output-limit 1 reaches read_output_mutation_conflict without a retry; moving the option after the leaf restores it. (3) JSON help lists only the positional item id, not the --id named spelling that contracts publish as an item-id row, for every item command. Expected: resolve the leaf's actual token index by walking recognized host and ancestor options with their arities, for both the id slot and the recovery path, and publish the --id spelling in JSON help. Duplicate check: searched interleaved host flags, item id alias and subcommand id slot; nothing open owns these."
+type: Issue
+status: open
+priority: 3
+tags[4]: agent-ux,bootstrap,recovery,subcommands
+created_at: "2026-12-01T05:25:16.464Z"
+updated_at: "2026-12-01T05:25:33.810Z"
+author: "harness:claude-code"
+estimated_minutes: 150
+acceptance_criteria: pm files --json discover --id <id> runs the discovery; pm files --note ctx discover <id> --apply --output-limit 1 offers a retry that keeps --note ctx and drops only --output-limit 1; pm help <item command> --json lists --id as a spelling of the item id; unit specs cover host and ancestor options before the leaf
+parent: pm-doxj
+risk: low
+confidence: high
+expected_result: A nested subcommand keeps its own flags and id spelling wherever host or ancestor options sit
+actual_result: An interleaved host or ancestor option makes bootstrap misplace the id and recovery read the parent's flags
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-9ke7h9,discovered_from,"2026-12-01T05:25:33.562Z","harness:claude-code","cli:update:dep",detected
+body: ""

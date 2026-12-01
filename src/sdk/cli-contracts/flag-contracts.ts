@@ -138,6 +138,16 @@ export const SUBCOMMAND_GLOBAL_FLAG_CONTRACTS: CliFlagContract[] =
     ...(definition.value_name ? { value_name: definition.value_name } : {}),
   }));
 
+/**
+ * Inventory paths the CLI dispatches statically, without lifecycle hooks
+ * (`list` is the inventory's alias, pm-gh1777). They never write items, so a
+ * revision guard is refused, and their only output budget is `unbounded`
+ * because the inventory cannot trim rows to fit.
+ */
+export const STATIC_INVENTORY_COMMAND_PATHS: ReadonlySet<string> = new Set(
+  ["package", "packages", "extension"].flatMap((root) => [`${root} inventory`, `${root} list`]),
+);
+
 /** Project one reserved host flag as a per-command inherited row owned by the host. */
 function toInheritedHostFlagContract(
   definition: (typeof RESERVED_EXTENSION_HOST_FLAGS)[number],
@@ -208,14 +218,23 @@ export function resolveCoreCommandInheritedFlagContracts(
     (definition) =>
       (definition.extension_command_availability !== "read_output" || readOutput || catalogReadOutput) &&
       // The runtime refuses a revision guard on a command that writes no items (expect_hash_requires_mutation).
-      (definition.flag !== "--expect-hash" || options.expectHashAdmissible !== false) &&
+      // Fail closed: the guard is listed only when the caller reports admission.
+      (definition.flag !== "--expect-hash" || options.expectHashAdmissible === true) &&
       ![definition.flag, ...(definition.aliases ?? [])].some((spelling) => declared.has(spelling)),
   ).map((definition) => {
     const row = toInheritedHostFlagContract(definition, definition.flag === "--output-format" ? encodingAliases : []);
     return catalogReadOutput && definition.extension_command_availability === "read_output"
       ? { ...row, description: "Applies only with --catalog, which reads the package catalog." }
       : row;
-  });
+  }).concat(staticInventoryBudgetRow(normalized, declared));
+}
+
+/** A static inventory accepts an unbounded output budget, though it is not a read surface (Codex review round 2). */
+function staticInventoryBudgetRow(command: string, declared: ReadonlySet<string>): CliFlagContract[] {
+  const budget = RESERVED_EXTENSION_HOST_FLAGS.find((definition) => definition.flag === "--output-budget");
+  return STATIC_INVENTORY_COMMAND_PATHS.has(command) && budget !== undefined && !declared.has(budget.flag)
+    ? [{ ...toInheritedHostFlagContract(budget), values: ["unbounded"], description: "Only unbounded is accepted: the inventory cannot trim rows to fit." }]
+    : [];
 }
 
 /** Every spelling a contract row owns: its flag, short form and aliases. */
