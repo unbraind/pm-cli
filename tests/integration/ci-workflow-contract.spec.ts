@@ -246,7 +246,7 @@ describe("GitHub workflow contract", () => {
     expect(benchmarkJob?.["runs-on"]).toBe("ubuntu-22.04");
     expect(setupNodeStep?.with).toMatchObject({ "node-version": 24 });
     expect(codSpeedStep?.uses).toBe(
-      "CodSpeedHQ/action@af75f77f17a054769abefaa42fe8dc2975469b5f",
+      "CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c",
     );
     expect(codSpeedOptions).toMatchObject({
       mode: "simulation",
@@ -1891,7 +1891,7 @@ describe("GitHub workflow contract", () => {
       "trivyignores: .trivyignore",
       "skip-dirs: node_modules,dist,coverage,.pnpm-store",
       "extra_args: --results=verified --fail-on-scan-errors --exclude-paths=.trufflehog-exclude-paths.txt",
-      "uses: trufflesecurity/trufflehog@3bd2b5887eb0efb8fa18bfd1d296032924e4ffdc # v3.99.9",
+      "uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1",
       "shellcheck --version",
       "shellcheck --severity=style",
       "$moduleVersion = '1.24.0'",
@@ -1917,8 +1917,8 @@ describe("GitHub workflow contract", () => {
     const scanners = securitySteps.filter(({ uses }) => uses?.startsWith("trufflesecurity/trufflehog@"));
     expect(scanners.length).toBeGreaterThan(0);
     for (const scanner of scanners) {
-      expect(scanner.uses).toBe("trufflesecurity/trufflehog@3bd2b5887eb0efb8fa18bfd1d296032924e4ffdc");
-      expect(scanner.with?.version).toBe("3.99.9");
+      expect(scanner.uses).toBe("trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71");
+      expect(scanner.with?.version).toBe("3.100.1");
     }
     const trivyStep = securitySteps.find(({ name }) => name === "Trivy repository scan");
     expect(trivyStep?.env).toEqual({ TRIVY_INCLUDE_DEV_DEPS: "true" });

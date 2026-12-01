@@ -1,0 +1,27 @@
+id: pm-f89x9c
+title: "Secret guard text reading does not read a JSON key spelled with escapes (\"pass\\u0077ord\") as the key it names, for strings and numbers alike"
+description: "Found by the Codex review round 5 of PR #1805 (pm-gh1802). The structured key pattern reads key names as written, so JSON text whose key spells password with a JSON escape (pass followed by a u0077 escape and ord, quoted) starts no structured walk: neither its quoted string value nor its number value is judged, while the parsed payload (the guard's payload pass) reports password_assignment. Pre-existing on the published module for string values; the PR's number walk inherits the same entry point. The decoded JSON-string reading (pm-rzojed) decodes the key literal alone, without its value, so it does not help. A fix reads each quoted key in decoded form before the key-shape check, as structuredKeyShape reads payload names, and must keep the walk linear and main's verdicts for unescaped keys. Duplicate check: searched escaped key name unicode escape quoted key secret guard text; no item owns escaped key spellings."
+type: Issue
+status: open
+priority: 3
+tags[3]: false-negative,secret-guard,security
+created_at: "2026-11-30T09:06:11.842Z"
+updated_at: "2026-11-30T11:45:27.264Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "JSON text whose credential key is spelled with JSON escapes reports the same rules as its parsed payload, for string and number values; Unescaped keys keep main's verdicts and the key scan stays linear; JSON text whose credential key is a camelCase name the payload pass splits (accessToken) reports the same rules as its parsed payload"
+parent: pm-qwoy
+risk: medium
+confidence: medium
+expected_result: "A JSON key spelled with escapes is read as the key it decodes to, so its value is judged as the payload's is"
+actual_result: Text with an escaped password key reports nothing while its parsed payload reports password_assignment
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1802,discovered_from,"2026-11-30T09:06:11.842Z","harness:claude-code","cli:create:dep",detected
+  pm-rzojed,related,"2026-11-30T09:06:11.842Z","harness:claude-code","cli:create:dep",detected
+  pm-3fbj1f,related,"2026-11-30T11:45:26.756Z","harness:claude-code","cli:update:dep",detected
+comments[2]{created_at,author,text}:
+  "2026-11-30T09:24:26.134Z","harness:claude-code","Scope extension from the Codex review round 6 of PR #1805: the same key-spelling gap covers camelCase names. The payload pass splits camelCase names (pm-3fbj1f), so a payload member named accessToken is a credential key, while the JSON text key accessToken is read as written and starts no structured walk; text and payload therefore differ for string and number values under camelCase credential names, as they do for escaped spellings. A fix reads text keys with the payload key classifier (structuredKeyShape over nameSpellings) for both walks, keeping main's string verdicts for keys the text pattern already reads."
+  "2026-11-30T10:40:30.126Z","harness:claude-code","Scope note from the Codex review round 10 of PR #1805: the text key scan also starts from a bare suffix of a multi-word plain key ({team's password: [<digits>]} starts at password), while the payload classifier reads the whole JSON-spelled name and rejects it (the apostrophe stops its backward quote check), so text and payload disagree for names that hold a quote or several words, for string values on main as well as for the new number walk. A fix classifies the complete flow key with the payload classifier for both readings."
+docs[1]{path,scope}:
+  docs/MUTATION_INTEGRITY.md,project
+body: ""

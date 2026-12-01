@@ -238,7 +238,12 @@ keys (including temporary keys), Google, Anthropic, OpenAI, GitLab, Sentry,
 private keys, JWT-shaped tokens, npm authentication assignments, password
 assignments, inline sshpass passwords, private IPv4 addresses, private SSH
 hosts, and absolute home-directory paths. Every repository rule also runs
-against mutation string leaves in `advise` and `block` modes.
+against mutation string leaves in `advise` and `block` modes. JWT-shaped tokens
+are found by a scan with exactly the pattern's matches that examines each
+segment run a bounded number of times, so text made of repeated `-eyJ` runs
+stays linear
+([pm-8oetjo](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-8oetjo.toon);
+tracker record excluded from npm).
 
 Two repository fixture exemptions apply only to `tests/` and `examples/`:
 absolute home paths and user-at-private-host matches. They never exempt
@@ -475,8 +480,9 @@ decodes to `$`, as JSON and JavaScript readers decode it.
 
 Each candidate key/value is judged by the rule's own value grammar. The
 password rule's literal minimum, the credential-key placeholder exclusions
-and the high-entropy predicate therefore carry over. Bare tokens inside a
-container are never judged, so `password=[scrubbed]` stays clean. A
+and the high-entropy predicate therefore carry over. The string walk never
+judges a bare token inside a container, so `password=[scrubbed]` stays clean;
+numbers in a container are judged by the separate number walk described below. A
 structured string literal that spans a raw line break is a host-language
 artifact, not a credential. The pass is linear. Nested keys inside a
 walked container still get their own scalar check. Each container is walked
@@ -542,21 +548,228 @@ compactly (whitespace-free) under a prefixed key or as an object member's
 value under any credential key above it. The finding reports the leaf's path,
 never its value. `{ api_key: "…" }`, `{ clientSecret: "…" }` and
 `{ password: ["…"] }` are therefore judged like `{"api_key":"…"}`, and pm's
-own fields such as `token_budget`, `max_tokens` and numeric counts stay clean.
+own fields such as `token_budget`, `max_tokens` and `estimated_minutes` stay
+clean, because no credential key names them.
 A payload string is complete data, so it is judged as a decoded literal
 whether or not its JSON spelling needs escapes: its quote characters are
 data, and an unclosed reference in it is literal text (the source-text rule
-for a reference cut by the grammar never applies). Only strings are judged: a
-number, boolean, null or boxed value under a credential key is not a
-credential, and the pass never serializes a value or
-calls `toJSON`. Each leaf is judged once per rule, so the pass is linear in
-the payload. Both passes walk the payload with their own stack, so payload
+for a reference cut by the grammar never applies). A finite number or a
+bigint under a credential key is judged as its JSON spelling: the unquoted
+`JSON.stringify` spelling of a finite number (with its sign, decimal point or
+exponent, such as `1e+21`), or the base-10 digits of a bigint
+(GH-1802,
+[pm-gh1802](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1802.toon);
+tracker record excluded from npm): `{ password: { pin: <nine digits> } }` is
+reported like `{"password":{"pin":<nine digits>}}`, while a number shorter
+than the rule's literal minimum stays clean. In text, a number inside an array
+or a nested object under a credential key is judged exactly as the same number
+directly after the key. Strings keep their container walk unchanged; numbers
+get a walk of their own, which reads JSON, JSON-like text and the
+JSON-compatible subset of YAML flow. There a number (a JSON number, or a YAML
+decimal such as `+5`, `.5` or `5.`) must start where a value starts and a
+delimiter, a closer or the end must end it, so `abc123` and other bare tokens
+stay unjudged. A value starts after an array opener, a separator, or a colon
+that YAML flow reads as a separator: one after a quoted key (`"pin":1`), or one
+before a blank, a flow indicator or the end (`pin: 1`, `items:[1]`, also as an
+implicit mapping inside an array), so the
+digits after a colon inside a plain scalar (`{ref:2026…}`, `[ref:2026…]`) are
+not a value. A container that
+holds one of these constructs only YAML has is not judged for numbers at all: a
+blank-separated comment, an anchor, alias or tag, an explicit key (`?` before
+a blank, a delimiter, an opener or the end), a bare YAML 1.1 merge key (`<<`), a collection used as a key, a doubled quote
+inside a single-quoted string, a quoted string folded over a line break, a
+double-quoted string with an escape JSON does not define, a backslash outside
+a string, or a quote inside a bare token (`pin's`, `item-"x`): JSON has neither,
+so escaped text read raw, or a quote the text lexer may pair differently, is
+never read as structure. Two values with no separator between them (a
+collection or a token, quoted or bare, right after a collection, a number or a
+quoted string: `[[] {}]`, `[1 []]`, `[[] "a"]`, `["a" b]`) and a second
+separator colon in one member or array element (`{a: b: 1}`, `["a": "b": 1]`)
+also stop the walk, since neither JSON nor YAML flow allows them; separated by
+commas the values are ordinary, as is one colon per member or implicit array
+mapping. A YAML-only scalar spelling that is not
+one of them (a hexadecimal `0x2a`, `.inf`) is a bare token the walk skips: it is
+not judged, and a decimal beside it still is. A single-quoted string that holds a backslash also stops the walk,
+because YAML reads the backslash literally and Python reads it as an escape,
+so the two dialects disagree on where the string ends. A number is reported
+only once the container it sits in closes with its matching closer: a
+mismatched closer, or text or an enclosing string that ends first, means no
+finding. The closed container must also be a value, not a key (no separator
+colon follows it, as in `{"pin":[1]: 0}`), and, read on its own, a real
+parser must accept it: `JSON.parse`, or a strict YAML 1.2 parse (the `yaml`
+dependency, loaded on first use) that reports no error and reads one of the
+judged numbers as a numeric scalar at the same offset (a bare carriage return
+after digits belongs to a YAML plain scalar, so there the value is a string,
+while JSON reads the carriage return as whitespace). A container too deep
+for the YAML parser (it records the stack overflow as `RESOURCE_EXHAUSTION`;
+how deep that is depends on the runtime's stack, so the spec simulates the
+error) was never read, so when that is the only parse error a pending number there
+is reported with `normalization_incomplete` for review instead of being
+dropped, unless every judged number lies inside a scalar the parser did
+compose and none qualifies (a number under a metadata key stays exempt; a
+number qualifies only as a numeric scalar starting at its offset). It takes
+precedence over a string finding in the same container, so the review flag
+reaches the caller. After a string finding the number walk runs only as a
+probe for such a number. Every number walk, probe or not, is skipped inside
+a range a recorded walk already covered; a probe is also skipped inside a
+range an earlier probe covered, whatever that probe's verdict, and records
+only probe ranges, so recorded walks never see probes. Ranges are kept per
+key class, as for the other walks (a walk or probe of an exact key covers
+later ones of both classes in its range, one of a prefixed key only later
+prefixed ones), so within one rule reading and lexical scope at most two
+recorded ranges and two probe ranges cover any offset, and nested string
+findings keep the scan linear. A match therefore carries
+`normalization_incomplete` only from its own walk's or probe's verdict, which
+flags that container's match rather than a particular number. A nested key
+whose walk or probe was skipped contributes no number verdict or review flag
+of its own; only the earlier walks and probes covering it report, each for
+its own container, so a number reachable only through the skipped scan is a
+recorded miss of the same kind as a discarded walk's, owned by pm-o1ntjo. Any other parse error, or a repeated key in the part the
+parser did read, settles the container as invalid. JSON of any depth is read by `JSON.parse`. The numeric metadata
+exemption follows the same split: JSON reads a member name exactly as the
+walk does, while on the YAML route it is judged by the key the parser
+resolves (a bare carriage return before the colon stays in a YAML plain
+key, so `exp` followed by one is another key than `exp`). A container that
+reads as JSON on its own is judged as JSON even when the text around it is
+YAML, where a bare carriage return after digits would make the value a
+string: the walk cannot know the surrounding language, and valid JSON keeps
+its findings (a recorded limit; a bare carriage return outside a string is
+rare, and `JSON.stringify` never writes one). The hand-written walk
+stops early at constructs outside JSON-compatible flow; the parse makes the
+boundary exact, so YAML's own rules apply too: no empty entries, one colon per
+entry, the implicit key of a single-pair entry in a flow sequence on one line
+and at most 1,024 UTF-16 code units from its start to its colon, blanks
+included (the parser's count; the YAML spec counts characters, and sets no
+such limit for keys inside a flow mapping), no scalar starting with a
+reserved indicator such as `@` or `- `, no
+document markers, and unique keys, while a JSON text with duplicate names
+still counts. Key uniqueness is checked in one pass with a set per mapping,
+judging keys as the parser does (a scalar by its resolved value, a collection
+or tagged object by identity, mappings used as keys and `!!pairs` entries
+included), since the
+parser's own check compares each key with every earlier one; a `.nan` key
+counts as a repeat, which only withholds a finding, and a key of 1,024 or more
+characters is remembered by the SHA-256 digest of its UTF-16 code units,
+because V8 hashes a long string by its length alone. For the same reason
+`JSON.parse`, which interns the keys it builds, is quadratic over many long
+keys of one length: each double-quoted run of 1,024 or more code units is
+parsed alone, as a value, and shrunk to `""` before the text around it is
+parsed. One string token in place of another leaves JSON validity unchanged,
+so JSON verdicts hold exactly (repeated names, any JSON whitespace, nesting
+deeper than the YAML parser reads). The whole confirmation path (walk, parse,
+key check) is linear in the container's length. YAML's indentation rules relative to
+an enclosing block are not applied, since the container is read alone. A seeded property in the spec checks that, in nested
+flow text neither parser reads, a number never adds a finding, and that, for
+its generated texts, readable YAML-only text reports a number finding only
+where the scan of its parsed payload reports the same rule. That compares rule
+names, not members: the YAML route confirms a numeric scalar at the judged
+offset, while a payload built from the same YAML can differ (YAML keys `0` and
+`"0"` are distinct, but a JavaScript object merges them), so it is not a
+member-for-member parity claim. The number walk stops at that construct
+without a finding, so inside a walked container YAML-only syntax may hide a
+number but never creates or names one, and the walks stay linear. A walk that
+ends without a finding, at such a construct, at a mismatched closer or at the
+end of its text, also covers the complete containers it read before it: within
+the same lexical scope, a discarded walk of an exact key
+suppresses the walk of any key inside that range, and one of a prefixed key
+suppresses only prefixed keys, so
+such a key's numbers are not judged (a recorded miss, owned with the key scan
+by pm-o1ntjo). Strings in
+such a container are judged exactly as before. The key scan that starts each
+walk is lexical, as it is for strings and flat assignments: a `password` key
+written inside a comment, an anchor name, a tag URI or the continuation line of
+a quoted string folded over a line break is read as text and starts its own
+walk, so such a span can yield a number finding that YAML would not read
+([pm-o1ntjo](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-o1ntjo.toon)
+owns a YAML-aware key scan; tracker record excluded from npm). A walk that starts
+inside a quoted string value reads that string's text as standalone text with
+its own quotes (a note string holding single-quoted fragments is read as those
+fragments), descending into each enclosing string in turn, and none starts where a
+quote earlier on the line leaves the text lexer unsure whether it is inside a
+string: a container that closes inside the string's text is judged, one that
+does not is not a container, and an outer container that skipped the string
+never suppresses the walk inside it. No raw number walk starts inside a string
+that holds a backslash where the text lexer reads backslashes as escapes, even
+a trailing one with nothing after it to escape (the string walk there is
+unchanged). A valid double-quoted JSON
+string with an escape is judged through the text it decodes to (the decoded
+reading below); any other such string, such as an escaping single-quoted Python
+string, is not decoded, so the raw number walk does not read a container in it
+(a recorded miss). A number directly after its key there is still judged as a
+raw scalar (by the flat reading for a bare key, by the structured reading for a
+quoted key), a valid JSON literal inside it is still decoded on its own, and a
+single-quoted form the lexer reads as shell text keeps its container walk.
+For the numeric metadata exemption, the number walk reads a double-quoted
+member name as JSON decodes it (`"\u0065xp"` is `exp`); the key scan that
+recognizes credential keys reads key names as written. Text is judged as written and a payload number as
+`JSON.stringify` spells it, so `1e10` in text is the four characters written
+there. The key scan reads key names as written; escaped and camelCase key
+spellings, which a payload reads too, are
+[pm-f89x9c](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-f89x9c.toon)
+(tracker record excluded from npm). A number whose member name, decoded, is
+numeric metadata is not judged in either reading: a JSON Schema
+bound (`maximum`, `minimum`, `exclusiveMaximum`, `exclusiveMinimum`,
+`multipleOf`, and the `max`/`min` `Length`, `Items`, `Properties` and
+`Contains` keywords) or a time field of a token or session record (`exp`,
+`iat`, `nbf`, `expires_at`, `expires_in`, `issued_at`, `not_before`,
+`created_at`, `updated_at` and their camelCase spellings). A bigint of
+more than 4096 digits is not converted: it is reported for review with
+`normalization_incomplete: true`, like a value too large for a rule's pattern.
+A boolean, null, non-finite number or boxed value is not judged. The pass
+spells only a judged string or finite number with `JSON.stringify` (a bigint
+as its digits); it never serializes the payload or any object in it, and never
+calls a `toJSON` method. Each leaf is judged once per rule,
+so the pass is linear in the payload. Findings are deduplicated by their
+structural location (each entry's position under its parent, interned once per
+scan), so a flagged name's `[key <n>]` placeholder and a literal property
+spelled the same way never merge, however long the names above them are. When
+the text pass and the member pass both report the same rule for a value at the
+same location, the finding kept carries `normalization_incomplete` if either
+did, so a member the member pass could not judge still needs review after the
+text pass found an ordinary match there; a finding on the property name keeps
+its own key and never merges with one on the value. Both passes walk the payload with their own stack, so payload
 depth is not limited by the call stack, and a deeply nested credential is
 blocked like a shallow one
 ([pm-wq9njf](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-wq9njf.toon);
 tracker record excluded from npm). A value that is clean only as unquoted code, such as a call or a
 statement constant, is a string literal in a payload, as it already is in its
 JSON spelling.
+
+A mutation string is also judged as the text each escaped JSON string in it
+encodes
+([pm-rzojed](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-rzojed.toon);
+tracker record excluded from npm). An escape can hide an assignment from the
+text reading: in `"pm comments pm-x --add 'note\npassword=\"…\"'"` the `\n`
+joins the letter `n` to the key and `\"` hides the quoted value. Every span
+between consecutive unescaped double quotes on one line that holds a backslash
+is decoded when it is a valid JSON string literal, and the decoded text is
+judged again by every reading of every rule (the home-path views included), up
+to three string levels deep, so a rendered recovery command keeps its findings inside a JSON
+envelope. A span with a backslash JSON
+does not define as an escape (a regular expression's `\.`, a Windows path, a
+YAML-only or Python-only escape) is not a JSON string and keeps its text as
+written. The inventory rules skip a decoded text shorter than seven UTF-16 code
+units only under a conservative test: the text is ASCII without `%` or a
+backslash. Seven units is the shortest concrete finding any inventory rule
+reports in text as it stands; it does not bound warnings, because a home-path
+view can rewrite text before judging it (NFKC folds a circled 25 to two
+digits, so a five-unit literal can stay encoded after the last pass and raise
+an incomplete-inspection warning). Every view leaves ASCII without `%` or a
+backslash unchanged, so such text holds no finding and raises no warning; any
+other short text is judged, including some that no view would change (`é`).
+A rule outside the inventory carries no such minimum and judges every decoded
+literal. A finding from
+this reading records the `json_unescape` normalization and never returns the
+decoded text. Because spans between consecutive quotes partition a line, a
+stray prose quote cannot misalign a literal, and each level reads each
+character once. The reading only adds findings, and each judged string's
+literals are decoded once for the inventory rules, on a decode node they
+share (a scan that also runs rules outside the inventory decodes them once more
+for those). The
+repository gate reads files as written: it still reports whatever a file's
+text matches as written, but not a finding that only this decoded reading
+makes, such as a synthetic detector fixture that tracker history records
+inside an escaped JSON string.
 
 Property names are text too
 ([pm-x07qz2](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-x07qz2.toon);
@@ -576,7 +789,10 @@ characters that exhausts the regex stack) fails closed for itself: the guard
 reports it under that rule with `normalization_incomplete: true` for explicit
 review, and keeps scanning every other leaf, instead of letting the error make
 the whole scan fail open. Any other detector error still yields the
-`secret_guard_scan_failed_open` advisory.
+`secret_guard_scan_failed_open` advisory. A rule that reports an ordinary
+match in a leaf keeps scanning that leaf for an incomplete one, so the flag
+survives for every rule (it once did only for the home-path rule): a policy
+that allows the ordinary finding still sees that the leaf needs review.
 
 A private address or host path can be legitimate project context. The default
 remains advisory; a workspace selecting `block` must replace those literals

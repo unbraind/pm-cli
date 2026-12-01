@@ -3,6 +3,8 @@
  * Single credential and private-context detector inventory for mutation preflight
  * and repository scanning. Diagnostics must never include matched text.
  */
+import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 /** Safe transformation identities; neither original nor decoded values escape. */
 export type SecretNormalizationKind = "percent_decode" | "json_unescape" | "unicode_fold";
 
@@ -259,8 +261,13 @@ const PASSWORD_PIECE = String.raw`${PASSWORD_REFERENCE}|<[^<>\r\n]*>|${maximalRu
 // piece and is cut there contributes nothing (see literalAfterReferences).
 const PASSWORD_QUOTED = String.raw`"[^"]*"|'[^']*'`;
 const PASSWORD_QUOTED_PIECE = String.raw`(?:"[^"\s]*"|'[^'\s]*')(?:${PASSWORD_PIECE}){0,${PASSWORD_REPEAT_BOUND}}`;
+// The empty-fallback exclusion reads at most this many trailing block comments, each of at most
+// PASSWORD_REPEAT_BOUND characters, and a trailing line comment of at most that length: an unbounded
+// comment scan restarted at every repeated fallback made the scan quadratic. A longer comment only
+// stops the exclusion from applying, so the value is judged (fails closed).
+const PASSWORD_FALLBACK_COMMENTS = 16;
 const PASSWORD_VALUE = new RegExp(
-  String.raw`(?!config\.auth\.password\s*(?:\|\|\s*(?:''|"")|\?\s*unescape\(encodeURIComponent\(config\.auth\.password\)\)\s*:\s*(?:''|""))(?=[ \t]*(?:\/\*(?:[^*]|\*(?!\/))*\*\/[ \t]*)*(?:;|$|\/\/[^\r\n\u2028\u2029]*(?:\r\n)?$)))`
+  String.raw`(?!config\.auth\.password\s*(?:\|\|\s*(?:''|"")|\?\s*unescape\(encodeURIComponent\(config\.auth\.password\)\)\s*:\s*(?:''|""))(?=[ \t]*(?:\/\*(?:[^*]|\*(?!\/)){0,${PASSWORD_REPEAT_BOUND}}\*\/[ \t]*){0,${PASSWORD_FALLBACK_COMMENTS}}(?:;|$|\/\/[^\r\n\u2028\u2029]{0,${PASSWORD_REPEAT_BOUND}}(?:\r\n)?$)))`
     + `((?:${PASSWORD_PIECE}){1,${PASSWORD_REPEAT_BOUND}}(?:${PASSWORD_QUOTED_PIECE}){0,${PASSWORD_QUOTED_PIECES}}`
     + `|(?:${PASSWORD_QUOTED_PIECE}){1,${PASSWORD_QUOTED_PIECES}}|${PASSWORD_QUOTED})`,
 );
@@ -361,6 +368,9 @@ const CREDENTIAL_VALUE = new RegExp(
 );
 const HIGH_ENTROPY_VALUE = /["']?([A-Za-z0-9+/=_-]{24,})/;
 
+/** The JWT-like token pattern; its linear scan (findJwtLikeTokenMatches) applies only while a rule keeps this exact pattern. */
+const JWT_LIKE_TOKEN = /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g;
+
 /** Canonical patterns; repository exemptions never exempt mutation payloads. */
 export const SECRET_RULES = [
   { name: "private-key", mutationRule: "private_key", category: "credential", regex: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g },
@@ -376,7 +386,7 @@ export const SECRET_RULES = [
   { name: "openai-api-key", mutationRule: "openai_api_key", category: "credential", regex: /\bsk-(?!ant-)[A-Za-z0-9_-]{20,}\b/g },
   // Dot included for GitLab's newer routable PAT format (glpat-<base64>.<len>.<crc>).
   { name: "gitlab-token", mutationRule: "gitlab_token", category: "credential", regex: /\bglpat-[A-Za-z0-9_.-]{20,}\b/g },
-  { name: "jwt-like-token", mutationRule: "jwt_like_token", category: "credential", regex: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g },
+  { name: "jwt-like-token", mutationRule: "jwt_like_token", category: "credential", regex: JWT_LIKE_TOKEN },
   { name: "npm-auth-token-assignment", mutationRule: "npm_auth_token_assignment", category: "credential", regex: /_authToken\s*=\s*\S+/g },
   { name: "sentry-user-token", mutationRule: "sentry_user_token", category: "credential", regex: /\bsntryu_[A-Za-z0-9]{20,}\b/g },
   { name: "sentry-org-token", mutationRule: "sentry_org_token", category: "credential", regex: /\bsntrys_[A-Za-z0-9_-]{20,}\b/g },
@@ -440,8 +450,71 @@ export const SECRET_RULES = [
   },
 ] as const satisfies readonly SecretRule[];
 
+/** The inventory's own rule objects, whose shortest finding is known (see SHORTEST_FINDING). */
+const INVENTORY_RULES: ReadonlySet<SecretRule> = new Set<SecretRule>(SECRET_RULES);
+
+/**
+ * A text and, once read, the escaped JSON string literals in it with their
+ * decoded texts, so the inventory rules judging one string share one decoding
+ * of it, and any other rules share another. Nodes hang
+ * off the value they were made for, never off a table keyed by text, so no
+ * lookup compares long strings and nothing outlives the caller's reference.
+ */
+export interface SecretDecodedText {
+  /** The text itself. */
+  readonly text: string;
+  /** Escaped JSON string literals of the text whose decoded text can yield an inventory finding or warning, decoded; read on first use. */
+  spans?: readonly DecodedSpan[];
+  /** Every escaped JSON string literal of the text, decoded, for a rule outside the inventory; read on first use. */
+  allSpans?: readonly DecodedSpan[];
+}
+
+/** One escaped JSON string literal and the text it decodes to. */
+export interface DecodedSpan {
+  /** Offset of the literal's opening quote. */
+  readonly start: number;
+  /** The literal's decoded value, itself read on demand. */
+  readonly decoded: SecretDecodedText;
+}
+
+/** A decode node for one text; share it across the rules that judge that text. */
+export function createSecretDecodedText(text: string): SecretDecodedText {
+  return { text };
+}
+
+/** How {@link findSecretRuleMatches} reads content. */
+export interface SecretRuleScanOptions {
+  /**
+   * Also judge the text each escaped JSON string literal decodes to (see
+   * decodedStringMatches). Mutation payloads opt in; the repository gate reads
+   * files as written, so it reports what a file's text matches as written but
+   * not a finding only this reading makes, such as a synthetic detector
+   * fixture that tracker history records inside an escaped JSON string.
+   */
+  decodeStrings?: boolean;
+  /** The decode node for `content`, shared across rules; a fresh one is made when omitted or made for other text. */
+  decoded?: SecretDecodedText;
+}
+
 /** Share matching and normalization, returning locations rather than matched values. */
-export function* findSecretRuleMatches(rule: SecretRule, content: string): Generator<SecretRuleMatch> {
+export function* findSecretRuleMatches(rule: SecretRule, content: string, options: SecretRuleScanOptions = {}): Generator<SecretRuleMatch> {
+  if (options.decodeStrings !== true) {
+    yield* ruleReadingMatches(rule, content);
+    return;
+  }
+  const node = options.decoded?.text === content ? options.decoded : createSecretDecodedText(content);
+  yield* findDecodedReadingMatches(rule, node, 0);
+}
+
+/**
+ * How many string encodings deep a value is decoded and judged again: a
+ * command in a JSON string, that string in a JSON envelope, and that envelope
+ * in one more string.
+ */
+const MAX_STRING_DECODE_DEPTH = 3;
+
+/** Every reading of a rule over `content` as written: the home-path views, or the flat and structured readings. */
+function* ruleReadingMatches(rule: SecretRule, content: string): Generator<SecretRuleMatch> {
   if (rule.mutationRule === "absolute_home_path") {
     yield* findPrivateHomePathMatches(content, rule.regex);
     return;
@@ -449,6 +522,176 @@ export function* findSecretRuleMatches(rule: SecretRule, content: string): Gener
   for (const reading of ruleReadings(rule)) {
     yield* flatMatches(reading, content);
     if (reading.structured) yield* findStructuredSpellingMatches(reading, reading.structured, content);
+  }
+}
+
+/** Where a JWT-shaped token can start: `eyJ` at a word boundary. */
+const JWT_START = /\beyJ/g;
+/** One character of a JWT segment. */
+const JWT_SEGMENT_CHARACTER = /[A-Za-z0-9_-]/u;
+
+/**
+ * Whether a flat reading is the canonical JWT-like token pattern with no value
+ * predicate, whose matches the linear scan reproduces exactly; a customized
+ * pattern or a reading with any predicate keeps the ordinary flat reading.
+ */
+function isCanonicalJwtReading(rule: SecretRule): boolean {
+  return rule.regex.source === JWT_LIKE_TOKEN.source && rule.regex.flags === JWT_LIKE_TOKEN.flags
+    && rule.minimumLiteralLength === undefined && rule.minimumEntropy === undefined && rule.literalValue === undefined
+    && rule.rejectValue === undefined && rule.rejectStatementReference === undefined;
+}
+
+/**
+ * Exactly the matches of the JWT-like token pattern, in linear time: each
+ * segment run is examined a bounded number of times (the sticky attempt at its
+ * leftmost start, and the skip past it). The
+ * pattern's first segment is a maximal run of segment characters, so every
+ * start inside one run (after a `-`) shares its end and its continuation:
+ * when the leftmost start of a run fails, every later start in that run fails
+ * too, and the scan resumes after the run instead of rescanning it from each
+ * start, which made the plain global pattern quadratic (19 s for 168 KB of
+ * `-eyJ` runs). After a match the scan resumes after it, as a global pattern
+ * does. Every match is a finding: the rule has no value predicate.
+ */
+function* findJwtLikeTokenMatches(pattern: RegExp, content: string): Generator<SecretRuleMatch> {
+  const starts = new RegExp(JWT_START);
+  const token = new RegExp(pattern.source, "y");
+  for (let start = starts.exec(content); start !== null; start = starts.exec(content)) {
+    token.lastIndex = start.index;
+    const match = token.exec(content);
+    if (match !== null) {
+      yield { index: start.index };
+      starts.lastIndex = start.index + match[0].length;
+      continue;
+    }
+    let runEnd = start.index + 3;
+    while (runEnd < content.length && JWT_SEGMENT_CHARACTER.test(content[runEnd]!)) runEnd += 1;
+    starts.lastIndex = runEnd;
+  }
+}
+
+/** Every reading of a rule over a text, then over the text each escaped JSON string literal in it decodes to. */
+function* findDecodedReadingMatches(rule: SecretRule, node: SecretDecodedText, depth: number): Generator<SecretRuleMatch> {
+  yield* ruleReadingMatches(rule, node.text);
+  if (depth < MAX_STRING_DECODE_DEPTH) yield* decodedStringMatches(rule, node, depth);
+}
+
+/**
+ * Judge the text each JSON string literal with an escape decodes to
+ * (pm-rzojed). An escape can hide an assignment from the text reading: `\\n`
+ * joins the letter `n` to the key after a line break (`\\npassword=`), and
+ * `\\"` hides a quoted value. A span is decoded only when it is a valid JSON
+ * string literal, so a backslash that JSON does not define as an escape (a
+ * regex's `\\.`, a Windows path) keeps the text as written. The decoded text
+ * is judged by every reading of every rule, the home-path views included, so
+ * a JSON string carries at least the findings of the text it encodes. A
+ * finding points to the literal's opening quote and adds `json_unescape` to
+ * the inner finding's provenance. Spans run between consecutive unescaped
+ * quotes on one line, so they partition the line and a prose quote that pairs
+ * differently cannot hide a literal; this reading only adds findings, and
+ * each decoding level reads each character once.
+ */
+function* decodedStringMatches(rule: SecretRule, node: SecretDecodedText, depth: number): Generator<SecretRuleMatch> {
+  for (const span of decodedSpansFor(rule, node)) {
+    for (const inner of findDecodedReadingMatches(rule, span.decoded, depth + 1)) {
+      const match: SecretRuleMatch = {
+        index: span.start,
+        normalizations: [...new Set<SecretNormalizationKind>(["json_unescape", ...(inner.normalizations ?? [])])],
+      };
+      if (inner.normalization_incomplete) match.normalization_incomplete = true;
+      yield match;
+    }
+  }
+}
+
+/**
+ * The shortest text an inventory rule reports: a private home path made of a
+ * slash, `home`, a slash and a one-character account name (seven characters).
+ * Every other inventory finding is longer (a private IPv4 address has at least
+ * eight characters, a key-named finding a key, a separator and a value of at
+ * least eight literal characters). The floor bounds concrete findings in text
+ * as it stands, not warnings: only the home-path views rewrite text before
+ * judging it, and they can lengthen it (a circled number folds to two digits)
+ * or leave it encoded after their last pass. So a shorter decoded text is
+ * skipped only under the conservative test isViewInert, which guarantees that
+ * no view changes it: then it holds no finding and raises no incomplete
+ * inspection warning. Any other short text is judged. A rule outside the
+ * inventory carries no such minimum and judges every decoded literal.
+ */
+const SHORTEST_FINDING = 7;
+
+/**
+ * Whether a text is ASCII (which the Unicode fold keeps) without `%` (percent
+ * decoding) or a backslash (escape decoding), which guarantees that every
+ * home-path view leaves it as it is. The test is sufficient, not necessary:
+ * some other texts are kept too (`é`), and they are judged anyway.
+ */
+function isViewInert(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code > 0x7f || code === 0x25 || code === 0x5c) return false;
+  }
+  return true;
+}
+
+/** Whether an inventory rule can report anything in a decoded text (see SHORTEST_FINDING). */
+const mayHoldInventoryFinding = (decoded: string): boolean => decoded.length >= SHORTEST_FINDING || !isViewInert(decoded);
+/** Every decoded text, for a rule outside the inventory. */
+const judgeEveryDecodedText = (): boolean => true;
+
+/**
+ * The decoded literals a rule judges. Each list is read once per node: the
+ * inventory rules share the literals that can yield one of their findings or
+ * warnings, and any other rule reads every literal, so the cutoff never
+ * narrows what a custom rule sees. A scan mixing both kinds decodes the
+ * literals once for each list.
+ */
+function decodedSpansFor(rule: SecretRule, node: SecretDecodedText): readonly DecodedSpan[] {
+  if (INVENTORY_RULES.has(rule)) return node.spans ??= decodedStringSpans(node.text, mayHoldInventoryFinding);
+  return node.allSpans ??= decodedStringSpans(node.text, judgeEveryDecodedText);
+}
+
+/** The decoded value of a span as a JSON string literal, or undefined when it is not one. */
+function decodeJsonString(literal: string): string | undefined {
+  try {
+    return JSON.parse(literal) as string;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The escaped JSON string literals of `text` whose decoded text `judged` keeps, decoded. */
+function decodedStringSpans(text: string, judged: (decoded: string) => boolean): readonly DecodedSpan[] {
+  if (!text.includes("\\")) return [];
+  const spans: DecodedSpan[] = [];
+  for (const { start, end } of escapedStringSpans(text)) {
+    const decoded = decodeJsonString(text.slice(start, end + 1));
+    if (decoded !== undefined && judged(decoded)) spans.push({ start, decoded: createSecretDecodedText(decoded) });
+  }
+  return spans;
+}
+
+/** A raw line break, which a JSON string never holds (JSON allows a raw U+2028 or U+2029 inside one). */
+const isJsonLineBreak = (character: string | undefined): boolean => character === "\n" || character === "\r";
+
+/** The spans between consecutive unescaped double quotes on one line that hold a backslash. */
+function* escapedStringSpans(content: string): Generator<{ start: number; end: number }> {
+  let open = -1;
+  let escaped = false;
+  for (let index = 0; index < content.length; index += 1) {
+    const character = content[index]!;
+    if (isJsonLineBreak(character)) {
+      open = -1;
+      escaped = false;
+    } else if (character === "\\") {
+      escaped = true;
+      // A backslash escapes the next character, unless that character ends the line.
+      if (index + 1 < content.length && !isJsonLineBreak(content[index + 1])) index += 1;
+    } else if (character === "\"") {
+      if (open >= 0 && escaped) yield { start: open, end: index };
+      open = index;
+      escaped = false;
+    }
   }
 }
 
@@ -616,6 +859,10 @@ const ENCLOSING_STRING_CLOSE = new WeakMap<RegExpMatchArray, number>();
  * rescanDepth for how far it reaches while staying linear.
  */
 function* flatMatches(rule: SecretRule, content: string): Generator<SecretRuleMatch> {
+  if (isCanonicalJwtReading(rule)) {
+    yield* findJwtLikeTokenMatches(rule.regex, content);
+    return;
+  }
   // Every scan owns its cursor, so a scan suspended at a yield never moves another one's.
   const regex = new RegExp(rule.regex);
   const rescan = rescanDepth(rule);
@@ -624,7 +871,7 @@ function* flatMatches(rule: SecretRule, content: string): Generator<SecretRuleMa
   // Only a rule with a literal minimum reads quoted pieces after a value, so only it ends
   // a value at the string it sits in (GH-1775); the lexer is created on first use.
   let lexer: StringLexer | undefined;
-  for (let found = regex.exec(content); found !== null; found = regex.exec(content)) {
+  for (let found = regex.exec(content); found !== null; found = nextMatch(regex, content, found)) {
     let match = found;
     if (rule.minimumLiteralLength !== undefined) {
       lexer ??= createStringLexer(content);
@@ -649,6 +896,26 @@ function* flatMatches(rule: SecretRule, content: string): Generator<SecretRuleMa
       yield* keysInsideRejectedValue(rule, inner, content, match, rescan === "deep");
     }
   }
+}
+
+/**
+ * The next match of a global pattern. An empty match leaves the cursor in
+ * place, so the scan steps past it as String.prototype.matchAll does: one code
+ * unit, or a whole surrogate pair when the pattern reads code points.
+ */
+function nextMatch(regex: RegExp, content: string, previous: RegExpExecArray): RegExpExecArray | null {
+  if (previous[0] === "") regex.lastIndex = stepPast(regex, content, previous.index);
+  return regex.exec(content);
+}
+
+/**
+ * The index one code point past `index`: past a whole surrogate pair when the
+ * pattern reads code points, since a cursor inside one can make `exec` restart
+ * at the pair's start.
+ */
+function stepPast(regex: RegExp, content: string, index: number): number {
+  const codePoints = regex.unicode || regex.flags.includes("v");
+  return index + (codePoints && (content.codePointAt(index) ?? 0) > 0xffff ? 2 : 1);
 }
 
 /**
@@ -687,11 +954,13 @@ function* keysInsideRejectedValue(
   // Matches arrive in increasing order, so one sweep finds each one's innermost
   // enclosing reference; the spans are walked only once a key is found inside.
   let closerAt: ((position: number) => ReferenceSpan | undefined) | undefined;
-  for (let found = inner.exec(content); found !== null && found.index < end; found = inner.exec(content)) {
+  // The cursor always moves past each match: an empty match steps past it (nextMatch), and the deep rescan
+  // resumes after the match start even when the value capture spans the whole match (a caller-supplied rule).
+  for (let found = inner.exec(content); found !== null && found.index < end; found = nextMatch(inner, content, found)) {
     // A key word that names a braced reference's parameter (`${PASSWORD:OFFSET:8}`) is not an
     // assignment, but its word may hold one (`${PASSWORD:-$(echo password=…)}`): scan on from the key.
     if (isParameterName(content, found.index)) {
-      inner.lastIndex = found.index + 1;
+      inner.lastIndex = stepPast(inner, content, found.index);
       continue;
     }
     closerAt ??= enclosingCloser(referenceSpans(content, end - match[1].length, match[1]));
@@ -702,7 +971,7 @@ function* keysInsideRejectedValue(
       if (span.command && !insideQuotedRange(span, found.index)) INNER_SHELL_MATCHES.add(found);
     }
     if (acceptsSecretMatch(rule, found)) yield { index: found.index };
-    else if (deep && VALUE_REFERENCE.test(found[1])) inner.lastIndex = found.index + found[0].length - found[1].length;
+    else if (deep && VALUE_REFERENCE.test(found[1])) inner.lastIndex = Math.max(stepPast(inner, content, found.index), found.index + found[0].length - found[1].length);
   }
 }
 
@@ -815,6 +1084,515 @@ function walkContainer(
     }
   }
   return { found: false, end: content.length };
+}
+
+/** A JSON number or YAML decimal token (`123456789`, `-1.5e10`, `+42`, `.5`, `5.`), read from its first character. */
+const NUMBER_TOKEN = /[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/y;
+
+/**
+ * Member names whose number is metadata, never a value: the JSON Schema
+ * numeric bounds (`{"password": {"type": "integer", "maximum": 9999999999}}`)
+ * and the time fields of token and session records
+ * (`{"token": {"expires_at": 1764529380}}`). A number that is the value of
+ * one of these members is not judged, in text or in a payload; any other
+ * number under a credential key is.
+ */
+const NUMERIC_METADATA_KEYS: ReadonlySet<string> = new Set([
+  "maximum", "minimum", "exclusiveMaximum", "exclusiveMinimum", "multipleOf",
+  "maxLength", "minLength", "maxItems", "minItems", "maxProperties", "minProperties", "maxContains", "minContains",
+  "exp", "iat", "nbf", "expires_at", "expires_in", "issued_at", "not_before", "created_at", "updated_at",
+  "expiresAt", "expiresIn", "issuedAt", "notBefore", "createdAt", "updatedAt",
+]);
+
+/** Whether a member named `name` holds numeric metadata (a JSON Schema bound or a time field), so a number in it is not judged. */
+export function isNumericMetadataKey(name: string): boolean {
+  return NUMERIC_METADATA_KEYS.has(name);
+}
+
+/** JSON and YAML-flow insignificant whitespace. */
+function isBlank(character: string | undefined): boolean {
+  return character === " " || character === "\t" || character === "\n" || character === "\r";
+}
+
+/**
+ * The end of a number that is a whole value at `index` (`[123456789]`,
+ * `{"pin": 123456789}`), or -1: a delimiter, a closer or the end must end
+ * it, so `123abc` and `[123 abc]` are not numbers.
+ */
+function numberValueEnd(content: string, index: number): number {
+  NUMBER_TOKEN.lastIndex = index;
+  if (!NUMBER_TOKEN.test(content)) return -1;
+  const end = NUMBER_TOKEN.lastIndex;
+  let after = end;
+  while (after < content.length && isBlank(content[after])) after += 1;
+  const next = content[after];
+  return next === undefined || next === "," || next === "]" || next === "}" ? end : -1;
+}
+
+/** Where a number walk stopped, and whether it found a number: `incomplete` when its container could not be read. */
+interface NumberWalkResult {
+  readonly found: boolean | "incomplete";
+  readonly end: number;
+}
+
+/** The number walk's position in the container structure. */
+interface NumberWalk {
+  /** Closers of the open containers, innermost last. */
+  readonly closers: string[];
+  /** Only blanks came since an array opener, a separator or a separator colon. */
+  valueStart: boolean;
+  /** A nested collection or a quoted string just ended: only a separator, a closer or a separator colon may follow. */
+  valueEnded: boolean;
+  /** In an object, between a member's start and its separator colon. */
+  inKey: boolean;
+  /** A separator colon already came in the current member or array element (`{a: b: 1}` is not flow syntax). */
+  colonSeen: boolean;
+  /** Start of the current token since the last structural character, or -1. */
+  tokenStart: number;
+  /** End of the current token. */
+  tokenEnd: number;
+  /** The current token is one quoted string, read as this key name. */
+  quotedKey: string | undefined;
+  /** The name a separator colon read for the member whose value follows. */
+  memberKey: string | undefined;
+  /** Offsets of the numbers in the container judged findings; settled only when the container ends readable. */
+  readonly found: number[];
+  /**
+   * Offsets of numbers that would be findings but sit under a member the walk
+   * reads as numeric metadata: JSON reads that key exactly as the walk does,
+   * but YAML may resolve it differently (`exp` followed by a bare carriage
+   * return is another key), so the YAML route judges them by the parsed key.
+   */
+  readonly exempt: number[];
+}
+
+/**
+ * Walk one array/object once more, judging each number in value position
+ * exactly as the same number is judged directly after its key
+ * (`{"password": <digits>}`), so nesting never hides it (GH-1802). This walk
+ * judges numbers only; strings keep the walk above, which is main's verbatim.
+ * It reads JSON, JSON-like text and the JSON-compatible subset of YAML flow:
+ * plain and quoted keys, a colon that is a separator after a quoted key or
+ * before a blank, a flow indicator or the end (also as an implicit mapping
+ * inside an array), and YAML decimals. A container that holds a construct
+ * only YAML has (a comment, an anchor, alias or tag, an explicit key, a
+ * collection in key position, or a doubled quote inside a single-quoted
+ * string), or two values with no separator between them (`[[] {}]`,
+ * `["a" b]`) or a second separator colon in one member or element
+ * (`{a: b: 1}`), which neither JSON nor YAML flow allows, is not judged for
+ * numbers: the walk stops at that construct without
+ * a finding, so YAML-only syntax never creates or names a number finding and
+ * walks started after it never overlap this one. A number whose member name,
+ * decoded, is numeric metadata (see isNumericMetadataKey) is not judged, and
+ * a finding is confirmed only when the closed container reads as JSON or YAML
+ * flow on its own (see settleNumberWalk and confirmsNumbers).
+ */
+function walkNumbers(
+  content: string,
+  start: number,
+  accepts: (at: number) => boolean,
+  acceptsMember: (at: number) => boolean,
+): NumberWalkResult {
+  const walk: NumberWalk = {
+    closers: [], valueStart: false, valueEnded: false, inKey: false, colonSeen: false, tokenStart: -1, tokenEnd: -1, quotedKey: undefined,
+    memberKey: undefined, found: [], exempt: [],
+  };
+  for (let index = start; index < content.length; index += 1) {
+    if (isBlank(content[index])) continue;
+    const structure = startsYamlOnlyToken(content, index, walk) ? "yaml" : numberStructureStep(content, index, walk);
+    if (structure === "yaml" || structure === "end") return settleNumberWalk(content, start, walk, structure, index);
+    if (structure === "structure") continue;
+    const token = numberTokenStep(content, index, walk);
+    if (token.yamlOnly) return { found: false, end: index };
+    if (token.judge) recordNumber(walk, token.metadata, index, judgeFor(walk.closers, accepts, acceptsMember));
+    index = token.end - 1;
+  }
+  // A container still open where its text ends (the scanned text, or a string body) is not a container.
+  return { found: false, end: content.length };
+}
+
+/**
+ * The number walk's verdict where it stops. A finding counts only when the
+ * walked container closed with its matching closer, is a value rather than a
+ * key (no separator colon follows it, as in `{"pin":[1]: 0}`), and reads as
+ * JSON or YAML flow on its own with a judged number read as a number (see
+ * confirmsNumbers).
+ */
+function settleNumberWalk(content: string, start: number, walk: NumberWalk, stop: "yaml" | "end", index: number): NumberWalkResult {
+  if (stop === "yaml") return { found: false, end: index };
+  if (walk.found.length === 0 && walk.exempt.length === 0) return { found: false, end: index + 1 };
+  const relative = (offsets: readonly number[]) => offsets.map((at) => at - start);
+  const found = !colonFollows(content, index) && confirmsNumbers(content.slice(start, index + 1), relative(walk.found), relative(walk.exempt));
+  return { found, end: index + 1 };
+}
+
+/** Loads the YAML parser on first use, so a scan that confirms no number never loads it. */
+const requireParser = createRequire(import.meta.url);
+let yamlParser: YamlParser | undefined;
+
+/** The parts of the YAML parser the confirmation uses, captured privately on first use. */
+type YamlParser = Readonly<Pick<typeof import("yaml"), "parseDocument" | "isMap" | "isSeq" | "isPair" | "isScalar">>;
+
+/**
+ * Load the YAML parser and keep its functions in a frozen private snapshot, so
+ * a later change to the shared module exports in the same process cannot
+ * change the guard's verdicts.
+ */
+function loadYamlParser(): YamlParser {
+  const { parseDocument, isMap, isSeq, isPair, isScalar } = requireParser("yaml") as typeof import("yaml");
+  return Object.freeze({ parseDocument, isMap, isSeq, isPair, isScalar });
+}
+
+/**
+ * Whether a walked container, read on its own, confirms one of the numbers the
+ * walk judged (`candidates`, offsets into `text`). JSON.parse accepts it (every
+ * unquoted value the walk judges in valid JSON is a JSON number), or a strict
+ * YAML 1.2 parse reports no error, no mapping repeats a key, and the parser
+ * reads a candidate as a numeric scalar starting at its offset (a bare
+ * carriage return after digits belongs to a YAML plain scalar, so there
+ * `pin: 123456789` followed by one is a string). YAML rejects, among others,
+ * empty entries, a second colon in one entry, an implicit key of a
+ * single-pair entry in a flow sequence that spans lines or exceeds 1,024
+ * UTF-16 code units up to its colon, scalars starting with a reserved
+ * indicator, document markers and duplicate keys; JSON accepts duplicate
+ * names. The hand-written walk before it stops early at constructs outside
+ * JSON-compatible flow; this check makes the boundary exact, so a number
+ * finding is confirmed only where a real parser reads that number. JSON.parse
+ * never sees a long string literal in key position (see parsesAsJson). YAML's
+ * indentation rules relative to an enclosing block are not applied, since the
+ * container is read alone. A container too deep for the YAML parser, with no
+ * other parse error, yields `incomplete`, reported for review.
+ */
+function confirmsNumbers(text: string, candidates: readonly number[], exempt: readonly number[] = []): boolean | "incomplete" {
+  if (parsesAsJson(text)) return candidates.length > 0;
+  yamlParser ??= loadYamlParser();
+  // The parser's own duplicate-key check compares each key with every earlier one (quadratic); repeatsKey is one pass.
+  const document = yamlParser.parseDocument(text, { strict: true, uniqueKeys: false, prettyErrors: false });
+  // Any other error is syntax the parser rejected, whatever else happened: the container is not YAML flow,
+  // and neither is one whose read part repeats a key.
+  if (document.errors.some(({ code }) => code !== "RESOURCE_EXHAUSTION") || repeatsKey(yamlParser, document.contents)) return false;
+  const read = readCandidates(yamlParser, document.contents, [...candidates, ...exempt], text.length);
+  // The parser records a stack overflow on deep nesting as an error; when it is the only one, the container's
+  // validity is undecided, so it needs review unless every candidate was read and none is a qualifying number.
+  if (document.errors.length > 0) return read.counts || !read.resolved ? "incomplete" : false;
+  return read.counts;
+}
+
+/**
+ * How the parser reads the candidate offsets: `counts` when one starts a
+ * numeric scalar outside a member whose key, as the parser resolves it, is
+ * numeric metadata; `resolved` when every one lies inside a scalar the parser
+ * composed.
+ */
+function readCandidates(
+  yaml: YamlParser,
+  root: unknown,
+  offsets: readonly number[],
+  length: number,
+): { counts: boolean; resolved: boolean } {
+  const starts = new Set(offsets);
+  // Composed scalars never overlap, so marking every code unit of every scalar's source span costs at most
+  // the text's length; a candidate was read when it lies inside one (a bare carriage return before digits
+  // starts the YAML plain scalar earlier than the digits).
+  const covered = new Uint8Array(length);
+  const qualifies = (value: unknown, key: unknown) =>
+    yaml.isScalar(value) && typeof value.value === "number" && starts.has(value.range![0])
+    && !isNumericMetadataKey(yaml.isScalar(key) ? String(key.value) : "");
+  let counts = false;
+  for (const node of yamlNodes(yaml, root)) {
+    if (yaml.isScalar(node)) covered.fill(1, node.range![0], node.range![1]);
+    else if (yaml.isPair(node)) counts ||= qualifies(node.value, node.key);
+    else if (yaml.isSeq(node)) counts ||= node.items.some((item) => qualifies(item, undefined));
+  }
+  return { counts, resolved: offsets.every((offset) => covered[offset] === 1) };
+}
+
+/** Every node of a YAML tree, keys included (pairs outside mappings, as in `!!pairs`, too), through an explicit stack. */
+function* yamlNodes(yaml: YamlParser, root: unknown): Generator<unknown> {
+  const pending: unknown[] = [root];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    yield node;
+    if (yaml.isMap(node) || yaml.isSeq(node)) {
+      for (const item of node.items) pending.push(item);
+    } else if (yaml.isPair(node)) {
+      pending.push(node.key, node.value);
+    }
+  }
+}
+
+/**
+ * Whether JSON.parse accepts a text, in linear time. V8 interns the keys
+ * JSON.parse builds and hashes a long string by its length alone, so parsing
+ * many long keys of one length is quadratic. Each double-quoted run of
+ * LONG_KEY or more code units is therefore parsed alone, as a value (never
+ * interned), and then shrunk to `""` before the whole text is parsed: one
+ * string token in place of another leaves JSON validity unchanged, duplicate
+ * names included.
+ */
+function parsesAsJson(text: string): boolean {
+  const shrunk = shrinkLongStrings(text);
+  return shrunk !== undefined && parsesWhole(shrunk);
+}
+
+/** Whether JSON.parse accepts a text as it stands. */
+function parsesWhole(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The text with each double-quoted run of LONG_KEY or more code units
+ * replaced by `""`, or undefined when such a run is not a JSON string literal
+ * (so the text is not JSON). Runs are read as a JSON tokenizer reads a valid
+ * text: a quote opens or closes one, and a backslash escapes the next code
+ * unit, so an escaped quote never splits a run.
+ */
+function shrinkLongStrings(text: string): string | undefined {
+  let open = -1;
+  let shrunk = "";
+  let copied = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (character === "\\") {
+      index += 1;
+    } else if (character === "\"" && open < 0) {
+      open = index;
+    } else if (character === "\"") {
+      if (index - open > LONG_KEY) {
+        if (!parsesWhole(text.slice(open, index + 1))) return undefined;
+        shrunk += `${text.slice(copied, open)}""`;
+        copied = index + 1;
+      }
+      open = -1;
+    }
+  }
+  return copied === 0 ? text : shrunk + text.slice(copied);
+}
+
+/**
+ * Whether a YAML mapping anywhere in the tree (keys included) repeats a key,
+ * judged as the parser's own check judges keys: a scalar by its resolved
+ * value, compared with SameValueZero (so `.nan` keys count as repeats, which
+ * only withholds a finding), and a collection or a tagged object value by
+ * identity. One set per mapping and an explicit stack keep the check linear
+ * at any depth.
+ */
+function repeatsKey(yaml: YamlParser, root: unknown): boolean {
+  for (const node of yamlNodes(yaml, root)) {
+    if (yaml.isMap(node) && mapRepeatsKey(yaml, node)) return true;
+  }
+  return false;
+}
+
+/**
+ * The string length from which V8's length-only hash matters to the
+ * confirmation path: a key this long is remembered by its digest, since a set
+ * of long keys of one length would compare each new key with every earlier
+ * one, and a string literal this long is parsed alone before JSON.parse reads
+ * the text around it.
+ */
+const LONG_KEY = 1_024;
+
+/** Whether one mapping repeats a key. */
+function mapRepeatsKey(yaml: YamlParser, map: import("yaml").YAMLMap): boolean {
+  const keys = new Set<unknown>();
+  const longKeys = new Set<string>();
+  for (const { key } of map.items) {
+    const identity = yaml.isScalar(key) ? key.value : key;
+    const long = typeof identity === "string" && identity.length >= LONG_KEY;
+    const seen = long ? longKeys : keys;
+    // UTF-16LE keeps every code unit (UTF-8 would fold unpaired surrogates together).
+    const entry = long ? createHash("sha256").update(identity, "utf16le").digest("base64") : identity;
+    if (seen.has(entry)) return true;
+    seen.add(entry);
+  }
+  return false;
+}
+
+/** Whether `index` starts a token only YAML has: a blank-separated comment, an anchor, alias or tag, or an explicit key (`? `). */
+function startsYamlOnlyToken(content: string, index: number, walk: NumberWalk): boolean {
+  const character = content[index];
+  if (character === "#") return isBlank(content[index - 1]);
+  if (walk.tokenStart >= 0) return false;
+  if (character !== "?") return character === "&" || character === "*" || character === "!";
+  const next = content[index + 1];
+  return next === undefined || isBlank(next) || ",]}[{".includes(next);
+}
+
+/** Forget the current token, after a structural character. */
+function resetNumberToken(walk: NumberWalk): void {
+  walk.tokenStart = -1;
+  walk.quotedKey = undefined;
+  walk.memberKey = undefined;
+  walk.valueEnded = false;
+}
+
+/** Whether the next non-blank character after `index` is a colon. */
+function colonFollows(content: string, index: number): boolean {
+  let next = index + 1;
+  while (next < content.length && isBlank(content[next])) next += 1;
+  return content[next] === ":";
+}
+
+/**
+ * Apply a structural character to the number walk: `structure` when it is
+ * one, `end` when the walked container closes (or a closer does not match),
+ * `yaml` for a collection in key position (a container opened where an
+ * object key belongs, or closed right before a colon), and undefined for a
+ * token character.
+ */
+function numberStructureStep(content: string, index: number, walk: NumberWalk): "structure" | "end" | "yaml" | undefined {
+  const character = content[index]!;
+  if (character === "[" || character === "{") return openNumberContainer(character, walk);
+  if (character === "]" || character === "}") return closeNumberContainer(content, index, walk);
+  if (character === ",") return numberSeparatorStep(walk);
+  if (character === ":" && isSeparatorColon(content, index, walk)) return numberColonStep(content, walk);
+  return undefined;
+}
+
+/**
+ * A comma ends an array entry or object member. Right after an opener or
+ * another comma there is none to end (`[, 1]`, `[1,, 2]`, `{, a: 1}`): an
+ * empty entry neither JSON nor YAML flow allows, so the walk stops. An empty
+ * value after a colon (`{a: , b: 1}`) and a key with no colon (`{a, b: 1}`)
+ * are YAML flow, which reads them as null.
+ */
+function numberSeparatorStep(walk: NumberWalk): "structure" | "yaml" {
+  const emptyEntry = walk.inKey ? walk.tokenStart < 0 : walk.valueStart && !walk.colonSeen;
+  if (emptyEntry) return "yaml";
+  const inObject = walk.closers.at(-1) === "}";
+  resetNumberToken(walk);
+  walk.inKey = inObject;
+  walk.valueStart = !inObject;
+  walk.colonSeen = false;
+  return "structure";
+}
+
+/**
+ * A separator colon follows a member's key, once per object member or array
+ * element: a second one is a mapping where a value belongs (`{a: b: 1}`),
+ * which neither JSON nor YAML flow allows, so the walk stops. An empty key
+ * before it (`{: 1}`) is YAML flow and still names a member.
+ */
+function numberColonStep(content: string, walk: NumberWalk): "structure" | "yaml" {
+  if (walk.colonSeen) return "yaml";
+  const key = walk.quotedKey ?? (walk.tokenStart < 0 ? "" : content.slice(walk.tokenStart, walk.tokenEnd));
+  // A bare YAML 1.1 merge key (`<<`) merges defaults a later member may override: YAML-only.
+  if (walk.quotedKey === undefined && key === "<<") return "yaml";
+  resetNumberToken(walk);
+  walk.memberKey = key;
+  walk.inKey = false;
+  walk.valueStart = true;
+  walk.colonSeen = true;
+  return "structure";
+}
+
+/**
+ * Open a container in the number walk. Inside the walked container a
+ * collection opens only where a value starts; anywhere else it is a
+ * collection where an object key belongs (`{[1]: x}`) or a second value with
+ * no separator before it (`[[] {}]`, `[1 []]`).
+ */
+function openNumberContainer(character: "[" | "{", walk: NumberWalk): "structure" | "yaml" {
+  if (walk.closers.length > 0 && !walk.valueStart) return "yaml";
+  walk.closers.push(character === "[" ? "]" : "}");
+  walk.inKey = character === "{";
+  walk.valueStart = character === "[";
+  walk.colonSeen = false;
+  resetNumberToken(walk);
+  return "structure";
+}
+
+/** Close a container in the number walk: `end` for the walked container, `yaml` for a mismatched closer or a collection used as a key. */
+function closeNumberContainer(content: string, index: number, walk: NumberWalk): "structure" | "end" | "yaml" {
+  if (walk.closers.pop() !== content[index]) return "yaml";
+  if (walk.closers.length === 0) return "end";
+  if (colonFollows(content, index)) return "yaml";
+  walk.inKey = false;
+  walk.valueStart = false;
+  resetNumberToken(walk);
+  walk.valueEnded = true;
+  return "structure";
+}
+
+/** A colon YAML flow reads as a separator: after a quoted key (`"pin":1`), or before a blank, a flow indicator or the end. */
+function isSeparatorColon(content: string, index: number, walk: NumberWalk): boolean {
+  const next = content[index + 1];
+  return walk.quotedKey !== undefined || next === undefined || isBlank(next) || ",[]{}".includes(next);
+}
+
+/** Record a number the judge finds: among the findings, or among the exempt offsets under a numeric metadata member. */
+function recordNumber(walk: NumberWalk, metadata: boolean, index: number, judge: (at: number) => boolean): void {
+  if (judge(index)) (metadata ? walk.exempt : walk.found).push(index);
+}
+
+/** One token step of the number walk; `metadata` marks a number under a member the walk reads as numeric metadata. */
+interface NumberToken {
+  readonly end: number;
+  readonly judge: boolean;
+  readonly yamlOnly: boolean;
+  readonly metadata: boolean;
+}
+
+/**
+ * Read the token at `index` for the number walk: a quoted string that opens
+ * the token (skipped whole and recorded as the token's key name; a doubled
+ * quote right after a single-quoted string is YAML-only), or, where a value
+ * starts and its member is not numeric metadata, a number to judge. Returns
+ * where the token part ends, whether the number at `index` is judged, and
+ * whether the token is YAML-only.
+ */
+function numberTokenStep(content: string, index: number, walk: NumberWalk): NumberToken {
+  const character = content[index];
+  // Neither JSON nor YAML flow lets a token, quoted or bare, follow a collection or a quoted string
+  // without a separator (`[] "a"`, `[] x`, `"a" b`).
+  if (walk.valueEnded) return { end: index + 1, judge: false, yamlOnly: true, metadata: false };
+  const startsToken = walk.tokenStart < 0;
+  // A quote opens a string only where it opens the token.
+  if (startsToken && (character === "\"" || character === "'")) {
+    const end = endOfQuoted(content, index);
+    const text = quotedTokenText(content.slice(index, end), content[end]);
+    walk.tokenStart = index;
+    walk.quotedKey = text;
+    walk.tokenEnd = end;
+    walk.valueStart = false;
+    walk.valueEnded = true;
+    return { end, judge: false, yamlOnly: text === undefined, metadata: false };
+  }
+  // JSON never has a backslash outside a string, nor a quote inside a bare token (`pin's`, `item-"x`):
+  // escaped text read raw, or a quote the text lexer may pair differently, is not JSON structure.
+  if (character === "\\" || character === "\"" || character === "'") return { end: index + 1, judge: false, yamlOnly: true, metadata: false };
+  if (startsToken) walk.tokenStart = index;
+  walk.quotedKey = undefined;
+  const numberEnd = walk.valueStart && startsToken ? numberValueEnd(content, index) : -1;
+  walk.valueStart = false;
+  walk.tokenEnd = numberEnd < 0 ? index + 1 : numberEnd;
+  return { end: walk.tokenEnd, judge: numberEnd >= 0, yamlOnly: false, metadata: isNumericMetadataKey(walk.memberKey ?? "") };
+}
+
+/**
+ * The text a quoted token spells in JSON-compatible flow: a double-quoted
+ * token decoded as a JSON string, a single-quoted one as written between its
+ * quotes. Undefined for a token only YAML or Python reads: an escape JSON does
+ * not define, a raw line break (a fold), or, in single quotes, a backslash
+ * (literal in YAML, an escape in Python) or a doubled quote (`''`).
+ */
+function quotedTokenText(literal: string, after: string | undefined): string | undefined {
+  if (literal[0] === "\"") {
+    try {
+      return JSON.parse(literal) as string;
+    } catch {
+      return undefined;
+    }
+  }
+  const terminated = literal.length >= 2 && literal.endsWith("'");
+  if (after === "'" || /[\\\r\n]/u.test(literal)) return undefined;
+  return literal.slice(1, terminated ? -1 : undefined);
 }
 
 /** One complete escape sequence in a JSON, Python or YAML string literal. */
@@ -1738,18 +2516,42 @@ export function structuredKeyShape(rule: SecretRule, name: string): "exact" | "p
   return undefined;
 }
 
+/** A bigint with this many decimal digits or more is not converted (see structuredSpelling). */
+const BIGINT_JUDGED_DIGITS = 4097;
+const BIGINT_JUDGED_LIMIT = 10n ** BigInt(BIGINT_JUDGED_DIGITS - 1);
+
 /**
- * Judge one string as a quoted structured value of a key-named rule, exactly
- * as the structured pass judges a quoted value in text: `compact` for a
- * prefixed key's value or an object member's value, lenient for an exact key's
- * value or an array element.
+ * The JSON spelling of a payload scalar the structured pass judges: a string
+ * quoted, a finite number or a bigint as its digits (GH-1802); a bigint of
+ * more than 4096 digits throws a RangeError, which the guard reports as
+ * incomplete inspection. JSON.stringify
+ * leaves U+2028 and U+2029 raw, and a raw line break marks a host-language
+ * artifact in text; in a payload string they are data, so they are escaped
+ * like `\n` and judged in the decoded reading. Undefined for a non-finite
+ * number, which has no JSON spelling of its own.
  */
-export function acceptsStructuredValue(rule: SecretRule, value: string, compact: boolean): boolean {
+function structuredSpelling(value: string | number | bigint): string | undefined {
+  if (typeof value === "bigint") {
+    // Decimal conversion of a huge bigint is superlinear in its size, so such a value is
+    // reported for review as too large to judge, like a string too long for a rule's pattern.
+    if (value >= BIGINT_JUDGED_LIMIT || value <= -BIGINT_JUDGED_LIMIT) throw new RangeError("bigint too large to judge");
+    return value.toString();
+  }
+  if (typeof value === "number") return Number.isFinite(value) ? JSON.stringify(value) : undefined;
+  return JSON.stringify(value).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
+}
+
+/**
+ * Judge one payload scalar as a structured value of a key-named rule, exactly
+ * as the structured pass judges its JSON spelling in text: a string as a
+ * quoted value, a number as the bare number after a key or inside a container.
+ * `compact` for a prefixed key's value or an object member's value, lenient
+ * for an exact key's value or an array element.
+ */
+export function acceptsStructuredValue(rule: SecretRule, value: string | number | bigint, compact: boolean): boolean {
   if (!rule.structured) return false;
-  // JSON.stringify leaves U+2028 and U+2029 raw, and a raw line break marks a
-  // host-language artifact in text. In a payload string they are data, so they
-  // are escaped like `\n` and judged in the decoded reading.
-  const content = JSON.stringify(value).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
+  const content = structuredSpelling(value);
+  if (content === undefined) return false;
   // A serialized payload string is complete data, so it is always judged as
   // decoded data, never by the source-text rules for values the grammar cuts.
   // Either reading of the rule reports it, as in text.
@@ -1797,6 +2599,157 @@ function elementBodyEnd(element: CompiledElement, content: string, start: number
   return undefined;
 }
 
+/** What the container walks of one structured scan share. */
+interface ContainerWalks {
+  readonly judge: ValueJudge;
+  readonly accepts: (at: number) => boolean;
+  /** Where the string walks of exact and prefixed keys ended, as main reads them. */
+  readonly walkedEnd: { exact: number; compact: number };
+  /**
+   * Where the number walks of exact and prefixed keys ended, per lexical
+   * scope: -1 outside any string, or the opening quote of the string a walk
+   * started in, so a walk inside a string is never suppressed by an outer
+   * container that skipped over that string.
+   */
+  readonly numberRanges: Map<number, { exact: number; compact: number }>;
+  /**
+   * Where the number probes after a string finding ended, per lexical scope
+   * as above: a probe never walks inside a range an earlier probe walked, so
+   * nested string findings cannot make probes overlap.
+   */
+  readonly probedRanges: Map<number, { exact: number; compact: number }>;
+  /** The strings of the scanned text, read on demand for the number walk's scope. */
+  readonly strings: EnclosingStrings;
+  /** The strings of each string body a walk descended into, keyed by the body's offset in the scanned text. */
+  readonly bodies: Map<number, EnclosingStrings>;
+}
+
+/** A lazily created string lexer over one text, with each enclosing string memoized by its opening quote. */
+interface EnclosingStrings {
+  readonly content: string;
+  lexerAt?: (position: number) => StringLexer;
+  readonly found: Map<number, EnclosingString>;
+}
+
+/** A trusted string that encloses a position. */
+interface EnclosingString {
+  /** Offset of its opening quote. */
+  readonly opener: number;
+  /** Offset of its closing quote, or of the line break that ends it. */
+  readonly end: number;
+  /** Whether it holds a backslash that escapes, so its raw text may differ from the text it spells. */
+  readonly escaped: boolean;
+}
+
+/**
+ * The trusted string that encloses `position` (`{"note": "password: [...]"}`),
+ * undefined outside any string, or `ambiguous` when the text lexer places
+ * `position` inside a string it distrusts because a quote earlier on the line
+ * was declined (`pin's`). A declined quote leaves the pairing of later quotes
+ * unchanged, so a position outside every string stays outside. A number walk
+ * started inside a string never reads past its end, and none starts where the
+ * scope is ambiguous.
+ */
+function enclosingString(strings: EnclosingStrings, position: number): EnclosingString | "ambiguous" | undefined {
+  const { content } = strings;
+  strings.lexerAt ??= createLexerCursor(content);
+  const lexer = strings.lexerAt(position);
+  if (lexer.state === NO_STRING) return undefined;
+  if (!trustsOpenString(lexer)) return "ambiguous";
+  const known = strings.found.get(lexer.opener);
+  if (known !== undefined) return known;
+  const { opener, state: kind, escapes } = lexer;
+  let end = content.length;
+  while (lexer.index < content.length) {
+    const closed = lexStep(lexer);
+    if (closed !== -1 || lexer.state !== kind) {
+      end = closed !== -1 ? closed : lexer.index;
+      break;
+    }
+  }
+  // Where the lexer reads backslashes as literal (a single-quoted shell word), raw text is the string's text.
+  const enclosing = { opener, end, escaped: escapes && content.slice(opener, end).includes("\\") };
+  strings.found.set(opener, enclosing);
+  return enclosing;
+}
+
+/**
+ * Walk the container a key opens at `valueStart`: the string walk exactly as
+ * main does (skipped inside a range it already walked), then, when it found
+ * nothing, the number walk (skipped inside a range a number walk already
+ * walked), so each walk reads each character at most twice.
+ */
+function walkedContainerFinds(content: string, valueStart: number, compact: boolean, walks: ContainerWalks): boolean | "incomplete" {
+  let strings = false;
+  if (!alreadyWalked(walks.walkedEnd, valueStart, compact)) {
+    const walked = walkContainer(content, valueStart, walks.accepts, walks.judge.accepts(true));
+    walks.walkedEnd[compact ? "compact" : "exact"] = walked.end;
+    strings = walked.found;
+  }
+  // After a string finding the number walk only looks for a number that needs review: it leaves its range
+  // unrecorded, so keys nested inside keep their own number walks, exactly as without it.
+  const numbers = numberWalkFinds(valueStart, compact, walks, !strings);
+  // A number the parser could not reach makes the container need review even when a string matched.
+  return numbers === "incomplete" ? numbers : strings || numbers;
+}
+
+/**
+ * The number walk of a container value, once per range of its lexical scope
+ * (see walkedContainerFinds); `record` leaves the walked range on record so
+ * keys nested inside are not walked again.
+ */
+function numberWalkFinds(valueStart: number, compact: boolean, walks: ContainerWalks, record: boolean): boolean | "incomplete" {
+  const scope = numberWalkScope(walks, valueStart);
+  if (scope === undefined) return false;
+  const ranges = scopeRanges(walks.numberRanges, scope.base);
+  const probed = scopeRanges(walks.probedRanges, scope.base);
+  if (alreadyWalked(ranges, valueStart, compact) || (!record && alreadyWalked(probed, valueStart, compact))) return false;
+  // The walk reads the scope's text; the judges read the same characters at their offset in `content`.
+  const at = (judge: (position: number) => boolean) => (position: number) => judge(position + scope.base);
+  const numbers = walkNumbers(scope.strings.content, valueStart - scope.base, at(walks.accepts), at(walks.judge.accepts(true)));
+  (record ? ranges : probed)[compact ? "compact" : "exact"] = numbers.end + scope.base;
+  return numbers.found;
+}
+
+/** The walked ranges of one lexical scope, created on first use. */
+function scopeRanges(map: Map<number, { exact: number; compact: number }>, base: number): { exact: number; compact: number } {
+  let ranges = map.get(base);
+  if (ranges === undefined) {
+    ranges = { exact: 0, compact: 0 };
+    map.set(base, ranges);
+  }
+  return ranges;
+}
+
+/**
+ * The text a number walk started at `valueStart` reads: the scanned text when
+ * the key is outside every string, or else the body of the string that
+ * encloses it, read as standalone text with its own quotes (a note string
+ * holding single-quoted fragments), descending until the key is outside every
+ * string of the body. Each body is shorter than the text holding it and holds
+ * no unescaped quote of its own kind, so the descent ends within three
+ * levels. Undefined, so no walk starts, where the scope is ambiguous or where
+ * a string holds an escape (the decoded JSON-string reading judges the text it
+ * spells).
+ */
+function numberWalkScope(
+  walks: ContainerWalks,
+  valueStart: number,
+  strings = walks.strings,
+  base = 0,
+): { strings: EnclosingStrings; base: number } | undefined {
+  const enclosing = enclosingString(strings, valueStart - base);
+  if (enclosing === undefined) return { strings, base };
+  if (enclosing === "ambiguous" || enclosing.escaped) return undefined;
+  const bodyBase = base + enclosing.opener + 1;
+  let body = walks.bodies.get(bodyBase);
+  if (body === undefined) {
+    body = { content: strings.content.slice(enclosing.opener + 1, enclosing.end), found: new Map() };
+    walks.bodies.set(bodyBase, body);
+  }
+  return numberWalkScope(walks, valueStart, body, bodyBase);
+}
+
 /** An exact key's walk covers everything inside it; a prefixed key's compact walk covers only prefixed keys. */
 function alreadyWalked(walkedEnd: { exact: number; compact: number }, valueStart: number, compact: boolean): boolean {
   return valueStart < walkedEnd.exact || (compact && valueStart < walkedEnd.compact);
@@ -1834,6 +2787,12 @@ function* findStructuredSpellingMatches(
   // prefixed key too; a prefixed key's compact walk covers only prefixed keys.
   // Each character is therefore walked at most twice.
   const walkedEnd = { exact: 0, compact: 0 };
+  // The number walk records its own ranges, per lexical scope: it may walk past where the string
+  // walk stopped (a closer inside a YAML comment), and a nested key inside its range is never walked again.
+  const numberRanges = new Map<number, { exact: number; compact: number }>();
+  const probedRanges = new Map<number, { exact: number; compact: number }>();
+  const strings: EnclosingStrings = { content, found: new Map() };
+  const bodies = new Map<number, EnclosingStrings>();
   for (let match = key.exec(content); match; match = key.exec(content)) {
     const quote = match[1];
     const shape = keyShape(content, match.index, quote);
@@ -1843,10 +2802,8 @@ function* findStructuredSpellingMatches(
     const valueStart = match.index + match[0].length;
     const opener = content[valueStart];
     if (opener === "[" || opener === "{") {
-      if (alreadyWalked(walkedEnd, valueStart, compact)) continue;
-      const walked = walkContainer(content, valueStart, accepts, judge.accepts(true));
-      walkedEnd[compact ? "compact" : "exact"] = walked.end;
-      if (walked.found) yield { index: match.index };
+      const finds = walkedContainerFinds(content, valueStart, compact, { judge, accepts, walkedEnd, numberRanges, probedRanges, strings, bodies });
+      if (finds) yield finds === "incomplete" ? { index: match.index, normalization_incomplete: true } : { index: match.index };
     } else if (scalarFinds(judge, accepts, quote, valueStart)) {
       yield { index: match.index };
     }
@@ -2182,4 +3139,4 @@ export function acceptsSecretMatch(rule: SecretRule, match: RegExpMatchArray): b
 }
 
 /** Internal scanners exposed for unit tests only; not part of any public surface. */
-export const _testOnly = { leadingReferencesEnd };
+export const _testOnly = { leadingReferencesEnd, parsesAsJson, repeatsKey, confirmsNumbers };

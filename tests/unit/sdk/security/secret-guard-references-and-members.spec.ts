@@ -452,7 +452,9 @@ describe("structured payload members are judged under their property names (pm-3
   it.each([
     [{ token_budget: 800, max_tokens: 4096, estimated_minutes: 30 }],
     [{ options: { tokenBudget: "800", secretGuard: "advise", upsertKey: credential, idempotency_key: credential } }],
-    [{ password: Number("12345678"), token: null, secret: true }],
+    // A number under a password key is judged as its JSON spelling since GH-1802
+    // (secret-guard-numbers-and-encoded-strings.spec.ts); null and booleans never are.
+    [{ password: Number("1234"), token: null, secret: true }],
     [{ title: "token: required", description: "Rotate the token after the release." }],
   ])("keeps pm's own numeric, budget and routing fields clean: %j", (payload) => {
     expect(memberFindings(payload)).toEqual([]);
