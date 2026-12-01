@@ -12,6 +12,8 @@ export interface ReservedExtensionHostFlag {
   aliases?: readonly string[];
   /** Short spelling the host parser accepts for the flag (`-h` for `--help`). */
   short?: string;
+  /** Whether repeated occurrences accumulate (`--expect-hash` guards several items). */
+  repeatable?: boolean;
   /** Optional value label retained by the public CLI contract projection. */
   value_name?: string;
   /**
@@ -53,7 +55,7 @@ export const RESERVED_EXTENSION_HOST_FLAGS: readonly ReservedExtensionHostFlag[]
     { flag: "--profile" },
     { flag: "--help", short: "-h" },
     { flag: "--author", value_name: "id" },
-    { flag: "--expect-hash", value_name: "revision" },
+    { flag: "--expect-hash", value_name: "revision", repeatable: true },
   ]);
 
 /** Every canonical, aliased and short host flag spelling reserved from extensions (`-h` belongs to help). */

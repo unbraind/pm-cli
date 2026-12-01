@@ -38,6 +38,8 @@ describe("core inherited host-flag contracts", () => {
     const aggregate = resolveCoreCommandInheritedFlagContracts("aggregate");
     expect(aggregate.find((row) => row.flag === "--output-format")?.aliases).toEqual(["--format"]);
     expect(aggregate.find((row) => row.flag === "--help")?.short).toBe("-h");
+    // --expect-hash accumulates: one guard per item in a bulk write (Codex review round 4).
+    expect(resolveCoreCommandInheritedFlagContracts("update-many", [], { expectHashAdmissible: true }).find((row) => row.flag === "--expect-hash")?.repeatable).toBe(true);
     const packageRoot = resolveCoreCommandInheritedFlagContracts("package");
     expect(packageRoot.find((row) => row.flag === "--output-limit")?.description).toContain("--catalog");
     expect(resolveCoreCommandInheritedFlagContracts("package catalog").find((row) => row.flag === "--output-limit")?.description).toBeUndefined();
@@ -120,6 +122,23 @@ describe("files lookup page counts", () => {
     );
     expect(page.matches).toEqual([{ id: "pm-c" }]);
     expect(page.count).toBe(1);
+  });
+
+  it("keeps an extension count when matches is only an auxiliary array (Codex review round 4)", async () => {
+    const { sliceReadOutputRowCollection } = await import("../../../../src/sdk/read-output-rows.js");
+    const page = sliceReadOutputRowCollection(
+      { rows: [{ id: "a" }, { id: "b" }], matches: [{ id: "a" }], count: 2, row_contract: { command: "probe", row_keys: ["rows"] } },
+      "rows",
+      0,
+    );
+    expect(page.count).toBe(2);
+    // A lookup-shaped page whose contract names other rows is not recounted from matches either.
+    const declaredElsewhere = sliceReadOutputRowCollection(
+      { paths: ["a"], matches: [{ id: "x" }], rows: [{ id: "a" }, { id: "b" }], count: 2, row_contract: { command: "probe", row_keys: ["rows"] } },
+      "rows",
+      0,
+    );
+    expect(declaredElsewhere.count).toBe(2);
   });
 });
 

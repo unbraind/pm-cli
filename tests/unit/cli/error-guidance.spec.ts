@@ -974,6 +974,9 @@ describe("pm cli error guidance context plumbing", () => {
     expect(enumRefusal("Value must be one of alpha|beta", ["list", "--tags", "bogus"], { flag: "--tag" }).examples?.[0]).toBe("pm list --tags alpha");
     // A switch occurrence has no operand to rewrite.
     expect(enumRefusal("Value must be one of alpha|beta", ["list", "--full", "--json"], { flag: "--full" }).examples?.[0]).toBe("pm list --help");
+  });
+
+  it("binds producer fields and reads only unquoted flag names in enum retries (pm-s1fw0x review rounds 3-4)", () => {
     // A quoted rejected value is not a flag name: --limit inside the quotes never binds (Codex review round 3).
     const groupBy = ["aggregate", "--group-by=--limit", "--limit=2"];
     const quoted = 'Aggregate group fields must be one of priority|status; received "--limit"';
@@ -992,6 +995,13 @@ describe("pm cli error guidance context plumbing", () => {
     // A structured operand keeps the refused value in one field, so it is never replaced whole (Codex review round 2).
     expect(enumRefusal("--add shared_host_safe must be one of true|false", ["test", "pm-a1", "--add=command=npm test,shared_host_safe=bogus"]).examples?.[0]).toBe(
       "pm test --help",
+    );
+    // Producer fields bind search --mode and list --format; a streaming list names json alone (Codex review round 4).
+    expect(enumRefusal("Search mode must be one of keyword|semantic|hybrid", ["search", "needle", "--mode", "bogus", "--json"], { field: "mode" }).examples?.[0]).toBe(
+      "pm search needle --mode keyword --json",
+    );
+    expect(enumRefusal("List --format must be one of json", ["list", "--stream", "--format=bogus", "--json"], { field: "format" }).examples?.[0]).toBe(
+      "pm list --stream --format=json --json",
     );
     // A markdown-style key: value operand is structured too (cubic review round 3).
     expect(enumRefusal("--add shared_host_safe must be one of true|false", ["test", "pm-a1", "--add", "command: npm test\nshared_host_safe: bogus"]).examples?.[0]).toBe(

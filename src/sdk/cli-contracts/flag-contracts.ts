@@ -211,6 +211,7 @@ function toInheritedHostFlagContract(
     ...(aliases.length > 0 ? { aliases } : {}),
     value_arity: valueName === undefined ? "none" : "required",
     ...(valueName === undefined ? {} : { value_name: valueName }),
+    ...(definition.repeatable === true ? { repeatable: true } : {}),
   };
 }
 

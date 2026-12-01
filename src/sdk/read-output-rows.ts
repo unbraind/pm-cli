@@ -296,13 +296,24 @@ function deliveredFocusSectionStates(
 }
 
 /** Restore producer aggregates or count delivered items independently of auxiliary rows. */
+/**
+ * A native files lookup page: requested paths plus matches, with no declared
+ * row contract naming other rows. An extension result that only carries an
+ * auxiliary matches array keeps its own count (Codex review round 4).
+ */
+function isFilesLookupPage(result: Record<string, unknown>): result is Record<string, unknown> & { matches: unknown[] } {
+  if (!Array.isArray(result.matches) || !Array.isArray(result.paths)) return false;
+  const contract = result.row_contract;
+  return !isRecord(contract) || (Array.isArray(contract.row_keys) && contract.row_keys.includes("matches"));
+}
+
 function refreshItemCount(result: Record<string, unknown>, source: Record<string, unknown>): void {
   if (typeof result.count !== "number") return;
   if (result.count_only === true || source.count_only === true) {
     if (typeof source.count === "number") result.count = source.count;
   } else if (Array.isArray(result.items)) {
     result.count = result.items.length;
-  } else if (Array.isArray(result.matches)) {
+  } else if (isFilesLookupPage(result)) {
     // A files lookup page counts its matches, so a cursor slice reports the rows it delivers (Greptile review of PR #1807).
     result.count = result.matches.length;
   }
