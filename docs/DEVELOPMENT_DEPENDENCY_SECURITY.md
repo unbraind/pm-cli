@@ -286,8 +286,10 @@ hours of publication, before any daily release could carry it.
   filesystem entry.
 
   tar 8 also changed what it reads, so the installer now states one rule:
-  **it accepts only bytes that tar 8's own parser accounts for, and refuses
-  anything tar would ignore rather than installing without it.** The archive
+  **it refuses bytes outside tar's parsed entry structure, and every entry
+  that tar 7's strict parser refused, instead of installing without them.**
+  Header fields and block padding inside that structure keep tar's own
+  semantics, as they did under tar 7. The archive
   is read once, through one file handle, with positional reads bounded by the
   archive byte limit. A file that changes size during the read is refused.
   One streaming pass then checks four things:
@@ -297,7 +299,9 @@ hours of publication, before any daily release could carry it.
     before gzip reads its footer, so without this pass an archive missing its
     footer would install, although tar 7 refused it.
   - tar 8's strict `Parser` checks every entry against the entry, size and
-    path limits, and stops early when a limit is exceeded.
+    path limits, and stops early when a limit is exceeded. A regular file or
+    directory that names a link target is refused, as tar 7's strict parser
+    refused it; tar 8 keeps the target only in the header and would drop it.
   - After the last complete entry, only zero bytes are allowed. tar 8 stops
     at a lone zero block, while tar 7 read past it, so a later file would
     otherwise be left out of the installed package without notice. A

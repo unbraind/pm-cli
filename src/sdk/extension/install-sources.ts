@@ -932,6 +932,41 @@ function failLocalPackageArchive(message: string): never {
   });
 }
 
+/**
+ * Admit only regular files and directories: no links, no device or other
+ * special types, and no link target on an entry that is not a link. tar 7's
+ * strict parser refused that last shape ("linkpath forbidden"); tar 8 keeps the
+ * target only in the header and would drop it silently.
+ */
+function assertLocalPackageArchiveEntryKind(
+  entry: EntryData,
+  archivePath: string,
+): void {
+  if (entry.type === "SymbolicLink" || entry.type === "Link") {
+    failLocalPackageArchive(
+      `Local package archive link "${archivePath}" is not supported.`,
+    );
+  }
+  if (
+    entry.type !== "File" &&
+    entry.type !== "OldFile" &&
+    entry.type !== "Directory"
+  ) {
+    failLocalPackageArchive(
+      `Local package archive entry "${archivePath}" uses unsupported type "${entry.type}".`,
+    );
+  }
+  if (
+    entry.header.linkpath ||
+    entry.extended?.linkpath ||
+    entry.globalExtended?.linkpath
+  ) {
+    failLocalPackageArchive(
+      `Local package archive entry "${archivePath}" names a link target but is not a link.`,
+    );
+  }
+}
+
 function validateLocalPackageArchiveEntry(
   entry: EntryData,
   limits: LocalPackageArchiveLimits,
@@ -960,20 +995,7 @@ function validateLocalPackageArchiveEntry(
       `Local package archive entry "${archivePath}" is outside the required package/ root.`,
     );
   }
-  if (entry.type === "SymbolicLink" || entry.type === "Link") {
-    failLocalPackageArchive(
-      `Local package archive link "${archivePath}" is not supported.`,
-    );
-  }
-  if (
-    entry.type !== "File" &&
-    entry.type !== "OldFile" &&
-    entry.type !== "Directory"
-  ) {
-    failLocalPackageArchive(
-      `Local package archive entry "${archivePath}" uses unsupported type "${entry.type}".`,
-    );
-  }
+  assertLocalPackageArchiveEntryKind(entry, archivePath);
   if (entry.size > limits.maxEntryBytes) {
     failLocalPackageArchive(
       `Local package archive entry "${archivePath}" exceeds the ${limits.maxEntryBytes} byte entry limit.`,
@@ -1040,7 +1062,10 @@ function contentEndOf(chunk: Uint8Array): number {
 
 /**
  * Inspect a local package archive in one streaming pass with tar 8's own
- * parser, accepting only bytes that pass accounts for (pm-tiwlde):
+ * parser (pm-tiwlde). It refuses bytes outside tar's parsed entry structure
+ * and every entry tar 7's strict parser refused; header fields and block
+ * padding inside that structure keep tar's own semantics, as they did under
+ * tar 7. It requires:
  * - one complete gzip stream, CRC and length checked as tar 7 did (tar 8 stops
  *   at the tar end marker before gzip reads its footer), followed only by zero
  *   padding;

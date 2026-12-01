@@ -633,6 +633,18 @@ describe("local npm package archives", () => {
     expect(terminated.package).toBe("@example/pm-archive-demo");
     await terminated.cleanup();
 
+    // A regular file whose header names a link target: tar 7 refused it, tar 8 would drop the target.
+    const linked = Buffer.from(body);
+    const packageJsonHeader = linked.indexOf("package/package.json");
+    linked.write("target", packageJsonHeader + 157, "ascii");
+    linked.fill(0x20, packageJsonHeader + 148, packageJsonHeader + 156);
+    let checksum = 0;
+    for (const byte of linked.subarray(packageJsonHeader, packageJsonHeader + 512)) checksum += byte;
+    linked.write(`${checksum.toString(8).padStart(6, "0")}\0 `, packageJsonHeader + 148, "ascii");
+    await expect(
+      extract(await write("linked-file.tgz", gzipSync(Buffer.concat([linked, Buffer.alloc(1024)])))),
+    ).rejects.toThrow(/names a link target but is not a link/);
+
     const padded = await extract(
       await write("zero-padded.tgz", Buffer.concat([listed, Buffer.alloc(64)])),
     );
@@ -751,6 +763,9 @@ describe("local npm package archives", () => {
       { path: "C:/package/escape", type: "File", size: 0 },
       { path: "package/../escape", type: "File", size: 0 },
       { path: "package/device", type: "CharacterDevice", size: 0 },
+      { path: "package/a", type: "File", size: 0, header: { linkpath: "x" } },
+      { path: "package/b", type: "File", size: 0, header: {}, extended: { linkpath: "x" } },
+      { path: "package/c", type: "Directory", size: 0, header: {}, globalExtended: { linkpath: "x" } },
     ]) {
       expect(() =>
         _testOnlyInstallSources.validateLocalPackageArchiveEntry(
