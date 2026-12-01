@@ -285,18 +285,38 @@ hours of publication, before any daily release could carry it.
   path forces a PAX header pins the unchanged count of one entry per
   filesystem entry.
 
-  Two tar 8 behaviors need explicit handling. First, it stops at the tar end
-  marker and cancels decompression before gzip checks its CRC and length, so
-  an archive missing its gzip footer would install; tar 7 refused it. Second,
-  it judges `maxDecompressionRatio` against the compressed bytes read so far.
-  A valid archive with compressible content ahead of incompressible content
-  could therefore exceed the ratio early. The archive is now read once,
-  through one file handle, within the archive byte limit. It must be gzip, and
-  it must decompress completely within 100 times its size. The validating
-  `list()` and the `extract()` both read that one snapshot. This also removes
-  the gap in which `extract()` re-read a file that `list()` had already
-  validated. The built CLI installs a long-path archive and refuses an
-  escaping one under both Node.js and Bun.
+  tar 8 also changed what it reads, so the installer now states one rule:
+  **it accepts only bytes that tar 8's own parser accounts for, and refuses
+  anything tar would ignore rather than installing without it.** The archive
+  is read once, through one file handle, with positional reads bounded by the
+  archive byte limit. A file that changes size during the read is refused.
+  One streaming pass then checks four things:
+
+  - The archive must be a complete gzip stream with its CRC and length
+    verified. tar 8 stops at the tar end marker and cancels decompression
+    before gzip reads its footer, so without this pass an archive missing its
+    footer would install, although tar 7 refused it.
+  - tar 8's strict `Parser` checks every entry against the entry, size and
+    path limits, and stops early when a limit is exceeded.
+  - After the tar end of archive, only zero bytes are allowed. tar 8 stops at
+    a lone zero block, while tar 7 read past it, so a later file would
+    otherwise be left out of the installed package without notice.
+  - The decompression ratio is at most 100. While streaming, it is judged
+    against the whole archive, because tar 8's running ratio over the chunks
+    read so far refused a valid archive whose compressible content came first.
+    At the end, it is judged against the compressed bytes the gzip stream
+    consumed.
+
+  `extract()` reads the same snapshot, so it cannot see bytes the inspection
+  did not.
+
+  Two verdicts differ from tar 7 on purpose. Zero padding after the gzip
+  stream is still accepted, but any other data after it is refused. A file
+  named `.tgz` that is not gzip is also refused; tar 7 read a plain tar
+  archive with that name. npm package archives are always gzip, so neither
+  change affects an archive produced by `npm pack`. The built CLI installs a
+  long-path archive and refuses truncated and escaping ones under both Node.js
+  and Bun.
 
 ## CodSpeed 6.1.0 patch
 

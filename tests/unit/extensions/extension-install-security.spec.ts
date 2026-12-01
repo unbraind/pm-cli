@@ -14,6 +14,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import { create as createTar, list as listTar } from "tar";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -557,11 +558,15 @@ describe("local npm package archives", () => {
     await installed.cleanup();
   });
 
-  it("refuses an archive whose bytes change between the size check and the read", async () => {
+  it("refuses an archive that grows after the size check without reading past it", async () => {
     const { archive } = await createPackageArchive();
+    const requested: number[] = [];
     const open = vi.spyOn(fs, "open").mockResolvedValueOnce({
       stat: async () => ({ size: 10 }),
-      readFile: async () => Buffer.alloc(11),
+      read: async (_buffer: Uint8Array, _offset: number, length: number) => {
+        requested.push(length);
+        return { bytesRead: length };
+      },
       close: async () => {},
     } as never);
     try {
@@ -571,6 +576,80 @@ describe("local npm package archives", () => {
     } finally {
       open.mockRestore();
     }
+    // One positional read of the checked size plus a one-byte growth probe, never more.
+    expect(requested).toEqual([11]);
+  });
+
+  it("refuses tar data that tar 8 would not install, and keeps tar 7's verdict on zero padding", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "pm-local-archive-tail-"));
+    temporaryRoots.push(root);
+    const { archive } = await createPackageArchive();
+    const listed = await readFile(archive);
+    const rawTar = async (cwd: string, entries: string[]) => {
+      const file = path.join(cwd, `raw-${entries.length}-${Date.now()}.tar`);
+      await createTar({ cwd, file }, entries);
+      return readFile(file);
+    };
+    const packageTar = await rawTar(path.dirname(archive), ["package"]);
+    // Drop the end-of-archive blocks so one lone zero block separates the package from a later file.
+    let contentEnd = packageTar.length;
+    while (packageTar[contentEnd - 1] === 0) contentEnd -= 1;
+    const body = packageTar.subarray(0, Math.ceil(contentEnd / 512) * 512);
+    await mkdir(path.join(root, "package"));
+    await writeFile(path.join(root, "package", "late.js"), "late", "utf8");
+    const lateTar = await rawTar(root, ["package/late.js"]);
+    const write = async (name: string, bytes: Uint8Array) => {
+      const file = path.join(root, name);
+      await writeFile(file, bytes);
+      return file;
+    };
+    const extract = (file: string) =>
+      _testOnlyInstallSources.extractLocalPackageArchive(file);
+
+    const loneZero = await write(
+      "lone-zero.tgz",
+      gzipSync(Buffer.concat([body, Buffer.alloc(512), lateTar])),
+    );
+    await expect(extract(loneZero)).rejects.toThrow(/after its end of archive/);
+
+    const padded = await extract(
+      await write("zero-padded.tgz", Buffer.concat([listed, Buffer.alloc(64)])),
+    );
+    expect(padded.package).toBe("@example/pm-archive-demo");
+    await padded.cleanup();
+    await expect(
+      extract(
+        await write(
+          "padded-junk.tgz",
+          Buffer.concat([listed, Buffer.alloc(16), Buffer.from("junk")]),
+        ),
+      ),
+    ).rejects.toThrow(/data after its gzip stream/);
+
+    await expect(
+      extract(await write("not-tar.tgz", gzipSync(Buffer.alloc(1024, 0x41)))),
+    ).rejects.toThrow(/not a valid tar archive/);
+
+    // Within 100x of the padded file, but far above 100x of the gzip stream itself.
+    const zeros = await rawTar(
+      await (async () => {
+        const dir = await mkdtemp(path.join(root, "zeros-"));
+        await mkdir(path.join(dir, "package"));
+        await writeFile(path.join(dir, "package", "package.json"), "{}", "utf8");
+        await writeFile(path.join(dir, "package", "zeros.bin"), Buffer.alloc(3 * 1024 * 1024));
+        return dir;
+      })(),
+      ["package"],
+    );
+    const bombStream = gzipSync(zeros);
+    await expect(
+      extract(
+        await write(
+          "padded-bomb.tgz",
+          Buffer.concat([bombStream, Buffer.alloc(Math.ceil(zeros.length / 100))]),
+        ),
+      ),
+    ).rejects.toThrow(/100x decompression ratio/);
   });
 
   it("enforces entry and expanded-byte limits before extraction", async () => {
