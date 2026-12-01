@@ -1,0 +1,21 @@
+id: pm-gh1808
+title: "GH-1808: bounded diagnostics clip an executable corrective action mid-argument, so producers need an atomic action with a bounded rerun instruction and an omission reason"
+description: "GitHub report https://github.com/unbraind/pm-cli/issues/1808. With @unbrained/pm-cli@2026.11.27, a synthetic required action (node, a quoted title argument of 9,000 x characters, and its closing quote) passed to projectPmDiagnosticOutput and projectPmDiagnosticText (src/sdk/cli-contracts/agent-output-contracts.ts) renders part of the command as if it were the whole action: JSON clips the action to 160 characters and drops the attached replay facts, and text reaches its 3,072-byte ceiling with the action still inside the quote. An agent that runs the clipped action executes a different command. Requested: let producers mark an executable action and its argv as an all-or-nothing part of the receipt; when it cannot fit, emit a bounded rerun instruction and a machine-readable omission reason, while ordinary corrective prose keeps today's clipping. unbraind/pm-changelog#404 guards the changelog regeneration case on the extension side; the generic projector is shared by other commands and extensions. Duplicate check: searched projectPmDiagnosticOutput, atomic corrective action and bounded diagnostic clipping; pm-cha95z (closed) shipped the diagnostic output budget and pm-v1kspa (open) owns retrieving complete legal domains, neither covers atomic actions."
+type: Issue
+status: open
+priority: 2
+tags[6]: diagnostics,extensions,"gh:1808",output-budget,recovery,sdk
+created_at: "2026-12-01T09:26:30.945Z"
+updated_at: "2026-12-01T09:26:34.780Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "A producer can declare a corrective action atomic (argv plus replay facts); projectPmDiagnosticOutput and projectPmDiagnosticText either render it whole or omit it with a bounded rerun instruction and a machine-readable omission reason, never a partial argv; ordinary corrective prose keeps its existing clipping; the GH-1808 reproduction (9,000-character quoted argument) is pinned for JSON and text, with a negative control showing today's partial action"
+parent: pm-f05lsg
+risk: medium
+confidence: high
+expected_result: An executable corrective action is delivered whole or omitted with a rerun instruction and reason
+actual_result: "The action is clipped mid-argument: JSON at 160 characters without its replay facts, text at the 3,072-byte ceiling inside the quote"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-cha95z,related,"2026-12-01T09:26:32.326Z","harness:claude-code","cli:update:dep",detected
+  pm-v1kspa,related,"2026-12-01T09:26:32.326Z","harness:claude-code","cli:update:dep",detected
+body: ""
