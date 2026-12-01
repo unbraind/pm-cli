@@ -1,0 +1,21 @@
+id: pm-7hkqz0
+title: "History patches encode a linked-collection removal positionally, so removing the first entry reads as rewriting it with the next entry's provenance"
+description: "Found by the cubic review of PR #1807 (2026-12-01). pm test pm-s1fw0x --remove command=<first entry> recorded the patch remove /metadata/tests/1, then replace /metadata/tests/0/command, provenance/author, provenance/source_ref and provenance/created_at with the second entry's values. Replay yields the right state (only the second entry remains, with its own provenance), but a reader of the history sees the first entry's provenance rewritten to another author and branch, and a reviewer reported it as an audit-trail rewrite. Collections whose entries carry provenance (tests, files, docs, comments, notes, learnings, dependencies) need identity-aware removal patches: remove the removed entry's index and leave the surviving entries untouched. Duplicate check: searched history patch array removal, positional diff and history identity; nothing open owns the patch encoding (pm-0574of is merge-driver dedup)."
+type: Issue
+status: open
+priority: 3
+tags[4]: audit,history,legibility,linked-tests
+created_at: "2026-12-01T05:30:13.553Z"
+updated_at: "2026-12-01T05:30:42.141Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: Removing entry N of a provenance-bearing linked collection records a single remove at index N and no replace on the surviving entries; replay and history verification are unchanged; a spec pins the patch shape for tests and files removals at index 0 and in the middle
+parent: pm-doxj
+risk: low
+confidence: high
+expected_result: A linked-entry removal patch names only the removed entry
+actual_result: "Removing index 0 records remove index 1 plus field replaces on index 0, which reads as a provenance rewrite"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-0574of,related,"2026-12-01T05:30:41.259Z","harness:claude-code","cli:update:dep",detected
+  pm-s1fw0x,discovered_from,"2026-12-01T05:30:41.259Z","harness:claude-code","cli:update:dep",detected
+body: ""

@@ -2,8 +2,15 @@
 
 ## Unreleased
 
+### Fixed
+
+- Bind enum recovery examples to the refused operand before rewriting argv ([pm-s1fw0x](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-s1fw0x.toon))
+- Core per-command help and contracts omit the inherited host flags a core command accepts, so pm contracts --command close lists no --json, --pm-path or --author ([pm-6vk110](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6vk110.toon))
+- pm contracts has no entry for the files discover subcommand, so its --apply, --note and --append-stable flags are invisible to contract consumers and recovery scanners ([pm-9ke7h9](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-9ke7h9.toon))
+
 ### Security
 
+- Adopt cross-spawn 7.1.2 for the critical Windows command-injection advisory GHSA-ghv9-86vm-4v8m that blocked the 2026-12-01 cut ([pm-0fffm9](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-0fffm9.toon))
 - The jwt_like_token pattern rescans a long segment run from every -eyJ inside it, so the secret scan is quadratic: 19 s for 168 KB of text ([pm-8oetjo](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-8oetjo.toon))
 - Secret guard misses a credential in a rendered POSIX recovery command once that command is embedded in a JSON string ([pm-rzojed](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-rzojed.toon))
 - GH-1802: the structured secret scanner never judges a number nested under a password member, in a payload or in its JSON and single-quoted object text ([pm-gh1802](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1802.toon))

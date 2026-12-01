@@ -6,6 +6,7 @@ import { attachPreflightWarnings, attachSerializedPreflightWarnings, emitPreflig
 import { assertGuardedDispatchUnchanged, bindInvocationExpectedRevisions, invocationRewritten, parseWithInvocationRevisionScope, refuseInventoryExpectHash } from "./expected-revisions.js";
 import { Command,CommanderError } from "commander";
 import { PM_COMMAND_ALIAS_CONTRACTS,findPmNamespacedCommand,resolvePmCommandOperation } from "../sdk/cli-contracts/command-aliases.js";
+import { STATIC_INVENTORY_COMMAND_PATHS } from "../sdk/cli-contracts/flag-contracts.js";
 import { createPmCliProgram } from "../sdk/cli-program.js";
 import { runWithDiscoveredContextIntentContracts } from "../sdk/context-intent-runtime.js";
 import { createExtensionCommandError,describeUnknownError,isCommanderError,normalizeThrownExitCode,readThrownExitCode,wrapThrownErrorForSentry } from "../sdk/error-runtime.js";
@@ -1246,7 +1247,7 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
         clearResolvedGlobalOptions(actionCommand);
         let globalOptions = getGlobalOptions(actionCommand);
         const commandPath = resolvePmCommandOperation(getCommandPath(actionCommand));
-        if (["package inventory", "packages inventory", "extension inventory"].includes(commandPath)) {
+        if (STATIC_INVENTORY_COMMAND_PATHS.has(commandPath)) {
           refuseInventoryExpectHash(commandPath, globalOptions.expectHash);
           return await originalAction.apply(this, actionArgs);
         }

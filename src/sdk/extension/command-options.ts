@@ -1122,7 +1122,8 @@ function refuseDirectArrayForSingleValueFlag(label: string, commandPath: string)
  * command options.
  */
 const DIRECT_HOST_OPTION_KEYS: ReadonlySet<string> = new Set([
-  ...[...RESERVED_EXTENSION_HOST_FLAG_NAMES].flatMap((flag) => {
+  // Short spellings (help's -h) are reserved from registration but name no option key (cubic review of PR #1807).
+  ...[...RESERVED_EXTENSION_HOST_FLAG_NAMES].filter((flag) => flag.startsWith("--")).flatMap((flag) => {
     const body = flag.replace(/^--/u, "");
     const spellings = [body, ...(body.startsWith("no-") ? [body.slice(3)] : [])];
     return spellings.flatMap((spelling) => [toLooseOptionKey(spelling), spelling.replaceAll("-", "_")]);

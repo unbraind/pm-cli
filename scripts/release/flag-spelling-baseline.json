@@ -16466,62 +16466,6 @@
     },
     {
       "command": "files",
-      "canonical_flag": "--scope",
-      "accepted_spellings": [
-        "--scope"
-      ]
-    },
-    {
-      "command": "files",
-      "canonical_flag": "--limit",
-      "accepted_spellings": [
-        "--limit"
-      ]
-    },
-    {
-      "command": "files",
-      "canonical_flag": "--offset",
-      "accepted_spellings": [
-        "--offset"
-      ]
-    },
-    {
-      "command": "files",
-      "canonical_flag": "--no-truncate",
-      "accepted_spellings": [
-        "--no-truncate"
-      ]
-    },
-    {
-      "command": "files",
-      "canonical_flag": "--strict-read",
-      "accepted_spellings": [
-        "--strict-read"
-      ]
-    },
-    {
-      "command": "files",
-      "canonical_flag": "--explain",
-      "accepted_spellings": [
-        "--explain"
-      ]
-    },
-    {
-      "command": "files",
-      "canonical_flag": "--lines",
-      "accepted_spellings": [
-        "--lines"
-      ]
-    },
-    {
-      "command": "files",
-      "canonical_flag": "--decision-depth",
-      "accepted_spellings": [
-        "--decision-depth"
-      ]
-    },
-    {
-      "command": "files",
       "canonical_flag": "--message",
       "accepted_spellings": [
         "--message"

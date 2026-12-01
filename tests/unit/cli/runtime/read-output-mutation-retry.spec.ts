@@ -108,6 +108,22 @@ describe("pm-rrwh2o CLI retry replays the caller's invocation without the contro
     ]);
   });
 
+  it("resolves a namespaced subcommand's own flags, so files discover --apply gets its retry (pm-9ke7h9)", () => {
+    for (const argv of [
+      ["item", "files", "discover", "pm-one", "--apply", "--output-limit", "3"],
+      ["files", "discover", "pm-one", "--apply", "--note", "ctx", "--output-limit", "3"],
+    ]) {
+      expect(repairReadOutputMutationRecovery(argv, CODE, undefined)?.suggested_retry_args).toEqual(argv.slice(0, -2));
+    }
+    // A path never spans an option token: the operand after --add stays an operand of files.
+    expect(repairReadOutputMutationRecovery(["files", "pm-one", "--add", "discover", "--output-limit", "3"], CODE, undefined)?.suggested_retry_args).toEqual([
+      "files",
+      "pm-one",
+      "--add",
+      "discover",
+    ]);
+  });
+
   it("withholds the retry when the argv is ambiguous, names no control or cannot bind its tracker", () => {
     const producer = { attempted_command: "pm x", suggested_retry: "stale", suggested_retry_args: ["stale"] };
     const withheld = { attempted_command: "pm x", suggested_retry: undefined, suggested_retry_args: undefined };

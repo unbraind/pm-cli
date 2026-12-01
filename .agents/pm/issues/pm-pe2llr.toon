@@ -1,0 +1,21 @@
+id: pm-pe2llr
+title: "pm package catalog accepts --output-limit but never bounds its packages, because details.packages is not a declared row collection"
+description: "Found by the PR #1807 Codex review round 5 (2026-12-01). The package-catalog read surface admits the universal output controls, and since PR #1807 pm contracts and pm help publish them for package catalog (and, with --catalog, for the package, packages and extension roots), which is true of acceptance. But pm package catalog --output-limit 1 --output-budget unbounded --json returns every package (13 in the pm-cli checkout), on the 2026.11.30 release as well: the catalog rows sit under details.packages, which no row contract declares, so the amount dimension has nothing to bound. Expected: declare the catalog rows so --output-limit and cursors bind, with count and has_more truthful, or stop admitting the no-op controls on these paths. Duplicate check: searched package catalog output-limit, catalog rows and package-catalog read surface; nothing open owns the catalog row contract."
+type: Issue
+status: open
+priority: 3
+tags[4]: catalog,contracts,packages,read-output
+created_at: "2026-12-01T07:14:19.234Z"
+updated_at: "2026-12-01T07:14:30.430Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: pm package catalog --output-limit 1 returns one package with has_more true and a cursor that continues the catalog; the legacy pm package --catalog form behaves the same; or the controls are refused and unpublished on these paths; an integration spec covers the chosen behavior
+parent: pm-doxj
+risk: low
+confidence: high
+expected_result: Output controls the catalog contract publishes actually bound its rows
+actual_result: "--output-limit on the package catalog returns every package"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-2firut,related,"2026-12-01T07:14:28.325Z","harness:claude-code","cli:update:dep",detected
+  pm-6vk110,discovered_from,"2026-12-01T07:14:28.325Z","harness:claude-code","cli:update:dep",detected
+body: ""

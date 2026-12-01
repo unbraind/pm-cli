@@ -2,24 +2,119 @@ id: pm-9ke7h9
 title: "pm contracts has no entry for the files discover subcommand, so its --apply, --note and --append-stable flags are invisible to contract consumers and recovery scanners"
 description: "Found 2026-11-08 during the CodeRabbit review of PR 1688. pm files discover <id> is an executable Commander subcommand: files discover --help --json lists --append-stable, --apply, --author, --force, --message and --note. The runtime contract surface does not know it. pm contracts --command 'files discover' --flags-only --json refuses with unknown_command, pm contracts --command files lists --migrate but not --apply, and hasSubcommandFlagContractsForCommand returns false for both 'files discover' and 'item files discover'. Consumers that resolve flags from the contracts therefore cannot see the subcommand's options. One example is the read_output_mutation_conflict retry repair from pm-rrwh2o: for 'pm files discover <id> --apply --output-limit 3' it withholds the suggested retry because --apply has no declared arity, although the refusal itself is correct. Expected: files discover (and every other executable subcommand without a contract entry) publishes its flag contracts, so pm contracts, completion and argv-repair scanners resolve them. Duplicate check: searched contracts flags subcommand discover vocabulary missing. pm-ya7x55 and pm-2bqgs7 are closed and covered declared commands and options; pm-6vk110 (open) covers inherited host flags, not missing subcommands."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags[4]: agent-ux,contracts,discoverability,files
 created_at: "2026-11-08T14:40:50.944Z"
-updated_at: "2026-11-08T18:17:52.826Z"
+updated_at: "2026-12-01T07:26:34.479Z"
+closed_at: "2026-12-01T03:46:54.570Z"
+completed_at: "2026-12-01T03:46:54.570Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: pm contracts --command 'files discover' --flags-only --json lists every flag files discover --help --json reports; a census over the Commander tree fails when an executable subcommand has no contract entry; the read_output_mutation_conflict repair suggests a retry for 'pm files discover <id> --apply --output-limit 3'
 parent: pm-doxj
 risk: low
 confidence: high
-expected_result: "pm contracts --command 'files discover' --flags-only --json lists every flag the subcommand accepts, so contract consumers and argv-repair scanners resolve its arity"
-actual_result: "pm contracts --command 'files discover' refuses with unknown_command, and pm contracts --command files omits --apply, --note and --append-stable"
-dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
+resolution: "FILES_DISCOVER_FLAG_CONTRACTS and FILES_LOOKUP_FLAG_CONTRACTS are registered in both contract maps; the eight lookup rows left FILES_FLAG_CONTRACTS; hasSubcommandFlagContractsForCommand reports package/packages upgrade; update-many registers --allow-unresolved-deps; the read-output retry path scan resolves the addressed leaf (up to three tokens, past host options); files lookup declares its own output envelope and row contract (matches). commander-contract-census.spec.ts walks the real Commander tree in both directions, short spellings included, with negative controls. The planned note-only discovery preview was reverted in review and moved to pm-jw0fzv."
+expected_result: pm contracts --command 'files discover' lists every flag files discover --help --json reports; a census over the Commander tree fails when an executable subcommand has no contract entry; the read_output_mutation_conflict repair suggests a retry for pm files discover <id> --apply --output-limit 3
+actual_result: "On the built CLI pm contracts --command 'files discover' and 'files lookup' list exactly their parser flags, files no longer lists --limit, --decision_depth and --append_stable normalize on those paths, update-many --allow-unresolved-deps plans, the discovery refusal suggests pm item files discover <id> --apply --json (also with --json before discover), files lookup --output-limit 1 reports count 1 under row key matches, and close publishes -r/-d/-m while append accepts -b. The census spec passes and its negative controls fail as seeded."
+dependencies[7]{id,kind,created_at,author,source_kind,author_source}:
   pm-rrwh2o,discovered_from,"2026-11-08T14:40:50.944Z","harness:claude-code","cli:create:dep",detected
   pm-2bqgs7,related,"2026-11-08T14:41:25.369Z","harness:claude-code","cli:update:dep",detected
   pm-6vk110,related,"2026-11-08T14:41:25.369Z","harness:claude-code","cli:update:dep",detected
   pm-ya7x55,related,"2026-11-08T14:41:25.369Z","harness:claude-code","cli:update:dep",detected
-comments[1]{created_at,author,text}:
+  pm-jw0fzv,related,"2026-12-01T05:25:35.401Z","harness:claude-code","cli:update:dep",detected
+  pm-n5hd3b,related,"2026-12-01T05:25:35.401Z","harness:claude-code","cli:update:dep",detected
+  pm-pe2llr,related,"2026-12-01T07:14:32.811Z","harness:claude-code","cli:update:dep",detected
+comments[6]{created_at,author,text}:
   "2026-11-08T18:17:52.825Z","harness:claude-code","Scope note from the CodeRabbit review of PR 1688. 'pm files discover <id> --note \"context\" --output-limit 5' is a read-only preview without --apply, yet read_output_mutation_conflict refuses it. HYBRID_READ_MUTATION_KEYS has listed note as a files mutation key since before PR 1688, and discover mode is not distinguished. Once files discover has its own contract entry, the guard can treat note as a mutation only together with --apply."
+  "2026-12-01T02:37:01.280Z","harness:claude-code","Implementation note (2026-12-01): a census over the real Commander tree (setup, list-query, mutation and operation families plus namespaces) found three executable subcommands without a flag-contract entry (files discover, files lookup, and package upgrade, whose table existed but hasSubcommandFlagContractsForCommand reported false) and two contract rows no parser declares: the files table carried the eight files lookup flags (pm files <id> --limit 3 is refused as unknown_option), and update-many advertised --allow-unresolved-deps, which runUpdateMany honors but Commander never registered. The missing entries also broke bootstrap normalization on those paths: pm files lookup <path> --decision_depth 2 and pm files discover <id> --append_stable were refused as unknown options. Fix: FILES_DISCOVER_FLAG_CONTRACTS and FILES_LOOKUP_FLAG_CONTRACTS registered in both contract maps, the lookup rows removed from FILES_FLAG_CONTRACTS, package/packages upgrade reported by hasSubcommandFlagContractsForCommand (the bootstrap special case is gone), update-many registers --allow-unresolved-deps, the mutation-retry path scan tries up to three tokens (item files discover), and a discovery note without --apply is a read-only preview for the read_output_mutation_conflict guard (the scope note above). The census spec runs both directions with three negative controls."
+  "2026-12-01T04:45:20.998Z","harness:claude-code","Review round 1 on PR #1807 (local Codex review plus CodeRabbit, cubic and Greptile), all fixed on the branch: files lookup now publishes its own output envelope (a collection under matches, many rows) instead of inheriting the files diagnostic fallback; the files row contract also declares candidates, so --output-limit bounds a discovery preview (a pre-existing gap on 2026.11.30 that the preview relaxation exposed); files discover publishes the --id item-id row; recovery resolves the addressed leaf past host flags (pm files --json discover <id> --apply --output-limit 2 now gets its retry) through a shared resolveInvocationCommandPath helper; nested subcommand tables join the cross-command flag index only for flags no top-level command declares, so pm files <id> --decision-depth 2 reads declared_elsewhere instead of declared_nowhere; the census now compares short spellings in both directions (exempting long aliases, which bootstrap rewrites), which found and fixed close's unpublished -r/-d/-m and append's -b that the contract advertised but the parser refused (append now accepts -b like create and update)."
+  "2026-12-01T06:29:42.334Z","harness:claude-code","Review round 3b on PR #1807, fixed on the branch: the row contract resolves a namespaced spelling (item files lookup) through its operation, as the budget path does; a files lookup cursor page recounts its matches like items. The two requests to restore the note-only discovery preview were declined with reasons: it stays reverted until pm-jw0fzv bounds the candidates."
+  "2026-12-01T06:57:45.025Z","harness:claude-code","Review round 4b on PR #1807 (cubic), fixed on the branch: the row-contract root keeps a root that has its own declaration (search advanced stays search, history restore stays history) and resolves only a namespace root without one (item in item files lookup) through its operation, so the round-3 normalization no longer changes other namespaced spellings."
+  "2026-12-01T07:14:32.181Z","harness:claude-code","Review round 5 on PR #1807, fixed on the branch: a files lookup cursor page recounts its matches by the sliced row path, so an include that dropped paths still reports delivered rows; filed pm-pe2llr for the package catalog row contract (accepted, published, but a no-op on main too)."
+files[22]{path,scope}:
+  docs/agent-task-token-baseline.json,project
+  docs/generated/FLAG_LEXICON_BUDGETS.md,project
+  scripts/release/flag-help-baseline.json,project
+  scripts/release/flag-spelling-baseline.json,project
+  src/cli/commander-usage.ts,project
+  src/cli/register-mutation.ts,project
+  src/cli/runtime/invocation-command-path.ts,project
+  src/cli/runtime/read-output-mutation-retry.ts,project
+  src/sdk/cli-bootstrap.ts,project
+  src/sdk/cli-contracts/flag-contracts.ts,project
+  src/sdk/cli-contracts/runtime-contracts.ts,project
+  src/sdk/output-contracts.ts,project
+  src/sdk/output-projection.ts,project
+  src/sdk/read-output-contracts.ts,project
+  src/sdk/read-output-rows.ts,project
+  tests/fixtures/contracts/full.json,project
+  tests/integration/cli/subcommand-flag-contracts.integration.spec.ts,project
+  tests/unit/cli/runtime/invocation-command-path.spec.ts,project
+  tests/unit/cli/runtime/read-output-mutation-retry.spec.ts,project
+  tests/unit/scripts/flag-lexicon-gate.spec.ts,project
+  tests/unit/sdk/cli-contracts/commander-contract-census.spec.ts,project
+  tests/unit/sdk/contracts-full-projection.spec.ts,project
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/sdk/cli-contracts/commander-contract-census.spec.ts tests/integration/cli/subcommand-flag-contracts.integration.spec.ts tests/unit/cli/runtime/read-output-mutation-retry.spec.ts,project,"harness:claude-code","2026-12-01T03:44:24.460Z",local_mutation,feat/command-contract-fidelity
+  node scripts/run-tests.mjs test tests/unit/cli/runtime/invocation-command-path.spec.ts,project,"harness:claude-code","2026-12-01T05:50:02.976Z",local_mutation,feat/command-contract-fidelity
+test_runs[4]:
+  - run_id: test-local-mx45l85e-gpxt2v
+    kind: test
+    status: passed
+    started_at: "2026-12-01T03:44:30.565Z"
+    finished_at: "2026-12-01T03:44:40.322Z"
+    recorded_at: "2026-12-01T03:44:40.322Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test tests/unit/sdk/cli-contracts/commander-contract-census.spec.ts tests/integration/cli/subcommand-flag-contracts.integration.spec.ts tests/unit/cli/runtime/read-output-mutation-retry.spec.ts,schema,schema,source,local_source_ref
+  - run_id: test-local-mx45nf3u-9ch7d8
+    kind: test
+    status: passed
+    started_at: "2026-12-01T03:46:12.789Z"
+    finished_at: "2026-12-01T03:46:22.650Z"
+    recorded_at: "2026-12-01T03:46:22.650Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test tests/unit/sdk/cli-contracts/commander-contract-census.spec.ts tests/integration/cli/subcommand-flag-contracts.integration.spec.ts tests/unit/cli/runtime/read-output-mutation-retry.spec.ts,schema,schema,source,local_source_ref
+  - run_id: test-local-mx4a2v6h-5qems8
+    kind: test
+    status: passed
+    started_at: "2026-12-01T05:50:03.678Z"
+    finished_at: "2026-12-01T05:50:21.785Z"
+    recorded_at: "2026-12-01T05:50:21.785Z"
+    passed: 2
+    failed: 0
+    skipped: 0
+    executions[2]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test tests/unit/sdk/cli-contracts/commander-contract-census.spec.ts tests/integration/cli/subcommand-flag-contracts.integration.spec.ts tests/unit/cli/runtime/read-output-mutation-retry.spec.ts,schema,schema,source,local_source_ref
+      node scripts/run-tests.mjs test tests/unit/cli/runtime/invocation-command-path.spec.ts,schema,schema,source,local_source_ref
+  - run_id: test-local-mx4dilet-szmqih
+    kind: test
+    status: passed
+    started_at: "2026-12-01T07:26:16.349Z"
+    finished_at: "2026-12-01T07:26:34.469Z"
+    recorded_at: "2026-12-01T07:26:34.469Z"
+    passed: 2
+    failed: 0
+    skipped: 0
+    executions[2]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test tests/unit/sdk/cli-contracts/commander-contract-census.spec.ts tests/integration/cli/subcommand-flag-contracts.integration.spec.ts tests/unit/cli/runtime/read-output-mutation-retry.spec.ts,schema,schema,source,local_source_ref
+      node scripts/run-tests.mjs test tests/unit/cli/runtime/invocation-command-path.spec.ts,schema,schema,source,local_source_ref
+docs[1]{path,scope}:
+  docs/COMMANDS.md,project
+close_reason: "Executable subcommands publish their own flag contracts, and a census keeps contracts and parsers in agreement"
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-9ke7h9
+  gate_id: commander-flag-contract-census
+  negative_control: "tests/unit/sdk/cli-contracts/commander-contract-census.spec.ts walks the real Commander tree and fails on three seeded faults: a missing item files discover entry, a dropped --apply row and an advertised files --limit row; on main the census reports files discover, files lookup and package upgrade without entries, the eight lookup rows on files and update-many --allow-unresolved-deps"
+  local_checks[1]: node scripts/run-tests.mjs test tests/unit/sdk/cli-contracts/commander-contract-census.spec.ts tests/integration/cli/subcommand-flag-contracts.integration.spec.ts tests/unit/cli/runtime/read-output-mutation-retry.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""

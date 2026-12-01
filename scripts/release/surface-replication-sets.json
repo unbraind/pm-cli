@@ -815,7 +815,7 @@
     },
     {
       "path": "src/cli/register-list-query.ts",
-      "expected_count": 12,
+      "expected_count": 11,
       "rule_ownership": "all_occurrences",
       "owner": "pm-0xmajx",
       "disposition": "transport_validation",

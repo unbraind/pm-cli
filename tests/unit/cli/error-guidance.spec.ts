@@ -15,6 +15,13 @@ import {
 import { PmCliError } from "../../../src/core/shared/errors.js";
 import { projectLeanRecoveryPayload } from "../../../src/sdk/cli-contracts/agent-output-contracts.js";
 
+/** Format an enum refusal with a recovery built from the given invocation (pm-s1fw0x). */
+const enumRefusal = (message: string, normalizedArgs: string[], extra: Record<string, unknown> = {}) =>
+  formatPmCliErrorForJson(message, 2, {
+    ...extra,
+    recovery: { normalized_args: normalizedArgs, provided_fields: normalizedArgs.filter((token) => token.startsWith("--")).map((token) => token.split("=", 1)[0]!) },
+  });
+
 describe("pm cli error guidance context plumbing", () => {
   it("keeps close-evidence headlines actionable without cutting a flag (GH-1693)", () => {
     const message = "Cannot close pm-example: missing resolution (--resolution), expected_result (--expected-result), actual_result (--actual-result).";
@@ -905,10 +912,120 @@ describe("pm cli error guidance context plumbing", () => {
       },
     );
 
-    expect(beforeCommand.examples).toContain("pm plan --help");
-    expect(afterCommand.examples).toContain("pm plan --help");
-    expect(beforeCommand.examples?.join(" ")).not.toContain("/private/");
-    expect(afterCommand.examples?.join(" ")).not.toContain("/private/");
+    // The help example resolves the command, never the global option's value (pm-c6urop). The retry keeps the
+    // caller's tracker selector and rewrites only the refused --depth operand (pm-s1fw0x); before that fix it
+    // replaced the tracker path with "brief" and kept the invalid depth.
+    expect(beforeCommand.examples).toEqual(["pm --pm-path /private/project/.agents/pm plan show --depth brief", "pm plan --help"]);
+    expect(afterCommand.examples).toEqual(["pm plan show --pm-path /private/project/.agents/pm --depth brief", "pm plan --help"]);
+    for (const examples of [beforeCommand.examples, afterCommand.examples]) {
+      expect(examples?.join(" ")).not.toContain("pm /private/");
+    }
+  });
+
+  it("binds an enum retry to the refused operand only, and withholds it when the binding is missing or ambiguous (pm-s1fw0x)", () => {
+    // The reported corruption: the first value flag was the tracker selector, so the example became pm --pm-path brief context --depth invalid.
+    const selected = enumRefusal("Context --depth must be one of brief|full", ["--pm-path", "/selected", "context", "--depth", "invalid"]);
+    expect(selected.examples?.[0]).toBe("pm --pm-path /selected context --depth brief");
+    // An attached value is rewritten in place.
+    expect(enumRefusal("Context --depth must be one of brief|full", ["context", "--depth=invalid", "--json"]).examples?.[0]).toBe("pm context --depth=brief --json");
+    // A producer field names the operand when the message does not.
+    expect(enumRefusal("Sort field must be one of priority|title", ["--pm-path", "/selected", "list", "--sort", "bogus"], { field: "sort" }).examples?.[0]).toBe(
+      "pm --pm-path /selected list --sort priority",
+    );
+    const contractGuidance = ["pm context --help", "pm contracts --command context --flags-only --json"];
+    // No flag named and no producer field: the old fallback guessed the first value flag; now the retry is withheld.
+    expect(enumRefusal("Value must be one of brief|full", ["--pm-path", "/selected", "context", "--depth", "invalid"]).examples).toEqual(contractGuidance);
+    // The refused flag supplied twice is ambiguous.
+    expect(enumRefusal("Context --depth must be one of brief|full", ["context", "--depth", "invalid", "--depth", "other"]).examples).toEqual(contractGuidance);
+    // A value that is already allowed is not the refused operand.
+    expect(enumRefusal("Context --depth must be one of brief|full", ["context", "--depth", "brief"]).examples).toEqual(contractGuidance);
+    // A value-less occurrence and an option after the terminator are not operands to rewrite.
+    expect(enumRefusal("Context --depth must be one of brief|full", ["context", "--depth", "--json"]).examples).toEqual(contractGuidance);
+    expect(enumRefusal("Context --depth must be one of brief|full", ["context", "--", "--depth", "invalid"]).examples).toEqual(contractGuidance);
+    // A message naming only a host option never binds it.
+    expect(enumRefusal("--pm-path must be one of a|b", ["--pm-path", "/selected", "context"]).examples).toEqual(contractGuidance);
+  });
+
+  it("withholds or narrows enum retries for declared domains, ambiguous names, structured operands and aliases (pm-s1fw0x review rounds)", () => {
+    const contractGuidance = ["pm context --help", "pm contracts --command context --flags-only --json"];
+    // A producer-declared domain withholds the prose-derived retry even when the flag is bound (PR #1696).
+    const declared = formatPmCliErrorForJson("Context --depth must be one of brief|full", 2, {
+      flag: "--depth",
+      recovery: { normalized_args: ["context", "--depth", "invalid"], provided_fields: ["--depth"], allowed_values: ["brief", "full"] },
+    });
+    expect(declared.examples).toEqual(contractGuidance);
+    expect(declared.recovery?.allowed_values).toEqual(["brief", "full"]);
+    // Two named flags leave the binding ambiguous, so neither valid operand is rewritten (Codex review round 1).
+    expect(enumRefusal("Either --sort or --order must be one of asc|desc", ["list", "--sort", "priority", "--order", "invalid"]).examples).toEqual([
+      "pm list --help",
+      "pm contracts --command list --flags-only --json",
+    ]);
+    // A flag-looking value another option consumed is not an occurrence of the refused flag.
+    expect(enumRefusal("Context --depth must be one of brief|full", ["context", "--tag", "--depth", "--depth", "invalid"]).examples?.[0]).toBe(
+      "pm context --tag --depth --depth brief",
+    );
+    // A command-local spelling that is also a host alias still binds (list owns --format).
+    // An invocation that asks for JSON keeps it when the domain allows json (Codex review round 5).
+    expect(enumRefusal("List --format must be one of csv|json", ["list", "--format", "invalid", "--json"]).examples?.[0]).toBe("pm list --format json --json");
+    expect(enumRefusal("List --format must be one of csv|json", ["list", "--format", "invalid"]).examples?.[0]).toBe("pm list --format csv");
+    // --json as another option's value is not the JSON output flag (cubic review).
+    expect(enumRefusal("List --format must be one of csv|json", ["list", "--assignee", "--json", "--format", "invalid"], { field: "format" }).examples?.[0]).toBe(
+      "pm list --assignee --json --format csv",
+    );
+    // A producer flag bound to an unreadable argv (an unknown option leaves arities ambiguous) withholds the retry.
+    expect(enumRefusal("Value must be one of brief|full", ["context", "--bogus-flag", "--depth", "invalid"], { field: "depth" }).examples?.[0]).toBe(
+      "pm context --help",
+    );
+    // An alias spelling is an occurrence of its canonical flag.
+    expect(enumRefusal("Value must be one of alpha|beta", ["list", "--tags", "bogus"], { flag: "--tag" }).examples?.[0]).toBe("pm list --tags alpha");
+    // A switch occurrence has no operand to rewrite.
+    expect(enumRefusal("Value must be one of alpha|beta", ["list", "--full", "--json"], { flag: "--full" }).examples?.[0]).toBe("pm list --help");
+  });
+
+  it("binds producer fields and reads only unquoted flag names in enum retries (pm-s1fw0x review rounds 3-4)", () => {
+    // A quoted rejected value is not a flag name: --limit inside the quotes never binds (Codex review round 3).
+    const groupBy = ["aggregate", "--group-by=--limit", "--limit=2"];
+    const quoted = 'Aggregate group fields must be one of priority|status; received "--limit"';
+    expect(enumRefusal(quoted, groupBy).examples?.[0]).toBe("pm aggregate --help");
+    // The producer's field binds --group-by and leaves --limit=2 unchanged.
+    expect(enumRefusal(quoted, groupBy, { field: "groupBy" }).examples?.[0]).toBe("pm aggregate --group-by=priority --limit=2");
+    // The contract example names a path the catalog accepts: the lifecycle init for scaffold, context next for ctx next.
+    expect(enumRefusal("Value must be one of toon|json", ["package", "scaffold", "target", "--output-format", "xml"]).examples?.[1]).toBe(
+      'pm contracts --command "package init" --flags-only --json',
+    );
+    expect(enumRefusal("Value must be one of brief|full", ["ctx", "next", "--limit", "x"]).examples?.[1]).toBe(
+      'pm contracts --command "context next" --flags-only --json',
+    );
+    // A value-taking flag that ends the argv has no operand, so the formatter withholds instead of throwing.
+    expect(enumRefusal("Context --depth must be one of brief|full", ["context", "--depth"]).examples?.[0]).toBe("pm context --help");
+    // A structured operand keeps the refused value in one field, so it is never replaced whole (Codex review round 2).
+    expect(enumRefusal("--add shared_host_safe must be one of true|false", ["test", "pm-a1", "--add=command=npm test,shared_host_safe=bogus"]).examples?.[0]).toBe(
+      "pm test --help",
+    );
+    // Producer fields bind search --mode and list --format; a streaming list names json alone (Codex review round 4).
+    expect(enumRefusal("Search mode must be one of keyword|semantic|hybrid", ["search", "needle", "--mode", "bogus", "--json"], { field: "mode" }).examples?.[0]).toBe(
+      "pm search needle --mode keyword --json",
+    );
+    expect(enumRefusal("List --format must be one of json", ["list", "--stream", "--format=bogus", "--json"], { field: "format" }).examples?.[0]).toBe(
+      "pm list --stream --format=json --json",
+    );
+    // A variadic flag the scanner reads as a switch binds when exactly one operand follows (context --section <value...>).
+    expect(enumRefusal("Context --section must be one of hierarchy|blockers", ["context", "--section", "oops", "--json"]).examples?.[0]).toBe(
+      "pm context --section hierarchy --json",
+    );
+    expect(enumRefusal("Context --section must be one of hierarchy|blockers", ["context", "--section", "oops", "blockers"]).examples?.[0]).toBe("pm context --help");
+    // Without a command path a switch read by the root grammar never binds an operand.
+    expect(enumRefusal("Value must be one of a|b", ["--quiet", "oops"], { flag: "--quiet" }).examples?.join(" ")).not.toContain("--quiet a");
+    // An argv with no command token at all reads the flag with the root grammar only.
+    expect(enumRefusal("Value must be one of a|b", ["--quiet"], { flag: "--quiet" }).examples?.join(" ")).not.toContain("--quiet a");
+    // A markdown-style key: value operand is structured too (cubic review round 3).
+    expect(enumRefusal("--add shared_host_safe must be one of true|false", ["test", "pm-a1", "--add", "command: npm test\nshared_host_safe: bogus"]).examples?.[0]).toBe(
+      "pm test --help",
+    );
+    // The withheld-retry contract example names the addressed leaf, quoted as one argument.
+    expect(enumRefusal("Value must be one of project|global", ["item", "files", "lookup", "README.md", "--scope", "all"]).examples?.[1]).toBe(
+      'pm contracts --command "item files lookup" --flags-only --json',
+    );
   });
 
   it("does not identify a preceding global flag as an invalid value surface", () => {

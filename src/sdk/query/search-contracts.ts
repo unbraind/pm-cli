@@ -72,9 +72,11 @@ export function parseSearchMode(raw: string | undefined): SearchMode {
     normalized !== "semantic" &&
     normalized !== "hybrid"
   ) {
+    // The option key binds the refusal to --mode, so recovery rewrites that operand alone (Codex review round 4).
     throw new PmCliError(
       "Search mode must be one of keyword|semantic|hybrid",
       EXIT_CODE.USAGE,
+      { field: "mode" },
     );
   }
   return normalized;

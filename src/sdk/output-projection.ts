@@ -5,6 +5,7 @@
  */
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
+import { resolvePmCommandOperation } from "./cli-contracts/command-aliases.js";
 
 /** One field group that a richer output projection can restore. */
 export interface OutputProjectionFieldGroup {
@@ -110,7 +111,8 @@ export const PM_READ_ROW_CONTRACTS = {
   comments: { row_keys: ["comments"], fields: "unsupported" },
   notes: { row_keys: ["notes"], fields: "unsupported" },
   learnings: { row_keys: ["learnings"], fields: "unsupported" },
-  files: { row_keys: ["files"], fields: "unsupported" },
+  // files lookup returns its referencing items under matches (pm-9ke7h9).
+  files: { row_keys: ["files", "matches"], fields: "unsupported" },
   docs: { row_keys: ["docs"], fields: "unsupported" },
   validate: { row_keys: ["checks", "warnings"], fields: "unsupported" },
   contracts: {
@@ -344,18 +346,31 @@ const READ_RESULT_SENTINEL_KEYS: Readonly<Record<string, readonly string[]>> = {
   comments: ["comments"],
   notes: ["notes"],
   learnings: ["learnings"],
-  files: ["files"],
+  files: ["files", "matches"],
   docs: ["docs"],
   validate: ["checks", "warnings"],
   contracts: ["command_summaries", "commands", "selected"],
 };
+
+/**
+ * The root a row declaration is looked up by. A root with its own declaration
+ * keeps it (search advanced stays search, history restore stays history); a
+ * namespace root without one (item in item files lookup) resolves through its
+ * operation, as the budget path does (cubic review of PR #1807).
+ */
+function resolveRowContractRoot(command: string): string {
+  const raw = command.split(/\s+/u, 1)[0]!;
+  return raw === "graph" || raw.startsWith("list-") || Object.hasOwn(PM_READ_ROW_CONTRACTS, raw)
+    ? raw
+    : resolvePmCommandOperation(command).split(/\s+/u, 1)[0]!;
+}
 
 /** Resolve one command's canonical row collection declaration. */
 export function resolveReadRowContract(
   command: string,
   result: Record<string, unknown>,
 ): ReadRowContract | undefined {
-  const rawRootCommand = command.trim().toLowerCase().split(/\s+/u, 1)[0]!;
+  const rawRootCommand = resolveRowContractRoot(command.trim().toLowerCase());
   const rootCommand = rawRootCommand?.startsWith("list-")
     ? "list"
     : rawRootCommand;

@@ -94,16 +94,26 @@ type ReadCommandOutputFormat = "json" | "ndjson" | "toon";
 
 type ListOutputFormat = "csv" | "table" | "json" | "ndjson" | "toon";
 
+/**
+ * The refusal for an unsupported `pm list --format`. Under `--stream` only
+ * JSON can render, so the domain it names (and the retry recovery builds from
+ * it) is `json` alone (Codex review round 4 of PR #1807).
+ */
+function listFormatRefusal(streamMode: boolean): PmCliError {
+  return new PmCliError(
+    `List --format must be one of ${streamMode ? "json" : "csv|table|json|ndjson|toon"}`,
+    EXIT_CODE.USAGE,
+    { field: "format" },
+  );
+}
+
 /** Parses the `pm list --format` value into a supported render mode. csv/table are human export modes; json/toon override the machine output format. Returns undefined when no `--format` was supplied so the global output format applies. */
-function parseListFormat(rawFormat: unknown): ListOutputFormat | undefined {
+function parseListFormat(rawFormat: unknown, streamMode = false): ListOutputFormat | undefined {
   if (rawFormat === undefined) {
     return undefined;
   }
   if (typeof rawFormat !== "string") {
-    throw new PmCliError(
-      "List --format must be one of csv|table|json|ndjson|toon",
-      EXIT_CODE.USAGE,
-    );
+    throw listFormatRefusal(streamMode);
   }
   const normalized = rawFormat.trim().toLowerCase();
   if (
@@ -115,10 +125,7 @@ function parseListFormat(rawFormat: unknown): ListOutputFormat | undefined {
   ) {
     return normalized;
   }
-  throw new PmCliError(
-    "List --format must be one of csv|table|json|ndjson|toon",
-    EXIT_CODE.USAGE,
-  );
+  throw listFormatRefusal(streamMode);
 }
 
 /** Apply an explicit JSON/TOON override or permitted NDJSON mode, refusing unsupported formats and conflicting --json/TOON requests. */
@@ -247,7 +254,7 @@ function resolveRegisteredListOutputContext(
   globalOptions: ReturnType<typeof getGlobalOptions>,
 ): RegisteredListOutputContext {
   const streamMode = options.stream === true;
-  const listFormat = parseListFormat(options.format);
+  const listFormat = parseListFormat(options.format, streamMode);
   const tabular = listFormat === "csv" || listFormat === "table";
   const effectiveGlobal =
     listFormat === "json" || listFormat === "ndjson" || listFormat === "toon"

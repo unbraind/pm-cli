@@ -8,17 +8,14 @@
  * mutation flags and every other token stay where they were.
  */
 import type { PmCliErrorRecoveryPayload } from "../../sdk/runtime-primitives.js";
-import { findBootstrapCommandTokenIndex } from "../../sdk/cli-bootstrap.js";
-import {
-  hasSubcommandFlagContractsForCommand,
-  resolveSubcommandFlagContractsForCommand,
-} from "../../sdk/cli-contracts/flag-contracts.js";
+import { resolveSubcommandFlagContractsForCommand } from "../../sdk/cli-contracts/flag-contracts.js";
 import { enrichCliFlagInvocationContracts } from "../../sdk/flag-invocation-contracts.js";
 import {
   READ_OUTPUT_MUTATION_CONFLICT_CODE,
   READ_OUTPUT_SHAPING_CONTROL_FLAGS,
 } from "../../sdk/read-output-contracts.js";
 import { renderPmCommand } from "../argv-utils.js";
+import { resolveInvocationCommandPath } from "./invocation-command-path.js";
 import { scanOptionTokens, type ScannedOptionToken } from "./projection-retry.js";
 
 const SHAPING_CONTROL_FLAGS: ReadonlySet<string> = new Set(READ_OUTPUT_SHAPING_CONTROL_FLAGS);
@@ -35,19 +32,6 @@ const SHAPING_CONTROL_FLAGS: ReadonlySet<string> = new Set(READ_OUTPUT_SHAPING_C
  */
 function mayCarryUrlCredentials(token: string): boolean {
   return token.includes("@") && token.includes(":");
-}
-
-/**
- * The command path whose flags the argv carries: the namespaced two-token
- * path (`item comments`, the form the error path records) when one declares
- * flags, else the command token itself.
- */
-function invocationCommandPath(argv: readonly string[]): string | undefined {
-  const index = findBootstrapCommandTokenIndex([...argv]);
-  if (index === undefined) return undefined;
-  const leaf = argv[index + 1];
-  const namespaced = leaf === undefined || leaf.startsWith("-") ? undefined : `${argv[index]} ${leaf}`;
-  return namespaced !== undefined && hasSubcommandFlagContractsForCommand(namespaced) ? namespaced : argv[index];
 }
 
 /**
@@ -88,7 +72,7 @@ export function repairReadOutputMutationRecovery(
 ): PmCliErrorRecoveryPayload | undefined {
   if (code !== READ_OUTPUT_MUTATION_CONFLICT_CODE) return recovery;
   const withheld = recovery === undefined ? undefined : { ...recovery, suggested_retry: undefined, suggested_retry_args: undefined };
-  const commandPath = invocationCommandPath(argv);
+  const commandPath = resolveInvocationCommandPath(argv);
   const options = scanOptionTokens(argv, commandPath);
   if (options === undefined || scopePrefix === null || argv.some(mayCarryUrlCredentials) || revisionGuarded()) return withheld;
   const removed = controlTokenIndexes(argv, options, valueTakingFlags(commandPath));

@@ -16,7 +16,8 @@ describe("flag lexicon gate", () => {
   it("passes the generated corpus and blocks seeded command growth", () => {
     expect(verifyFlagLexiconGate()).toMatchObject({
       ok: true,
-      baseline_entry_count: 3_080,
+      // pm-9ke7h9 moved the eight files lookup spellings off files, where the parser never accepted them.
+      baseline_entry_count: 3_072,
       findings: [],
     });
     expect(verifyFlagLexiconGate({ injectMismatch: true })).toMatchObject({

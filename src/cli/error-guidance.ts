@@ -34,10 +34,16 @@ import type { LinkedResourceValueListRecovery } from "./linked-resource-value-li
 import { discoverNearbyPmRoot } from "../sdk/tracker-root-discovery.js";
 import { stripGlobalBootstrapTokens } from "../sdk/cli-bootstrap.js";
 import {
+  PM_NAMESPACED_COMMAND_ALIASES,
   findPmNamespacedCommand,
   resolvePmCommandAlias,
+  resolvePmCommandOperation,
 } from "../sdk/cli-contracts/command-aliases.js";
 import { redactGuidanceCredentials } from "./runtime/refusal-credential-redaction.js";
+import { resolveInvocationCommandPath } from "./runtime/invocation-command-path.js";
+import { scanOptionTokens } from "./runtime/projection-retry.js";
+import { resolveSubcommandFlagContractsForCommand } from "../sdk/cli-contracts/flag-contracts.js";
+import { enrichCliFlagInvocationContracts } from "../sdk/flag-invocation-contracts.js";
 
 interface GuidanceMessage {
   sideEffects?: PmCliErrorContext["side_effects"];
@@ -1071,7 +1077,7 @@ function attachStructuredGuidanceDetails<
 
 /** Prefer the producer flag, then an explicitly mentioned supplied flag; unrelated arguments cannot own a refusal. */
 function resolveRefusalCandidateFlag(
-  message: GuidanceMessage,
+  message: Pick<GuidanceMessage, "flag" | "title" | "happened">,
   normalizedArgs: readonly string[],
 ): string | undefined {
   if (message.flag) return message.flag;
@@ -1121,6 +1127,15 @@ function resolveRefusalRejectedValue(
   return undefined;
 }
 
+/** The invocation a refusal judges: host options removed and a namespaced path read as its command operation. */
+function refusalInvocationArgs(args: readonly string[]): string[] {
+  const invocationArgs = stripGlobalBootstrapTokens([...args]);
+  const namespaced = findPmNamespacedCommand(invocationArgs);
+  return namespaced
+    ? [namespaced.alias, ...invocationArgs.slice(namespaced.canonical_argv.length)]
+    : invocationArgs;
+}
+
 /** Identify the actual refusal surface, prioritizing domain policy evidence over syntactically valid input flags. */
 function buildRefusalEnvelope(
   message: GuidanceMessage,
@@ -1139,16 +1154,7 @@ function buildRefusalEnvelope(
       exit_code: exitCode,
     };
   }
-  const invocationArgs = stripGlobalBootstrapTokens(
-    message.recovery?.normalized_args ?? [],
-  );
-  const namespaced = findPmNamespacedCommand(invocationArgs);
-  const normalizedArgs = namespaced
-    ? [
-        namespaced.alias,
-        ...invocationArgs.slice(namespaced.canonical_argv.length),
-      ]
-    : invocationArgs;
+  const normalizedArgs = refusalInvocationArgs(message.recovery?.normalized_args ?? []);
   const candidateFlag = resolveRefusalCandidateFlag(message, normalizedArgs);
   const rejectedValue = resolveRefusalRejectedValue(
     message,
@@ -1307,29 +1313,149 @@ function inferAllowedValuesFromMessage(message: string): string[] {
     .filter((entry) => /^[A-Za-z0-9_.-]+$/.test(entry));
 }
 
+/**
+ * The spelling `pm contracts --command` catalogs for an invocation path: the
+ * namespaced canonical form (`item files lookup`, `context next` for
+ * `ctx next`) and `init` for the lifecycle `scaffold` alias (Codex review
+ * round 3).
+ */
+function catalogContractsCommand(path: string | undefined): string | undefined {
+  if (path === undefined) return undefined;
+  const spaced = path
+    .trim()
+    .replace(/\s+/gu, " ")
+    .replace(/^ctx(?= |$)/u, "context")
+    .replace(/^(package|packages|extension) scaffold$/u, "$1 init");
+  const operation = resolvePmCommandOperation(spaced);
+  return PM_NAMESPACED_COMMAND_ALIASES.find((alias) => alias.alias === operation)?.canonical ?? spaced;
+}
+
+/** The executable command an enum refusal's invocation addresses, and the flag it refused. */
+interface EnumRetryBinding {
+  /** Leaf command path whose own flag contract the invocation is read with (`item files lookup`). */
+  commandPath: string | undefined;
+  /** The refused flag, when exactly one is bound. */
+  refusedFlag: string | undefined;
+}
+
+/**
+ * Bind an enum refusal to the flag it is about (pm-s1fw0x): the producer's
+ * flag or field, else the one flag the message names that the invocation
+ * supplies as an option and that the addressed command declares itself
+ * (a command-local `list --format` counts; a host selector such as `--pm-path`
+ * does not). Two named candidates, or none, leave the flag unbound.
+ */
+function resolveEnumRetryBinding(
+  message: string,
+  context: PmCliErrorContext | undefined,
+  recovery: PmCliErrorRecoveryPayload | undefined,
+): EnumRetryBinding {
+  const args = recovery?.normalized_args;
+  // The recovery comes from the context, so a context without one has no invocation to bind.
+  if (context === undefined || !Array.isArray(args)) return { commandPath: undefined, refusedFlag: undefined };
+  const commandPath = resolveInvocationCommandPath(args);
+  const producerFlag = resolveErrorContextFlag(context, recovery);
+  if (producerFlag !== undefined) return { commandPath, refusedFlag: producerFlag };
+  const declared = new Set(
+    resolveSubcommandFlagContractsForCommand(commandPath)
+      .filter((contract) => contract.reservation_scope !== "inherited")
+      .flatMap((contract) => [contract.flag, ...(contract.aliases ?? [])]),
+  );
+  const supplied = new Set([...(scanOptionTokens(args, commandPath)?.keys() ?? [])].map((index) => args[index]!.split("=", 1)[0]!));
+  // A quoted span is the rejected value, not a flag name ("received \"--limit\""; Codex review round 3).
+  const prose = message.replace(/"[^"]*"|'[^']*'/gu, " ");
+  const candidates = new Set(
+    [...prose.matchAll(/--[A-Za-z0-9][A-Za-z0-9_-]*/gu)]
+      .map((match) => match[0])
+      .filter((flag) => declared.has(flag) && supplied.has(flag)),
+  );
+  return { commandPath, refusedFlag: candidates.size === 1 ? [...candidates][0] : undefined };
+}
+
+/**
+ * Whether the parser-verified invocation contract says the refused flag takes
+ * a value although the retry scanner read it as a switch (a variadic such as
+ * context --section <value...>), and exactly one operand follows it, so the
+ * operand to rewrite is unambiguous (Codex review round 5).
+ */
+function takesSingleOperand(commandPath: string | undefined, flag: string, args: readonly string[], index: number): boolean {
+  const takesValue = enrichCliFlagInvocationContracts(commandPath ?? "", resolveSubcommandFlagContractsForCommand(commandPath)).some(
+    (contract) => (contract.flag === flag || contract.aliases?.includes(flag) === true) && contract.takes_value,
+  );
+  const operand = args[index + 1];
+  const following = args[index + 2];
+  return takesValue && operand !== undefined && !operand.startsWith("-") && (following === undefined || following.startsWith("-"));
+}
+
+/** The refused flag's one value operand: where it sits, whether it is attached (`--flag=value`), and its text. */
+interface RefusedOperand {
+  index: number;
+  attached: boolean;
+  spelling: string;
+  value: string;
+  /** Whether the invocation parses --json as an option (not as another option's value). */
+  jsonRequested: boolean;
+}
+
+/**
+ * Locate the refused flag's single value operand. Options are read with the
+ * addressed command's arities, so a flag-looking value another option
+ * consumed is not an occurrence, and nothing after a bare `--` is one. A
+ * variadic flag the scanner reads as a switch binds through its invocation
+ * contract when exactly one operand follows. Undefined when the argv is
+ * unreadable, the flag occurs more than once, or it carries no operand.
+ */
+function locateRefusedOperand(args: readonly string[], binding: EnumRetryBinding, refusedFlag: string): RefusedOperand | undefined {
+  const options = scanOptionTokens(args, binding.commandPath);
+  if (options === undefined) return undefined;
+  const occurrences = [...options].filter(
+    ([index, option]) => args[index]!.split("=", 1)[0] === refusedFlag || option.flag === refusedFlag,
+  );
+  if (occurrences.length !== 1) return undefined;
+  const [index, option] = occurrences[0]!;
+  const attached = args[index]!.includes("=");
+  if (!attached && !option.consumesValue && !takesSingleOperand(binding.commandPath, refusedFlag, args, index)) return undefined;
+  const spelling = args[index]!.split("=", 1)[0]!;
+  const value = attached ? args[index]!.slice(spelling.length + 1) : args[index + 1];
+  // A value-taking flag that ends the argv has no operand to rewrite (CodeRabbit, cubic and Greptile review).
+  // Only a parsed --json option asks for JSON; the same text as another option's value does not (cubic review).
+  const jsonRequested = [...options.values()].some((scanned) => scanned.flag === "--json");
+  return value === undefined ? undefined : { index, attached, spelling, value, jsonRequested };
+}
+
+/**
+ * Whether the operand can be replaced whole. A spaced value that looks like an
+ * option may be the next option, not the refused operand. A structured operand
+ * (key=value or key: value entries, a comma list, several lines) may hold the
+ * refused value in one field, so replacing it would discard the rest (Codex
+ * round 2, cubic round 3). A value already allowed is not the refused one.
+ */
+function isRewritableOperand(operand: RefusedOperand, allowedValues: readonly string[]): boolean {
+  return !(operand.value.startsWith("-") && !operand.attached) && !/[=,:\n]/u.test(operand.value) && !allowedValues.includes(operand.value);
+}
+
+/**
+ * Rewrite only the refused flag's own value operand with an allowed value
+ * (json when the invocation asks for JSON and the domain allows it, else the
+ * first), keeping tracker selectors and every other argument. The retry is
+ * withheld when the binding is missing or ambiguous (see locateRefusedOperand
+ * and isRewritableOperand).
+ */
 function buildAllowedValueRetryCommand(
   recovery: PmCliErrorRecoveryPayload | undefined,
   allowedValues: string[],
+  binding: EnumRetryBinding,
 ): string | undefined {
   const args = recovery?.normalized_args;
-  const fields = recovery?.provided_fields;
-  const replacement = allowedValues[0];
-  if (!Array.isArray(args) || !Array.isArray(fields) || !replacement) {
-    return undefined;
-  }
-  for (const field of fields) {
-    const index = args.findIndex((arg) => arg === field);
-    if (
-      index >= 0 &&
-      index < args.length - 1 &&
-      !args[index + 1]?.startsWith("-")
-    ) {
-      const nextArgs = [...args];
-      nextArgs[index + 1] = replacement;
-      return renderPmCommand(nextArgs);
-    }
-  }
-  return undefined;
+  const refusedFlag = binding.refusedFlag;
+  if (!Array.isArray(args) || refusedFlag === undefined || allowedValues.length === 0) return undefined;
+  const operand = locateRefusedOperand(args, binding, refusedFlag);
+  if (operand === undefined || !isRewritableOperand(operand, allowedValues)) return undefined;
+  const replacement = operand.jsonRequested && allowedValues.includes("json") ? "json" : allowedValues[0]!;
+  const nextArgs = [...args];
+  if (operand.attached) nextArgs[operand.index] = `${operand.spelling}=${replacement}`;
+  else nextArgs[operand.index + 1] = replacement;
+  return renderPmCommand(nextArgs);
 }
 
 function buildFallbackTitleFromMessage(message: string): string | undefined {
@@ -1757,10 +1883,18 @@ function buildInvalidArgumentGuidance(
     ...recovery,
     allowed_values: recovery?.allowed_values ?? allowedValues,
   });
-  const retryExample = buildAllowedValueRetryCommand(recovery, allowedValues);
+  const binding = resolveEnumRetryBinding(message, context, recovery);
+  const retryExample = buildAllowedValueRetryCommand(recovery, allowedValues, binding);
+  // The contract example names the addressed leaf (item files lookup), so it shows the refused flag's domain.
+  const contractCommand = catalogContractsCommand(binding.commandPath ?? commandName);
   const examples = retryExample
     ? [retryExample, helpExample]
-    : [helpExample, "pm contracts --command <command> --flags-only --json"];
+    : [
+        helpExample,
+        contractCommand === undefined
+          ? "pm contracts --command <command> --flags-only --json"
+          : renderPmCommand(["contracts", "--command", contractCommand, "--flags-only", "--json"]),
+      ];
   const nextSteps =
     allowedValues.length > 0
       ? [

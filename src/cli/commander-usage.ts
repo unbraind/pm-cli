@@ -22,6 +22,7 @@ import {
   resolveSubcommandFlagContractsForCommand,
   type CliFlagContract,
 } from "../sdk/cli-contracts.js";
+import { listNestedSubcommandFlagContractPaths } from "../sdk/cli-contracts/flag-contracts.js";
 import {
   type CommanderGuidanceContext,
   formatCommanderErrorForDisplay,
@@ -50,7 +51,7 @@ import { canonicalizeCommandSuggestions, rankCommandPaths, resolveMisnestedComma
 import { isCompatibleRecoveryFlag, renderMissingOptionRetry, resolveLifecycleVerbRecovery } from "../sdk/agent/command-recovery.js";
 import { resolvePmCommandScopeArgs } from "../sdk/command-line.js";
 import { attachOutputTokenAccounting } from "../sdk/output-token-accounting.js";
-import { findPmNamespacedCommand, resolvePmCommandAlias } from "../sdk/cli-contracts/command-aliases.js";
+import { findPmNamespacedCommand, resolvePmCommandAlias, resolvePmCommandOperation } from "../sdk/cli-contracts/command-aliases.js";
 import { redactRefusalArgv } from "./runtime/refusal-credential-redaction.js";
 import { redactUrlCredentialsInText } from "../sdk/command-line.js";
 import type { LinkedResourceValueListRecovery } from "./linked-resource-value-list.js";
@@ -491,6 +492,16 @@ function getCrossCommandFlagIndex(): Map<string, string[]> {
       index.set(flag, commands);
     }
   }
+  // A nested subcommand (files lookup) names where a flag no top-level command declares is accepted,
+  // so it reads declared_elsewhere instead of declared_nowhere; top-level answers are unchanged (pm-9ke7h9).
+  const nested = new Map<string, string[]>();
+  for (const command of listNestedSubcommandFlagContractPaths()) {
+    for (const flag of collectKnownLongFlags(command)) {
+      if (index.has(flag)) continue;
+      nested.set(flag, [...(nested.get(flag) ?? []), command]);
+    }
+  }
+  for (const [flag, commands] of nested) index.set(flag, commands);
   crossCommandFlagIndexCache = index;
   return crossCommandFlagIndexCache;
 }
@@ -511,7 +522,7 @@ function findOtherCommandsForFlag(
   }
   const normalizedCurrent = currentCommand?.trim().toLowerCase();
   const currentFlags = new Set(collectKnownLongFlags(normalizedCurrent));
-  return [...new Set(commands
+  const ranked = commands
     .filter((command) => command !== normalizedCurrent)
     .map((command) => ({
       command,
@@ -524,7 +535,24 @@ function findOtherCommandsForFlag(
         ? right.sharedFlagCount - left.sharedFlagCount
         : left.command.localeCompare(right.command),
     )
-    .map(({ command }) => resolvePmCommandAlias(command)?.canonical ?? command))];
+    .map(({ command }) => command);
+  return [...new Set([...sameFamilySubcommandsForFlag(unknownOption, normalizedCurrent), ...ranked].map((command) => resolvePmCommandAlias(command)?.canonical ?? command))];
+}
+
+/**
+ * The current command's own subcommands that declare the flag, in
+ * contract-table order and first (the caller maps them to canonical paths): a flag moved off a parent (files --scope) names its leaf (item files
+ * lookup) ahead of unrelated commands that share the spelling (Codex review
+ * round 5 of PR #1807).
+ */
+function sameFamilySubcommandsForFlag(unknownOption: string, currentCommand: string | undefined): string[] {
+  if (currentCommand === undefined) return [];
+  // packages is Commander's alias of package, whose lifecycle paths carry the nested flag tables.
+  const root = resolvePmCommandOperation(currentCommand).split(" ", 1)[0]!.replace(/^packages$/u, "package");
+  const flag = normalizeLongFlag(unknownOption);
+  return listNestedSubcommandFlagContractPaths().filter(
+    (path) => path.split(" ", 1)[0] === root && collectKnownLongFlags(path).includes(flag),
+  );
 }
 
 function rewriteUnknownOptionArgv(

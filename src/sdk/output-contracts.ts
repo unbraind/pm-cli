@@ -185,6 +185,23 @@ const OUTPUT_ENVELOPE_BY_COMMAND = new Map(
   ),
 );
 
+/**
+ * Subcommands whose output differs from their root command's: `files lookup`
+ * returns paged referencing items under `matches` (pm-9ke7h9).
+ */
+const SUBCOMMAND_OUTPUT_ENVELOPES: ReadonlyMap<string, PmCommandOutputEnvelopeContract> = new Map([
+  [
+    "files lookup",
+    definePmCommandOutputEnvelope({
+      command: "files lookup",
+      kind: "collection",
+      wrapper_key: "matches",
+      cardinality: "many",
+      format_flag: "--json",
+    }),
+  ],
+]);
+
 /** Resolve a built-in envelope or generate a conservative package fallback. */
 export function resolvePmCommandOutputEnvelope(
   command: string,
@@ -193,7 +210,10 @@ export function resolvePmCommandOutputEnvelope(
   if (normalized.length === 0) {
     throw new TypeError("command must be a non-empty command path");
   }
-  const [rootCommand = normalized] = resolvePmHistoryOperation(normalized).split(" ");
+  const operation = resolvePmHistoryOperation(normalized);
+  const subcommand = SUBCOMMAND_OUTPUT_ENVELOPES.get(operation);
+  if (subcommand !== undefined) return { ...subcommand, command: normalized };
+  const [rootCommand = normalized] = operation.split(" ");
   const declared = OUTPUT_ENVELOPE_BY_COMMAND.get(rootCommand);
   return declared
     ? { ...declared, command: normalized }

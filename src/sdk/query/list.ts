@@ -1008,9 +1008,11 @@ function parseSortField(raw: string | undefined): ListSortField | undefined {
     return aliased;
   }
   if (!LIST_SORT_FIELDS.includes(normalized as ListSortField)) {
+    // The option key binds the refusal to its operand, so CLI guidance rewrites --sort and nothing else (pm-s1fw0x).
     throw new PmCliError(
       `Sort field must be one of ${LIST_SORT_FIELDS.join("|")} (aliases: updated->updated_at, created->created_at)`,
       EXIT_CODE.USAGE,
+      { field: "sort" },
     );
   }
   return normalized as ListSortField;
@@ -1025,6 +1027,7 @@ function parseSortOrder(raw: string | undefined): ListSortOrder | undefined {
     throw new PmCliError(
       `Sort order must be one of ${LIST_SORT_ORDER_VALUES.join("|")}`,
       EXIT_CODE.USAGE,
+      { field: "order" },
     );
   }
   return normalized as ListSortOrder;

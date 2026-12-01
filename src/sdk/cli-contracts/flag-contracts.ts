@@ -10,6 +10,7 @@ import { resolvePmHistoryOperation } from "./command-aliases.js";
 import { normalizeUniqueStringList } from "./string-lists.js";
 import { GRAPH_QUERY_DEFAULTS } from "../graph/query-contracts.js";
 import { RESERVED_EXTENSION_HOST_FLAGS } from "../../core/extensions/reserved-host-flags.js";
+import { resolveNativeReadOutputSurface } from "../read-output/surfaces.js";
 import { CONTEXT_DEPTH_VALUES } from "../../types.js";
 import { GET_DEPTH_INPUT_VALUES, PLAN_SHOW_DEPTH_VALUES } from "../query/projection-contracts.js";
 import {
@@ -135,7 +136,86 @@ export const SUBCOMMAND_GLOBAL_FLAG_CONTRACTS: CliFlagContract[] =
     reservation_scope: "inherited",
     ...(definition.aliases ? { aliases: [...definition.aliases] } : {}),
     ...(definition.value_name ? { value_name: definition.value_name } : {}),
+    // A repeated --expect-hash guards one item each; every projection of the host row says so (cubic review).
+    ...(definition.repeatable === true ? { repeatable: true } : {}),
   }));
+
+/**
+ * Inventory paths the CLI dispatches statically, without lifecycle hooks
+ * (`list` is the inventory's alias, pm-gh1777). They never write items, so a
+ * revision guard is refused, and their only output budget is `unbounded`
+ * because the inventory cannot trim rows to fit.
+ */
+export const STATIC_INVENTORY_COMMAND_PATHS: ReadonlySet<string> = new Set(
+  ["package", "packages", "extension"].flatMap((root) => [`${root} inventory`, `${root} list`]),
+);
+
+/** Command operations an optional package owns; core keeps only compatibility paths for them. */
+export const PACKAGE_OWNED_COMMANDS: ReadonlySet<string> = new Set<string>([
+  "meet",
+  "event",
+  "remind",
+  "search-advanced",
+  "dedupe-audit",
+  "dedupe-merge",
+  "comments-audit",
+  "cal",
+  "calendar",
+  "completion",
+  "completion-statuses",
+  "completion-tags",
+  "completion-types",
+  "guide",
+  "reindex",
+  "normalize",
+  "templates",
+  "templates list",
+  "templates save",
+  "templates show",
+  "test-runs",
+  "test-runs list",
+  "test-runs status",
+  "test-runs logs",
+  "test-runs stop",
+  "test-runs resume",
+]);
+
+/** Command groups without an action or flags of their own. */
+const BARE_NAMESPACE_COMMANDS: ReadonlySet<string> = new Set(["item", "ops"]);
+
+/**
+ * Whether a core command path publishes inherited host rows (pm-6vk110): it
+ * has its own flag table and is neither a package-owned compatibility path
+ * (calendar, guide) nor a bare namespace (item, ops). `pm contracts` and
+ * `pm help --json` both read this, so the two surfaces always agree.
+ */
+export function hasCoreInheritedFlagSurface(command: string): boolean {
+  const operation = normalizeCommandNameForContracts(command);
+  return (
+    hasSubcommandFlagContractsForCommand(command) &&
+    !PACKAGE_OWNED_COMMANDS.has(operation) &&
+    !BARE_NAMESPACE_COMMANDS.has(operation)
+  );
+}
+
+/** Project one reserved host flag as a per-command inherited row owned by the host. */
+function toInheritedHostFlagContract(
+  definition: (typeof RESERVED_EXTENSION_HOST_FLAGS)[number],
+  extraAliases: readonly string[] = [],
+): CliFlagContract {
+  const valueName = definition.value_name ?? definition.discovery_value_name;
+  const aliases = normalizeUniqueStringList([...(definition.aliases ?? []), ...extraAliases]);
+  return {
+    flag: definition.flag,
+    ...(definition.short === undefined ? {} : { short: definition.short }),
+    reservation_scope: "inherited",
+    owner: "host",
+    ...(aliases.length > 0 ? { aliases } : {}),
+    value_arity: valueName === undefined ? "none" : "required",
+    ...(valueName === undefined ? {} : { value_name: valueName }),
+    ...(definition.repeatable === true ? { repeatable: true } : {}),
+  };
+}
 
 /**
  * Host-owned flags an extension command accepts, marked `owner: "host"` because
@@ -153,17 +233,68 @@ export function resolveExtensionCommandInheritedFlagContracts(
       definition.extension_command_availability === undefined ||
       (definition.extension_command_availability === "read_output" &&
         options.readOutput === true),
+  ).map((definition) => toInheritedHostFlagContract(definition));
+}
+
+/**
+ * Host-owned flags a core command accepts from the root program, as rows
+ * marked `owner: "host"` like an extension command's (pm-6vk110). They come
+ * from the same reserved table, with two differences that follow from how a
+ * core command runs: `--no-extensions` is listed, because a core command
+ * survives it, and the read-output controls are listed only when the path is
+ * a native read surface, judged by the resolver that refuses them elsewhere
+ * with `read_output_surface_unsupported`. `--expect-hash` is listed only when
+ * the caller reports the command admits a revision guard (the predicate behind
+ * `expect_hash_requires_mutation`). A host flag the command declares itself
+ * (`close --author`, the `--output-format` encoding row) stays in its own
+ * rows, so each spelling has one owner; the encoding row's `--format` alias is
+ * carried onto the host row where help lists it as inherited.
+ */
+export function resolveCoreCommandInheritedFlagContracts(
+  command: string,
+  declaredSpellings: Iterable<string> = [],
+  options: { expectHashAdmissible?: boolean } = {},
+): CliFlagContract[] {
+  const normalized = normalizeCommandNameForContracts(command);
+  const readOutput = resolveNativeReadOutputSurface(normalized) !== undefined;
+  // `package --catalog` (and the extension and packages roots) read the catalog, so the controls apply in that mode only.
+  const catalogReadOutput = !readOutput && resolveNativeReadOutputSurface(normalized, { catalog: true }) !== undefined;
+  const declared = new Set(declaredSpellings);
+  // A command whose legacy --format selects the output encoding accepts it as a spelling of the host row.
+  const encodingAliases =
+    resolveSubcommandFlagContractsForCommand(normalized).find(
+      (contract) => contract.flag === "--output-format" && contract.aliases?.includes("--format"),
+    )?.aliases ?? [];
+  return RESERVED_EXTENSION_HOST_FLAGS.filter(
+    (definition) =>
+      (definition.extension_command_availability !== "read_output" || readOutput || catalogReadOutput) &&
+      // The runtime refuses a revision guard on a command that writes no items (expect_hash_requires_mutation).
+      // Fail closed: the guard is listed only when the caller reports admission.
+      (definition.flag !== "--expect-hash" || options.expectHashAdmissible === true) &&
+      ![definition.flag, ...(definition.aliases ?? [])].some((spelling) => declared.has(spelling)),
   ).map((definition) => {
-    const valueName = definition.value_name ?? definition.discovery_value_name;
-    return {
-      flag: definition.flag,
-      reservation_scope: "inherited",
-      owner: "host",
-      ...(definition.aliases ? { aliases: [...definition.aliases] } : {}),
-      value_arity: valueName === undefined ? "none" : "required",
-      ...(valueName === undefined ? {} : { value_name: valueName }),
-    };
-  });
+    const row = toInheritedHostFlagContract(definition, definition.flag === "--output-format" ? encodingAliases : []);
+    return catalogReadOutput && definition.extension_command_availability === "read_output"
+      ? { ...row, description: "Applies only with --catalog, which reads the package catalog." }
+      : row;
+  }).concat(staticInventoryBudgetRow(normalized, declared));
+}
+
+/** A static inventory accepts an unbounded output budget, though it is not a read surface (Codex review round 2). */
+function staticInventoryBudgetRow(command: string, declared: ReadonlySet<string>): CliFlagContract[] {
+  const budget = RESERVED_EXTENSION_HOST_FLAGS.find((definition) => definition.flag === "--output-budget");
+  return STATIC_INVENTORY_COMMAND_PATHS.has(command) && budget !== undefined && !declared.has(budget.flag)
+    ? [{ ...toInheritedHostFlagContract(budget), values: ["unbounded"], description: "Only unbounded is accepted: the inventory cannot trim rows to fit." }]
+    : [];
+}
+
+/** Every spelling a contract row owns: its flag, short form and aliases. */
+export function cliFlagContractSpellings(contracts: readonly CliFlagContract[]): string[] {
+  return contracts.flatMap((contract) =>
+    [contract.flag, contract.short, ...(contract.aliases ?? [])].filter(
+      (spelling): spelling is string => typeof spelling === "string",
+    ),
+  );
 }
 
 /** Public contract for global flag contracts, shared by SDK and presentation-layer consumers. */
@@ -408,17 +539,39 @@ export const FILES_FLAG_CONTRACTS: CliFlagContract[] = [
   { flag: "--append-stable" },
   { flag: "--validate-paths" },
   { flag: "--full-history" },
-  { flag: "--scope" },
-  { flag: "--limit" },
-  { flag: "--offset" },
-  { flag: "--no-truncate" },
-  { flag: "--strict-read" },
-  { flag: "--explain" },
-  { flag: "--lines", value_name: "start:end" },
-  { flag: "--decision-depth", value_name: "n", value_type: "number" },
   { flag: "--author" },
   { flag: "--message" },
   { flag: "--force" },
+];
+
+/**
+ * `pm files discover <id>` (pm-9ke7h9): a preview of the file paths named in
+ * item text, which writes only with `--apply`.
+ */
+export const FILES_DISCOVER_FLAG_CONTRACTS: CliFlagContract[] = [
+  // Bootstrap rewrites --id <item-id> into the positional id, as for pm files <id>.
+  { flag: "--id", value_name: "item-id" },
+  { flag: "--apply", value_type: "boolean" },
+  { flag: "--note" },
+  { flag: "--append-stable", value_type: "boolean" },
+  { flag: "--author" },
+  { flag: "--message" },
+  { flag: "--force", value_type: "boolean" },
+];
+
+/**
+ * `pm files lookup <paths...>` (pm-9ke7h9): the bounded reverse query. Its
+ * flags belong to this subcommand; `pm files <id>` refuses them.
+ */
+export const FILES_LOOKUP_FLAG_CONTRACTS: CliFlagContract[] = [
+  { flag: "--scope", value_name: "scope", values: ["project", "global"] },
+  { flag: "--limit", value_name: "n", value_type: "number" },
+  { flag: "--offset", value_name: "n", value_type: "number" },
+  { flag: "--no-truncate", value_type: "boolean" },
+  { flag: "--strict-read", value_type: "boolean" },
+  { flag: "--explain", value_type: "boolean" },
+  { flag: "--lines", value_name: "start:end" },
+  { flag: "--decision-depth", value_name: "n", value_type: "number" },
 ];
 
 /** Public contract for docs flag contracts, shared by SDK and presentation-layer consumers. */
@@ -917,12 +1070,13 @@ export const REINDEX_FLAG_CONTRACTS: CliFlagContract[] = [
 export const CLOSE_FLAG_CONTRACTS: CliFlagContract[] = [
   { flag: "--release-assignment", value_type: "boolean" },
   { flag: "--id", value_name: "item-id" },
-  { flag: "--reason", value_name: "value" },
+  // The close parser accepts -r, -d and -m; the census compares short spellings too (pm-9ke7h9).
+  { flag: "--reason", short: "-r", value_name: "value" },
   { flag: "--close-reason", value_name: "value" },
   { flag: "--completed-at", value_name: "value" },
-  { flag: "--duplicate-of", value_name: "value" },
+  { flag: "--duplicate-of", short: "-d", value_name: "value" },
   { flag: "--author", value_name: "value" },
-  { flag: "--message", value_name: "value" },
+  { flag: "--message", short: "-m", value_name: "value" },
   {
     flag: "--validate-close",
     value_name: "off|warn|strict",
@@ -2139,6 +2293,8 @@ const SUBCOMMAND_FLAG_CONTRACTS_BY_COMMAND = new Map<string, CliFlagContract[]>(
     ["notes", NOTES_FLAG_CONTRACTS],
     ["learnings", LEARNINGS_FLAG_CONTRACTS],
     ["files", FILES_FLAG_CONTRACTS],
+    ["files discover", FILES_DISCOVER_FLAG_CONTRACTS],
+    ["files lookup", FILES_LOOKUP_FLAG_CONTRACTS],
     ["docs", DOCS_FLAG_CONTRACTS],
     ["deps", DEPS_FLAG_CONTRACTS],
     ["graph", GRAPH_FLAG_CONTRACTS],
@@ -2210,16 +2366,31 @@ export function hasSubcommandFlagContractsForCommand(
   }
   const [rootCommand, lifecycleSubcommand, ...extraParts] =
     normalized.split(/\s+/);
+  const packageRoot = rootCommand === "package" || rootCommand === "packages";
   return (
-    (rootCommand === "extension" ||
-      rootCommand === "package" ||
-      rootCommand === "packages") &&
+    (rootCommand === "extension" || packageRoot) &&
     lifecycleSubcommand !== undefined &&
     extraParts.length === 0 &&
     (lifecycleSubcommand === "init" ||
       lifecycleSubcommand === "scaffold" ||
+      // `package upgrade` has its own table outside the shared lifecycle map (pm-9ke7h9).
+      (packageRoot && lifecycleSubcommand === "upgrade") ||
       EXTENSION_LIFECYCLE_FLAG_CONTRACTS_BY_SUBCOMMAND.has(lifecycleSubcommand))
   );
+}
+
+/**
+ * Nested command paths with their own flag table: multi-word entries
+ * (`files lookup`, `workspace snapshot create`) and the extension and package
+ * lifecycle subcommands. Recovery uses them to name where a flag no top-level
+ * command declares is accepted (pm-9ke7h9).
+ */
+export function listNestedSubcommandFlagContractPaths(): string[] {
+  const lifecycle = ["extension", "package"].flatMap((root) => [
+    `${root} init`,
+    ...[...EXTENSION_LIFECYCLE_FLAG_CONTRACTS_BY_SUBCOMMAND.keys()].map((subcommand) => `${root} ${subcommand}`),
+  ]);
+  return [...[...SUBCOMMAND_FLAG_CONTRACTS_BY_COMMAND.keys()].filter((path) => path.includes(" ")), ...lifecycle, "package upgrade"];
 }
 
 /** Resolves the flag contracts an `extension`/`package <subcommand>` lifecycle invocation accepts. `init` carries the package-only `--declarative` flag, so `package`/`packages init` resolve to the package init table while `extension init` resolves to the extension init table; every other lifecycle subcommand shares one table, and an unknown subcommand falls back to globals-only. */

@@ -345,6 +345,11 @@ describe("register-list-query list output formats", () => {
     expect(vi.mocked(runList)).not.toHaveBeenCalled();
   });
 
+  it("names only json as the --format domain under --stream, so recovery suggests a format that streams (Codex review round 4)", async () => {
+    await expect(runRaw("list", "--json", "--format", "bogus", "--stream")).rejects.toThrow(/List --format must be one of json$/);
+    await expect(runRaw("list", "--json", "--format", "bogus")).rejects.toThrow(/List --format must be one of csv\|table\|json\|ndjson\|toon$/);
+  });
+
   it("rejects combining --format csv with --stream", async () => {
     await expect(
       runRaw("list", "--json", "--format", "csv", "--stream"),

@@ -379,10 +379,15 @@ function settleCandidateEstimate(
 /** Internal hooks for estimate-settlement tests; not part of any public surface. */
 export const _testOnly = { settleCandidateEstimate };
 
-/** Select the largest reducible declared row collection, breaking ties by path. */
+/**
+ * Select the largest reducible declared row collection, breaking ties by path.
+ * A deferred collection is reduced only when no other collection can move, so
+ * a surface can keep its primary rows whole while secondary detail sheds first.
+ */
 function selectCompactionCollection(
   result: Record<string, unknown>,
   minimumRowsByPath: ReadonlyMap<string, number>,
+  deferredPath: (path: string) => boolean,
 ): ReturnType<typeof readOutputBudgetCollections>[number] | undefined {
   return readOutputBudgetCollections(result)
     .filter((collection) => {
@@ -401,6 +406,7 @@ function selectCompactionCollection(
     }))
     .sort(
       (left, right) =>
+        Number(deferredPath(left.collection.path)) - Number(deferredPath(right.collection.path)) ||
         right.length - left.length ||
         left.collection.path.localeCompare(right.collection.path),
     )[0]?.collection;
@@ -415,6 +421,7 @@ function compactRowsToBudget(
   format: "json" | "toon" | undefined,
   finalize: ((result: Record<string, unknown>) => void) | undefined,
   retainsTail: (path: string) => boolean,
+  deferredPath: (path: string) => boolean,
 ): void {
   for (
     let iteration = 0;
@@ -424,7 +431,7 @@ function compactRowsToBudget(
     finalize?.(result);
     settleCandidateEstimate(result, receipt, budget, format);
     if (receipt.estimated_tokens <= budget) return;
-    const candidate = selectCompactionCollection(result, minimumRowsByPath);
+    const candidate = selectCompactionCollection(result, minimumRowsByPath, deferredPath);
     if (!candidate) return;
     const minimumRows = Math.max(1, minimumRowsByPath.get(candidate.path) ?? 0);
     const values = Array.isArray(candidate.value)
@@ -485,6 +492,7 @@ export function compactReadOutputToBudget(
   preserveStrings = false,
   retainsTail: (path: string) => boolean = () => false,
   surface?: string,
+  deferredPath: (path: string) => boolean = () => false,
 ): Record<string, unknown> {
   const stringCompactionState: StringCompactionState = { compacted: false };
   const compacted = Object.fromEntries(
@@ -501,7 +509,7 @@ export function compactReadOutputToBudget(
   preserveReadOutputRowContract(result, compacted);
   receipt.strings_compacted = stringCompactionState.compacted;
   compacted.read_output = receipt;
-  compactRowsToBudget(compacted, receipt, budget, minimumRowsByPath, format, finalize, retainsTail);
+  compactRowsToBudget(compacted, receipt, budget, minimumRowsByPath, format, finalize, retainsTail, deferredPath);
   updateReadOutputReceiptEstimate(compacted, receipt, format);
   return compacted;
 }

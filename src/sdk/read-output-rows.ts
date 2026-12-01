@@ -92,6 +92,9 @@ export function sliceReadOutputRowCollection(
     ? collection.value.slice(offset, end)
     : Object.fromEntries(Object.entries(collection.value).slice(offset, end));
   const sliced = replaceValueAtPath(result, rowPath, replacement);
+  // A files lookup page counts the matches it delivers. The cursor names the sliced row path, so the recount
+  // follows that identity and survives an include projection that dropped paths (Greptile, Codex round 5).
+  if (rowPath === "matches" && typeof sliced.count === "number" && Array.isArray(replacement)) sliced.count = replacement.length;
   if (isRecord(sliced.summary) && isRecord(sliced.summary.focus_row_states) && typeof sliced.summary.focus_row_states[rowPath] === "string") {
     sliced.summary = { ...sliced.summary, focus_row_states: { ...sliced.summary.focus_row_states, [rowPath]: sliced.summary.focus_row_states[rowPath].slice(offset, end) } };
   }

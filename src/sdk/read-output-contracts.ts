@@ -2229,7 +2229,8 @@ function compactReadOutputProjection(
   session: PmReadOutputSessionState | undefined,
   continuationState: ReadOutputContinuationState,
   measuredResultTokens: number,
-  format?: "json" | "toon",
+  format: "json" | "toon" | undefined,
+  deferredPath: (path: string) => boolean,
 ): Record<string, unknown> {
   const deliveredSource = { ...source, count_only: countOnly };
   const assuranceMinimumRows =
@@ -2296,7 +2297,30 @@ function compactReadOutputProjection(
     resolved.command === "history" && Array.isArray(projected.diff),
     (path) => readOutputRetainsTail(resolved.command, path),
     resolved.command,
+    deferredPath,
   );
+}
+
+/** A command's declared flag rows, inside a command-scoped `pm contracts` result. */
+const SCOPED_DECLARED_FLAGS_PATH = /^command_flags\.\d+\.flags$/u;
+
+/**
+ * In a command-scoped `pm contracts` result, the command's declared flags are
+ * the rows a caller asked for, so the budget sheds per-flag invocation detail
+ * and inherited host rows before it trims them (pm-6vk110). An unscoped
+ * catalog keeps the default order, which drops whole commands first. Callers
+ * pass the unprojected result, so an --output-include that drops `selected`
+ * keeps the scope.
+ */
+function contractsDeclaredFlagsDeferred(
+  command: string,
+  source: Record<string, unknown>,
+): (path: string) => boolean {
+  const scoped =
+    command === "contracts" &&
+    isRecord(source.selected) &&
+    source.selected.command_scoped === true;
+  return (path) => scoped && SCOPED_DECLARED_FLAGS_PATH.test(path);
 }
 
 /** Apply universal field, row, and token bounds and attach an exact receipt. */
@@ -2403,6 +2427,8 @@ export function applyReadOutputDimensions<
         projection.continuationState,
         receipt.estimated_tokens,
         format,
+        // The scope is read from the unprojected result, so an --output-include that drops selected keeps it.
+        contractsDeclaredFlagsDeferred(resolved.command, continuationReadyResult),
       );
     }
   }
