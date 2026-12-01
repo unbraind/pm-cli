@@ -3,6 +3,8 @@
  * its parser accepts, the read-output retry repair resolves them, and a
  * contract row the parser refused is either registered or removed.
  */
+import { writeFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { createTestItemId } from "../../helpers/itemFactory.js";
 import { withTempPmPath } from "../../helpers/withTempPmPath.js";
@@ -45,6 +47,30 @@ describe("subcommand flag contracts on the built CLI (pm-9ke7h9)", () => {
       // The harness adds its own receipt flags ahead of the command; the command tail is the caller's minus the control.
       expect(retry?.slice(retry.indexOf("item"))).toEqual(["item", "files", "discover", id, "--apply", "--json"]);
       expect(context.runCli(retry!).code).toBe(0);
+    });
+  }, 60_000);
+
+  it("bounds a discovery preview's candidates, names the leaf that declares a moved flag, and reads past host flags (Codex review round 1)", async () => {
+    await withTempPmPath(async (context) => {
+      for (const name of ["README.md", "package.json"]) writeFileSync(path.join(context.tempRoot, name), "x\n");
+      const id = createTestItemId(context, { title: "Discovery names README.md and package.json" });
+      const preview = context.runCli(["files", "discover", id, "--note", "ctx", "--output-limit", "1", "--output-row-contract", "--json"], {
+        expectJson: true,
+        cwd: context.tempRoot,
+      }).json as { candidates: unknown[]; row_contract: { row_keys: string[] }; has_more: boolean };
+      expect(preview.candidates).toHaveLength(1);
+      expect(preview.row_contract.row_keys).toContain("candidates");
+      expect(preview.has_more).toBe(true);
+      // --id is the named spelling of the item id on the discovery leaf too.
+      expect(context.runCli(["files", "discover", "--id", id, "--json"], { cwd: context.tempRoot }).code).toBe(0);
+      // A lookup flag given to files is declared on files lookup, not nowhere.
+      const moved = context.runCli(["files", id, "--decision-depth", "2", "--json"]);
+      expect(moved.code).toBe(2);
+      expect((JSON.parse(moved.stdout || moved.stderr) as { recovery: { option_scope?: string } }).recovery.option_scope).toBe("declared_elsewhere");
+      // A host flag before the subcommand still resolves the leaf's own flags for the retry.
+      const refused = context.runCli(["files", "--json", "discover", id, "--apply", "--output-limit", "2"]);
+      const retry = (JSON.parse(refused.stdout || refused.stderr) as { recovery: { suggested_retry_args?: string[] } }).recovery.suggested_retry_args;
+      expect(retry?.slice(retry.indexOf("item"))).toEqual(["item", "files", "--json", "discover", id, "--apply"]);
     });
   }, 60_000);
 

@@ -35,11 +35,12 @@ import { readSettings } from "../../core/store/settings.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError, type PmCliErrorDetails } from "../../core/shared/errors.js";
 import type { HistoryEntry, ItemDocument } from "../../types/index.js";
-import { PM_EXPECT_HASH_ACTIONS, PM_TOOL_ACTIONS } from "../cli-contracts/enum-contracts.js";
+import { isExpectHashAdmissibleAction, resolveExpectHashAction } from "./expect-hash-admission.js";
+/** Re-exported so presentation layers judge `--expect-hash` admission through this public module (pm-6vk110). */
+export { isExpectHashAdmissibleAction } from "./expect-hash-admission.js";
 import { resolveHistorySubject } from "../history/subject.js";
 import { resolvePhysicalItemId } from "../query/declared-blockers.js";
 import { EMPTY_CANONICAL_DOCUMENT } from "../../core/shared/constants.js";
-import { isMutationAction } from "../mutation-guard.js";
 import { isPmCliExpectedError } from "../errors.js";
 
 export type { ItemRevisionRecoveryInvocation, ItemRevisionScope } from "../../core/store/item-mutation-precondition.js";
@@ -447,19 +448,16 @@ export function itemRevisionUncheckedWarning(id: string): string {
   return `expect_hash_unchecked:${id}:no_locked_write_reached_this_item`;
 }
 
-const NATIVE_ACTIONS: ReadonlySet<string> = new Set(PM_TOOL_ACTIONS);
-
 /**
  * Refuse an expected revision on a native action that never writes items.
  * Extension and package actions stay admitted because only their handlers
  * know whether they write; the receipt reports any expectation they never reach.
+ * Per-command discovery reads the same predicate (pm-6vk110).
  */
 export function assertExpectHashAdmissible(path: string, options: Record<string, unknown> = {}): void {
   // CLI subcommand paths (`package catalog`) classify as their native action (`package-catalog`).
-  const hyphenated = path.trim().replace(/\s+/gu, "-");
-  const action = NATIVE_ACTIONS.has(hyphenated) ? hyphenated : path;
-  // `deps` is a conditional mutation in the history-scope inventory, but it only reads.
-  if (NATIVE_ACTIONS.has(action) && (!isMutationAction(action) || action === "deps") && !PM_EXPECT_HASH_ACTIONS.has(action)) {
+  const action = resolveExpectHashAction(path);
+  if (!isExpectHashAdmissibleAction(path)) {
     throw expectHashRequiresMutationError(action);
   }
   // A background worker is a separate process the in-process scope cannot reach, so refuse instead of

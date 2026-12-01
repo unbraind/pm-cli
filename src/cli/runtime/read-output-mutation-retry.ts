@@ -8,17 +8,14 @@
  * mutation flags and every other token stay where they were.
  */
 import type { PmCliErrorRecoveryPayload } from "../../sdk/runtime-primitives.js";
-import { findBootstrapCommandTokenIndex } from "../../sdk/cli-bootstrap.js";
-import {
-  hasSubcommandFlagContractsForCommand,
-  resolveSubcommandFlagContractsForCommand,
-} from "../../sdk/cli-contracts/flag-contracts.js";
+import { resolveSubcommandFlagContractsForCommand } from "../../sdk/cli-contracts/flag-contracts.js";
 import { enrichCliFlagInvocationContracts } from "../../sdk/flag-invocation-contracts.js";
 import {
   READ_OUTPUT_MUTATION_CONFLICT_CODE,
   READ_OUTPUT_SHAPING_CONTROL_FLAGS,
 } from "../../sdk/read-output-contracts.js";
 import { renderPmCommand } from "../argv-utils.js";
+import { resolveInvocationCommandPath } from "./invocation-command-path.js";
 import { scanOptionTokens, type ScannedOptionToken } from "./projection-retry.js";
 
 const SHAPING_CONTROL_FLAGS: ReadonlySet<string> = new Set(READ_OUTPUT_SHAPING_CONTROL_FLAGS);
@@ -35,28 +32,6 @@ const SHAPING_CONTROL_FLAGS: ReadonlySet<string> = new Set(READ_OUTPUT_SHAPING_C
  */
 function mayCarryUrlCredentials(token: string): boolean {
   return token.includes("@") && token.includes(":");
-}
-
-/** Longest command path the scan tries: a namespaced subcommand such as `item files discover`. */
-const MAX_INVOCATION_PATH_TOKENS = 3;
-
-/**
- * The command path whose flags the argv carries: the longest leading path
- * that declares flags (`item files discover` or `item comments`, the forms
- * the error path records; pm-9ke7h9), else the command token itself. A path
- * never spans an option token, so an operand after one is not read as a
- * subcommand.
- */
-function invocationCommandPath(argv: readonly string[]): string | undefined {
-  const index = findBootstrapCommandTokenIndex([...argv]);
-  if (index === undefined) return undefined;
-  for (let length = MAX_INVOCATION_PATH_TOKENS; length > 1; length -= 1) {
-    const tokens = argv.slice(index, index + length);
-    if (tokens.length < length || tokens.some((token) => token.startsWith("-"))) continue;
-    const path = tokens.join(" ");
-    if (hasSubcommandFlagContractsForCommand(path)) return path;
-  }
-  return argv[index];
 }
 
 /**
@@ -97,7 +72,7 @@ export function repairReadOutputMutationRecovery(
 ): PmCliErrorRecoveryPayload | undefined {
   if (code !== READ_OUTPUT_MUTATION_CONFLICT_CODE) return recovery;
   const withheld = recovery === undefined ? undefined : { ...recovery, suggested_retry: undefined, suggested_retry_args: undefined };
-  const commandPath = invocationCommandPath(argv);
+  const commandPath = resolveInvocationCommandPath(argv);
   const options = scanOptionTokens(argv, commandPath);
   if (options === undefined || scopePrefix === null || argv.some(mayCarryUrlCredentials) || revisionGuarded()) return withheld;
   const removed = controlTokenIndexes(argv, options, valueTakingFlags(commandPath));

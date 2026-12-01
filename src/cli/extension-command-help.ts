@@ -4,7 +4,8 @@
  * Provides CLI runtime support for Extension Command Help.
  */
 import { Command, Option } from "commander";
-import { PM_RELOCATED_COMMAND_ALIASES } from "../sdk/cli-contracts/command-aliases.js";
+import { PM_RELOCATED_COMMAND_ALIASES, resolvePmCommandOperation } from "../sdk/cli-contracts/command-aliases.js";
+import { isExpectHashAdmissibleAction } from "../sdk/lifecycle/item-revision.js";
 import {
   type CliFlagContract,
   resolveCoreCommandInheritedFlagContracts,
@@ -707,9 +708,9 @@ function toInheritedHelpOptionSummaries(
 ): HelpOptionSummary[] {
   return enrichCliFlagInvocationContracts(command, contracts).map((row) => ({
     // Inherited host flags are switches or take one required value (toInheritedHostFlagContract).
-    flags: row.takes_value ? `${row.flag} <${row.value_name as string}>` : row.flag,
+    flags: `${row.short === undefined ? "" : `${row.short}, `}${row.takes_value ? `${row.flag} <${row.value_name as string}>` : row.flag}`,
     long: row.flag,
-    short: null,
+    short: row.short ?? null,
     description: row.description,
     takes_value: row.takes_value,
     value_required: row.value_required,
@@ -752,7 +753,12 @@ export function buildCoreInheritedHelpOptionSummaries(
   const declared = options.flatMap((option) =>
     [option.long, option.short, ...option.aliases].filter((spelling): spelling is string => typeof spelling === "string"),
   );
-  return toInheritedHelpOptionSummaries(command, resolveCoreCommandInheritedFlagContracts(command, declared));
+  return toInheritedHelpOptionSummaries(
+    command,
+    resolveCoreCommandInheritedFlagContracts(command, declared, {
+      expectHashAdmissible: isExpectHashAdmissibleAction(resolvePmCommandOperation(command)),
+    }),
+  );
 }
 
 /** Text help naming the host flags an extension command inherits and where their contract lives. */

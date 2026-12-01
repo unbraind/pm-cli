@@ -156,11 +156,13 @@ import {
   HISTORY_ATTEST_FLAG_CONTRACTS,
   PM_POSITIONAL_ACTION_FLAG_CONTRACTS,
   cliFlagContractSpellings,
+  hasSubcommandFlagContractsForCommand,
   resolveCoreCommandInheritedFlagContracts,
   resolveExtensionCommandInheritedFlagContracts,
   resolveSubcommandFlagContractsForCommand,
 } from "./flag-contracts.js";
 import { resolveExtensionFlagOptionKey } from "../extension/command-options.js";
+import { isExpectHashAdmissibleAction } from "../lifecycle/expect-hash-admission.js";
 import {
   GOVERNANCE_CLOSE_VALIDATION_DEFAULT_VALUES,
   GOVERNANCE_CREATE_MODE_DEFAULT_VALUES,
@@ -2051,11 +2053,14 @@ function coreInheritedFlagRows(
   flags: CliFlagContract[],
   commandScoped: boolean,
 ): Pick<CommandFlagSurface, "inherited_flags"> {
-  // A row already scoped as inherited (the `--output-format` encoding row) is a host row, not a declaration,
-  // so help and contracts list the same inherited set.
-  const declared = flags.filter((contract) => contract.reservation_scope !== "inherited");
-  return commandScoped && provider !== "extension"
-    ? { inherited_flags: resolveCoreCommandInheritedFlagContracts(command, cliFlagContractSpellings(declared)) }
+  // Every spelling `flags` already publishes (including the `--output-format` encoding row) keeps its one row.
+  // JSON help applies the same eligibility (a path with its own flag table), so a bare namespace such as ops has neither.
+  return commandScoped && provider !== "extension" && hasSubcommandFlagContractsForCommand(command)
+    ? {
+        inherited_flags: resolveCoreCommandInheritedFlagContracts(command, cliFlagContractSpellings(flags), {
+          expectHashAdmissible: isExpectHashAdmissibleAction(resolvePmCommandOperation(command)),
+        }),
+      }
     : {};
 }
 

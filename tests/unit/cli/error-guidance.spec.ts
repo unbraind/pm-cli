@@ -949,6 +949,21 @@ describe("pm cli error guidance context plumbing", () => {
     });
     expect(declared.examples).toEqual(contractGuidance);
     expect(declared.recovery?.allowed_values).toEqual(["brief", "full"]);
+    // Two named flags leave the binding ambiguous, so neither valid operand is rewritten (Codex review round 1).
+    expect(enumRefusal("Either --sort or --order must be one of asc|desc", ["list", "--sort", "priority", "--order", "invalid"]).examples).toEqual([
+      "pm list --help",
+      "pm contracts --command list --flags-only --json",
+    ]);
+    // A flag-looking value another option consumed is not an occurrence of the refused flag.
+    expect(enumRefusal("Context --depth must be one of brief|full", ["context", "--tag", "--depth", "--depth", "invalid"]).examples?.[0]).toBe(
+      "pm context --tag --depth --depth brief",
+    );
+    // A command-local spelling that is also a host alias still binds (list owns --format).
+    expect(enumRefusal("List --format must be one of csv|json", ["list", "--format", "invalid", "--json"]).examples?.[0]).toBe("pm list --format csv --json");
+    // The withheld-retry contract example names the addressed leaf, quoted as one argument.
+    expect(enumRefusal("Value must be one of project|global", ["item", "files", "lookup", "README.md", "--scope", "all"]).examples?.[1]).toBe(
+      'pm contracts --command "item files lookup" --flags-only --json',
+    );
   });
 
   it("does not identify a preceding global flag as an invalid value surface", () => {

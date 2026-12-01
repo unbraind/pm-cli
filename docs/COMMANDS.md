@@ -1855,8 +1855,12 @@ tracker record excluded from npm). A core command inherits `--json`, `--quiet`,
 controls (`--output-include`, `--output-limit`, `--output-budget`,
 `--output-session`, `--output-cursor`, `--output-row-contract`) appear only on
 read surfaces, because every other core command refuses them with
-`read_output_surface_unsupported`. A host flag the command declares itself, such
-as `close --author`, stays in `flags`. `pm help <command> --json` lists the same
+`read_output_surface_unsupported`, and `--expect-hash` appears only on commands
+that write items (`expect_hash_requires_mutation` refuses it elsewhere). A host
+flag the command publishes itself, such as `close --author` or an
+`--output-format` encoding row, stays in `flags` and is not repeated. Under the
+default output budget a command-scoped contract keeps every declared flag and
+sheds inherited rows and per-flag invocation detail first. `pm help <command> --json` lists the same
 rows as `inherited_options`. An unscoped catalog omits the core rows instead of
 repeating them on every command and says so in
 `core_inherited_flags_omitted_reason`.

@@ -2989,6 +2989,7 @@
         },
         {
           "flag": "--reason",
+          "short": "-r",
           "value_name": "value"
         },
         {
@@ -3001,6 +3002,7 @@
         },
         {
           "flag": "--duplicate-of",
+          "short": "-d",
           "value_name": "value"
         },
         {
@@ -3009,6 +3011,7 @@
         },
         {
           "flag": "--message",
+          "short": "-m",
           "value_name": "value"
         },
         {
@@ -5091,6 +5094,10 @@
       "command": "files discover",
       "flags": [
         {
+          "flag": "--id",
+          "value_name": "item-id"
+        },
+        {
           "flag": "--apply",
           "value_type": "boolean"
         },
@@ -6520,6 +6527,10 @@
     {
       "command": "item files discover",
       "flags": [
+        {
+          "flag": "--id",
+          "value_name": "item-id"
+        },
         {
           "flag": "--apply",
           "value_type": "boolean"
@@ -14689,11 +14700,11 @@
         "token_estimate": "ceil(utf8_bytes / 4)"
       },
       "envelope": {
-        "cardinality": "none",
+        "cardinality": "many",
         "command": "files lookup",
         "format_flag": "--json",
-        "kind": "diagnostic",
-        "wrapper_key": null
+        "kind": "collection",
+        "wrapper_key": "matches"
       }
     },
     {
@@ -15553,11 +15564,11 @@
         "token_estimate": "ceil(utf8_bytes / 4)"
       },
       "envelope": {
-        "cardinality": "none",
+        "cardinality": "many",
         "command": "item files lookup",
         "format_flag": "--json",
-        "kind": "diagnostic",
-        "wrapper_key": null
+        "kind": "collection",
+        "wrapper_key": "matches"
       }
     },
     {
@@ -46476,6 +46487,10 @@
       },
       {
         "command": "packages catalog",
+        "modes": []
+      },
+      {
+        "command": "packages manage",
         "modes": []
       },
       {

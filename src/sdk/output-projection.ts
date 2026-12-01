@@ -110,7 +110,8 @@ export const PM_READ_ROW_CONTRACTS = {
   comments: { row_keys: ["comments"], fields: "unsupported" },
   notes: { row_keys: ["notes"], fields: "unsupported" },
   learnings: { row_keys: ["learnings"], fields: "unsupported" },
-  files: { row_keys: ["files"], fields: "unsupported" },
+  // A discovery preview (pm files discover) returns its rows as candidates (pm-9ke7h9).
+  files: { row_keys: ["files", "candidates"], fields: "unsupported" },
   docs: { row_keys: ["docs"], fields: "unsupported" },
   validate: { row_keys: ["checks", "warnings"], fields: "unsupported" },
   contracts: {

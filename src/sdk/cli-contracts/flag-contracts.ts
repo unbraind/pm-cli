@@ -139,13 +139,18 @@ export const SUBCOMMAND_GLOBAL_FLAG_CONTRACTS: CliFlagContract[] =
   }));
 
 /** Project one reserved host flag as a per-command inherited row owned by the host. */
-function toInheritedHostFlagContract(definition: (typeof RESERVED_EXTENSION_HOST_FLAGS)[number]): CliFlagContract {
+function toInheritedHostFlagContract(
+  definition: (typeof RESERVED_EXTENSION_HOST_FLAGS)[number],
+  extraAliases: readonly string[] = [],
+): CliFlagContract {
   const valueName = definition.value_name ?? definition.discovery_value_name;
+  const aliases = normalizeUniqueStringList([...(definition.aliases ?? []), ...extraAliases]);
   return {
     flag: definition.flag,
+    ...(definition.short === undefined ? {} : { short: definition.short }),
     reservation_scope: "inherited",
     owner: "host",
-    ...(definition.aliases ? { aliases: [...definition.aliases] } : {}),
+    ...(aliases.length > 0 ? { aliases } : {}),
     value_arity: valueName === undefined ? "none" : "required",
     ...(valueName === undefined ? {} : { value_name: valueName }),
   };
@@ -167,7 +172,7 @@ export function resolveExtensionCommandInheritedFlagContracts(
       definition.extension_command_availability === undefined ||
       (definition.extension_command_availability === "read_output" &&
         options.readOutput === true),
-  ).map(toInheritedHostFlagContract);
+  ).map((definition) => toInheritedHostFlagContract(definition));
 }
 
 /**
@@ -177,21 +182,40 @@ export function resolveExtensionCommandInheritedFlagContracts(
  * core command runs: `--no-extensions` is listed, because a core command
  * survives it, and the read-output controls are listed only when the path is
  * a native read surface, judged by the resolver that refuses them elsewhere
- * with `read_output_surface_unsupported`. A host flag the command declares
- * itself (`close --author`, the `--output-format` encoding row) stays in its
- * own rows, so each spelling has one owner.
+ * with `read_output_surface_unsupported`. `--expect-hash` is listed only when
+ * the caller reports the command admits a revision guard (the predicate behind
+ * `expect_hash_requires_mutation`). A host flag the command declares itself
+ * (`close --author`, the `--output-format` encoding row) stays in its own
+ * rows, so each spelling has one owner; the encoding row's `--format` alias is
+ * carried onto the host row where help lists it as inherited.
  */
 export function resolveCoreCommandInheritedFlagContracts(
   command: string,
   declaredSpellings: Iterable<string> = [],
+  options: { expectHashAdmissible?: boolean } = {},
 ): CliFlagContract[] {
-  const readOutput = resolveNativeReadOutputSurface(normalizeCommandNameForContracts(command)) !== undefined;
+  const normalized = normalizeCommandNameForContracts(command);
+  const readOutput = resolveNativeReadOutputSurface(normalized) !== undefined;
+  // `package --catalog` (and the extension and packages roots) read the catalog, so the controls apply in that mode only.
+  const catalogReadOutput = !readOutput && resolveNativeReadOutputSurface(normalized, { catalog: true }) !== undefined;
   const declared = new Set(declaredSpellings);
+  // A command whose legacy --format selects the output encoding accepts it as a spelling of the host row.
+  const encodingAliases =
+    resolveSubcommandFlagContractsForCommand(normalized).find(
+      (contract) => contract.flag === "--output-format" && contract.aliases?.includes("--format"),
+    )?.aliases ?? [];
   return RESERVED_EXTENSION_HOST_FLAGS.filter(
     (definition) =>
-      (definition.extension_command_availability !== "read_output" || readOutput) &&
+      (definition.extension_command_availability !== "read_output" || readOutput || catalogReadOutput) &&
+      // The runtime refuses a revision guard on a command that writes no items (expect_hash_requires_mutation).
+      (definition.flag !== "--expect-hash" || options.expectHashAdmissible !== false) &&
       ![definition.flag, ...(definition.aliases ?? [])].some((spelling) => declared.has(spelling)),
-  ).map(toInheritedHostFlagContract);
+  ).map((definition) => {
+    const row = toInheritedHostFlagContract(definition, definition.flag === "--output-format" ? encodingAliases : []);
+    return catalogReadOutput && definition.extension_command_availability === "read_output"
+      ? { ...row, description: "Applies only with --catalog, which reads the package catalog." }
+      : row;
+  });
 }
 
 /** Every spelling a contract row owns: its flag, short form and aliases. */
@@ -455,6 +479,8 @@ export const FILES_FLAG_CONTRACTS: CliFlagContract[] = [
  * item text, which writes only with `--apply`.
  */
 export const FILES_DISCOVER_FLAG_CONTRACTS: CliFlagContract[] = [
+  // Bootstrap rewrites --id <item-id> into the positional id, as for pm files <id>.
+  { flag: "--id", value_name: "item-id" },
   { flag: "--apply", value_type: "boolean" },
   { flag: "--note" },
   { flag: "--append-stable", value_type: "boolean" },
@@ -974,12 +1000,13 @@ export const REINDEX_FLAG_CONTRACTS: CliFlagContract[] = [
 export const CLOSE_FLAG_CONTRACTS: CliFlagContract[] = [
   { flag: "--release-assignment", value_type: "boolean" },
   { flag: "--id", value_name: "item-id" },
-  { flag: "--reason", value_name: "value" },
+  // The close parser accepts -r, -d and -m; the census compares short spellings too (pm-9ke7h9).
+  { flag: "--reason", short: "-r", value_name: "value" },
   { flag: "--close-reason", value_name: "value" },
   { flag: "--completed-at", value_name: "value" },
-  { flag: "--duplicate-of", value_name: "value" },
+  { flag: "--duplicate-of", short: "-d", value_name: "value" },
   { flag: "--author", value_name: "value" },
-  { flag: "--message", value_name: "value" },
+  { flag: "--message", short: "-m", value_name: "value" },
   {
     flag: "--validate-close",
     value_name: "off|warn|strict",
@@ -2280,6 +2307,20 @@ export function hasSubcommandFlagContractsForCommand(
       (packageRoot && lifecycleSubcommand === "upgrade") ||
       EXTENSION_LIFECYCLE_FLAG_CONTRACTS_BY_SUBCOMMAND.has(lifecycleSubcommand))
   );
+}
+
+/**
+ * Nested command paths with their own flag table: multi-word entries
+ * (`files lookup`, `workspace snapshot create`) and the extension and package
+ * lifecycle subcommands. Recovery uses them to name where a flag no top-level
+ * command declares is accepted (pm-9ke7h9).
+ */
+export function listNestedSubcommandFlagContractPaths(): string[] {
+  const lifecycle = ["extension", "package"].flatMap((root) => [
+    `${root} init`,
+    ...[...EXTENSION_LIFECYCLE_FLAG_CONTRACTS_BY_SUBCOMMAND.keys()].map((subcommand) => `${root} ${subcommand}`),
+  ]);
+  return [...[...SUBCOMMAND_FLAG_CONTRACTS_BY_COMMAND.keys()].filter((path) => path.includes(" ")), ...lifecycle, "package upgrade"];
 }
 
 /** Resolves the flag contracts an `extension`/`package <subcommand>` lifecycle invocation accepts. `init` carries the package-only `--declarative` flag, so `package`/`packages init` resolve to the package init table while `extension init` resolves to the extension init table; every other lifecycle subcommand shares one table, and an unknown subcommand falls back to globals-only. */

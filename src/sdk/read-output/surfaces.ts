@@ -131,6 +131,9 @@ export function flagSelector(flag: string): string {
   return flag.slice(2).replaceAll("-", "_");
 }
 
+/** Every spelling of the package manager read, including the packages root alias (pm-6vk110). */
+const PACKAGE_MANAGE_SPELLINGS: ReadonlySet<string> = new Set(["package manage", "packages manage", "package-manage"]);
+
 /** Resolve native read aliases without consulting request-local extension state. */
 export function resolveNativeReadOutputSurface(normalizedCommand: string, options: Record<string, unknown> = {}): NativeReadOutputSurface | undefined {
   const packageMode =
@@ -145,8 +148,7 @@ export function resolveNativeReadOutputSurface(normalizedCommand: string, option
         options.action === "catalog"));
   const root = packageMode
     ? "package-catalog"
-    : normalizedCommand === "package manage" ||
-        normalizedCommand === "package-manage"
+    : PACKAGE_MANAGE_SPELLINGS.has(normalizedCommand)
       ? "package-manage"
       : normalizedCommand.split(" ")[0]!;
   const normalized = root.startsWith("list-")

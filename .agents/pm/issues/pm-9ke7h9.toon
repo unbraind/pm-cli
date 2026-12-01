@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[4]: agent-ux,contracts,discoverability,files
 created_at: "2026-11-08T14:40:50.944Z"
-updated_at: "2026-12-01T03:46:55.351Z"
+updated_at: "2026-12-01T04:45:23.928Z"
 closed_at: "2026-12-01T03:46:54.570Z"
 completed_at: "2026-12-01T03:46:54.570Z"
 author: "harness:claude-code"
@@ -23,22 +23,28 @@ dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-2bqgs7,related,"2026-11-08T14:41:25.369Z","harness:claude-code","cli:update:dep",detected
   pm-6vk110,related,"2026-11-08T14:41:25.369Z","harness:claude-code","cli:update:dep",detected
   pm-ya7x55,related,"2026-11-08T14:41:25.369Z","harness:claude-code","cli:update:dep",detected
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2026-11-08T18:17:52.825Z","harness:claude-code","Scope note from the CodeRabbit review of PR 1688. 'pm files discover <id> --note \"context\" --output-limit 5' is a read-only preview without --apply, yet read_output_mutation_conflict refuses it. HYBRID_READ_MUTATION_KEYS has listed note as a files mutation key since before PR 1688, and discover mode is not distinguished. Once files discover has its own contract entry, the guard can treat note as a mutation only together with --apply."
   "2026-12-01T02:37:01.280Z","harness:claude-code","Implementation note (2026-12-01): a census over the real Commander tree (setup, list-query, mutation and operation families plus namespaces) found three executable subcommands without a flag-contract entry (files discover, files lookup, and package upgrade, whose table existed but hasSubcommandFlagContractsForCommand reported false) and two contract rows no parser declares: the files table carried the eight files lookup flags (pm files <id> --limit 3 is refused as unknown_option), and update-many advertised --allow-unresolved-deps, which runUpdateMany honors but Commander never registered. The missing entries also broke bootstrap normalization on those paths: pm files lookup <path> --decision_depth 2 and pm files discover <id> --append_stable were refused as unknown options. Fix: FILES_DISCOVER_FLAG_CONTRACTS and FILES_LOOKUP_FLAG_CONTRACTS registered in both contract maps, the lookup rows removed from FILES_FLAG_CONTRACTS, package/packages upgrade reported by hasSubcommandFlagContractsForCommand (the bootstrap special case is gone), update-many registers --allow-unresolved-deps, the mutation-retry path scan tries up to three tokens (item files discover), and a discovery note without --apply is a read-only preview for the read_output_mutation_conflict guard (the scope note above). The census spec runs both directions with three negative controls."
-files[16]{path,scope}:
+  "2026-12-01T04:45:20.998Z","harness:claude-code","Review round 1 on PR #1807 (local Codex review plus CodeRabbit, cubic and Greptile), all fixed on the branch: files lookup now publishes its own output envelope (a collection under matches, many rows) instead of inheriting the files diagnostic fallback; the files row contract also declares candidates, so --output-limit bounds a discovery preview (a pre-existing gap on 2026.11.30 that the preview relaxation exposed); files discover publishes the --id item-id row; recovery resolves the addressed leaf past host flags (pm files --json discover <id> --apply --output-limit 2 now gets its retry) through a shared resolveInvocationCommandPath helper; nested subcommand tables join the cross-command flag index only for flags no top-level command declares, so pm files <id> --decision-depth 2 reads declared_elsewhere instead of declared_nowhere; the census now compares short spellings in both directions (exempting long aliases, which bootstrap rewrites), which found and fixed close's unpublished -r/-d/-m and append's -b that the contract advertised but the parser refused (append now accepts -b like create and update)."
+files[21]{path,scope}:
   docs/agent-task-token-baseline.json,project
   docs/generated/FLAG_LEXICON_BUDGETS.md,project
   scripts/release/flag-help-baseline.json,project
   scripts/release/flag-spelling-baseline.json,project
+  src/cli/commander-usage.ts,project
   src/cli/register-mutation.ts,project
+  src/cli/runtime/invocation-command-path.ts,project
   src/cli/runtime/read-output-mutation-retry.ts,project
   src/sdk/cli-bootstrap.ts,project
   src/sdk/cli-contracts/flag-contracts.ts,project
   src/sdk/cli-contracts/runtime-contracts.ts,project
+  src/sdk/output-contracts.ts,project
+  src/sdk/output-projection.ts,project
   src/sdk/read-output-contracts.ts,project
   tests/fixtures/contracts/full.json,project
   tests/integration/cli/subcommand-flag-contracts.integration.spec.ts,project
+  tests/unit/cli/runtime/invocation-command-path.spec.ts,project
   tests/unit/cli/runtime/read-output-mutation-retry.spec.ts,project
   tests/unit/scripts/flag-lexicon-gate.spec.ts,project
   tests/unit/sdk/cli-contracts/commander-contract-census.spec.ts,project

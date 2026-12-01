@@ -11,12 +11,14 @@ import { withTempPmPath, type TempPmContext } from "../../helpers/withTempPmPath
 
 interface ContractRow {
   flag: string;
+  short?: string;
+  aliases?: string[];
   owner?: string;
   reservation_scope?: string;
 }
 
 /** Refusals that say a flag is not available on the command, as opposed to a malformed value. */
-const UNAVAILABLE_CODES = new Set(["unknown_option", "read_output_surface_unsupported"]);
+const UNAVAILABLE_CODES = new Set(["unknown_option", "read_output_surface_unsupported", "expect_hash_requires_mutation"]);
 
 /** A value each value-taking host flag accepts or rejects only by shape. */
 function hostFlagArgs(flag: string, context: TempPmContext): string[] {
@@ -29,7 +31,8 @@ function hostFlagArgs(flag: string, context: TempPmContext): string[] {
     "--output-cursor": "not-a-cursor",
     "--pm-path": context.pmPath,
     "--author": "census-author",
-    "--expect-hash": "not-a-revision",
+    // A well-formed guard reaches admission; a malformed one would stop at parsing (Codex review round 1).
+    "--expect-hash": `pm-zzzzzz=${"0".repeat(64)}`,
   };
   return flag in values ? [flag, values[flag]!] : [flag];
 }
@@ -39,6 +42,13 @@ function inheritedRows(context: TempPmContext, command: string): ContractRow[] {
     command_flags: Array<{ inherited_flags?: ContractRow[] }>;
   };
   return contracts.command_flags[0]?.inherited_flags ?? [];
+}
+
+function ownFlagRows(context: TempPmContext, command: string): ContractRow[] {
+  const contracts = context.runCli(["contracts", "--command", command, "--flags-only", "--json"], { expectJson: true }).json as {
+    command_flags: Array<{ flags: ContractRow[] }>;
+  };
+  return contracts.command_flags[0]?.flags ?? [];
 }
 
 /** Whether the command refuses the flag as unavailable. */
@@ -65,37 +75,62 @@ describe("core command inherited host flags (pm-6vk110)", () => {
         expect(rows.length).toBeGreaterThan(0);
         expect(rows.every((row) => row.owner === "host" && row.reservation_scope === "inherited")).toBe(true);
         const listed = new Set(rows.map((row) => row.flag));
-        // A host flag the command declares itself (close --author) is in its own rows, so it is neither listed nor judged here.
-        const ownRows = command === "close" ? new Set(["--author"]) : new Set<string>();
+        // A host flag the command publishes in its own rows (close --author, the --output-format encoding row) is not listed again.
+        const ownRows = new Set(ownFlagRows(context, command).map((row) => row.flag).filter((flag) => reserved.includes(flag)));
+        if (command === "close") expect([...ownRows]).toEqual(expect.arrayContaining(["--author", "--output-format"]));
         const accepted = new Set(reserved.filter((flag) => !ownRows.has(flag) && !refusesAsUnavailable(context, argv(flag))));
         expect([...listed].sort()).toEqual([...accepted].sort());
-        // Negative control: a contract missing one accepted row no longer matches what the command accepts.
-        const droppedRow = [...listed].slice(1);
-        expect(droppedRow.sort()).not.toEqual([...accepted].sort());
+        // Negative control: the probe tells refusals apart, so a missing or extra row would change the comparison.
+        expect(accepted.size).toBeGreaterThan(0);
+        expect(accepted.size).toBeLessThan(reserved.length - ownRows.size);
       }
-      // The mutating command refuses the read-output controls, so they are not listed there.
+      // The mutating command refuses the read-output controls, and the read command the revision guard.
       expect(inheritedRows(context, "close").map((row) => row.flag)).not.toContain("--output-limit");
       expect(inheritedRows(context, "list").map((row) => row.flag)).toContain("--output-limit");
-      expect(inheritedRows(context, "close").map((row) => row.flag)).toContain("--no-extensions");
+      expect(inheritedRows(context, "list").map((row) => row.flag)).not.toContain("--expect-hash");
+      expect(inheritedRows(context, "close").map((row) => row.flag)).toEqual(expect.arrayContaining(["--no-extensions", "--expect-hash"]));
+      // Both spellings of the package manager resolve one read surface.
+      for (const spelling of ["package manage", "packages manage"]) {
+        expect(inheritedRows(context, spelling).map((row) => row.flag)).toContain("--output-limit");
+      }
     });
   }, 180_000);
 
-  it("carries the same rows in JSON help, and names the omission in an unscoped catalog", async () => {
+  it("carries the same host spellings in JSON help, and names the omission in an unscoped catalog", async () => {
     await withTempPmPath(async (context) => {
-      for (const command of [["close"], ["list"], ["item", "comments"]]) {
+      const spellings = (row: { short?: string | null; aliases?: string[] }, flag: string): string =>
+        [row.short ?? "", flag, ...(row.aliases ?? [])].filter(Boolean).sort().join(" ");
+      for (const command of [["close"], ["list"], ["item", "comments"], ["files", "lookup"]]) {
         const help = context.runCli(["help", ...command, "--json"], { expectJson: true }).json as {
-          inherited_options?: Array<{ long: string; owner?: string }>;
+          inherited_options?: Array<{ long: string; short: string | null; aliases: string[]; owner?: string }>;
         };
+        const contracts = context.runCli(["contracts", "--command", command.join(" "), "--flags-only", "--json"], { expectJson: true }).json as {
+          command_flags: Array<{ flags: ContractRow[]; inherited_flags?: ContractRow[] }>;
+        };
+        const entry = contracts.command_flags[0]!;
+        const published = new Map([...entry.flags, ...(entry.inherited_flags ?? [])].map((row) => [row.flag, spellings(row, row.flag)]));
         expect(help.inherited_options?.every((row) => row.owner === "host")).toBe(true);
-        expect(help.inherited_options?.map((row) => row.long).sort()).toEqual(
-          inheritedRows(context, command.join(" ")).map((row) => row.flag).sort(),
-        );
+        // Every help row is published with the same spellings (the encoding row may sit in flags), and every contract row is in help.
+        for (const row of help.inherited_options ?? []) expect([row.long, published.get(row.long)]).toEqual([row.long, spellings(row, row.long)]);
+        const helpFlags = new Set((help.inherited_options ?? []).map((row) => row.long));
+        expect((entry.inherited_flags ?? []).filter((row) => !helpFlags.has(row.flag))).toEqual([]);
+        // A spelling is published once per entry.
+        const all = [...entry.flags, ...(entry.inherited_flags ?? [])].map((row) => row.flag);
+        expect(all.length).toBe(new Set(all).size);
       }
+      const help = context.runCli(["help", "list", "--json"], { expectJson: true }).json as { inherited_options?: Array<{ long: string; flags: string }> };
+      expect(help.inherited_options?.find((row) => row.long === "--help")?.flags).toBe("-h, --help");
       const catalog = context.runCli(["contracts", "--flags-only", "--json"], { expectJson: true }).json as {
         core_inherited_flags_omitted_reason?: string;
         command_flags: Array<{ provider?: string; inherited_flags?: unknown }>;
       };
       expect(catalog.core_inherited_flags_omitted_reason).toContain("--command <command>");
+      // Under the default budget a large command keeps every declared flag; host rows and invocation detail shed first.
+      const scoped = (budget: string[]) =>
+        (context.runCli(["contracts", "--command", "update-many", "--flags-only", ...budget, "--json"], { expectJson: true }).json as {
+          command_flags: Array<{ flags: ContractRow[] }>;
+        }).command_flags[0]!.flags.length;
+      expect(scoped([])).toBe(scoped(["--output-budget", "unbounded"]));
       expect(catalog.command_flags.filter((row) => row.provider === "core").every((row) => row.inherited_flags === undefined)).toBe(true);
     });
   }, 60_000);

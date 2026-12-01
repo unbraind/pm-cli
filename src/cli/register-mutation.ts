@@ -2216,7 +2216,8 @@ export function registerMutationCommands(
     .command("append")
     .argument("<id>", "Item id")
     .argument("[text]", "Body text; same as --body (- reads stdin)")
-    .option("--body <value>", "Text to append to body (or - for stdin)")
+    // -b matches create and update, and the append contract has always published it (pm-9ke7h9).
+    .option("-b, --body <value>", "Text to append to body (or - for stdin)")
     .option("--text <value>", "Alias for --body")
     .option("--author <value>", "Mutation author")
     .option("--message <value>", "Mutation message")

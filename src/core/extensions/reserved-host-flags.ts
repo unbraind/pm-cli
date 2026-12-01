@@ -10,6 +10,8 @@ export interface ReservedExtensionHostFlag {
   flag: string;
   /** Compatibility aliases that are equally host-owned. */
   aliases?: readonly string[];
+  /** Short spelling the host parser accepts for the flag (`-h` for `--help`). */
+  short?: string;
   /** Optional value label retained by the public CLI contract projection. */
   value_name?: string;
   /**
@@ -49,7 +51,7 @@ export const RESERVED_EXTENSION_HOST_FLAGS: readonly ReservedExtensionHostFlag[]
     { flag: "--no-extensions", extension_command_availability: "never" },
     { flag: "--no-pager" },
     { flag: "--profile" },
-    { flag: "--help" },
+    { flag: "--help", short: "-h" },
     { flag: "--author", value_name: "id" },
     { flag: "--expect-hash", value_name: "revision" },
   ]);

@@ -3557,15 +3557,18 @@ tracker record excluded from npm):
 `pm help <command> --json` carries the same split as `options` and
 `inherited_options`, and text help prints an "Inherited host flags" section.
 Core commands publish the same split when the request names one command, with
-`--no-extensions` included and the read-output controls only on read surfaces
+`--no-extensions` included (a core command survives it), the read-output
+controls only on read surfaces (on the `package` root only with `--catalog`),
+and `--expect-hash` only where the command writes items
 ([pm-6vk110](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6vk110.toon),
 tracker record excluded from npm).
-The inherited set is derived from the reserved host-flag table: read-output
-controls (`--output-include`, `--output-limit`, `--output-budget`,
-`--output-session`, `--output-cursor`, `--output-row-contract`) appear only on
-commands that declare `read_output`, `--no-extensions` never appears because it
-removes the command itself, and root-only flags (`--version`, `--all`,
-`--explain`) are refused as unknown unless the command declares them.
+For an extension command the inherited set is derived from the reserved
+host-flag table: read-output controls (`--output-include`, `--output-limit`,
+`--output-budget`, `--output-session`, `--output-cursor`,
+`--output-row-contract`) appear only on commands that declare `read_output`,
+`--no-extensions` never appears because it removes the command itself, and
+root-only flags (`--version`, `--all`, `--explain`) are refused as unknown
+unless the command declares them.
 
 On the CLI, a command with declared flags refuses any other option with
 `unknown_option` (exit 2), and the refusal lists exactly what the command

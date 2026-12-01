@@ -261,9 +261,9 @@
     },
     {
       "command": "append",
-      "help_bytes": 488,
-      "estimated_tokens": 122,
-      "maximum_tokens": 122
+      "help_bytes": 496,
+      "estimated_tokens": 124,
+      "maximum_tokens": 124
     },
     {
       "command": "comments",

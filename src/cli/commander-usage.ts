@@ -22,6 +22,7 @@ import {
   resolveSubcommandFlagContractsForCommand,
   type CliFlagContract,
 } from "../sdk/cli-contracts.js";
+import { listNestedSubcommandFlagContractPaths } from "../sdk/cli-contracts/flag-contracts.js";
 import {
   type CommanderGuidanceContext,
   formatCommanderErrorForDisplay,
@@ -491,6 +492,16 @@ function getCrossCommandFlagIndex(): Map<string, string[]> {
       index.set(flag, commands);
     }
   }
+  // A nested subcommand (files lookup) names where a flag no top-level command declares is accepted,
+  // so it reads declared_elsewhere instead of declared_nowhere; top-level answers are unchanged (pm-9ke7h9).
+  const nested = new Map<string, string[]>();
+  for (const command of listNestedSubcommandFlagContractPaths()) {
+    for (const flag of collectKnownLongFlags(command)) {
+      if (index.has(flag)) continue;
+      nested.set(flag, [...(nested.get(flag) ?? []), command]);
+    }
+  }
+  for (const [flag, commands] of nested) index.set(flag, commands);
   crossCommandFlagIndexCache = index;
   return crossCommandFlagIndexCache;
 }
