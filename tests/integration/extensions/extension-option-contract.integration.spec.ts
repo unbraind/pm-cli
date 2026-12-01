@@ -144,7 +144,7 @@ describe("extension option contract (pm-gh1665)", () => {
         { flag: "--status-filter", owner: "extension", sdk_option: "statusFilter" },
         { flag: "--commit", owner: "extension", sdk_option: "commit" },
       ]);
-      // A core command an extension augments keeps its core rows and gains owned extension rows, but no inherited block.
+      // A core command an extension augments keeps its core rows, gains owned extension rows, and inherits the core host rows (pm-6vk110).
       const listContracts = context.runCli(["contracts", "--command", "list", "--flags-only", "--json"], { expectJson: true });
       const listEntry = (listContracts.json as { command_flags: Array<{ command: string; provider: string; flags: ContractRow[]; inherited_flags?: unknown }> }).command_flags.find(
         (candidate) => candidate.command === "list",
@@ -152,7 +152,10 @@ describe("extension option contract (pm-gh1665)", () => {
       expect(listEntry?.provider).toBe("mixed");
       expect(listEntry?.flags.find((row) => row.flag === "--demo-extra")).toMatchObject({ owner: "extension", sdk_option: "demoExtra" });
       expect(listEntry?.flags.find((row) => row.flag === "--all")?.owner).toBeUndefined();
-      expect(listEntry?.inherited_flags).toBeUndefined();
+      const listInherited = (listEntry?.inherited_flags as ContractRow[] | undefined)?.map((row) => row.flag) ?? [];
+      // A core read command inherits the read-output controls and --no-extensions, unlike an extension command.
+      expect(listInherited).toEqual(expect.arrayContaining(["--json", "--output-limit", "--no-extensions"]));
+      expect(listInherited).not.toContain("--demo-extra");
       const help = context.runCli(["help", "demo-brief", "--json"], { expectJson: true });
       const helpOptions = (help.json as { options: Array<{ long: string; owner?: string; sdk_option?: string }> }).options;
       expect(helpOptions.find((option) => option.long === "--status-filter")).toMatchObject({ owner: "extension", sdk_option: "statusFilter" });

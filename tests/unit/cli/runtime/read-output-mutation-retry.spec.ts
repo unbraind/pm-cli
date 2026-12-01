@@ -81,6 +81,18 @@ describe("pm-rrwh2o typed refusal for a mutation given universal output controls
     expect(() => validateReadOutputOptions("comments", { add: false, outputLimit: 1 })).not.toThrow();
     expect(() => validateReadOutputOptions("list", { add: "x", outputLimit: 1 })).not.toThrow();
   });
+
+  it("reads a file-discovery note without apply as a preview, and still refuses the apply (pm-9ke7h9)", () => {
+    for (const command of ["files discover", "item files discover"]) {
+      expect(() => validateReadOutputOptions(command, { note: "ctx", outputLimit: 3 })).not.toThrow();
+      expect(refusal(command, { apply: true, note: "ctx", outputLimit: 3 }).context?.details).toMatchObject({ mutation_options: ["apply", "note"] });
+    }
+    // A direct files call selects discovery with its discover option.
+    expect(() => validateReadOutputOptions("files", { discover: true, note: "ctx", outputLimit: 3 })).not.toThrow();
+    expect(refusal("files", { discover: true, add: "path=a.ts", outputLimit: 3 }).context?.details).toMatchObject({ mutation_options: ["add"] });
+    // Negative control: outside discovery, note still labels an add, so it counts as a write.
+    expect(refusal("files", { note: "ctx", outputLimit: 3 }).context?.details).toMatchObject({ mutation_options: ["note"] });
+  });
 });
 
 describe("pm-rrwh2o CLI retry replays the caller's invocation without the controls", () => {
@@ -105,6 +117,22 @@ describe("pm-rrwh2o CLI retry replays the caller's invocation without the contro
       "pm-one",
       "--add",
       "path=a.ts",
+    ]);
+  });
+
+  it("resolves a namespaced subcommand's own flags, so files discover --apply gets its retry (pm-9ke7h9)", () => {
+    for (const argv of [
+      ["item", "files", "discover", "pm-one", "--apply", "--output-limit", "3"],
+      ["files", "discover", "pm-one", "--apply", "--note", "ctx", "--output-limit", "3"],
+    ]) {
+      expect(repairReadOutputMutationRecovery(argv, CODE, undefined)?.suggested_retry_args).toEqual(argv.slice(0, -2));
+    }
+    // A path never spans an option token: the operand after --add stays an operand of files.
+    expect(repairReadOutputMutationRecovery(["files", "pm-one", "--add", "discover", "--output-limit", "3"], CODE, undefined)?.suggested_retry_args).toEqual([
+      "files",
+      "pm-one",
+      "--add",
+      "discover",
     ]);
   });
 

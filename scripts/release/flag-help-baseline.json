@@ -237,9 +237,9 @@
     },
     {
       "command": "update-many",
-      "help_bytes": 11188,
-      "estimated_tokens": 2797,
-      "maximum_tokens": 2797
+      "help_bytes": 11307,
+      "estimated_tokens": 2827,
+      "maximum_tokens": 2827
     },
     {
       "command": "close",

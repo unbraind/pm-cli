@@ -551,6 +551,30 @@ const HYBRID_READ_MUTATION_KEYS: Readonly<
   ],
 };
 
+/**
+ * The mutation keys of a hybrid surface for one invocation. File discovery
+ * (`pm files discover <id>`, or the `discover` option of a direct files call)
+ * writes only with `apply`: its `note` labels the links an apply would add, so
+ * a discovery `note` without `apply` is a read-only preview (pm-9ke7h9). Every
+ * other files mutation key still counts, and with `apply` the note is part of
+ * the write it names.
+ */
+function hybridReadMutationKeys(
+  command: string,
+  surface: HybridReadOutputSurface,
+  options: Record<string, unknown>,
+): readonly string[] {
+  const discoveryPreview =
+    surface === "files" &&
+    (options.apply === undefined || options.apply === false) &&
+    (resolvePmHistoryOperation(command.trim().toLowerCase()) === "files discover" ||
+      options.discover === true);
+  return discoveryPreview ? FILES_DISCOVERY_PREVIEW_MUTATION_KEYS : HYBRID_READ_MUTATION_KEYS[surface];
+}
+
+/** Files mutation keys of a discovery preview, where `note` alone writes nothing. */
+const FILES_DISCOVERY_PREVIEW_MUTATION_KEYS: readonly string[] = HYBRID_READ_MUTATION_KEYS.files.filter((key) => key !== "note");
+
 /** Detect shaping controls separately from a renderer-only format selection. */
 function hasCanonicalReadOutputOptions(
   options: Record<string, unknown>,
@@ -713,7 +737,7 @@ export function validateReadOutputOptions(
   }
   if (Object.hasOwn(HYBRID_READ_MUTATION_KEYS, normalizedCommand)) {
     const surface = normalizedCommand as HybridReadOutputSurface;
-    const mutationOptions = HYBRID_READ_MUTATION_KEYS[surface].filter(
+    const mutationOptions = hybridReadMutationKeys(command, surface, options).filter(
       (key) => options[key] !== undefined && options[key] !== false,
     );
     if (mutationOptions.length > 0) {

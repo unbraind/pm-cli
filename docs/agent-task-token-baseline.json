@@ -78,7 +78,7 @@
       {
         "task_id": "orientation-contracts-next",
         "command_count": 2,
-        "estimated_tokens": 5213,
+        "estimated_tokens": 5223,
         "capabilities": [
           "actionable_work",
           "active_ownership",
@@ -121,11 +121,11 @@
     },
     {
       "id": "orientation-contracts-next",
-      "max_estimated_tokens": 5213,
+      "max_estimated_tokens": 5223,
       "steps": [
         {
           "id": "contracts",
-          "max_estimated_tokens": 4481,
+          "max_estimated_tokens": 4491,
           "accounting_mode": "self_reported"
         },
         {
@@ -288,5 +288,5 @@
       ]
     }
   ],
-  "composite_max_estimated_tokens": 13716
+  "composite_max_estimated_tokens": 13726
 }

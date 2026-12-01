@@ -10,6 +10,7 @@ import { resolvePmHistoryOperation } from "./command-aliases.js";
 import { normalizeUniqueStringList } from "./string-lists.js";
 import { GRAPH_QUERY_DEFAULTS } from "../graph/query-contracts.js";
 import { RESERVED_EXTENSION_HOST_FLAGS } from "../../core/extensions/reserved-host-flags.js";
+import { resolveNativeReadOutputSurface } from "../read-output/surfaces.js";
 import { CONTEXT_DEPTH_VALUES } from "../../types.js";
 import { GET_DEPTH_INPUT_VALUES, PLAN_SHOW_DEPTH_VALUES } from "../query/projection-contracts.js";
 import {
@@ -137,6 +138,19 @@ export const SUBCOMMAND_GLOBAL_FLAG_CONTRACTS: CliFlagContract[] =
     ...(definition.value_name ? { value_name: definition.value_name } : {}),
   }));
 
+/** Project one reserved host flag as a per-command inherited row owned by the host. */
+function toInheritedHostFlagContract(definition: (typeof RESERVED_EXTENSION_HOST_FLAGS)[number]): CliFlagContract {
+  const valueName = definition.value_name ?? definition.discovery_value_name;
+  return {
+    flag: definition.flag,
+    reservation_scope: "inherited",
+    owner: "host",
+    ...(definition.aliases ? { aliases: [...definition.aliases] } : {}),
+    value_arity: valueName === undefined ? "none" : "required",
+    ...(valueName === undefined ? {} : { value_name: valueName }),
+  };
+}
+
 /**
  * Host-owned flags an extension command accepts, marked `owner: "host"` because
  * they reach the handler through `context.global` (pm-gh1666). Read-output
@@ -153,17 +167,40 @@ export function resolveExtensionCommandInheritedFlagContracts(
       definition.extension_command_availability === undefined ||
       (definition.extension_command_availability === "read_output" &&
         options.readOutput === true),
-  ).map((definition) => {
-    const valueName = definition.value_name ?? definition.discovery_value_name;
-    return {
-      flag: definition.flag,
-      reservation_scope: "inherited",
-      owner: "host",
-      ...(definition.aliases ? { aliases: [...definition.aliases] } : {}),
-      value_arity: valueName === undefined ? "none" : "required",
-      ...(valueName === undefined ? {} : { value_name: valueName }),
-    };
-  });
+  ).map(toInheritedHostFlagContract);
+}
+
+/**
+ * Host-owned flags a core command accepts from the root program, as rows
+ * marked `owner: "host"` like an extension command's (pm-6vk110). They come
+ * from the same reserved table, with two differences that follow from how a
+ * core command runs: `--no-extensions` is listed, because a core command
+ * survives it, and the read-output controls are listed only when the path is
+ * a native read surface, judged by the resolver that refuses them elsewhere
+ * with `read_output_surface_unsupported`. A host flag the command declares
+ * itself (`close --author`, the `--output-format` encoding row) stays in its
+ * own rows, so each spelling has one owner.
+ */
+export function resolveCoreCommandInheritedFlagContracts(
+  command: string,
+  declaredSpellings: Iterable<string> = [],
+): CliFlagContract[] {
+  const readOutput = resolveNativeReadOutputSurface(normalizeCommandNameForContracts(command)) !== undefined;
+  const declared = new Set(declaredSpellings);
+  return RESERVED_EXTENSION_HOST_FLAGS.filter(
+    (definition) =>
+      (definition.extension_command_availability !== "read_output" || readOutput) &&
+      ![definition.flag, ...(definition.aliases ?? [])].some((spelling) => declared.has(spelling)),
+  ).map(toInheritedHostFlagContract);
+}
+
+/** Every spelling a contract row owns: its flag, short form and aliases. */
+export function cliFlagContractSpellings(contracts: readonly CliFlagContract[]): string[] {
+  return contracts.flatMap((contract) =>
+    [contract.flag, contract.short, ...(contract.aliases ?? [])].filter(
+      (spelling): spelling is string => typeof spelling === "string",
+    ),
+  );
 }
 
 /** Public contract for global flag contracts, shared by SDK and presentation-layer consumers. */
@@ -408,17 +445,37 @@ export const FILES_FLAG_CONTRACTS: CliFlagContract[] = [
   { flag: "--append-stable" },
   { flag: "--validate-paths" },
   { flag: "--full-history" },
-  { flag: "--scope" },
-  { flag: "--limit" },
-  { flag: "--offset" },
-  { flag: "--no-truncate" },
-  { flag: "--strict-read" },
-  { flag: "--explain" },
-  { flag: "--lines", value_name: "start:end" },
-  { flag: "--decision-depth", value_name: "n", value_type: "number" },
   { flag: "--author" },
   { flag: "--message" },
   { flag: "--force" },
+];
+
+/**
+ * `pm files discover <id>` (pm-9ke7h9): a preview of the file paths named in
+ * item text, which writes only with `--apply`.
+ */
+export const FILES_DISCOVER_FLAG_CONTRACTS: CliFlagContract[] = [
+  { flag: "--apply", value_type: "boolean" },
+  { flag: "--note" },
+  { flag: "--append-stable", value_type: "boolean" },
+  { flag: "--author" },
+  { flag: "--message" },
+  { flag: "--force", value_type: "boolean" },
+];
+
+/**
+ * `pm files lookup <paths...>` (pm-9ke7h9): the bounded reverse query. Its
+ * flags belong to this subcommand; `pm files <id>` refuses them.
+ */
+export const FILES_LOOKUP_FLAG_CONTRACTS: CliFlagContract[] = [
+  { flag: "--scope", value_name: "scope", values: ["project", "global"] },
+  { flag: "--limit", value_name: "n", value_type: "number" },
+  { flag: "--offset", value_name: "n", value_type: "number" },
+  { flag: "--no-truncate", value_type: "boolean" },
+  { flag: "--strict-read", value_type: "boolean" },
+  { flag: "--explain", value_type: "boolean" },
+  { flag: "--lines", value_name: "start:end" },
+  { flag: "--decision-depth", value_name: "n", value_type: "number" },
 ];
 
 /** Public contract for docs flag contracts, shared by SDK and presentation-layer consumers. */
@@ -2139,6 +2196,8 @@ const SUBCOMMAND_FLAG_CONTRACTS_BY_COMMAND = new Map<string, CliFlagContract[]>(
     ["notes", NOTES_FLAG_CONTRACTS],
     ["learnings", LEARNINGS_FLAG_CONTRACTS],
     ["files", FILES_FLAG_CONTRACTS],
+    ["files discover", FILES_DISCOVER_FLAG_CONTRACTS],
+    ["files lookup", FILES_LOOKUP_FLAG_CONTRACTS],
     ["docs", DOCS_FLAG_CONTRACTS],
     ["deps", DEPS_FLAG_CONTRACTS],
     ["graph", GRAPH_FLAG_CONTRACTS],
@@ -2210,14 +2269,15 @@ export function hasSubcommandFlagContractsForCommand(
   }
   const [rootCommand, lifecycleSubcommand, ...extraParts] =
     normalized.split(/\s+/);
+  const packageRoot = rootCommand === "package" || rootCommand === "packages";
   return (
-    (rootCommand === "extension" ||
-      rootCommand === "package" ||
-      rootCommand === "packages") &&
+    (rootCommand === "extension" || packageRoot) &&
     lifecycleSubcommand !== undefined &&
     extraParts.length === 0 &&
     (lifecycleSubcommand === "init" ||
       lifecycleSubcommand === "scaffold" ||
+      // `package upgrade` has its own table outside the shared lifecycle map (pm-9ke7h9).
+      (packageRoot && lifecycleSubcommand === "upgrade") ||
       EXTENSION_LIFECYCLE_FLAG_CONTRACTS_BY_SUBCOMMAND.has(lifecycleSubcommand))
   );
 }

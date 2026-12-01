@@ -6,7 +6,7 @@ status: open
 priority: 3
 tags[4]: bootstrap,cli,normalization,ux
 created_at: "2026-11-26T01:02:21.946Z"
-updated_at: "2026-11-26T10:59:52.671Z"
+updated_at: "2026-12-01T02:54:46.040Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "pm -- package list --fields name --fields version selects name and version, exactly as pm package list does; A dash-leading operand after a leading terminator (pm -- get -weird-id) is still an operand; A unit test pins repeated list-valued flags after a leading terminator for one native command and the package listing"
@@ -16,9 +16,13 @@ confidence: 80
 severity: low
 expected_result: "pm -- <command> with repeated list-valued flags selects the same values as pm <command> with the same flags, or refuses the invocation"
 actual_result: "Only the last occurrence of a repeated list-valued flag is kept after a leading terminator, silently"
-dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1777,discovered_from,"2026-11-26T01:02:21.946Z","harness:claude-code","cli:create:dep",detected
-comments[2]{created_at,author,text}:
+  pm-9ke7h9,related,"2026-12-01T02:54:35.150Z","harness:claude-code","cli:update:dep",detected
+  pm-6vk110,related,"2026-12-01T02:54:45.313Z","harness:claude-code","cli:update:dep",detected
+  pm-s1fw0x,related,"2026-12-01T02:54:45.313Z","harness:claude-code","cli:update:dep",detected
+comments[3]{created_at,author,text}:
   "2026-11-26T02:46:34.152Z","harness:claude-code","Codex review round 19 on PR #1782: pm --output-budget -- package list --output-budget unbounded reaches the inventory command in Commander, but isStaticExtensionInventoryInvocation returns false because removeLeadingCommandTerminator skips the first -- as the value of --output-budget while findBootstrapCommandTokenIndex treats it as the terminator; the static route then misses and the pre-action hook can activate extensions. One shared required-value rule for -- in value position should serve both helpers."
   "2026-11-26T10:59:52.671Z","harness:claude-code","Codex review round 27 on PR #1782 adds two arity cases to this bootstrap grammar seam: pm --pm-path -- package list --fields bogus --fields name keeps only the last --fields, because coalescing reads the path value -- as the terminator; and pm extension manage --offline fields=name leaves fields=name literal, because normalizeBootstrapTokens assumes any preceding dash token owns the next value. One option-arity rule shared by every bootstrap pass should cover both, with tests for each ordering."
+  "2026-12-01T02:54:22.413Z","harness:claude-code","Re-check on the 2026.11.30 build (2026-12-01): the silent last-occurrence loss no longer reproduces. pm -- list --fields id --fields title --json and pm -- package list --fields name --fields version --json now exit 2 with Commander's typed usage refusal (too many arguments for 'list' / 'inventory'), because every token after the leading terminator is an operand, as POSIX reads it; pm list --fields id --fields title still selects both fields. Nothing is dropped silently any more, so AC 1 (normalize the tail as if the terminator were absent) is now a design choice, not a data-loss fix: it would make flags after -- options again, against the terminator's meaning. Suggest re-scoping to: keep the refusal, and add recovery guidance that offers the invocation without the leading -- (with a withheld retry when an operand after it starts with a dash). Found while working the command-contract batch (pm-9ke7h9, pm-6vk110, pm-s1fw0x)."
 body: ""

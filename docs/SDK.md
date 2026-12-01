@@ -3556,6 +3556,10 @@ tracker record excluded from npm):
 
 `pm help <command> --json` carries the same split as `options` and
 `inherited_options`, and text help prints an "Inherited host flags" section.
+Core commands publish the same split when the request names one command, with
+`--no-extensions` included and the read-output controls only on read surfaces
+([pm-6vk110](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6vk110.toon),
+tracker record excluded from npm).
 The inherited set is derived from the reserved host-flag table: read-output
 controls (`--output-include`, `--output-limit`, `--output-budget`,
 `--output-session`, `--output-cursor`, `--output-row-contract`) appear only on

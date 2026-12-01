@@ -1071,7 +1071,7 @@ function attachStructuredGuidanceDetails<
 
 /** Prefer the producer flag, then an explicitly mentioned supplied flag; unrelated arguments cannot own a refusal. */
 function resolveRefusalCandidateFlag(
-  message: GuidanceMessage,
+  message: Pick<GuidanceMessage, "flag" | "title" | "happened">,
   normalizedArgs: readonly string[],
 ): string | undefined {
   if (message.flag) return message.flag;
@@ -1121,6 +1121,15 @@ function resolveRefusalRejectedValue(
   return undefined;
 }
 
+/** The invocation a refusal judges: host options removed and a namespaced path read as its command operation. */
+function refusalInvocationArgs(args: readonly string[]): string[] {
+  const invocationArgs = stripGlobalBootstrapTokens([...args]);
+  const namespaced = findPmNamespacedCommand(invocationArgs);
+  return namespaced
+    ? [namespaced.alias, ...invocationArgs.slice(namespaced.canonical_argv.length)]
+    : invocationArgs;
+}
+
 /** Identify the actual refusal surface, prioritizing domain policy evidence over syntactically valid input flags. */
 function buildRefusalEnvelope(
   message: GuidanceMessage,
@@ -1139,16 +1148,7 @@ function buildRefusalEnvelope(
       exit_code: exitCode,
     };
   }
-  const invocationArgs = stripGlobalBootstrapTokens(
-    message.recovery?.normalized_args ?? [],
-  );
-  const namespaced = findPmNamespacedCommand(invocationArgs);
-  const normalizedArgs = namespaced
-    ? [
-        namespaced.alias,
-        ...invocationArgs.slice(namespaced.canonical_argv.length),
-      ]
-    : invocationArgs;
+  const normalizedArgs = refusalInvocationArgs(message.recovery?.normalized_args ?? []);
   const candidateFlag = resolveRefusalCandidateFlag(message, normalizedArgs);
   const rejectedValue = resolveRefusalRejectedValue(
     message,
@@ -1307,29 +1307,59 @@ function inferAllowedValuesFromMessage(message: string): string[] {
     .filter((entry) => /^[A-Za-z0-9_.-]+$/.test(entry));
 }
 
+/**
+ * The supplied command flag an enum refusal is about, read by the resolver the
+ * refusal envelope uses for its `surface` (pm-s1fw0x): the producer's flag,
+ * else the one supplied, non-presentation flag the message names. A tracker
+ * selector or another option is never a candidate.
+ */
+function resolveEnumRetryFlag(
+  message: string,
+  context: PmCliErrorContext | undefined,
+  recovery: PmCliErrorRecoveryPayload | undefined,
+): string | undefined {
+  const args = recovery?.normalized_args;
+  // The recovery comes from the context, so a context without one has no invocation to bind.
+  if (context === undefined || !Array.isArray(args)) return undefined;
+  return resolveRefusalCandidateFlag(
+    { flag: resolveErrorContextFlag(context, recovery), title: "", happened: message },
+    refusalInvocationArgs(args),
+  );
+}
+
+/**
+ * Rewrite only the refused flag's own value operand with the first allowed
+ * value, keeping tracker selectors and every other argument. The retry is
+ * withheld when the binding is missing or ambiguous: no refused flag, a flag
+ * supplied more than once, a value that is already allowed, or a value-less
+ * occurrence. Operands after a bare `--` are never options.
+ */
 function buildAllowedValueRetryCommand(
   recovery: PmCliErrorRecoveryPayload | undefined,
   allowedValues: string[],
+  refusedFlag: string | undefined,
 ): string | undefined {
   const args = recovery?.normalized_args;
-  const fields = recovery?.provided_fields;
   const replacement = allowedValues[0];
-  if (!Array.isArray(args) || !Array.isArray(fields) || !replacement) {
+  if (!Array.isArray(args) || refusedFlag === undefined || !replacement) {
     return undefined;
   }
-  for (const field of fields) {
-    const index = args.findIndex((arg) => arg === field);
-    if (
-      index >= 0 &&
-      index < args.length - 1 &&
-      !args[index + 1]?.startsWith("-")
-    ) {
-      const nextArgs = [...args];
-      nextArgs[index + 1] = replacement;
-      return renderPmCommand(nextArgs);
-    }
+  const terminator = args.indexOf("--");
+  const optionArgs = terminator < 0 ? args : args.slice(0, terminator);
+  const occurrences = optionArgs.flatMap((arg, index) =>
+    arg === refusedFlag || arg.startsWith(`${refusedFlag}=`) ? [index] : [],
+  );
+  if (occurrences.length !== 1) return undefined;
+  const index = occurrences[0]!;
+  const attached = args[index] !== refusedFlag;
+  const value = attached ? args[index]!.slice(refusedFlag.length + 1) : args[index + 1];
+  if (value === undefined || (!attached && value.startsWith("-")) || allowedValues.includes(value)) {
+    return undefined;
   }
-  return undefined;
+  const nextArgs = [...args];
+  if (attached) nextArgs[index] = `${refusedFlag}=${replacement}`;
+  else nextArgs[index + 1] = replacement;
+  return renderPmCommand(nextArgs);
 }
 
 function buildFallbackTitleFromMessage(message: string): string | undefined {
@@ -1757,10 +1787,14 @@ function buildInvalidArgumentGuidance(
     ...recovery,
     allowed_values: recovery?.allowed_values ?? allowedValues,
   });
-  const retryExample = buildAllowedValueRetryCommand(recovery, allowedValues);
+  const retryExample = buildAllowedValueRetryCommand(
+    recovery,
+    allowedValues,
+    resolveEnumRetryFlag(message, context, recovery),
+  );
   const examples = retryExample
     ? [retryExample, helpExample]
-    : [helpExample, "pm contracts --command <command> --flags-only --json"];
+    : [helpExample, `pm contracts --command ${commandName ?? "<command>"} --flags-only --json`];
   const nextSteps =
     allowedValues.length > 0
       ? [

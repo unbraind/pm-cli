@@ -1289,8 +1289,8 @@ function resolveBootstrapLifecycleLeaf(noun: string, tokens: readonly string[]):
   const verb = resolveLifecycleVerb(tokens);
   if (verb === undefined || verb === tokens[0]) return verb;
   const leaf = verb.trim().toLowerCase();
-  // `package upgrade` has its own flag table outside the lifecycle map (Greptile review round 11).
-  return hasSubcommandFlagContractsForCommand(`${noun} ${leaf}`) || (noun !== "extension" && leaf === "upgrade") ? verb : undefined;
+  // `package upgrade` has its own flag table outside the lifecycle map (Greptile review round 11), which the contract lookup now reports (pm-9ke7h9).
+  return hasSubcommandFlagContractsForCommand(`${noun} ${leaf}`) ? verb : undefined;
 }
 
 function parseBootstrapCommandPathName(argv: string[]): string | undefined {

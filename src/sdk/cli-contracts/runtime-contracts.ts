@@ -150,7 +150,16 @@ import {
   type PmCommandAliasContract,
 } from "../cli-contracts.js";
 import { PM_NAMESPACED_COMMAND_ALIASES, resolvePmCommandOperation } from "./command-aliases.js";
-import { HISTORY_ATTEST_FLAG_CONTRACTS, PM_POSITIONAL_ACTION_FLAG_CONTRACTS, resolveExtensionCommandInheritedFlagContracts, resolveSubcommandFlagContractsForCommand } from "./flag-contracts.js";
+import {
+  FILES_DISCOVER_FLAG_CONTRACTS,
+  FILES_LOOKUP_FLAG_CONTRACTS,
+  HISTORY_ATTEST_FLAG_CONTRACTS,
+  PM_POSITIONAL_ACTION_FLAG_CONTRACTS,
+  cliFlagContractSpellings,
+  resolveCoreCommandInheritedFlagContracts,
+  resolveExtensionCommandInheritedFlagContracts,
+  resolveSubcommandFlagContractsForCommand,
+} from "./flag-contracts.js";
 import { resolveExtensionFlagOptionKey } from "../extension/command-options.js";
 import {
   GOVERNANCE_CLOSE_VALIDATION_DEFAULT_VALUES,
@@ -238,7 +247,7 @@ interface CommandFlagSurface {
   flags: CliFlagContract[];
   positionals?: PmCommandPositionalContract["slots"];
   flag_invocations?: CliFlagInvocationContract[];
-  /** Host-owned flags an extension command accepts through `context.global`; present only for extension-provided commands (pm-gh1666). */
+  /** Host-owned flags the command accepts beyond its own rows: every extension-provided command (pm-gh1666), and a core command when the request names it (pm-6vk110). */
   inherited_flags?: CliFlagContract[];
   provider?: "core" | "extension" | "mixed";
   extension_sources?: Array<{
@@ -296,6 +305,8 @@ export interface ContractsResult {
   schema_omitted_reason?: string;
   /** Value that configures or reports command flags omitted reason for this contract. */
   command_flags_omitted_reason?: string;
+  /** Why an unscoped catalog lists no inherited host rows on core commands, and how to read them (pm-6vk110). */
+  core_inherited_flags_omitted_reason?: string;
   /** Value that configures or reports commander aliases omitted reason for this contract. */
   commander_aliases_omitted_reason?: string;
   /** Value that configures or reports command flags for this contract. */
@@ -941,6 +952,8 @@ const CORE_COMMAND_FLAG_CONTRACT_ENTRIES: Array<
   ["notes", NOTES_FLAG_CONTRACTS],
   ["learnings", LEARNINGS_FLAG_CONTRACTS],
   ["files", FILES_FLAG_CONTRACTS],
+  ["files discover", FILES_DISCOVER_FLAG_CONTRACTS],
+  ["files lookup", FILES_LOOKUP_FLAG_CONTRACTS],
   ["docs", DOCS_FLAG_CONTRACTS],
   ["test", TEST_FLAG_CONTRACTS],
   ["test-runs-worker", []],
@@ -2025,6 +2038,27 @@ function declaresExtensionReadOutput(
   return findExtensionCommandContract(command, extensionContracts)?.read_output !== undefined;
 }
 
+/**
+ * Host flags a core command inherits from the root program (pm-6vk110). Like
+ * the other per-command semantic metadata, they are published when the
+ * request names one command; an unscoped catalog says so in
+ * `core_inherited_flags_omitted_reason` instead of repeating the same host
+ * rows on every core command.
+ */
+function coreInheritedFlagRows(
+  command: string,
+  provider: CommandFlagSurface["provider"],
+  flags: CliFlagContract[],
+  commandScoped: boolean,
+): Pick<CommandFlagSurface, "inherited_flags"> {
+  // A row already scoped as inherited (the `--output-format` encoding row) is a host row, not a declaration,
+  // so help and contracts list the same inherited set.
+  const declared = flags.filter((contract) => contract.reservation_scope !== "inherited");
+  return commandScoped && provider !== "extension"
+    ? { inherited_flags: resolveCoreCommandInheritedFlagContracts(command, cliFlagContractSpellings(declared)) }
+    : {};
+}
+
 /** Merge core, runtime field, and extension flags for each public command path with optional semantic metadata. */
 function buildCommandFlagSurface(
   commands: string[],
@@ -2068,6 +2102,7 @@ function buildCommandFlagSurface(
         command,
         flags,
         ...ownership.inherited,
+        ...coreInheritedFlagRows(command, provider, flags, includeSemanticMetadata),
         ...(includeSemanticMetadata
           ? {
               canonical_command: canonicalSummaryCommand(command),
@@ -3190,6 +3225,10 @@ function attachSchemaContractsResult(
   result.extension_commands = extensionCommandContracts;
 }
 
+/** Why an unscoped catalog lists no host rows on core commands, and how to read them. */
+const CORE_INHERITED_FLAGS_OMITTED_REASON =
+  "command_scoped; core rows list inherited host flags for pm contracts --command <command> --flags-only --json";
+
 /** Attach flags, projections, and alias detail at the requested disclosure level with explicit omission reasons. */
 function attachFlagContractsResult(
   result: ContractsResult,
@@ -3225,6 +3264,9 @@ function attachFlagContractsResult(
         brief_fields: [...BRIEF_LIST_FIELDS, "priority"],
         compact_fields: [...DEFAULT_COMPACT_LIST_FIELDS],
       }));
+    if (selection.selectedCommand === undefined) {
+      result.core_inherited_flags_omitted_reason = CORE_INHERITED_FLAGS_OMITTED_REASON;
+    }
   } else {
     result.command_flags_omitted_reason = "unfiltered_default_brief";
   }

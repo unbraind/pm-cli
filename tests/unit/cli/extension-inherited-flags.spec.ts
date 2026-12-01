@@ -63,7 +63,7 @@ describe("extension inherited host flags (pm-gh1666)", () => {
     expect(merged[1]).not.toHaveProperty("sdk_option");
   });
 
-  it("adds inherited_options to JSON help for extension-created commands only", async () => {
+  it("adds extension inherited_options to extension-created commands and core rows to core paths (pm-6vk110)", async () => {
     const root = new Command("pm");
     root.command("list");
     ensureCommandPath(root, ["demo", "brief"]);
@@ -78,8 +78,10 @@ describe("extension inherited host flags (pm-gh1666)", () => {
       return JSON.parse(String(stdout.mock.calls[0]?.[0])) as { inherited_options?: HelpOptionSummary[] };
     };
     expect((await read(["help", "demo", "brief", "--json"])).inherited_options?.map((row) => row.long)).toContain("--author");
-    // A core command an extension augments keeps its own help, and a command without a descriptor has none.
-    expect(await read(["help", "list", "--json"])).not.toHaveProperty("inherited_options");
+    // A core command an extension augments lists the core host rows: --no-extensions and, on a read surface, the read-output controls.
+    const listRows = (await read(["help", "list", "--json"])).inherited_options?.map((row) => row.long);
+    expect(listRows).toEqual(expect.arrayContaining(["--json", "--no-extensions", "--output-limit"]));
+    // An extension-created group without a descriptor has none.
     expect(await read(["help", "demo", "--json"])).not.toHaveProperty("inherited_options");
   });
 

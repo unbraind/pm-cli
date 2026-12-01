@@ -37,17 +37,26 @@ function mayCarryUrlCredentials(token: string): boolean {
   return token.includes("@") && token.includes(":");
 }
 
+/** Longest command path the scan tries: a namespaced subcommand such as `item files discover`. */
+const MAX_INVOCATION_PATH_TOKENS = 3;
+
 /**
- * The command path whose flags the argv carries: the namespaced two-token
- * path (`item comments`, the form the error path records) when one declares
- * flags, else the command token itself.
+ * The command path whose flags the argv carries: the longest leading path
+ * that declares flags (`item files discover` or `item comments`, the forms
+ * the error path records; pm-9ke7h9), else the command token itself. A path
+ * never spans an option token, so an operand after one is not read as a
+ * subcommand.
  */
 function invocationCommandPath(argv: readonly string[]): string | undefined {
   const index = findBootstrapCommandTokenIndex([...argv]);
   if (index === undefined) return undefined;
-  const leaf = argv[index + 1];
-  const namespaced = leaf === undefined || leaf.startsWith("-") ? undefined : `${argv[index]} ${leaf}`;
-  return namespaced !== undefined && hasSubcommandFlagContractsForCommand(namespaced) ? namespaced : argv[index];
+  for (let length = MAX_INVOCATION_PATH_TOKENS; length > 1; length -= 1) {
+    const tokens = argv.slice(index, index + length);
+    if (tokens.length < length || tokens.some((token) => token.startsWith("-"))) continue;
+    const path = tokens.join(" ");
+    if (hasSubcommandFlagContractsForCommand(path)) return path;
+  }
+  return argv[index];
 }
 
 /**

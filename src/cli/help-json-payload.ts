@@ -23,6 +23,7 @@ import {
 import {
   type HelpOptionSummary,
   type ExtensionCommandHelpDescriptor,
+  buildCoreInheritedHelpOptionSummaries,
   buildDynamicExtensionHelpOptionSummaries,
   buildExtensionInheritedHelpOptionSummaries,
   isExtensionCreatedCommand,
@@ -642,17 +643,28 @@ function buildPositionalActionHelpProjection(
   };
 }
 
-/** Build structured help for the requested command path, including canonical metadata, flags, aliases, and examples. */
-/** Host flags an extension-created command inherits; core commands an extension augments keep their own help (pm-gh1666). */
+/**
+ * Host flags the command inherits beyond its own options: an extension-created
+ * command's (pm-gh1666), or, on a core path with a flag contract, the rows
+ * `pm contracts --command <command>` publishes (pm-6vk110). A core command an
+ * extension augments is still a core path. The root lists the host flags as
+ * its own options.
+ */
 function inheritedHelpOptions(
   targetCommand: Command,
   extensionDescriptor: ExtensionCommandHelpDescriptor | undefined,
+  commandPath: string | undefined,
+  options: readonly HelpOptionSummary[],
 ): { inherited_options?: HelpOptionSummary[] } {
-  return extensionDescriptor !== undefined && isExtensionCreatedCommand(targetCommand)
-    ? { inherited_options: buildExtensionInheritedHelpOptionSummaries(extensionDescriptor) }
+  if (isExtensionCreatedCommand(targetCommand)) {
+    return extensionDescriptor === undefined ? {} : { inherited_options: buildExtensionInheritedHelpOptionSummaries(extensionDescriptor) };
+  }
+  return commandPath !== undefined && hasSubcommandFlagContractsForCommand(commandPath)
+    ? { inherited_options: buildCoreInheritedHelpOptionSummaries(commandPath, options) }
     : {};
 }
 
+/** Build structured help for the requested command path, including canonical metadata, flags, aliases, and examples. */
 function buildJsonHelpPayload(
   rootProgram: Command,
   targetCommand: Command,
@@ -737,7 +749,7 @@ function buildJsonHelpPayload(
       : narrative.tips,
     arguments: projection.arguments,
     options: projection.options,
-    ...inheritedHelpOptions(targetCommand, extensionDescriptor),
+    ...inheritedHelpOptions(targetCommand, extensionDescriptor, commandPath, projection.options),
     subcommands: projection.subcommands,
     has_subcommands: projection.subcommands.length > 0,
     ...(fullCommandAliases === undefined

@@ -2,30 +2,109 @@ id: pm-s1fw0x
 title: Bind enum recovery examples to the refused operand before rewriting argv
 description: "The generic enum guidance fallback uses the first provided value flag to build an example from message prose. With argv --pm-path /selected context --depth invalid, provided flags --pm-path and --depth, and message Value must be one of brief|full, the displayed example becomes pm --pm-path brief context --depth invalid. Bind substitutions to a verified refused flag or omit the speculative retry. PR #1696 now withholds prose-derived choices/retries whenever a producer domain is supplied; the no-domain legacy branch needs its own operand provenance fix."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: context,recovery,sdk,ux
 created_at: "2026-11-09T17:08:57.119Z"
-updated_at: "2026-11-09T17:20:57.408Z"
+updated_at: "2026-12-01T03:47:10.719Z"
+closed_at: "2026-12-01T03:47:09.789Z"
+completed_at: "2026-12-01T03:47:09.789Z"
 author: "harness:codex"
 estimated_minutes: 45
 acceptance_criteria: An enum example rewrites only a verified refused value operand while preserving tracker selectors and all unrelated arguments; A missing or ambiguous refused-operand binding withholds a speculative retry and keeps usable contract inspection guidance; A regression reproduces the first-global-flag corruption before repair and verifies an executable scoped retry or explicit withheld-retry result afterward
 parent: pm-f05lsg
 risk: medium
 confidence: high
-expected_result: "An enum example changes only the verified refused operand, preserves tracker and extension selectors, and is withheld when the operand cannot be bound safely."
-actual_result: "Direct formatter control without a declared recovery domain rewrites --pm-path to brief instead of changing --depth, using the first provided value flag. The declared-domain counterpart is covered by the active PR repair."
-dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+resolution: "buildAllowedValueRetryCommand binds the substitution to resolveRefusalCandidateFlag, the resolver the refusal envelope uses for its surface, and rewrites only that flag's value (spaced or attached); a missing, repeated, value-less, post-terminator or already-allowed binding withholds the retry and keeps help plus pm contracts --command <command> guidance. list sort and order refusals carry their option key so pm list --sort bogus keeps its retry."
+expected_result: An enum example rewrites only a verified refused value operand while preserving tracker selectors and unrelated arguments; a missing or ambiguous binding withholds a speculative retry and keeps contract inspection guidance; a regression reproduces the first-global-flag corruption before repair and verifies the scoped retry or withheld result after
+actual_result: "pm --pm-path <tracker> context --depth invalid now suggests pm --pm-path <tracker> context --depth brief (main suggested pm --pm-path brief context --depth invalid); the attached form rewrites in place; the error-guidance spec pins the repaired retry and eight withheld cases, and the old global-option spec now pins pm-c6urop's intent instead of the corruption it passed on."
+dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1693,related,"2026-11-09T17:08:57.119Z","harness:codex","cli:create:dep",detected
   pm-ikv6m0,discovered_from,"2026-11-09T17:08:57.119Z","harness:codex","cli:create:dep",detected
   pm-qi7v2j,related,"2026-11-09T17:20:55.341Z","harness:codex","cli:update:dep",detected
-comments[2]{created_at,author,text}:
+  pm-c6urop,related,"2026-12-01T02:54:47.636Z","harness:claude-code","cli:update:dep",detected
+comments[3]{created_at,author,text}:
   "2026-11-09T17:08:57.119Z","harness:codex","Duplicate check: live searches enum retry, recovery refused flag and buildAllowedValueRetryCommand plus open/in-progress inventories and full pm-ikv6m0 / pm-qi7v2j lineage reads. The shipped missing-option provenance and linked-test admission fixes remain intact. This distinct follow-up concerns generic enum example substitution when no explicit recovery domain is supplied; reuse open parent pm-f05lsg and link the historical provenance owner instead of reopening its shipped scope fix."
   "2026-11-09T17:10:31.571Z","harness:codex","Confirmed direct formatter reproduction after the declared-domain repair: no-domain normalized argv --pm-path /selected context --depth invalid and fields --pm-path,--depth still produce example pm --pm-path brief context --depth invalid. This owner remains open and unclaimed; no fix to that legacy branch is claimed in PR #1696. The active PR prevents the equivalent inference whenever complete or malformed producer domain metadata is supplied."
-files[2]{path,scope}:
+  "2026-12-01T02:46:45.921Z","harness:claude-code","Implementation note (2026-12-01): reproduced on the built 2026.11.30 CLI: pm --pm-path <tracker> context --depth invalid suggested pm --pm-path brief context --depth invalid --json, which points at a tracker named brief and keeps the invalid depth. buildAllowedValueRetryCommand (src/cli/error-guidance.ts) now takes the refused flag from resolveRefusalCandidateFlag, the resolver the refusal envelope already uses for its surface (producer flag or field, else the one supplied non-presentation flag the message names), through a shared refusalInvocationArgs helper. It rewrites only that flag's value operand (spaced or attached), and withholds the retry when the flag is missing, supplied twice, value-less, after a bare --, or already holds an allowed value. The withheld case keeps help plus pm contracts --command <the command> guidance (the command is now filled in when known). Producer side: list's sort and order refusals now carry field sort/order, so pm list --sort bogus keeps an executable retry instead of losing it. One existing spec (never exposes a global option value as the recovery command) had passed only because of this corruption; it now pins the intent from pm-c6urop (the help example resolves the command) and the exact repaired retries."
+files[3]{path,scope}:
   src/cli/error-guidance.ts,project
+  src/sdk/query/list.ts,project
   tests/unit/cli/error-guidance.spec.ts,project
-tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
-  node scripts/run-tests.mjs test -- tests/unit/cli/error-guidance.spec.ts,project,600,"harness:codex","2026-11-09T17:08:57.119Z",local_mutation,fix/sdk-configuration-and-redaction-recovery
-escape_class: production_defect
+tests[2]:
+  - command: node scripts/run-tests.mjs test -- tests/unit/cli/error-guidance.spec.ts
+    scope: project
+    timeout_seconds: 600
+    provenance:
+      author: "harness:codex"
+      created_at: "2026-11-09T17:08:57.119Z"
+      source_kind: local_mutation
+      source_ref: fix/sdk-configuration-and-redaction-recovery
+  - command: node scripts/run-tests.mjs test tests/unit/cli/error-guidance.spec.ts tests/unit/cli/cli-main-errors.spec.ts
+    scope: project
+    provenance:
+      author: "harness:claude-code"
+      created_at: "2026-12-01T03:44:25.856Z"
+      source_kind: local_mutation
+      source_ref: feat/command-contract-fidelity
+test_runs[4]:
+  - run_id: test-local-mx45lpyu-rqhr42
+    kind: test
+    status: failed
+    started_at: "2026-12-01T03:44:51.587Z"
+    finished_at: "2026-12-01T03:45:03.414Z"
+    recorded_at: "2026-12-01T03:45:03.414Z"
+    passed: 1
+    failed: 1
+    skipped: 0
+    executions[2]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/unit/cli/error-guidance.spec.ts,schema,schema,source,foreign_source_ref
+      node scripts/run-tests.mjs test tests/unit/cli/error-guidance.spec.ts tests/unit/cli/cli-main-errors.spec.ts,schema,schema,source,local_source_ref
+  - run_id: test-local-mx45m223-v22y6k
+    kind: test
+    status: failed
+    started_at: "2026-12-01T03:45:07.692Z"
+    finished_at: "2026-12-01T03:45:19.083Z"
+    recorded_at: "2026-12-01T03:45:19.083Z"
+    passed: 1
+    failed: 1
+    skipped: 0
+    executions[2]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/unit/cli/error-guidance.spec.ts,schema,schema,source,foreign_source_ref
+      node scripts/run-tests.mjs test tests/unit/cli/error-guidance.spec.ts tests/unit/cli/cli-main-errors.spec.ts,schema,schema,source,local_source_ref
+  - run_id: test-local-mx45mf8m-44pc6j
+    kind: test
+    status: failed
+    started_at: "2026-12-01T03:45:24.357Z"
+    finished_at: "2026-12-01T03:45:36.166Z"
+    recorded_at: "2026-12-01T03:45:36.166Z"
+    passed: 1
+    failed: 1
+    skipped: 0
+    executions[2]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/unit/cli/error-guidance.spec.ts,schema,schema,source,foreign_source_ref
+      node scripts/run-tests.mjs test tests/unit/cli/error-guidance.spec.ts tests/unit/cli/cli-main-errors.spec.ts,schema,schema,source,local_source_ref
+  - run_id: test-local-mx45n1xa-0b1c74
+    kind: test
+    status: failed
+    started_at: "2026-12-01T03:45:53.899Z"
+    finished_at: "2026-12-01T03:46:05.566Z"
+    recorded_at: "2026-12-01T03:46:05.566Z"
+    passed: 1
+    failed: 1
+    skipped: 0
+    executions[2]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/unit/cli/error-guidance.spec.ts,schema,schema,source,foreign_source_ref
+      node scripts/run-tests.mjs test tests/unit/cli/error-guidance.spec.ts tests/unit/cli/cli-main-errors.spec.ts,schema,schema,source,local_source_ref
+docs[1]{path,scope}:
+  docs/COMMANDS.md,project
+close_reason: Enum recovery examples rewrite only the verified refused operand
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-s1fw0x
+  gate_id: enum-retry-operand-binding
+  negative_control: "tests/unit/cli/error-guidance.spec.ts reproduces pm --pm-path /selected context --depth invalid: main renders pm --pm-path brief context --depth invalid, the fix renders pm --pm-path /selected context --depth brief; the spec also withholds the retry for an unnamed flag, a flag given twice, an allowed value, a value-less flag, an operand after the terminator, a host-only mention and a producer-declared domain"
+  local_checks[1]: node scripts/run-tests.mjs test tests/unit/cli/error-guidance.spec.ts tests/unit/cli/cli-main-errors.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""

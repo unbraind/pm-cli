@@ -1904,6 +1904,11 @@ export function registerMutationCommands(
       collect,
     )
     .option(
+      // Advertised by the update-many contract and honored by runUpdateMany, but never registered (pm-9ke7h9).
+      "--allow-unresolved-deps",
+      "Allow unresolved local dependency targets and emit explicit warning receipts",
+    )
+    .option(
       "--replace-deps",
       "Atomically replace dependency entries with provided --dep values",
     )

@@ -1,0 +1,40 @@
+id: pm-0fffm9
+title: Adopt cross-spawn 7.1.2 for the critical Windows command-injection advisory GHSA-ghv9-86vm-4v8m that blocked the 2026-12-01 cut
+description: "GHSA-ghv9-86vm-4v8m (critical, published 2026-12-01T02:58Z): cross-spawn >=7.0.0 <7.1.0 lets an argument run arbitrary commands on Windows when it spawns a batch file. 7.1.1 also fixes GHSA-w3gc-668g-rf8f (high), and 7.1.2 fixes 7.1.x's batch-file directory regression. pm-cli pins cross-spawn 7.0.6 as a devDependency (scripts/smoke-npx-from-pack.mjs, scripts/release/agent-recovery-acceptance.mjs) and receives it transitively through eslint and @modelcontextprotocol/client; it is not in the runtime closure, so no published package was affected. The dependency advisory gate failed closed on it: the 03:45Z morning_dispatcher run 46570783369 stopped at the static-quality gate, and blocker issue GH-1806 was opened. Duplicate check: searched cross-spawn, advisory and development dependency; no item covers this advisory."
+type: Chore
+status: closed
+priority: 0
+tags[4]: "area:release",dependencies,security,supply-chain
+created_at: "2026-12-01T03:51:21.644Z"
+updated_at: "2026-12-01T03:51:57.244Z"
+closed_at: "2026-12-01T03:51:56.518Z"
+completed_at: "2026-12-01T03:51:56.518Z"
+author: "harness:claude-code"
+estimated_minutes: 30
+acceptance_criteria: "package.json pins cross-spawn 7.1.2 and pnpm-workspace.yaml overrides cross-spawn to >=7.1.2 <8.0.0, so pnpm why cross-spawn lists only 7.1.2; node scripts/release/dependency-advisories/gate.mjs passes; the smoke-npx-from-pack and agent-recovery acceptance scripts pass on 7.1.2; GH-1806 is closed after the fix reaches main so the blocker retry can cut the day's release"
+parent: pm-qwoy
+risk: low
+confidence: high
+resolution: "package.json pins cross-spawn 7.1.2 and pnpm-workspace.yaml overrides it to >=7.1.2 <8.0.0, so the eslint and MCP client copies move too; the lockfile resolves a single cross-spawn 7.1.2. Both script call sites keep the default-import sync API, unchanged across 7.x."
+expected_result: "Only cross-spawn 7.1.2 resolves, the dependency advisory gate passes, the scripts that spawn through cross-spawn keep working, and GH-1806 closes after the fix reaches main"
+actual_result: "pnpm why cross-spawn lists only 7.1.2; dependency-advisories/gate.mjs, check-development-dependencies, runtime-lock check and quality:dependencies pass; agent-recovery-acceptance.mjs exits 0 end to end and the smoke-npx-from-pack and agent-receipt-recovery specs pass (35 tests). GH-1806 closes after merge."
+files[3]{path,scope}:
+  package.json,project
+  pnpm-lock.yaml,project
+  pnpm-workspace.yaml,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/scripts/smoke-npx-from-pack.spec.ts tests/integration/cli/agent-receipt-recovery.integration.spec.ts,project,"harness:claude-code","2026-12-01T03:51:34.749Z",local_mutation,feat/command-contract-fidelity
+test_runs[1]:
+  - run_id: test-local-mx45uk26-d3eas1
+    kind: test
+    status: passed
+    started_at: "2026-12-01T03:51:35.626Z"
+    finished_at: "2026-12-01T03:51:55.662Z"
+    recorded_at: "2026-12-01T03:51:55.662Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test tests/unit/scripts/smoke-npx-from-pack.spec.ts tests/integration/cli/agent-receipt-recovery.integration.spec.ts,schema,schema,source,local_source_ref
+close_reason: cross-spawn 7.1.2 adopted; the advisory gate passes again
+body: ""

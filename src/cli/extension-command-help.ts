@@ -5,7 +5,11 @@
  */
 import { Command, Option } from "commander";
 import { PM_RELOCATED_COMMAND_ALIASES } from "../sdk/cli-contracts/command-aliases.js";
-import { resolveExtensionCommandInheritedFlagContracts } from "../sdk/cli-contracts/flag-contracts.js";
+import {
+  type CliFlagContract,
+  resolveCoreCommandInheritedFlagContracts,
+  resolveExtensionCommandInheritedFlagContracts,
+} from "../sdk/cli-contracts/flag-contracts.js";
 import { resolveExtensionFlagOptionKey } from "../sdk/extension/command-options.js";
 import { enrichCliFlagInvocationContracts } from "../sdk/flag-invocation-contracts.js";
 import {
@@ -696,22 +700,13 @@ function withSdkOption(key: string | null): { sdk_option?: string } {
   return key === null ? {} : { sdk_option: key };
 }
 
-/**
- * Host-owned flags an extension command accepts, as help option rows marked
- * `owner: "host"` (pm-gh1666). They come from the same declaration as the
- * command's `pm contracts` `inherited_flags`, so help never lists a flag the
- * command refuses.
- */
-export function buildExtensionInheritedHelpOptionSummaries(
-  descriptor: ExtensionCommandHelpDescriptor,
+/** Render inherited host-flag contract rows as help option rows marked `owner: "host"`. */
+function toInheritedHelpOptionSummaries(
+  command: string,
+  contracts: CliFlagContract[],
 ): HelpOptionSummary[] {
-  return enrichCliFlagInvocationContracts(
-    descriptor.command,
-    resolveExtensionCommandInheritedFlagContracts({
-      readOutput: descriptor.read_output_declared === true,
-    }),
-  ).map((row) => ({
-    // Inherited host flags are switches or take one required value (resolveExtensionCommandInheritedFlagContracts).
+  return enrichCliFlagInvocationContracts(command, contracts).map((row) => ({
+    // Inherited host flags are switches or take one required value (toInheritedHostFlagContract).
     flags: row.takes_value ? `${row.flag} <${row.value_name as string}>` : row.flag,
     long: row.flag,
     short: null,
@@ -725,6 +720,39 @@ export function buildExtensionInheritedHelpOptionSummaries(
     alias_for: null,
     owner: "host",
   }));
+}
+
+/**
+ * Host-owned flags an extension command accepts, as help option rows marked
+ * `owner: "host"` (pm-gh1666). They come from the same declaration as the
+ * command's `pm contracts` `inherited_flags`, so help never lists a flag the
+ * command refuses.
+ */
+export function buildExtensionInheritedHelpOptionSummaries(
+  descriptor: ExtensionCommandHelpDescriptor,
+): HelpOptionSummary[] {
+  return toInheritedHelpOptionSummaries(
+    descriptor.command,
+    resolveExtensionCommandInheritedFlagContracts({
+      readOutput: descriptor.read_output_declared === true,
+    }),
+  );
+}
+
+/**
+ * Host-owned flags a core command accepts beyond the options it declares, as
+ * help option rows marked `owner: "host"` (pm-6vk110). They are the rows
+ * `pm contracts --command <command> --flags-only --json` publishes as
+ * `inherited_flags`, so help and contracts list the same host flags.
+ */
+export function buildCoreInheritedHelpOptionSummaries(
+  command: string,
+  options: readonly HelpOptionSummary[],
+): HelpOptionSummary[] {
+  const declared = options.flatMap((option) =>
+    [option.long, option.short, ...option.aliases].filter((spelling): spelling is string => typeof spelling === "string"),
+  );
+  return toInheritedHelpOptionSummaries(command, resolveCoreCommandInheritedFlagContracts(command, declared));
 }
 
 /** Text help naming the host flags an extension command inherits and where their contract lives. */

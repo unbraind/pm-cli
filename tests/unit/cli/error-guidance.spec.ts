@@ -905,10 +905,50 @@ describe("pm cli error guidance context plumbing", () => {
       },
     );
 
-    expect(beforeCommand.examples).toContain("pm plan --help");
-    expect(afterCommand.examples).toContain("pm plan --help");
-    expect(beforeCommand.examples?.join(" ")).not.toContain("/private/");
-    expect(afterCommand.examples?.join(" ")).not.toContain("/private/");
+    // The help example resolves the command, never the global option's value (pm-c6urop). The retry keeps the
+    // caller's tracker selector and rewrites only the refused --depth operand (pm-s1fw0x); before that fix it
+    // replaced the tracker path with "brief" and kept the invalid depth.
+    expect(beforeCommand.examples).toEqual(["pm --pm-path /private/project/.agents/pm plan show --depth brief", "pm plan --help"]);
+    expect(afterCommand.examples).toEqual(["pm plan show --pm-path /private/project/.agents/pm --depth brief", "pm plan --help"]);
+    for (const examples of [beforeCommand.examples, afterCommand.examples]) {
+      expect(examples?.join(" ")).not.toContain("pm /private/");
+    }
+  });
+
+  it("binds an enum retry to the refused operand only, and withholds it when the binding is missing or ambiguous (pm-s1fw0x)", () => {
+    const enumRefusal = (message: string, normalizedArgs: string[], extra: Record<string, unknown> = {}) =>
+      formatPmCliErrorForJson(message, 2, {
+        ...extra,
+        recovery: { normalized_args: normalizedArgs, provided_fields: normalizedArgs.filter((token) => token.startsWith("--")).map((token) => token.split("=", 1)[0]!) },
+      });
+    // The reported corruption: the first value flag was the tracker selector, so the example became pm --pm-path brief context --depth invalid.
+    const selected = enumRefusal("Context --depth must be one of brief|full", ["--pm-path", "/selected", "context", "--depth", "invalid"]);
+    expect(selected.examples?.[0]).toBe("pm --pm-path /selected context --depth brief");
+    // An attached value is rewritten in place.
+    expect(enumRefusal("Context --depth must be one of brief|full", ["context", "--depth=invalid", "--json"]).examples?.[0]).toBe("pm context --depth=brief --json");
+    // A producer field names the operand when the message does not.
+    expect(enumRefusal("Sort field must be one of priority|title", ["--pm-path", "/selected", "list", "--sort", "bogus"], { field: "sort" }).examples?.[0]).toBe(
+      "pm --pm-path /selected list --sort priority",
+    );
+    const contractGuidance = ["pm context --help", "pm contracts --command context --flags-only --json"];
+    // No flag named and no producer field: the old fallback guessed the first value flag; now the retry is withheld.
+    expect(enumRefusal("Value must be one of brief|full", ["--pm-path", "/selected", "context", "--depth", "invalid"]).examples).toEqual(contractGuidance);
+    // The refused flag supplied twice is ambiguous.
+    expect(enumRefusal("Context --depth must be one of brief|full", ["context", "--depth", "invalid", "--depth", "other"]).examples).toEqual(contractGuidance);
+    // A value that is already allowed is not the refused operand.
+    expect(enumRefusal("Context --depth must be one of brief|full", ["context", "--depth", "brief"]).examples).toEqual(contractGuidance);
+    // A value-less occurrence and an option after the terminator are not operands to rewrite.
+    expect(enumRefusal("Context --depth must be one of brief|full", ["context", "--depth", "--json"]).examples).toEqual(contractGuidance);
+    expect(enumRefusal("Context --depth must be one of brief|full", ["context", "--", "--depth", "invalid"]).examples).toEqual(contractGuidance);
+    // A message naming only a host option never binds it.
+    expect(enumRefusal("--pm-path must be one of a|b", ["--pm-path", "/selected", "context"]).examples).toEqual(contractGuidance);
+    // A producer-declared domain withholds the prose-derived retry even when the flag is bound (PR #1696).
+    const declared = formatPmCliErrorForJson("Context --depth must be one of brief|full", 2, {
+      flag: "--depth",
+      recovery: { normalized_args: ["context", "--depth", "invalid"], provided_fields: ["--depth"], allowed_values: ["brief", "full"] },
+    });
+    expect(declared.examples).toEqual(contractGuidance);
+    expect(declared.recovery?.allowed_values).toEqual(["brief", "full"]);
   });
 
   it("does not identify a preceding global flag as an invalid value surface", () => {

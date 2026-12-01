@@ -1846,6 +1846,34 @@ back to the registered description), so agents never need a generic
 `Inspect flags.` placeholder. Request heavier command-specific flags or schemas
 only after selecting the exact path.
 
+A command-scoped contract lists two row sets: `flags`, the options the command
+declares, and `inherited_flags`, the host flags it accepts from the root program,
+each marked `owner: "host"`
+([pm-6vk110](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6vk110.toon),
+tracker record excluded from npm). A core command inherits `--json`, `--quiet`,
+`--pm-path`, `--no-extensions` and the other reserved host flags; the read-output
+controls (`--output-include`, `--output-limit`, `--output-budget`,
+`--output-session`, `--output-cursor`, `--output-row-contract`) appear only on
+read surfaces, because every other core command refuses them with
+`read_output_surface_unsupported`. A host flag the command declares itself, such
+as `close --author`, stays in `flags`. `pm help <command> --json` lists the same
+rows as `inherited_options`. An unscoped catalog omits the core rows instead of
+repeating them on every command and says so in
+`core_inherited_flags_omitted_reason`.
+
+Executable subcommands have their own entries, so `pm contracts --command "files
+discover"` and `pm contracts --command "files lookup"` publish exactly the flags
+those parsers accept, and the `files` entry lists only what `pm files <id>`
+accepts. A census over the command tree fails when an executable command has no
+entry, or when a contract row and the parser disagree
+([pm-9ke7h9](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-9ke7h9.toon),
+tracker record excluded from npm). An invalid-value refusal offers an executable
+retry only when it can bind the refused flag, from the producer's field or the one
+supplied flag its message names, and rewrites only that flag's value; a missing or
+ambiguous binding withholds the retry and keeps the help and contract guidance
+([pm-s1fw0x](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-s1fw0x.toon),
+tracker record excluded from npm).
+
 ## Completion
 
 `pm completion` is provided by the optional `guide-shell` package (`pm package install guide-shell --project`).

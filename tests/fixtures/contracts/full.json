@@ -1462,6 +1462,48 @@
     },
     {
       "aliases": [
+        "files discover"
+      ],
+      "canonical": "item files discover",
+      "contracts": [
+        {
+          "alias": "files discover",
+          "canonical": "item files discover",
+          "canonical_argv": [
+            "item",
+            "files",
+            "discover"
+          ],
+          "hidden": true,
+          "lifecycle": "permanent",
+          "owner": "pm-yql1",
+          "registration": "bootstrap"
+        }
+      ]
+    },
+    {
+      "aliases": [
+        "files lookup"
+      ],
+      "canonical": "item files lookup",
+      "contracts": [
+        {
+          "alias": "files lookup",
+          "canonical": "item files lookup",
+          "canonical_argv": [
+            "item",
+            "files",
+            "lookup"
+          ],
+          "hidden": true,
+          "lifecycle": "permanent",
+          "owner": "pm-yql1",
+          "registration": "bootstrap"
+        }
+      ]
+    },
+    {
+      "aliases": [
         "learnings",
         "learning"
       ],
@@ -2138,6 +2180,8 @@
           "extension reload",
           "extension uninstall",
           "files",
+          "files discover",
+          "files lookup",
           "focus",
           "gc",
           "get",
@@ -2168,6 +2212,8 @@
           "item docs",
           "item duplicates",
           "item files",
+          "item files discover",
+          "item files lookup",
           "item learnings",
           "item mutate",
           "item notes",
@@ -5022,22 +5068,92 @@
           "flag": "--full-history"
         },
         {
-          "flag": "--scope"
+          "flag": "--author"
         },
         {
-          "flag": "--limit"
+          "flag": "--message"
         },
         {
-          "flag": "--offset"
+          "flag": "--force"
         },
         {
-          "flag": "--no-truncate"
+          "aliases": [
+            "--format"
+          ],
+          "flag": "--output-format",
+          "reservation_scope": "inherited",
+          "value_name": "toon|json"
+        }
+      ],
+      "provider": "core"
+    },
+    {
+      "command": "files discover",
+      "flags": [
+        {
+          "flag": "--apply",
+          "value_type": "boolean"
         },
         {
-          "flag": "--strict-read"
+          "flag": "--note"
         },
         {
-          "flag": "--explain"
+          "flag": "--append-stable",
+          "value_type": "boolean"
+        },
+        {
+          "flag": "--author"
+        },
+        {
+          "flag": "--message"
+        },
+        {
+          "flag": "--force",
+          "value_type": "boolean"
+        },
+        {
+          "aliases": [
+            "--format"
+          ],
+          "flag": "--output-format",
+          "reservation_scope": "inherited",
+          "value_name": "toon|json"
+        }
+      ],
+      "provider": "core"
+    },
+    {
+      "command": "files lookup",
+      "flags": [
+        {
+          "flag": "--scope",
+          "value_name": "scope",
+          "values": [
+            "project",
+            "global"
+          ]
+        },
+        {
+          "flag": "--limit",
+          "value_name": "n",
+          "value_type": "number"
+        },
+        {
+          "flag": "--offset",
+          "value_name": "n",
+          "value_type": "number"
+        },
+        {
+          "flag": "--no-truncate",
+          "value_type": "boolean"
+        },
+        {
+          "flag": "--strict-read",
+          "value_type": "boolean"
+        },
+        {
+          "flag": "--explain",
+          "value_type": "boolean"
         },
         {
           "flag": "--lines",
@@ -5047,15 +5163,6 @@
           "flag": "--decision-depth",
           "value_name": "n",
           "value_type": "number"
-        },
-        {
-          "flag": "--author"
-        },
-        {
-          "flag": "--message"
-        },
-        {
-          "flag": "--force"
         },
         {
           "aliases": [
@@ -6391,22 +6498,92 @@
           "flag": "--full-history"
         },
         {
-          "flag": "--scope"
+          "flag": "--author"
         },
         {
-          "flag": "--limit"
+          "flag": "--message"
         },
         {
-          "flag": "--offset"
+          "flag": "--force"
         },
         {
-          "flag": "--no-truncate"
+          "aliases": [
+            "--format"
+          ],
+          "flag": "--output-format",
+          "reservation_scope": "inherited",
+          "value_name": "toon|json"
+        }
+      ],
+      "provider": "core"
+    },
+    {
+      "command": "item files discover",
+      "flags": [
+        {
+          "flag": "--apply",
+          "value_type": "boolean"
         },
         {
-          "flag": "--strict-read"
+          "flag": "--note"
         },
         {
-          "flag": "--explain"
+          "flag": "--append-stable",
+          "value_type": "boolean"
+        },
+        {
+          "flag": "--author"
+        },
+        {
+          "flag": "--message"
+        },
+        {
+          "flag": "--force",
+          "value_type": "boolean"
+        },
+        {
+          "aliases": [
+            "--format"
+          ],
+          "flag": "--output-format",
+          "reservation_scope": "inherited",
+          "value_name": "toon|json"
+        }
+      ],
+      "provider": "core"
+    },
+    {
+      "command": "item files lookup",
+      "flags": [
+        {
+          "flag": "--scope",
+          "value_name": "scope",
+          "values": [
+            "project",
+            "global"
+          ]
+        },
+        {
+          "flag": "--limit",
+          "value_name": "n",
+          "value_type": "number"
+        },
+        {
+          "flag": "--offset",
+          "value_name": "n",
+          "value_type": "number"
+        },
+        {
+          "flag": "--no-truncate",
+          "value_type": "boolean"
+        },
+        {
+          "flag": "--strict-read",
+          "value_type": "boolean"
+        },
+        {
+          "flag": "--explain",
+          "value_type": "boolean"
         },
         {
           "flag": "--lines",
@@ -6416,15 +6593,6 @@
           "flag": "--decision-depth",
           "value_name": "n",
           "value_type": "number"
-        },
-        {
-          "flag": "--author"
-        },
-        {
-          "flag": "--message"
-        },
-        {
-          "flag": "--force"
         },
         {
           "aliases": [
@@ -14478,6 +14646,60 @@
       "budget": {
         "allows_unbounded_opt_out": true,
         "budget_class": "mutation",
+        "command": "files discover",
+        "default_max_estimated_tokens": 2000,
+        "default_max_estimated_tokens_by_format": {
+          "json": 3000,
+          "toon": 2000
+        },
+        "degradation_ladder": [
+          "full",
+          "compact",
+          "brief",
+          "summary",
+          "counts"
+        ],
+        "token_estimate": "ceil(utf8_bytes / 4)"
+      },
+      "envelope": {
+        "cardinality": "none",
+        "command": "files discover",
+        "format_flag": "--json",
+        "kind": "diagnostic",
+        "wrapper_key": null
+      }
+    },
+    {
+      "budget": {
+        "allows_unbounded_opt_out": true,
+        "budget_class": "mutation",
+        "command": "files lookup",
+        "default_max_estimated_tokens": 2000,
+        "default_max_estimated_tokens_by_format": {
+          "json": 3000,
+          "toon": 2000
+        },
+        "degradation_ladder": [
+          "full",
+          "compact",
+          "brief",
+          "summary",
+          "counts"
+        ],
+        "token_estimate": "ceil(utf8_bytes / 4)"
+      },
+      "envelope": {
+        "cardinality": "none",
+        "command": "files lookup",
+        "format_flag": "--json",
+        "kind": "diagnostic",
+        "wrapper_key": null
+      }
+    },
+    {
+      "budget": {
+        "allows_unbounded_opt_out": true,
+        "budget_class": "mutation",
         "command": "focus",
         "default_max_estimated_tokens": 2000,
         "default_max_estimated_tokens_by_format": {
@@ -15279,6 +15501,60 @@
       "envelope": {
         "cardinality": "none",
         "command": "item files",
+        "format_flag": "--json",
+        "kind": "diagnostic",
+        "wrapper_key": null
+      }
+    },
+    {
+      "budget": {
+        "allows_unbounded_opt_out": true,
+        "budget_class": "mutation",
+        "command": "item files discover",
+        "default_max_estimated_tokens": 2000,
+        "default_max_estimated_tokens_by_format": {
+          "json": 3000,
+          "toon": 2000
+        },
+        "degradation_ladder": [
+          "full",
+          "compact",
+          "brief",
+          "summary",
+          "counts"
+        ],
+        "token_estimate": "ceil(utf8_bytes / 4)"
+      },
+      "envelope": {
+        "cardinality": "none",
+        "command": "item files discover",
+        "format_flag": "--json",
+        "kind": "diagnostic",
+        "wrapper_key": null
+      }
+    },
+    {
+      "budget": {
+        "allows_unbounded_opt_out": true,
+        "budget_class": "mutation",
+        "command": "item files lookup",
+        "default_max_estimated_tokens": 2000,
+        "default_max_estimated_tokens_by_format": {
+          "json": 3000,
+          "toon": 2000
+        },
+        "degradation_ladder": [
+          "full",
+          "compact",
+          "brief",
+          "summary",
+          "counts"
+        ],
+        "token_estimate": "ceil(utf8_bytes / 4)"
+      },
+      "envelope": {
+        "cardinality": "none",
+        "command": "item files lookup",
         "format_flag": "--json",
         "kind": "diagnostic",
         "wrapper_key": null
@@ -18611,12 +18887,32 @@
         "json": 3000,
         "toon": 2000
       },
+      "intent": "Link files.",
+      "intent_source": "command"
+    },
+    {
+      "command": "files discover",
+      "default_max_estimated_tokens": 2000,
+      "default_max_estimated_tokens_by_format": {
+        "json": 3000,
+        "toon": 2000
+      },
+      "intent": "Run files discover.",
+      "intent_source": "generated"
+    },
+    {
+      "command": "files lookup",
+      "default_max_estimated_tokens": 2000,
+      "default_max_estimated_tokens_by_format": {
+        "json": 3000,
+        "toon": 2000
+      },
       "flags": [
         "--limit",
         "--offset"
       ],
-      "intent": "Link files.",
-      "intent_source": "command"
+      "intent": "Run files lookup.",
+      "intent_source": "generated"
     },
     {
       "command": "focus",
@@ -18972,12 +19268,32 @@
         "json": 3000,
         "toon": 2000
       },
+      "intent": "Link files.",
+      "intent_source": "command"
+    },
+    {
+      "command": "item files discover",
+      "default_max_estimated_tokens": 2000,
+      "default_max_estimated_tokens_by_format": {
+        "json": 3000,
+        "toon": 2000
+      },
+      "intent": "Run item files discover.",
+      "intent_source": "generated"
+    },
+    {
+      "command": "item files lookup",
+      "default_max_estimated_tokens": 2000,
+      "default_max_estimated_tokens_by_format": {
+        "json": 3000,
+        "toon": 2000
+      },
       "flags": [
         "--limit",
         "--offset"
       ],
-      "intent": "Link files.",
-      "intent_source": "command"
+      "intent": "Run item files lookup.",
+      "intent_source": "generated"
     },
     {
       "command": "item learnings",
@@ -21564,6 +21880,8 @@
     "extension reload",
     "extension uninstall",
     "files",
+    "files discover",
+    "files lookup",
     "focus",
     "gc",
     "get",
@@ -21594,6 +21912,8 @@
     "item docs",
     "item duplicates",
     "item files",
+    "item files discover",
+    "item files lookup",
     "item learnings",
     "item mutate",
     "item notes",
@@ -21773,6 +22093,7 @@
       "token_budget": 1800
     }
   ],
+  "core_inherited_flags_omitted_reason": "command_scoped; core rows list inherited host flags for pm contracts --command <command> --flags-only --json",
   "diagnostic_output_contracts": [
     {
       "corrective_action_paths": [
@@ -46019,6 +46340,14 @@
         "modes": []
       },
       {
+        "command": "files discover",
+        "modes": []
+      },
+      {
+        "command": "files lookup",
+        "modes": []
+      },
+      {
         "command": "get",
         "modes": [
           "full"
@@ -46080,6 +46409,14 @@
       },
       {
         "command": "item files",
+        "modes": []
+      },
+      {
+        "command": "item files discover",
+        "modes": []
+      },
+      {
+        "command": "item files lookup",
         "modes": []
       },
       {
