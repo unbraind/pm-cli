@@ -1855,8 +1855,13 @@ tracker record excluded from npm). A core command inherits `--json`, `--quiet`,
 controls (`--output-include`, `--output-limit`, `--output-budget`,
 `--output-session`, `--output-cursor`, `--output-row-contract`) appear only on
 read surfaces, because every other core command refuses them with
-`read_output_surface_unsupported`, and `--expect-hash` appears only on commands
-that write items (`expect_hash_requires_mutation` refuses it elsewhere). A host
+`read_output_surface_unsupported`. `--expect-hash` follows the runtime's
+admission rule: it is omitted and refused with `expect_hash_requires_mutation`
+on reads, the static package inventory and read-only subcommands such as
+`files lookup`; native mutations that write no existing item (`config`, `gc`,
+`profile`) still admit it for now, and refusing them there is pending
+([pm-oehf5s](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-oehf5s.toon),
+tracker record excluded from npm). A host
 flag the command publishes itself, such as `close --author` or an
 `--output-format` encoding row, stays in `flags` and is not repeated. Under the
 default output budget a command-scoped contract keeps every declared flag and

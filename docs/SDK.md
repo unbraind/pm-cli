@@ -3560,7 +3560,9 @@ Core commands publish the same split when the request names one command, with
 `--no-extensions` included (a core command survives it), the read-output
 controls only on read surfaces (on the `package`, `packages` and `extension`
 roots only with `--catalog`),
-and `--expect-hash` only where the command writes items
+and `--expect-hash` where the runtime admits it (not on reads, the static
+inventory or read-only subcommands; native mutations that write no existing
+item still admit it until pm-oehf5s lands)
 ([pm-6vk110](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6vk110.toon),
 tracker record excluded from npm).
 For an extension command the inherited set is derived from the reserved
