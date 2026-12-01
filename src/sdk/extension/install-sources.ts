@@ -7,8 +7,11 @@ import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { Readable, Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { createGunzip } from "node:zlib";
 import npa from "npm-package-arg";
 import { extract as extractTar, list as listTar, type ReadEntry } from "tar";
 import { collectPackageExtensionDirectories } from "../../core/packages/manifest.js";
@@ -30,6 +33,8 @@ const LOCAL_PACKAGE_ARCHIVE_LIMITS = {
   maxExpandedBytes: 256 * 1024 * 1024,
   maxEntryBytes: 64 * 1024 * 1024,
 } as const;
+/** Expanded bytes allowed per compressed byte, judged over the whole archive. */
+const LOCAL_PACKAGE_ARCHIVE_MAX_DECOMPRESSION_RATIO = 100;
 let bundledPackageAliasesCache: { key: string; aliases: string[] } | undefined;
 
 interface LocalPackageArchiveLimits {
@@ -985,6 +990,79 @@ function validateLocalPackageArchiveEntry(
   }
 }
 
+/**
+ * Read a local package archive once through one handle, so validation and
+ * extraction judge the same bytes, and the byte limit holds for the bytes read
+ * rather than for a size observed before a concurrent write.
+ */
+async function readLocalPackageArchive(
+  archivePath: string,
+  maxArchiveBytes: number,
+): Promise<Uint8Array> {
+  const handle = await fs.open(archivePath, "r");
+  try {
+    const { size } = await handle.stat();
+    if (size > maxArchiveBytes) {
+      failLocalPackageArchive(
+        `Local package archive exceeds the ${maxArchiveBytes} archive byte limit.`,
+      );
+    }
+    const bytes = await handle.readFile();
+    if (bytes.length !== size) {
+      failLocalPackageArchive(
+        "Local package archive changed while it was being read.",
+      );
+    }
+    return bytes;
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Require one complete gzip stream within the decompression ratio. tar 8 stops
+ * at the tar end marker and cancels decompression before gzip checks its CRC
+ * and length, so without this pass an archive missing its gzip footer would
+ * install; tar 7 refused it.
+ */
+async function verifyLocalPackageArchiveCompression(
+  archive: Uint8Array,
+): Promise<void> {
+  if (archive[0] !== 0x1f || archive[1] !== 0x8b) {
+    failLocalPackageArchive(
+      "Local package archive is not gzip-compressed; npm package archives are gzip .tgz files.",
+    );
+  }
+  const maxDecompressedBytes =
+    archive.length * LOCAL_PACKAGE_ARCHIVE_MAX_DECOMPRESSION_RATIO;
+  let decompressedBytes = 0;
+  try {
+    await pipeline(
+      Readable.from([archive]),
+      createGunzip(),
+      new Writable({
+        write(chunk: Buffer, _encoding, callback) {
+          decompressedBytes += chunk.length;
+          callback(
+            decompressedBytes > maxDecompressedBytes
+              ? new RangeError("decompression ratio exceeded")
+              : null,
+          );
+        },
+      }),
+    );
+  } catch (error: unknown) {
+    if (decompressedBytes > maxDecompressedBytes) {
+      failLocalPackageArchive(
+        `Local package archive exceeds the ${LOCAL_PACKAGE_ARCHIVE_MAX_DECOMPRESSION_RATIO}x decompression ratio.`,
+      );
+    }
+    failLocalPackageArchive(
+      `Local package archive is not one complete gzip stream (${String(error)}).`,
+    );
+  }
+}
+
 /** Validate and extract one local npm package archive into an isolated temporary root. */
 async function extractLocalPackageArchive(
   archivePath: string,
@@ -995,12 +1073,11 @@ async function extractLocalPackageArchive(
   version?: string;
   cleanup: () => Promise<void>;
 }> {
-  const archiveStats = await fs.stat(archivePath);
-  if (archiveStats.size > limits.maxArchiveBytes) {
-    failLocalPackageArchive(
-      `Local package archive exceeds the ${limits.maxArchiveBytes} archive byte limit.`,
-    );
-  }
+  const archive = await readLocalPackageArchive(
+    archivePath,
+    limits.maxArchiveBytes,
+  );
+  await verifyLocalPackageArchiveCompression(archive);
   const tempRoot = await fs.mkdtemp(
     path.join(os.tmpdir(), "pm-local-package-archive-"),
   );
@@ -1009,10 +1086,14 @@ async function extractLocalPackageArchive(
   const state = { entries: 0, expandedBytes: 0, packageJsonEntries: 0 };
   let validationError: unknown;
   try {
+    // Both passes read the one validated snapshot: file names the archive only
+    // (tar 8), and the ratio is judged against the whole compressed input
+    // rather than against the chunks read so far.
     await listTar({
+      input: archive,
       file: archivePath,
       strict: true,
-      maxDecompressionRatio: 100,
+      maxDecompressionRatio: LOCAL_PACKAGE_ARCHIVE_MAX_DECOMPRESSION_RATIO,
       onEntry: (entry) => {
         if (validationError !== undefined) return;
         try {
@@ -1029,6 +1110,7 @@ async function extractLocalPackageArchive(
       );
     }
     await extractTar({
+      input: archive,
       file: archivePath,
       cwd: extractDirectory,
       strict: true,
@@ -1037,7 +1119,7 @@ async function extractLocalPackageArchive(
       noMtime: true,
       unlink: true,
       maxDepth: 64,
-      maxDecompressionRatio: 100,
+      maxDecompressionRatio: LOCAL_PACKAGE_ARCHIVE_MAX_DECOMPRESSION_RATIO,
     });
     const packageRoot = path.join(extractDirectory, "package");
     const packageJsonPath = path.join(packageRoot, "package.json");

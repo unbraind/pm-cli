@@ -278,12 +278,25 @@ hours of publication, before any daily release could carry it.
   never reached. The gate never waives a package that the published artifact
   installs, so the fix is the major upgrade. tar 8 has no dependencies, which
   removes five packages from the staged runtime closure, and it requires
-  Node.js 22, which pm-cli already does. PAX and GNU long-name headers are
-  applied to the entry they describe and are no longer surfaced, so the entry
-  validator dropped its metadata-entry skip. A real archive whose long path
-  forces a PAX header is now pinned to count one entry per filesystem entry.
-  The built CLI installs such an archive and refuses an escaping one under
-  both Node.js and Bun.
+  Node.js 22, which pm-cli already does. tar 8 removed the `ReadEntry.meta`
+  property. Like tar 7's parser, it applies PAX and GNU long-name headers to
+  the entry they describe instead of reporting them as entries, so the
+  validator's metadata-entry skip was dead code. A real archive whose long
+  path forces a PAX header pins the unchanged count of one entry per
+  filesystem entry.
+
+  Two tar 8 behaviors need explicit handling. First, it stops at the tar end
+  marker and cancels decompression before gzip checks its CRC and length, so
+  an archive missing its gzip footer would install; tar 7 refused it. Second,
+  it judges `maxDecompressionRatio` against the compressed bytes read so far.
+  A valid archive with compressible content ahead of incompressible content
+  could therefore exceed the ratio early. The archive is now read once,
+  through one file handle, within the archive byte limit. It must be gzip, and
+  it must decompress completely within 100 times its size. The validating
+  `list()` and the `extract()` both read that one snapshot. This also removes
+  the gap in which `extract()` re-read a file that `list()` had already
+  validated. The built CLI installs a long-path archive and refuses an
+  escaping one under both Node.js and Bun.
 
 ## CodSpeed 6.1.0 patch
 

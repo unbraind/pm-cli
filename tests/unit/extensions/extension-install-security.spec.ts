@@ -10,6 +10,8 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { create as createTar, list as listTar } from "tar";
@@ -517,6 +519,58 @@ describe("local npm package archives", () => {
         limits(fileSystemEntries - 1),
       ),
     ).rejects.toThrow(/entry limit/);
+  });
+
+  it("requires one complete gzip stream and judges the decompression ratio over the whole archive", async () => {
+    const { archive, root } = await createPackageArchive();
+    const bytes = await readFile(archive);
+    const extract = (file: string) =>
+      _testOnlyInstallSources.extractLocalPackageArchive(file);
+
+    // tar 8 stops at the tar end marker before gzip checks its footer; tar 7 refused this copy.
+    const truncated = path.join(root, "truncated-footer.tgz");
+    await writeFile(truncated, bytes.subarray(0, bytes.length - 8));
+    await expect(extract(truncated)).rejects.toThrow(
+      /not one complete gzip stream/,
+    );
+
+    const plain = path.join(root, "plain.tgz");
+    await createTar({ cwd: root, file: plain }, ["package"]);
+    await expect(extract(plain)).rejects.toThrow(/not gzip-compressed/);
+    const halfMagic = path.join(root, "half-magic.tgz");
+    await writeFile(halfMagic, Buffer.from([0x1f, 0x00, 0x00, 0x00]));
+    await expect(extract(halfMagic)).rejects.toThrow(/not gzip-compressed/);
+
+    const { archive: bomb } = await createPackageArchive(async (packageRoot) => {
+      await writeFile(path.join(packageRoot, "zeros.bin"), Buffer.alloc(4 * 1024 * 1024));
+    });
+    await expect(extract(bomb)).rejects.toThrow(/100x decompression ratio/);
+
+    // Compressible text before incompressible bytes: well under 100x overall, but over
+    // 100x within the first compressed chunks, which tar 8 refuses when it reads a file.
+    const { archive: mixed } = await createPackageArchive(async (packageRoot) => {
+      await writeFile(path.join(packageRoot, "a-text.txt"), "abcdefgh".repeat(1024 * 1024));
+      await writeFile(path.join(packageRoot, "b-random.bin"), randomBytes(1024 * 1024));
+    });
+    const installed = await extract(mixed);
+    expect(installed.package).toBe("@example/pm-archive-demo");
+    await installed.cleanup();
+  });
+
+  it("refuses an archive whose bytes change between the size check and the read", async () => {
+    const { archive } = await createPackageArchive();
+    const open = vi.spyOn(fs, "open").mockResolvedValueOnce({
+      stat: async () => ({ size: 10 }),
+      readFile: async () => Buffer.alloc(11),
+      close: async () => {},
+    } as never);
+    try {
+      await expect(
+        _testOnlyInstallSources.extractLocalPackageArchive(archive),
+      ).rejects.toThrow(/changed while it was being read/);
+    } finally {
+      open.mockRestore();
+    }
   });
 
   it("enforces entry and expanded-byte limits before extraction", async () => {

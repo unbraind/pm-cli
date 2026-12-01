@@ -6,26 +6,30 @@ status: closed
 priority: 0
 tags[5]: "area:extensions","area:release",dependencies,security,supply-chain
 created_at: "2026-12-01T19:55:18.595Z"
-updated_at: "2026-12-01T20:33:49.030Z"
-closed_at: "2026-12-01T20:33:47.502Z"
-completed_at: "2026-12-01T20:33:47.502Z"
+updated_at: "2026-12-01T21:15:10.310Z"
+closed_at: "2026-12-01T21:15:09.472Z"
+completed_at: "2026-12-01T21:15:09.472Z"
 author: "harness:claude-code"
 estimated_minutes: 90
-acceptance_criteria: "package.json pins tar 8.0.4 and runtime-dependencies.json is re-applied, so runtime-lock check passes and the closure drops tar 7's five dependencies; install-sources.ts compiles against tar 8 types (no ReadEntry.meta, onEntry spelled canonically); a real archive whose long path forces a PAX header extracts with the entry count equal to its filesystem entries and fails at one entry fewer; the dependency advisory gate, the package artifact gate and the extension install specs pass; the built CLI installs a local .tgz and refuses an escaping archive under both Node and Bun."
+acceptance_criteria: "package.json pins tar 8.0.4 and runtime-dependencies.json is re-applied, so runtime-lock check passes and the closure drops tar 7's five dependencies; install-sources.ts compiles against tar 8 types (no ReadEntry.meta, onEntry spelled canonically); a real archive whose long path forces a PAX header extracts with the entry count equal to its filesystem entries and fails at one entry fewer; tar 7's refusals and acceptances are kept: an archive missing its gzip footer is refused, a non-gzip archive is refused, the decompression ratio is judged over the whole archive so a valid archive with compressible content first still installs, and list() and extract() read one bounded snapshot of the file; the dependency advisory gate, the package artifact gate and the extension install specs pass; the built CLI installs a local .tgz and refuses a truncated or escaping archive under both Node and Bun."
 parent: pm-qwoy
 risk: medium
 confidence: high
-resolution: "package.json pins tar 8.0.4 and runtime-dependencies.json is re-applied (34 runtime packages; tar 7's minipass, minizlib, chownr, yallist and @isaacs/fs-minipass are gone). install-sources.ts drops the ReadEntry.meta skip, which tar 8 removed because PAX and GNU long-name headers are applied to the entry they describe, and spells the list() callback onEntry. The synthetic meta-entry assertion is replaced by a real-archive spec: a long path that forces a PAX header extracts at an entry limit equal to the filesystem entry count and fails at one fewer. docs/DEVELOPMENT_DEPENDENCY_SECURITY.md records the advisory and the migration."
-expected_result: "tar 8.0.4 is the only tar in the lockfile and runtime closure, the advisory gate passes, and local archive installs behave the same on Node and Bun"
-actual_result: "pnpm why tar -r lists only 8.0.4; runtime-lock check and the package artifact gate pass (distribution 18,625,283 bytes); linked tests pass (extension-install-security, runtime-lock and package-distribution specs, 73 tests; advisory gate verdict pass over 520 packages); the coverage suite passes at 100/100/100/100 and pnpm quality:static passes end to end. The built CLI installs an npm-packed extension with a 134-character file name and refuses an archive containing package/../escape.txt (exit 2, nothing written outside) on node v26.13.1 and bun 1.4.3"
+resolution: "package.json pins tar 8.0.4 and runtime-dependencies.json is re-applied (34 runtime packages; tar 7's minipass, minizlib, chownr, yallist and @isaacs/fs-minipass are gone). install-sources.ts drops the dead ReadEntry.meta skip (tar 8 removed the property; both versions consume PAX and GNU long-name headers as metadata) and spells the list() callback onEntry. Review fixes keep tar 7's verdicts: the archive is read once through one handle within the byte limit, must be gzip and must decompress completely within 100 times its size (a missing footer fails as it did under tar 7), and list() and extract() both read that one snapshot, so the ratio is judged over the whole archive and extract() cannot read bytes list() did not validate. Specs pin the PAX entry count, the truncated footer, non-gzip input, the bomb, the mixed archive and a size change during the read. docs/DEVELOPMENT_DEPENDENCY_SECURITY.md records the advisory and the migration."
+expected_result: "tar 8.0.4 is the only tar in the lockfile and runtime closure, the advisory gate passes, local archive installs accept and refuse what they did under tar 7, and Node and Bun behave the same"
+actual_result: "pnpm why tar -r lists only 8.0.4; runtime-lock check and the package artifact gate pass; linked tests pass (extension-install-security, runtime-lock and package-distribution specs; advisory gate verdict pass over 520 packages); the coverage suite passes at 100/100/100/100 with 14,624 tests; negative controls fail the new specs when the gzip verification or the snapshot input is removed. Built CLI on node v26.13.1 and bun 1.4.3: a packed extension with a 134-character file name installs (exit 0); a copy missing its gzip footer is refused as not one complete gzip stream (exit 2); an archive with package/../escape.txt is refused (exit 2) and nothing is written outside"
 dependencies[5]{id,kind,created_at,author,source_kind,author_source}:
   pm-3mdmtd,related,"2026-12-01T19:55:18.595Z","harness:claude-code","cli:create:dep",detected
   pm-64yye3,related,"2026-12-01T19:55:18.595Z","harness:claude-code","cli:create:dep",detected
   pm-6ixn,implements,"2026-12-01T19:55:18.595Z","harness:claude-code","cli:create:dep",detected
   pm-7zs0,related,"2026-12-01T19:55:18.595Z","harness:claude-code","cli:create:dep",detected
   pm-rnrefn,related,"2026-12-01T19:55:18.595Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2026-12-01T19:55:33.007Z","harness:claude-code","Evidence 2026-12-01 ~19:55Z: (1) Typecheck: only error against tar 8 was install-sources.ts TS2339 'meta' does not exist on ReadEntry; removed the guard and renamed onReadEntry to onEntry; pnpm typecheck (all four tsconfigs) passes. (2) A tar 8 probe confirmed a 151-character path is written with a PAX header that list() applies to the entry (entry.extended set) and never surfaces: three entries for a directory plus two files. The old spec fed a synthetic { meta: true } entry; it is replaced by a real-archive spec that pins the entry count to the filesystem count and fails at one fewer. (3) node scripts/release/runtime-lock.mjs apply: 34 runtime packages, tar's five v7 dependencies gone. pnpm quality:package-artifact passes: distribution 18,625,283 bytes under the 20,000,000 ceiling. (4) Built-CLI E2E in sandboxed trackers (PM_PATH/PM_GLOBAL_PATH under the scratch directory, telemetry disabled): an npm-packed extension with a 134-character file name installs and lists on node v26.13.1 and bun 1.4.3, and the long file is extracted; a python-crafted archive with package/../escape.txt is refused on both runtimes with 'Local package archive contains an escaping path' (exit 2) and nothing is written outside. (5) pnpm quality:dependencies passes: advisory gate verdict pass over 520 packages."
+  "2026-12-01T20:51:21.846Z","harness:claude-code","Codex review of PR #1809 (gpt-6.2-sol, xhigh), reproduced 2026-12-01 in a scratch harness against tar 7.5.23 and 8.0.4 on node v26.13.1 and bun 1.4.3: (P2) a .tgz with its 8-byte gzip footer removed is refused by tar 7 (Z_BUF_ERROR unexpected end of file) but listed and extracted by tar 8, which stops at the tar end marker and cancels decompression before gzip checks the CRC and length; (P2) a valid 1,061,539-byte archive holding 8 MiB of repetitive text before 1 MiB of random bytes installs under tar 7 but tar 8 refuses it reading from file (TAR_ABORT max decompression ratio exceeded: 101.00 > 100), because the running ratio is measured against the 64 KiB compressed chunks read so far; given the whole archive as input it passes. (P3) tar 7's parser also consumed PAX and GNU long-name headers as metadata, so the docs must say tar 8 removed the ReadEntry.meta property rather than that headers stopped being surfaced. Reopened to fix within this item: read the archive once through one file handle (bounded by the archive byte limit), require gzip and verify it through EOF under the same 100x ratio, then run list() and extract() over that one snapshot, which also closes the gap where extract() re-read the file after list() validated it."
+  "2026-12-01T20:55:08.308Z","harness:claude-code","Review fix, 2026-12-01 ~21:00Z. install-sources.ts now (1) reads the archive once through one file handle: it checks the handle's size against the archive byte limit and refuses when the bytes read differ from that size; (2) requires the gzip magic and decompresses the whole stream through EOF in a streaming pass that discards output, refusing above 100 times the compressed size, so a missing footer fails with zlib's unexpected end of file as it did under tar 7; (3) passes that snapshot as input to both list() and extract(), with file kept as the archive name, so tar 8 judges the ratio against the whole compressed input and extract() can no longer read bytes that list() did not validate. Specs: a truncated-footer copy, a plain tar named .tgz, a file with only the first magic byte, a 4 MiB zero-filled bomb and a mixed archive (8 MiB of repeated text before 1 MiB of random bytes) each behave as stated, and a handle whose read length differs from its stat size is refused. Negative controls: dropping the gzip verification fails the integrity spec; dropping input from both passes fails it on the mixed archive with TAR_ABORT. Built-CLI E2E on node v26.13.1 and bun 1.4.3: the valid packed extension installs (exit 0), the truncated copy is refused as not one complete gzip stream (exit 2), and the escaping archive is still refused (exit 2). Docs corrected per the P3 finding: tar 7 also consumed PAX and GNU long-name headers as metadata; tar 8 only removed the ReadEntry.meta property."
+learnings[1]{created_at,author,text}:
+  "2026-12-01T20:55:10.469Z","harness:claude-code","Upgrading a streaming archive library across a major: compare refusals, not just successes. tar 8 kept the option names and the happy path, but changed WHEN it stops reading (at the tar end marker, before the gzip footer) and HOW it measures the decompression ratio (running, per chunk read). Both are invisible to a success-path spec; a differential harness that runs the same crafted archives (truncated footer, early-compressible content, bomb) through the old and new versions on every runtime finds them in minutes. Reading untrusted input once into a bounded snapshot and handing that to every pass also removes validate-then-reread gaps."
 files[5]{path,scope}:
   package.json,project
   pnpm-lock.yaml,project
@@ -36,7 +40,7 @@ tests[3]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test tests/unit/extensions/extension-install-security.spec.ts tests/unit/scripts/runtime-lock.spec.ts tests/unit/scripts/package-distribution.spec.ts,project,"harness:claude-code","2026-12-01T19:55:32.026Z",local_mutation,fix/minimatch-advisories
   node scripts/release/dependency-advisories/gate.mjs,project,"harness:claude-code","2026-12-01T19:55:32.026Z",local_mutation,fix/minimatch-advisories
   node scripts/release/runtime-lock.mjs check,project,"harness:claude-code","2026-12-01T19:55:32.026Z",local_mutation,fix/minimatch-advisories
-test_runs[1]:
+test_runs[2]:
   - run_id: test-local-mx55idb2-eipw9h
     kind: test
     status: passed
@@ -50,15 +54,28 @@ test_runs[1]:
       node scripts/run-tests.mjs test tests/unit/extensions/extension-install-security.spec.ts tests/unit/scripts/runtime-lock.spec.ts tests/unit/scripts/package-distribution.spec.ts,schema,schema,source,local_source_ref
       node scripts/release/dependency-advisories/gate.mjs,schema,schema,source,local_source_ref
       node scripts/release/runtime-lock.mjs check,schema,schema,source,local_source_ref
+  - run_id: test-local-mx573xk8-i8ei6i
+    kind: test
+    status: passed
+    started_at: "2026-12-01T21:14:29.194Z"
+    finished_at: "2026-12-01T21:14:58.856Z"
+    recorded_at: "2026-12-01T21:14:58.856Z"
+    passed: 3
+    failed: 0
+    skipped: 0
+    executions[3]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test tests/unit/extensions/extension-install-security.spec.ts tests/unit/scripts/runtime-lock.spec.ts tests/unit/scripts/package-distribution.spec.ts,schema,schema,source,local_source_ref
+      node scripts/release/dependency-advisories/gate.mjs,schema,schema,source,local_source_ref
+      node scripts/release/runtime-lock.mjs check,schema,schema,source,local_source_ref
 docs[1]{path,scope}:
   docs/DEVELOPMENT_DEPENDENCY_SECURITY.md,project
-close_reason: tar 8.0.4 adopted in the runtime closure; the advisory gate passes again
+close_reason: tar 8.0.4 adopted in the runtime closure with tar 7's archive refusals kept; the advisory gate passes again
 escape_class: scanner_finding
 gate_evidence:
   disposition: gate_strengthened
   owner: pm-tiwlde
   gate_id: dependency-advisories
-  negative_control: "Run node scripts/release/dependency-advisories/gate.mjs with tar 7.5.23 resolved (main at 1ce339e59 after 2026-12-01T19:27Z): it refuses tar@7.5.23 for GHSA-25mm-r35j-6hgm; with tar 8.0.4 it returns verdict pass. In the spec, removing one slot from the entry limit makes the PAX-headed archive fail with the entry-limit refusal"
-  local_checks[4]: node scripts/release/dependency-advisories/gate.mjs,node scripts/run-tests.mjs test tests/unit/extensions/extension-install-security.spec.ts tests/unit/scripts/runtime-lock.spec.ts tests/unit/scripts/package-distribution.spec.ts,"pnpm quality:package-artifact",built-CLI local archive install and escape refusal under node and bun
+  negative_control: "Run node scripts/release/dependency-advisories/gate.mjs with tar 7.5.23 resolved (main at 1ce339e59 after 2026-12-01T19:27Z): it refuses tar@7.5.23 for GHSA-25mm-r35j-6hgm; with tar 8.0.4 it returns verdict pass. In extension-install-security.spec.ts, removing one slot from the entry limit makes the PAX-headed archive fail; dropping the gzip verification fails the integrity spec on the truncated-footer copy; dropping the snapshot input from both passes fails it on the mixed archive with TAR_ABORT"
+  local_checks[4]: node scripts/release/dependency-advisories/gate.mjs,node scripts/run-tests.mjs test tests/unit/extensions/extension-install-security.spec.ts tests/unit/scripts/runtime-lock.spec.ts tests/unit/scripts/package-distribution.spec.ts,"pnpm quality:package-artifact","built-CLI install of a valid, a truncated and an escaping archive under node and bun"
   hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""
