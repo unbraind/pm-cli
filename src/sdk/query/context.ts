@@ -638,9 +638,11 @@ function parseOutputFormat(
   if (!raw) return undefined;
   const normalized = raw.trim().toLowerCase();
   if (!CONTEXT_OUTPUT_VALUES.includes(normalized as ContextOutputFormat)) {
+    // The option key binds the refusal to --format for recovery (Codex review round 5 of PR #1807).
     throw new PmCliError(
       "Context format must be one of markdown|toon|json|ndjson",
       EXIT_CODE.USAGE,
+      { field: "format" },
     );
   }
   return normalized as ContextOutputFormat;

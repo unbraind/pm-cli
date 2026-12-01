@@ -124,6 +124,12 @@ describe("files lookup page counts", () => {
     expect(page.count).toBe(1);
   });
 
+  it("recounts a lookup cursor page by its row path even when an include dropped paths (Codex review round 5)", async () => {
+    const { sliceReadOutputRowCollection } = await import("../../../../src/sdk/read-output-rows.js");
+    const projected = sliceReadOutputRowCollection({ matches: [{ id: "a" }, { id: "b" }, { id: "c" }], count: 3, row_contract: { command: "files", row_keys: ["matches"] } }, "matches", 1);
+    expect(projected.count).toBe(2);
+  });
+
   it("keeps an extension count when matches is only an auxiliary array (Codex review round 4)", async () => {
     const { sliceReadOutputRowCollection } = await import("../../../../src/sdk/read-output-rows.js");
     const page = sliceReadOutputRowCollection(

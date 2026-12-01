@@ -43,6 +43,7 @@ import { redactGuidanceCredentials } from "./runtime/refusal-credential-redactio
 import { resolveInvocationCommandPath } from "./runtime/invocation-command-path.js";
 import { scanOptionTokens } from "./runtime/projection-retry.js";
 import { resolveSubcommandFlagContractsForCommand } from "../sdk/cli-contracts/flag-contracts.js";
+import { enrichCliFlagInvocationContracts } from "../sdk/flag-invocation-contracts.js";
 
 interface GuidanceMessage {
   sideEffects?: PmCliErrorContext["side_effects"];
@@ -1372,14 +1373,67 @@ function resolveEnumRetryBinding(
 }
 
 /**
- * Rewrite only the refused flag's own value operand with the first allowed
- * value, keeping tracker selectors and every other argument. Options are read
- * with the addressed command's arities, so a flag-looking value another option
- * consumed is not an occurrence, and nothing after a bare `--` is one. The
- * retry is withheld when the binding is missing or ambiguous: no refused flag,
- * an unreadable argv, the flag supplied more than once, a switch occurrence,
- * a spaced value that looks like an option, a structured operand, or a value
- * that is already allowed.
+ * Whether the parser-verified invocation contract says the refused flag takes
+ * a value although the retry scanner read it as a switch (a variadic such as
+ * context --section <value...>), and exactly one operand follows it, so the
+ * operand to rewrite is unambiguous (Codex review round 5).
+ */
+function takesSingleOperand(commandPath: string | undefined, flag: string, args: readonly string[], index: number): boolean {
+  const takesValue = enrichCliFlagInvocationContracts(commandPath ?? "", resolveSubcommandFlagContractsForCommand(commandPath)).some(
+    (contract) => (contract.flag === flag || contract.aliases?.includes(flag) === true) && contract.takes_value,
+  );
+  const operand = args[index + 1];
+  const following = args[index + 2];
+  return takesValue && operand !== undefined && !operand.startsWith("-") && (following === undefined || following.startsWith("-"));
+}
+
+/** The refused flag's one value operand: where it sits, whether it is attached (`--flag=value`), and its text. */
+interface RefusedOperand {
+  index: number;
+  attached: boolean;
+  spelling: string;
+  value: string;
+}
+
+/**
+ * Locate the refused flag's single value operand. Options are read with the
+ * addressed command's arities, so a flag-looking value another option
+ * consumed is not an occurrence, and nothing after a bare `--` is one. A
+ * variadic flag the scanner reads as a switch binds through its invocation
+ * contract when exactly one operand follows. Undefined when the argv is
+ * unreadable, the flag occurs more than once, or it carries no operand.
+ */
+function locateRefusedOperand(args: readonly string[], binding: EnumRetryBinding, refusedFlag: string): RefusedOperand | undefined {
+  const occurrences = [...(scanOptionTokens(args, binding.commandPath) ?? new Map())].filter(
+    ([index, option]) => args[index]!.split("=", 1)[0] === refusedFlag || option.flag === refusedFlag,
+  );
+  if (occurrences.length !== 1) return undefined;
+  const [index, option] = occurrences[0]!;
+  const attached = args[index]!.includes("=");
+  if (!attached && !option.consumesValue && !takesSingleOperand(binding.commandPath, refusedFlag, args, index)) return undefined;
+  const spelling = args[index]!.split("=", 1)[0]!;
+  const value = attached ? args[index]!.slice(spelling.length + 1) : args[index + 1];
+  // A value-taking flag that ends the argv has no operand to rewrite (CodeRabbit, cubic and Greptile review).
+  return value === undefined ? undefined : { index, attached, spelling, value };
+}
+
+/**
+ * Whether the operand can be replaced whole. A spaced value that looks like an
+ * option may be the next option, not the refused operand. A structured operand
+ * (key=value or key: value entries, a comma list, several lines) may hold the
+ * refused value in one field, so replacing it would discard the rest (Codex
+ * round 2, cubic round 3). A value already allowed is not the refused one.
+ */
+function isRewritableOperand(operand: RefusedOperand, allowedValues: readonly string[]): boolean {
+  return !(operand.value.startsWith("-") && !operand.attached) && !/[=,:\n]/u.test(operand.value) && !allowedValues.includes(operand.value);
+}
+
+/**
+ * Rewrite only the refused flag's own value operand with an allowed value
+ * (json when the invocation asks for JSON and the domain allows it, else the
+ * first), keeping tracker selectors and every other argument. The retry is
+ * withheld when the binding is missing or ambiguous (see locateRefusedOperand
+ * and isRewritableOperand).
  */
 function buildAllowedValueRetryCommand(
   recovery: PmCliErrorRecoveryPayload | undefined,
@@ -1387,31 +1441,14 @@ function buildAllowedValueRetryCommand(
   binding: EnumRetryBinding,
 ): string | undefined {
   const args = recovery?.normalized_args;
-  const replacement = allowedValues[0];
   const refusedFlag = binding.refusedFlag;
-  if (!Array.isArray(args) || refusedFlag === undefined || !replacement) {
-    return undefined;
-  }
-  const options = scanOptionTokens(args, binding.commandPath);
-  const occurrences = [...(options ?? new Map())].filter(
-    ([index, option]) => args[index]!.split("=", 1)[0] === refusedFlag || option.flag === refusedFlag,
-  );
-  if (occurrences.length !== 1) return undefined;
-  const [index, option] = occurrences[0]!;
-  const attached = args[index]!.includes("=");
-  if (!attached && !option.consumesValue) return undefined;
-  const spelling = args[index]!.split("=", 1)[0]!;
-  const value = attached ? args[index]!.slice(spelling.length + 1) : args[index + 1];
-  // A value-taking flag that ends the argv has no operand to rewrite (CodeRabbit, cubic and Greptile review).
-  if (value === undefined) return undefined;
-  // A spaced value that looks like an option may be the next option, not the refused operand. A structured
-  // operand (key=value or key: value entries, a comma list, several lines) may hold the refused value in one
-  // field, so replacing the whole operand would discard the rest (pm test --add command=npm test,...; Codex
-  // round 2, cubic round 3).
-  if ((!attached && value.startsWith("-")) || /[=,:\n]/u.test(value) || allowedValues.includes(value)) return undefined;
+  if (!Array.isArray(args) || refusedFlag === undefined || allowedValues.length === 0) return undefined;
+  const operand = locateRefusedOperand(args, binding, refusedFlag);
+  if (operand === undefined || !isRewritableOperand(operand, allowedValues)) return undefined;
+  const replacement = args.includes("--json") && allowedValues.includes("json") ? "json" : allowedValues[0]!;
   const nextArgs = [...args];
-  if (attached) nextArgs[index] = `${spelling}=${replacement}`;
-  else nextArgs[index + 1] = replacement;
+  if (operand.attached) nextArgs[operand.index] = `${operand.spelling}=${replacement}`;
+  else nextArgs[operand.index + 1] = replacement;
   return renderPmCommand(nextArgs);
 }
 

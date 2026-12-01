@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: context,recovery,sdk,ux
 created_at: "2026-11-09T17:08:57.119Z"
-updated_at: "2026-12-01T06:49:57.074Z"
+updated_at: "2026-12-01T07:14:34.055Z"
 closed_at: "2026-12-01T03:47:09.789Z"
 completed_at: "2026-12-01T03:47:09.789Z"
 author: "harness:codex"
@@ -24,7 +24,7 @@ dependencies[5]{id,kind,created_at,author,source_kind,author_source}:
   pm-qi7v2j,related,"2026-11-09T17:20:55.341Z","harness:codex","cli:update:dep",detected
   pm-c6urop,related,"2026-12-01T02:54:47.636Z","harness:claude-code","cli:update:dep",detected
   pm-7hkqz0,related,"2026-12-01T06:04:06.893Z","harness:claude-code","cli:update:dep",detected
-comments[8]{created_at,author,text}:
+comments[9]{created_at,author,text}:
   "2026-11-09T17:08:57.119Z","harness:codex","Duplicate check: live searches enum retry, recovery refused flag and buildAllowedValueRetryCommand plus open/in-progress inventories and full pm-ikv6m0 / pm-qi7v2j lineage reads. The shipped missing-option provenance and linked-test admission fixes remain intact. This distinct follow-up concerns generic enum example substitution when no explicit recovery domain is supplied; reuse open parent pm-f05lsg and link the historical provenance owner instead of reopening its shipped scope fix."
   "2026-11-09T17:10:31.571Z","harness:codex","Confirmed direct formatter reproduction after the declared-domain repair: no-domain normalized argv --pm-path /selected context --depth invalid and fields --pm-path,--depth still produce example pm --pm-path brief context --depth invalid. This owner remains open and unclaimed; no fix to that legacy branch is claimed in PR #1696. The active PR prevents the equivalent inference whenever complete or malformed producer domain metadata is supplied."
   "2026-12-01T02:46:45.921Z","harness:claude-code","Implementation note (2026-12-01): reproduced on the built 2026.11.30 CLI: pm --pm-path <tracker> context --depth invalid suggested pm --pm-path brief context --depth invalid --json, which points at a tracker named brief and keeps the invalid depth. buildAllowedValueRetryCommand (src/cli/error-guidance.ts) now takes the refused flag from resolveRefusalCandidateFlag, the resolver the refusal envelope already uses for its surface (producer flag or field, else the one supplied non-presentation flag the message names), through a shared refusalInvocationArgs helper. It rewrites only that flag's value operand (spaced or attached), and withholds the retry when the flag is missing, supplied twice, value-less, after a bare --, or already holds an allowed value. The withheld case keeps help plus pm contracts --command <the command> guidance (the command is now filled in when known). Producer side: list's sort and order refusals now carry field sort/order, so pm list --sort bogus keeps an executable retry instead of losing it. One existing spec (never exposes a global option value as the recovery command) had passed only because of this corruption; it now pins the intent from pm-c6urop (the help example resolves the command) and the exact repaired retries."
@@ -33,14 +33,18 @@ comments[8]{created_at,author,text}:
   "2026-12-01T06:04:06.242Z","harness:claude-code","Review round 3 on PR #1807, fixed on the branch: a value-taking flag that ends the argv (context --depth) no longer crashes the formatter; the retry is withheld. The test-link removal recorded a positional history patch (remove index 1, replace index 0 fields) that replays correctly but reads as a provenance rewrite; filed pm-7hkqz0 for identity-aware removal patches. Linked guidance specs re-run after the change and pass."
   "2026-12-01T06:29:43.060Z","harness:claude-code","Review round 3b on PR #1807, fixed on the branch: a quoted rejected value is never read as a flag name (pm aggregate --group-by=--limit --limit=2 suggested rewriting --limit), and aggregate's group-by refusal now carries its field; the withheld-retry contract example names a catalogued path (package init for package scaffold, context next for ctx next); a markdown-style key: value operand counts as structured."
   "2026-12-01T06:49:55.703Z","harness:claude-code","Review round 4 on PR #1807 (Codex), fixed on the branch: search --mode and list --format refusals carry their option keys, so their retries bind (pm search needle --mode bogus keeps an executable retry again); under --stream the list --format refusal names json alone, so the suggested retry streams."
-files[7]{path,scope}:
+  "2026-12-01T07:14:31.191Z","harness:claude-code","Review round 5 on PR #1807 (Codex), fixed on the branch: next and context --format refusals carry their option key; an invocation that asks for JSON keeps json when the domain allows it (pm next --format oops --json suggests pm context next --format json --json); a variadic flag the retry scanner reads as a switch (context --section <value...>) binds through the parser-verified invocation contract when exactly one operand follows; the command's own subcommand is named first for a flag moved onto it (files --scope names item files lookup)."
+files[10]{path,scope}:
   src/cli/error-guidance.ts,project
   src/cli/register-list-query.ts,project
   src/sdk/query/aggregate.ts,project
+  src/sdk/query/context.ts,project
   src/sdk/query/list.ts,project
+  src/sdk/query/next.ts,project
   src/sdk/query/search-contracts.ts,project
   tests/unit/cli/error-guidance.spec.ts,project
   tests/unit/cli/register-list-query.spec.ts,project
+  tests/unit/cli/unknown-option-scope-contract.spec.ts,project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test tests/unit/cli/error-guidance.spec.ts tests/unit/cli/cli-main-errors.spec.ts,project,"harness:claude-code","2026-12-01T03:44:25.856Z",local_mutation,feat/command-contract-fidelity
 test_runs[6]:

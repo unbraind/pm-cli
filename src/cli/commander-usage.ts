@@ -51,7 +51,7 @@ import { canonicalizeCommandSuggestions, rankCommandPaths, resolveMisnestedComma
 import { isCompatibleRecoveryFlag, renderMissingOptionRetry, resolveLifecycleVerbRecovery } from "../sdk/agent/command-recovery.js";
 import { resolvePmCommandScopeArgs } from "../sdk/command-line.js";
 import { attachOutputTokenAccounting } from "../sdk/output-token-accounting.js";
-import { findPmNamespacedCommand, resolvePmCommandAlias } from "../sdk/cli-contracts/command-aliases.js";
+import { findPmNamespacedCommand, resolvePmCommandAlias, resolvePmCommandOperation } from "../sdk/cli-contracts/command-aliases.js";
 import { redactRefusalArgv } from "./runtime/refusal-credential-redaction.js";
 import { redactUrlCredentialsInText } from "../sdk/command-line.js";
 import type { LinkedResourceValueListRecovery } from "./linked-resource-value-list.js";
@@ -522,7 +522,7 @@ function findOtherCommandsForFlag(
   }
   const normalizedCurrent = currentCommand?.trim().toLowerCase();
   const currentFlags = new Set(collectKnownLongFlags(normalizedCurrent));
-  return [...new Set(commands
+  return [...new Set([...sameFamilySubcommandsForFlag(unknownOption, normalizedCurrent), ...commands
     .filter((command) => command !== normalizedCurrent)
     .map((command) => ({
       command,
@@ -535,7 +535,23 @@ function findOtherCommandsForFlag(
         ? right.sharedFlagCount - left.sharedFlagCount
         : left.command.localeCompare(right.command),
     )
-    .map(({ command }) => resolvePmCommandAlias(command)?.canonical ?? command))];
+    .map(({ command }) => resolvePmCommandAlias(command)?.canonical ?? command)])];
+}
+
+/**
+ * The current command's own subcommands that declare the flag, canonical and
+ * first: a flag moved off a parent (files --scope) names its leaf (item files
+ * lookup) ahead of unrelated commands that share the spelling (Codex review
+ * round 5 of PR #1807).
+ */
+function sameFamilySubcommandsForFlag(unknownOption: string, currentCommand: string | undefined): string[] {
+  if (currentCommand === undefined) return [];
+  const root = resolvePmCommandOperation(currentCommand).split(" ", 1)[0];
+  const flag = normalizeLongFlag(unknownOption);
+  return listNestedSubcommandFlagContractPaths()
+    .filter((path) => path.split(" ", 1)[0] === root && collectKnownLongFlags(path).includes(flag))
+    .sort((left, right) => left.localeCompare(right))
+    .map((path) => resolvePmCommandAlias(path)?.canonical ?? path);
 }
 
 function rewriteUnknownOptionArgv(

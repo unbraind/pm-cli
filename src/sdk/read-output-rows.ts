@@ -92,6 +92,9 @@ export function sliceReadOutputRowCollection(
     ? collection.value.slice(offset, end)
     : Object.fromEntries(Object.entries(collection.value).slice(offset, end));
   const sliced = replaceValueAtPath(result, rowPath, replacement);
+  // A files lookup page counts the matches it delivers. The cursor names the sliced row path, so the recount
+  // follows that identity and survives an include projection that dropped paths (Greptile, Codex round 5).
+  if (rowPath === "matches" && typeof sliced.count === "number" && Array.isArray(replacement)) sliced.count = replacement.length;
   if (isRecord(sliced.summary) && isRecord(sliced.summary.focus_row_states) && typeof sliced.summary.focus_row_states[rowPath] === "string") {
     sliced.summary = { ...sliced.summary, focus_row_states: { ...sliced.summary.focus_row_states, [rowPath]: sliced.summary.focus_row_states[rowPath].slice(offset, end) } };
   }
@@ -296,26 +299,12 @@ function deliveredFocusSectionStates(
 }
 
 /** Restore producer aggregates or count delivered items independently of auxiliary rows. */
-/**
- * A native files lookup page: requested paths plus matches, with no declared
- * row contract naming other rows. An extension result that only carries an
- * auxiliary matches array keeps its own count (Codex review round 4).
- */
-function isFilesLookupPage(result: Record<string, unknown>): result is Record<string, unknown> & { matches: unknown[] } {
-  if (!Array.isArray(result.matches) || !Array.isArray(result.paths)) return false;
-  const contract = result.row_contract;
-  return !isRecord(contract) || (Array.isArray(contract.row_keys) && contract.row_keys.includes("matches"));
-}
-
 function refreshItemCount(result: Record<string, unknown>, source: Record<string, unknown>): void {
   if (typeof result.count !== "number") return;
   if (result.count_only === true || source.count_only === true) {
     if (typeof source.count === "number") result.count = source.count;
   } else if (Array.isArray(result.items)) {
     result.count = result.items.length;
-  } else if (isFilesLookupPage(result)) {
-    // A files lookup page counts its matches, so a cursor slice reports the rows it delivers (Greptile review of PR #1807).
-    result.count = result.matches.length;
   }
 }
 

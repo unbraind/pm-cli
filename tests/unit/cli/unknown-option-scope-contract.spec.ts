@@ -55,6 +55,13 @@ describe("unknown-option lexicon scope contract", () => {
     expect(nowhere.unknownOptionOtherCommands).toBeUndefined();
   });
 
+  it("names the command's own subcommand first for a flag moved onto it (Codex review round 5 of PR #1807)", async () => {
+    process.argv = ["node", "pm", "files", "pm-a1", "--scope", "project"];
+    const context = await resolveCommanderUsageContext({ message: "unknown option '--scope'" }, createPmCliProgram("test"), new Map());
+    expect(context.unknownOptionScope).toBe("declared_elsewhere");
+    expect(context.unknownOptionOtherCommands?.[0]).toBe("item files lookup");
+  });
+
   it("fails the negative control when a known flag is treated as undeclared", async () => {
     const known = await resolveScope("--command");
     expect(known.unknownOptionScope).not.toBe("declared_nowhere");

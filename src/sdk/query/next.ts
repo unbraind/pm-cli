@@ -285,9 +285,11 @@ function parseNextOutputFormat(
   if (!raw) return undefined;
   const normalized = raw.trim().toLowerCase();
   if (!NEXT_OUTPUT_VALUES.includes(normalized as NextOutputFormat)) {
+    // The option key binds the refusal to --format for recovery (Codex review round 5 of PR #1807).
     throw new PmCliError(
       "Next format must be one of markdown|toon|json",
       EXIT_CODE.USAGE,
+      { field: "format" },
     );
   }
   return normalized as NextOutputFormat;

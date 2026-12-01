@@ -965,7 +965,9 @@ describe("pm cli error guidance context plumbing", () => {
       "pm context --tag --depth --depth brief",
     );
     // A command-local spelling that is also a host alias still binds (list owns --format).
-    expect(enumRefusal("List --format must be one of csv|json", ["list", "--format", "invalid", "--json"]).examples?.[0]).toBe("pm list --format csv --json");
+    // An invocation that asks for JSON keeps it when the domain allows json (Codex review round 5).
+    expect(enumRefusal("List --format must be one of csv|json", ["list", "--format", "invalid", "--json"]).examples?.[0]).toBe("pm list --format json --json");
+    expect(enumRefusal("List --format must be one of csv|json", ["list", "--format", "invalid"]).examples?.[0]).toBe("pm list --format csv");
     // A producer flag bound to an unreadable argv (an unknown option leaves arities ambiguous) withholds the retry.
     expect(enumRefusal("Value must be one of brief|full", ["context", "--bogus-flag", "--depth", "invalid"], { field: "depth" }).examples?.[0]).toBe(
       "pm context --help",
@@ -1003,6 +1005,11 @@ describe("pm cli error guidance context plumbing", () => {
     expect(enumRefusal("List --format must be one of json", ["list", "--stream", "--format=bogus", "--json"], { field: "format" }).examples?.[0]).toBe(
       "pm list --stream --format=json --json",
     );
+    // A variadic flag the scanner reads as a switch binds when exactly one operand follows (context --section <value...>).
+    expect(enumRefusal("Context --section must be one of hierarchy|blockers", ["context", "--section", "oops", "--json"]).examples?.[0]).toBe(
+      "pm context --section hierarchy --json",
+    );
+    expect(enumRefusal("Context --section must be one of hierarchy|blockers", ["context", "--section", "oops", "blockers"]).examples?.[0]).toBe("pm context --help");
     // A markdown-style key: value operand is structured too (cubic review round 3).
     expect(enumRefusal("--add shared_host_safe must be one of true|false", ["test", "pm-a1", "--add", "command: npm test\nshared_host_safe: bogus"]).examples?.[0]).toBe(
       "pm test --help",
