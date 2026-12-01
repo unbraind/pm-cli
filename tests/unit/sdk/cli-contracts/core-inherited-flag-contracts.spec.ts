@@ -34,10 +34,13 @@ describe("core inherited host-flag contracts", () => {
     expect(resolveCoreCommandInheritedFlagContracts("close").map((row) => row.flag)).not.toContain("--expect-hash");
   });
 
-  it("carries the encoding alias, the help short spelling and the catalog condition", () => {
+  it("carries the encoding alias, the help short spelling and the catalog condition", async () => {
     const aggregate = resolveCoreCommandInheritedFlagContracts("aggregate");
     expect(aggregate.find((row) => row.flag === "--output-format")?.aliases).toEqual(["--format"]);
     expect(aggregate.find((row) => row.flag === "--help")?.short).toBe("-h");
+    // The shared subcommand-global row says the same (cubic review).
+    const { SUBCOMMAND_GLOBAL_FLAG_CONTRACTS } = await import("../../../../src/sdk/cli-contracts/flag-contracts.js");
+    expect(SUBCOMMAND_GLOBAL_FLAG_CONTRACTS.find((row) => row.flag === "--expect-hash")?.repeatable).toBe(true);
     // --expect-hash accumulates: one guard per item in a bulk write (Codex review round 4).
     expect(resolveCoreCommandInheritedFlagContracts("update-many", [], { expectHashAdmissible: true }).find((row) => row.flag === "--expect-hash")?.repeatable).toBe(true);
     const packageRoot = resolveCoreCommandInheritedFlagContracts("package");

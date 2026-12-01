@@ -136,6 +136,8 @@ export const SUBCOMMAND_GLOBAL_FLAG_CONTRACTS: CliFlagContract[] =
     reservation_scope: "inherited",
     ...(definition.aliases ? { aliases: [...definition.aliases] } : {}),
     ...(definition.value_name ? { value_name: definition.value_name } : {}),
+    // A repeated --expect-hash guards one item each; every projection of the host row says so (cubic review).
+    ...(definition.repeatable === true ? { repeatable: true } : {}),
   }));
 
 /**
