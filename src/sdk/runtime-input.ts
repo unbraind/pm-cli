@@ -469,6 +469,11 @@ function hoistedActionOptionKeys(action: string): readonly string[] {
   ];
 }
 
+/**
+ * Read-output controls every action hoists from the top level, the same set the
+ * strict tool schema publishes; a published control left off this list was
+ * accepted and silently ignored in its flat form (outputRowContract until pm-1e71e4).
+ */
 const UNIVERSAL_READ_OUTPUT_OPTION_KEYS = [
   "outputInclude",
   "outputLimit",
@@ -476,6 +481,7 @@ const UNIVERSAL_READ_OUTPUT_OPTION_KEYS = [
   "outputFormat",
   "outputSession",
   "outputCursor",
+  "outputRowContract",
 ] as const;
 
 /** Reconcile MCP array/scalar option spellings with CLI flag expectations. */

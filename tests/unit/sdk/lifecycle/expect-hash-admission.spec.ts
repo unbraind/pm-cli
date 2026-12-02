@@ -3,15 +3,18 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { canonicalDocument, serializeItemDocument } from "../../../../src/core/item/item-format.js";
 import { getItemPath } from "../../../../src/core/store/paths.js";
-import { PM_EXPECT_HASH_ACTIONS, PM_TOOL_ACTIONS } from "../../../../src/sdk/cli-contracts/enum-contracts.js";
+import { PM_EXPECT_HASH_ACTIONS, PM_EXPECT_HASH_HANDLER_DECIDED_ACTIONS, PM_TOOL_ACTIONS } from "../../../../src/sdk/cli-contracts/enum-contracts.js";
+import { pmToolActionParameterKeys } from "../../../../src/sdk/cli-contracts/tool-schema.js";
 import { resolveCoreCommandInheritedFlagContracts } from "../../../../src/sdk/cli-contracts/flag-contracts.js";
 import {
   expectHashAdmissionCondition,
   isExpectHashAdmissibleAction,
   isExpectHashAdmissibleInvocation,
+  resolveExpectHashCallAction,
 } from "../../../../src/sdk/lifecycle/expect-hash-admission.js";
 import { assertExpectHashAdmissible } from "../../../../src/sdk/lifecycle/item-revision.js";
 import { PmClient } from "../../../../src/sdk/runtime.js";
+import { SDK_ACTION_ALIASES } from "../../../../src/sdk/runtime-action-aliases.js";
 import { createTestItemId } from "../../../helpers/itemFactory.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
@@ -38,12 +41,36 @@ describe("--expect-hash admission census (pm-oehf5s)", () => {
       "history-compact", "history-redact", "history-repair", "item-reopen", "learnings", "notes",
       "pause-task", "plan", "release", "restore", "start-task", "test", "test-all", "update",
       "update-many", "validate", "schema",
-      // Package-lifecycle actions run package code (migrations) only their handlers judge (round 8).
-      "package", "install", "upgrade",
+      // Package-lifecycle roots and install/upgrade spellings run package code only their handlers judge
+      // (Codex review round 8 and CodeRabbit on PR #1813); the other package subcommands refuse.
+      "package", "extension", "install", "upgrade", "package-install", "extension-install", "package-upgrade",
     ];
     expect([...admitted].sort()).toEqual([...writers].sort());
-    expect([...PM_EXPECT_HASH_ACTIONS, "schema", "package", "install", "upgrade"].sort()).toEqual([...writers].sort());
+    expect([...PM_EXPECT_HASH_ACTIONS, "schema", ...PM_EXPECT_HASH_HANDLER_DECIDED_ACTIONS].sort()).toEqual([...writers].sort());
   });
+
+  it("judges every native action alike in SDK dispatch, the CLI and the published schema (CodeRabbit on PR #1813)", () => {
+    for (const action of PM_TOOL_ACTIONS) {
+      // SDK dispatch judges a native alias by its own name, so package-catalog is judged as pm package catalog is.
+      const sdk = isExpectHashAdmissibleAction(resolveExpectHashCallAction(action, SDK_ACTION_ALIASES[action]?.action ?? action));
+      const cliPath = action.replace(/^(package|extension)-/u, "$1 ");
+      expect(isExpectHashAdmissibleAction(cliPath), cliPath).toBe(sdk);
+      expect((pmToolActionParameterKeys(action) ?? []).includes("expectHash"), action).toBe(sdk);
+    }
+    // A requested name that is not native (an extension action) is judged as the action it resolves to.
+    expect(resolveExpectHashCallAction("acme-sync", "update")).toBe("update");
+    expect(resolveExpectHashCallAction(undefined, "update")).toBe("update");
+  });
+
+  it("refuses a guard on an SDK package alias that names a read, before running it", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, noExtensions: true });
+      await expect(client.run("package-catalog", { expectHash: `pm-a1=${"0".repeat(64)}` })).rejects.toMatchObject({
+        context: { code: "expect_hash_requires_mutation" },
+        message: expect.stringContaining("package-catalog writes none"),
+      });
+    });
+  }, 60_000);
 
   it.each(NATIVE_WRITERS_WITHOUT_EXISTING_ITEM_WRITES)("refuses the guard on %s with expect_hash_requires_mutation", (action) => {
     expect(PM_TOOL_ACTIONS).toContain(action);

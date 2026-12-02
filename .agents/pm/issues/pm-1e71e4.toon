@@ -1,0 +1,39 @@
+id: pm-1e71e4
+title: "SDK and MCP reads ignored a top-level outputRowContract, although the strict tool schema publishes it on every read action"
+description: "Found by Codex review round 11 of PR #1813 (2026-12-02), when extension-catalog became a read surface. The strict tool schema publishes the universal read-output controls (PM_TOOL_READ_OUTPUT_PARAMETER_KEYS, since #977) as flat parameters on every read action, including outputRowContract. Dispatch hoists flat arguments into options through optionsWithAuthor, whose UNIVERSAL_READ_OUTPUT_OPTION_KEYS listed every control except outputRowContract. So runAction({ action: 'list', outputRowContract: true }) and the MCP equivalent returned rows without row_contract, while options.outputRowContract returned it; measured on the built SDK for list, search, stats, package-catalog and extension-catalog. A published control that a call accepts and silently ignores is the defect class PR #1813 closes. Duplicate check: searched outputRowContract flat top-level ignored row_contract; pm-gjjurs and pm-eugaqy concern row-contract size and projection, not hoisting."
+type: Issue
+status: closed
+priority: 2
+tags[4]: contracts,mcp,read-output,sdk
+created_at: "2026-12-02T14:58:43.129Z"
+updated_at: "2026-12-02T15:59:44.828Z"
+closed_at: "2026-12-02T15:59:44.805Z"
+completed_at: "2026-12-02T15:59:44.805Z"
+author: "harness:claude-code"
+estimated_minutes: 30
+acceptance_criteria: "A flat outputRowContract on a read action returns row_contract exactly as the nested form does; every read-output key the strict schema publishes is hoisted by dispatch, pinned by a spec that derives the keys from the published schema"
+parent: pm-doxj
+risk: low
+confidence: high
+resolution: "UNIVERSAL_READ_OUTPUT_OPTION_KEYS in runtime-input.ts now lists outputRowContract with the other universal read controls, so optionsWithAuthor hoists the flat argument into options as it does outputLimit and the rest; its docstring states the list must match what the strict tool schema publishes. A spec derives the read-output keys from pmToolActionParameterKeys and pins the hoist for each."
+expected_result: Every read-output control the strict tool schema publishes takes effect in its flat form
+actual_result: runAction with a flat outputRowContract returns the same row_contract as the nested form on list and extension-catalog; every published read-output key is hoisted (nested still wins); removing the entry fails both spec cases; coverage 100/100/100/100 and the full static chain pass
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gjjurs,related,"2026-12-02T14:58:43.129Z","harness:claude-code","cli:create:dep",detected
+  pm-pe2llr,discovered_from,"2026-12-02T14:58:43.129Z","harness:claude-code","cli:create:dep",detected
+  pm-eugaqy,related,"2026-12-02T15:58:42.986Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-02T15:03:39.055Z","harness:claude-code","Fixed in PR #1813: UNIVERSAL_READ_OUTPUT_OPTION_KEYS (runtime-input.ts) now lists outputRowContract with the other universal read controls, and its docstring states it must match what the strict schema publishes. tests/unit/sdk/read-output/flat-read-output-controls.spec.ts derives the read-output keys from pmToolActionParameterKeys('list') and asserts optionsWithAuthor hoists each one (nested still wins), and that runAction returns the same row_contract for the flat and nested forms on list and extension-catalog; removing the entry fails both cases."
+files[2]{path,scope}:
+  src/sdk/runtime-input.ts,project
+  tests/unit/sdk/read-output/flat-read-output-controls.spec.ts,project
+close_reason: Flat outputRowContract reaches every read
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-1e71e4
+  gate_id: flat-read-output-controls
+  negative_control: tests/unit/sdk/read-output/flat-read-output-controls.spec.ts derives the read-output keys from pmToolActionParameterKeys(list) and asserts optionsWithAuthor hoists each and runAction returns the same row_contract flat and nested; removing outputRowContract from UNIVERSAL_READ_OUTPUT_OPTION_KEYS (main behavior) fails both cases (2026-12-02)
+  local_checks[1]: node scripts/run-tests.mjs test tests/unit/sdk/read-output/flat-read-output-controls.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
+body: ""

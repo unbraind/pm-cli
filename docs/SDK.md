@@ -3568,8 +3568,11 @@ admits it only with `subcommand` `rename-field`, `rename-type`,
 handler's precedence (a top-level `subcommand` wins over `options.subcommand`),
 and its contract row says so; the strict MCP schema encodes the same condition
 for every placement dispatch reads (`expectHash` or `expect_hash`, top-level or
-inside `options`), where an empty list counts as no guard, as it does at dispatch. `package`, `install` and `upgrade`
-keep the guard, because the package code they run may write existing items. An
+inside `options`), where an empty list counts as no guard, as it does at dispatch.
+The package roots (`package`, `extension`) and the install and upgrade spellings
+keep the guard, because the package code they run may write existing items; an
+SDK alias is judged by its own name, so `package-catalog` refuses it as
+`pm package catalog` does. An
 SDK or MCP caller that passes `expectHash` to one of the refusing actions now
 receives `expect_hash_requires_mutation` instead of an `expect_hash_unchecked`
 warning; drop the guard there, since those actions never evaluated it

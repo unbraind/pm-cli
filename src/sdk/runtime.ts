@@ -3151,6 +3151,8 @@ export async function runAction(args: PmActionInput): Promise<unknown> {
     const { dispatchWithExpectedItemRevisions } = await import("./lifecycle/item-revision.js");
     return dispatchWithExpectedItemRevisions({
       action: resolved.action,
+      // An alias such as package-catalog names its operation; the guard is judged on it (pm-oehf5s).
+      requestedAction: normalizeActionName(readRequiredString(args, "action")),
       expectHash,
       // Same precedence as lifecycle dispatch: a top-level id, else the nested options.id.
       defaultId: readString(dispatchArgs, "id") ?? readString(asRecordClone(dispatchArgs.options), "id"),

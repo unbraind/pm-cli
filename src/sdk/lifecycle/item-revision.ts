@@ -35,7 +35,7 @@ import { readSettings } from "../../core/store/settings.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError, type PmCliErrorDetails } from "../../core/shared/errors.js";
 import type { HistoryEntry, ItemDocument } from "../../types/index.js";
-import { expectHashAdmittedSchemaSubcommands, isExpectHashAdmissibleInvocation, resolveExpectHashAction } from "./expect-hash-admission.js";
+import { expectHashAdmittedSchemaSubcommands, isExpectHashAdmissibleInvocation, resolveExpectHashAction, resolveExpectHashCallAction } from "./expect-hash-admission.js";
 /** Re-exported so presentation layers judge `--expect-hash` admission through this public module (pm-6vk110). */
 export { expectHashAdmissionCondition, isExpectHashAdmissibleAction } from "./expect-hash-admission.js";
 import { resolveHistorySubject } from "../history/subject.js";
@@ -506,6 +506,8 @@ function withUncheckedRevisionWarnings<T>(result: T, unchecked: readonly string[
  */
 export async function dispatchWithExpectedItemRevisions<T>(params: {
   action: string;
+  /** The caller's own action name before alias resolution, which names the operation a guard is judged on. */
+  requestedAction?: string;
   expectHash: unknown;
   defaultId?: string;
   pmRoot: string;
@@ -525,7 +527,7 @@ export async function dispatchWithExpectedItemRevisions<T>(params: {
   }
   const specs = parseExpectHashSpecs(raw as string | string[] | undefined);
   if (specs.length === 0) return params.run();
-  assertExpectHashAdmissible(params.action, {
+  assertExpectHashAdmissible(resolveExpectHashCallAction(params.requestedAction, params.action), {
     background: params.background === true || params.options?.background === true,
     subcommand: params.subcommand,
   });

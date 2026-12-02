@@ -1105,9 +1105,13 @@ claim of a composed `claim --start`) stay durable, and the message then says
 so ("Earlier writes by this same invocation already committed"). Read commands
 refuse the flag with `expect_hash_requires_mutation`, and so do native commands
 that write no existing item: `create` and `copy` (new items only), `config`,
-`gc`, `profile` and the other settings, cache and workspace writers. `package`,
-`install` and `upgrade` keep it, because the package code they run
-(migrations) may write existing items and only the handler knows. `schema`
+`gc`, `profile` and the other settings, cache and workspace writers. The
+package roots (`package`, `extension`) and every install or upgrade spelling
+(`install`, `upgrade`, `package install`, `extension install`, `package
+upgrade`) keep it, because the package code they run may write existing items
+and only the handler knows; the other package subcommands (`package catalog`,
+`package explore`, ...) refuse it, and an SDK alias such as `package-catalog`
+is judged by its own name. `schema`
 admits it only for `rename-field`, `rename-type`, `remap-status` and
 `policy-approve`, which write existing items; its other subcommands refuse it.
 A schema verb names its item as `name`, not `id`, so pass the guard as

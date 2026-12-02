@@ -1862,6 +1862,8 @@ export function pmToolActionNestedOptionKeys(
     ...parameterKeys,
     ...mutationContracts.flatMap(({ keys, target }) => [target, ...keys]),
     ...(PM_TOOL_ACTION_NESTED_OPTION_COMPATIBILITY_KEYS[action] ?? []),
+    // Dispatch reads the guard under its snake_case spelling too (splitExpectHashInput).
+    ...(parameterKeys.includes("expectHash") ? ["expect_hash"] : []),
   ]);
 }
 

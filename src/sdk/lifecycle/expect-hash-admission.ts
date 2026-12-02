@@ -29,6 +29,16 @@ export function resolveExpectHashAction(path: string): string {
 }
 
 /**
+ * The action an SDK or MCP call's guard is judged on: the caller's own action
+ * name when it is native, since an alias such as `package-catalog` names its
+ * operation exactly as `pm package catalog` does, else the action it resolves
+ * to (an extension action, or a non-native shorthand such as `ctx`).
+ */
+export function resolveExpectHashCallAction(requested: string | undefined, resolved: string): string {
+  return requested !== undefined && NATIVE_ACTIONS.has(requested) ? requested : resolved;
+}
+
+/**
  * Schema subcommands that write existing items through the guarded item-write
  * path: the migrations (`sdk/schema-migration.ts`) and `policy-approve`, which
  * records an approval in the item's history (`sdk/governance/workflow-policy.ts`).

@@ -322,7 +322,9 @@ function detectUnexpectedTopLevelKeys(
   if (declared === undefined) {
     return [];
   }
-  const declaredSet = new Set([...declared, ...MCP_RETRY_ARGUMENT_KEYS]);
+  // Dispatch reads a published guard under its snake_case spelling too (splitExpectHashInput),
+  // so that spelling is not reported as ignored.
+  const declaredSet = new Set([...declared, ...MCP_RETRY_ARGUMENT_KEYS, ...(declared.includes("expectHash") ? ["expect_hash"] : [])]);
   const warnings: string[] = [];
   for (const key of Object.keys(args)) {
     if (declaredSet.has(key)) {

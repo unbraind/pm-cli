@@ -27,13 +27,27 @@ async function callTool(context: TempPmContext, args: Record<string, unknown>): 
   }
 }
 
+/** Every string in a tool result that reports the named argument as unread (unknown option or undeclared argument). */
+function ignoredArgumentWarnings(result: unknown, key: string): string[] {
+  const leaves: string[] = [];
+  const walk = (value: unknown): void => {
+    if (typeof value === "string") leaves.push(value);
+    else if (Array.isArray(value)) value.forEach(walk);
+    else if (typeof value === "object" && value !== null) Object.values(value).forEach(walk);
+  };
+  walk(result);
+  // Text content embeds the result as JSON, where the quotes around the key are escaped.
+  const warning = new RegExp(`(?:Unknown option|Unexpected top-level argument) \\\\?"${key}\\\\?"`, "u");
+  return leaves.filter((leaf) => warning.test(leaf));
+}
+
 describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1813)", () => {
   it("publishes expectHash on schema with its verb condition, as contracts and help do, and not on create", async () => {
     expect(pmToolActionParameterKeys("schema")).toContain("expectHash");
     expect(pmToolActionNestedOptionKeys("schema")).toContain("expectHash");
     expect(pmToolActionParameterKeys("create")).not.toContain("expectHash");
     // Package-lifecycle actions are admitted for their package code, so the schema publishes the guard (Greptile, round 8).
-    for (const action of ["package", "install", "upgrade"]) {
+    for (const action of ["package", "extension", "install", "upgrade", "package-install", "extension-install", "package-upgrade"]) {
       expect(pmToolActionParameterKeys(action)).toContain("expectHash");
       expect(pmToolActionNestedOptionKeys(action)).toContain("expectHash");
     }
@@ -168,6 +182,20 @@ describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1
       const refused = await callTool(context, { subcommand: "list-fields", expectHash: current });
       expect(refused.isError).toBe(true);
       expect(refused.structuredContent).toMatchObject({ details: { code: "expect_hash_requires_mutation" } });
+      // The snake_case spelling dispatch reads is enforced without an ignored-argument warning, in both placements
+      // (Codex review round 11 of PR #1813).
+      const placements = (hash: string) => [
+        { options: { policy: "review", author: "reviewer", expect_hash: `${item.id}=${hash}` } },
+        { expect_hash: `${item.id}=${hash}`, options: { policy: "review", author: "reviewer" } },
+      ];
+      for (const [index, stalePlacement] of placements("0".repeat(64)).entries()) {
+        const staleCall = await callTool(context, { subcommand: "policy-approve", name: item.id, ...stalePlacement });
+        expect(staleCall.structuredContent).toMatchObject({ details: { code: "item_revision_conflict" } });
+        const { item_hash: hash } = (await client.get(item.id)) as { item_hash: string };
+        const aliased = await callTool(context, { subcommand: "policy-approve", name: item.id, ...placements(hash)[index] });
+        expect(aliased.isError).not.toBe(true);
+        expect(ignoredArgumentWarnings(aliased, "expect_hash")).toEqual([]);
+      }
     });
   }, 60_000);
 });
