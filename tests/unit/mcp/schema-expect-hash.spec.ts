@@ -41,6 +41,35 @@ function ignoredArgumentWarnings(result: unknown, key: string): string[] {
   return leaves.filter((leaf) => warning.test(leaf));
 }
 
+type Schema = Record<string, unknown> & {
+  not?: Schema; if?: Schema; then?: Schema; allOf?: Schema[]; anyOf?: Schema[]; items?: Schema;
+  properties?: Record<string, Schema>; required?: string[]; enum?: unknown[]; type?: string | string[];
+};
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const typeMatches = (type: string, value: unknown): boolean =>
+  type === "object" ? isRecord(value) : type === "array" ? Array.isArray(value) : type === "integer" ? Number.isInteger(value) : type === "null" ? value === null : typeof value === type;
+// Every validation keyword the schema action's published branch uses, with standard JSON Schema semantics
+// (each keyword applies only to its own type; annotations such as description are ignored). Codex review round 18.
+const keywordChecks: Array<(schema: Schema, value: unknown) => boolean> = [
+  (schema, value) => schema.not === undefined || !matches(schema.not, value),
+  (schema, value) => schema.if === undefined || schema.then === undefined || !matches(schema.if, value) || matches(schema.then, value),
+  (schema, value) => (schema.allOf ?? []).every((entry) => matches(entry, value)),
+  (schema, value) => schema.anyOf === undefined || schema.anyOf.some((entry) => matches(entry, value)),
+  (schema, value) => schema.type === undefined || [schema.type].flat().some((type) => typeMatches(type, value)),
+  (schema, value) => !Object.hasOwn(schema, "const") || value === schema.const,
+  (schema, value) => schema.enum === undefined || schema.enum.includes(value),
+  (schema, value) => typeof schema.maxItems !== "number" || !Array.isArray(value) || value.length <= schema.maxItems,
+  (schema, value) => schema.items === undefined || !Array.isArray(value) || value.every((entry) => matches(schema.items!, entry)),
+  (schema, value) => typeof schema.pattern !== "string" || typeof value !== "string" || new RegExp(schema.pattern, "u").test(value),
+  (schema, value) => !isRecord(value) || (schema.required ?? []).every((key) => Object.hasOwn(value, key)),
+  (schema, value) =>
+    !isRecord(value) || Object.entries(schema.properties ?? {}).every(([key, entry]) => !Object.hasOwn(value, key) || matches(entry, value[key])),
+  (schema, value) => schema.additionalProperties !== false || !isRecord(value) || Object.keys(value).every((key) => Object.hasOwn(schema.properties ?? {}, key)),
+];
+function matches(schema: Schema, value: unknown): boolean {
+  return keywordChecks.every((check) => check(schema, value));
+}
+
 /** The schema action's revision-guard admission rule: the conditional whose `if` names the guard placements. */
 type GuardRule = {
   if?: { anyOf?: Array<{ required?: string[] }> };
@@ -108,28 +137,6 @@ describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1
     const { isExpectHashAdmissibleInvocation } = await import("../../../src/sdk/lifecycle/expect-hash-admission.js");
     const { parseExpectHashSpecs } = await import("../../../src/sdk/lifecycle/item-revision.js");
     const { readDispatchSubcommand, splitExpectHashInput } = await import("../../../src/sdk/runtime-input.js");
-    type Schema = Record<string, unknown> & {
-      not?: Schema; if?: Schema; then?: Schema; allOf?: Schema[]; anyOf?: Schema[]; properties?: Record<string, Schema>; required?: string[];
-    };
-    const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-    // The JSON Schema keywords the guard rules use, with their standard semantics (each keyword applies only to its type).
-    const keywordChecks: Array<(schema: Schema, value: unknown) => boolean> = [
-      (schema, value) => schema.not === undefined || !matches(schema.not, value),
-      (schema, value) => schema.if === undefined || schema.then === undefined || !matches(schema.if, value) || matches(schema.then, value),
-      (schema, value) => (schema.allOf ?? []).every((entry) => matches(entry, value)),
-      (schema, value) => schema.anyOf === undefined || schema.anyOf.some((entry) => matches(entry, value)),
-      (schema, value) => schema.type !== "object" || isRecord(value),
-      (schema, value) => schema.type !== "array" || Array.isArray(value),
-      (schema, value) => schema.type !== "string" || typeof value === "string",
-      (schema, value) => typeof schema.maxItems !== "number" || !Array.isArray(value) || value.length <= schema.maxItems,
-      (schema, value) => typeof schema.pattern !== "string" || typeof value !== "string" || new RegExp(schema.pattern, "u").test(value),
-      (schema, value) => !isRecord(value) || (schema.required ?? []).every((key) => Object.hasOwn(value, key)),
-      (schema, value) =>
-        !isRecord(value) || Object.entries(schema.properties ?? {}).every(([key, entry]) => !Object.hasOwn(value, key) || matches(entry, value[key])),
-    ];
-    function matches(schema: Schema, value: unknown): boolean {
-      return keywordChecks.every((check) => check(schema, value));
-    }
     const guardRule = findGuardRule(buildPmActionToolInputSchema("schema").allOf as GuardRule[] | undefined) as Schema | undefined;
     expect(guardRule).toBeDefined();
     // The strict union declares no options, so a blank top-level verb has no nested fallback there and is refused,
@@ -143,12 +150,18 @@ describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1
     );
     expect(branch?.additionalProperties).toBe(false);
     expect(Object.keys(branch?.properties ?? {})).not.toContain("options");
-    const unionRule = findGuardRule(branch?.allOf as GuardRule[] | undefined) as Schema | undefined;
-    expect(unionRule).toEqual(guardRule);
-    const strict = (subcommand: unknown) => matches(unionRule!, { action: "schema", subcommand, name: "pm-a1", expectHash: `pm-a1=${"0".repeat(64)}` });
-    expect(strict("rename-field")).toBe(true);
-    expect(strict("list-fields")).toBe(false);
-    expect(strict(" ")).toBe(false);
+    expect(findGuardRule(branch?.allOf as GuardRule[] | undefined)).toEqual(guardRule);
+    // Whole payloads against the whole published branch: otherwise valid calls pass unguarded, and a guard
+    // passes only on a verb that writes items (Codex review round 18).
+    const valid = (payload: Record<string, unknown>) => matches(branch!, { action: "schema", ...payload });
+    const guard = { expectHash: `pm-a1=${"0".repeat(64)}` };
+    const rename = { subcommand: "rename-field", name: "severity_level", to: "impact_level" };
+    expect(valid(rename)).toBe(true);
+    expect(valid({ ...rename, ...guard })).toBe(true);
+    expect(valid({ subcommand: "list-fields" })).toBe(true);
+    expect(valid({ subcommand: "list-fields", ...guard })).toBe(false);
+    expect(valid({ subcommand: " ", ...guard })).toBe(false);
+    expect(valid({ ...rename, options: guard })).toBe(false);
     const hash = `pm-a1=${"0".repeat(64)}`;
     const verbs: Array<Record<string, unknown>> = [
       { subcommand: "list-fields" },
