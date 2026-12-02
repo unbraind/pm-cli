@@ -286,10 +286,12 @@ hours of publication, before any daily release could carry it.
   filesystem entry.
 
   tar 8 also changed what it reads, so the installer now states one rule:
-  **it refuses bytes outside tar's parsed entry structure, and every entry
-  that tar 7's strict parser refused, instead of installing without them.**
-  Header fields and block padding inside that structure keep tar's own
-  semantics, as they did under tar 7. The archive
+  **it installs exactly what it validated, and it refuses an archive it would
+  only partly install.** How header encodings are read (numeric fields, the
+  fields of PAX and GNU metadata headers, block padding) is tar 8's decision,
+  because tar 8 is the parser that extracts. tar 7's strict diagnostics for
+  such encodings are not carried over: none of them changes the installed
+  files. The archive
   is read once, through one file handle, with positional reads bounded by the
   archive byte limit. A file that changes size during the read is refused.
   One streaming pass then checks four things:
@@ -299,9 +301,10 @@ hours of publication, before any daily release could carry it.
     before gzip reads its footer, so without this pass an archive missing its
     footer would install, although tar 7 refused it.
   - tar 8's strict `Parser` checks every entry against the entry, size and
-    path limits, and stops early when a limit is exceeded. A regular file or
-    directory that names a link target is refused, as tar 7's strict parser
-    refused it; tar 8 keeps the target only in the header and would drop it.
+    path limits, and stops early when a limit is exceeded. An entry must be a
+    regular file or directory with no link target of its own, so no reader
+    can give it link semantics; tar 7 refused that shape, and tar 8 would drop
+    the target.
   - After the last complete entry, only zero bytes are allowed. tar 8 stops
     at a lone zero block, while tar 7 read past it, so a later file would
     otherwise be left out of the installed package without notice. A

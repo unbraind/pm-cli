@@ -934,9 +934,9 @@ function failLocalPackageArchive(message: string): never {
 
 /**
  * Admit only regular files and directories: no links, no device or other
- * special types, and no link target on an entry that is not a link. tar 7's
- * strict parser refused that last shape ("linkpath forbidden"); tar 8 keeps the
- * target only in the header and would drop it silently.
+ * special types, and no link target on the entry itself, so no reader can give
+ * an installed entry link semantics (tar 7 refused that shape; tar 8 keeps the
+ * target only in the header and would drop it).
  */
 function assertLocalPackageArchiveEntryKind(
   entry: EntryData,
@@ -1062,10 +1062,12 @@ function contentEndOf(chunk: Uint8Array): number {
 
 /**
  * Inspect a local package archive in one streaming pass with tar 8's own
- * parser (pm-tiwlde). It refuses bytes outside tar's parsed entry structure
- * and every entry tar 7's strict parser refused; header fields and block
- * padding inside that structure keep tar's own semantics, as they did under
- * tar 7. It requires:
+ * parser (pm-tiwlde). The installer installs exactly what it validated and
+ * refuses an archive it would only partly install. How header encodings are
+ * read (numeric fields, the fields of PAX and GNU metadata headers, block
+ * padding) is tar 8's decision, because tar 8 is the parser that extracts;
+ * tar 7's strict diagnostics for such encodings are not carried over. It
+ * requires:
  * - one complete gzip stream, CRC and length checked as tar 7 did (tar 8 stops
  *   at the tar end marker before gzip reads its footer), followed only by zero
  *   padding;
