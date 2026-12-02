@@ -782,7 +782,6 @@ export function normalizeCommandPath(value: string): string {
   return value.trim().toLowerCase().split(/\s+/).filter(Boolean).join(" ");
 }
 
-/** Coerce an unknown payload value into a non-empty string array. */
 /**
  * The subcommand a subcommand-dispatched action (schema) runs: a top-level
  * `subcommand` wins over `options.subcommand`, the precedence its handler reads.
@@ -795,6 +794,7 @@ export function readDispatchSubcommand(
   return readRuntimeString(args, "subcommand") ?? readRuntimeString(options, "subcommand");
 }
 
+/** Coerce an unknown payload value into a non-empty string array. */
 export function readRuntimeStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) {
     return [];
