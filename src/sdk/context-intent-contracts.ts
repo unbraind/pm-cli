@@ -8,6 +8,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { attachExtensionReadOutputRows, resolveExtensionOutputCommand } from "./read-output/extension.js";
 import { quoteCommandArg, renderPmCommand } from "./command-line.js";
 import { attachOutputOmissionReceipt } from "./output-projection.js";
+import { resolveNativeReadOutputSurface } from "./read-output/surfaces.js";
 import { decodeQueryCursorEnvelope, encodeQueryCursor } from "./pagination.js";
 import {
   applyReadOutputDimensions,
@@ -1407,7 +1408,13 @@ export function attachReadOutputContracts(
   options: Record<string, unknown>,
   result: unknown,
 ): unknown {
-  const disclosedResult = attachOutputOmissionReceipt(command, attachExtensionReadOutputRows(command ?? "", result));
+  // Both catalog spellings (pm package catalog, pm package --catalog) bind the one
+  // package-catalog row declaration, as read-output admission resolves them (pm-pe2llr).
+  const rowCommand =
+    resolveNativeReadOutputSurface((command ?? "").trim().toLowerCase(), options) === "package-catalog"
+      ? "package-catalog"
+      : command;
+  const disclosedResult = attachOutputOmissionReceipt(rowCommand, attachExtensionReadOutputRows(command ?? "", result));
   if (typeof disclosedResult !== "object" || disclosedResult === null || Array.isArray(disclosedResult)) {
     propagateContextUsageServingReceipt(result, disclosedResult);
     return disclosedResult;

@@ -2,23 +2,57 @@ id: pm-89egb3
 title: "Unknown-option recovery says a workspace-schema field flag exists on no command path, because the cross-command flag index reads only static contracts: pm close --escape-class reports declared_nowhere although update and create accept it"
 description: "Found 2026-12-01 while closing pm-64yye3. pm close <id> --escape-class scanner_finding --gate-evidence '<json>' is refused with option_scope declared_nowhere and 'this spelling exists nowhere in the command lexicon', and its next step says --escape-class is not declared on any command path. But escape_class and gate_evidence are workspace-schema fields (.agents/pm/schema/fields.json, cli flags --escape-class and --gate-evidence on context, create, list, search and update): pm update <id> --escape-class ... accepts them, and so does create. getCrossCommandFlagIndex (src/cli/commander-usage.ts) builds the lexicon from PM_CORE_COMMAND_NAMES through collectKnownLongFlags plus nested subcommand contract paths, so runtime schema field flags never enter it; a control flag that core contracts declare (pm close --add-tags) correctly reads declared_elsewhere. An agent following the refusal concludes the field cannot be set from the CLI at all, when the working recovery is pm update <id> --escape-class ... before close. Expected: the unknown-option scope and other-commands list read the same active flag surface the parser accepts, including runtime schema fields, so the refusal reads declared_elsewhere and names update and create (and the retry stays withheld because the value is a schema field, not a close flag). Duplicate check: searched unknown option declared_nowhere schema field flag lexicon; pm-wftvem (closed) routes project-schema KEYS in field refusals, pm-9ke7h9 (closed) added nested subcommand paths to the same index; nothing covers schema field flags in the unknown-option lexicon."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[5]: agent-ux,"area:cli","area:schema",contracts,error-recovery
 created_at: "2026-12-01T20:34:46.014Z"
-updated_at: "2026-12-01T20:34:46.014Z"
+updated_at: "2026-12-02T02:24:52.804Z"
+closed_at: "2026-12-02T02:24:50.720Z"
+completed_at: "2026-12-02T02:24:50.720Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "pm close <id> --escape-class x is refused with option_scope declared_elsewhere and names update and create among the accepting paths; a flag that no core contract and no active schema field declares still reads declared_nowhere; the index reads schema fields from the same registry the parser uses, so a field removed with pm schema remove-field leaves the lexicon; a unit spec pins both directions"
 parent: pm-doxj
 risk: low
 confidence: high
+resolution: "RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH moved into src/cli/runtime-field-commands.ts, and the parser's registerRuntimeSchemaFieldFlags iterates it instead of a duplicate array. collectRuntimeFieldFlagCommandPaths maps each field flag and alias to its paths; resolveWorkspaceUsageContext returns that index from the workspace field registry, and findOtherCommandsForFlag falls back to it when the static contract index lacks the flag, with the same exclusions and canonical-alias dedupe."
 expected_result: Unknown-option refusals never claim a flag exists nowhere while a workspace-schema field declares it on another command
-actual_result: "pm close pm-64yye3 ... --escape-class scanner_finding is refused with option_scope declared_nowhere and 'this spelling exists nowhere in the command lexicon', while pm update pm-64yye3 --escape-class scanner_finding succeeds"
+actual_result: "pm close <id> r --escape-class scanner_finding now reads option_scope declared_elsewhere and says --escape-class is accepted by update, create, context and 3 more command paths; the spec shows both the flag and its alias name exactly update, create, list and templates save, and a removed field reads declared_nowhere again; coverage 100/100/100/100 with 14,650 tests and the full static chain pass"
 dependencies[5]{id,kind,created_at,author,source_kind,author_source}:
   pm-64yye3,discovered_from,"2026-12-01T20:34:46.014Z","harness:claude-code","cli:create:dep",detected
   pm-9ke7h9,related,"2026-12-01T20:34:46.014Z","harness:claude-code","cli:create:dep",detected
   pm-jw0fzv,related,"2026-12-01T20:34:46.014Z","harness:claude-code","cli:create:dep",detected
   pm-oehf5s,related,"2026-12-01T20:34:46.014Z","harness:claude-code","cli:create:dep",detected
   pm-wftvem,related,"2026-12-01T20:34:46.014Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-02T01:01:46.946Z","harness:claude-code","Implementation 2026-12-02: the first attempt read the live Commander tree in resolveCommanderUsageContext, but the CLI registers only the invoked command families (resolveCoreCommandRegistrationSelection) and registers schema field flags only for some invocations (shouldRegisterRuntimeSchemaFlags), so pm close never had update or create in its tree and still reported declared_nowhere. The fix reads the workspace field registry instead: RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH moved from main.ts into src/cli/runtime-field-commands.ts, registerRuntimeSchemaFieldFlags now iterates that table (it kept a duplicate mapping array before), and collectRuntimeFieldFlagCommandPaths(resolveRuntimeFieldRegistry(settings.schema)) maps every field flag and alias to the paths that accept it. resolveWorkspaceUsageContext returns that index (empty without a tracker), and findOtherCommandsForFlag falls back to it only when the static contract index lacks the flag, applying the same CROSS_COMMAND_FLAG_EXCLUSIONS and canonical-alias dedupe. Built CLI on this tracker: pm close pm-64yye3 r --escape-class scanner_finding now reads option_scope declared_elsewhere and says --escape-class is accepted by update, create, context and 3 more command paths. Spec: a field with an alias on create, update and list makes both spellings read declared_elsewhere with exactly update, create, list and templates save, no retry is suggested, and after schemaRemoveField the flag reads declared_nowhere again."
+files[5]{path,scope}:
+  src/cli/commander-usage.ts,project
+  src/cli/main.ts,project
+  src/cli/runtime-field-commands.ts,project
+  tests/unit/cli/runtime-field-commands.spec.ts,project
+  tests/unit/cli/unknown-option-scope-contract.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/cli/unknown-option-scope-contract.spec.ts tests/unit/cli/runtime-field-commands.spec.ts,project,"harness:claude-code","2026-12-02T01:01:46.310Z",local_mutation,feat/advertised-control-fidelity
+test_runs[1]:
+  - run_id: test-local-mx5i5asj-hq5h0d
+    kind: test
+    status: passed
+    started_at: "2026-12-02T02:23:50.298Z"
+    finished_at: "2026-12-02T02:23:58.435Z"
+    recorded_at: "2026-12-02T02:23:58.435Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test tests/unit/cli/unknown-option-scope-contract.spec.ts tests/unit/cli/runtime-field-commands.spec.ts,schema,schema,source,local_source_ref
+close_reason: Unknown-option recovery names the paths that accept a workspace-schema field flag
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-89egb3
+  gate_id: unknown-option-scope-contract
+  negative_control: "tests/unit/cli/unknown-option-scope-contract.spec.ts registers a workspace field with an alias in a temp tracker and expects pm close --escape-class and --escape to read declared_elsewhere with exactly update, create, list and templates save, then declared_nowhere after schemaRemoveField; on main (2026.12.1) the same refusal reads declared_nowhere and says the flag is not declared on any command path"
+  local_checks[1]: node scripts/run-tests.mjs test tests/unit/cli/unknown-option-scope-contract.spec.ts tests/unit/cli/runtime-field-commands.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""

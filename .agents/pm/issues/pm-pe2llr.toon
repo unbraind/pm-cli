@@ -2,20 +2,58 @@ id: pm-pe2llr
 title: "pm package catalog accepts --output-limit but never bounds its packages, because details.packages is not a declared row collection"
 description: "Found by the PR #1807 Codex review round 5 (2026-12-01). The package-catalog read surface admits the universal output controls, and since PR #1807 pm contracts and pm help publish them for package catalog (and, with --catalog, for the package, packages and extension roots), which is true of acceptance. But pm package catalog --output-limit 1 --output-budget unbounded --json returns every package (13 in the pm-cli checkout), on the 2026.11.30 release as well: the catalog rows sit under details.packages, which no row contract declares, so the amount dimension has nothing to bound. Expected: declare the catalog rows so --output-limit and cursors bind, with count and has_more truthful, or stop admitting the no-op controls on these paths. Duplicate check: searched package catalog output-limit, catalog rows and package-catalog read surface; nothing open owns the catalog row contract."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags[4]: catalog,contracts,packages,read-output
 created_at: "2026-12-01T07:14:19.234Z"
-updated_at: "2026-12-01T07:14:30.430Z"
+updated_at: "2026-12-02T02:24:53.842Z"
+closed_at: "2026-12-02T02:24:51.497Z"
+completed_at: "2026-12-02T02:24:51.497Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: pm package catalog --output-limit 1 returns one package with has_more true and a cursor that continues the catalog; the legacy pm package --catalog form behaves the same; or the controls are refused and unpublished on these paths; an integration spec covers the chosen behavior
 parent: pm-doxj
 risk: low
 confidence: high
+resolution: "PM_READ_ROW_CONTRACTS declares package-catalog with row_keys details.packages, and attachReadOutputContracts resolves the row-contract command through resolveNativeReadOutputSurface, so pm package catalog, pm packages catalog and pm package --catalog bind one declaration. The SDK surface snapshot records the acknowledged signature change; contract_change carries the migration line."
 expected_result: Output controls the catalog contract publishes actually bound its rows
-actual_result: "--output-limit on the package catalog returns every package"
+actual_result: "pm package catalog --output-limit 1 returns one package with has_more and truncated true and details.total 13, and the legacy spelling matches; a budget-truncated page issues an output cursor whose walk delivers all 13 packages exactly once; unit and integration specs pass; coverage 100/100/100/100 and the full static chain pass"
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-2firut,related,"2026-12-01T07:14:28.325Z","harness:claude-code","cli:update:dep",detected
   pm-6vk110,discovered_from,"2026-12-01T07:14:28.325Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-02T01:07:03.800Z","harness:claude-code","Implementation 2026-12-02: root cause confirmed in readOutputRowPaths (src/sdk/read-output-rows.ts). Without a row contract a read's rows are its top-level arrays, and the catalog's only top-level array is warnings, so --output-limit bounded warnings while details.packages stayed whole. PM_READ_ROW_CONTRACTS now declares package-catalog with row_keys details.packages (sentinel key details), and attachReadOutputContracts resolves the row-contract command through resolveNativeReadOutputSurface, the same resolver read-output admission uses, so pm package catalog, pm packages catalog and the legacy pm package --catalog all bind that one declaration; other package reads keep their own path. Built CLI: pm package catalog --output-limit 1 --output-budget unbounded --output-row-contract --json returns one package, details.total 13, has_more and truncated true, applied_bound output_limit 1, row_contract row_keys details.packages; the legacy spelling matches. An explicit --output-limit reports has_more without a cursor, as comments does; a budget-truncated page (--output-budget 2500) issues continuation_kind output_cursor and next_cursor, and walking the cursors delivers 4, 4 and 5 packages, all 13 exactly once. Specs: an SDK unit spec for the three spellings plus a non-catalog control (reverting the resolver fails three cases), and an integration spec through the built CLI for both spellings and the full cursor walk. The contracts snapshot is unchanged."
+files[4]{path,scope}:
+  src/sdk/context-intent-contracts.ts,project
+  src/sdk/output-projection.ts,project
+  tests/integration/read-output/package-catalog-read-output.integration.spec.ts,project
+  tests/unit/sdk/read-output/package-catalog-read-output.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/sdk/read-output/package-catalog-read-output.spec.ts tests/integration/read-output/package-catalog-read-output.integration.spec.ts,project,"harness:claude-code","2026-12-02T01:24:46.265Z",local_mutation,feat/advertised-control-fidelity
+test_runs[1]:
+  - run_id: test-local-mx5i5j23-666nge
+    kind: test
+    status: passed
+    started_at: "2026-12-02T02:23:59.138Z"
+    finished_at: "2026-12-02T02:24:09.147Z"
+    recorded_at: "2026-12-02T02:24:09.147Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test tests/unit/sdk/read-output/package-catalog-read-output.spec.ts tests/integration/read-output/package-catalog-read-output.integration.spec.ts,schema,schema,source,local_source_ref
+close_reason: pm package catalog output controls bound its packages
+contract_change:
+  api: PM_READ_ROW_CONTRACTS (@unbrained/pm-cli/sdk); pm package catalog / pm package --catalog read output
+  before: "The catalog had no row declaration, so --output-limit and SDK outputLimit bounded only the top-level warnings array and every package was returned"
+  after: "PM_READ_ROW_CONTRACTS declares package-catalog with row_keys details.packages; output controls bound the packages, report has_more and truncated, and output cursors continue the catalog, while details.total still counts the whole catalog"
+  migrate: "Read packages from details.packages as before; a caller that relied on --output-limit returning every package passes --output-budget unbounded without --output-limit, and code that enumerates every PM_READ_ROW_CONTRACTS key handles the new package-catalog key"
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-pe2llr
+  gate_id: package-catalog-read-output
+  negative_control: "tests/unit/sdk/read-output/package-catalog-read-output.spec.ts expects --output-limit 1 to leave one package for pm package catalog, pm packages catalog and pm package --catalog; resolving the row contract from the raw command instead (main behavior) fails all three, and on 2026.12.1 pm package catalog --output-limit 1 --output-budget unbounded --json returns every package"
+  local_checks[1]: node scripts/run-tests.mjs test tests/unit/sdk/read-output/package-catalog-read-output.spec.ts tests/integration/read-output/package-catalog-read-output.integration.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""

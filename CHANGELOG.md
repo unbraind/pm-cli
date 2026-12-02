@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed (SDK contract)
+
+- Native mutations that never write items (config, gc, profile and other settings writers) admit --expect-hash and only warn it unchecked, so contracts advertise a guard those commands never evaluate: Native actions that never write an existing item (create, copy, config, gc, profile, schema, init, focus, upgrade, install, package, history-author-acknowledge) admitted the guard, never evaluated it, and returned an expect_hash_unchecked warning; pm contracts and help advertised it on them → Those actions refuse the guard with expect_hash_requires_mutation before running, and pm contracts and help no longer list --expect-hash on them; actions in PM_EXPECT_HASH_ACTIONS and extension or package-owned actions are unchanged. Migrate: Drop --expect-hash / expectHash from calls to those actions; they never evaluated it. Guard the item write that follows instead, for example the update after a create ([pm-oehf5s](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-oehf5s.toon))
+- pm package catalog accepts --output-limit but never bounds its packages, because details.packages is not a declared row collection: The catalog had no row declaration, so --output-limit and SDK outputLimit bounded only the top-level warnings array and every package was returned → PM_READ_ROW_CONTRACTS declares package-catalog with row_keys details.packages; output controls bound the packages, report has_more and truncated, and output cursors continue the catalog, while details.total still counts the whole catalog. Migrate: Read packages from details.packages as before; a caller that relied on --output-limit returning every package passes --output-budget unbounded without --output-limit, and code that enumerates every PM_READ_ROW_CONTRACTS key handles the new package-catalog key ([pm-pe2llr](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-pe2llr.toon))
+
+### Fixed
+
+- Unknown-option recovery says a workspace-schema field flag exists on no command path, because the cross-command flag index reads only static contracts: pm close --escape-class reports declared_nowhere although update and create accept it ([pm-89egb3](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-89egb3.toon))
+
 ### Security
 
 - Adopt tar 8.0.4 for GHSA-25mm-r35j-6hgm, the first runtime-closure advisory fixed only in a tar major ([pm-tiwlde](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-tiwlde.toon))

@@ -8,7 +8,6 @@
  */
 import { PM_EXPECT_HASH_ACTIONS, PM_TOOL_ACTIONS } from "../cli-contracts/enum-contracts.js";
 import { STATIC_INVENTORY_COMMAND_PATHS } from "../cli-contracts/flag-contracts.js";
-import { isMutationAction } from "../mutation-guard.js";
 
 const NATIVE_ACTIONS: ReadonlySet<string> = new Set(PM_TOOL_ACTIONS);
 
@@ -30,16 +29,17 @@ export function resolveExpectHashAction(path: string): string {
 }
 
 /**
- * Whether a command path admits `--expect-hash`. A native action that never
- * writes items refuses it (`deps` is a conditional mutation in the history
- * inventory, but only reads), and so do a statically dispatched inventory and
- * a read-only subcommand of a writer root.
- * Extension and package actions stay admitted because only their handlers know
- * whether they write.
+ * Whether a command path admits `--expect-hash`. A native action admits it only
+ * when it can write an existing item (`PM_EXPECT_HASH_ACTIONS`): reads refuse
+ * it, and so do native writers that create new items or write only settings
+ * and caches (`create`, `copy`, `config`, `gc`, `profile`; pm-oehf5s). A
+ * statically dispatched inventory and a read-only subcommand of a writer root
+ * refuse it too. Extension and package actions stay admitted because only
+ * their handlers know whether they write.
  */
 export function isExpectHashAdmissibleAction(path: string): boolean {
   const normalized = path.trim().replace(/\s+/gu, " ");
   if (STATIC_INVENTORY_COMMAND_PATHS.has(normalized) || READ_ONLY_NATIVE_SUBCOMMANDS.has(normalized)) return false;
   const action = resolveExpectHashAction(path);
-  return !(NATIVE_ACTIONS.has(action) && (!isMutationAction(action) || action === "deps") && !PM_EXPECT_HASH_ACTIONS.has(action));
+  return !NATIVE_ACTIONS.has(action) || PM_EXPECT_HASH_ACTIONS.has(action);
 }

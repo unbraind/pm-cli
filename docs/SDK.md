@@ -3561,8 +3561,11 @@ Core commands publish the same split when the request names one command, with
 controls only on read surfaces (on the `package`, `packages` and `extension`
 roots only with `--catalog`),
 and `--expect-hash` where the runtime admits it (not on reads, the static
-inventory or read-only subcommands; native mutations that write no existing
-item still admit it until pm-oehf5s lands)
+inventory, read-only subcommands, or native writers that write no existing
+item, such as `create`, `copy`, `config` and `gc`; pm-oehf5s). An SDK or MCP
+caller that passes `expectHash` to one of those actions now receives
+`expect_hash_requires_mutation` instead of an `expect_hash_unchecked` warning;
+drop the guard there, since those actions never evaluated it
 ([pm-6vk110](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6vk110.toon),
 tracker record excluded from npm).
 For an extension command the inherited set is derived from the reserved

@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { resolveCommanderUsageContext } from "../../../src/cli/commander-usage.js";
 import { createPmCliProgram } from "../../../src/sdk/cli-program.js";
 import { isCompatibleRecoveryFlag } from "../../../src/sdk/agent/command-recovery.js";
+import { PmClient } from "../../../src/sdk/runtime.js";
+import { withTempPmPath } from "../../helpers/withTempPmPath.js";
 
 const ORIGINAL_ARGV = [...process.argv];
 
@@ -42,6 +44,30 @@ describe("unknown-option lexicon scope contract", () => {
     expect(context.unknownOptionSuggestions ?? []).not.toContain("--full-changed-fields");
     expect(context.suggestedRetryCommand).toBeUndefined();
   });
+  it("names the paths that accept a workspace-schema field flag instead of declaring it nowhere (pm-89egb3)", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
+      await client.schemaAddField("escape_class", { type: "string", commands: ["create", "update", "list"], alias: ["escape"] });
+      const refuse = async (flag: string) => {
+        process.argv = ["node", "pm", "--pm-path", pmPath, "close", "pm-a1", "done", flag, "x"];
+        return resolveCommanderUsageContext({ message: `unknown option '${flag}'` }, createPmCliProgram("test"), new Map());
+      };
+      for (const flag of ["--escape-class", "--escape"]) {
+        const context = await refuse(flag);
+        expect(context.unknownOptionScope).toBe("declared_elsewhere");
+        // Canonical paths only: list-all folds into list, and status aliases of list
+        // (list-open) stay out of cross-command suggestions, as for static flags.
+        expect(context.unknownOptionOtherCommands).toEqual(["update", "create", "list", "templates save"]);
+        expect(context.suggestedRetryCommand).toBeUndefined();
+      }
+      // The lexicon reads the live registry: a removed field is declared nowhere again.
+      await client.schemaRemoveField("escape_class");
+      const removed = await refuse("--escape-class");
+      expect(removed.unknownOptionScope).toBe("declared_nowhere");
+      expect(removed.unknownOptionOtherCommands).toBeUndefined();
+    });
+  });
+
   it("derives all three scope classes from the declared flag lexicon", async () => {
     const onPath = await resolveScope("--limit");
     expect(onPath.unknownOptionScope).toBe("declared_on_path");

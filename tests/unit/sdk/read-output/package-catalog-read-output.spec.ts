@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vitest";
+import { attachReadOutputContracts } from "../../../../src/sdk/context-intent-contracts.js";
+
+/** A catalog result shaped like buildBundledPackageCatalog's, with a top-level warnings array. */
+function catalogResult(): Record<string, unknown> {
+  return {
+    ok: true,
+    action: "catalog",
+    scope: "project",
+    warnings: [],
+    details: {
+      total: 3,
+      scope: "project",
+      packages: [{ alias: "audit" }, { alias: "beads" }, { alias: "calendar" }],
+    },
+  };
+}
+
+describe("package catalog read output (pm-pe2llr)", () => {
+  it.each([
+    ["package catalog", {}],
+    ["packages catalog", {}],
+    ["package", { catalog: true }],
+  ])("bounds the catalog's packages for %s with output controls", (command, extra) => {
+    const options = { ...extra, outputLimit: "1", outputBudget: "unbounded" };
+    const bounded = attachReadOutputContracts(command, options, catalogResult()) as Record<string, unknown>;
+    expect((bounded.details as { packages: unknown[]; total: number }).packages).toEqual([{ alias: "audit" }]);
+    const disclosed = attachReadOutputContracts(command, { ...options, outputRowContract: true }, catalogResult()) as Record<string, unknown>;
+    expect(disclosed.row_contract).toMatchObject({ command: "package-catalog", row_keys: ["details.packages"] });
+    // The producer's total still counts the whole catalog beside the bounded page.
+    expect((bounded.details as { total: number }).total).toBe(3);
+    expect(bounded).toMatchObject({ has_more: true, truncated: true });
+  });
+
+  it("leaves a package read that is not the catalog on its own contract", () => {
+    const result = attachReadOutputContracts("package", { outputLimit: "1", outputBudget: "unbounded" }, catalogResult()) as Record<string, unknown>;
+    expect((result.details as { packages: unknown[] }).packages).toHaveLength(3);
+    expect(result.row_contract).toBeUndefined();
+  });
+});

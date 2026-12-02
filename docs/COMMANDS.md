@@ -1102,8 +1102,12 @@ decide against the `item_hash` they report. The guard never retries the write
 or replaces the expected hash itself. The refused write
 is suppressed; writes the same command already committed (for example the
 claim of a composed `claim --start`) stay durable, and the message then says
-so ("Earlier writes by this same invocation already committed"). Read commands refuse the flag with
-`expect_hash_requires_mutation`, and an empty value (such as an unset `$H`)
+so ("Earlier writes by this same invocation already committed"). Read commands
+refuse the flag with `expect_hash_requires_mutation`, and so do native commands
+that write no existing item: `create` and `copy` (new items only), `config`,
+`gc`, `profile`, `schema` and the other settings, cache and workspace writers.
+Extension and package-owned commands keep it, because only their handlers know
+whether they write. An empty value (such as an unset `$H`)
 refuses with `expect_hash_invalid` instead of running unguarded. Bulk
 `update-many`/`close-many` fail only stale rows, forward and `--rollback` alike, each
 carrying `error_code`, `expected_revision`, `current_revision` and
@@ -1858,9 +1862,9 @@ read surfaces, because every other core command refuses them with
 `read_output_surface_unsupported`. `--expect-hash` follows the runtime's
 admission rule: it is omitted and refused with `expect_hash_requires_mutation`
 on reads, the static package inventory and read-only subcommands such as
-`files lookup`; native mutations that write no existing item (`config`, `gc`,
-`profile`) still admit it for now, and refusing them there is pending
-([pm-oehf5s](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-oehf5s.toon),
+`files lookup`, and on native writers that write no existing item (`create`,
+`copy`, `config`, `gc`, `profile`; see
+[pm-oehf5s](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-oehf5s.toon),
 tracker record excluded from npm). A host
 flag the command publishes itself, such as `close --author` or an
 `--output-format` encoding row, stays in `flags` and is not repeated. Under the

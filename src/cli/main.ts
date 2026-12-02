@@ -20,6 +20,7 @@ import { redactUrlCredentialsInText, runWithUrlCredentialInvocation } from "../s
 import { isTrackerRevisionGuarded } from "../sdk/lifecycle/item-revision.js";
 import { repairSchemaFieldRecovery } from "./runtime/field-route-retry.js";
 import { isRegistrableFieldFlagSpelling } from "../sdk/schema/field-flag-spelling.js";
+import { RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH } from "./runtime-field-commands.js";
 import { ANNOTATION_OPTION_REFUSAL_CODE, repairAnnotationOptionRecovery } from "./runtime/annotation-option-retry.js";
 import { CLOSE_FIELDS_REFUSAL_CODE, repairCloseFieldsRecovery } from "./runtime/close-fields-retry.js";
 import { resolvePmCommandScopeArgs } from "../sdk/command-line.js";
@@ -46,7 +47,6 @@ import {
   type PmCliErrorRecoveryPayload,
   type PreflightRuntimeDecision,
   type RegisteredExtensionSchemaMigrationDefinition,
-  type RuntimeFieldCommand,
   type TelemetryCommandOutcome,
   type TelemetryCommandResolution,
   type TelemetryErrorCategory,
@@ -679,23 +679,6 @@ async function handleGenericRunPmCliError(params: {
 
 /* c8 ignore stop */
 
-const RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH: Readonly<Record<string, RuntimeFieldCommand>> = {
-  create: "create",
-  update: "update",
-  "update-many": "update_many",
-  list: "list",
-  "list-all": "list",
-  "list-draft": "list",
-  "list-open": "list",
-  "list-in-progress": "list",
-  "list-blocked": "list",
-  "list-closed": "list",
-  "list-canceled": "list",
-  search: "search",
-  calendar: "calendar",
-  context: "context",
-  "templates save": "create",
-};
 
 const runtimeFieldLooseFlagDefinitionCache = new Map<string, LooseCommandFlagDefinition[]>();
 
@@ -785,29 +768,13 @@ async function registerRuntimeSchemaFieldFlags(rootProgram: Command, invocationA
     runtimeExtensionDiscoverySnapshotCache?.key === buildRuntimeExtensionDiscoverySnapshotCacheKey(pmRoot) ? runtimeExtensionDiscoverySnapshotCache.snapshot : null;
   const settings = cachedDiscovery === null ? await readSettings(pmRoot) : cachedDiscovery.settings;
   const fieldRegistry = resolveRuntimeFieldRegistry(settings.schema);
-  const mappings: Array<{ path: string; command: RuntimeFieldCommand }> = [
-    { path: "create", command: "create" },
-    { path: "update", command: "update" },
-    { path: "update-many", command: "update_many" },
-    { path: "list", command: "list" },
-    { path: "list-all", command: "list" },
-    { path: "list-draft", command: "list" },
-    { path: "list-open", command: "list" },
-    { path: "list-in-progress", command: "list" },
-    { path: "list-blocked", command: "list" },
-    { path: "list-closed", command: "list" },
-    { path: "list-canceled", command: "list" },
-    { path: "search", command: "search" },
-    { path: "calendar", command: "calendar" },
-    { path: "context", command: "context" },
-    { path: "templates save", command: "create" },
-  ];
-  for (const mapping of mappings) {
-    const command = findCommandByPath(rootProgram, mapping.path.split(" "));
+  // The same table unknown-option recovery reads (pm-89egb3).
+  for (const [path, runtimeCommand] of Object.entries(RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH)) {
+    const command = findCommandByPath(rootProgram, path.split(" "));
     if (!command) {
       continue;
     }
-    for (const field of fieldRegistry.command_to_fields.get(mapping.command) ?? []) {
+    for (const field of fieldRegistry.command_to_fields.get(runtimeCommand) ?? []) {
       const description = field.description ?? "";
       addRuntimeFieldOption(command, field.cli_flag, description, field.repeatable);
       for (const alias of field.cli_aliases) {

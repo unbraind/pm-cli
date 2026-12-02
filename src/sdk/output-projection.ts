@@ -119,6 +119,8 @@ export const PM_READ_ROW_CONTRACTS = {
     row_keys: ["command_summaries", "commands"],
     fields: "unsupported",
   },
+  // pm package catalog and pm package --catalog list packages under details (pm-pe2llr).
+  "package-catalog": { row_keys: ["details.packages"], fields: "unsupported" },
 } as const satisfies Readonly<
   Record<
     string,
@@ -350,6 +352,7 @@ const READ_RESULT_SENTINEL_KEYS: Readonly<Record<string, readonly string[]>> = {
   docs: ["docs"],
   validate: ["checks", "warnings"],
   contracts: ["command_summaries", "commands", "selected"],
+  "package-catalog": ["details"],
 };
 
 /**

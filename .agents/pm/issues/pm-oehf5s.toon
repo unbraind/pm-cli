@@ -2,22 +2,58 @@ id: pm-oehf5s
 title: "Native mutations that never write items (config, gc, profile and other settings writers) admit --expect-hash and only warn it unchecked, so contracts advertise a guard those commands never evaluate"
 description: "Found by the cubic review of PR #1807 (2026-12-01). isExpectHashAdmissibleAction (src/sdk/lifecycle/expect-hash-admission.ts), the predicate behind both assertExpectHashAdmissible and per-command discovery, admits every native action that isMutationAction reports, not only PM_EXPECT_HASH_ACTIONS. create and copy write only new items, and config, gc and profile write settings or caches rather than items, so a guard on them is accepted and later reported as expect_hash_unchecked. PR #1807 kept the runtime policy and made discovery match it. Expected: a native action outside PM_EXPECT_HASH_ACTIONS refuses the guard with expect_hash_requires_mutation (extension and package actions keep the admitted fallback), so pm contracts stops listing --expect-hash on those commands. Check the released fleet for callers that pass --expect-hash to these commands before tightening. Duplicate check: searched expect-hash admission, native mutation guard and expect_hash_unchecked; nothing open owns this."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags[4]: agent-ux,contracts,expect-hash,revision-guards
 created_at: "2026-12-01T05:30:20.948Z"
-updated_at: "2026-12-01T09:04:51.689Z"
+updated_at: "2026-12-02T02:25:22.499Z"
+closed_at: "2026-12-02T02:25:21.793Z"
+completed_at: "2026-12-02T02:25:21.793Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "isExpectHashAdmissibleAction refuses native actions outside PM_EXPECT_HASH_ACTIONS while extension and package actions stay admitted; pm create, copy, config and gc refuse --expect-hash with expect_hash_requires_mutation; pm contracts --command create --flags-only --json omits --expect-hash; a census over native actions pins the admitted set"
 parent: pm-doxj
 risk: low
 confidence: medium
+resolution: "isExpectHashAdmissibleAction admits a native action only when PM_EXPECT_HASH_ACTIONS lists it; extension and package-owned actions keep the admitted fallback. The runtime refusal, pm contracts and help read that one predicate, so create, copy, config, gc, profile, schema, init, focus, upgrade, install, package and history-author-acknowledge now refuse the guard and stop advertising it. A fleet code search found no caller passing the guard to those actions; docs/COMMANDS.md and docs/SDK.md carry the migration line."
 expected_result: Only commands that write existing items admit and advertise --expect-hash
-actual_result: "Every native mutation admits --expect-hash, including commands that write no existing item"
+actual_result: "In a sandbox tracker create, config get, gc, copy and profile list refuse with expect_hash_requires_mutation and write nothing, while update still evaluates the guard (item_revision_conflict); pm contracts omits --expect-hash on create and config and keeps it on update; the census spec passes and fails 14 of 15 cases against the old predicate; coverage 100/100/100/100 and the full static chain pass"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-6vk110,discovered_from,"2026-12-01T05:30:44.691Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-02T01:11:35.374Z","harness:claude-code","Implementation 2026-12-02. Fleet census before tightening (the item's own precondition): gh search code over the unbraind org for expect-hash, expectHash and expect_hash found no caller outside pm-cli that passes the guard to any affected action; the only hits were a pm-cli-companion findings note that uses --expect-hash with update (still admitted) and an unrelated Tokenwerk navigation helper. pm-cli's bundled packages and MCP server pass no expectHash. Census of the old predicate over PM_TOOL_ACTIONS: 12 native actions were admitted without ever evaluating the guard (init, config, package, install, upgrade, create, copy, focus, history-author-acknowledge, schema, profile, gc). isExpectHashAdmissibleAction now admits a native action only when PM_EXPECT_HASH_ACTIONS lists it; non-native extension and package-owned actions keep the admitted fallback. The runtime refusal (assertExpectHashAdmissible), pm contracts and help read that one predicate (pm-6vk110), so discovery follows automatically. Sandbox CLI probe with a well-formed hash: create, config get, gc, copy and profile list refuse with expect_hash_requires_mutation and write nothing (the tracker still held only its seed item), while update still evaluates the guard (item_revision_conflict). pm contracts --command create and --command config omit --expect-hash; --command update keeps it. Spec: the admitted native set equals PM_EXPECT_HASH_ACTIONS exactly, each of the 12 refuses, a package-owned action stays admitted, and discovery omits the guard on create and config; restoring the old predicate fails 14 of 15 cases. docs/COMMANDS.md and docs/SDK.md drop the 'pending' wording and carry an SDK/MCP migration line (drop expectHash on those actions; they never evaluated it)."
+files[2]{path,scope}:
+  src/sdk/lifecycle/expect-hash-admission.ts,project
+  tests/unit/sdk/lifecycle/expect-hash-admission.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/sdk/lifecycle/expect-hash-admission.spec.ts tests/unit/cli/expected-revisions.spec.ts tests/unit/sdk/cli-contracts/core-inherited-flag-contracts.spec.ts,project,"harness:claude-code","2026-12-02T01:11:26.465Z",local_mutation,feat/advertised-control-fidelity
+test_runs[1]:
+  - run_id: test-local-mx5i5sik-ap2gaq
+    kind: test
+    status: passed
+    started_at: "2026-12-02T02:24:10.016Z"
+    finished_at: "2026-12-02T02:24:21.404Z"
+    recorded_at: "2026-12-02T02:24:21.404Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test tests/unit/sdk/lifecycle/expect-hash-admission.spec.ts tests/unit/cli/expected-revisions.spec.ts tests/unit/sdk/cli-contracts/core-inherited-flag-contracts.spec.ts,schema,schema,source,local_source_ref
 docs[2]{path,scope}:
   docs/COMMANDS.md,project
   docs/SDK.md,project
+close_reason: The expect-hash guard is admitted only on native actions that can write an existing item
+contract_change:
+  api: "--expect-hash (CLI) / expectHash (SDK PmClient and MCP actions); isExpectHashAdmissibleAction"
+  before: "Native actions that never write an existing item (create, copy, config, gc, profile, schema, init, focus, upgrade, install, package, history-author-acknowledge) admitted the guard, never evaluated it, and returned an expect_hash_unchecked warning; pm contracts and help advertised it on them"
+  after: "Those actions refuse the guard with expect_hash_requires_mutation before running, and pm contracts and help no longer list --expect-hash on them; actions in PM_EXPECT_HASH_ACTIONS and extension or package-owned actions are unchanged"
+  migrate: "Drop --expect-hash / expectHash from calls to those actions; they never evaluated it. Guard the item write that follows instead, for example the update after a create"
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-oehf5s
+  gate_id: expect-hash-admission-census
+  negative_control: "tests/unit/sdk/lifecycle/expect-hash-admission.spec.ts pins the admitted native set to exactly PM_EXPECT_HASH_ACTIONS and expects expect_hash_requires_mutation on each of the 12 native writers that write no existing item; restoring the old predicate fails 14 of its 15 cases, and on 2026.12.1 pm create --expect-hash runs and returns an expect_hash_unchecked warning"
+  local_checks[1]: node scripts/run-tests.mjs test tests/unit/sdk/lifecycle/expect-hash-admission.spec.ts tests/unit/cli/expected-revisions.spec.ts tests/unit/sdk/cli-contracts/core-inherited-flag-contracts.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""
