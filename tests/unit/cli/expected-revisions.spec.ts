@@ -196,6 +196,10 @@ describe("pm-oehf5s guard admission before write-producing preflight", () => {
     // The typed positional verb decides schema admission.
     expect(() => assertInvocationExpectHashAdmissible({ commandPath: "schema", commandArgs: ["rename-field", "a"], expectHash: [hash] })).not.toThrow();
     expect(() => assertInvocationExpectHashAdmissible({ commandPath: "schema", commandArgs: ["list-fields"], expectHash: [hash] })).toThrow(/schema list-fields writes none/);
+    // Effective options decide too: an override that defaults test to background is refused before preflight.
+    expect(() => assertInvocationExpectHashAdmissible({ commandPath: "test", commandArgs: ["pm-a1"], commandOptions: { background: true }, expectHash: [hash] })).toThrow(
+      expect.objectContaining({ context: expect.objectContaining({ code: "expect_hash_background_unsupported" }) }),
+    );
     // Malformed tokens are refused here too, before the tracker is touched.
     expect(() => assertInvocationExpectHashAdmissible({ commandPath: "update", commandArgs: ["pm-a1"], expectHash: [""] })).toThrow(
       expect.objectContaining({ context: expect.objectContaining({ code: "expect_hash_invalid" }) }),

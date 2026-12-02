@@ -1657,6 +1657,9 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     syncCommanderActionOptions(actionCommand, commandOptions);
     const preflightDecision = preflightOverride.decision;
 
+    // Re-check with the options extension overrides produced (a defaulted --background), still by the
+    // typed positionals, before the item-format preflight can write (Codex review round 5 of PR #1813).
+    assertInvocationExpectHashAdmissible({ commandPath, commandArgs: invocationStage.args, commandOptions, expectHash: bootstrapGlobalOptions.expectHash });
     await enforceItemFormatWriteGateAndPreflightMigration(commandPath, commandOptions, runtimeExtensions.pmRoot, preflightDecision);
     await enforceMutationGuardPreflight(commandPath, commandArgs, commandOptions, globalOptions, runtimeExtensions.pmRoot);
     // Bind the user-supplied guard: an extension parser/preflight override cannot drop it from global options.
