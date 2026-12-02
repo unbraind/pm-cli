@@ -3,9 +3,11 @@
  * its parser accepts, the read-output retry repair resolves them, and a
  * contract row the parser refused is either registered or removed.
  */
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { distCliPath } from "../../helpers/cliRunner.js";
 import { createTestItemId } from "../../helpers/itemFactory.js";
 import { withTempPmPath } from "../../helpers/withTempPmPath.js";
 
@@ -83,17 +85,31 @@ describe("subcommand flag contracts on the built CLI (pm-9ke7h9)", () => {
   it("replays a retry whose --pm-path is relative to the refusal's cwd from that same cwd (pm-kwqwrp)", async () => {
     await withTempPmPath(async (context) => {
       const id = createTestItemId(context, { title: "Relative prefix replay" });
-      // A cwd outside the tracker, so the refusal spells the tracker as a relative --pm-path (CodeRabbit on PR #1813).
+      // A cwd outside the tracker at a different depth than the tracker's own root, so the refusal spells
+      // the tracker as a relative --pm-path that resolves elsewhere from any other cwd (CodeRabbit and
+      // Codex review round 13 of PR #1813).
       const outside = mkdtempSync(path.join(path.dirname(context.tempRoot), "pm-outside-"));
+      const deep = path.join(outside, "a", "b");
+      mkdirSync(deep, { recursive: true });
+      // The replay runs with PM_PATH pointing at an empty decoy, so a dropped --pm-path cannot fall back to
+      // the real tracker.
+      const decoy = path.join(outside, "decoy");
+      mkdirSync(decoy);
+      const replay = (cwd: string) =>
+        spawnSync(process.execPath, [distCliPath(), ...retry], { cwd, env: { ...context.env, PM_PATH: decoy }, encoding: "utf8", timeout: 30_000 });
+      let retry: string[] = [];
       try {
-        const refused = context.runCli(["files", "discover", id, "--apply", "--output-limit", "3", "--json"], { cwd: outside });
+        const refused = context.runCli(["files", "discover", id, "--apply", "--output-limit", "3", "--json"], { cwd: deep });
         expect(refused.code).toBe(2);
-        const retry = (JSON.parse(refused.stdout || refused.stderr) as { recovery: { suggested_retry_args?: string[] } }).recovery.suggested_retry_args ?? [];
+        retry = (JSON.parse(refused.stdout || refused.stderr) as { recovery: { suggested_retry_args?: string[] } }).recovery.suggested_retry_args ?? [];
         const prefix = retry[retry.indexOf("--pm-path") + 1] ?? "";
         expect(retry).toContain("--pm-path");
         expect(path.isAbsolute(prefix)).toBe(false);
-        expect(realpathSync(path.resolve(outside, prefix))).toBe(realpathSync(context.pmPath));
-        expect(context.runCli(retry, { cwd: outside }).code).toBe(0);
+        expect(realpathSync(path.resolve(deep, prefix))).toBe(realpathSync(context.pmPath));
+        // From the refusal's cwd the retry reaches the tracker; from another depth the same prefix does not.
+        const original = replay(deep);
+        expect(original.status, original.stderr).toBe(0);
+        expect(replay(context.tempRoot).status).not.toBe(0);
       } finally {
         rmSync(outside, { recursive: true, force: true });
       }

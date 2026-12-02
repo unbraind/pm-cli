@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[5]: "area:ci",flaky,nightly,"platform:macos",tests
 created_at: "2026-12-02T03:00:31.566Z"
-updated_at: "2026-12-02T16:44:42.374Z"
+updated_at: "2026-12-02T17:41:34.767Z"
 closed_at: "2026-12-02T03:01:07.618Z"
 completed_at: "2026-12-02T03:01:07.618Z"
 author: "harness:claude-code"
@@ -22,11 +22,12 @@ dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-2zjs0g,related,"2026-12-02T03:00:31.566Z","harness:claude-code","cli:create:dep",detected
   pm-89egb3,related,"2026-12-02T03:00:31.566Z","harness:claude-code","cli:create:dep",detected
   pm-9ke7h9,discovered_from,"2026-12-02T03:00:31.566Z","harness:claude-code","cli:create:dep",detected
-comments[4]{created_at,author,text}:
+comments[5]{created_at,author,text}:
   "2026-12-02T03:00:43.593Z","harness:claude-code","Reproduced on Linux 2026-12-02: with TMPDIR set to a nine-level scratch directory (macOS-like temp depth), the spec from main fails with the macOS assertion 'expected 3 to be +0', and the fixed spec, which passes cwd tempRoot to the refused invocation as well, passes all 4 tests. Built CLI from the repository root with PM_PATH set to a scratch tracker: files --json discover <id> --apply --output-limit 2 suggests --pm-path ../../../../tmp/<scratch>/.agents/pm item files --json discover <id> --apply, a path relative to the refusal's cwd."
   "2026-12-02T09:38:53.001Z","harness:claude-code","Codex review round 6 of PR #1813 noted that the spec comment overstated what it exercises: running the refusal from tempRoot, where PM_PATH is also the implicit tracker, emits no --pm-path, so the replay does not exercise a relative prefix. The spec's purpose is unchanged (the retry replays from the refusal's cwd, which the macOS failure violated); the comment now says a --pm-path, when one is emitted, is relative to the refusal's cwd."
   "2026-12-02T13:17:26.926Z","harness:claude-code","CodeRabbit review of PR #1813 (Minor): the resolution still said the cwd-relative --pm-path resolves on every platform, which the round-6 note retracted (no --pm-path is emitted from tempRoot). The resolution now describes the same-cwd replay without claiming relative-prefix coverage."
   "2026-12-02T16:44:42.373Z","harness:claude-code","CodeRabbit (Trivial) on 8af1f44f8, PR #1813: the same-cwd fix left no case exercising a relative --pm-path. A new case runs the refusal from a sibling directory outside the tracker, asserts the retry carries a relative --pm-path that resolves (realpath) to the tracker, and replays it from that same cwd successfully."
+  "2026-12-02T17:41:34.767Z","harness:claude-code","Codex review round 13 of PR #1813: the relative-prefix case used a sibling directory, from which the emitted ../<root>/.agents/pm resolves to the same tracker as from tempRoot, and the fixture's PM_PATH could mask a dropped --pm-path. The refusal now runs two levels deeper, the replay spawns the built CLI with PM_PATH pointing at an empty decoy, and the spec asserts the replay succeeds from the refusal's cwd and fails from tempRoot."
 files[1]{path,scope}:
   tests/integration/cli/subcommand-flag-contracts.integration.spec.ts,project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:

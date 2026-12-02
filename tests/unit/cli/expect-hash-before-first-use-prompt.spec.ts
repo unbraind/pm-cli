@@ -42,6 +42,12 @@ describe("revision-guard admission precedes the first-use prompt (pm-oehf5s)", (
       expect(refused.code).toBe(EXIT_CODE.USAGE);
       expect(refused.stderr).toContain("writes only new items");
       expect(prompt).not.toHaveBeenCalled();
+      // A package read spelled as its subcommand refuses the guard through the CLI, as its SDK alias does.
+      prompt.mockClear();
+      const catalog = await run(["package", "catalog", "--expect-hash", `pm-a1=${"0".repeat(64)}`, "--json"]);
+      expect(catalog.code).toBe(EXIT_CODE.USAGE);
+      expect(catalog.stderr).toContain("expect_hash_requires_mutation");
+      expect(prompt).not.toHaveBeenCalled();
       // Positive control: the same entry point reaches the prompt when nothing is refused.
       prompt.mockClear();
       const admitted = await run(["list", "--json"]);

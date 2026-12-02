@@ -57,6 +57,11 @@ describe("package catalog read output (pm-pe2llr)", () => {
       (JSON.parse(formatOutput(catalogResult(), { command, commandOptions, outputRowContract: true, json: true })) as { row_contract?: { fields?: string } })
         .row_contract?.fields;
     for (const root of ["package", "packages", "extension"]) expect(contractFields(root, { catalog: true }), root).toBe("unsupported");
+    // The receipt measures the delivered envelope, unsupported included (complete-envelope rule; Codex review round 13).
+    const rendered = formatOutput(catalogResult(), { command: "package", commandOptions: { catalog: true }, outputRowContract: true, outputBudget: "100000", json: true });
+    const delivered = JSON.parse(rendered) as { read_output: { estimated_tokens: number }; row_contract: { fields: string } };
+    expect(delivered.row_contract.fields).toBe("unsupported");
+    expect(delivered.read_output.estimated_tokens).toBe(Math.ceil(Buffer.byteLength(rendered, "utf8") / 4));
     expect(contractFields("package catalog", {})).toBe("supported");
     // SDK callers of the root pass fields, so the SDK contract keeps it supported.
     const sdk = attachReadOutputContracts("package", { catalog: true, outputRowContract: true }, catalogResult()) as { row_contract?: { fields?: string } };

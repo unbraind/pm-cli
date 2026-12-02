@@ -1,0 +1,22 @@
+id: pm-v2zrkn
+title: "A workspace field whose flag spelling is within typo distance of a built-in flag is unusable: bootstrap rewrites it to the built-in before field flags register"
+description: "Found by Codex review round 13 of PR #1813 (2026-12-02), reproduced on the built CLI. pm schema add-field titel --type string --commands create,update registers --titel, but pm create --title Demo --titel red and pm update <id> --titel red both refuse with mutating_flag_typo_requires_retry: normalizeBootstrapInvocation (sdk/cli-bootstrap.ts) runs before workspace field flags register and rewrites --titel to --title as a flag_typo. The field can never be set through its flag on any command. pm-8patuh (closed) made add-field refuse spellings the option parser splits or already owns; it did not cover spellings the bootstrap typo normalizer rewrites. PR #1813 makes unknown-option recovery skip such owners (bootstrapKeepsFlagSpelling), so it no longer names a path that refuses, but the field itself stays unusable. Fix options: bootstrap treats an exact registered workspace field spelling as declared (needs the field registry at bootstrap, on the hot path), or schema add-field refuses a spelling the bootstrap normalizer would rewrite (admission-time, like pm-8patuh) with a migration note for existing fields. Duplicate check: searched workspace field flag typo bootstrap rewrite; pm-8patuh and pm-f0s4g8 concern other spelling classes."
+type: Issue
+status: open
+priority: 2
+tags[4]: "area:cli","area:schema",bootstrap,field-flags
+created_at: "2026-12-02T17:37:27.434Z"
+updated_at: "2026-12-02T17:38:43.029Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "A workspace field registered as --titel is either settable via pm create/update --titel, or refused at schema add-field with guidance naming the built-in flag it would collide with; a regression spec covers the chosen behaviour and an existing colliding field gets a documented migration"
+parent: pm-doxj
+risk: medium
+confidence: high
+expected_result: Every field flag schema add-field accepts can be used on the commands it registers
+actual_result: "A field flag within typo distance of a built-in flag is rewritten to the built-in at bootstrap, so create and update refuse it with mutating_flag_typo_requires_retry"
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-89egb3,discovered_from,"2026-12-02T17:37:27.434Z","harness:claude-code","cli:create:dep",detected
+  pm-8patuh,related,"2026-12-02T17:37:27.434Z","harness:claude-code","cli:create:dep",detected
+  pm-f0s4g8,related,"2026-12-02T17:37:27.434Z","harness:claude-code","cli:create:dep",detected
+body: ""

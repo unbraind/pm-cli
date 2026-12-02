@@ -15,6 +15,7 @@ import { isHostOutputSuppressed } from "./output-control.js";
 import { projectMutationResult } from "./mutation-projection.js";
 import { projectLinkedTestReply } from "./linked-test-projection.js";
 import { attachReadOutputContracts } from "../../sdk/context-intent-contracts.js";
+import { resolveReadRowContract } from "../../sdk/output-projection.js";
 import { attachOutputTokenAccounting } from "../../sdk/output-token-accounting.js";
 import { propagateContextUsageServingReceipt } from "../../sdk/context-usage.js";
 import {
@@ -820,7 +821,7 @@ function formatEffectiveOutput(
     return deliverServiceRendering(service.rendered, {
       format,
       renderNative,
-      contract: () => withCliCatalogRootFields(command, attachReadOutputContracts(command, resolvedCommandOptions, effectiveResult)),
+      contract: () => attachReadOutputContracts(command, resolvedCommandOptions, withCliCatalogRootFields(command, effectiveResult)),
       effectiveResult,
       quiet: options.quiet === true,
     });
@@ -859,7 +860,7 @@ function formatEffectiveOutput(
   };
   return deliverContractedRead({
     format,
-    contract: () => withCliCatalogRootFields(command, attachReadOutputContracts(command, resolvedCommandOptions, projectedOutputResult)),
+    contract: () => attachReadOutputContracts(command, resolvedCommandOptions, withCliCatalogRootFields(command, projectedOutputResult)),
     renderDelivered,
     renderNative,
     useNativeRendering: () => {
@@ -1044,14 +1045,16 @@ const CATALOG_LIFECYCLE_ROOTS: ReadonlySet<string> = new Set(["package", "packag
 /**
  * The legacy `pm package --catalog` flag form binds the catalog row declaration,
  * but the lifecycle root registers no `--fields` (its subcommands do), so the
- * CLI reports field projection unsupported there; `pm package catalog` and SDK
+ * CLI declares field projection unsupported there; `pm package catalog` and SDK
  * callers, which can pass fields, keep `supported` (pm-pe2llr; Codex review
- * round 12 of PR #1813).
+ * round 12 of PR #1813). The contract is declared on the result before the
+ * read-output contracts attach, which keep a declared contract, so every budget
+ * and session measurement sees the delivered value (round 13).
  */
 function withCliCatalogRootFields<T>(command: string | undefined, result: T): T {
-  if (!isPlainObject(result) || !isPlainObject(result.row_contract)) return result;
-  if (result.row_contract.command !== "package-catalog" || !CATALOG_LIFECYCLE_ROOTS.has((command ?? "").trim().toLowerCase())) return result;
-  return { ...result, row_contract: { ...result.row_contract, fields: "unsupported" } } as T;
+  if (typeof command !== "string" || !CATALOG_LIFECYCLE_ROOTS.has(command.trim().toLowerCase()) || !isPlainObject(result)) return result;
+  const contract = resolveReadRowContract("package-catalog", result);
+  return contract === undefined ? result : ({ ...result, row_contract: { ...contract, fields: "unsupported" } } as T);
 }
 
 /** Apply declared exit codes and mutation projection before writing a nonquiet result. */

@@ -49,7 +49,9 @@ describe("--expect-hash admission census (pm-oehf5s)", () => {
     expect([...PM_EXPECT_HASH_ACTIONS, "schema", ...PM_EXPECT_HASH_HANDLER_DECIDED_ACTIONS].sort()).toEqual([...writers].sort());
   });
 
-  it("judges every native action alike in SDK dispatch, the CLI and the published schema (CodeRabbit on PR #1813)", () => {
+  // Table level: the predicates each surface reads agree for every native action. The transport outcomes are
+  // pinned separately (SDK runAction below, CLI in expect-hash-before-first-use-prompt.spec.ts).
+  it("classifies every native action by one table for SDK alias judgment, CLI paths and the published schema (CodeRabbit on PR #1813)", () => {
     for (const action of PM_TOOL_ACTIONS) {
       // SDK dispatch judges a native alias by its own name, so package-catalog is judged as pm package catalog is.
       const sdk = isExpectHashAdmissibleAction(resolveExpectHashCallAction(action, SDK_ACTION_ALIASES[action]?.action ?? action));

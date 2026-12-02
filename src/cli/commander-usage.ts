@@ -548,6 +548,17 @@ function filterReachableRuntimeFieldPaths(
   return new Map([...runtimeFieldFlags].map(([flag, paths]) => [flag, paths.filter(reachable)]));
 }
 
+/**
+ * Whether bootstrap normalization leaves a field flag spelling as typed on a
+ * command path. It runs before workspace field flags register, so a spelling it
+ * reads as a typo or alias of a built-in flag (--titel for --title) never
+ * reaches the field there, and recovery must not name that path (pm-89egb3;
+ * Codex review round 13 of PR #1813; the shadowing itself is pm-v2zrkn).
+ */
+function bootstrapKeepsFlagSpelling(commandPath: string, spelling: string): boolean {
+  return normalizeBootstrapInvocation([...commandPath.split(" "), spelling, "value"]).argv.includes(spelling);
+}
+
 /** Rank accepting commands by shared flags, then deduplicate their canonical alias targets. */
 function findOtherCommandsForFlag(
   unknownOption: string,
@@ -564,8 +575,9 @@ function findOtherCommandsForFlag(
   // a static owner elsewhere never hides a write path that registers the field
   // (pm-89egb3; Codex review round 2 of PR #1813).
   // An attached value (--escape-class=high) is not part of the registered spelling.
-  const runtimeOwners = (runtimeFieldFlags.get(unknownOption.split("=", 1)[0]!) ?? []).filter(
-    (command) => !CROSS_COMMAND_FLAG_EXCLUSIONS.has(command),
+  const spelling = unknownOption.split("=", 1)[0]!;
+  const runtimeOwners = (runtimeFieldFlags.get(spelling) ?? []).filter(
+    (command) => !CROSS_COMMAND_FLAG_EXCLUSIONS.has(command) && bootstrapKeepsFlagSpelling(command, spelling),
   );
   const commands = [
     ...new Set([

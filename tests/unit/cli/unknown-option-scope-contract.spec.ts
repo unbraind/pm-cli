@@ -85,6 +85,10 @@ describe("unknown-option lexicon scope contract", () => {
       settings.extensions.policy = { mode: "enforce", blocked_commands: ["calendar"] };
       await writeFile(settingsPath, JSON.stringify(settings, null, 2), "utf8");
       expect((await refuse("--venue")).unknownOptionScope).toBe("declared_nowhere");
+      // A spelling bootstrap rewrites as a typo of a built-in flag (--titel for --title) never reaches the field
+      // on create or update, so recovery names neither; list keeps it as typed (Codex review round 13, pm-v2zrkn).
+      await client.schemaAddField("titel", { type: "string", commands: ["create", "update", "list"] });
+      expect((await refuse("--titel")).unknownOptionOtherCommands).toEqual(["list"]);
       // The lexicon reads the live registry: a removed field is declared nowhere again.
       await client.schemaRemoveField("escape_class");
       const removed = await refuse("--escape-class");
