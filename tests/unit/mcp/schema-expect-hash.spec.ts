@@ -41,6 +41,15 @@ function ignoredArgumentWarnings(result: unknown, key: string): string[] {
   return leaves.filter((leaf) => warning.test(leaf));
 }
 
+/** The schema action's revision-guard admission rule: the conditional whose `if` names the guard placements. */
+type GuardRule = {
+  if?: { anyOf?: Array<{ required?: string[] }> };
+  then?: { anyOf?: Array<{ properties?: { subcommand?: { pattern?: string }; options?: { properties?: { subcommand?: { pattern?: string } } } } }> };
+};
+function findGuardRule(allOf: GuardRule[] | undefined): GuardRule | undefined {
+  return (allOf ?? []).find((rule) => rule.then !== undefined && JSON.stringify(rule.if ?? {}).includes("expectHash"));
+}
+
 describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1813)", () => {
   it("publishes expectHash on schema with its verb condition, as contracts and help do, and not on create", async () => {
     expect(pmToolActionParameterKeys("schema")).toContain("expectHash");
@@ -63,15 +72,10 @@ describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1
       expect(schemaTool?.inputSchema.properties.expectHash?.description).toContain(
         "On schema only rename-field, rename-type, remap-status, policy-approve admit it",
       );
-      // The published schema also encodes the condition, top-level and nested (Codex review round 9).
-      type Group = Array<{ properties: Record<string, unknown> }>;
-      const published = schemaTool?.inputSchema as { allOf?: Array<{ not?: { allOf?: Group } }> } | undefined;
+      // The published schema also encodes the condition for every guard placement (Codex review rounds 9-16).
+      const published = schemaTool?.inputSchema as { allOf?: GuardRule[] } | undefined;
       expect(published).toBeDefined();
-      const rules = (published?.allOf ?? [])
-        .map((rule) => rule.not?.allOf ?? [])
-        .filter((group) => group.length === 2 && group[0]!.properties.subcommand !== undefined)
-        .map((group) => Object.keys(group[1]!.properties)[0]);
-      expect(rules).toEqual(expect.arrayContaining(["expectHash", "options"]));
+      expect(findGuardRule(published?.allOf)?.if?.anyOf?.map((branch) => branch.required?.[0])).toEqual(["expectHash", "expect_hash", "options"]);
     } finally {
       writeSpy.mockRestore();
     }
@@ -80,12 +84,12 @@ describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1
   it("encodes in the strict schema exactly the verbs the runtime admits (Codex review round 9 of PR #1813)", async () => {
     const { buildPmActionToolInputSchema } = await import("../../../src/sdk/cli-contracts/tool-schema.js");
     const { isExpectHashAdmissibleInvocation } = await import("../../../src/sdk/lifecycle/expect-hash-admission.js");
-    type Rule = { not?: { allOf?: Array<{ properties: Record<string, { not?: { pattern?: string } }> }> } };
-    const patterns = ((buildPmActionToolInputSchema("schema").allOf ?? []) as Rule[])
-      .map((rule) => rule.not?.allOf?.[0]?.properties.subcommand?.not?.pattern)
-      .filter((pattern): pattern is string => pattern !== undefined);
-    // One rule per top-level spelling (expectHash, expect_hash) and one for the nested options placements.
-    expect(patterns).toHaveLength(3);
+    const branches = findGuardRule(buildPmActionToolInputSchema("schema").allOf as GuardRule[] | undefined)?.then?.anyOf ?? [];
+    const patterns = [branches[0]?.properties?.subcommand?.pattern, branches[1]?.properties?.options?.properties?.subcommand?.pattern].filter(
+      (pattern): pattern is string => pattern !== undefined,
+    );
+    // The top-level verb condition and the nested one dispatch reads behind a blank top-level verb.
+    expect(patterns).toHaveLength(2);
     // Validators compile patterns with the u flag; the pattern must agree with the runtime on every spelling.
     const corpus = [
       "rename-field", "rename-type", "remap-status", "policy-approve", " Remap-Status ", "RENAME-FIELD", "\tpolicy-approve\n",
@@ -104,11 +108,14 @@ describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1
     const { isExpectHashAdmissibleInvocation } = await import("../../../src/sdk/lifecycle/expect-hash-admission.js");
     const { parseExpectHashSpecs } = await import("../../../src/sdk/lifecycle/item-revision.js");
     const { readDispatchSubcommand, splitExpectHashInput } = await import("../../../src/sdk/runtime-input.js");
-    type Schema = Record<string, unknown> & { not?: Schema; allOf?: Schema[]; anyOf?: Schema[]; properties?: Record<string, Schema>; required?: string[] };
+    type Schema = Record<string, unknown> & {
+      not?: Schema; if?: Schema; then?: Schema; allOf?: Schema[]; anyOf?: Schema[]; properties?: Record<string, Schema>; required?: string[];
+    };
     const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
     // The JSON Schema keywords the guard rules use, with their standard semantics (each keyword applies only to its type).
     const keywordChecks: Array<(schema: Schema, value: unknown) => boolean> = [
       (schema, value) => schema.not === undefined || !matches(schema.not, value),
+      (schema, value) => schema.if === undefined || schema.then === undefined || !matches(schema.if, value) || matches(schema.then, value),
       (schema, value) => (schema.allOf ?? []).every((entry) => matches(entry, value)),
       (schema, value) => schema.anyOf === undefined || schema.anyOf.some((entry) => matches(entry, value)),
       (schema, value) => schema.type !== "object" || isRecord(value),
@@ -122,10 +129,11 @@ describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1
     function matches(schema: Schema, value: unknown): boolean {
       return keywordChecks.every((check) => check(schema, value));
     }
-    const guardRules = ((buildPmActionToolInputSchema("schema").allOf ?? []) as Schema[]).filter(
-      (rule) => (rule.not?.allOf?.[0]?.properties?.subcommand?.not as Schema | undefined)?.pattern !== undefined,
-    );
-    expect(guardRules).toHaveLength(3);
+    const guardRule = findGuardRule(buildPmActionToolInputSchema("schema").allOf as GuardRule[] | undefined) as Schema | undefined;
+    expect(guardRule).toBeDefined();
+    // The strict union declares no options, so a blank top-level verb has no nested fallback there and is refused,
+    // as dispatch refuses it (Codex review round 16).
+    expect(matches(guardRule!, { subcommand: " ", expectHash: `pm-a1=${"0".repeat(64)}` })).toBe(false);
     const hash = `pm-a1=${"0".repeat(64)}`;
     const verbs: Array<Record<string, unknown>> = [
       { subcommand: "list-fields" },
@@ -157,10 +165,8 @@ describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1
         const runtimeRefuses =
           parseExpectHashSpecs(expectHash as string | string[] | undefined).length > 0 &&
           !isExpectHashAdmissibleInvocation("schema", readDispatchSubcommand(dispatchArgs, options));
-        const schemaRefuses = guardRules.some((rule) => !matches(rule, payload));
-        // The schema never refuses what dispatch admits; with a non-blank top-level verb, it refuses what dispatch refuses.
-        if (schemaRefuses) expect(runtimeRefuses, JSON.stringify(payload)).toBe(true);
-        if (typeof verb.subcommand === "string" && verb.subcommand.trim() !== "") expect(schemaRefuses, JSON.stringify(payload)).toBe(runtimeRefuses);
+        // The rule refuses exactly what dispatch refuses, blank and nested verbs included.
+        expect(!matches(guardRule!, payload), JSON.stringify(payload)).toBe(runtimeRefuses);
       }
     }
   });

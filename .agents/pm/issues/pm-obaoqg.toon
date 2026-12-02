@@ -1,0 +1,22 @@
+id: pm-obaoqg
+title: "A row contract keeps declaring a collection that --output-include projected away, so row_kind, row_keys and jq_selector describe rows the envelope does not contain"
+description: "Found by Codex review round 16 of PR #1813 (2026-12-02), reproduced on the built CLI. pm list --output-include count --output-row-contract --output-budget unbounded --json returns count, total and the envelope fields but no items, yet row_contract still says row_kind collection with row_keys [items]; pm package catalog --output-include scope --output-row-contract does the same with details.packages. The row contract is attached before the include projection (attachOutputOmissionReceipt runs ahead of finalizeReadOutputEnvelope in context-intent-contracts), so it is never reconciled with the projected envelope. docs/OUTPUT_PROJECTION_CONTRACTS.md says a contract with no remaining collection reports row_kind none, empty row_keys and no selector. pm-x710qm (closed) made selectors truthful for default envelopes and gated them against real envelopes, but that gate never applied an include projection. The defect is on main for every read surface with a declared row collection, not specific to PR #1813. Duplicate check: searched row contract output-include projection; pm-x710qm and pm-eugaqy cover default-envelope selectors and field stripping."
+type: Issue
+status: open
+priority: 2
+tags[3]: contracts,read-output,row-contract
+created_at: "2026-12-02T20:22:35.632Z"
+updated_at: "2026-12-02T20:22:35.632Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: "After --output-include projection, the row contract declares only collections present in the delivered envelope (row_kind none, empty row_keys and no jq_selector when none remains), and its budget measurement uses the reconciled contract; the pm-x710qm selector gate also runs over include-projected envelopes"
+parent: pm-doxj
+risk: low
+confidence: high
+expected_result: A row contract describes exactly the row collections the delivered envelope contains
+actual_result: "After --output-include drops the row collection, the row contract still declares it as a collection with its row_keys and selector"
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-eugaqy,related,"2026-12-02T20:22:35.632Z","harness:claude-code","cli:create:dep",detected
+  pm-pe2llr,discovered_from,"2026-12-02T20:22:35.632Z","harness:claude-code","cli:create:dep",detected
+  pm-x710qm,related,"2026-12-02T20:22:35.632Z","harness:claude-code","cli:create:dep",detected
+body: ""

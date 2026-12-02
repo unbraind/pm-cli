@@ -44028,21 +44028,8 @@
             }
           },
           {
-            "not": {
-              "allOf": [
-                {
-                  "properties": {
-                    "subcommand": {
-                      "not": {
-                        "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
-                      },
-                      "pattern": "\\S"
-                    }
-                  },
-                  "required": [
-                    "subcommand"
-                  ]
-                },
+            "if": {
+              "anyOf": [
                 {
                   "properties": {
                     "expectHash": {
@@ -44054,25 +44041,6 @@
                   },
                   "required": [
                     "expectHash"
-                  ]
-                }
-              ]
-            }
-          },
-          {
-            "not": {
-              "allOf": [
-                {
-                  "properties": {
-                    "subcommand": {
-                      "not": {
-                        "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
-                      },
-                      "pattern": "\\S"
-                    }
-                  },
-                  "required": [
-                    "subcommand"
                   ]
                 },
                 {
@@ -44086,25 +44054,6 @@
                   },
                   "required": [
                     "expect_hash"
-                  ]
-                }
-              ]
-            }
-          },
-          {
-            "not": {
-              "allOf": [
-                {
-                  "properties": {
-                    "subcommand": {
-                      "not": {
-                        "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
-                      },
-                      "pattern": "\\S"
-                    }
-                  },
-                  "required": [
-                    "subcommand"
                   ]
                 },
                 {
@@ -44139,6 +44088,43 @@
                         }
                       ],
                       "type": "object"
+                    }
+                  },
+                  "required": [
+                    "options"
+                  ]
+                }
+              ]
+            },
+            "then": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "subcommand": {
+                      "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
+                    }
+                  },
+                  "required": [
+                    "subcommand"
+                  ]
+                },
+                {
+                  "properties": {
+                    "options": {
+                      "properties": {
+                        "subcommand": {
+                          "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
+                        }
+                      },
+                      "required": [
+                        "subcommand"
+                      ],
+                      "type": "object"
+                    },
+                    "subcommand": {
+                      "not": {
+                        "pattern": "\\S"
+                      }
                     }
                   },
                   "required": [
@@ -58827,21 +58813,8 @@
             }
           },
           {
-            "not": {
-              "allOf": [
-                {
-                  "properties": {
-                    "subcommand": {
-                      "not": {
-                        "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
-                      },
-                      "pattern": "\\S"
-                    }
-                  },
-                  "required": [
-                    "subcommand"
-                  ]
-                },
+            "if": {
+              "anyOf": [
                 {
                   "properties": {
                     "expectHash": {
@@ -58853,25 +58826,6 @@
                   },
                   "required": [
                     "expectHash"
-                  ]
-                }
-              ]
-            }
-          },
-          {
-            "not": {
-              "allOf": [
-                {
-                  "properties": {
-                    "subcommand": {
-                      "not": {
-                        "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
-                      },
-                      "pattern": "\\S"
-                    }
-                  },
-                  "required": [
-                    "subcommand"
                   ]
                 },
                 {
@@ -58885,25 +58839,6 @@
                   },
                   "required": [
                     "expect_hash"
-                  ]
-                }
-              ]
-            }
-          },
-          {
-            "not": {
-              "allOf": [
-                {
-                  "properties": {
-                    "subcommand": {
-                      "not": {
-                        "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
-                      },
-                      "pattern": "\\S"
-                    }
-                  },
-                  "required": [
-                    "subcommand"
                   ]
                 },
                 {
@@ -58938,6 +58873,43 @@
                         }
                       ],
                       "type": "object"
+                    }
+                  },
+                  "required": [
+                    "options"
+                  ]
+                }
+              ]
+            },
+            "then": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "subcommand": {
+                      "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
+                    }
+                  },
+                  "required": [
+                    "subcommand"
+                  ]
+                },
+                {
+                  "properties": {
+                    "options": {
+                      "properties": {
+                        "subcommand": {
+                          "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
+                        }
+                      },
+                      "required": [
+                        "subcommand"
+                      ],
+                      "type": "object"
+                    },
+                    "subcommand": {
+                      "not": {
+                        "pattern": "\\S"
+                      }
                     }
                   },
                   "required": [
