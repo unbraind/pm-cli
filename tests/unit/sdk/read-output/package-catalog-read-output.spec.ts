@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatOutput } from "../../../../src/core/output/output.js";
 import { attachReadOutputContracts } from "../../../../src/sdk/context-intent-contracts.js";
 import { resolveReadRowContract } from "../../../../src/sdk/output-projection.js";
 
@@ -49,6 +50,22 @@ describe("package catalog read output (pm-pe2llr)", () => {
       expect(resolveReadRowContract(command, catalogResult())?.row_keys, command).toEqual(["details.packages"]);
       expect(resolveReadRowContract(command, { ...catalogResult(), action: "explore" }), command).toBeUndefined();
     }
+  });
+
+  it("reports field projection unsupported on the CLI root flag form, which registers no --fields (Codex review round 12)", () => {
+    const contractFields = (command: string, commandOptions: Record<string, unknown>) =>
+      (JSON.parse(formatOutput(catalogResult(), { command, commandOptions, outputRowContract: true, json: true })) as { row_contract?: { fields?: string } })
+        .row_contract?.fields;
+    for (const root of ["package", "packages", "extension"]) expect(contractFields(root, { catalog: true }), root).toBe("unsupported");
+    expect(contractFields("package catalog", {})).toBe("supported");
+    // SDK callers of the root pass fields, so the SDK contract keeps it supported.
+    const sdk = attachReadOutputContracts("package", { catalog: true, outputRowContract: true }, catalogResult()) as { row_contract?: { fields?: string } };
+    expect(sdk.row_contract?.fields).toBe("supported");
+    // A result that already carries the catalog contract, printed without a command, passes through unchanged.
+    const carried = { ...catalogResult(), row_contract: { command: "package-catalog", row_keys: ["details.packages"], fields: "supported" } };
+    expect((JSON.parse(formatOutput(carried, { json: true, outputRowContract: true })) as { row_contract?: { fields?: string } }).row_contract?.fields).toBe("supported");
+    // A non-catalog result printed under a root keeps whatever contract it has.
+    expect(JSON.parse(formatOutput({ ok: true, action: "explore", details: {} }, { command: "package", outputRowContract: true, json: true })).row_contract).toBeUndefined();
   });
 
   it("leaves a package read that is not the catalog on its own contract", () => {

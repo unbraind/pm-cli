@@ -820,7 +820,7 @@ function formatEffectiveOutput(
     return deliverServiceRendering(service.rendered, {
       format,
       renderNative,
-      contract: () => attachReadOutputContracts(command, resolvedCommandOptions, effectiveResult),
+      contract: () => withCliCatalogRootFields(command, attachReadOutputContracts(command, resolvedCommandOptions, effectiveResult)),
       effectiveResult,
       quiet: options.quiet === true,
     });
@@ -859,7 +859,7 @@ function formatEffectiveOutput(
   };
   return deliverContractedRead({
     format,
-    contract: () => attachReadOutputContracts(command, resolvedCommandOptions, projectedOutputResult),
+    contract: () => withCliCatalogRootFields(command, attachReadOutputContracts(command, resolvedCommandOptions, projectedOutputResult)),
     renderDelivered,
     renderNative,
     useNativeRendering: () => {
@@ -1036,6 +1036,22 @@ export function projectPrintedResult(
   return options.noChangedFields
     ? projectMutationResult(result, { changedFields: "compact" })
     : projectMutationResult(result, { compactEnvelope: true });
+}
+
+/** Lifecycle roots whose legacy `--catalog` flag form reads the package catalog. */
+const CATALOG_LIFECYCLE_ROOTS: ReadonlySet<string> = new Set(["package", "packages", "extension"]);
+
+/**
+ * The legacy `pm package --catalog` flag form binds the catalog row declaration,
+ * but the lifecycle root registers no `--fields` (its subcommands do), so the
+ * CLI reports field projection unsupported there; `pm package catalog` and SDK
+ * callers, which can pass fields, keep `supported` (pm-pe2llr; Codex review
+ * round 12 of PR #1813).
+ */
+function withCliCatalogRootFields<T>(command: string | undefined, result: T): T {
+  if (!isPlainObject(result) || !isPlainObject(result.row_contract)) return result;
+  if (result.row_contract.command !== "package-catalog" || !CATALOG_LIFECYCLE_ROOTS.has((command ?? "").trim().toLowerCase())) return result;
+  return { ...result, row_contract: { ...result.row_contract, fields: "unsupported" } } as T;
 }
 
 /** Apply declared exit codes and mutation projection before writing a nonquiet result. */

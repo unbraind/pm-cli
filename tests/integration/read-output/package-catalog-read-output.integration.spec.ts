@@ -18,6 +18,9 @@ describe("package catalog output controls (pm-pe2llr)", () => {
         expect(page.details.total).toBeGreaterThan(1);
         expect(page.has_more).toBe(true);
         expect(page.row_contract?.row_keys).toEqual(["details.packages"]);
+        // The legacy root flag form registers no --fields, so its contract says projection is unsupported
+        // there (Codex review round 12 of PR #1813); the subcommands accept --fields.
+        expect(page.row_contract?.fields).toBe(spelling[1] === "--catalog" ? "unsupported" : "supported");
       }
       // The catalog projects --fields itself, and its row contract says so (Codex review of PR #1813).
       const projected = context.runCli(["package", "catalog", "--fields", "alias", "--output-row-contract", "--output-budget", "unbounded", "--json"], { expectJson: true }).json as Catalog;

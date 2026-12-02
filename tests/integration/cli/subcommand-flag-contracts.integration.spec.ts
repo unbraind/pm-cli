@@ -3,7 +3,7 @@
  * its parser accepts, the read-output retry repair resolves them, and a
  * contract row the parser refused is either registered or removed.
  */
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { createTestItemId } from "../../helpers/itemFactory.js";
@@ -77,6 +77,26 @@ describe("subcommand flag contracts on the built CLI (pm-9ke7h9)", () => {
       const retry = (JSON.parse(refused.stdout || refused.stderr) as { recovery: { suggested_retry_args?: string[] } }).recovery.suggested_retry_args;
       expect(retry?.slice(retry.indexOf("item"))).toEqual(["item", "files", "--json", "discover", id, "--apply"]);
       expect(context.runCli(retry!, { cwd: context.tempRoot }).code).toBe(0);
+    });
+  }, 60_000);
+
+  it("replays a retry whose --pm-path is relative to the refusal's cwd from that same cwd (pm-kwqwrp)", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Relative prefix replay" });
+      // A cwd outside the tracker, so the refusal spells the tracker as a relative --pm-path (CodeRabbit on PR #1813).
+      const outside = mkdtempSync(path.join(path.dirname(context.tempRoot), "pm-outside-"));
+      try {
+        const refused = context.runCli(["files", "discover", id, "--apply", "--output-limit", "3", "--json"], { cwd: outside });
+        expect(refused.code).toBe(2);
+        const retry = (JSON.parse(refused.stdout || refused.stderr) as { recovery: { suggested_retry_args?: string[] } }).recovery.suggested_retry_args ?? [];
+        const prefix = retry[retry.indexOf("--pm-path") + 1] ?? "";
+        expect(retry).toContain("--pm-path");
+        expect(path.isAbsolute(prefix)).toBe(false);
+        expect(realpathSync(path.resolve(outside, prefix))).toBe(realpathSync(context.pmPath));
+        expect(context.runCli(retry, { cwd: outside }).code).toBe(0);
+      } finally {
+        rmSync(outside, { recursive: true, force: true });
+      }
     });
   }, 60_000);
 
