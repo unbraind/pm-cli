@@ -21,6 +21,7 @@ describe("package catalog read output (pm-pe2llr)", () => {
     ["package catalog", {}],
     ["packages catalog", {}],
     ["extension catalog", {}],
+    ["extension-catalog", {}],
     ["package", { catalog: true }],
   ])("bounds the catalog's packages for %s with output controls", (command, extra) => {
     const options = { ...extra, outputLimit: "1", outputBudget: "unbounded" };
@@ -35,8 +36,11 @@ describe("package catalog read output (pm-pe2llr)", () => {
 
   it("binds the catalog contract only to a result the catalog action produced (Codex review round 7)", () => {
     const explore = { ...catalogResult(), action: "explore" };
-    const result = attachReadOutputContracts("package", { target: "catalog", outputRowContract: true }, explore) as Record<string, unknown>;
-    expect((result.row_contract as { command?: string } | undefined)?.command).not.toBe("package-catalog");
+    // Both the flag form and the canonical action name, under which an SDK result may be finalized (round 8).
+    for (const [command, options] of [["package", { target: "catalog" }], ["package-catalog", {}]] as const) {
+      const result = attachReadOutputContracts(command, { ...options, outputRowContract: true }, explore) as Record<string, unknown>;
+      expect((result.row_contract as { command?: string } | undefined)?.command).not.toBe("package-catalog");
+    }
   });
 
   it("leaves a package read that is not the catalog on its own contract", () => {

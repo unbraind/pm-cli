@@ -393,3 +393,11 @@ export const PM_EXPECT_HASH_CONDITIONAL_ACTIONS: ReadonlySet<string> = new Set([
  * revision; one list for admission, contracts, help and the MCP description.
  */
 export const PM_EXPECT_HASH_SCHEMA_SUBCOMMANDS: readonly string[] = ["rename-field", "rename-type", "remap-status", "policy-approve"];
+
+/**
+ * Native package-lifecycle actions whose handlers run package code (migrations
+ * on install, upgrade or package migrate) that may write existing items, so
+ * only the handler knows: they keep the admitted fallback extension and
+ * package actions have (Codex review round 8 of PR #1813).
+ */
+export const PM_EXPECT_HASH_HANDLER_DECIDED_ACTIONS: ReadonlySet<string> = new Set(["package", "install", "upgrade"]);

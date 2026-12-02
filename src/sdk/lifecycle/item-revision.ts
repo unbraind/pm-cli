@@ -479,8 +479,9 @@ export function expectHashRequiresMutationError(action: string, subcommand?: unk
   const message =
     action === "create" || action === "copy"
       ? `--expect-hash guards writes to an existing item, and ${action} writes only new items.`
-      : action === "schema" && typeof subcommand === "string"
-        ? `--expect-hash guards writes to existing items, and schema ${subcommand} writes none; only ${expectHashAdmittedSchemaSubcommands().join(", ")} do.`
+      : action === "schema"
+        ? // A verbless schema call is refused too, but the guidance still names the verbs that write items.
+          `--expect-hash guards writes to existing items, and schema ${typeof subcommand === "string" ? subcommand : "without a verb"} writes none; only ${expectHashAdmittedSchemaSubcommands().join(", ")} do.`
         : `--expect-hash guards writes to existing items, and ${action} writes none.`;
   return new PmCliError(message, EXIT_CODE.USAGE, {
     code: "expect_hash_requires_mutation",

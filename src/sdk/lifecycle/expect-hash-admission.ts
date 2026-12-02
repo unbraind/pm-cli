@@ -6,7 +6,7 @@
  * (`pm contracts`, `pm help --json`; pm-6vk110) both read this predicate, so a
  * contract never advertises a guard the command refuses.
  */
-import { PM_EXPECT_HASH_ACTIONS, PM_EXPECT_HASH_CONDITIONAL_ACTIONS, PM_EXPECT_HASH_SCHEMA_SUBCOMMANDS, PM_TOOL_ACTIONS } from "../cli-contracts/enum-contracts.js";
+import { PM_EXPECT_HASH_ACTIONS, PM_EXPECT_HASH_CONDITIONAL_ACTIONS, PM_EXPECT_HASH_HANDLER_DECIDED_ACTIONS, PM_EXPECT_HASH_SCHEMA_SUBCOMMANDS, PM_TOOL_ACTIONS } from "../cli-contracts/enum-contracts.js";
 import { STATIC_INVENTORY_COMMAND_PATHS } from "../cli-contracts/flag-contracts.js";
 
 const NATIVE_ACTIONS: ReadonlySet<string> = new Set(PM_TOOL_ACTIONS);
@@ -50,7 +50,12 @@ export function isExpectHashAdmissibleAction(path: string): boolean {
   const normalized = path.trim().replace(/\s+/gu, " ");
   if (STATIC_INVENTORY_COMMAND_PATHS.has(normalized) || READ_ONLY_NATIVE_SUBCOMMANDS.has(normalized)) return false;
   const action = resolveExpectHashAction(path);
-  return !NATIVE_ACTIONS.has(action) || PM_EXPECT_HASH_ACTIONS.has(action) || PM_EXPECT_HASH_CONDITIONAL_ACTIONS.has(action);
+  return (
+    !NATIVE_ACTIONS.has(action) ||
+    PM_EXPECT_HASH_ACTIONS.has(action) ||
+    PM_EXPECT_HASH_CONDITIONAL_ACTIONS.has(action) ||
+    PM_EXPECT_HASH_HANDLER_DECIDED_ACTIONS.has(action)
+  );
 }
 
 /**

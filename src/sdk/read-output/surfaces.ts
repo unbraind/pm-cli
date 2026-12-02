@@ -131,16 +131,22 @@ export function flagSelector(flag: string): string {
   return flag.slice(2).replaceAll("-", "_");
 }
 
+/** Every spelling of the package catalog read: subcommand, roots aliases and the dashed action names (pm-pe2llr). */
+const PACKAGE_CATALOG_SPELLINGS: ReadonlySet<string> = new Set([
+  "package catalog",
+  "packages catalog",
+  "extension catalog",
+  "extension-catalog",
+  "package-catalog",
+]);
+
 /** Every spelling of the package manager read, including the packages root alias (pm-6vk110). */
 const PACKAGE_MANAGE_SPELLINGS: ReadonlySet<string> = new Set(["package manage", "packages manage", "package-manage"]);
 
 /** Resolve native read aliases without consulting request-local extension state. */
 export function resolveNativeReadOutputSurface(normalizedCommand: string, options: Record<string, unknown> = {}): NativeReadOutputSurface | undefined {
   const packageMode =
-    normalizedCommand === "package catalog" ||
-    normalizedCommand === "packages catalog" ||
-    normalizedCommand === "extension catalog" ||
-    normalizedCommand === "package-catalog" ||
+    PACKAGE_CATALOG_SPELLINGS.has(normalizedCommand) ||
     ((normalizedCommand === "package" ||
       normalizedCommand === "packages" ||
       normalizedCommand === "extension") &&

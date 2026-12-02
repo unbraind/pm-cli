@@ -369,6 +369,19 @@ function resolveRowContractRoot(command: string): string {
     : resolvePmCommandOperation(command).split(/\s+/u, 1)[0]!;
 }
 
+/**
+ * Whether a result is the read its row declaration describes: it carries one of
+ * the root's sentinel keys, and a package-catalog result is one the catalog
+ * action produced. Other package actions share the details envelope, but only
+ * the catalog's rows sit at details.packages, whatever command name the result
+ * is finalized under (pm-pe2llr).
+ */
+function isDeclaredReadResult(rootCommand: string, result: Record<string, unknown>): boolean {
+  const sentinelKeys = READ_RESULT_SENTINEL_KEYS[rootCommand];
+  if (sentinelKeys === undefined || !sentinelKeys.some((key) => Object.hasOwn(result, key))) return false;
+  return rootCommand !== "package-catalog" || result.action === "catalog";
+}
+
 /** Resolve one command's canonical row collection declaration. */
 export function resolveReadRowContract(
   command: string,
@@ -409,10 +422,7 @@ export function resolveReadRowContract(
       >
     >
   )[rootCommand];
-  const sentinelKeys = READ_RESULT_SENTINEL_KEYS[rootCommand];
-  return declaration === undefined ||
-    sentinelKeys === undefined ||
-    !sentinelKeys.some((key) => Object.hasOwn(result, key))
+  return declaration === undefined || !isDeclaredReadResult(rootCommand, result)
     ? undefined
     : (() => {
         const rowKeys = declaration.row_keys.filter((key) => {

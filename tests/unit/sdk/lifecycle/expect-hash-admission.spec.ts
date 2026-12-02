@@ -24,9 +24,6 @@ const NATIVE_WRITERS_WITHOUT_EXISTING_ITEM_WRITES = [
   "profile",
   "init",
   "focus",
-  "upgrade",
-  "install",
-  "package",
   "history-author-acknowledge",
 ];
 const refusal = expect.objectContaining({ context: expect.objectContaining({ code: "expect_hash_requires_mutation" }) });
@@ -41,9 +38,11 @@ describe("--expect-hash admission census (pm-oehf5s)", () => {
       "history-compact", "history-redact", "history-repair", "item-reopen", "learnings", "notes",
       "pause-task", "plan", "release", "restore", "start-task", "test", "test-all", "update",
       "update-many", "validate", "schema",
+      // Package-lifecycle actions run package code (migrations) only their handlers judge (round 8).
+      "package", "install", "upgrade",
     ];
     expect([...admitted].sort()).toEqual([...writers].sort());
-    expect([...PM_EXPECT_HASH_ACTIONS, "schema"].sort()).toEqual([...writers].sort());
+    expect([...PM_EXPECT_HASH_ACTIONS, "schema", "package", "install", "upgrade"].sort()).toEqual([...writers].sort());
   });
 
   it.each(NATIVE_WRITERS_WITHOUT_EXISTING_ITEM_WRITES)("refuses the guard on %s with expect_hash_requires_mutation", (action) => {
@@ -63,6 +62,10 @@ describe("--expect-hash admission census (pm-oehf5s)", () => {
       expect(() => assertExpectHashAdmissible("schema", { subcommand })).not.toThrow();
     }
     expect(isExpectHashAdmissibleInvocation("schema", undefined)).toBe(false);
+    // A verbless call is refused, and the guidance still names the admitted verbs (CodeRabbit, PR #1813).
+    expect(() => assertExpectHashAdmissible("schema")).toThrow(
+      "schema without a verb writes none; only rename-field, rename-type, remap-status, policy-approve do.",
+    );
     expect(() => assertExpectHashAdmissible("schema", { subcommand: "add-field" })).toThrow(
       "schema add-field writes none; only rename-field, rename-type, remap-status, policy-approve do.",
     );
