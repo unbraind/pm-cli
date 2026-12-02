@@ -44086,6 +44086,20 @@
             "description": "Preview registry changes without writing; policy-approve rejects previews.",
             "type": "boolean"
           },
+          "expectHash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ],
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+          },
           "fieldType": {
             "description": "Value type for a custom field (add-field).",
             "enum": [
@@ -58595,6 +58609,20 @@
           "dryRun": {
             "description": "Preview command effects without mutating storage artifacts.",
             "type": "boolean"
+          },
+          "expectHash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ],
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
           },
           "fieldType": {
             "description": "Value type for a custom field (schema add-field): string, number, boolean, or string_array.",

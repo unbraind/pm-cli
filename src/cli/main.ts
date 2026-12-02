@@ -1582,6 +1582,8 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
       outputCursor: rawGlobalOptions.outputCursor,
     });
     forwardReadOutputIncludeModes(actionCommand, commandPath, globalOptions, commandOptions);
+    // Refuse an unusable guard before the first-use consent prompt can persist its answer (Codex review round 4 of PR #1813).
+    assertInvocationExpectHashAdmissible({ commandPath, commandArgs, commandOptions, expectHash: bootstrapGlobalOptions.expectHash });
     await runCommandPreparation(actionCommand, undefined, () => maybeRunFirstUseTelemetryPrompt(commandPath, globalOptions));
     if (!runtimeExtensions) {
       activeExtensionHookContext = createCoreCommandHookContext({
@@ -1601,7 +1603,6 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
       });
       await recordActiveDeprecatedAliasUsage(rootProgram);
       await startActiveSentryCommandTracing(commandPath, commandArgs, commandOptions);
-      assertInvocationExpectHashAdmissible({ commandPath, commandArgs, commandOptions, expectHash: bootstrapGlobalOptions.expectHash });
       await enforceItemFormatWriteGateAndPreflightMigration(commandPath, commandOptions, fallbackPmRoot, defaultPreflightDecision());
       await enforceMutationGuardPreflight(commandPath, commandArgs, commandOptions, globalOptions, fallbackPmRoot);
       await bindInvocationExpectedRevisions({ command: actionCommand, commandPath, commandArgs, commandOptions, expectHash: bootstrapGlobalOptions.expectHash, pmRoot: fallbackPmRoot, globalOptions });
@@ -1656,8 +1657,6 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     syncCommanderActionOptions(actionCommand, commandOptions);
     const preflightDecision = preflightOverride.decision;
 
-    // The typed positionals decide admission, as at binding below, before any preflight writes.
-    assertInvocationExpectHashAdmissible({ commandPath, commandArgs: invocationStage.args, commandOptions, expectHash: bootstrapGlobalOptions.expectHash });
     await enforceItemFormatWriteGateAndPreflightMigration(commandPath, commandOptions, runtimeExtensions.pmRoot, preflightDecision);
     await enforceMutationGuardPreflight(commandPath, commandArgs, commandOptions, globalOptions, runtimeExtensions.pmRoot);
     // Bind the user-supplied guard: an extension parser/preflight override cannot drop it from global options.

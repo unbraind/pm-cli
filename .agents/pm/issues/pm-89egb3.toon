@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[5]: agent-ux,"area:cli","area:schema",contracts,error-recovery
 created_at: "2026-12-01T20:34:46.014Z"
-updated_at: "2026-12-02T06:40:23.101Z"
+updated_at: "2026-12-02T08:06:31.666Z"
 closed_at: "2026-12-02T02:24:50.720Z"
 completed_at: "2026-12-02T02:24:50.720Z"
 author: "harness:claude-code"
@@ -30,9 +30,11 @@ comments[5]{created_at,author,text}:
   "2026-12-02T04:25:24.686Z","harness:claude-code","Codex review round 2 of PR #1813 refinements (2026-12-02): (P2) package paths are reachable when an installed, enabled package contributes them, read from extension discovery (contributions.commands) rather than activation, because a package activates only for its own commands: with the calendar package installed, a calendar-only field now reads declared_elsewhere naming calendar from pm close, and --no-extensions contributes no package path. (P3) runtime field owners match the exact registered spelling, since bootstrap leaves an undeclared spelling (--escape_class) as typed, so recovery no longer names a path that would refuse it too. (P3) static and runtime owners are merged before ranking, so a static owner elsewhere (context next declares --blocked-limit) no longer hides the write path a field registers. Specs cover each case."
   "2026-12-02T06:17:08.432Z","harness:claude-code","Codex review round 3 of PR #1813 refinements (2026-12-02): (P2) a package command the extension policy blocks (mode enforce, blocked_commands) is no longer named: contributed paths pass the same evaluateExtensionPolicyForRegistration check activation applies to registerCommand (re-exported through sdk/runtime-primitives). (P3) an attached value (--escape-class=high) is split off before the exact-spelling lookup. Specs cover both."
   "2026-12-02T06:18:51.013Z","harness:claude-code","CodeRabbit review of PR #1813 (head c1114f91f): extension discovery runs inside resolveWorkspaceUsageContext's single try, so a rejected discovery (an extension entry removed mid-scan) discarded the workspace types and every runtime field path. resolveContributedCommandPaths now catches its own discovery failure and contributes no package paths, leaving the rest of the guidance intact. A spec mocks discoverExtensions to reject and still gets declared_elsewhere naming update plus the workspace types; without the inner catch it fails."
-notes[1]{created_at,author,text}:
+notes[3]{created_at,author,text}:
   "2026-12-02T06:17:09.134Z","harness:claude-code","Boundary (decision 2026-12-02 after Codex review round 3 of PR #1813): unknown-option recovery names a package path only when an installed, enabled package declares it in its contribution inventory (contributions.commands, from the managed record or the manifest) and the extension policy would let it register. A discoverable package without an inventory, whose manifest lists only activation.commands, is not named: activation triggers do not prove which commands it registers (docs/EXTENSIONS.md manifest rules), and omitting a path leaves the refusal as conservative as it was before this change (declared_nowhere), never pointing at a path that would refuse too. Making recovery exact for such packages needs their registrations, i.e. activation, which a refusal path should not perform."
-files[9]{path,scope}:
+  "2026-12-02T08:03:15.046Z","harness:claude-code","Boundary extended (decision 2026-12-02 after Codex review round 4 of PR #1813): recovery evaluates a package path's contribution inventory and the command-level registration policy. Two rules need the package's activation to evaluate exactly and are not evaluated: an action-level policy rule (blocked_actions), because the inventory does not record a handler's action, and an explicit activation.commands list narrower than the declared inventory, which is a manifest inconsistency (the package would declare a command it never loads for). A path blocked only by those rules may still be named; the refusal at that path stays authoritative and says why. Evaluating them exactly would mean activating packages on a refusal path, which recovery must not do."
+  "2026-12-02T08:06:30.166Z","harness:claude-code","Boundary narrowed (2026-12-02, after CodeRabbit raised the same two points as Codex round 4): resolveRegistrableExtensionCommands now applies an explicit activation.commands list the way the CLI's activation matcher does (equal path or token prefix), and evaluates the registration policy with the handler's default action (its command path, hyphenated), so blocked_actions on that action and a narrower activation list both drop the path. The only residual is a handler that declares a custom action name, which the contribution inventory does not record; reading it needs activation. Spec: tests/unit/extensions/registrable-extension-commands.spec.ts (activation list, noExtensions, blocked default action); removing either filter fails it."
+files[10]{path,scope}:
   sdk/public-surface.json,project
   src/cli/commander-usage.ts,project
   src/cli/main.ts,project
@@ -42,9 +44,11 @@ files[9]{path,scope}:
   tests/unit/cli/runtime-field-commands.spec.ts,project
   tests/unit/cli/unknown-option-discovery-failure.spec.ts,project
   tests/unit/cli/unknown-option-scope-contract.spec.ts,project
-tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  tests/unit/extensions/registrable-extension-commands.spec.ts,project
+tests[3]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test tests/unit/cli/unknown-option-scope-contract.spec.ts tests/unit/cli/runtime-field-commands.spec.ts,project,"harness:claude-code","2026-12-02T01:01:46.310Z",local_mutation,feat/advertised-control-fidelity
   node scripts/run-tests.mjs test tests/unit/cli/unknown-option-discovery-failure.spec.ts,project,"harness:claude-code","2026-12-02T06:18:52.436Z",local_mutation,feat/advertised-control-fidelity
+  node scripts/run-tests.mjs test tests/unit/extensions/registrable-extension-commands.spec.ts,project,"harness:claude-code","2026-12-02T08:06:31.613Z",local_mutation,feat/advertised-control-fidelity
 test_runs[1]:
   - run_id: test-local-mx5i5asj-hq5h0d
     kind: test

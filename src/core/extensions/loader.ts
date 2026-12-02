@@ -641,19 +641,26 @@ export async function resolveRegistrableExtensionCommands(
   const policy = normalizeExtensionPolicy(options.settings);
   return [
     ...new Set(
-      discovery.effective.flatMap((extension) =>
-        (extension.contributions?.commands ?? []).filter(
+      discovery.effective.flatMap((extension) => {
+        // An explicit activation list is authoritative: the package loads only on
+        // those paths and their subcommands, as the CLI's activation matcher reads it.
+        const activation = extension.activation?.commands?.map(normalizeCommandName).filter((entry) => entry.length > 0);
+        return (extension.contributions?.commands ?? []).map(normalizeCommandName).filter(
           (command) =>
+            (activation === undefined ||
+              activation.some((entry) => command === entry || command.startsWith(`${entry} `))) &&
+            // The policy check registerCommand applies, with the handler's default action
+            // (its command path, hyphenated); a custom action name needs activation to read.
             evaluateExtensionPolicyForRegistration(
               policy,
               { layer: extension.layer, name: extension.name },
               "commands.handler",
               "registerCommand",
               "commands",
-              { command },
+              { command, action: command.replace(/\s+/g, "-") },
             ).allowed,
-        ),
-      ),
+        );
+      }),
     ),
   ];
 }

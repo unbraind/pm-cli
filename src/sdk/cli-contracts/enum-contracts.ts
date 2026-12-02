@@ -377,3 +377,12 @@ export const PM_EXPECT_HASH_ACTIONS: ReadonlySet<string> = new Set([
   // validate --auto-fix and --prune-missing write existing items through audited mutation paths.
   "validate",
 ]);
+
+/**
+ * Native actions that write existing items in some modes only, so they admit
+ * an expected revision conditionally: `schema` through its migrations and
+ * `policy-approve` (see `sdk/lifecycle/expect-hash-admission.ts`). Discovery,
+ * including the MCP tool parameters, publishes the guard on them; the runtime
+ * admits it per invocation (pm-oehf5s).
+ */
+export const PM_EXPECT_HASH_CONDITIONAL_ACTIONS: ReadonlySet<string> = new Set(["schema"]);

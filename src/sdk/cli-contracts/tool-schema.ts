@@ -7,7 +7,7 @@
  * consumers from a single source of truth.
  */
 import { normalizeUniqueStringList } from "./string-lists.js";
-import { PM_EXPECT_HASH_ACTIONS, PM_TOOL_ACTIONS, type PmToolAction } from "./enum-contracts.js";
+import { PM_EXPECT_HASH_ACTIONS, PM_EXPECT_HASH_CONDITIONAL_ACTIONS, PM_TOOL_ACTIONS, type PmToolAction } from "./enum-contracts.js";
 import {
   TOOL_CREATE_OPTION_CONTRACTS,
   TOOL_SHARED_CREATE_UPDATE_OPTION_CONTRACTS,
@@ -1780,7 +1780,9 @@ export function pmToolActionParameterKeys(
       ? PM_TOOL_READ_OUTPUT_PARAMETER_KEYS
       : []),
     ...mutationParameterKeys,
-    ...(PM_EXPECT_HASH_ACTIONS.has(action) ? ["expectHash"] : []),
+    // A conditional writer (schema migrations, policy-approve) publishes the guard too,
+    // as pm contracts and help do; the runtime admits it per invocation (pm-oehf5s).
+    ...(PM_EXPECT_HASH_ACTIONS.has(action) || PM_EXPECT_HASH_CONDITIONAL_ACTIONS.has(action) ? ["expectHash"] : []),
     ...(contract.required ?? []),
     ...(contract.optional ?? []),
   ]);
