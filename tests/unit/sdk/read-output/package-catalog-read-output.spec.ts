@@ -81,8 +81,13 @@ describe("package catalog read output (pm-pe2llr)", () => {
   });
 
   it("leaves a package read that is not the catalog on its own contract", () => {
-    const result = attachReadOutputContracts("package", { outputLimit: "1", outputBudget: "unbounded" }, catalogResult()) as Record<string, unknown>;
-    expect((result.details as { packages: unknown[] }).packages).toHaveLength(3);
-    expect(result.row_contract).toBeUndefined();
+    // A package manage result on its own admitted read surface, with the row contract requested: the catalog
+    // declaration must not attach to it (Codex review round 20).
+    const manage = { ...catalogResult(), action: "manage" };
+    for (const command of ["package manage", "package"]) {
+      const result = attachReadOutputContracts(command, { outputRowContract: true, outputBudget: "unbounded" }, manage) as Record<string, unknown>;
+      expect((result.row_contract as { command?: string } | undefined)?.command, command).not.toBe("package-catalog");
+      expect((result.details as { packages: unknown[] }).packages, command).toHaveLength(3);
+    }
   });
 });
