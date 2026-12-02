@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { attachReadOutputContracts } from "../../../../src/sdk/context-intent-contracts.js";
+import { resolveReadRowContract } from "../../../../src/sdk/output-projection.js";
 
 /** A catalog result shaped like buildBundledPackageCatalog's, with a top-level warnings array. */
 function catalogResult(): Record<string, unknown> {
@@ -40,6 +41,13 @@ describe("package catalog read output (pm-pe2llr)", () => {
     for (const [command, options] of [["package", { target: "catalog" }], ["package-catalog", {}]] as const) {
       const result = attachReadOutputContracts(command, { ...options, outputRowContract: true }, explore) as Record<string, unknown>;
       expect((result.row_contract as { command?: string } | undefined)?.command).not.toBe("package-catalog");
+    }
+  });
+
+  it("resolves every catalog spelling in the public row helper, bound only to a catalog result (Codex review round 9)", () => {
+    for (const command of ["package catalog", "packages  catalog", "Extension Catalog", "extension-catalog", "package-catalog"]) {
+      expect(resolveReadRowContract(command, catalogResult())?.row_keys, command).toEqual(["details.packages"]);
+      expect(resolveReadRowContract(command, { ...catalogResult(), action: "explore" }), command).toBeUndefined();
     }
   });
 

@@ -6,6 +6,7 @@
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { resolvePmCommandOperation } from "./cli-contracts/command-aliases.js";
+import { PACKAGE_CATALOG_SPELLINGS } from "./read-output/surfaces.js";
 
 /** One field group that a richer output projection can restore. */
 export interface OutputProjectionFieldGroup {
@@ -363,6 +364,9 @@ const READ_RESULT_SENTINEL_KEYS: Readonly<Record<string, readonly string[]>> = {
  * operation, as the budget path does (cubic review of PR #1807).
  */
 function resolveRowContractRoot(command: string): string {
+  // Catalog aliases (package catalog, extension-catalog, ...) share one declaration; the
+  // result discriminator still decides whether it binds (Codex review round 9 of PR #1813).
+  if (PACKAGE_CATALOG_SPELLINGS.has(command.replace(/\s+/gu, " "))) return "package-catalog";
   const raw = command.split(/\s+/u, 1)[0]!;
   return raw === "graph" || raw.startsWith("list-") || Object.hasOwn(PM_READ_ROW_CONTRACTS, raw)
     ? raw

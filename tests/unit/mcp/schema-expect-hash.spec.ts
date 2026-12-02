@@ -32,6 +32,11 @@ describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1
     expect(pmToolActionParameterKeys("schema")).toContain("expectHash");
     expect(pmToolActionNestedOptionKeys("schema")).toContain("expectHash");
     expect(pmToolActionParameterKeys("create")).not.toContain("expectHash");
+    // Package-lifecycle actions are admitted for their package code, so the schema publishes the guard (Greptile, round 8).
+    for (const action of ["package", "install", "upgrade"]) {
+      expect(pmToolActionParameterKeys(action)).toContain("expectHash");
+      expect(pmToolActionNestedOptionKeys(action)).toContain("expectHash");
+    }
     // The published tools/list schema states which schema verbs admit the guard (Codex review round 6 of PR #1813).
     const server = await import("../../../src/mcp/server.js");
     const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
@@ -44,8 +49,35 @@ describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1
       expect(schemaTool?.inputSchema.properties.expectHash?.description).toContain(
         "On schema only rename-field, rename-type, remap-status, policy-approve admit it",
       );
+      // The published schema also encodes the condition, top-level and nested (Codex review round 9).
+      const rules = ((schemaTool?.inputSchema as { allOf?: Array<{ not?: { allOf?: Array<{ properties: Record<string, unknown> }> } }> }).allOf ?? [])
+        .map((rule) => rule.not?.allOf)
+        .filter((group) => group?.[0]?.properties.subcommand !== undefined && group.length === 2)
+        .map((group) => Object.keys(group![1]!.properties)[0]);
+      expect(rules).toEqual(expect.arrayContaining(["expectHash", "options"]));
     } finally {
       writeSpy.mockRestore();
+    }
+  });
+
+  it("encodes in the strict schema exactly the verbs the runtime admits (Codex review round 9 of PR #1813)", async () => {
+    const { buildPmActionToolInputSchema } = await import("../../../src/sdk/cli-contracts/tool-schema.js");
+    const { isExpectHashAdmissibleInvocation } = await import("../../../src/sdk/lifecycle/expect-hash-admission.js");
+    type Rule = { not?: { allOf?: Array<{ properties: Record<string, { not?: { pattern?: string } }> }> } };
+    const patterns = ((buildPmActionToolInputSchema("schema").allOf ?? []) as Rule[])
+      .map((rule) => rule.not?.allOf?.[0]?.properties.subcommand?.not?.pattern)
+      .filter((pattern): pattern is string => pattern !== undefined);
+    expect(patterns).toHaveLength(2);
+    // Validators compile patterns with the u flag; the pattern must agree with the runtime on every spelling.
+    const corpus = [
+      "rename-field", "rename-type", "remap-status", "policy-approve", " Remap-Status ", "RENAME-FIELD", "\tpolicy-approve\n",
+      "list-fields", "add-field", "rename-fields", "xrename-field", "rename field", "rename_field", "", "policy-mode",
+    ];
+    for (const pattern of patterns) {
+      const verb = new RegExp(pattern, "u");
+      for (const subcommand of corpus) {
+        expect(verb.test(subcommand), JSON.stringify(subcommand)).toBe(isExpectHashAdmissibleInvocation("schema", subcommand));
+      }
     }
   });
 

@@ -132,7 +132,7 @@ export function flagSelector(flag: string): string {
 }
 
 /** Every spelling of the package catalog read: subcommand, roots aliases and the dashed action names (pm-pe2llr). */
-const PACKAGE_CATALOG_SPELLINGS: ReadonlySet<string> = new Set([
+export const PACKAGE_CATALOG_SPELLINGS: ReadonlySet<string> = new Set([
   "package catalog",
   "packages catalog",
   "extension catalog",

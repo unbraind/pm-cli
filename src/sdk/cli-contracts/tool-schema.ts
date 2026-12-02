@@ -7,7 +7,14 @@
  * consumers from a single source of truth.
  */
 import { normalizeUniqueStringList } from "./string-lists.js";
-import { PM_EXPECT_HASH_ACTIONS, PM_EXPECT_HASH_CONDITIONAL_ACTIONS, PM_TOOL_ACTIONS, type PmToolAction } from "./enum-contracts.js";
+import {
+  PM_EXPECT_HASH_ACTIONS,
+  PM_EXPECT_HASH_CONDITIONAL_ACTIONS,
+  PM_EXPECT_HASH_HANDLER_DECIDED_ACTIONS,
+  PM_EXPECT_HASH_SCHEMA_SUBCOMMANDS,
+  PM_TOOL_ACTIONS,
+  type PmToolAction,
+} from "./enum-contracts.js";
 import {
   TOOL_CREATE_OPTION_CONTRACTS,
   TOOL_SHARED_CREATE_UPDATE_OPTION_CONTRACTS,
@@ -578,6 +585,23 @@ const UPGRADE_ACTION_SCHEMA_CONTRACT: PmActionSchemaContract = {
   ],
 };
 
+/**
+ * A JSON Schema pattern matching a verb as the schema handler reads it (trimmed,
+ * lower-cased), so the strict schema admits exactly what the runtime admits:
+ * each ASCII letter matches either case and surrounding whitespace is allowed.
+ * A hyphen stays unescaped: outside a class `\-` is invalid under the `u` flag
+ * JSON Schema validators compile patterns with.
+ */
+function caseInsensitiveTrimmedVerbPattern(verbs: readonly string[]): string {
+  const alternatives = verbs.map((verb) =>
+    [...verb].map((char) => (/[a-z]/u.test(char) ? `[${char}${char.toUpperCase()}]` : char.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))).join(""),
+  );
+  return `^\\s*(?:${alternatives.join("|")})\\s*$`;
+}
+
+/** The schema verbs that admit a revision guard, as a strict-schema pattern (pm-oehf5s). */
+const EXPECT_HASH_SCHEMA_VERB_PATTERN = caseInsensitiveTrimmedVerbPattern(PM_EXPECT_HASH_SCHEMA_SUBCOMMANDS);
+
 const PM_TOOL_ACTION_SCHEMA_CONTRACTS: Record<string, PmActionSchemaContract> =
   {
     init: {
@@ -862,10 +886,23 @@ const PM_TOOL_ACTION_SCHEMA_CONTRACTS: Record<string, PmActionSchemaContract> =
       ],
     },
     schema: {
-      mutuallyExclusiveWhen: [[
-        { property: "subcommand", schema: { const: "policy-mode" } },
-        { property: "name", schema: { not: { enum: ["advise", "refuse"] } } },
-      ]],
+      mutuallyExclusiveWhen: [
+        [
+          { property: "subcommand", schema: { const: "policy-mode" } },
+          { property: "name", schema: { not: { enum: ["advise", "refuse"] } } },
+        ],
+        // A revision guard, top-level or nested, only on the verbs that write existing items
+        // (Codex review round 9 of PR #1813); the strict schema requires the top-level verb,
+        // which dispatch reads first.
+        [
+          { property: "subcommand", schema: { not: { pattern: EXPECT_HASH_SCHEMA_VERB_PATTERN } } },
+          { property: "expectHash", schema: {} },
+        ],
+        [
+          { property: "subcommand", schema: { not: { pattern: EXPECT_HASH_SCHEMA_VERB_PATTERN } } },
+          { property: "options", schema: { type: "object", required: ["expectHash"] } },
+        ],
+      ],
       required: ["subcommand"],
       optional: [
         "definition",
@@ -1780,9 +1817,14 @@ export function pmToolActionParameterKeys(
       ? PM_TOOL_READ_OUTPUT_PARAMETER_KEYS
       : []),
     ...mutationParameterKeys,
-    // A conditional writer (schema migrations, policy-approve) publishes the guard too,
-    // as pm contracts and help do; the runtime admits it per invocation (pm-oehf5s).
-    ...(PM_EXPECT_HASH_ACTIONS.has(action) || PM_EXPECT_HASH_CONDITIONAL_ACTIONS.has(action) ? ["expectHash"] : []),
+    // A conditional writer (schema migrations, policy-approve) and a package-lifecycle action
+    // whose package code decides publish the guard too, as admission, pm contracts and help
+    // read them (pm-oehf5s); the runtime admits a schema guard per verb.
+    ...(PM_EXPECT_HASH_ACTIONS.has(action) ||
+    PM_EXPECT_HASH_CONDITIONAL_ACTIONS.has(action) ||
+    PM_EXPECT_HASH_HANDLER_DECIDED_ACTIONS.has(action)
+      ? ["expectHash"]
+      : []),
     ...(contract.required ?? []),
     ...(contract.optional ?? []),
   ]);

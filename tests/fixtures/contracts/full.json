@@ -44026,6 +44026,63 @@
                 }
               ]
             }
+          },
+          {
+            "not": {
+              "allOf": [
+                {
+                  "properties": {
+                    "subcommand": {
+                      "not": {
+                        "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
+                      }
+                    }
+                  },
+                  "required": [
+                    "subcommand"
+                  ]
+                },
+                {
+                  "properties": {
+                    "expectHash": {}
+                  },
+                  "required": [
+                    "expectHash"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "not": {
+              "allOf": [
+                {
+                  "properties": {
+                    "subcommand": {
+                      "not": {
+                        "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
+                      }
+                    }
+                  },
+                  "required": [
+                    "subcommand"
+                  ]
+                },
+                {
+                  "properties": {
+                    "options": {
+                      "required": [
+                        "expectHash"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "options"
+                  ]
+                }
+              ]
+            }
           }
         ],
         "properties": {
@@ -51387,6 +51444,20 @@
             "description": "Preview command effects without mutating storage artifacts.",
             "type": "boolean"
           },
+          "expectHash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ],
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
+          },
           "explore": {
             "description": "Explore.",
             "type": "boolean"
@@ -58644,6 +58715,63 @@
                   },
                   "required": [
                     "name"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "not": {
+              "allOf": [
+                {
+                  "properties": {
+                    "subcommand": {
+                      "not": {
+                        "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
+                      }
+                    }
+                  },
+                  "required": [
+                    "subcommand"
+                  ]
+                },
+                {
+                  "properties": {
+                    "expectHash": {}
+                  },
+                  "required": [
+                    "expectHash"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "not": {
+              "allOf": [
+                {
+                  "properties": {
+                    "subcommand": {
+                      "not": {
+                        "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
+                      }
+                    }
+                  },
+                  "required": [
+                    "subcommand"
+                  ]
+                },
+                {
+                  "properties": {
+                    "options": {
+                      "required": [
+                        "expectHash"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "options"
                   ]
                 }
               ]
