@@ -7,10 +7,13 @@ import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { Readable, Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { createGunzip } from "node:zlib";
 import npa from "npm-package-arg";
-import { extract as extractTar, list as listTar, type ReadEntry } from "tar";
+import { type EntryData, extract as extractTar, Parser as TarParser } from "tar";
 import { collectPackageExtensionDirectories } from "../../core/packages/manifest.js";
 import { resolvePmPackageRootFromModule } from "../../core/packages/root.js";
 import { pathExists } from "../../core/fs/fs-utils.js";
@@ -30,6 +33,8 @@ const LOCAL_PACKAGE_ARCHIVE_LIMITS = {
   maxExpandedBytes: 256 * 1024 * 1024,
   maxEntryBytes: 64 * 1024 * 1024,
 } as const;
+/** Expanded bytes allowed per compressed byte, judged over the whole archive. */
+const LOCAL_PACKAGE_ARCHIVE_MAX_DECOMPRESSION_RATIO = 100;
 let bundledPackageAliasesCache: { key: string; aliases: string[] } | undefined;
 
 interface LocalPackageArchiveLimits {
@@ -927,12 +932,46 @@ function failLocalPackageArchive(message: string): never {
   });
 }
 
+/**
+ * Admit only regular files and directories: no links, no device or other
+ * special types, and no link target on the entry itself, so no reader can give
+ * an installed entry link semantics (tar 7 refused that shape; tar 8 keeps the
+ * target only in the header and would drop it).
+ */
+function assertLocalPackageArchiveEntryKind(
+  entry: EntryData,
+  archivePath: string,
+): void {
+  if (entry.type === "SymbolicLink" || entry.type === "Link") {
+    failLocalPackageArchive(
+      `Local package archive link "${archivePath}" is not supported.`,
+    );
+  }
+  if (
+    entry.type !== "File" &&
+    entry.type !== "OldFile" &&
+    entry.type !== "Directory"
+  ) {
+    failLocalPackageArchive(
+      `Local package archive entry "${archivePath}" uses unsupported type "${entry.type}".`,
+    );
+  }
+  if (
+    entry.header.linkpath ||
+    entry.extended?.linkpath ||
+    entry.globalExtended?.linkpath
+  ) {
+    failLocalPackageArchive(
+      `Local package archive entry "${archivePath}" names a link target but is not a link.`,
+    );
+  }
+}
+
 function validateLocalPackageArchiveEntry(
-  entry: ReadEntry,
+  entry: EntryData,
   limits: LocalPackageArchiveLimits,
   state: { entries: number; expandedBytes: number; packageJsonEntries: number },
 ): void {
-  if (entry.meta) return;
   state.entries += 1;
   if (state.entries > limits.maxEntries) {
     failLocalPackageArchive(
@@ -956,20 +995,7 @@ function validateLocalPackageArchiveEntry(
       `Local package archive entry "${archivePath}" is outside the required package/ root.`,
     );
   }
-  if (entry.type === "SymbolicLink" || entry.type === "Link") {
-    failLocalPackageArchive(
-      `Local package archive link "${archivePath}" is not supported.`,
-    );
-  }
-  if (
-    entry.type !== "File" &&
-    entry.type !== "OldFile" &&
-    entry.type !== "Directory"
-  ) {
-    failLocalPackageArchive(
-      `Local package archive entry "${archivePath}" uses unsupported type "${entry.type}".`,
-    );
-  }
+  assertLocalPackageArchiveEntryKind(entry, archivePath);
   if (entry.size > limits.maxEntryBytes) {
     failLocalPackageArchive(
       `Local package archive entry "${archivePath}" exceeds the ${limits.maxEntryBytes} byte entry limit.`,
@@ -986,6 +1012,161 @@ function validateLocalPackageArchiveEntry(
   }
 }
 
+/**
+ * Read a local package archive once through one handle, so inspection and
+ * extraction judge the same bytes. The read is positional and stops one byte
+ * past the size the handle reported, so a file that grows after the size check
+ * is refused without reading or allocating past the archive byte limit.
+ */
+async function readLocalPackageArchive(
+  archivePath: string,
+  maxArchiveBytes: number,
+): Promise<Uint8Array> {
+  const handle = await fs.open(archivePath, "r");
+  try {
+    const { size } = await handle.stat();
+    if (size > maxArchiveBytes) {
+      failLocalPackageArchive(
+        `Local package archive exceeds the ${maxArchiveBytes} archive byte limit.`,
+      );
+    }
+    const buffer = new Uint8Array(size + 1);
+    let length = 0;
+    let bytesRead: number;
+    do {
+      ({ bytesRead } = await handle.read(
+        buffer,
+        length,
+        buffer.length - length,
+        length,
+      ));
+      length += bytesRead;
+    } while (bytesRead > 0 && length < buffer.length);
+    if (length !== size) {
+      failLocalPackageArchive(
+        "Local package archive changed while it was being read.",
+      );
+    }
+    return buffer.subarray(0, length);
+  } finally {
+    await handle.close();
+  }
+}
+
+/** One past the last non-zero byte of a chunk, or 0 when every byte is zero. */
+function contentEndOf(chunk: Uint8Array): number {
+  let end = chunk.length;
+  while (end > 0 && chunk[end - 1] === 0) end -= 1;
+  return end;
+}
+
+/**
+ * Inspect a local package archive in one streaming pass with tar 8's own
+ * parser (pm-tiwlde). The installer installs exactly what it validated and
+ * refuses an archive it would only partly install. How header encodings are
+ * read (numeric fields, the fields of PAX and GNU metadata headers, block
+ * padding) is tar 8's decision, because tar 8 is the parser that extracts;
+ * tar 7's strict diagnostics for such encodings are not carried over. It
+ * requires:
+ * - one complete gzip stream, CRC and length checked as tar 7 did (tar 8 stops
+ *   at the tar end marker before gzip reads its footer), followed only by zero
+ *   padding;
+ * - a strict tar parse whose entries pass the archive limits, which also ends
+ *   the pass early for an oversized archive;
+ * - only zero bytes after the last complete entry, so content after a lone zero
+ *   block (tar 8 stops before it, tar 7 read it) and a trailing PAX or GNU
+ *   header with no entry are refused rather than silently left out of the
+ *   installed package;
+ * - the decompression ratio judged against the whole archive while streaming
+ *   and against the compressed bytes the gzip stream consumed at the end.
+ */
+async function inspectLocalPackageArchive(
+  archive: Uint8Array,
+  limits: LocalPackageArchiveLimits,
+): Promise<{ packageJsonEntries: number }> {
+  if (archive[0] !== 0x1f || archive[1] !== 0x8b) {
+    failLocalPackageArchive(
+      "Local package archive is not gzip-compressed; npm package archives are gzip .tgz files.",
+    );
+  }
+  const ratio = LOCAL_PACKAGE_ARCHIVE_MAX_DECOMPRESSION_RATIO;
+  const ratioMessage = `Local package archive exceeds the ${ratio}x decompression ratio.`;
+  const state = { entries: 0, expandedBytes: 0, packageJsonEntries: 0 };
+  const parser = new TarParser({ strict: true });
+  let decompressedBytes = 0;
+  let lastContentEnd = 0;
+  let endOfArchive = 0;
+  const nextEvent = () => {
+    try {
+      return parser.next();
+    } catch (error: unknown) {
+      return failLocalPackageArchive(
+        `Local package archive is not a valid tar archive (${String(error)}).`,
+      );
+    }
+  };
+  const drain = (): void => {
+    for (let event = nextEvent(); event !== undefined; event = nextEvent()) {
+      if (event.type === "entry") {
+        validateLocalPackageArchiveEntry(event.entry, limits, state);
+      }
+      // The end of the last complete non-meta entry: a PAX or GNU header with no
+      // entry after it is content that extraction would drop, so it counts as data.
+      if (event.type === "end") endOfArchive = parser.position;
+    }
+  };
+  const consume = (chunk: Uint8Array): void => {
+    const chunkStart = decompressedBytes;
+    decompressedBytes += chunk.length;
+    if (decompressedBytes > archive.length * ratio) {
+      failLocalPackageArchive(ratioMessage);
+    }
+    const contentEnd = contentEndOf(chunk);
+    if (contentEnd > 0) lastContentEnd = chunkStart + contentEnd;
+    // The parser drops input after the end of the archive; the scan above still sees it.
+    parser.push(chunk);
+    drain();
+  };
+  const gunzip = createGunzip();
+  try {
+    await pipeline(
+      Readable.from([archive]),
+      gunzip,
+      new Writable({
+        write(chunk: Buffer, _encoding, callback) {
+          try {
+            consume(chunk);
+            callback();
+          } catch (error: unknown) {
+            callback(error as Error);
+          }
+        },
+      }),
+    );
+  } catch (error: unknown) {
+    if (error instanceof PmCliError) throw error;
+    failLocalPackageArchive(
+      `Local package archive is not one complete gzip stream (${String(error)}).`,
+    );
+  }
+  parser.end();
+  drain();
+  if (!archive.subarray(gunzip.bytesWritten).every((byte) => byte === 0)) {
+    failLocalPackageArchive(
+      "Local package archive has data after its gzip stream.",
+    );
+  }
+  if (decompressedBytes > gunzip.bytesWritten * ratio) {
+    failLocalPackageArchive(ratioMessage);
+  }
+  if (lastContentEnd > endOfArchive) {
+    failLocalPackageArchive(
+      "Local package archive has tar data after its end of archive, which would not be installed.",
+    );
+  }
+  return { packageJsonEntries: state.packageJsonEntries };
+}
+
 /** Validate and extract one local npm package archive into an isolated temporary root. */
 async function extractLocalPackageArchive(
   archivePath: string,
@@ -996,40 +1177,24 @@ async function extractLocalPackageArchive(
   version?: string;
   cleanup: () => Promise<void>;
 }> {
-  const archiveStats = await fs.stat(archivePath);
-  if (archiveStats.size > limits.maxArchiveBytes) {
-    failLocalPackageArchive(
-      `Local package archive exceeds the ${limits.maxArchiveBytes} archive byte limit.`,
-    );
-  }
+  const archive = await readLocalPackageArchive(
+    archivePath,
+    limits.maxArchiveBytes,
+  );
+  const state = await inspectLocalPackageArchive(archive, limits);
   const tempRoot = await fs.mkdtemp(
     path.join(os.tmpdir(), "pm-local-package-archive-"),
   );
   const extractDirectory = path.join(tempRoot, "extract");
   await fs.mkdir(extractDirectory, { recursive: true });
-  const state = { entries: 0, expandedBytes: 0, packageJsonEntries: 0 };
-  let validationError: unknown;
   try {
-    await listTar({
-      file: archivePath,
-      strict: true,
-      maxDecompressionRatio: 100,
-      onReadEntry: (entry) => {
-        if (validationError !== undefined) return;
-        try {
-          validateLocalPackageArchiveEntry(entry, limits, state);
-        } catch (error: unknown) {
-          validationError = error;
-        }
-      },
-    });
-    if (validationError !== undefined) throw validationError;
     if (state.packageJsonEntries !== 1) {
       failLocalPackageArchive(
         `Local package archive must contain exactly one package/package.json entry; found ${state.packageJsonEntries}.`,
       );
     }
     await extractTar({
+      input: archive,
       file: archivePath,
       cwd: extractDirectory,
       strict: true,
@@ -1038,7 +1203,7 @@ async function extractLocalPackageArchive(
       noMtime: true,
       unlink: true,
       maxDepth: 64,
-      maxDecompressionRatio: 100,
+      maxDecompressionRatio: LOCAL_PACKAGE_ARCHIVE_MAX_DECOMPRESSION_RATIO,
     });
     const packageRoot = path.join(extractDirectory, "package");
     const packageJsonPath = path.join(packageRoot, "package.json");

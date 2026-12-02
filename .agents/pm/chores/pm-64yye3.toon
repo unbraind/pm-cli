@@ -1,0 +1,67 @@
+id: pm-64yye3
+title: "Adopt minimatch 11.0.8+ for GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 and GHSA-hqmv-qgp3-jx75 before they block the 2026-12-02 cut"
+description: "Three minimatch advisories were published on 2026-12-01 between 18:00Z and 18:07Z: GHSA-cf2h-pxjq-68xw (high, quadratic compile time for long wildcard patterns, >=11.0.0 <=11.0.6, fixed in 11.0.7), GHSA-hqmv-qgp3-jx75 (medium, global pattern cache retains large expansions, >=11.0.3 <=11.0.7, fixed in 11.0.8) and GHSA-c859-jr93-m5j4 (medium, minimatch.escape() output matches more or less than the literal input, >=7.4.0 <=11.0.7, fixed in 11.0.8). Dependabot alert 54 opened at 19:10Z. pm-cli resolves a single minimatch 11.0.3, development-only, through eslint (@eslint/config-array), @typescript-eslint/typescript-estree, eslint-plugin-sonarjs and @stryker-mutator/core; it is not in the runtime closure, so no published package is affected. The pnpm override floor was >=11.0.1 <12.0.0 (set for GHSA-g3hv-75wg-m249 under pm-irviv0). On main the dependency advisory gate already refuses all three, so the 2026-12-02 03:45Z morning_dispatcher cut would stop at the static-quality gate unless the fix lands first. Duplicate check: searched minimatch advisory, dependency advisory and dependabot; pm-irviv0 (closed) covered the earlier 10.2.6 advisory, nothing covers these three."
+type: Chore
+status: closed
+priority: 0
+tags[4]: "area:release",dependencies,security,supply-chain
+created_at: "2026-12-01T19:32:23.332Z"
+updated_at: "2026-12-01T20:33:48.290Z"
+closed_at: "2026-12-01T20:33:38.646Z"
+completed_at: "2026-12-01T20:33:38.646Z"
+author: "harness:claude-code"
+estimated_minutes: 30
+acceptance_criteria: "pnpm-workspace.yaml overrides minimatch to >=11.0.8 <12.0.0 and pnpm why minimatch -r lists only versions at or above 11.0.8; node scripts/release/dependency-advisories/gate.mjs passes; eslint and the static quality gate, which load minimatch, still run clean. Dependabot alert 54 closing once the fix reaches main is an operational check recorded after merge, not a criterion of this repository change."
+parent: pm-qwoy
+risk: low
+confidence: high
+resolution: "pnpm-workspace.yaml overrides minimatch to >=11.0.8 <12.0.0 (was >=11.0.1), so every development path (ESLint config array, typescript-estree, sonarjs, Stryker) resolves a single minimatch 11.0.9 and @isaacs/nonrecursive-glob-match 1.1.0; 11.0.10 is still inside pnpm's one-day minimum release age. docs/DEVELOPMENT_DEPENDENCY_SECURITY.md records the three advisories."
+expected_result: "Only minimatch 11.0.8 or later resolves, the dependency advisory gate passes, and ESLint and the static gate run clean"
+actual_result: "pnpm why minimatch -r lists only 11.0.9. The advisory gate passes over 520 packages (linked-test receipt), the full pnpm quality:static chain passes end to end including ESLint, knip, the tracker assurances, the benches and mutation testing (98.07), and the coverage suite passes at 100/100/100/100 with 14,622 tests"
+dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
+  pm-0fffm9,related,"2026-12-01T19:32:23.332Z","harness:claude-code","cli:create:dep",detected
+  pm-irviv0,related,"2026-12-01T19:32:23.332Z","harness:claude-code","cli:create:dep",detected
+  pm-6ixn,implements,"2026-12-01T19:42:05.160Z","harness:claude-code","cli:update:dep",detected
+  pm-7zs0,related,"2026-12-01T19:42:05.160Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-01T19:42:06.209Z","harness:claude-code","Investigation note: on main (1ce339e59) node scripts/release/dependency-advisories/gate.mjs prints 'Dependency advisory gate blocked: Independent source reports vulnerable dependencies: minimatch@11.0.3 GHSA-c859-jr93-m5j4, minimatch@11.0.3 GHSA-cf2h-pxjq-68xw, minimatch@11.0.3 GHSA-hqmv-qgp3-jx75'. Raising the pnpm override floor to >=11.0.8 <12.0.0 resolves a single minimatch 11.0.9 (11.0.10, published 2026-11-30T19:39Z, is still inside pnpm's minimum release age) and moves @isaacs/nonrecursive-glob-match 1.0.3 -> 1.1.0 with it; the gate then returns verdict pass over 525 packages. The fix must merge before the 2026-12-02 03:45Z morning_dispatcher seals its producer binding."
+files[2]{path,scope}:
+  pnpm-lock.yaml,project
+  pnpm-workspace.yaml,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/release/dependency-advisories/gate.mjs,project,"harness:claude-code","2026-12-01T19:42:07.734Z",local_mutation,fix/minimatch-advisories
+test_runs[2]:
+  - run_id: test-local-mx53ze13-tfpmve
+    kind: test
+    status: failed
+    started_at: "2026-12-01T19:47:23.048Z"
+    finished_at: "2026-12-01T19:47:28.071Z"
+    recorded_at: "2026-12-01T19:47:28.071Z"
+    passed: 0
+    failed: 1
+    skipped: 0
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/release/dependency-advisories/gate.mjs,schema,schema,source,local_source_ref
+  - run_id: test-local-mx55hmpm-wjjau6
+    kind: test
+    status: passed
+    started_at: "2026-12-01T20:29:33.543Z"
+    finished_at: "2026-12-01T20:29:38.746Z"
+    recorded_at: "2026-12-01T20:29:38.746Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/release/dependency-advisories/gate.mjs,schema,schema,source,local_source_ref
+docs[1]{path,scope}:
+  docs/DEVELOPMENT_DEPENDENCY_SECURITY.md,project
+close_reason: minimatch floor raised to 11.0.8; the advisory gate passes again
+escape_class: scanner_finding
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-64yye3
+  gate_id: dependency-advisories
+  negative_control: "Run node scripts/release/dependency-advisories/gate.mjs on main at 1ce339e59 (minimatch 11.0.3): it refuses minimatch@11.0.3 for GHSA-c859-jr93-m5j4, GHSA-cf2h-pxjq-68xw and GHSA-hqmv-qgp3-jx75; with the >=11.0.8 override it returns verdict pass"
+  local_checks[2]: node scripts/release/dependency-advisories/gate.mjs,"pnpm quality:static"
+  hosted_checks[2]: Gates (coverage),Gates (static)
+body: ""

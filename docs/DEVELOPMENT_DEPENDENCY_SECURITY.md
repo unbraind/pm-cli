@@ -248,6 +248,86 @@ inferred, which hid the real cause (a non-empty registry id list); read
 `.cache/dependency-security/receipt.json` before treating that message as a
 feed outage.
 
+## December 1, 2026 advisories: cross-spawn, minimatch and tar
+
+Three advisory events reached the gate on one day. Each was refused within
+hours of publication, before any daily release could carry it.
+
+- [pm-0fffm9](../.agents/pm/chores/pm-0fffm9.toon):
+  [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)
+  (critical, `cross-spawn` before 7.1.0 runs arbitrary commands on Windows
+  when it spawns a batch file) stopped that morning's release run. The pinned
+  development dependency moved to 7.1.2, and an override of
+  `>=7.1.2 <8.0.0` moves the ESLint and MCP client copies with it.
+- [pm-64yye3](../.agents/pm/chores/pm-64yye3.toon):
+  [GHSA-cf2h-pxjq-68xw](https://github.com/advisories/GHSA-cf2h-pxjq-68xw)
+  (high, quadratic compile time for long wildcard patterns),
+  [GHSA-hqmv-qgp3-jx75](https://github.com/advisories/GHSA-hqmv-qgp3-jx75)
+  (the global pattern cache retains large expansions) and
+  [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4)
+  (`minimatch.escape()` output matches more or less than its input) all
+  affect `minimatch` 11.0.3. The override floor rises from 11.0.1 to 11.0.8,
+  which fixes all three; the ESLint and Stryker paths remain
+  development-only.
+- [pm-tiwlde](../.agents/pm/chores/pm-tiwlde.toon):
+  [GHSA-25mm-r35j-6hgm](https://github.com/advisories/GHSA-25mm-r35j-6hgm)
+  (high, `UnpackSync` never completes after a failing entry) affects `tar`
+  7.5.22 and every later 7.x release; only tar 8 fixes it. `tar` is a runtime
+  dependency: local package archive installs validate entries with the async
+  `list()` and extract with the async `extract()`, so the synchronous path was
+  never reached. The gate never waives a package that the published artifact
+  installs, so the fix is the major upgrade. tar 8 has no dependencies, which
+  removes five packages from the staged runtime closure, and it requires
+  Node.js 22, which pm-cli already does. tar 8 removed the `ReadEntry.meta`
+  property. Like tar 7's parser, it applies PAX and GNU long-name headers to
+  the entry they describe instead of reporting them as entries, so the
+  validator's metadata-entry skip was dead code. A real archive whose long
+  path forces a PAX header pins the unchanged count of one entry per
+  filesystem entry.
+
+  tar 8 also changed what it reads, so the installer now states one rule:
+  **it installs exactly what it validated, and it refuses an archive it would
+  only partly install.** How header encodings are read (numeric fields, the
+  fields of PAX and GNU metadata headers, block padding) is tar 8's decision,
+  because tar 8 is the parser that extracts. tar 7's strict diagnostics for
+  such encodings are not carried over: none of them changes the installed
+  files. The archive
+  is read once, through one file handle, with positional reads bounded by the
+  archive byte limit. A file that changes size during the read is refused.
+  One streaming pass then checks four things:
+
+  - The archive must be a complete gzip stream with every CRC and length
+    verified. As RFC 1952 allows, the stream may have several members, and
+    an empty member adds no tar data. tar 8 stops at the tar end marker and cancels decompression
+    before gzip reads its footer, so without this pass an archive missing its
+    footer would install, although tar 7 refused it.
+  - tar 8's strict `Parser` checks every entry against the entry, size and
+    path limits, and stops early when a limit is exceeded. An entry must be a
+    regular file or directory with no link target of its own, so no reader
+    can give it link semantics; tar 7 refused that shape, and tar 8 would drop
+    the target.
+  - After the last complete entry, only zero bytes are allowed. tar 8 stops
+    at a lone zero block, while tar 7 read past it, so a later file would
+    otherwise be left out of the installed package without notice. A
+    trailing PAX or GNU header with no entry after it is refused for the same
+    reason: extraction would drop it.
+  - The decompression ratio is at most 100. While streaming, it is judged
+    against the whole archive, because tar 8's running ratio over the chunks
+    read so far refused a valid archive whose compressible content came first.
+    At the end, it is judged against the compressed bytes the gzip stream
+    consumed.
+
+  `extract()` reads the same snapshot, so it cannot see bytes the inspection
+  did not.
+
+  Two verdicts differ from tar 7 on purpose. Zero padding after the gzip
+  stream is still accepted, but any other data after it is refused. A file
+  named `.tgz` that is not gzip is also refused; tar 7 read a plain tar
+  archive with that name. npm package archives are always gzip, so neither
+  change affects an archive produced by `npm pack`. The built CLI installs a
+  long-path archive and refuses truncated and escaping ones under both Node.js
+  and Bun.
+
 ## CodSpeed 6.1.0 patch
 
 CodSpeed's declared dependency previously resolved Axios 1.19.0, and both

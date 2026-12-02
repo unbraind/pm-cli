@@ -3,15 +3,19 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { create as createTar } from "tar";
+import { gzipSync } from "node:zlib";
+import { create as createTar, list as listTar } from "tar";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   _testOnlyInstallSources,
@@ -475,6 +479,212 @@ describe("local npm package archives", () => {
     ).rejects.toThrow(/package\/ root/);
   });
 
+  it("counts a PAX-headed long path as one entry, so extended headers never consume the entry limit", async () => {
+    const longName = `${"a".repeat(140)}.js`;
+    const { archive, root } = await createPackageArchive(async (packageRoot) => {
+      await writeFile(path.join(packageRoot, longName), "long", "utf8");
+    });
+    const seen: Array<{ path: string; extended: boolean }> = [];
+    await listTar({
+      file: archive,
+      strict: true,
+      onEntry: (entry) => {
+        seen.push({ path: entry.path, extended: entry.extended !== undefined });
+      },
+    });
+    // The archive really carries a PAX header for the long path; tar applies it to the entry.
+    expect(seen).toContainEqual({ path: `package/${longName}`, extended: true });
+    const fileSystemEntries =
+      1 + (await readdir(path.join(root, "package"), { recursive: true })).length;
+    expect(seen).toHaveLength(fileSystemEntries);
+    const limits = (maxEntries: number) => ({
+      maxArchiveBytes: 1024 * 1024,
+      maxEntries,
+      maxExpandedBytes: 1024 * 1024,
+      maxEntryBytes: 1024 * 1024,
+    });
+    const extracted = await _testOnlyInstallSources.extractLocalPackageArchive(
+      archive,
+      limits(fileSystemEntries),
+    );
+    expect(
+      await readFile(
+        path.join(path.dirname(path.dirname(extracted.directory)), longName),
+        "utf8",
+      ),
+    ).toBe("long");
+    await extracted.cleanup();
+    await expect(
+      _testOnlyInstallSources.extractLocalPackageArchive(
+        archive,
+        limits(fileSystemEntries - 1),
+      ),
+    ).rejects.toThrow(/entry limit/);
+  });
+
+  it("requires one complete gzip stream and judges the decompression ratio over the whole archive", async () => {
+    const { archive, root } = await createPackageArchive();
+    const bytes = await readFile(archive);
+    const extract = (file: string) =>
+      _testOnlyInstallSources.extractLocalPackageArchive(file);
+
+    // tar 8 stops at the tar end marker before gzip checks its footer; tar 7 refused this copy.
+    const truncated = path.join(root, "truncated-footer.tgz");
+    await writeFile(truncated, bytes.subarray(0, bytes.length - 8));
+    await expect(extract(truncated)).rejects.toThrow(
+      /not one complete gzip stream/,
+    );
+
+    const plain = path.join(root, "plain.tgz");
+    await createTar({ cwd: root, file: plain }, ["package"]);
+    await expect(extract(plain)).rejects.toThrow(/not gzip-compressed/);
+    const halfMagic = path.join(root, "half-magic.tgz");
+    await writeFile(halfMagic, Buffer.from([0x1f, 0x00, 0x00, 0x00]));
+    await expect(extract(halfMagic)).rejects.toThrow(/not gzip-compressed/);
+
+    const { archive: bomb } = await createPackageArchive(async (packageRoot) => {
+      await writeFile(path.join(packageRoot, "zeros.bin"), Buffer.alloc(4 * 1024 * 1024));
+    });
+    await expect(extract(bomb)).rejects.toThrow(/100x decompression ratio/);
+
+    // Compressible text before incompressible bytes: well under 100x overall, but over
+    // 100x within the first compressed chunks, which tar 8 refuses when it reads a file.
+    const { archive: mixed } = await createPackageArchive(async (packageRoot) => {
+      await writeFile(path.join(packageRoot, "a-text.txt"), "abcdefgh".repeat(1024 * 1024));
+      await writeFile(path.join(packageRoot, "b-random.bin"), randomBytes(1024 * 1024));
+    });
+    const installed = await extract(mixed);
+    expect(installed.package).toBe("@example/pm-archive-demo");
+    await installed.cleanup();
+  });
+
+  it("refuses an archive that grows after the size check without reading past it", async () => {
+    const { archive } = await createPackageArchive();
+    const requested: number[] = [];
+    const open = vi.spyOn(fs, "open").mockResolvedValueOnce({
+      stat: async () => ({ size: 10 }),
+      read: async (_buffer: Uint8Array, _offset: number, length: number) => {
+        requested.push(length);
+        return { bytesRead: length };
+      },
+      close: async () => {},
+    } as never);
+    try {
+      await expect(
+        _testOnlyInstallSources.extractLocalPackageArchive(archive),
+      ).rejects.toThrow(/changed while it was being read/);
+    } finally {
+      open.mockRestore();
+    }
+    // One positional read of the checked size plus a one-byte growth probe, never more.
+    expect(requested).toEqual([11]);
+  });
+
+  it("refuses tar data that tar 8 would not install, and keeps tar 7's verdict on zero padding", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "pm-local-archive-tail-"));
+    temporaryRoots.push(root);
+    const { archive } = await createPackageArchive();
+    const listed = await readFile(archive);
+    const rawTar = async (cwd: string, entries: string[]) => {
+      const file = path.join(cwd, `raw-${entries.length}-${Date.now()}.tar`);
+      await createTar({ cwd, file }, entries);
+      return readFile(file);
+    };
+    const packageTar = await rawTar(path.dirname(archive), ["package"]);
+    // Drop the end-of-archive blocks so one lone zero block separates the package from a later file.
+    let contentEnd = packageTar.length;
+    while (packageTar[contentEnd - 1] === 0) contentEnd -= 1;
+    const body = packageTar.subarray(0, Math.ceil(contentEnd / 512) * 512);
+    await mkdir(path.join(root, "package"));
+    await writeFile(path.join(root, "package", "late.js"), "late", "utf8");
+    const lateTar = await rawTar(root, ["package/late.js"]);
+    const write = async (name: string, bytes: Uint8Array) => {
+      const file = path.join(root, name);
+      await writeFile(file, bytes);
+      return file;
+    };
+    const extract = (file: string) =>
+      _testOnlyInstallSources.extractLocalPackageArchive(file);
+
+    const loneZero = await write(
+      "lone-zero.tgz",
+      gzipSync(Buffer.concat([body, Buffer.alloc(512), lateTar])),
+    );
+    await expect(extract(loneZero)).rejects.toThrow(/after its end of archive/);
+
+    // A PAX header cut from a real long-path archive, with no entry after it: extraction drops it.
+    const paxDir = await mkdtemp(path.join(root, "pax-"));
+    const longName = `package/${"p".repeat(140)}.js`;
+    await mkdir(path.join(paxDir, "package"));
+    await writeFile(path.join(paxDir, longName), "pax", "utf8");
+    const paxTar = await rawTar(paxDir, [longName]);
+    expect(String.fromCharCode(paxTar[156]!)).toBe("x");
+    const paxSize = Number.parseInt(paxTar.toString("ascii", 124, 136).replace(/\0.*$/su, "").trim(), 8);
+    const danglingPax = paxTar.subarray(0, 512 + Math.ceil(paxSize / 512) * 512);
+    const trailingMeta = await write(
+      "trailing-pax.tgz",
+      gzipSync(Buffer.concat([body, danglingPax, Buffer.alloc(1024)])),
+    );
+    await expect(extract(trailingMeta)).rejects.toThrow(/after its end of archive/);
+    // The same package with its own end of archive still installs.
+    const terminated = await extract(
+      await write("terminated.tgz", gzipSync(Buffer.concat([body, Buffer.alloc(1024)]))),
+    );
+    expect(terminated.package).toBe("@example/pm-archive-demo");
+    await terminated.cleanup();
+
+    // A regular file whose header names a link target: tar 7 refused it, tar 8 would drop the target.
+    const linked = Buffer.from(body);
+    const packageJsonHeader = linked.indexOf("package/package.json");
+    linked.write("target", packageJsonHeader + 157, "ascii");
+    linked.fill(0x20, packageJsonHeader + 148, packageJsonHeader + 156);
+    let checksum = 0;
+    for (const byte of linked.subarray(packageJsonHeader, packageJsonHeader + 512)) checksum += byte;
+    linked.write(`${checksum.toString(8).padStart(6, "0")}\0 `, packageJsonHeader + 148, "ascii");
+    await expect(
+      extract(await write("linked-file.tgz", gzipSync(Buffer.concat([linked, Buffer.alloc(1024)])))),
+    ).rejects.toThrow(/names a link target but is not a link/);
+
+    const padded = await extract(
+      await write("zero-padded.tgz", Buffer.concat([listed, Buffer.alloc(64)])),
+    );
+    expect(padded.package).toBe("@example/pm-archive-demo");
+    await padded.cleanup();
+    await expect(
+      extract(
+        await write(
+          "padded-junk.tgz",
+          Buffer.concat([listed, Buffer.alloc(16), Buffer.from("junk")]),
+        ),
+      ),
+    ).rejects.toThrow(/data after its gzip stream/);
+
+    await expect(
+      extract(await write("not-tar.tgz", gzipSync(Buffer.alloc(1024, 0x41)))),
+    ).rejects.toThrow(/not a valid tar archive/);
+
+    // Within 100x of the padded file, but far above 100x of the gzip stream itself.
+    const zeros = await rawTar(
+      await (async () => {
+        const dir = await mkdtemp(path.join(root, "zeros-"));
+        await mkdir(path.join(dir, "package"));
+        await writeFile(path.join(dir, "package", "package.json"), "{}", "utf8");
+        await writeFile(path.join(dir, "package", "zeros.bin"), Buffer.alloc(3 * 1024 * 1024));
+        return dir;
+      })(),
+      ["package"],
+    );
+    const bombStream = gzipSync(zeros);
+    await expect(
+      extract(
+        await write(
+          "padded-bomb.tgz",
+          Buffer.concat([bombStream, Buffer.alloc(Math.ceil(zeros.length / 100))]),
+        ),
+      ),
+    ).rejects.toThrow(/100x decompression ratio/);
+  });
+
   it("enforces entry and expanded-byte limits before extraction", async () => {
     const { archive } = await createPackageArchive();
     await expect(
@@ -547,27 +757,15 @@ describe("local npm package archives", () => {
       maxExpandedBytes: 100,
       maxEntryBytes: 100,
     };
-    const metaState = {
-      entries: 0,
-      expandedBytes: 0,
-      packageJsonEntries: 0,
-    };
-    _testOnlyInstallSources.validateLocalPackageArchiveEntry(
-      { meta: true } as never,
-      limits,
-      metaState,
-    );
-    expect(metaState).toEqual({
-      entries: 0,
-      expandedBytes: 0,
-      packageJsonEntries: 0,
-    });
     for (const entry of [
       { path: "package\\escape", type: "File", size: 0 },
       { path: "/package/escape", type: "File", size: 0 },
       { path: "C:/package/escape", type: "File", size: 0 },
       { path: "package/../escape", type: "File", size: 0 },
       { path: "package/device", type: "CharacterDevice", size: 0 },
+      { path: "package/a", type: "File", size: 0, header: { linkpath: "x" } },
+      { path: "package/b", type: "File", size: 0, header: {}, extended: { linkpath: "x" } },
+      { path: "package/c", type: "Directory", size: 0, header: {}, globalExtended: { linkpath: "x" } },
     ]) {
       expect(() =>
         _testOnlyInstallSources.validateLocalPackageArchiveEntry(
