@@ -50,10 +50,13 @@ describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1
         "On schema only rename-field, rename-type, remap-status, policy-approve admit it",
       );
       // The published schema also encodes the condition, top-level and nested (Codex review round 9).
-      const rules = ((schemaTool?.inputSchema as { allOf?: Array<{ not?: { allOf?: Array<{ properties: Record<string, unknown> }> } }> }).allOf ?? [])
-        .map((rule) => rule.not?.allOf)
-        .filter((group) => group?.[0]?.properties.subcommand !== undefined && group.length === 2)
-        .map((group) => Object.keys(group![1]!.properties)[0]);
+      type Group = Array<{ properties: Record<string, unknown> }>;
+      const published = schemaTool?.inputSchema as { allOf?: Array<{ not?: { allOf?: Group } }> } | undefined;
+      expect(published).toBeDefined();
+      const rules = (published?.allOf ?? [])
+        .map((rule) => rule.not?.allOf ?? [])
+        .filter((group) => group.length === 2 && group[0]!.properties.subcommand !== undefined)
+        .map((group) => Object.keys(group[1]!.properties)[0]);
       expect(rules).toEqual(expect.arrayContaining(["expectHash", "options"]));
     } finally {
       writeSpy.mockRestore();
