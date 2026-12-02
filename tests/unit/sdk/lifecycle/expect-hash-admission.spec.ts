@@ -71,6 +71,13 @@ describe("--expect-hash admission census (pm-oehf5s)", () => {
         context: { code: "expect_hash_requires_mutation" },
         message: expect.stringContaining("package-catalog writes none"),
       });
+      // The requested name is snapshotted at entry: a caller reusing its argument object cannot change the
+      // operation admission judges while activation awaits (CodeRabbit on PR #1813).
+      const { runAction } = await import("../../../../src/sdk/runtime.js");
+      const args: Record<string, unknown> = { action: "package-catalog", path: context.pmPath, noExtensions: true, expectHash: `pm-a1=${"0".repeat(64)}` };
+      const pending = runAction(args as Parameters<typeof runAction>[0]);
+      args.action = "package";
+      await expect(pending).rejects.toMatchObject({ context: { code: "expect_hash_requires_mutation" } });
     });
   }, 60_000);
 
@@ -160,6 +167,16 @@ describe("--expect-hash admission census (pm-oehf5s)", () => {
       expect(((await client.get(item.id)) as { item_hash: string }).item_hash).toBe(before.item_hash);
       // The refused approval appends nothing to the item's history.
       expect(await historyLines()).toEqual(linesBefore);
+      // A bare hash has no default target on a schema verb: an unrelated id, current for its own item, cannot
+      // stand in for the approved item (Codex review round 19 of PR #1813).
+      const { item: other } = await client.create({ title: "Unrelated item", body: "elsewhere", author: "writer" });
+      const { item_hash: otherHash } = (await client.get(other.id)) as { item_hash: string };
+      for (const placement of [{ id: other.id }, { options: { policy: "review", author: "reviewer", id: other.id } }]) {
+        await expect(
+          client.run("schema", { subcommand: "policy-approve", name: item.id, options: { policy: "review", author: "reviewer" }, ...placement, expectHash: otherHash }),
+        ).rejects.toMatchObject({ context: { code: "expect_hash_target_required" } });
+      }
+      expect(await historyLines()).toEqual(linesBefore);
       await expect(approve(`${item.id}=${before.item_hash}`)).resolves.toMatchObject({ policy_result: true, changed: true });
       const appended = (await historyLines()).slice(linesBefore.length).map((line) => JSON.parse(line) as { op?: string });
       expect(appended.map((entry) => entry.op)).toEqual(["policy_approve"]);
@@ -179,6 +196,11 @@ describe("--expect-hash admission census (pm-oehf5s)", () => {
       await writeFile(markdownPath, serializeItemDocument(document, { format: "json_markdown" }), "utf8");
       const refused = context.runCli(["create", "--title", "New", "--type", "Task", "--description", "d", "--expect-hash", `${id}=${"0".repeat(64)}`, "--json"]);
       expect(refused.stdout + refused.stderr).toContain("expect_hash_requires_mutation");
+      await expect(stat(markdownPath)).resolves.toBeDefined();
+      // A malformed guard on a writer that admits the guard is refused by syntax before the preflight too
+      // (Codex review round 19 of PR #1813).
+      const malformed = context.runCli(["update", id, "--title", "Renamed", "--expect-hash", `${id}=not-a-hash`, "--json"]);
+      expect(malformed.stdout + malformed.stderr).toContain("expect_hash_invalid");
       await expect(stat(markdownPath)).resolves.toBeDefined();
       // Control: the same create without the guard runs the preflight, which migrates the legacy file.
       expect(context.runCli(["create", "--title", "New", "--type", "Task", "--description", "d", "--json"]).code).toBe(0);

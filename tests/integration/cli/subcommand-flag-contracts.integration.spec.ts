@@ -4,7 +4,7 @@
  * contract row the parser refused is either registered or removed.
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { distCliPath } from "../../helpers/cliRunner.js";
@@ -110,8 +110,13 @@ describe("subcommand flag contracts on the built CLI (pm-9ke7h9)", () => {
         const original = replay(deep);
         expect(original.status, original.stderr).toBe(0);
         // The negative control must complete and fail because the relative path selects no tracker there
-        // (not by timing out or failing to start; Codex review round 15).
-        const wrong = replay(context.tempRoot);
+        // (not by timing out or failing to start; Codex review round 15). It replays one level deeper, where the
+        // prefix resolves to a missing path inside the fixture and can never clamp at a shallow root (round 19).
+        const deeper = path.join(deep, "c");
+        mkdirSync(deeper);
+        expect(path.resolve(deeper, prefix).startsWith(outside + path.sep)).toBe(true);
+        expect(existsSync(path.resolve(deeper, prefix))).toBe(false);
+        const wrong = replay(deeper);
         expect(wrong.error).toBeUndefined();
         expect(wrong.signal).toBeNull();
         expect(wrong.status).toBeGreaterThan(0);
