@@ -296,8 +296,9 @@ hours of publication, before any daily release could carry it.
   archive byte limit. A file that changes size during the read is refused.
   One streaming pass then checks four things:
 
-  - The archive must be a complete gzip stream with its CRC and length
-    verified. tar 8 stops at the tar end marker and cancels decompression
+  - The archive must be a complete gzip stream with every CRC and length
+    verified. As RFC 1952 allows, the stream may have several members, and
+    an empty member adds no tar data. tar 8 stops at the tar end marker and cancels decompression
     before gzip reads its footer, so without this pass an archive missing its
     footer would install, although tar 7 refused it.
   - tar 8's strict `Parser` checks every entry against the entry, size and
