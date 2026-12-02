@@ -119,8 +119,9 @@ export const PM_READ_ROW_CONTRACTS = {
     row_keys: ["command_summaries", "commands"],
     fields: "unsupported",
   },
-  // pm package catalog and pm package --catalog list packages under details (pm-pe2llr).
-  "package-catalog": { row_keys: ["details.packages"], fields: "unsupported" },
+  // pm package catalog and pm package --catalog list packages under details and
+  // project them with --fields (pm-pe2llr).
+  "package-catalog": { row_keys: ["details.packages"], fields: "supported" },
 } as const satisfies Readonly<
   Record<
     string,

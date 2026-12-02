@@ -29,17 +29,44 @@ export function resolveExpectHashAction(path: string): string {
 }
 
 /**
- * Whether a command path admits `--expect-hash`. A native action admits it only
- * when it can write an existing item (`PM_EXPECT_HASH_ACTIONS`): reads refuse
- * it, and so do native writers that create new items or write only settings
- * and caches (`create`, `copy`, `config`, `gc`, `profile`; pm-oehf5s). A
- * statically dispatched inventory and a read-only subcommand of a writer root
- * refuse it too. Extension and package actions stay admitted because only
- * their handlers know whether they write.
+ * Schema subcommands that rewrite existing items through the guarded item-write
+ * path (`sdk/schema-migration.ts`); its other subcommands write settings only.
+ */
+const ITEM_REWRITING_SCHEMA_SUBCOMMANDS: readonly string[] = ["rename-field", "rename-type", "remap-status"];
+
+/**
+ * Whether a command path admits `--expect-hash` in at least one mode, the
+ * answer discovery publishes. A native action admits it when it can write an
+ * existing item (`PM_EXPECT_HASH_ACTIONS`), and `schema` does in its item
+ * rewriting migrations; reads refuse it, and so do native writers that create
+ * new items or write only settings and caches (`create`, `copy`, `config`,
+ * `gc`, `profile`; pm-oehf5s). A statically dispatched inventory and a
+ * read-only subcommand of a writer root refuse it too. Extension and package
+ * actions stay admitted because only their handlers know whether they write.
  */
 export function isExpectHashAdmissibleAction(path: string): boolean {
   const normalized = path.trim().replace(/\s+/gu, " ");
   if (STATIC_INVENTORY_COMMAND_PATHS.has(normalized) || READ_ONLY_NATIVE_SUBCOMMANDS.has(normalized)) return false;
   const action = resolveExpectHashAction(path);
-  return !NATIVE_ACTIONS.has(action) || PM_EXPECT_HASH_ACTIONS.has(action);
+  return !NATIVE_ACTIONS.has(action) || PM_EXPECT_HASH_ACTIONS.has(action) || action === "schema";
+}
+
+/**
+ * Whether one invocation admits `--expect-hash`, the answer the runtime
+ * enforces: as {@link isExpectHashAdmissibleAction}, except that `schema`
+ * admits it only for the subcommands that rewrite existing items.
+ */
+export function isExpectHashAdmissibleInvocation(path: string, subcommand: unknown): boolean {
+  if (!isExpectHashAdmissibleAction(path)) return false;
+  return (
+    resolveExpectHashAction(path) !== "schema" ||
+    (typeof subcommand === "string" && ITEM_REWRITING_SCHEMA_SUBCOMMANDS.includes(subcommand.trim().toLowerCase()))
+  );
+}
+
+/** The mode condition discovery states beside an admitted guard, when the action admits it only in some modes. */
+export function expectHashAdmissionCondition(path: string): string | undefined {
+  return resolveExpectHashAction(path) === "schema"
+    ? `Applies only to ${ITEM_REWRITING_SCHEMA_SUBCOMMANDS.join(", ")}, which rewrite existing items.`
+    : undefined;
 }

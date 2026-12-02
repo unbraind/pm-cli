@@ -1105,9 +1105,11 @@ claim of a composed `claim --start`) stay durable, and the message then says
 so ("Earlier writes by this same invocation already committed"). Read commands
 refuse the flag with `expect_hash_requires_mutation`, and so do native commands
 that write no existing item: `create` and `copy` (new items only), `config`,
-`gc`, `profile`, `schema` and the other settings, cache and workspace writers.
-Extension and package-owned commands keep it, because only their handlers know
-whether they write. An empty value (such as an unset `$H`)
+`gc`, `profile` and the other settings, cache and workspace writers. `schema`
+admits it only for `rename-field`, `rename-type` and `remap-status`, which
+rewrite existing items; its other subcommands refuse it. Extension and
+package-owned commands keep it, because only their handlers know whether they
+write. An empty value (such as an unset `$H`)
 refuses with `expect_hash_invalid` instead of running unguarded. Bulk
 `update-many`/`close-many` fail only stale rows, forward and `--rollback` alike, each
 carrying `error_code`, `expected_revision`, `current_revision` and
@@ -1863,7 +1865,8 @@ read surfaces, because every other core command refuses them with
 admission rule: it is omitted and refused with `expect_hash_requires_mutation`
 on reads, the static package inventory and read-only subcommands such as
 `files lookup`, and on native writers that write no existing item (`create`,
-`copy`, `config`, `gc`, `profile`; see
+`copy`, `config`, `gc`, `profile`); on `schema` it is listed with the
+condition that only `rename-field`, `rename-type` and `remap-status` admit it (see
 [pm-oehf5s](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-oehf5s.toon),
 tracker record excluded from npm). A host
 flag the command publishes itself, such as `close --author` or an

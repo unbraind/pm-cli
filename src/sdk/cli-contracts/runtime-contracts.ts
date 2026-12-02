@@ -163,7 +163,7 @@ import {
   resolveSubcommandFlagContractsForCommand,
 } from "./flag-contracts.js";
 import { resolveExtensionFlagOptionKey } from "../extension/command-options.js";
-import { isExpectHashAdmissibleAction } from "../lifecycle/expect-hash-admission.js";
+import { expectHashAdmissionCondition, isExpectHashAdmissibleAction } from "../lifecycle/expect-hash-admission.js";
 import {
   GOVERNANCE_CLOSE_VALIDATION_DEFAULT_VALUES,
   GOVERNANCE_CREATE_MODE_DEFAULT_VALUES,
@@ -2033,6 +2033,7 @@ function coreInheritedFlagRows(
     ? {
         inherited_flags: resolveCoreCommandInheritedFlagContracts(command, cliFlagContractSpellings(flags), {
           expectHashAdmissible: isExpectHashAdmissibleAction(resolvePmCommandOperation(command)),
+          expectHashCondition: expectHashAdmissionCondition(resolvePmCommandOperation(command)),
         }),
       }
     : {};

@@ -46,6 +46,8 @@ export function invocationRevisionRecovery(globalOptions: GlobalOptions): ItemRe
 }
 /** Invocation scopes whose guard preAction bound, with the command path admitted; final dispatch must not rewrite them. */
 const guardedInvocations = new WeakMap<ItemRevisionScope, string>();
+/** The positional subcommand a guarded invocation was admitted with, re-checked at final dispatch. */
+const guardedSubcommands = new WeakMap<ItemRevisionScope, unknown>();
 
 /**
  * The registered `id` positional names the item a bare revision binds to, at its
@@ -97,13 +99,16 @@ export async function bindInvocationExpectedRevisions(params: {
   if (params.expectHash === undefined) return;
   const specs = parseExpectHashSpecs(params.expectHash);
   const action = params.commandPath.trim().toLowerCase();
-  assertExpectHashAdmissible(action, params.commandOptions);
+  // A positional subcommand (schema rename-field) decides whether the action rewrites existing items.
+  const subcommand = params.commandOptions?.subcommand ?? params.commandArgs[0];
+  assertExpectHashAdmissible(action, { ...params.commandOptions, subcommand });
   if (params.rewritten === true) throw expectHashInvocationRewrittenError();
   const scope = invocationScopes.getStore();
   if (scope === undefined) throw new TypeError("--expect-hash was parsed outside an invocation revision scope");
   const expectations = await resolveExpectedItemRevisions(params.pmRoot, specs, itemArgumentOf(params.command, params.commandArgs));
   bindItemRevisionScope(scope, params.pmRoot, expectations);
   guardedInvocations.set(scope, action);
+  guardedSubcommands.set(scope, subcommand);
   if (params.globalOptions !== undefined) invocationRecoveries.set(scope, invocationRevisionRecovery(params.globalOptions));
 }
 
@@ -115,10 +120,11 @@ export async function bindInvocationExpectedRevisions(params: {
  */
 export function assertGuardedDispatchUnchanged(input: InvocationStage, output: InvocationStage, options: Record<string, unknown>): void {
   const scope = invocationScopes.getStore();
-  const action = scope === undefined ? undefined : guardedInvocations.get(scope);
+  if (scope === undefined) return;
+  const action = guardedInvocations.get(scope);
   if (action === undefined) return;
   if (invocationRewritten(input, [output])) throw expectHashInvocationRewrittenError();
-  assertExpectHashAdmissible(action, options);
+  assertExpectHashAdmissible(action, { ...options, subcommand: options.subcommand ?? guardedSubcommands.get(scope) });
 }
 
 /**

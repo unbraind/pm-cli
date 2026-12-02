@@ -253,7 +253,7 @@ export function resolveExtensionCommandInheritedFlagContracts(
 export function resolveCoreCommandInheritedFlagContracts(
   command: string,
   declaredSpellings: Iterable<string> = [],
-  options: { expectHashAdmissible?: boolean } = {},
+  options: { expectHashAdmissible?: boolean; expectHashCondition?: string } = {},
 ): CliFlagContract[] {
   const normalized = normalizeCommandNameForContracts(command);
   const readOutput = resolveNativeReadOutputSurface(normalized) !== undefined;
@@ -274,6 +274,10 @@ export function resolveCoreCommandInheritedFlagContracts(
       ![definition.flag, ...(definition.aliases ?? [])].some((spelling) => declared.has(spelling)),
   ).map((definition) => {
     const row = toInheritedHostFlagContract(definition, definition.flag === "--output-format" ? encodingAliases : []);
+    if (definition.flag === "--expect-hash" && options.expectHashCondition !== undefined) {
+      // A guard admitted only in some modes (schema migrations) says which, as --catalog does below.
+      return { ...row, description: options.expectHashCondition };
+    }
     return catalogReadOutput && definition.extension_command_availability === "read_output"
       ? { ...row, description: "Applies only with --catalog, which reads the package catalog." }
       : row;

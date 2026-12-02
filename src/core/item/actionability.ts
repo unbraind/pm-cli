@@ -106,9 +106,13 @@ export function indexBlockedByIds(
     const candidateId = normalizeItemId(candidate.id);
     if (candidateId.length === 0) continue;
     for (const dependency of candidate.dependencies ?? []) {
+      // A global or external blocks row names an item in another workspace even
+      // when its id matches a local one, so only local rows are local blockers:
+      // the same predicate collectBlockedByIds applies to blocked_by rows (GH-1812).
       const targetId =
         resolveCanonicalRelationshipKind(dependency.kind) === BLOCKS_DEPENDENCY_KIND &&
-        typeof dependency.id === "string"
+        typeof dependency.id === "string" &&
+        !isExternalDependencySourceKind(dependency.source_kind)
           ? normalizeItemId(dependency.id)
           : "";
       if (targetId.length === 0 || targetId === NO_ACTIVE_BLOCKER_SENTINEL) {

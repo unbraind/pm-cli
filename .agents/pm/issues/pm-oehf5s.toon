@@ -6,28 +6,34 @@ status: closed
 priority: 3
 tags[4]: agent-ux,contracts,expect-hash,revision-guards
 created_at: "2026-12-01T05:30:20.948Z"
-updated_at: "2026-12-02T02:25:22.499Z"
-closed_at: "2026-12-02T02:25:21.793Z"
-completed_at: "2026-12-02T02:25:21.793Z"
+updated_at: "2026-12-02T03:14:12.937Z"
+closed_at: "2026-12-02T03:14:12.207Z"
+completed_at: "2026-12-02T03:14:12.207Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "isExpectHashAdmissibleAction refuses native actions outside PM_EXPECT_HASH_ACTIONS while extension and package actions stay admitted; pm create, copy, config and gc refuse --expect-hash with expect_hash_requires_mutation; pm contracts --command create --flags-only --json omits --expect-hash; a census over native actions pins the admitted set"
 parent: pm-doxj
 risk: low
 confidence: medium
-resolution: "isExpectHashAdmissibleAction admits a native action only when PM_EXPECT_HASH_ACTIONS lists it; extension and package-owned actions keep the admitted fallback. The runtime refusal, pm contracts and help read that one predicate, so create, copy, config, gc, profile, schema, init, focus, upgrade, install, package and history-author-acknowledge now refuse the guard and stop advertising it. A fleet code search found no caller passing the guard to those actions; docs/COMMANDS.md and docs/SDK.md carry the migration line."
+resolution: "isExpectHashAdmissibleAction (discovery) admits a native action only when PM_EXPECT_HASH_ACTIONS lists it, plus schema, whose migrations rewrite items; isExpectHashAdmissibleInvocation (runtime) admits schema only for rename-field, rename-type and remap-status, and expectHashAdmissionCondition carries that condition onto the contract and help row. create, copy, config, gc, profile, init, focus, upgrade, install, package, history-author-acknowledge and other schema subcommands refuse with expect_hash_requires_mutation, whose message now says create and copy write only new items and tells callers to remove the guard. Extension and package-owned actions keep the fallback. A fleet code search found no caller passing the guard to the refusing actions; COMMANDS.md and SDK.md carry the migration line."
 expected_result: Only commands that write existing items admit and advertise --expect-hash
-actual_result: "In a sandbox tracker create, config get, gc, copy and profile list refuse with expect_hash_requires_mutation and write nothing, while update still evaluates the guard (item_revision_conflict); pm contracts omits --expect-hash on create and config and keeps it on update; the census spec passes and fails 14 of 15 cases against the old predicate; coverage 100/100/100/100 and the full static chain pass"
+actual_result: "Sandbox CLI: create, config get, gc, copy and profile list refuse and write nothing, update evaluates the guard, schema rename-field with a stale hash refuses with item_revision_conflict and rewrites nothing while the current hash applies it; pm contracts omits the guard on create and config, keeps it on update, and states the condition on schema; the census and admission specs pass (17)"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-6vk110,discovered_from,"2026-12-01T05:30:44.691Z","harness:claude-code","cli:update:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-02T01:11:35.374Z","harness:claude-code","Implementation 2026-12-02. Fleet census before tightening (the item's own precondition): gh search code over the unbraind org for expect-hash, expectHash and expect_hash found no caller outside pm-cli that passes the guard to any affected action; the only hits were a pm-cli-companion findings note that uses --expect-hash with update (still admitted) and an unrelated Tokenwerk navigation helper. pm-cli's bundled packages and MCP server pass no expectHash. Census of the old predicate over PM_TOOL_ACTIONS: 12 native actions were admitted without ever evaluating the guard (init, config, package, install, upgrade, create, copy, focus, history-author-acknowledge, schema, profile, gc). isExpectHashAdmissibleAction now admits a native action only when PM_EXPECT_HASH_ACTIONS lists it; non-native extension and package-owned actions keep the admitted fallback. The runtime refusal (assertExpectHashAdmissible), pm contracts and help read that one predicate (pm-6vk110), so discovery follows automatically. Sandbox CLI probe with a well-formed hash: create, config get, gc, copy and profile list refuse with expect_hash_requires_mutation and write nothing (the tracker still held only its seed item), while update still evaluates the guard (item_revision_conflict). pm contracts --command create and --command config omit --expect-hash; --command update keeps it. Spec: the admitted native set equals PM_EXPECT_HASH_ACTIONS exactly, each of the 12 refuses, a package-owned action stays admitted, and discovery omits the guard on create and config; restoring the old predicate fails 14 of 15 cases. docs/COMMANDS.md and docs/SDK.md drop the 'pending' wording and carry an SDK/MCP migration line (drop expectHash on those actions; they never evaluated it)."
-files[2]{path,scope}:
+  "2026-12-02T03:13:47.102Z","harness:claude-code","Codex review round 1 of PR #1813 (2026-12-02 ~03:10Z), verified: (P2) the census was wrong for schema. rename-field, rename-type and remap-status rewrite existing items through the guarded write path (sdk/schema-migration.ts), so a guarded pm schema rename-field --expect-hash <id>=<hash> must keep working; every other mutateItem caller maps to an action already in PM_EXPECT_HASH_ACTIONS (validate reaches governance/closure-timestamps). (P3) the refusal called create and copy 'not a mutation' although both write new items. Fixed: isExpectHashAdmissibleAction (discovery) admits schema, isExpectHashAdmissibleInvocation (runtime) admits schema only for those three subcommands, and expectHashAdmissionCondition puts that condition on the --expect-hash contract and help row, as --catalog does for read controls. The CLI passes the positional subcommand to admission (commandArgs[0]) and remembers it for the final-dispatch re-check; the SDK/MCP dispatch passes options.subcommand. The refusal now says create and copy write only new items, names the schema subcommand, and tells callers to remove the guard and guard a later write instead. Specs: the census admits PM_EXPECT_HASH_ACTIONS plus schema, schema migrations admit and schema add-field refuses, the schema contract row carries the condition, and an end-to-end run shows a stale hash on schema rename-field refuses with item_revision_conflict and rewrites nothing, while the current hash applies the rename."
+files[7]{path,scope}:
+  src/cli/expected-revisions.ts,project
+  src/cli/extension-command-help.ts,project
+  src/sdk/cli-contracts/flag-contracts.ts,project
+  src/sdk/cli-contracts/runtime-contracts.ts,project
   src/sdk/lifecycle/expect-hash-admission.ts,project
+  src/sdk/lifecycle/item-revision.ts,project
   tests/unit/sdk/lifecycle/expect-hash-admission.spec.ts,project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test tests/unit/sdk/lifecycle/expect-hash-admission.spec.ts tests/unit/cli/expected-revisions.spec.ts tests/unit/sdk/cli-contracts/core-inherited-flag-contracts.spec.ts,project,"harness:claude-code","2026-12-02T01:11:26.465Z",local_mutation,feat/advertised-control-fidelity
-test_runs[1]:
+test_runs[2]:
   - run_id: test-local-mx5i5sik-ap2gaq
     kind: test
     status: passed
@@ -39,15 +45,26 @@ test_runs[1]:
     skipped: 0
     executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
       node scripts/run-tests.mjs test tests/unit/sdk/lifecycle/expect-hash-admission.spec.ts tests/unit/cli/expected-revisions.spec.ts tests/unit/sdk/cli-contracts/core-inherited-flag-contracts.spec.ts,schema,schema,source,local_source_ref
+  - run_id: test-local-mx5jxvox-l8p9z9
+    kind: test
+    status: passed
+    started_at: "2026-12-02T03:14:00.302Z"
+    finished_at: "2026-12-02T03:14:11.505Z"
+    recorded_at: "2026-12-02T03:14:11.505Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test tests/unit/sdk/lifecycle/expect-hash-admission.spec.ts tests/unit/cli/expected-revisions.spec.ts tests/unit/sdk/cli-contracts/core-inherited-flag-contracts.spec.ts,schema,schema,source,local_source_ref
 docs[2]{path,scope}:
   docs/COMMANDS.md,project
   docs/SDK.md,project
-close_reason: The expect-hash guard is admitted only on native actions that can write an existing item
+close_reason: The expect-hash guard is admitted only where it is evaluated
 contract_change:
-  api: "--expect-hash (CLI) / expectHash (SDK PmClient and MCP actions); isExpectHashAdmissibleAction"
-  before: "Native actions that never write an existing item (create, copy, config, gc, profile, schema, init, focus, upgrade, install, package, history-author-acknowledge) admitted the guard, never evaluated it, and returned an expect_hash_unchecked warning; pm contracts and help advertised it on them"
-  after: "Those actions refuse the guard with expect_hash_requires_mutation before running, and pm contracts and help no longer list --expect-hash on them; actions in PM_EXPECT_HASH_ACTIONS and extension or package-owned actions are unchanged"
-  migrate: "Drop --expect-hash / expectHash from calls to those actions; they never evaluated it. Guard the item write that follows instead, for example the update after a create"
+  api: "--expect-hash (CLI) / expectHash (SDK PmClient and MCP actions); isExpectHashAdmissibleAction, isExpectHashAdmissibleInvocation, expectHashAdmissionCondition"
+  before: "Native actions that never write an existing item (create, copy, config, gc, profile, init, focus, upgrade, install, package, history-author-acknowledge, and schema outside its migrations) admitted the guard, never evaluated it, and returned an expect_hash_unchecked warning; pm contracts and help advertised it on them"
+  after: "Those actions refuse the guard with expect_hash_requires_mutation before running, and pm contracts and help no longer list --expect-hash on them; schema admits it only for rename-field, rename-type and remap-status, and its contract row states that condition; actions in PM_EXPECT_HASH_ACTIONS and extension or package-owned actions are unchanged"
+  migrate: "Drop --expect-hash / expectHash from calls to the refusing actions; they never evaluated it. Guard the item write that follows instead, for example the update after a create. Guarded schema migrations keep working unchanged"
 escape_class: review_caught_late
 gate_evidence:
   disposition: gate_added

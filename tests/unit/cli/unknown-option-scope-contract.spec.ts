@@ -47,19 +47,24 @@ describe("unknown-option lexicon scope contract", () => {
   it("names the paths that accept a workspace-schema field flag instead of declaring it nowhere (pm-89egb3)", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
-      await client.schemaAddField("escape_class", { type: "string", commands: ["create", "update", "list"], alias: ["escape"] });
-      const refuse = async (flag: string) => {
+      await client.schemaAddField("escape_class", { type: "string", commands: ["create", "update", "list"], alias: ["escape", "-e"] });
+      const refuse = async (flag: string, descriptors = new Map()) => {
         process.argv = ["node", "pm", "--pm-path", pmPath, "close", "pm-a1", "done", flag, "x"];
-        return resolveCommanderUsageContext({ message: `unknown option '${flag}'` }, createPmCliProgram("test"), new Map());
+        return resolveCommanderUsageContext({ message: `unknown option '${flag}'` }, createPmCliProgram("test"), descriptors);
       };
       for (const flag of ["--escape-class", "--escape"]) {
         const context = await refuse(flag);
         expect(context.unknownOptionScope).toBe("declared_elsewhere");
-        // Canonical paths only: list-all folds into list, and status aliases of list
-        // (list-open) stay out of cross-command suggestions, as for static flags.
-        expect(context.unknownOptionOtherCommands).toEqual(["update", "create", "list", "templates save"]);
+        // Canonical core paths only: list-all folds into list, status aliases of list (list-open)
+        // stay out as for static flags, and templates save needs its package (Codex review of PR #1813).
+        expect(context.unknownOptionOtherCommands).toEqual(["update", "create", "list"]);
         expect(context.suggestedRetryCommand).toBeUndefined();
       }
+      // With the templates package's descriptors active, its save path accepts create fields too.
+      const withTemplates = await refuse("--escape-class", new Map([["templates save", {} as never]]));
+      expect(withTemplates.unknownOptionOtherCommands).toEqual(["update", "create", "list", "templates save"]);
+      // A short alias registers -e, not --e, so --e stays declared nowhere.
+      expect((await refuse("--e")).unknownOptionScope).toBe("declared_nowhere");
       // The lexicon reads the live registry: a removed field is declared nowhere again.
       await client.schemaRemoveField("escape_class");
       const removed = await refuse("--escape-class");

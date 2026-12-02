@@ -6,7 +6,7 @@ type Catalog = {
   has_more?: boolean;
   next_cursor?: string;
   continuation_kind?: string;
-  row_contract?: { row_keys: string[] };
+  row_contract?: { row_keys: string[]; fields?: string };
 };
 
 describe("package catalog output controls (pm-pe2llr)", () => {
@@ -19,6 +19,10 @@ describe("package catalog output controls (pm-pe2llr)", () => {
         expect(page.has_more).toBe(true);
         expect(page.row_contract?.row_keys).toEqual(["details.packages"]);
       }
+      // The catalog projects --fields itself, and its row contract says so (Codex review of PR #1813).
+      const projected = context.runCli(["package", "catalog", "--fields", "alias", "--output-row-contract", "--output-budget", "unbounded", "--json"], { expectJson: true }).json as Catalog;
+      expect(projected.row_contract?.fields).toBe("supported");
+      expect(projected.details.packages.every((entry) => Object.keys(entry).join() === "alias")).toBe(true);
     });
   });
 

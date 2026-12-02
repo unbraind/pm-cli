@@ -508,6 +508,22 @@ function getCrossCommandFlagIndex(): Map<string, string[]> {
   return crossCommandFlagIndexCache;
 }
 
+/**
+ * Keep the runtime field paths this invocation can reach: core commands, and
+ * package commands (templates save) only while their descriptors are active, as
+ * the parser registers field flags only on paths it finds (pm-89egb3).
+ */
+function filterReachableRuntimeFieldPaths(
+  runtimeFieldFlags: ReadonlyMap<string, readonly string[]>,
+  extensionDescriptors: ReadonlyMap<string, ExtensionCommandHelpDescriptor>,
+): Map<string, string[]> {
+  const reachable = (path: string): boolean => {
+    const root = path.split(" ", 1)[0];
+    return PM_CORE_COMMAND_NAMES.some((name) => name === root) || extensionDescriptors.has(path);
+  };
+  return new Map([...runtimeFieldFlags].map(([flag, paths]) => [flag, paths.filter(reachable)]));
+}
+
 /** Rank accepting commands by shared flags, then deduplicate their canonical alias targets. */
 function findOtherCommandsForFlag(
   unknownOption: string,
@@ -1199,7 +1215,7 @@ export async function resolveCommanderUsageContext(
   const unknownOption = resolveUnknownOptionSuggestions(
     message,
     commandName,
-    workspaceUsage.runtimeFieldFlags,
+    filterReachableRuntimeFieldPaths(workspaceUsage.runtimeFieldFlags, extensionDescriptors),
   );
   const splitSchemaSubcommand = resolveSplitSchemaSubcommand(
     message,

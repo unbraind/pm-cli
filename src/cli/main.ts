@@ -19,8 +19,7 @@ import { redactRefusalArgv } from "./runtime/refusal-credential-redaction.js";
 import { redactUrlCredentialsInText, runWithUrlCredentialInvocation } from "../sdk/command-line.js";
 import { isTrackerRevisionGuarded } from "../sdk/lifecycle/item-revision.js";
 import { repairSchemaFieldRecovery } from "./runtime/field-route-retry.js";
-import { isRegistrableFieldFlagSpelling } from "../sdk/schema/field-flag-spelling.js";
-import { RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH } from "./runtime-field-commands.js";
+import { RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH, resolveRuntimeFieldOptionSpelling } from "./runtime-field-commands.js";
 import { ANNOTATION_OPTION_REFUSAL_CODE, repairAnnotationOptionRecovery } from "./runtime/annotation-option-retry.js";
 import { CLOSE_FIELDS_REFUSAL_CODE, repairCloseFieldsRecovery } from "./runtime/close-fields-retry.js";
 import { resolvePmCommandScopeArgs } from "../sdk/command-line.js";
@@ -701,25 +700,26 @@ function commandHasShortOption(command: Command, shortFlag: string): boolean {
 }
 
 function addRuntimeFieldOption(command: Command, flagToken: string, description: string, repeatable: boolean): void {
-  const normalizedToken = flagToken.trim();
   // A stored spelling the parser would split, or the implicit help option, must not stop the command from
-  // starting or take over help; validate reports such a definition (pm-8patuh).
-  if (!normalizedToken || !isRegistrableFieldFlagSpelling(normalizedToken)) {
+  // starting or take over help; validate reports such a definition (pm-8patuh). Unknown-option recovery
+  // indexes long options through the same helper (pm-89egb3).
+  const spelling = resolveRuntimeFieldOptionSpelling(flagToken);
+  if (spelling === undefined) {
     return;
   }
   const helpText = description.length > 0 ? description : `Runtime schema field (${flagToken})`;
-  if (normalizedToken.startsWith("-") && !normalizedToken.startsWith("--")) {
-    if (commandHasShortOption(command, normalizedToken)) {
+  if (spelling.kind === "short") {
+    if (commandHasShortOption(command, spelling.flag)) {
       return;
     }
     if (repeatable) {
-      command.option(`${normalizedToken} <value>`, `${helpText} (repeatable)`, collect);
+      command.option(`${spelling.flag} <value>`, `${helpText} (repeatable)`, collect);
       return;
     }
-    command.option(`${normalizedToken} <value>`, helpText);
+    command.option(`${spelling.flag} <value>`, helpText);
     return;
   }
-  const longFlag = normalizedToken.startsWith("--") ? normalizedToken : `--${normalizedToken}`;
+  const longFlag = spelling.flag;
   if (commandHasLongOption(command, longFlag)) {
     return;
   }

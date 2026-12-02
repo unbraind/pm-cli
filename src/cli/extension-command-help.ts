@@ -5,7 +5,7 @@
  */
 import { Command, Option } from "commander";
 import { PM_RELOCATED_COMMAND_ALIASES, resolvePmCommandOperation } from "../sdk/cli-contracts/command-aliases.js";
-import { isExpectHashAdmissibleAction } from "../sdk/lifecycle/item-revision.js";
+import { expectHashAdmissionCondition, isExpectHashAdmissibleAction } from "../sdk/lifecycle/item-revision.js";
 import {
   type CliFlagContract,
   resolveCoreCommandInheritedFlagContracts,
@@ -757,6 +757,7 @@ export function buildCoreInheritedHelpOptionSummaries(
     command,
     resolveCoreCommandInheritedFlagContracts(command, declared, {
       expectHashAdmissible: isExpectHashAdmissibleAction(resolvePmCommandOperation(command)),
+      expectHashCondition: expectHashAdmissionCondition(resolvePmCommandOperation(command)),
     }),
   );
 }
