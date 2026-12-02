@@ -3567,7 +3567,8 @@ admits it only with `subcommand` `rename-field`, `rename-type`,
 `remap-status` or `policy-approve`, which write existing items, read with the
 handler's precedence (a top-level `subcommand` wins over `options.subcommand`),
 and its contract row says so; the strict MCP schema encodes the same condition
-for a top-level and a nested `expectHash`. `package`, `install` and `upgrade`
+for every placement dispatch reads (`expectHash` or `expect_hash`, top-level or
+inside `options`), where an empty list counts as no guard, as it does at dispatch. `package`, `install` and `upgrade`
 keep the guard, because the package code they run may write existing items. An
 SDK or MCP caller that passes `expectHash` to one of the refusing actions now
 receives `expect_hash_requires_mutation` instead of an `expect_hash_unchecked`

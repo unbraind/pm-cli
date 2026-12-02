@@ -44044,7 +44044,12 @@
                 },
                 {
                   "properties": {
-                    "expectHash": {}
+                    "expectHash": {
+                      "not": {
+                        "maxItems": 0,
+                        "type": "array"
+                      }
+                    }
                   },
                   "required": [
                     "expectHash"
@@ -44070,9 +44075,65 @@
                 },
                 {
                   "properties": {
+                    "expect_hash": {
+                      "not": {
+                        "maxItems": 0,
+                        "type": "array"
+                      }
+                    }
+                  },
+                  "required": [
+                    "expect_hash"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "not": {
+              "allOf": [
+                {
+                  "properties": {
+                    "subcommand": {
+                      "not": {
+                        "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
+                      }
+                    }
+                  },
+                  "required": [
+                    "subcommand"
+                  ]
+                },
+                {
+                  "properties": {
                     "options": {
-                      "required": [
-                        "expectHash"
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "expectHash": {
+                              "not": {
+                                "maxItems": 0,
+                                "type": "array"
+                              }
+                            }
+                          },
+                          "required": [
+                            "expectHash"
+                          ]
+                        },
+                        {
+                          "properties": {
+                            "expect_hash": {
+                              "not": {
+                                "maxItems": 0,
+                                "type": "array"
+                              }
+                            }
+                          },
+                          "required": [
+                            "expect_hash"
+                          ]
+                        }
                       ],
                       "type": "object"
                     }
@@ -58737,7 +58798,12 @@
                 },
                 {
                   "properties": {
-                    "expectHash": {}
+                    "expectHash": {
+                      "not": {
+                        "maxItems": 0,
+                        "type": "array"
+                      }
+                    }
                   },
                   "required": [
                     "expectHash"
@@ -58763,9 +58829,65 @@
                 },
                 {
                   "properties": {
+                    "expect_hash": {
+                      "not": {
+                        "maxItems": 0,
+                        "type": "array"
+                      }
+                    }
+                  },
+                  "required": [
+                    "expect_hash"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "not": {
+              "allOf": [
+                {
+                  "properties": {
+                    "subcommand": {
+                      "not": {
+                        "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
+                      }
+                    }
+                  },
+                  "required": [
+                    "subcommand"
+                  ]
+                },
+                {
+                  "properties": {
                     "options": {
-                      "required": [
-                        "expectHash"
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "expectHash": {
+                              "not": {
+                                "maxItems": 0,
+                                "type": "array"
+                              }
+                            }
+                          },
+                          "required": [
+                            "expectHash"
+                          ]
+                        },
+                        {
+                          "properties": {
+                            "expect_hash": {
+                              "not": {
+                                "maxItems": 0,
+                                "type": "array"
+                              }
+                            }
+                          },
+                          "required": [
+                            "expect_hash"
+                          ]
+                        }
                       ],
                       "type": "object"
                     }

@@ -602,6 +602,12 @@ function caseInsensitiveTrimmedVerbPattern(verbs: readonly string[]): string {
 /** The schema verbs that admit a revision guard, as a strict-schema pattern (pm-oehf5s). */
 const EXPECT_HASH_SCHEMA_VERB_PATTERN = caseInsensitiveTrimmedVerbPattern(PM_EXPECT_HASH_SCHEMA_SUBCOMMANDS);
 
+/** The spellings dispatch reads a revision guard from, top-level and inside `options` (splitExpectHashInput). */
+const EXPECT_HASH_KEYS = ["expectHash", "expect_hash"] as const;
+
+/** A guard value dispatch treats as supplied: anything but an empty list, which parses to no guard. */
+const SUPPLIED_EXPECT_HASH_SCHEMA = { not: { type: "array", maxItems: 0 } };
+
 const PM_TOOL_ACTION_SCHEMA_CONTRACTS: Record<string, PmActionSchemaContract> =
   {
     init: {
@@ -891,16 +897,22 @@ const PM_TOOL_ACTION_SCHEMA_CONTRACTS: Record<string, PmActionSchemaContract> =
           { property: "subcommand", schema: { const: "policy-mode" } },
           { property: "name", schema: { not: { enum: ["advise", "refuse"] } } },
         ],
-        // A revision guard, top-level or nested, only on the verbs that write existing items
-        // (Codex review round 9 of PR #1813); the strict schema requires the top-level verb,
-        // which dispatch reads first.
+        // A revision guard, in any placement dispatch reads, only on the verbs that write
+        // existing items (Codex review rounds 9-10 of PR #1813); dispatch reads the top-level
+        // verb first, and an absent top-level verb leaves the call to the runtime.
+        ...EXPECT_HASH_KEYS.map((key) => [
+          { property: "subcommand", schema: { not: { pattern: EXPECT_HASH_SCHEMA_VERB_PATTERN } } },
+          { property: key, schema: SUPPLIED_EXPECT_HASH_SCHEMA },
+        ]),
         [
           { property: "subcommand", schema: { not: { pattern: EXPECT_HASH_SCHEMA_VERB_PATTERN } } },
-          { property: "expectHash", schema: {} },
-        ],
-        [
-          { property: "subcommand", schema: { not: { pattern: EXPECT_HASH_SCHEMA_VERB_PATTERN } } },
-          { property: "options", schema: { type: "object", required: ["expectHash"] } },
+          {
+            property: "options",
+            schema: {
+              type: "object",
+              anyOf: EXPECT_HASH_KEYS.map((key) => ({ properties: { [key]: SUPPLIED_EXPECT_HASH_SCHEMA }, required: [key] })),
+            },
+          },
         ],
       ],
       required: ["subcommand"],
