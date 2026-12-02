@@ -642,6 +642,12 @@ export async function resolveRegistrableExtensionCommands(
   return [
     ...new Set(
       discovery.effective.flatMap((extension) => {
+        // Activation refuses registerCommand for a package whose capabilities omit commands;
+        // discovery normalizes a manifest without a capability list to none, which is enforced too.
+        const capabilities = extension.capabilities;
+        if (Array.isArray(capabilities) && !capabilities.some((capability) => capability.trim().toLowerCase() === "commands")) {
+          return [];
+        }
         // An explicit activation list is authoritative: the package loads only on
         // those paths and their subcommands, as the CLI's activation matcher reads it.
         const activation = extension.activation?.commands?.map(normalizeCommandName).filter((entry) => entry.length > 0);

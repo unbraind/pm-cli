@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[4]: catalog,contracts,packages,read-output
 created_at: "2026-12-01T07:14:19.234Z"
-updated_at: "2026-12-02T04:25:25.496Z"
+updated_at: "2026-12-02T10:29:37.421Z"
 closed_at: "2026-12-02T02:24:51.497Z"
 completed_at: "2026-12-02T02:24:51.497Z"
 author: "harness:claude-code"
@@ -21,10 +21,11 @@ actual_result: "pm package catalog --output-limit 1 returns one package with has
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-2firut,related,"2026-12-01T07:14:28.325Z","harness:claude-code","cli:update:dep",detected
   pm-6vk110,discovered_from,"2026-12-01T07:14:28.325Z","harness:claude-code","cli:update:dep",detected
-comments[3]{created_at,author,text}:
+comments[4]{created_at,author,text}:
   "2026-12-02T01:07:03.800Z","harness:claude-code","Implementation 2026-12-02: root cause confirmed in readOutputRowPaths (src/sdk/read-output-rows.ts). Without a row contract a read's rows are its top-level arrays, and the catalog's only top-level array is warnings, so --output-limit bounded warnings while details.packages stayed whole. PM_READ_ROW_CONTRACTS now declares package-catalog with row_keys details.packages (sentinel key details), and attachReadOutputContracts resolves the row-contract command through resolveNativeReadOutputSurface, the same resolver read-output admission uses, so pm package catalog, pm packages catalog and the legacy pm package --catalog all bind that one declaration; other package reads keep their own path. Built CLI: pm package catalog --output-limit 1 --output-budget unbounded --output-row-contract --json returns one package, details.total 13, has_more and truncated true, applied_bound output_limit 1, row_contract row_keys details.packages; the legacy spelling matches. An explicit --output-limit reports has_more without a cursor, as comments does; a budget-truncated page (--output-budget 2500) issues continuation_kind output_cursor and next_cursor, and walking the cursors delivers 4, 4 and 5 packages, all 13 exactly once. Specs: an SDK unit spec for the three spellings plus a non-catalog control (reverting the resolver fails three cases), and an integration spec through the built CLI for both spellings and the full cursor walk. The contracts snapshot is unchanged."
   "2026-12-02T03:14:28.304Z","harness:claude-code","Codex review round 1 of PR #1813 refinement (2026-12-02): pm package catalog --fields alias returns alias-only rows (the producer projects them), so the package-catalog declaration now says fields: supported, and the integration spec asserts that the projected rows and the row contract agree."
   "2026-12-02T04:25:25.495Z","harness:claude-code","Codex review round 2 of PR #1813 refinement (2026-12-02): pm extension catalog runs the same catalog handler but resolveNativeReadOutputSurface did not recognize the nested spelling, so output controls were refused there; it now resolves to package-catalog like the other spellings, and both catalog specs cover it."
+  "2026-12-02T10:29:37.421Z","harness:claude-code","Codex review round 7 of PR #1813: the catalog row contract was chosen from the request options alone, so an SDK package action whose top-level target ran explore while options.target said catalog got an explore result labeled package-catalog. attachReadOutputContracts now binds package-catalog only when the result's action is catalog; a spec covers an explore result. The opposite case, a top-level target catalog with output controls refused by read-output admission, follows the admission resolver's options-only reading, as on main."
 files[4]{path,scope}:
   src/sdk/context-intent-contracts.ts,project
   src/sdk/output-projection.ts,project

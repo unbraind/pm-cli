@@ -17,12 +17,15 @@ describe("unknown-option recovery when extension discovery fails (pm-89egb3)", (
     const { resolveCommanderUsageContext } = await import("../../../src/cli/commander-usage.js");
     const { createPmCliProgram } = await import("../../../src/sdk/cli-program.js");
     await withTempPmPath(async ({ pmPath }) => {
-      await new PmClient({ pmRoot: pmPath, noExtensions: true }).schemaAddField("escape_class", { type: "string", commands: ["update"] });
+      const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
+      await client.schemaAddField("escape_class", { type: "string", commands: ["update"] });
+      // A custom type proves the workspace guidance survives, not the built-in fallback (Codex review round 7).
+      await client.schemaAddType("Incident");
       process.argv = ["node", "pm", "--pm-path", pmPath, "close", "pm-a1", "done", "--escape-class", "x"];
       const context = await resolveCommanderUsageContext({ message: "unknown option '--escape-class'" }, createPmCliProgram("test"), new Map());
       expect(context.unknownOptionScope).toBe("declared_elsewhere");
       expect(context.unknownOptionOtherCommands).toEqual(["update"]);
-      expect(context.allowedTypes).toContain("Task");
+      expect(context.allowedTypes).toContain("Incident");
     });
   });
 });

@@ -13,6 +13,20 @@ describe("resolveRegistrableExtensionCommands (pm-89egb3)", () => {
         root: pmPath, placement: "projectRoot", directory: "alpha", name: "alpha",
         manifestOverrides: { contributions: { schema_version: 1, commands: ["alpha list", "Alpha  Run"] }, activation: { commands: ["alpha list"] } },
       });
+      // A package without the commands capability cannot register a handler, so its inventory is not named.
+      writeTestExtensionSync({
+        root: pmPath, placement: "projectRoot", directory: "gamma", name: "gamma",
+        manifestOverrides: { capabilities: ["schema"], contributions: { schema_version: 1, commands: ["gamma"] } },
+      });
+      // Discovery normalizes a manifest without a capability list to none, and activation then refuses
+      // registerCommand, so its inventory is not named either.
+      const undeclared = writeTestExtensionSync({
+        root: pmPath, placement: "projectRoot", directory: "delta", name: "delta",
+        manifestOverrides: { contributions: { schema_version: 1, commands: ["delta"] } },
+      });
+      const deltaManifest = JSON.parse(await readFile(undeclared.manifestPath, "utf8")) as Record<string, unknown>;
+      delete deltaManifest.capabilities;
+      await writeFile(undeclared.manifestPath, JSON.stringify(deltaManifest), "utf8");
       writeTestExtensionSync({
         root: pmPath, placement: "projectRoot", directory: "beta", name: "beta",
         manifestOverrides: { contributions: { schema_version: 1, commands: ["beta", "beta sync"] } },

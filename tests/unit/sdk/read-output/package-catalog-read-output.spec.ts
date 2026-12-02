@@ -33,6 +33,12 @@ describe("package catalog read output (pm-pe2llr)", () => {
     expect(bounded).toMatchObject({ has_more: true, truncated: true });
   });
 
+  it("binds the catalog contract only to a result the catalog action produced (Codex review round 7)", () => {
+    const explore = { ...catalogResult(), action: "explore" };
+    const result = attachReadOutputContracts("package", { target: "catalog", outputRowContract: true }, explore) as Record<string, unknown>;
+    expect((result.row_contract as { command?: string } | undefined)?.command).not.toBe("package-catalog");
+  });
+
   it("leaves a package read that is not the catalog on its own contract", () => {
     const result = attachReadOutputContracts("package", { outputLimit: "1", outputBudget: "unbounded" }, catalogResult()) as Record<string, unknown>;
     expect((result.details as { packages: unknown[] }).packages).toHaveLength(3);

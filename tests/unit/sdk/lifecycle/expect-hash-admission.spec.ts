@@ -1,4 +1,4 @@
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { canonicalDocument, serializeItemDocument } from "../../../../src/core/item/item-format.js";
@@ -34,7 +34,16 @@ const refusal = expect.objectContaining({ context: expect.objectContaining({ cod
 describe("--expect-hash admission census (pm-oehf5s)", () => {
   it("admits exactly the native actions that can write an existing item, schema through its migrations", () => {
     const admitted = PM_TOOL_ACTIONS.filter((action) => isExpectHashAdmissibleAction(action));
-    expect([...admitted].sort()).toEqual([...PM_EXPECT_HASH_ACTIONS, "schema"].sort());
+    // Enumerated independently of PM_EXPECT_HASH_ACTIONS, so dropping a writer from that set fails here
+    // (Codex review round 7 of PR #1813); the second assertion keeps the set itself in step.
+    const writers = [
+      "append", "claim", "close", "close-many", "close-task", "comments", "delete", "docs", "files",
+      "history-compact", "history-redact", "history-repair", "item-reopen", "learnings", "notes",
+      "pause-task", "plan", "release", "restore", "start-task", "test", "test-all", "update",
+      "update-many", "validate", "schema",
+    ];
+    expect([...admitted].sort()).toEqual([...writers].sort());
+    expect([...PM_EXPECT_HASH_ACTIONS, "schema"].sort()).toEqual([...writers].sort());
   });
 
   it.each(NATIVE_WRITERS_WITHOUT_EXISTING_ITEM_WRITES)("refuses the guard on %s with expect_hash_requires_mutation", (action) => {
@@ -112,9 +121,17 @@ describe("--expect-hash admission census (pm-oehf5s)", () => {
       const approve = (expectHash: string) =>
         client.run("schema", { subcommand: "policy-approve", name: item.id, options: { policy: "review", author: "reviewer" }, expectHash });
       const before = (await client.get(item.id)) as { item_hash: string };
+      const historyPath = path.join(context.pmPath, "history", `${item.id}.jsonl`);
+      const historyLines = async () => (await readFile(historyPath, "utf8")).trim().split("\n");
+      const linesBefore = await historyLines();
       await expect(approve(`${item.id}=${"0".repeat(64)}`)).rejects.toMatchObject({ context: { code: "item_revision_conflict" } });
       expect(((await client.get(item.id)) as { item_hash: string }).item_hash).toBe(before.item_hash);
+      // The refused approval appends nothing to the item's history.
+      expect(await historyLines()).toEqual(linesBefore);
       await expect(approve(`${item.id}=${before.item_hash}`)).resolves.toMatchObject({ policy_result: true, changed: true });
+      const appended = (await historyLines()).slice(linesBefore.length).map((line) => JSON.parse(line) as { op?: string });
+      expect(appended.map((entry) => entry.op)).toEqual(["policy_approve"]);
+      expect(JSON.stringify(appended[0])).toContain("review");
     });
   }, 60_000);
 

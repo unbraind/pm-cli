@@ -1402,6 +1402,11 @@ function normalizeContextIntentValue(value: unknown): unknown {
   return value;
 }
 
+/** Whether a package result came from the catalog action, the only action whose rows sit under details.packages. */
+function isCatalogResult(result: unknown): boolean {
+  return typeof result === "object" && result !== null && (result as { action?: unknown }).action === "catalog";
+}
+
 /** Attach universal row, omission, and optional intent-budget contracts in rendering order. */
 export function attachReadOutputContracts(
   command: string | undefined,
@@ -1410,8 +1415,10 @@ export function attachReadOutputContracts(
 ): unknown {
   // Both catalog spellings (pm package catalog, pm package --catalog) bind the one
   // package-catalog row declaration, as read-output admission resolves them (pm-pe2llr).
+  // Only a result the catalog action produced binds it (Codex review round 7 of PR #1813).
   const rowCommand =
-    resolveNativeReadOutputSurface((command ?? "").trim().toLowerCase(), options) === "package-catalog"
+    resolveNativeReadOutputSurface((command ?? "").trim().toLowerCase(), options) === "package-catalog" &&
+    isCatalogResult(result)
       ? "package-catalog"
       : command;
   const disclosedResult = attachOutputOmissionReceipt(rowCommand, attachExtensionReadOutputRows(command ?? "", result));
