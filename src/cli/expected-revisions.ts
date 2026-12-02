@@ -79,20 +79,22 @@ export function invocationRewritten(initial: InvocationStage, stages: readonly I
 }
 
 /**
- * Refuse an unusable guard (malformed tokens, or a command that writes no
- * existing item) before any write-producing preflight such as the item-format
- * migration runs, so a refused invocation leaves the tracker untouched; binding
- * stays in {@link bindInvocationExpectedRevisions} (Codex review round 3 of PR #1813).
+ * Refuse an unusable guard (malformed tokens, or a command and typed verb that
+ * write no existing item) before the first-use prompt and the item-format
+ * preflight can write, so such a refusal leaves the tracker untouched. It
+ * judges only what extension overrides cannot change; an execution mode an
+ * override may set or clear (test --background) is judged at binding, after
+ * overrides, in {@link bindInvocationExpectedRevisions} (Codex review rounds
+ * 3 and 6 of PR #1813).
  */
 export function assertInvocationExpectHashAdmissible(params: {
   commandPath: string;
   commandArgs: readonly string[];
-  commandOptions?: Record<string, unknown>;
   expectHash: readonly string[] | undefined;
 }): void {
   if (params.expectHash === undefined) return;
   parseExpectHashSpecs(params.expectHash);
-  assertExpectHashAdmissible(params.commandPath.trim().toLowerCase(), { ...params.commandOptions, subcommand: params.commandArgs[0] });
+  assertExpectHashAdmissible(params.commandPath.trim().toLowerCase(), { subcommand: params.commandArgs[0] });
 }
 
 /**

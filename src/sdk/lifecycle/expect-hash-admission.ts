@@ -6,7 +6,7 @@
  * (`pm contracts`, `pm help --json`; pm-6vk110) both read this predicate, so a
  * contract never advertises a guard the command refuses.
  */
-import { PM_EXPECT_HASH_ACTIONS, PM_EXPECT_HASH_CONDITIONAL_ACTIONS, PM_TOOL_ACTIONS } from "../cli-contracts/enum-contracts.js";
+import { PM_EXPECT_HASH_ACTIONS, PM_EXPECT_HASH_CONDITIONAL_ACTIONS, PM_EXPECT_HASH_SCHEMA_SUBCOMMANDS, PM_TOOL_ACTIONS } from "../cli-contracts/enum-contracts.js";
 import { STATIC_INVENTORY_COMMAND_PATHS } from "../cli-contracts/flag-contracts.js";
 
 const NATIVE_ACTIONS: ReadonlySet<string> = new Set(PM_TOOL_ACTIONS);
@@ -34,7 +34,7 @@ export function resolveExpectHashAction(path: string): string {
  * records an approval in the item's history (`sdk/governance/workflow-policy.ts`).
  * Its other subcommands write settings or the policy registry only.
  */
-const ITEM_REWRITING_SCHEMA_SUBCOMMANDS: readonly string[] = ["rename-field", "rename-type", "remap-status", "policy-approve"];
+const ITEM_REWRITING_SCHEMA_SUBCOMMANDS: readonly string[] = PM_EXPECT_HASH_SCHEMA_SUBCOMMANDS;
 
 /**
  * Whether a command path admits `--expect-hash` in at least one mode, the

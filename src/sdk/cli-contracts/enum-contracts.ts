@@ -386,3 +386,10 @@ export const PM_EXPECT_HASH_ACTIONS: ReadonlySet<string> = new Set([
  * admits it per invocation (pm-oehf5s).
  */
 export const PM_EXPECT_HASH_CONDITIONAL_ACTIONS: ReadonlySet<string> = new Set(["schema"]);
+
+/**
+ * The schema subcommands that write existing items through the guarded write
+ * path (the lossless migrations and policy-approve), so they admit an expected
+ * revision; one list for admission, contracts, help and the MCP description.
+ */
+export const PM_EXPECT_HASH_SCHEMA_SUBCOMMANDS: readonly string[] = ["rename-field", "rename-type", "remap-status", "policy-approve"];

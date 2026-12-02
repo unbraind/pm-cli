@@ -28,10 +28,25 @@ async function callTool(context: TempPmContext, args: Record<string, unknown>): 
 }
 
 describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1813)", () => {
-  it("publishes expectHash on schema, as contracts and help do, and not on create", () => {
+  it("publishes expectHash on schema with its verb condition, as contracts and help do, and not on create", async () => {
     expect(pmToolActionParameterKeys("schema")).toContain("expectHash");
     expect(pmToolActionNestedOptionKeys("schema")).toContain("expectHash");
     expect(pmToolActionParameterKeys("create")).not.toContain("expectHash");
+    // The published tools/list schema states which schema verbs admit the guard (Codex review round 6 of PR #1813).
+    const server = await import("../../../src/mcp/server.js");
+    const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    try {
+      await server.processRpcLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }));
+      const listed = JSON.parse(writeSpy.mock.calls.map(([chunk]) => String(chunk)).join("")) as {
+        result: { tools: Array<{ name: string; inputSchema: { properties: Record<string, { description?: string }> } }> };
+      };
+      const schemaTool = listed.result.tools.find((tool) => tool.name === "pm_schema");
+      expect(schemaTool?.inputSchema.properties.expectHash?.description).toContain(
+        "On schema only rename-field, rename-type, remap-status, policy-approve admit it",
+      );
+    } finally {
+      writeSpy.mockRestore();
+    }
   });
 
   it("enforces the guard on policy-approve and refuses it on a schema verb that writes no item", async () => {

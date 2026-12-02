@@ -35682,7 +35682,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "description": "Allow the selected action to override its supported ownership, terminal-state, or destructive-operation guard.",
@@ -35939,7 +35939,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "explainRanking": {
             "description": "Explain Ranking.",
@@ -36192,7 +36192,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "description": "Allow the selected action to override its supported ownership, terminal-state, or destructive-operation guard.",
@@ -36378,7 +36378,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "description": "Allow the selected action to override its supported ownership, terminal-state, or destructive-operation guard.",
@@ -38678,7 +38678,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "description": "Allow the selected action to override its supported ownership, terminal-state, or destructive-operation guard.",
@@ -39347,7 +39347,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "explain": {
             "description": "Include ranked linked-file, rationale, and governing-decision evidence for a files lookup.",
@@ -40733,7 +40733,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "description": "Allow the selected action to override its supported ownership, terminal-state, or destructive-operation guard.",
@@ -42138,7 +42138,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "description": "Allow the selected action to override its supported ownership, terminal-state, or destructive-operation guard.",
@@ -42591,7 +42591,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "field": {
             "anyOf": [
@@ -43344,7 +43344,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "type": "boolean"
@@ -44098,7 +44098,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "fieldType": {
             "description": "Value type for a custom field (add-field).",
@@ -44977,7 +44977,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "failOnContextMismatch": {
             "description": "Fail linked PM command runs when source and sandbox tracker item counts differ.",
@@ -45517,7 +45517,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "field": {
             "description": "Field.",
@@ -45962,7 +45962,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "failOnWarn": {
             "description": "Alias for strictExit in health, validation, history, and managed doctor actions.",
@@ -52728,7 +52728,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "description": "Allow the selected action to override its supported ownership, terminal-state, or destructive-operation guard.",
@@ -57301,7 +57301,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "description": "Allow the selected action to override its supported ownership, terminal-state, or destructive-operation guard.",
@@ -57577,7 +57577,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "description": "Allow the selected action to override its supported ownership, terminal-state, or destructive-operation guard.",
@@ -57707,7 +57707,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "description": "Allow the selected action to override its supported ownership, terminal-state, or destructive-operation guard.",
@@ -58622,7 +58622,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "fieldType": {
             "description": "Value type for a custom field (schema add-field): string, number, boolean, or string_array.",
@@ -59326,7 +59326,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "description": "Allow the selected action to override its supported ownership, terminal-state, or destructive-operation guard.",
@@ -59677,7 +59677,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "field": {
             "description": "Field.",
@@ -60285,7 +60285,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "field": {
             "description": "Field.",
@@ -60911,7 +60911,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "description": "Allow the selected action to override its supported ownership, terminal-state, or destructive-operation guard.",
@@ -61061,7 +61061,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "filterAcMissing": {
             "description": "Filter Ac Missing.",
@@ -61420,7 +61420,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "description": "Allow the selected action to override its supported ownership, terminal-state, or destructive-operation guard.",
@@ -61519,7 +61519,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "description": "Allow the selected action to override its supported ownership, terminal-state, or destructive-operation guard.",
@@ -61670,7 +61670,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "description": "Allow the selected action to override its supported ownership, terminal-state, or destructive-operation guard.",
@@ -62027,7 +62027,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "description": "Allow the selected action to override its supported ownership, terminal-state, or destructive-operation guard.",
@@ -62333,7 +62333,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "description": "Allow the selected action to override its supported ownership, terminal-state, or destructive-operation guard.",
@@ -62681,7 +62681,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "explain": {
             "description": "Include ranked linked-file, rationale, and governing-decision evidence for a files lookup.",
@@ -63077,7 +63077,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "description": "Allow the selected action to override its supported ownership, terminal-state, or destructive-operation guard.",
@@ -63838,7 +63838,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "field": {
             "anyOf": [
@@ -64551,7 +64551,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "failOnContextMismatch": {
             "description": "Fail linked PM command runs when source and sandbox tracker item counts differ.",
@@ -64888,7 +64888,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "failOnContextMismatch": {
             "description": "Fail linked PM command runs when source and sandbox tracker item counts differ.",
@@ -65790,7 +65790,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "failOnWarn": {
             "description": "Alias for strictExit in health, validation, history, and managed doctor actions.",
@@ -68468,7 +68468,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "explainRanking": {
             "description": "Explain Ranking.",
@@ -68750,7 +68750,7 @@
                 "type": "array"
               }
             ],
-            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items."
+            "description": "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only rename-field, rename-type, remap-status, policy-approve admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>."
           },
           "force": {
             "description": "Allow the selected action to override its supported ownership, terminal-state, or destructive-operation guard.",

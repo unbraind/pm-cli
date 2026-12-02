@@ -1107,7 +1107,10 @@ refuse the flag with `expect_hash_requires_mutation`, and so do native commands
 that write no existing item: `create` and `copy` (new items only), `config`,
 `gc`, `profile` and the other settings, cache and workspace writers. `schema`
 admits it only for `rename-field`, `rename-type`, `remap-status` and
-`policy-approve`, which write existing items; its other subcommands refuse it. Extension and
+`policy-approve`, which write existing items; its other subcommands refuse it.
+A schema verb names its item as `name`, not `id`, so pass the guard as
+`<id>=<item_hash>` there; a bare hash is refused with
+`expect_hash_target_required`. Extension and
 package-owned commands keep it, because only their handlers know whether they
 write. An empty value (such as an unset `$H`)
 refuses with `expect_hash_invalid` instead of running unguarded. Bulk

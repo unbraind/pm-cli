@@ -70,8 +70,9 @@ describe("subcommand flag contracts on the built CLI (pm-9ke7h9)", () => {
       expect(moved.code).toBe(2);
       expect((JSON.parse(moved.stdout || moved.stderr) as { recovery: { option_scope?: string } }).recovery.option_scope).toBe("declared_elsewhere");
       // A host flag before the subcommand still resolves the leaf's own flags for the retry.
-      // The retry carries a cwd-relative --pm-path, so it replays from the refusal's cwd:
-      // from another cwd it passed on Linux only because surplus ".." clamps at "/".
+      // A retry's tracker scope is resolved from the refusal's cwd (a --pm-path, when one is emitted, is
+      // relative to it), so the retry replays from that same cwd; replaying it from another cwd passed on
+      // Linux only because surplus ".." segments clamp at "/" (pm-kwqwrp).
       const refused = context.runCli(["files", "--json", "discover", id, "--apply", "--output-limit", "2"], { cwd: context.tempRoot });
       const retry = (JSON.parse(refused.stdout || refused.stderr) as { recovery: { suggested_retry_args?: string[] } }).recovery.suggested_retry_args;
       expect(retry?.slice(retry.indexOf("item"))).toEqual(["item", "files", "--json", "discover", id, "--apply"]);
