@@ -602,6 +602,14 @@ function caseInsensitiveTrimmedVerbPattern(verbs: readonly string[]): string {
 /** The schema verbs that admit a revision guard, as a strict-schema pattern (pm-oehf5s). */
 const EXPECT_HASH_SCHEMA_VERB_PATTERN = caseInsensitiveTrimmedVerbPattern(PM_EXPECT_HASH_SCHEMA_SUBCOMMANDS);
 
+/**
+ * A schema verb that admits a revision guard. `pattern` alone ignores
+ * non-strings, which dispatch does not read as a verb, so the type is explicit
+ * (it also keeps the published schema valid under Ajv strictTypes; Codex
+ * review round 17 of PR #1813).
+ */
+const ADMITTED_SCHEMA_VERB = { type: "string", pattern: EXPECT_HASH_SCHEMA_VERB_PATTERN };
+
 /** The spellings dispatch reads a revision guard from, top-level and inside `options` (splitExpectHashInput). */
 const EXPECT_HASH_KEYS = ["expectHash", "expect_hash"] as const;
 
@@ -631,11 +639,12 @@ const SCHEMA_GUARD_ADMISSION_RULE: Record<string, unknown> = schemaConditional(
   },
   {
     anyOf: [
-      { properties: { subcommand: { pattern: EXPECT_HASH_SCHEMA_VERB_PATTERN } }, required: ["subcommand"] },
+      { properties: { subcommand: ADMITTED_SCHEMA_VERB }, required: ["subcommand"] },
       {
         properties: {
-          subcommand: { not: { pattern: "\\S" } },
-          options: { type: "object", properties: { subcommand: { pattern: EXPECT_HASH_SCHEMA_VERB_PATTERN } }, required: ["subcommand"] },
+          // Dispatch reads only a non-blank string top-level verb; anything else falls through to options.
+          subcommand: { not: { type: "string", pattern: "\\S" } },
+          options: { type: "object", properties: { subcommand: ADMITTED_SCHEMA_VERB }, required: ["subcommand"] },
         },
         required: ["options"],
       },

@@ -25,7 +25,10 @@ describe("package catalog output controls (pm-pe2llr)", () => {
       // The catalog projects --fields itself, and its row contract says so (Codex review of PR #1813).
       const projected = context.runCli(["package", "catalog", "--fields", "alias", "--output-row-contract", "--output-budget", "unbounded", "--json"], { expectJson: true }).json as Catalog;
       expect(projected.row_contract?.fields).toBe("supported");
-      expect(projected.details.packages.every((entry) => Object.keys(entry).join() === "alias")).toBe(true);
+      // Projection removes columns, never rows: the same packages, in order, with only the alias (Codex review round 17).
+      const full = context.runCli(["package", "catalog", "--output-budget", "unbounded", "--json"], { expectJson: true }).json as Catalog;
+      expect(full.details.packages.length).toBeGreaterThan(1);
+      expect(projected.details.packages).toEqual(full.details.packages.map((entry) => ({ alias: (entry as { alias?: unknown }).alias })));
     });
   });
 

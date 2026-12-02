@@ -120,6 +120,7 @@ describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1
       (schema, value) => schema.anyOf === undefined || schema.anyOf.some((entry) => matches(entry, value)),
       (schema, value) => schema.type !== "object" || isRecord(value),
       (schema, value) => schema.type !== "array" || Array.isArray(value),
+      (schema, value) => schema.type !== "string" || typeof value === "string",
       (schema, value) => typeof schema.maxItems !== "number" || !Array.isArray(value) || value.length <= schema.maxItems,
       (schema, value) => typeof schema.pattern !== "string" || typeof value !== "string" || new RegExp(schema.pattern, "u").test(value),
       (schema, value) => !isRecord(value) || (schema.required ?? []).every((key) => Object.hasOwn(value, key)),
@@ -134,6 +135,20 @@ describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1
     // The strict union declares no options, so a blank top-level verb has no nested fallback there and is refused,
     // as dispatch refuses it (Codex review round 16).
     expect(matches(guardRule!, { subcommand: " ", expectHash: `pm-a1=${"0".repeat(64)}` })).toBe(false);
+    // The exported strict union carries the same rule on its schema branch, which declares no options
+    // (Codex review round 17): an admitted verb validates, a refused or blank one does not.
+    const { PM_TOOL_PARAMETERS_SCHEMA } = await import("../../../src/sdk/cli-contracts/tool-schema.js");
+    const branch = ((PM_TOOL_PARAMETERS_SCHEMA.oneOf ?? []) as Schema[]).find(
+      (entry) => (entry.properties?.action as { const?: string } | undefined)?.const === "schema",
+    );
+    expect(branch?.additionalProperties).toBe(false);
+    expect(Object.keys(branch?.properties ?? {})).not.toContain("options");
+    const unionRule = findGuardRule(branch?.allOf as GuardRule[] | undefined) as Schema | undefined;
+    expect(unionRule).toEqual(guardRule);
+    const strict = (subcommand: unknown) => matches(unionRule!, { action: "schema", subcommand, name: "pm-a1", expectHash: `pm-a1=${"0".repeat(64)}` });
+    expect(strict("rename-field")).toBe(true);
+    expect(strict("list-fields")).toBe(false);
+    expect(strict(" ")).toBe(false);
     const hash = `pm-a1=${"0".repeat(64)}`;
     const verbs: Array<Record<string, unknown>> = [
       { subcommand: "list-fields" },
@@ -145,6 +160,9 @@ describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1
       // Dispatch ignores a blank top-level verb and reads the nested one (CodeRabbit on PR #1813).
       { subcommand: " ", options: { subcommand: "rename-field" } },
       { subcommand: " ", options: { subcommand: "list-fields" } },
+      // A non-string verb is not one dispatch reads (Codex review round 17).
+      { subcommand: " ", options: { subcommand: 42 } },
+      { subcommand: 7, options: { subcommand: "rename-field" } },
     ];
     const guards: Array<Record<string, unknown>> = [
       {},
