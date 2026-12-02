@@ -1,3 +1,5 @@
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { resolveCommanderUsageContext } from "../../../src/cli/commander-usage.js";
 import { createPmCliProgram } from "../../../src/sdk/cli-program.js";
@@ -75,6 +77,14 @@ describe("unknown-option lexicon scope contract", () => {
       await client.schemaAddField("venue", { type: "string", commands: ["calendar"] });
       expect((await refuse("--venue")).unknownOptionOtherCommands).toEqual(["calendar"]);
       expect((await refuse("--venue", ["--no-extensions"])).unknownOptionScope).toBe("declared_nowhere");
+      // An attached value is not part of the registered spelling.
+      expect((await refuse("--escape-class=high")).unknownOptionOtherCommands).toEqual(["update", "create", "list"]);
+      // A command the extension policy blocks under enforce is not reachable (Codex review round 3 of PR #1813).
+      const settingsPath = path.join(pmPath, "settings.json");
+      const settings = JSON.parse(await readFile(settingsPath, "utf8")) as { extensions: Record<string, unknown> };
+      settings.extensions.policy = { mode: "enforce", blocked_commands: ["calendar"] };
+      await writeFile(settingsPath, JSON.stringify(settings, null, 2), "utf8");
+      expect((await refuse("--venue")).unknownOptionScope).toBe("declared_nowhere");
       // The lexicon reads the live registry: a removed field is declared nowhere again.
       await client.schemaRemoveField("escape_class");
       const removed = await refuse("--escape-class");

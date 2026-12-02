@@ -66,6 +66,11 @@ export function isExpectHashAdmissibleInvocation(path: string, subcommand: unkno
   );
 }
 
+/** The schema subcommands that admit the guard, for refusal guidance that names the same list. */
+export function expectHashAdmittedSchemaSubcommands(): readonly string[] {
+  return ITEM_REWRITING_SCHEMA_SUBCOMMANDS;
+}
+
 /** The mode condition discovery states beside an admitted guard, when the action admits it only in some modes. */
 export function expectHashAdmissionCondition(path: string): string | undefined {
   return resolveExpectHashAction(path) === "schema"

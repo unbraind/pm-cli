@@ -627,6 +627,37 @@ async function scanExtensionDirectory(
   };
 }
 
+/**
+ * Command paths that installed, enabled extensions declare in their
+ * contribution inventory and that the extension policy would let them register
+ * as handlers, read from discovery without activating them. Unknown-option
+ * recovery uses it to name package paths a refused flag is accepted on
+ * (pm-89egb3); `noExtensions` yields none.
+ */
+export async function resolveRegistrableExtensionCommands(
+  options: DiscoverExtensionsOptions,
+): Promise<string[]> {
+  const discovery = await discoverExtensions(options);
+  const policy = normalizeExtensionPolicy(options.settings);
+  return [
+    ...new Set(
+      discovery.effective.flatMap((extension) =>
+        (extension.contributions?.commands ?? []).filter(
+          (command) =>
+            evaluateExtensionPolicyForRegistration(
+              policy,
+              { layer: extension.layer, name: extension.name },
+              "commands.handler",
+              "registerCommand",
+              "commands",
+              { command },
+            ).allowed,
+        ),
+      ),
+    ),
+  ];
+}
+
 /** Implements discover extensions for the public runtime surface of this module. */
 export async function discoverExtensions(
   options: DiscoverExtensionsOptions,

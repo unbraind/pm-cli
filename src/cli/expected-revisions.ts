@@ -79,6 +79,23 @@ export function invocationRewritten(initial: InvocationStage, stages: readonly I
 }
 
 /**
+ * Refuse an unusable guard (malformed tokens, or a command that writes no
+ * existing item) before any write-producing preflight such as the item-format
+ * migration runs, so a refused invocation leaves the tracker untouched; binding
+ * stays in {@link bindInvocationExpectedRevisions} (Codex review round 3 of PR #1813).
+ */
+export function assertInvocationExpectHashAdmissible(params: {
+  commandPath: string;
+  commandArgs: readonly string[];
+  commandOptions?: Record<string, unknown>;
+  expectHash: readonly string[] | undefined;
+}): void {
+  if (params.expectHash === undefined) return;
+  parseExpectHashSpecs(params.expectHash);
+  assertExpectHashAdmissible(params.commandPath.trim().toLowerCase(), { ...params.commandOptions, subcommand: params.commandArgs[0] });
+}
+
+/**
  * Bind `--expect-hash` tokens to canonical item ids before the command runs.
  * Tokens without an enclosing invocation scope (a command dispatched outside
  * {@link parseWithInvocationRevisionScope}) are refused rather than dropped.

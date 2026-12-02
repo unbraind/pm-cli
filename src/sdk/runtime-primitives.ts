@@ -51,6 +51,7 @@ export {
   createCoreCommandHookContext,
   createEmptyExtensionRegistrationRegistry,
   discoverExtensions,
+  resolveRegistrableExtensionCommands,
   getActiveCommandResult,
   getActiveExtensionRegistrations,
   loadExtensions,

@@ -3,7 +3,7 @@
  * Coordinates CLI invocation state, extension lifecycle and command dispatch.
  */
 import { attachPreflightWarnings, attachSerializedPreflightWarnings, emitPreflightWarning, runWithPreflightWarnings } from "./preflight-warnings.js";
-import { assertGuardedDispatchUnchanged, bindInvocationExpectedRevisions, invocationRewritten, parseWithInvocationRevisionScope, refuseInventoryExpectHash } from "./expected-revisions.js";
+import { assertGuardedDispatchUnchanged, assertInvocationExpectHashAdmissible, bindInvocationExpectedRevisions, invocationRewritten, parseWithInvocationRevisionScope, refuseInventoryExpectHash } from "./expected-revisions.js";
 import { Command,CommanderError } from "commander";
 import { PM_COMMAND_ALIAS_CONTRACTS,findPmNamespacedCommand,resolvePmCommandOperation } from "../sdk/cli-contracts/command-aliases.js";
 import { STATIC_INVENTORY_COMMAND_PATHS } from "../sdk/cli-contracts/flag-contracts.js";
@@ -1601,6 +1601,7 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
       });
       await recordActiveDeprecatedAliasUsage(rootProgram);
       await startActiveSentryCommandTracing(commandPath, commandArgs, commandOptions);
+      assertInvocationExpectHashAdmissible({ commandPath, commandArgs, commandOptions, expectHash: bootstrapGlobalOptions.expectHash });
       await enforceItemFormatWriteGateAndPreflightMigration(commandPath, commandOptions, fallbackPmRoot, defaultPreflightDecision());
       await enforceMutationGuardPreflight(commandPath, commandArgs, commandOptions, globalOptions, fallbackPmRoot);
       await bindInvocationExpectedRevisions({ command: actionCommand, commandPath, commandArgs, commandOptions, expectHash: bootstrapGlobalOptions.expectHash, pmRoot: fallbackPmRoot, globalOptions });
@@ -1655,6 +1656,8 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     syncCommanderActionOptions(actionCommand, commandOptions);
     const preflightDecision = preflightOverride.decision;
 
+    // The typed positionals decide admission, as at binding below, before any preflight writes.
+    assertInvocationExpectHashAdmissible({ commandPath, commandArgs: invocationStage.args, commandOptions, expectHash: bootstrapGlobalOptions.expectHash });
     await enforceItemFormatWriteGateAndPreflightMigration(commandPath, commandOptions, runtimeExtensions.pmRoot, preflightDecision);
     await enforceMutationGuardPreflight(commandPath, commandArgs, commandOptions, globalOptions, runtimeExtensions.pmRoot);
     // Bind the user-supplied guard: an extension parser/preflight override cannot drop it from global options.

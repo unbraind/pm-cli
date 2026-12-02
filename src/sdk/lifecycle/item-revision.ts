@@ -35,7 +35,7 @@ import { readSettings } from "../../core/store/settings.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError, type PmCliErrorDetails } from "../../core/shared/errors.js";
 import type { HistoryEntry, ItemDocument } from "../../types/index.js";
-import { isExpectHashAdmissibleInvocation, resolveExpectHashAction } from "./expect-hash-admission.js";
+import { expectHashAdmittedSchemaSubcommands, isExpectHashAdmissibleInvocation, resolveExpectHashAction } from "./expect-hash-admission.js";
 /** Re-exported so presentation layers judge `--expect-hash` admission through this public module (pm-6vk110). */
 export { expectHashAdmissionCondition, isExpectHashAdmissibleAction } from "./expect-hash-admission.js";
 import { resolveHistorySubject } from "../history/subject.js";
@@ -480,7 +480,7 @@ export function expectHashRequiresMutationError(action: string, subcommand?: unk
     action === "create" || action === "copy"
       ? `--expect-hash guards writes to an existing item, and ${action} writes only new items.`
       : action === "schema" && typeof subcommand === "string"
-        ? `--expect-hash guards writes to existing items, and schema ${subcommand} rewrites none; only rename-field, rename-type and remap-status do.`
+        ? `--expect-hash guards writes to existing items, and schema ${subcommand} writes none; only ${expectHashAdmittedSchemaSubcommands().join(", ")} do.`
         : `--expect-hash guards writes to existing items, and ${action} writes none.`;
   return new PmCliError(message, EXIT_CODE.USAGE, {
     code: "expect_hash_requires_mutation",

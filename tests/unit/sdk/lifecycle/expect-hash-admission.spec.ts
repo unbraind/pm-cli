@@ -1,4 +1,8 @@
+import { mkdir, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { canonicalDocument, serializeItemDocument } from "../../../../src/core/item/item-format.js";
+import { getItemPath } from "../../../../src/core/store/paths.js";
 import { PM_EXPECT_HASH_ACTIONS, PM_TOOL_ACTIONS } from "../../../../src/sdk/cli-contracts/enum-contracts.js";
 import { resolveCoreCommandInheritedFlagContracts } from "../../../../src/sdk/cli-contracts/flag-contracts.js";
 import {
@@ -50,7 +54,9 @@ describe("--expect-hash admission census (pm-oehf5s)", () => {
       expect(() => assertExpectHashAdmissible("schema", { subcommand })).not.toThrow();
     }
     expect(isExpectHashAdmissibleInvocation("schema", undefined)).toBe(false);
-    expect(() => assertExpectHashAdmissible("schema", { subcommand: "add-field" })).toThrow(/schema add-field rewrites none/);
+    expect(() => assertExpectHashAdmissible("schema", { subcommand: "add-field" })).toThrow(
+      "schema add-field writes none; only rename-field, rename-type, remap-status, policy-approve do.",
+    );
     expect(isExpectHashAdmissibleInvocation("update", undefined)).toBe(true);
     expect(isExpectHashAdmissibleInvocation("files lookup", "x")).toBe(false);
   });
@@ -109,6 +115,25 @@ describe("--expect-hash admission census (pm-oehf5s)", () => {
       await expect(approve(`${item.id}=${"0".repeat(64)}`)).rejects.toMatchObject({ context: { code: "item_revision_conflict" } });
       expect(((await client.get(item.id)) as { item_hash: string }).item_hash).toBe(before.item_hash);
       await expect(approve(`${item.id}=${before.item_hash}`)).resolves.toMatchObject({ policy_result: true, changed: true });
+    });
+  }, 60_000);
+
+  it("refuses an unusable guard before the item-format preflight migrates legacy items (Codex review round 3 of PR #1813)", async () => {
+    await withTempPmPath(async (context) => {
+      const id = "pm-legacy-md";
+      const markdownPath = getItemPath(context.pmPath, "Task", id, "json_markdown");
+      await mkdir(path.dirname(markdownPath), { recursive: true });
+      const document = canonicalDocument({
+        metadata: { id, title: "Legacy item", description: "d", type: "Task", status: "open", priority: 1, tags: [], created_at: "2026-03-31T00:00:00.000Z", updated_at: "2026-03-31T00:00:00.000Z" },
+        body: "",
+      });
+      await writeFile(markdownPath, serializeItemDocument(document, { format: "json_markdown" }), "utf8");
+      const refused = context.runCli(["create", "--title", "New", "--type", "Task", "--description", "d", "--expect-hash", `${id}=${"0".repeat(64)}`, "--json"]);
+      expect(refused.stdout + refused.stderr).toContain("expect_hash_requires_mutation");
+      await expect(stat(markdownPath)).resolves.toBeDefined();
+      // Control: the same create without the guard runs the preflight, which migrates the legacy file.
+      expect(context.runCli(["create", "--title", "New", "--type", "Task", "--description", "d", "--json"]).code).toBe(0);
+      await expect(stat(markdownPath)).rejects.toThrow();
     });
   }, 60_000);
 

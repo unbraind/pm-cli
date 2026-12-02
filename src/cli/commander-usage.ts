@@ -11,7 +11,7 @@ import {
   getSettingsPath,
   resolvePmRoot,
   readSettings,
-  discoverExtensions,
+  resolveRegistrableExtensionCommands,
   resolveRuntimeFieldRegistry,
   getActiveExtensionRegistrations,
   locateItem,
@@ -521,8 +521,14 @@ async function resolveContributedCommandPaths(
   settings: Awaited<ReturnType<typeof readSettings>>,
   noExtensions: boolean,
 ): Promise<ReadonlySet<string>> {
-  const discovery = await discoverExtensions({ pmRoot, settings, cwd: process.cwd(), noExtensions });
-  return new Set(discovery.effective.flatMap((extension) => extension.contributions?.commands ?? []));
+  try {
+    // Discovery plus the policy check activation applies (blocked_commands under enforce).
+    return new Set(await resolveRegistrableExtensionCommands({ pmRoot, settings, cwd: process.cwd(), noExtensions }));
+  } catch {
+    // A discovery failure (an extension entry removed mid-scan) omits package paths only;
+    // the workspace types and core field paths of the refusal stay (CodeRabbit review of PR #1813).
+    return new Set();
+  }
 }
 
 /**
@@ -557,7 +563,8 @@ function findOtherCommandsForFlag(
   // undeclared spelling (--escape_class) as typed. Both owner lists are merged, so
   // a static owner elsewhere never hides a write path that registers the field
   // (pm-89egb3; Codex review round 2 of PR #1813).
-  const runtimeOwners = (runtimeFieldFlags.get(unknownOption) ?? []).filter(
+  // An attached value (--escape-class=high) is not part of the registered spelling.
+  const runtimeOwners = (runtimeFieldFlags.get(unknownOption.split("=", 1)[0]!) ?? []).filter(
     (command) => !CROSS_COMMAND_FLAG_EXCLUSIONS.has(command),
   );
   const commands = [

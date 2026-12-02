@@ -20163,6 +20163,12 @@
         {
           "classification": "advanced_export",
           "kind": "function",
+          "name": "resolveRegistrableExtensionCommands",
+          "signature": "(options: DiscoverExtensionsOptions) => Promise<string[]> | calls: (options: DiscoverExtensionsOptions) => Promise<string[]>"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
           "name": "resolveReproducibleProcessEnvironment",
           "signature": "(environment: ReproducibleProcessEnvironment) => ReproducibleExecutionSettings | undefined | calls: (environment: ReproducibleProcessEnvironment) => ReproducibleExecutionSettings | undefined"
         },
@@ -41660,7 +41666,7 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1356,
+      "checked_functions": 1357,
       "checked_values": 408,
       "exempt_test_seams": 15,
       "referenced_types": 1063
