@@ -29,3 +29,29 @@ export function recordInvocationPromotions(trace: ReadonlyArray<{ from: unknown;
 export function currentInvocationPromotions(): readonly PromotedInvocationToken[] {
   return currentPromotions;
 }
+
+let currentLegacyActionPath: string | undefined;
+
+/**
+ * Record the `extension <verb>` path a legacy action rewrite turned into the
+ * root flag form (`pm extension manage --offline` parses as `pm extension
+ * --manage`), so revision-guard admission judges the operation the caller
+ * typed (pm-oehf5s; Codex review round 14 of PR #1813). The rewrite replaces
+ * the verb in place, so the first differing token is the typed verb. Each
+ * invocation replaces the previous record.
+ */
+export function recordInvocationLegacyAction(trace: ReadonlyArray<{ from: unknown; to: unknown; reason: string }>): void {
+  currentLegacyActionPath = undefined;
+  for (const event of trace) {
+    if (event.reason !== "legacy_extension_action") continue;
+    const typed = String(event.from).split(" ");
+    const rewritten = event.to as readonly string[];
+    const verbIndex = typed.findIndex((token, index) => token !== rewritten[index]);
+    currentLegacyActionPath = `${typed[verbIndex - 1]} ${typed[verbIndex]}`;
+  }
+}
+
+/** The typed `extension <verb>` path a legacy action rewrite replaced in the current invocation, if any. */
+export function currentInvocationLegacyActionPath(): string | undefined {
+  return currentLegacyActionPath;
+}

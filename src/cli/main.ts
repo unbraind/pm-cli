@@ -199,7 +199,7 @@ import { activationCommandMatchesProbe,buildBootstrapActivationProbe,buildRuntim
 import { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation } from "./runtime/invocation-options.js";
 import type { CoreCommandRegistrationSelection } from "./runtime/selection.js";
 import { LIST_QUERY_COMMAND_NAMES,enforceExplicitRetryForFlagTypos,invocationRequestsVersion,isStaticExtensionInventoryInvocation,resolveStructuredMutationPreviewInvocation,resolveCoreCommandRegistrationSelection,shouldAttachRichHelpTextForInvocation,shouldRegisterDynamicExtensionPaths,shouldRegisterRuntimeSchemaFlags } from "./runtime/selection.js";
-import { recordInvocationPromotions } from "./runtime/invocation-rewrites.js";
+import { currentInvocationLegacyActionPath, recordInvocationLegacyAction, recordInvocationPromotions } from "./runtime/invocation-rewrites.js";
 import { buildPostActionTelemetryOutcome,inferPostActionErrorCode,inferPostActionFailureMessage,normalizeTelemetryCommandResolution,normalizeTelemetryErrorCategory,normalizeTelemetryResolutionStage,readRecordBoolean,readRecordNumber,readRecordString } from "./runtime/telemetry-outcome.js";
 
 const PM_PACKAGE_ROOT_ENV = "PM_CLI_PACKAGE_ROOT";
@@ -1583,7 +1583,8 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     });
     forwardReadOutputIncludeModes(actionCommand, commandPath, globalOptions, commandOptions);
     // Refuse an unusable guard before the first-use consent prompt can persist its answer (Codex review round 4 of PR #1813).
-    assertInvocationExpectHashAdmissible({ commandPath, commandArgs, expectHash: bootstrapGlobalOptions.expectHash });
+    // A legacy action rewrite (extension manage --offline -> extension --manage) is judged by the typed verb (round 14).
+    assertInvocationExpectHashAdmissible({ commandPath: currentInvocationLegacyActionPath() ?? commandPath, commandArgs, expectHash: bootstrapGlobalOptions.expectHash });
     await runCommandPreparation(actionCommand, undefined, () => maybeRunFirstUseTelemetryPrompt(commandPath, globalOptions));
     if (!runtimeExtensions) {
       activeExtensionHookContext = createCoreCommandHookContext({
@@ -2241,6 +2242,7 @@ async function runPmCliInReproducibleContext(rawArgv: string[], settingsPolicy: 
     const bootstrapInvocation = normalizeBootstrapInvocation(rawArgv);
     invocationArgv = bootstrapInvocation.argv;
     recordInvocationPromotions(bootstrapInvocation.trace);
+    recordInvocationLegacyAction(bootstrapInvocation.trace);
     captureInvokedDeprecatedAlias(program, rawArgv);
     const invocationProcessArgv = buildInvocationProcessArgv(invocationArgv);
     const isBareInvocation = invocationArgv.length === 0;

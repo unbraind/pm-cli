@@ -48,6 +48,16 @@ describe("revision-guard admission precedes the first-use prompt (pm-oehf5s)", (
       expect(catalog.code).toBe(EXIT_CODE.USAGE);
       expect(catalog.stderr).toContain("expect_hash_requires_mutation");
       expect(prompt).not.toHaveBeenCalled();
+      // Bootstrap rewrites extension manage --offline to the root flag form; the guard is still judged by the
+      // typed verb, as the unrewritten --fields form and the SDK extension-manage alias are (Codex review round 14).
+      for (const typed of [["extension", "manage", "--offline"], ["extension", "manage", "--fields", "name"]]) {
+        const manage = await run([...typed, "--expect-hash", `pm-a1=${"0".repeat(64)}`, "--json"]);
+        expect(manage.code, typed.join(" ")).toBe(EXIT_CODE.USAGE);
+        expect(manage.stderr, typed.join(" ")).toContain("expect_hash_requires_mutation");
+      }
+      // The explicit root flag form names no verb, so the root stays admitted for its handler.
+      const root = await run(["extension", "--manage", "--offline", "--expect-hash", `pm-a1=${"0".repeat(64)}`, "--json"]);
+      expect(root.stderr).not.toContain("expect_hash_requires_mutation");
       // Positive control: the same entry point reaches the prompt when nothing is refused.
       prompt.mockClear();
       const admitted = await run(["list", "--json"]);
