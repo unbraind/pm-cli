@@ -134,6 +134,9 @@ describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1
       { options: { subcommand: "list-fields" } },
       { subcommand: "list-fields", options: { subcommand: "rename-field" } },
       { subcommand: "rename-type", options: { subcommand: "list-fields" } },
+      // Dispatch ignores a blank top-level verb and reads the nested one (CodeRabbit on PR #1813).
+      { subcommand: " ", options: { subcommand: "rename-field" } },
+      { subcommand: " ", options: { subcommand: "list-fields" } },
     ];
     const guards: Array<Record<string, unknown>> = [
       {},
@@ -155,9 +158,9 @@ describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1
           parseExpectHashSpecs(expectHash as string | string[] | undefined).length > 0 &&
           !isExpectHashAdmissibleInvocation("schema", readDispatchSubcommand(dispatchArgs, options));
         const schemaRefuses = guardRules.some((rule) => !matches(rule, payload));
-        // The schema never refuses what dispatch admits; with the top-level verb it requires, it refuses what dispatch refuses.
+        // The schema never refuses what dispatch admits; with a non-blank top-level verb, it refuses what dispatch refuses.
         if (schemaRefuses) expect(runtimeRefuses, JSON.stringify(payload)).toBe(true);
-        if ("subcommand" in verb) expect(schemaRefuses, JSON.stringify(payload)).toBe(runtimeRefuses);
+        if (typeof verb.subcommand === "string" && verb.subcommand.trim() !== "") expect(schemaRefuses, JSON.stringify(payload)).toBe(runtimeRefuses);
       }
     }
   });

@@ -608,6 +608,13 @@ const EXPECT_HASH_KEYS = ["expectHash", "expect_hash"] as const;
 /** A guard value dispatch treats as supplied: anything but an empty list, which parses to no guard. */
 const SUPPLIED_EXPECT_HASH_SCHEMA = { not: { type: "array", maxItems: 0 } };
 
+/**
+ * A top-level schema verb dispatch reads that admits no guard. Dispatch ignores
+ * a blank top-level verb and reads `options.subcommand`, so a blank one leaves
+ * the call to the runtime (CodeRabbit on PR #1813).
+ */
+const NON_ADMITTED_SCHEMA_VERB = { pattern: "\\S", not: { pattern: EXPECT_HASH_SCHEMA_VERB_PATTERN } };
+
 const PM_TOOL_ACTION_SCHEMA_CONTRACTS: Record<string, PmActionSchemaContract> =
   {
     init: {
@@ -901,11 +908,11 @@ const PM_TOOL_ACTION_SCHEMA_CONTRACTS: Record<string, PmActionSchemaContract> =
         // existing items (Codex review rounds 9-10 of PR #1813); dispatch reads the top-level
         // verb first, and an absent top-level verb leaves the call to the runtime.
         ...EXPECT_HASH_KEYS.map((key) => [
-          { property: "subcommand", schema: { not: { pattern: EXPECT_HASH_SCHEMA_VERB_PATTERN } } },
+          { property: "subcommand", schema: NON_ADMITTED_SCHEMA_VERB },
           { property: key, schema: SUPPLIED_EXPECT_HASH_SCHEMA },
         ]),
         [
-          { property: "subcommand", schema: { not: { pattern: EXPECT_HASH_SCHEMA_VERB_PATTERN } } },
+          { property: "subcommand", schema: NON_ADMITTED_SCHEMA_VERB },
           {
             property: "options",
             schema: {

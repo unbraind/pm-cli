@@ -36,18 +36,21 @@ let currentLegacyActionPath: string | undefined;
  * Record the `extension <verb>` path a legacy action rewrite turned into the
  * root flag form (`pm extension manage --offline` parses as `pm extension
  * --manage`), so revision-guard admission judges the operation the caller
- * typed (pm-oehf5s; Codex review round 14 of PR #1813). The rewrite replaces
- * the verb in place, so the first differing token is the typed verb. Each
- * invocation replaces the previous record.
+ * typed (pm-oehf5s; Codex review rounds 14-15 of PR #1813). The trace's typed
+ * form is a joined string whose tokens may contain spaces (a quoted
+ * `--pm-path`), so the verb is read from the exact rewritten token array: the
+ * one `--<verb>` token whose unprefixed spelling reproduces the typed form.
+ * Each invocation replaces the previous record.
  */
 export function recordInvocationLegacyAction(trace: ReadonlyArray<{ from: unknown; to: unknown; reason: string }>): void {
   currentLegacyActionPath = undefined;
   for (const event of trace) {
     if (event.reason !== "legacy_extension_action") continue;
-    const typed = String(event.from).split(" ");
     const rewritten = event.to as readonly string[];
-    const verbIndex = typed.findIndex((token, index) => token !== rewritten[index]);
-    currentLegacyActionPath = `${typed[verbIndex - 1]} ${typed[verbIndex]}`;
+    const verbIndex = rewritten.findIndex(
+      (token, index) => token.startsWith("--") && [...rewritten.slice(0, index), token.slice(2), ...rewritten.slice(index + 1)].join(" ") === event.from,
+    );
+    currentLegacyActionPath = `${rewritten[verbIndex - 1]} ${rewritten[verbIndex]!.slice(2)}`;
   }
 }
 

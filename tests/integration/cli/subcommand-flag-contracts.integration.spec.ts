@@ -109,7 +109,13 @@ describe("subcommand flag contracts on the built CLI (pm-9ke7h9)", () => {
         // From the refusal's cwd the retry reaches the tracker; from another depth the same prefix does not.
         const original = replay(deep);
         expect(original.status, original.stderr).toBe(0);
-        expect(replay(context.tempRoot).status).not.toBe(0);
+        // The negative control must complete and fail because the relative path selects no tracker there
+        // (not by timing out or failing to start; Codex review round 15).
+        const wrong = replay(context.tempRoot);
+        expect(wrong.error).toBeUndefined();
+        expect(wrong.signal).toBeNull();
+        expect(wrong.status).toBeGreaterThan(0);
+        expect(`${wrong.stdout}${wrong.stderr}`).toContain("\"code\": \"tracker_root_missing\"");
       } finally {
         rmSync(outside, { recursive: true, force: true });
       }

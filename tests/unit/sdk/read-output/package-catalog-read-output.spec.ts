@@ -73,6 +73,13 @@ describe("package catalog read output (pm-pe2llr)", () => {
     expect(JSON.parse(formatOutput({ ok: true, action: "explore", details: {} }, { command: "package", outputRowContract: true, json: true })).row_contract).toBeUndefined();
   });
 
+  it("resolves the bare lifecycle roots in the public row helper for catalog results only (Codex review round 15)", () => {
+    for (const root of ["package", "packages", "extension"]) {
+      expect(resolveReadRowContract(root, catalogResult())?.row_keys, root).toEqual(["details.packages"]);
+      expect(resolveReadRowContract(root, { ...catalogResult(), action: "explore" }), root).toBeUndefined();
+    }
+  });
+
   it("leaves a package read that is not the catalog on its own contract", () => {
     const result = attachReadOutputContracts("package", { outputLimit: "1", outputBudget: "unbounded" }, catalogResult()) as Record<string, unknown>;
     expect((result.details as { packages: unknown[] }).packages).toHaveLength(3);

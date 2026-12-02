@@ -357,6 +357,9 @@ const READ_RESULT_SENTINEL_KEYS: Readonly<Record<string, readonly string[]>> = {
   "package-catalog": ["details"],
 };
 
+/** Lifecycle roots whose catalog mode (`pm package --catalog`, SDK `options.catalog`) reads the package catalog. */
+const CATALOG_LIFECYCLE_ROOTS: ReadonlySet<string> = new Set(["package", "packages", "extension"]);
+
 /**
  * The root a row declaration is looked up by. A root with its own declaration
  * keeps it (search advanced stays search, history restore stays history); a
@@ -364,9 +367,11 @@ const READ_RESULT_SENTINEL_KEYS: Readonly<Record<string, readonly string[]>> = {
  * operation, as the budget path does (cubic review of PR #1807).
  */
 function resolveRowContractRoot(command: string): string {
-  // Catalog aliases (package catalog, extension-catalog, ...) share one declaration; the
-  // result discriminator still decides whether it binds (Codex review round 9 of PR #1813).
-  if (PACKAGE_CATALOG_SPELLINGS.has(command.replace(/\s+/gu, " "))) return "package-catalog";
+  // Catalog aliases (package catalog, extension-catalog, ...) and the bare lifecycle roots, whose
+  // catalog mode is an option, share one declaration; the result discriminator still decides
+  // whether it binds (Codex review rounds 9 and 15 of PR #1813).
+  const spelled = command.replace(/\s+/gu, " ");
+  if (PACKAGE_CATALOG_SPELLINGS.has(spelled) || CATALOG_LIFECYCLE_ROOTS.has(spelled)) return "package-catalog";
   const raw = command.split(/\s+/u, 1)[0]!;
   return raw === "graph" || raw.startsWith("list-") || Object.hasOwn(PM_READ_ROW_CONTRACTS, raw)
     ? raw

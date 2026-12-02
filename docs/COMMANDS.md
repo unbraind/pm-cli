@@ -1109,9 +1109,10 @@ that write no existing item: `create` and `copy` (new items only), `config`,
 package roots (`package`, `extension`) and every install or upgrade spelling
 (`install`, `upgrade`, `package install`, `extension install`, `package
 upgrade`) keep it, because the package code they run may write existing items
-and only the handler knows; the other package subcommands (`package catalog`,
-`package explore`, ...) refuse it, and an SDK alias such as `package-catalog`
-is judged by its own name. `schema`
+and only the handler knows. `package migrate`, which runs package migrations,
+keeps it too. The read-only package subcommands (`package catalog`, `package
+explore`, ...) refuse it, and an SDK alias such as `package-catalog` is judged
+by its own name. `schema`
 admits it only for `rename-field`, `rename-type`, `remap-status` and
 `policy-approve`, which write existing items; its other subcommands refuse it.
 A schema verb names its item as `name`, not `id`, so pass the guard as

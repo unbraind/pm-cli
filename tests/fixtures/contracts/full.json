@@ -44035,7 +44035,8 @@
                     "subcommand": {
                       "not": {
                         "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
-                      }
+                      },
+                      "pattern": "\\S"
                     }
                   },
                   "required": [
@@ -44066,7 +44067,8 @@
                     "subcommand": {
                       "not": {
                         "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
-                      }
+                      },
+                      "pattern": "\\S"
                     }
                   },
                   "required": [
@@ -44097,7 +44099,8 @@
                     "subcommand": {
                       "not": {
                         "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
-                      }
+                      },
+                      "pattern": "\\S"
                     }
                   },
                   "required": [
@@ -58831,7 +58834,8 @@
                     "subcommand": {
                       "not": {
                         "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
-                      }
+                      },
+                      "pattern": "\\S"
                     }
                   },
                   "required": [
@@ -58862,7 +58866,8 @@
                     "subcommand": {
                       "not": {
                         "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
-                      }
+                      },
+                      "pattern": "\\S"
                     }
                   },
                   "required": [
@@ -58893,7 +58898,8 @@
                     "subcommand": {
                       "not": {
                         "pattern": "^\\s*(?:[rR][eE][nN][aA][mM][eE]-[fF][iI][eE][lL][dD]|[rR][eE][nN][aA][mM][eE]-[tT][yY][pP][eE]|[rR][eE][mM][aA][pP]-[sS][tT][aA][tT][uU][sS]|[pP][oO][lL][iI][cC][yY]-[aA][pP][pP][rR][oO][vV][eE])\\s*$"
-                      }
+                      },
+                      "pattern": "\\S"
                     }
                   },
                   "required": [
