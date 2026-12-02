@@ -7,6 +7,7 @@ import { assertSchemaPreviewSupported } from "./schema-preview.js";
 import { WORKFLOW_POLICY_ACTIONS,runWorkflowPolicyAction } from "../governance/workflow-policy.js";
 import {
   parseRuntimeInteger as parseMcpInteger,
+  readDispatchSubcommand,
   readRuntimeString as readString,
   readRuntimeStringArray as readStringArray
 } from "../runtime-input.js";
@@ -46,7 +47,7 @@ function createMcpSchemaContext(
   ctx: McpActionDispatchContext,
 ): McpSchemaContext {
   const subcommand =
-    readString(ctx.args, "subcommand") ??
+    readDispatchSubcommand(ctx.args, ctx.options) ??
     readRequiredString(ctx.options, "subcommand");
   const aliasSource = ctx.args.alias ?? ctx.options.alias;
   return {

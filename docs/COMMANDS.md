@@ -1106,8 +1106,8 @@ so ("Earlier writes by this same invocation already committed"). Read commands
 refuse the flag with `expect_hash_requires_mutation`, and so do native commands
 that write no existing item: `create` and `copy` (new items only), `config`,
 `gc`, `profile` and the other settings, cache and workspace writers. `schema`
-admits it only for `rename-field`, `rename-type` and `remap-status`, which
-rewrite existing items; its other subcommands refuse it. Extension and
+admits it only for `rename-field`, `rename-type`, `remap-status` and
+`policy-approve`, which write existing items; its other subcommands refuse it. Extension and
 package-owned commands keep it, because only their handlers know whether they
 write. An empty value (such as an unset `$H`)
 refuses with `expect_hash_invalid` instead of running unguarded. Bulk
@@ -1866,7 +1866,8 @@ admission rule: it is omitted and refused with `expect_hash_requires_mutation`
 on reads, the static package inventory and read-only subcommands such as
 `files lookup`, and on native writers that write no existing item (`create`,
 `copy`, `config`, `gc`, `profile`); on `schema` it is listed with the
-condition that only `rename-field`, `rename-type` and `remap-status` admit it (see
+condition that only `rename-field`, `rename-type`, `remap-status` and
+`policy-approve` admit it (see
 [pm-oehf5s](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-oehf5s.toon),
 tracker record excluded from npm). A host
 flag the command publishes itself, such as `close --author` or an

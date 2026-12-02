@@ -12,7 +12,7 @@ type Catalog = {
 describe("package catalog output controls (pm-pe2llr)", () => {
   it("bounds catalog packages under --output-limit for both catalog spellings", async () => {
     await withTempPmPath(async (context) => {
-      for (const spelling of [["package", "catalog"], ["package", "--catalog"]]) {
+      for (const spelling of [["package", "catalog"], ["package", "--catalog"], ["extension", "catalog"]]) {
         const page = context.runCli([...spelling, "--output-limit", "1", "--output-budget", "unbounded", "--output-row-contract", "--json"], { expectJson: true }).json as Catalog;
         expect(page.details.packages).toHaveLength(1);
         expect(page.details.total).toBeGreaterThan(1);

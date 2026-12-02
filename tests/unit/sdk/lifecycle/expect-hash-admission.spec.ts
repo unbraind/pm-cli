@@ -44,8 +44,8 @@ describe("--expect-hash admission census (pm-oehf5s)", () => {
     expect(() => assertExpectHashAdmissible("config")).toThrow(/config writes none/);
   });
 
-  it("admits schema only for the subcommands that rewrite existing items (Codex review of PR #1813)", () => {
-    for (const subcommand of ["rename-field", "rename-type", " Remap-Status "]) {
+  it("admits schema only for the subcommands that write existing items (Codex review of PR #1813)", () => {
+    for (const subcommand of ["rename-field", "rename-type", " Remap-Status ", "policy-approve"]) {
       expect(isExpectHashAdmissibleInvocation("schema", subcommand)).toBe(true);
       expect(() => assertExpectHashAdmissible("schema", { subcommand })).not.toThrow();
     }
@@ -72,9 +72,45 @@ describe("--expect-hash admission census (pm-oehf5s)", () => {
     expect(flags("update")).toContain("--expect-hash");
     expect(expectHashAdmissionCondition("update")).toBeUndefined();
     expect(published("schema").find((row) => row.flag === "--expect-hash")?.description).toBe(
-      "Applies only to rename-field, rename-type, remap-status, which rewrite existing items.",
+      "Applies only to rename-field, rename-type, remap-status, policy-approve, which write existing items.",
     );
   });
+
+  it("reads the SDK and MCP schema verb as the handler does: a top-level subcommand wins over options.subcommand", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, noExtensions: true });
+      await client.schemaAddField("severity_level", { type: "string", commands: ["create", "update"] });
+      const id = createTestItemId(context, { title: "Carries a renamed field" });
+      expect(context.runCli(["update", id, "--severity-level", "high", "--json"]).code).toBe(0);
+      const stale = `${id}=${"0".repeat(64)}`;
+      const code = (promise: Promise<unknown>) =>
+        promise.then(() => "ok", (error: unknown) => (error as { context?: { code?: string } }).context?.code);
+      // Both payload shapes of a migration reach revision binding, so a stale hash conflicts.
+      await expect(code(client.run("schema", { subcommand: "rename-field", name: "severity_level", to: "impact_level", expectHash: stale }))).resolves.toBe("item_revision_conflict");
+      await expect(code(client.run("schema", { name: "severity_level", options: { subcommand: "rename-field", to: "impact_level" }, expectHash: stale }))).resolves.toBe("item_revision_conflict");
+      // A top-level list-fields verb wins over a nested rename-field, so the guard is refused.
+      await expect(code(client.run("schema", { subcommand: "list-fields", options: { subcommand: "rename-field" }, expectHash: stale }))).resolves.toBe("expect_hash_requires_mutation");
+      // With no verb in either place, the handler still names the missing argument.
+      await expect(client.run("schema", {})).rejects.toThrow("Missing required argument: subcommand");
+    });
+  }, 60_000);
+
+  it("guards a policy approval, which records the approval in the item's history (Codex review round 2 of PR #1813)", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, noExtensions: true });
+      const { item } = await client.create({ title: "Review content", body: "revision one", author: "writer" });
+      await client.workflowPolicy("policy-put", "review", { definition: {
+        id: "review", effect: "refuse", subject: { statuses: ["closed"] },
+        rule: { kind: "approval", fields: ["body"], authors: ["reviewer"] },
+      } });
+      const approve = (expectHash: string) =>
+        client.run("schema", { subcommand: "policy-approve", name: item.id, options: { policy: "review", author: "reviewer" }, expectHash });
+      const before = (await client.get(item.id)) as { item_hash: string };
+      await expect(approve(`${item.id}=${"0".repeat(64)}`)).rejects.toMatchObject({ context: { code: "item_revision_conflict" } });
+      expect(((await client.get(item.id)) as { item_hash: string }).item_hash).toBe(before.item_hash);
+      await expect(approve(`${item.id}=${before.item_hash}`)).resolves.toMatchObject({ policy_result: true, changed: true });
+    });
+  }, 60_000);
 
   it("guards a schema field rename: a stale hash refuses before any item is rewritten", async () => {
     await withTempPmPath(async (context) => {

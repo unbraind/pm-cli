@@ -513,6 +513,8 @@ export async function dispatchWithExpectedItemRevisions<T>(params: {
   options?: Record<string, unknown>;
   /** Top-level background flag, consulted like `options.background`. */
   background?: unknown;
+  /** The verb a subcommand-dispatched action runs, resolved as its handler resolves it. */
+  subcommand?: unknown;
   /** Invocation whose tracker scope a revision refusal's recovery commands replay. */
   invocation?: ItemRevisionRecoveryInvocation;
 }): Promise<T> {
@@ -524,7 +526,7 @@ export async function dispatchWithExpectedItemRevisions<T>(params: {
   if (specs.length === 0) return params.run();
   assertExpectHashAdmissible(params.action, {
     background: params.background === true || params.options?.background === true,
-    subcommand: params.options?.subcommand,
+    subcommand: params.subcommand,
   });
   const scope = createItemRevisionScope();
   bindItemRevisionScope(scope, params.pmRoot, await resolveExpectedItemRevisions(params.pmRoot, specs, params.defaultId));

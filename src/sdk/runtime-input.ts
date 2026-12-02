@@ -783,6 +783,18 @@ export function normalizeCommandPath(value: string): string {
 }
 
 /** Coerce an unknown payload value into a non-empty string array. */
+/**
+ * The subcommand a subcommand-dispatched action (schema) runs: a top-level
+ * `subcommand` wins over `options.subcommand`, the precedence its handler reads.
+ * Revision-guard admission reads the same verb (pm-oehf5s).
+ */
+export function readDispatchSubcommand(
+  args: Record<string, unknown>,
+  options: Record<string, unknown>,
+): string | undefined {
+  return readRuntimeString(args, "subcommand") ?? readRuntimeString(options, "subcommand");
+}
+
 export function readRuntimeStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) {
     return [];

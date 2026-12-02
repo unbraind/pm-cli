@@ -3563,8 +3563,10 @@ roots only with `--catalog`),
 and `--expect-hash` where the runtime admits it (not on reads, the static
 inventory, read-only subcommands, or native writers that write no existing
 item, such as `create`, `copy`, `config` and `gc`; pm-oehf5s). `schema`
-admits it only with `subcommand` `rename-field`, `rename-type` or
-`remap-status`, which rewrite existing items, and its contract row says so. An
+admits it only with `subcommand` `rename-field`, `rename-type`,
+`remap-status` or `policy-approve`, which write existing items, read with the
+handler's precedence (a top-level `subcommand` wins over `options.subcommand`),
+and its contract row says so. An
 SDK or MCP caller that passes `expectHash` to one of the refusing actions now
 receives `expect_hash_requires_mutation` instead of an `expect_hash_unchecked`
 warning; drop the guard there, since those actions never evaluated it

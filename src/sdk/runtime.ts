@@ -35,7 +35,7 @@ import type { GlobalOptions } from "../core/shared/command-types.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { asRecordClone } from "../core/shared/primitives.js";
-import { HOISTED_ACTION_OPTION_KEYS } from "./runtime-input.js";
+import { HOISTED_ACTION_OPTION_KEYS, readDispatchSubcommand } from "./runtime-input.js";
 import { assertMutationOptionBag } from "./runtime/mutation-value-validation.js";
 export { withCliMutationInput, withLiteralMutationInput } from "./lifecycle/cli-input.js";
 import { createAsyncReadWriteGate } from "../core/shared/serial-queue.js";
@@ -3155,6 +3155,8 @@ export async function runAction(args: PmActionInput): Promise<unknown> {
       // Same precedence as lifecycle dispatch: a top-level id, else the nested options.id.
       defaultId: readString(dispatchArgs, "id") ?? readString(asRecordClone(dispatchArgs.options), "id"),
       options: asRecordClone(dispatchArgs.options),
+      // The verb the action's handler dispatches, so admission and dispatch agree (pm-oehf5s).
+      subcommand: readDispatchSubcommand(dispatchArgs, asRecordClone(dispatchArgs.options)),
       background: dispatchArgs.background,
       pmRoot: resolvePmRoot(resolutionCwd, global.path),
       // pm-gh1677: recovery reads keep the caller's tracker spelling and extension isolation. An explicit

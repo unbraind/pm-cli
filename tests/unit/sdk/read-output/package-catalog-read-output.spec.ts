@@ -20,6 +20,7 @@ describe("package catalog read output (pm-pe2llr)", () => {
   it.each([
     ["package catalog", {}],
     ["packages catalog", {}],
+    ["extension catalog", {}],
     ["package", { catalog: true }],
   ])("bounds the catalog's packages for %s with output controls", (command, extra) => {
     const options = { ...extra, outputLimit: "1", outputBudget: "unbounded" };

@@ -9,7 +9,6 @@
  */
 import type { RuntimeFieldCommand, RuntimeFieldRegistry } from "../sdk/runtime-primitives.js";
 import { isRegistrableFieldFlagSpelling } from "../sdk/schema/field-flag-spelling.js";
-import { normalizeLongFlag } from "./argv-utils.js";
 
 /** CLI command paths that register runtime schema field flags, by the registry command they read. */
 export const RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH: Readonly<Record<string, RuntimeFieldCommand>> = {
@@ -46,8 +45,8 @@ export function resolveRuntimeFieldOptionSpelling(
 
 /**
  * Map each long option that runtime schema fields register (their CLI flag
- * and aliases, spelled as the parser registers them) to the command paths that
- * accept it, in table order. Short aliases and unregistrable spellings are not
+ * and aliases, keyed by the exact spelling the parser registers) to the
+ * command paths that accept it, in table order. Short aliases and unregistrable spellings are not
  * long options, so they are left out.
  */
 export function collectRuntimeFieldFlagCommandPaths(
@@ -59,8 +58,7 @@ export function collectRuntimeFieldFlagCommandPaths(
       for (const token of [field.cli_flag, ...field.cli_aliases]) {
         const spelling = resolveRuntimeFieldOptionSpelling(token);
         if (spelling?.kind !== "long") continue;
-        const flag = normalizeLongFlag(spelling.flag);
-        index.set(flag, [...(index.get(flag) ?? []), commandPath]);
+        index.set(spelling.flag, [...(index.get(spelling.flag) ?? []), commandPath]);
       }
     }
   }

@@ -99,8 +99,9 @@ export async function bindInvocationExpectedRevisions(params: {
   if (params.expectHash === undefined) return;
   const specs = parseExpectHashSpecs(params.expectHash);
   const action = params.commandPath.trim().toLowerCase();
-  // A positional subcommand (schema rename-field) decides whether the action rewrites existing items.
-  const subcommand = params.commandOptions?.subcommand ?? params.commandArgs[0];
+  // The positional verb (schema rename-field) is what the native handler dispatches, so it decides
+  // admission; an options.subcommand an extension parser sets does not.
+  const subcommand = params.commandArgs[0];
   assertExpectHashAdmissible(action, { ...params.commandOptions, subcommand });
   if (params.rewritten === true) throw expectHashInvocationRewrittenError();
   const scope = invocationScopes.getStore();
@@ -124,7 +125,8 @@ export function assertGuardedDispatchUnchanged(input: InvocationStage, output: I
   const action = guardedInvocations.get(scope);
   if (action === undefined) return;
   if (invocationRewritten(input, [output])) throw expectHashInvocationRewrittenError();
-  assertExpectHashAdmissible(action, { ...options, subcommand: options.subcommand ?? guardedSubcommands.get(scope) });
+  // The rewrite check above keeps the positionals bound at preAction, so their verb still decides.
+  assertExpectHashAdmissible(action, { ...options, subcommand: guardedSubcommands.get(scope) });
 }
 
 /**

@@ -139,6 +139,7 @@ export function resolveNativeReadOutputSurface(normalizedCommand: string, option
   const packageMode =
     normalizedCommand === "package catalog" ||
     normalizedCommand === "packages catalog" ||
+    normalizedCommand === "extension catalog" ||
     normalizedCommand === "package-catalog" ||
     ((normalizedCommand === "package" ||
       normalizedCommand === "packages" ||

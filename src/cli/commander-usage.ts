@@ -11,6 +11,7 @@ import {
   getSettingsPath,
   resolvePmRoot,
   readSettings,
+  discoverExtensions,
   resolveRuntimeFieldRegistry,
   getActiveExtensionRegistrations,
   locateItem,
@@ -509,17 +510,34 @@ function getCrossCommandFlagIndex(): Map<string, string[]> {
 }
 
 /**
+ * Command paths the installed, enabled packages contribute, read from extension
+ * discovery rather than activation: a package activates only for its own
+ * commands, so pm close never activates the calendar or templates package whose
+ * paths a field may live on. --no-extensions contributes none (Codex review
+ * round 2 of PR #1813).
+ */
+async function resolveContributedCommandPaths(
+  pmRoot: string,
+  settings: Awaited<ReturnType<typeof readSettings>>,
+  noExtensions: boolean,
+): Promise<ReadonlySet<string>> {
+  const discovery = await discoverExtensions({ pmRoot, settings, cwd: process.cwd(), noExtensions });
+  return new Set(discovery.effective.flatMap((extension) => extension.contributions?.commands ?? []));
+}
+
+/**
  * Keep the runtime field paths this invocation can reach: core commands, and
- * package commands (templates save) only while their descriptors are active, as
- * the parser registers field flags only on paths it finds (pm-89egb3).
+ * package commands (templates save, calendar) only when an installed, enabled
+ * package contributes them, as the parser registers field flags only on paths
+ * it finds (pm-89egb3).
  */
 function filterReachableRuntimeFieldPaths(
   runtimeFieldFlags: ReadonlyMap<string, readonly string[]>,
-  extensionDescriptors: ReadonlyMap<string, ExtensionCommandHelpDescriptor>,
+  contributedCommands: ReadonlySet<string>,
 ): Map<string, string[]> {
   const reachable = (path: string): boolean => {
     const root = path.split(" ", 1)[0];
-    return PM_CORE_COMMAND_NAMES.some((name) => name === root) || extensionDescriptors.has(path);
+    return PM_CORE_COMMAND_NAMES.some((name) => name === root) || contributedCommands.has(path);
   };
   return new Map([...runtimeFieldFlags].map(([flag, paths]) => [flag, paths.filter(reachable)]));
 }
@@ -533,14 +551,21 @@ function findOtherCommandsForFlag(
   if (!unknownOption.startsWith("--")) {
     return [];
   }
-  const flag = normalizeLongFlag(unknownOption);
-  // A runtime schema field flag is absent from the static contracts; the
-  // workspace field registry names the paths that accept it (pm-89egb3).
-  const commands =
-    getCrossCommandFlagIndex().get(flag) ??
-    (runtimeFieldFlags.get(flag) ?? []).filter(
-      (command) => !CROSS_COMMAND_FLAG_EXCLUSIONS.has(command),
-    );
+  // Static owners match the bootstrap-normalized spelling. A runtime schema field
+  // flag is absent from the static contracts, so the workspace field registry names
+  // its paths, matched by the exact registered spelling: bootstrap leaves an
+  // undeclared spelling (--escape_class) as typed. Both owner lists are merged, so
+  // a static owner elsewhere never hides a write path that registers the field
+  // (pm-89egb3; Codex review round 2 of PR #1813).
+  const runtimeOwners = (runtimeFieldFlags.get(unknownOption) ?? []).filter(
+    (command) => !CROSS_COMMAND_FLAG_EXCLUSIONS.has(command),
+  );
+  const commands = [
+    ...new Set([
+      ...(getCrossCommandFlagIndex().get(normalizeLongFlag(unknownOption)) ?? []),
+      ...runtimeOwners,
+    ]),
+  ];
   if (commands.length === 0) {
     return [];
   }
@@ -1025,8 +1050,9 @@ async function resolveWorkspaceUsageContext(
       settings,
       typeToFolder: typeRegistry.type_to_folder,
       verifiedCollectionItemId,
-      runtimeFieldFlags: collectRuntimeFieldFlagCommandPaths(
-        resolveRuntimeFieldRegistry(settings.schema),
+      runtimeFieldFlags: filterReachableRuntimeFieldPaths(
+        collectRuntimeFieldFlagCommandPaths(resolveRuntimeFieldRegistry(settings.schema)),
+        await resolveContributedCommandPaths(pmRoot, settings, bootstrapGlobal.noExtensions === true),
       ),
     };
   } catch {
@@ -1215,7 +1241,7 @@ export async function resolveCommanderUsageContext(
   const unknownOption = resolveUnknownOptionSuggestions(
     message,
     commandName,
-    filterReachableRuntimeFieldPaths(workspaceUsage.runtimeFieldFlags, extensionDescriptors),
+    workspaceUsage.runtimeFieldFlags,
   );
   const splitSchemaSubcommand = resolveSplitSchemaSubcommand(
     message,

@@ -46347,6 +46347,10 @@
         ]
       },
       {
+        "command": "extension catalog",
+        "modes": []
+      },
+      {
         "command": "files",
         "modes": []
       },

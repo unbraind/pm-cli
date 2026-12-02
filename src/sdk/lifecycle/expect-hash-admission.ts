@@ -29,16 +29,18 @@ export function resolveExpectHashAction(path: string): string {
 }
 
 /**
- * Schema subcommands that rewrite existing items through the guarded item-write
- * path (`sdk/schema-migration.ts`); its other subcommands write settings only.
+ * Schema subcommands that write existing items through the guarded item-write
+ * path: the migrations (`sdk/schema-migration.ts`) and `policy-approve`, which
+ * records an approval in the item's history (`sdk/governance/workflow-policy.ts`).
+ * Its other subcommands write settings or the policy registry only.
  */
-const ITEM_REWRITING_SCHEMA_SUBCOMMANDS: readonly string[] = ["rename-field", "rename-type", "remap-status"];
+const ITEM_REWRITING_SCHEMA_SUBCOMMANDS: readonly string[] = ["rename-field", "rename-type", "remap-status", "policy-approve"];
 
 /**
  * Whether a command path admits `--expect-hash` in at least one mode, the
  * answer discovery publishes. A native action admits it when it can write an
  * existing item (`PM_EXPECT_HASH_ACTIONS`), and `schema` does in its item
- * rewriting migrations; reads refuse it, and so do native writers that create
+ * rewriting migrations and policy approvals; reads refuse it, and so do native writers that create
  * new items or write only settings and caches (`create`, `copy`, `config`,
  * `gc`, `profile`; pm-oehf5s). A statically dispatched inventory and a
  * read-only subcommand of a writer root refuse it too. Extension and package
@@ -67,6 +69,6 @@ export function isExpectHashAdmissibleInvocation(path: string, subcommand: unkno
 /** The mode condition discovery states beside an admitted guard, when the action admits it only in some modes. */
 export function expectHashAdmissionCondition(path: string): string | undefined {
   return resolveExpectHashAction(path) === "schema"
-    ? `Applies only to ${ITEM_REWRITING_SCHEMA_SUBCOMMANDS.join(", ")}, which rewrite existing items.`
+    ? `Applies only to ${ITEM_REWRITING_SCHEMA_SUBCOMMANDS.join(", ")}, which write existing items.`
     : undefined;
 }

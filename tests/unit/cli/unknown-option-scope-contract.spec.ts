@@ -45,12 +45,13 @@ describe("unknown-option lexicon scope contract", () => {
     expect(context.suggestedRetryCommand).toBeUndefined();
   });
   it("names the paths that accept a workspace-schema field flag instead of declaring it nowhere (pm-89egb3)", async () => {
-    await withTempPmPath(async ({ pmPath }) => {
+    await withTempPmPath(async (context) => {
+      const pmPath = context.pmPath;
       const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
       await client.schemaAddField("escape_class", { type: "string", commands: ["create", "update", "list"], alias: ["escape", "-e"] });
-      const refuse = async (flag: string, descriptors = new Map()) => {
-        process.argv = ["node", "pm", "--pm-path", pmPath, "close", "pm-a1", "done", flag, "x"];
-        return resolveCommanderUsageContext({ message: `unknown option '${flag}'` }, createPmCliProgram("test"), descriptors);
+      const refuse = async (flag: string, hostFlags: string[] = []) => {
+        process.argv = ["node", "pm", ...hostFlags, "--pm-path", pmPath, "close", "pm-a1", "done", flag, "x"];
+        return resolveCommanderUsageContext({ message: `unknown option '${flag}'` }, createPmCliProgram("test"), new Map());
       };
       for (const flag of ["--escape-class", "--escape"]) {
         const context = await refuse(flag);
@@ -60,11 +61,20 @@ describe("unknown-option lexicon scope contract", () => {
         expect(context.unknownOptionOtherCommands).toEqual(["update", "create", "list"]);
         expect(context.suggestedRetryCommand).toBeUndefined();
       }
-      // With the templates package's descriptors active, its save path accepts create fields too.
-      const withTemplates = await refuse("--escape-class", new Map([["templates save", {} as never]]));
-      expect(withTemplates.unknownOptionOtherCommands).toEqual(["update", "create", "list", "templates save"]);
-      // A short alias registers -e, not --e, so --e stays declared nowhere.
+      // A short alias registers -e, not --e, and bootstrap leaves an undeclared underscore
+      // spelling as typed, so neither --e nor --escape_class names an accepting path.
       expect((await refuse("--e")).unknownOptionScope).toBe("declared_nowhere");
+      expect((await refuse("--escape_class")).unknownOptionScope).toBe("declared_nowhere");
+      // A static owner elsewhere (context next declares --blocked-limit) no longer hides the
+      // write path a field registers the same spelling on (Codex review round 2 of PR #1813).
+      await client.schemaAddField("blocked_limit", { type: "string", commands: ["update"] });
+      expect((await refuse("--blocked-limit")).unknownOptionOtherCommands).toEqual(expect.arrayContaining(["update", "context next"]));
+      // An installed package contributes its paths without activating for pm close (calendar),
+      // and --no-extensions contributes none.
+      expect(context.runCli(["package", "install", "calendar", "--project", "--json"]).code).toBe(0);
+      await client.schemaAddField("venue", { type: "string", commands: ["calendar"] });
+      expect((await refuse("--venue")).unknownOptionOtherCommands).toEqual(["calendar"]);
+      expect((await refuse("--venue", ["--no-extensions"])).unknownOptionScope).toBe("declared_nowhere");
       // The lexicon reads the live registry: a removed field is declared nowhere again.
       await client.schemaRemoveField("escape_class");
       const removed = await refuse("--escape-class");
