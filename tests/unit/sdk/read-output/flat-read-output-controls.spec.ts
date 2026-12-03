@@ -38,18 +38,4 @@ describe("flat read-output controls (pm-1e71e4)", () => {
       }
     });
   }, 60_000);
-
-  it("judges an SDK alias that names a read surface on that surface, flat or nested (Codex review round 21)", async () => {
-    await withTempPmPath(async (context) => {
-      // Alias resolution reduces package-manage to the package root; its read controls are still admitted.
-      const flat = (await runAction({ action: "package-manage", path: context.pmPath, noExtensions: true, offline: true, outputRowContract: true })) as Record<string, unknown>;
-      const nested = (await runAction({ action: "package-manage", path: context.pmPath, noExtensions: true, options: { offline: true, outputRowContract: true } })) as Record<string, unknown>;
-      expect(flat.row_contract).toEqual(nested.row_contract);
-      expect(flat.ok).toBe(true);
-      // An alias that is not a read surface is judged on its resolved root, as before.
-      await expect(runAction({ action: "package-explore", path: context.pmPath, noExtensions: true, outputLimit: 1 })).rejects.toMatchObject({
-        context: { code: "read_output_surface_unsupported" },
-      });
-    });
-  }, 60_000);
 });

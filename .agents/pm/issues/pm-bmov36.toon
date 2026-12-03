@@ -1,0 +1,22 @@
+id: pm-bmov36
+title: "runAction and MCP refuse read-output controls on the package-manage alias that PmClient.packageManage and the CLI honor, because alias resolution reduces it to the package root first"
+description: "Found by Codex review rounds 21-22 of PR #1813 (2026-12-02), reproduced on the built SDK. runAction({ action: 'package-manage', options: { offline: true, outputLimit: 1 } }) and the flat form refuse with read_output_surface_unsupported, while PmClient.packageManage({ offline: true, outputLimit: 1 }) and pm package manage --output-limit 1 accept the control, and the strict tool schema publishes it on package-manage. resolveSdkActionInput maps the package-manage alias to the package root with options.manage, and dispatchAction judges read output on the resolved action, which is not a read surface. pm-479ggz (closed) required CLI and SDK parity for package manage read controls; its tests drive the typed PmClient path, not the runAction alias path, so this gap stayed open. On main every read control on the alias is refused (flat outputLimit was always hoisted); PR #1813's hoist of flat outputRowContract (pm-1e71e4) moved that one control from silently ignored to the same refusal. A first fix in PR #1813 judged read output on the requested alias name and was reverted: it dropped ctx's intent receipt (ctx is not recognized by the intent stage) and mislabeled package-manage calls whose options select another verb (manage false, catalog true). The fix should classify package reads by the handler's effective lifecycle action (resolveAction in sdk/extension.ts, moved to a light shared module so runtime.ts does not import the extension module) and keep ordinary aliases (ctx, list-*) on their canonical action. Duplicate check: searched package-manage alias read-output refused; pm-479ggz is the closed parity item."
+type: Issue
+status: open
+priority: 2
+tags[5]: contracts,mcp,packages,read-output,sdk
+created_at: "2026-12-03T00:34:28.846Z"
+updated_at: "2026-12-03T00:34:28.846Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "runAction and MCP package-manage honor every read-output control the strict schema publishes, flat and nested, exactly as PmClient.packageManage does; a package-manage call whose options select another lifecycle verb is classified by that verb; ctx and list aliases keep their canonical read surfaces; a parity spec covers runAction, PmClient and the CLI"
+parent: pm-doxj
+risk: medium
+confidence: high
+expected_result: Every read-output control the strict schema publishes on package-manage takes effect through runAction and MCP
+actual_result: "runAction package-manage refuses outputLimit and outputRowContract with read_output_surface_unsupported, flat or nested, while PmClient.packageManage accepts them"
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-1e71e4,discovered_from,"2026-12-03T00:34:28.846Z","harness:claude-code","cli:create:dep",detected
+  pm-479ggz,related,"2026-12-03T00:34:28.846Z","harness:claude-code","cli:create:dep",detected
+  pm-pe2llr,related,"2026-12-03T00:34:28.846Z","harness:claude-code","cli:create:dep",detected
+body: ""

@@ -63,7 +63,6 @@ import type { ConfigCommandOptions,ConfigResult } from "./config.js";
 import {
   attachReadOutputContracts
 } from "./context-intent-contracts.js";
-import { resolveNativeReadOutputSurface } from "./read-output/surfaces.js";
 import {
   runWithDiscoveredContextIntentContracts
 } from "./context-intent-runtime.js";
@@ -3162,7 +3161,7 @@ export async function runAction(args: PmActionInput): Promise<unknown> {
   const { expectHash, dispatchArgs } = splitExpectHashInput(resolved.args);
   const dispatch = async (activeExtensions: ActiveExtensionRuntime | null): Promise<unknown> => {
     // An undefined guard behaves like an omitted one: dispatch the stripped arguments either way.
-    if (expectHash === undefined) return dispatchAction(resolved.action, dispatchArgs, global, activeExtensions, resolved.requestedAction);
+    if (expectHash === undefined) return dispatchAction(resolved.action, dispatchArgs, global, activeExtensions);
     const { dispatchWithExpectedItemRevisions } = await import("./lifecycle/item-revision.js");
     return dispatchWithExpectedItemRevisions({
       action: resolved.action,
@@ -3183,7 +3182,7 @@ export async function runAction(args: PmActionInput): Promise<unknown> {
         // A requested encoding carries into the recovery reads; otherwise they stay machine-readable JSON.
         ...(global.outputFormat === undefined ? {} : { outputArgs: ["--output-format", global.outputFormat] }),
       },
-      run: () => dispatchAction(resolved.action, dispatchArgs, global, activeExtensions, resolved.requestedAction),
+      run: () => dispatchAction(resolved.action, dispatchArgs, global, activeExtensions),
     });
   };
   try {
@@ -3253,19 +3252,6 @@ export function analyzeSdkActionCoverage(
   });
 }
 
-/**
- * The read surface a dispatched action's output controls are judged and
- * finalized on. Alias resolution reduces an SDK alias such as `package-manage`
- * to its root with an option selecting the operation, so an alias that names a
- * native read surface itself keeps that name; other calls use the resolved
- * action (pm-1e71e4; Codex review round 21 of PR #1813).
- */
-function readOutputCommandFor(requestedAction: string | undefined, action: string, options: Record<string, unknown>): string {
-  return requestedAction !== undefined && requestedAction !== action && resolveNativeReadOutputSurface(requestedAction, options) !== undefined
-    ? requestedAction
-    : action;
-}
-
 /** Normalize transport options, dispatch the SDK or extension action, and finalize read projections. Detached attestations return complete proof data without lossy projection. */
 /** Admit native mutations lazily, then dispatch through the core or extension handler. */
 async function dispatchAction(
@@ -3273,7 +3259,6 @@ async function dispatchAction(
   args: Record<string, unknown>,
   global: GlobalOptions,
   activeExtensions: ActiveExtensionRuntime | null,
-  requestedAction?: string,
 ): Promise<unknown> {
   const handler = getOwnHandler(SDK_ACTION_HANDLERS, action);
   const options = optionsWithAuthor(args, action, { nativeAction: handler !== undefined });
@@ -3286,7 +3271,7 @@ async function dispatchAction(
     await assertNativeUpdateManyOptions(args, options, global.path);
   }
   const extensionCommand = handler ? undefined : resolveActiveExtensionActionCommand(action, activeExtensions);
-  const readCommand = extensionCommand === undefined ? readOutputCommandFor(requestedAction, action, options) : `extension:${extensionCommand}`;
+  const readCommand = extensionCommand === undefined ? action : `extension:${extensionCommand}`;
   validateReadOutputOptions(readCommand, options);
   normalizeReadOutputIncludeModeOptions(readCommand, options);
   const ctx: McpActionDispatchContext = {
