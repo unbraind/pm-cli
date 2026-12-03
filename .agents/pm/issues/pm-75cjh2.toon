@@ -1,0 +1,20 @@
+id: pm-75cjh2
+title: Read-output admission infers extension ownership of a command path the CLI keeps for a built-in action
+description: "Judge read-output admission and the GH-1814 refusal by the command the CLI actually dispatches, not by a matching extension registration."
+type: Issue
+status: open
+priority: 3
+tags[3]: extensions,read-output,refusals
+created_at: "2026-12-03T07:41:40.215Z"
+updated_at: "2026-12-03T08:10:52.971Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "With a package registering package migrate, pm package migrate --output-limit 1 refuses with the core refusal, and a read_output declaration on that registration admits nothing"
+parent: pm-doxj
+risk: low
+confidence: high
+expected_result: A package registering a built-in lifecycle path neither admits controls for nor is blamed in the refusal of the built-in command
+actual_result: pm package migrate --output-limit 1 names the registering package and tells it to declare read_output for a command it does not own
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1814,discovered_from,"2026-12-03T07:41:40.215Z","harness:claude-code","cli:create:dep",detected
+body: "Found by the Codex review of PR #1815 (pm-gh1814).\n\nIf an active package registers a command path the CLI keeps for a built-in action (for example package migrate), the CLI still runs the built-in handler (src/cli/main.ts keeps the existing action), but read-output admission resolves ownership from the matching registration: resolveExtensionOutputCommand's native-action filter does not cover that path. With read_output declared, the package's declaration would admit controls the built-in handler then ignores; without it, the GH-1814 refusal names the package and tells it to declare read_output for a command it does not own. Pass the CLI's actual ownership decision into admission, or make the native filter cover every built-in lifecycle path."

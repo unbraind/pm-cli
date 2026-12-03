@@ -15,7 +15,7 @@ import {
   findUndeclaredReadSurfaces,
   runRegisteredCommandForTest,
 } from "../../../../src/sdk/testing.js";
-import { fingerprintTrackerHistory, recordReadSurfaceRun } from "../../../../src/sdk/extension/harness-read-surfaces.js";
+import { fingerprintTrackerStreams, recordReadSurfaceRun } from "../../../../src/sdk/extension/harness-read-surfaces.js";
 import { validateReadOutputOptions } from "../../../../src/sdk/read-output-contracts.js";
 import { setActiveExtensionRegistrations } from "../../../../src/core/extensions/index.js";
 import type { ExtensionApi, ExtensionCommandRegistry } from "../../../../src/core/extensions/extension-types.js";
@@ -56,6 +56,29 @@ async function activateProbes() {
     });
     api.registerCommand({ name: "glossary export", run: () => ({ written: "glossary.md" }) });
     api.registerCommand({ name: "glossary broken", run: () => { throw new Error("boom"); } });
+    // Reads on one call, writes and then fails on another: a write is never lost to the failure.
+    api.registerCommand({
+      name: "glossary sync",
+      run: async (context) => {
+        if (context.args[0] !== "write") return { synced: 0 };
+        await appendFile(path.join(context.pm_root, "history", "pm-seed.jsonl"), "{}\n");
+        if (context.args[1] === "typed") throw Object.assign(new Error("typed failure after write"), { exitCode: 1 });
+        throw new Error("failure after write");
+      },
+    });
+    // A structured failure result is not evidence of a read.
+    api.registerCommand({ name: "glossary refuse", run: () => ({ ok: false, exit_code: 2 }) });
+    // Writes only the SDK relationship event store at its default path.
+    api.registerCommand({
+      name: "glossary link",
+      run: async (context) => {
+        await mkdir(path.join(context.pm_root, "relationships"), { recursive: true });
+        await appendFile(path.join(context.pm_root, "relationships", "events.jsonl"), "{}\n");
+        return { linked: true };
+      },
+    });
+    // Bound to the native list action, which activation forbids declaring read_output on.
+    api.registerCommand({ name: "glossary lookup", action: "list", run: () => ({ items: [] }) });
     // A native command path cannot declare read_output, so it is never reported.
     api.registerCommand({ name: "list", run: () => ({ items: [] }) });
   });
@@ -156,6 +179,31 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     expect(findUndeclaredReadSurfaces(activation.commands).map((finding) => finding.command)).toEqual(["glossary export"]);
   });
 
+  it("counts a write even when the run then fails, and only successful runs as read evidence", async () => {
+    const activation = await activateProbes();
+    const pmRoot = await scratchTracker();
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary sync", pmRoot });
+    expect(findUndeclaredReadSurfaces(activation.commands).map((finding) => finding.command)).toEqual(["glossary sync"]);
+    await expect(runRegisteredCommandForTest(activation.commands, { command: "glossary sync", pmRoot, args: ["write"] })).resolves.toMatchObject({ handled: false });
+    expect(findUndeclaredReadSurfaces(activation.commands)).toEqual([]);
+    // A typed failure is rethrown by the handler runtime, and its write still counts.
+    const typed = await activateProbes();
+    await runRegisteredCommandForTest(typed.commands, { command: "glossary sync", pmRoot });
+    await expect(runRegisteredCommandForTest(typed.commands, { command: "glossary sync", pmRoot, args: ["write", "typed"] })).rejects.toThrow("typed failure after write");
+    expect(findUndeclaredReadSurfaces(typed.commands)).toEqual([]);
+    // A structured failure that wrote nothing is neither a read nor a write.
+    await runRegisteredCommandForTest(typed.commands, { command: "glossary refuse", pmRoot });
+    expect(findUndeclaredReadSurfaces(typed.commands)).toEqual([]);
+  });
+
+  it("observes writes to the relationship event store, and skips commands bound to a native action", async () => {
+    const activation = await activateProbes();
+    const pmRoot = await scratchTracker();
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary link", pmRoot });
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary lookup", pmRoot });
+    expect(findUndeclaredReadSurfaces(activation.commands)).toEqual([]);
+  });
+
   it("lists several findings by command path and reports a handler-only command without an owner", async () => {
     const activation = await activateProbes();
     await runRegisteredCommandForTest(activation.commands, { command: "glossary resolve" });
@@ -185,20 +233,20 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
   });
 
   it("fingerprints history streams and treats a missing tracker or history directory as empty", async () => {
-    expect(await fingerprintTrackerHistory("")).toBe("");
+    expect(await fingerprintTrackerStreams("")).toBe("");
     const bare = await mkdtemp(path.join(os.tmpdir(), "pm-undeclared-bare-"));
     roots.push(bare);
-    expect(await fingerprintTrackerHistory(bare)).toBe("");
+    expect(await fingerprintTrackerStreams(bare)).toBe("");
     const pmRoot = await scratchTracker();
-    const before = await fingerprintTrackerHistory(pmRoot);
-    expect(before).toMatch(/^pm-seed\.jsonl:3:/u);
+    const before = await fingerprintTrackerStreams(pmRoot);
+    expect(before).toMatch(/^history\/pm-seed\.jsonl:3:/u);
     await appendFile(path.join(pmRoot, "history", "pm-seed.jsonl"), "{}\n");
-    expect(await fingerprintTrackerHistory(pmRoot)).not.toBe(before);
+    expect(await fingerprintTrackerStreams(pmRoot)).not.toBe(before);
   });
 
   it.skipIf(process.platform === "win32")("fingerprints an entry that vanishes between listing and stat as missing", async () => {
     const pmRoot = await scratchTracker();
     await symlink(path.join(pmRoot, "absent.jsonl"), path.join(pmRoot, "history", "pm-gone.jsonl"));
-    expect(await fingerprintTrackerHistory(pmRoot)).toContain("pm-gone.jsonl:missing");
+    expect(await fingerprintTrackerStreams(pmRoot)).toContain("history/pm-gone.jsonl:missing");
   });
 });

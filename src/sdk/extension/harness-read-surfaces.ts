@@ -5,10 +5,10 @@
  * `read_output` (GH-1814). The host refuses universal output controls on such a
  * command, so a package whose read command lacks the declaration breaks the
  * first time an agent bounds its output. `runRegisteredCommandForTest` records
- * whether each run changed the tracker's history; the finder reports commands
- * that ran, declare no `read_output`, and never changed the tracker, so an
- * author sees the one-line remedy in their own test run instead of after a
- * toolchain bump.
+ * whether each run changed the tracker's history or relationship streams; the
+ * finder reports commands that succeeded, declare no `read_output`, and never
+ * changed the tracker, so an author sees the one-line remedy in their own test
+ * run instead of after a toolchain bump.
  */
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
@@ -23,7 +23,7 @@ export interface UndeclaredReadSurfaceFinding {
   extension: string | null;
   /** Package that ships the extension, when activation recorded one. */
   extension_package: string | null;
-  /** Successful harness runs of the command. */
+  /** Recorded harness runs of the command: every successful run, and any run that changed the tracker. */
   runs: number;
   /** Runs whose tracker effect the harness could observe; every one left the tracker history unchanged. */
   observed_runs: number;
@@ -55,35 +55,48 @@ function runLedger(commands: ExtensionCommandRegistry): Map<string, ReadSurfaceR
 }
 
 /**
- * A fingerprint of the tracker's history streams (name, size and modification
- * time of each), which every pm mutation appends to. An empty tracker root, or
- * one without a history directory, fingerprints as the empty string.
+ * Tracker directories every pm write appends to: item history streams, and the
+ * SDK relationship event store at its default path. A relationship store a
+ * handler opens at a custom path is not observed.
  */
-export async function fingerprintTrackerHistory(pmRoot: string): Promise<string> {
+const TRACKER_STREAM_DIRECTORIES = ["history", "relationships"] as const;
+
+/**
+ * A fingerprint of the tracker's write streams (name, size and modification
+ * time of each file in {@link TRACKER_STREAM_DIRECTORIES}). An empty tracker
+ * root, or one without those directories, fingerprints as the empty string.
+ */
+export async function fingerprintTrackerStreams(pmRoot: string): Promise<string> {
   if (pmRoot.length === 0) return "";
-  const directory = path.join(pmRoot, "history");
+  const listings = await Promise.all(TRACKER_STREAM_DIRECTORIES.map((directory) => fingerprintStreamDirectory(pmRoot, directory)));
+  return listings.flat().join("\n");
+}
+
+/** Fingerprint entries for one stream directory; a missing directory has none, and an entry that vanishes before stat reads as missing. */
+async function fingerprintStreamDirectory(pmRoot: string, directory: string): Promise<string[]> {
+  const absolute = path.join(pmRoot, directory);
   let names: string[];
   try {
-    names = (await readdir(directory)).sort((left, right) => left.localeCompare(right));
+    names = (await readdir(absolute)).sort((left, right) => left.localeCompare(right));
   } catch {
-    return "";
+    return [];
   }
-  const entries = await Promise.all(names.map(async (name) => {
+  return Promise.all(names.map(async (name) => {
     try {
-      const info = await stat(path.join(directory, name));
-      return `${name}:${info.size}:${info.mtimeMs}`;
+      const info = await stat(path.join(absolute, name));
+      return `${directory}/${name}:${info.size}:${info.mtimeMs}`;
     } catch {
-      return `${name}:missing`;
+      return `${directory}/${name}:missing`;
     }
   }));
-  return entries.join("\n");
 }
 
 /**
- * Record one handled harness run. `observed` says whether the harness could
- * see every tracker write the handler was able to make (it built the SDK, or no
- * SDK was available); `mutated` says whether the tracker history changed. A run
- * that changed the history counts as a write whoever built the SDK.
+ * Record one harness run: a successful run, or any run that changed the
+ * tracker. `observed` says whether the harness could see every tracker write
+ * the handler was able to make (it built the SDK, or no SDK was available);
+ * `mutated` says whether the tracker streams changed. A run that changed them
+ * counts as a write whoever built the SDK and whether or not it succeeded.
  */
 export function recordReadSurfaceRun(
   commands: ExtensionCommandRegistry,
@@ -104,12 +117,25 @@ function undeclaredReadSurfaceRecovery(command: string): string {
 }
 
 /**
+ * Whether the winning registration lacks a `read_output` it could declare:
+ * a declared command needs nothing, and activation refuses the declaration on
+ * a command bound to a native action. A handler-only command (no recorded
+ * registration) can still be given one.
+ */
+function canDeclareMissingReadOutput(definition: RegisteredExtensionCommandDefinition | undefined): boolean {
+  if (definition === undefined) return true;
+  return definition.read_output === undefined && (definition.action === undefined || !isNativeExtensionOutputCommand(definition.action));
+}
+
+/**
  * Extension commands the harness ran that probably read but declare no
- * `read_output`: each was handled at least once with its tracker effect
- * observed, no run changed the tracker history, it is not a native pm command
- * path (those cannot declare `read_output`), and it is not in `allow`. Only an
- * activation registry is judged, since a hand-built registry carries no
- * declarations. Rows are sorted by command path.
+ * `read_output`: each succeeded at least once with its tracker effect
+ * observed, no run changed the tracker, it is neither a native pm command path
+ * nor bound to a native action (neither can declare `read_output`), and it is
+ * not in `allow`. Only an activation registry is judged, since a hand-built
+ * registry carries no declarations. Concurrent runs against one tracker can
+ * only hide a reader (both runs see the write), never report a writer. Rows
+ * are sorted by command path.
  */
 export function collectUndeclaredReadSurfaces(
   commands: ExtensionCommandRegistry,
@@ -122,7 +148,7 @@ export function collectUndeclaredReadSurfaces(
     if (evidence.mutatingRuns > 0 || evidence.observedRuns === 0 || allowed.has(command) || isNativeExtensionOutputCommand(command)) continue;
     // The last registration of a command path wins, as dispatch resolves it.
     const definition = [...definitions].reverse().find((entry) => entry.command === command);
-    if (definition?.read_output !== undefined) continue;
+    if (!canDeclareMissingReadOutput(definition)) continue;
     findings.push({
       command,
       extension: definition?.name ?? null,

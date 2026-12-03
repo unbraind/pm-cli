@@ -140,8 +140,15 @@ selection that drops collections drops them from the contract too:
 `pm list --output-include count --output-row-contract` declares
 `row_kind: "none"` and no selector, `pm context --output-include
 summary,low_level` keeps only `low_level`, and a nested path such as
-`details.packages` leaves with its parent. Continuation paths follow the same
-rule, and budget receipts measure the reconciled contract
+`details.packages` leaves with its parent. A row-field selection such as
+`pm validate --output-include checks.name` keeps the rows but drops nested
+continuation paths whose owners it removed. A declared continuation set stays
+declared when nothing survives (`continuation_row_keys: []`), because an absent
+set falls back to `row_keys`. When the primary paths change, `jq_selector`
+becomes the canonical selector, so a custom selector never reads a removed
+collection. Lean JSON and TOON keep `row_keys: []` and an empty continuation
+set instead of dropping them as sparse values. Budget receipts measure the
+reconciled contract
 ([pm-obaoqg](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-obaoqg.toon),
 tracker record excluded from npm).
 Package reads declare their own collections: the catalog `details.packages`,

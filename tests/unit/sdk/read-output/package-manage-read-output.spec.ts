@@ -31,8 +31,13 @@ describe("package manage read output (pm-bmov36)", () => {
   it.each([
     ["package manage", {}],
     ["packages manage", {}],
+    // --fields keeps the extension spelling from the legacy rewrite; the dashed SDK and MCP alias is the same read.
+    ["extension manage", {}],
+    ["extension-manage", {}],
     ["package-manage", {}],
     ["package", { manage: true }],
+    // An action flag beats a positional catalog token, as dispatch decides.
+    ["package", { target: "catalog", manage: true }],
     ["packages", { manage: true }],
     ["extension", { manage: true }],
     ["package", { target: "manage" }],
@@ -49,16 +54,33 @@ describe("package manage read output (pm-bmov36)", () => {
       "cannot be combined with a package-catalog mutation",
     );
     expect(resolveReadOutputSurface("package", { target: "catalog" })).toBe("package-catalog");
-    // The positional is read the way the handler reads it, so a padded, capitalized spelling is the catalog too,
-    // and it keeps the same precedence over a mutation verb.
+    // The positional is read the way the handler reads it: trimmed and case-folded, and an action flag beside it wins.
     expect(resolveReadOutputSurface("package", { target: " Catalog " })).toBe("package-catalog");
-    expect(() => validateReadOutputOptions("package", { target: "CATALOG", install: true, outputLimit: "1" })).toThrow(
-      "cannot be combined with a package-catalog mutation",
-    );
-    for (const options of [{}, { install: true }, { manage: true, install: true }, { target: "mange" }, { doctor: true }, { manage: "true" }]) {
+    // options.action is not a selector the handler reads, so it classifies nothing.
+    const notReads = [{}, { install: true }, { manage: true, install: true }, { target: "mange" }, { doctor: true }, { manage: "true" },
+      { target: "CATALOG", install: true }, { target: "catalog", explore: true }, { action: "catalog" }];
+    for (const options of notReads) {
       expect(resolveReadOutputSurface("package", options), JSON.stringify(options)).toBeUndefined();
       expect(() => validateReadOutputOptions("package", { ...options, outputLimit: "1" }), JSON.stringify(options)).toThrow("package is not a read surface");
     }
+    // Adopting unmanaged packages writes managed state, so every manage spelling refuses shaping before dispatch.
+    for (const [command, options] of [["package manage", {}], ["extension-manage", {}], ["package", { manage: true }]] as const) {
+      let caught: unknown;
+      try {
+        validateReadOutputOptions(command, { ...options, fixManagedState: true, outputBudget: "1" });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, command).toMatchObject({
+        message: "Universal output controls (--output-budget) cannot be combined with a package-manage mutation; nothing was written.",
+        context: {
+          code: "read_output_mutation_conflict",
+          details: { surface: "package-manage", mutation_options: ["fixManagedState"] },
+          examples: ["pm package manage --fix-managed-state --project", "pm package manage --project --output-limit 5"],
+        },
+      });
+    }
+    expect(() => validateReadOutputOptions("package manage", { fixManagedState: false, outputLimit: "1" })).not.toThrow();
     // Ordinary aliases keep their canonical surfaces.
     expect(resolveReadOutputSurface("ctx")).toBe("context");
     expect(resolveReadOutputSurface("list-open")).toBe("list");
@@ -81,7 +103,7 @@ describe("package manage read output (pm-bmov36)", () => {
   });
 
   it("binds the manage declaration only to a result the manage action produced", () => {
-    for (const command of ["package manage", "packages  manage", "Package-Manage", "package", "extension"]) {
+    for (const command of ["package manage", "packages  manage", "Package-Manage", "extension manage", "extension-manage", "package", "extension"]) {
       expect(resolveReadRowContract(command, manageResult())?.row_keys, command).toEqual(["details.extensions"]);
       expect(resolveReadRowContract(command, { ...manageResult(), action: "explore" }), command).toBeUndefined();
     }
@@ -96,6 +118,8 @@ describe("package manage read output (pm-bmov36)", () => {
         .row_contract?.fields;
     for (const root of ["package", "packages", "extension"]) expect(contractFields(root, { manage: true }), root).toBe("unsupported");
     expect(contractFields("package manage", {})).toBe("supported");
+    // pm extension manage --fields keeps its path, so it advertises the projection it accepts.
+    expect(contractFields("extension manage", {})).toBe("supported");
     // A root result whose action is neither catalog nor manage gets no package contract.
     expect(JSON.parse(formatOutput({ ok: true, action: "doctor", details: {} }, { command: "package", outputRowContract: true, json: true })).row_contract).toBeUndefined();
   });

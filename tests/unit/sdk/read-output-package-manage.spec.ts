@@ -30,9 +30,11 @@ describe("package read-output contracts", () => {
     expect(resolveReadOutputSurface("packages", { target: "catalog" })).toBe(
       "package-catalog",
     );
-    expect(resolveReadOutputSurface("extension", { action: "catalog" })).toBe(
+    expect(resolveReadOutputSurface("extension", { catalog: true })).toBe(
       "package-catalog",
     );
+    // The lifecycle handler never reads options.action; it would run explore, so it is no catalog read (pm-bmov36).
+    expect(resolveReadOutputSurface("extension", { action: "catalog" })).toBeUndefined();
     expect(() =>
       validateReadOutputOptions("package", {
         catalog: true,

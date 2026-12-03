@@ -1,0 +1,20 @@
+id: pm-igjtmp
+title: Amount bound and budget compaction leave continuation paths and cursors for owner rows they removed
+description: "Reconcile the row contract after amount bounding and budget compaction, and never issue a cursor for a continuation path the candidate no longer carries."
+type: Issue
+status: open
+priority: 3
+tags[3]: contracts,read-output,row-contract
+created_at: "2026-12-03T07:41:35.384Z"
+updated_at: "2026-12-03T08:10:52.324Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: pm validate --output-limit 1 --output-row-contract declares no continuation path under a removed check; a budget-truncated page never issues a cursor whose path is absent from its candidate
+parent: pm-doxj
+risk: low
+confidence: high
+expected_result: "After --output-limit or budget compaction, continuation_row_keys and output cursors name only paths the delivered envelope carries"
+actual_result: A limited or compacted validate result can still declare checks.N.details paths and issue a cursor for one whose owner row was removed
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-obaoqg,discovered_from,"2026-12-03T07:41:35.384Z","harness:claude-code","cli:create:dep",detected
+body: "Found by the Codex review of PR #1815 (pm-obaoqg).\n\npm-obaoqg reconciles the row contract after an include projection. The amount bound and budget compaction run later and can remove whole owner rows: keeping checks with --output-limit 1 drops checks.1, yet continuation_row_keys can still name checks.1.details.<rows>, and budget compaction that removes an owner can issue an output cursor for a continuation path the candidate no longer carries (src/sdk/read-output-contracts.ts, applyAmountBound and the budget finalization around continuation cursor discovery). Reconcile after amount bounding and during budget finalization, and never issue a cursor for a path absent from the candidate."

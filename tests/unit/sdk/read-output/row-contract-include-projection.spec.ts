@@ -5,8 +5,8 @@
 import { describe, expect, it } from "vitest";
 import { applyReadOutputDimensions } from "../../../../src/sdk/read-output-contracts.js";
 import { attachReadOutputContracts } from "../../../../src/sdk/context-intent-contracts.js";
-import { PM_READ_ROW_JQ_SELECTOR } from "../../../../src/sdk/output-projection.js";
-import { reconcileReadRowContract } from "../../../../src/sdk/read-output-rows.js";
+import { isReadRowContract, PM_READ_ROW_JQ_SELECTOR } from "../../../../src/sdk/output-projection.js";
+import { readOutputContinuationRowPaths, reconcileReadRowContract } from "../../../../src/sdk/read-output-rows.js";
 
 function listEnvelope(): Record<string, unknown> {
   return {
@@ -79,14 +79,47 @@ describe("row contract after an include projection (pm-obaoqg)", () => {
       toon_encoding: "tabular_when_uniform",
     });
     expect(Object.keys(reconciled.row_contract as object)).toEqual(Object.keys(contract));
+    // A declared continuation set stays declared when empty, because an absent one falls back to row_keys.
     const emptied = reconcileReadRowContract({ count: 0, row_contract: contract }).row_contract as Record<string, unknown>;
-    expect(emptied).toEqual({ command: "validate", row_kind: "none", row_keys: [], fields: "unsupported", toon_encoding: "tabular_when_uniform" });
+    expect(emptied).toEqual({ command: "validate", row_kind: "none", row_keys: [], continuation_row_keys: [], fields: "unsupported", toon_encoding: "tabular_when_uniform" });
+    expect(isReadRowContract(emptied)).toBe(true);
+    const nestedOnly = reconcileReadRowContract({ checks: [{}], warnings: [], row_contract: { ...contract, continuation_row_keys: ["checks.0.details.rows"] } });
+    expect(readOutputContinuationRowPaths(nestedOnly)).toEqual([]);
+    expect((nestedOnly.row_contract as Record<string, unknown>).row_keys).toEqual(["checks", "warnings"]);
     // Envelopes without a usable contract pass through.
     for (const envelope of [{ items: [] }, { row_contract: "x" }, { row_contract: { row_keys: "items" } }]) {
       expect(reconcileReadRowContract(envelope)).toBe(envelope);
     }
     // A non-string row key is never a collection.
     expect((reconcileReadRowContract({ items: [], row_contract: { row_kind: "collection", row_keys: ["items", 7] } }).row_contract as { row_keys: unknown[] }).row_keys).toEqual(["items"]);
+  });
+
+  it("replaces a custom selector with the canonical one when the declared rows change", () => {
+    const custom = { command: "validate", row_kind: "collection", row_keys: ["checks", "warnings"], fields: "unsupported", jq_selector: ".checks[], .warnings[]", toon_encoding: "tabular_when_uniform" };
+    const kept = reconcileReadRowContract({ checks: [], warnings: [], row_contract: custom });
+    expect((kept.row_contract as Record<string, unknown>).jq_selector).toBe(".checks[], .warnings[]");
+    const narrowed = reconcileReadRowContract({ warnings: [], row_contract: custom }).row_contract as Record<string, unknown>;
+    expect(narrowed).toMatchObject({ row_keys: ["warnings"], jq_selector: PM_READ_ROW_JQ_SELECTOR });
+  });
+
+  it("reconciles nested continuation paths after a row-field projection drops their owners", () => {
+    const validate = {
+      ok: true,
+      checks: [{ name: "resolution", status: "warn", details: { missing_rows: [{ id: "pm-a" }] } }],
+      warnings: ["w"],
+      row_contract: {
+        command: "validate",
+        row_kind: "collection",
+        row_keys: ["checks", "warnings"],
+        continuation_row_keys: ["checks.0.details.missing_rows"],
+        fields: "unsupported",
+        jq_selector: PM_READ_ROW_JQ_SELECTOR,
+        toon_encoding: "tabular_when_uniform",
+      },
+    };
+    const projected = applyReadOutputDimensions("validate", { outputInclude: "checks.name", outputBudget: "unbounded" }, validate) as Record<string, unknown>;
+    expect(projected.checks).toEqual([{ name: "resolution" }]);
+    expect(projected.row_contract).toMatchObject({ row_keys: ["checks", "warnings"], continuation_row_keys: [] });
   });
 
   it("applies the reconciliation inside the shared dimension pass", () => {

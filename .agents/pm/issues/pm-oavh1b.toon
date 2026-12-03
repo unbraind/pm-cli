@@ -1,0 +1,20 @@
+id: pm-oavh1b
+title: "CLI read admission ignores the lifecycle root operand, so pm package MANAGE refuses controls the handler would honor"
+description: "Forward the root operand Commander leaves for an unrecognized lifecycle verb into read admission and finalization, as the SDK forwards its target."
+type: Issue
+status: open
+priority: 3
+tags[3]: cli,packages,read-output
+created_at: "2026-12-03T07:41:30.614Z"
+updated_at: "2026-12-03T08:10:50.934Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "pm package MANAGE and pm package CATALOG with --output-limit 1 return one bounded row, matching the lowercase subcommands; the operand is not passed to the handler as an option"
+parent: pm-doxj
+risk: low
+confidence: high
+expected_result: pm package MANAGE --output-limit 1 bounds the manager's extensions like pm package manage
+actual_result: It exits 2 with read_output_surface_unsupported because admission sees only parsed options
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-bmov36,discovered_from,"2026-12-03T07:41:30.614Z","harness:claude-code","cli:create:dep",detected
+body: "Found by the Codex review of PR #1815 (pm-bmov36).\n\nCommander routes a lifecycle verb it does not recognize as a subcommand (`pm package MANAGE`, `pm package CATALOG`, a padded spelling) to the root command as an operand. The handler trims and case-folds that operand and runs manage or catalog, but the CLI passes only parsed options into read admission (src/cli/main.ts, the validateReadOutputOptions call in the preAction hook) and into output finalization, so `pm package MANAGE --offline --output-limit 1` exits 2 with read_output_surface_unsupported while the same call without the limit runs the manager. The SDK forwards its top-level target (lifecycleReadOutputOptions in src/sdk/runtime.ts); the CLI should forward the root operand the same way to admission, invocation provenance and finalization, without passing it to the handler as an option. The catalog half predates PR #1815."

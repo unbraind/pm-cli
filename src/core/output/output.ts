@@ -504,12 +504,36 @@ const LEAN_READ_ENVELOPE_ECHO_KEYS = new Set([
   "sorting",
 ]);
 
+/** Row-contract path arrays the contract requires even when empty (`row_keys: []` on a read without rows). */
+const ROW_CONTRACT_PATH_KEYS = ["row_keys", "continuation_row_keys"] as const;
+
+/**
+ * Put back the row contract's declared path arrays that the sparse policy
+ * dropped for being empty, in their declared order, so lean JSON and TOON
+ * deliver the documented `row_keys: []` of a read without rows, and an empty
+ * explicit continuation set, instead of an absent key (pm-obaoqg).
+ */
+function restoreRowContractPathKeys(source: unknown, compacted: unknown): unknown {
+  if (!isPlainObject(source) || !isPlainObject(compacted)) return compacted;
+  const declared = source.row_contract;
+  const kept = compacted.row_contract;
+  if (!isPlainObject(declared) || !isPlainObject(kept)) return compacted;
+  const dropped = ROW_CONTRACT_PATH_KEYS.filter((key) => Array.isArray(declared[key]) && !Object.hasOwn(kept, key));
+  if (dropped.length === 0) return compacted;
+  const restored = Object.fromEntries(
+    Object.keys(declared).flatMap((key) =>
+      Object.hasOwn(kept, key) ? [[key, kept[key]]] : (dropped as readonly string[]).includes(key) ? [[key, declared[key]]] : [],
+    ),
+  );
+  return { ...compacted, row_contract: restored };
+}
+
 /** Remove sparse values and list echoes while preserving legacy JSON count aliases. */
 function projectLeanJsonValue(value: unknown): unknown {
-  const compacted = compactToonValue(value, {
+  const compacted = restoreRowContractPathKeys(value, compactToonValue(value, {
     omitDuplicateCountAliases: false,
     preserveRowFacts: false,
-  });
+  }));
   if (!isPlainObject(compacted) || !Array.isArray(compacted.items)) {
     return compacted ?? null;
   }
@@ -570,11 +594,14 @@ export function formatBuiltInOutput(
     result,
     restoreRequestedEmptyCollections(
       result,
-      compactToonValue(
-        projectEmptyCheckDetails(
-          projectPmBriefSearchEnvelope(projectPmBriefListEnvelope(result)),
+      restoreRowContractPathKeys(
+        result,
+        compactToonValue(
+          projectEmptyCheckDetails(
+            projectPmBriefSearchEnvelope(projectPmBriefListEnvelope(result)),
+          ),
+          TOON_COMPACTION_POLICY,
         ),
-        TOON_COMPACTION_POLICY,
       ),
       toon.preserveEmptyItemCollections === true,
     ),

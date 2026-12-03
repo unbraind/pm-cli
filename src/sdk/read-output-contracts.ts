@@ -524,7 +524,7 @@ const CANONICAL_OPTION_KEYS = [
 ] as const;
 
 /** Read surfaces whose command also mutates when given one of its mutation options. */
-type HybridReadOutputSurface = "comments" | "notes" | "learnings" | "files" | "docs" | "package-catalog";
+type HybridReadOutputSurface = "comments" | "notes" | "learnings" | "files" | "docs" | "package-catalog" | "package-manage";
 
 const HYBRID_READ_MUTATION_KEYS: Readonly<
   Record<HybridReadOutputSurface, readonly string[]>
@@ -550,6 +550,8 @@ const HYBRID_READ_MUTATION_KEYS: Readonly<
     "scaffold",
     "uninstall",
   ],
+  // Adoption writes managed state before the result exists to shape (pm-bmov36).
+  "package-manage": ["fixManagedState"],
 };
 
 /** Detect shaping controls separately from a renderer-only format selection. */
@@ -661,6 +663,7 @@ const READ_OUTPUT_MUTATION_RETRY_EXAMPLES: Readonly<Record<HybridReadOutputSurfa
   files: ["pm files <id> --add path=<path>", "pm files <id> --output-limit 5"],
   docs: ["pm docs <id> --add path=<path>", "pm docs <id> --output-limit 5"],
   "package-catalog": ["pm package install <source> --project", "pm package catalog --output-limit 5"],
+  "package-manage": ["pm package manage --fix-managed-state --project", "pm package manage --project --output-limit 5"],
 };
 
 /** Annotation commands whose second declared positional is the entry text. */
@@ -1405,7 +1408,8 @@ function applyIncludeProjection(
       isRecord(entry) ? projectRecordFields(entry, rowSelectors) : entry,
     );
     rejectEmptyIncludeProjection(command, result, shaped, rowSelectors);
-    return shaped;
+    // Row-field shaping can drop the owners of nested continuation paths (checks.0.details.rows).
+    return reconcileReadRowContract(shaped);
   }
   // A root selection can drop declared row collections; the row contract then
   // declares only what the delivered envelope still carries (pm-obaoqg).

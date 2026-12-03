@@ -141,8 +141,18 @@ export const PACKAGE_CATALOG_SPELLINGS: ReadonlySet<string> = new Set([
   "package-catalog",
 ]);
 
-/** Every spelling of the package manager read, including the packages root alias (pm-6vk110). */
-const PACKAGE_MANAGE_SPELLINGS: ReadonlySet<string> = new Set(["package manage", "packages manage", "package-manage"]);
+/**
+ * Every spelling of the package manager read: the subcommands, the packages
+ * root alias (pm-6vk110), the extension spelling `--fields` keeps from the
+ * legacy rewrite, and the dashed SDK and MCP action names (pm-bmov36).
+ */
+export const PACKAGE_MANAGE_SPELLINGS: ReadonlySet<string> = new Set([
+  "package manage",
+  "packages manage",
+  "extension manage",
+  "extension-manage",
+  "package-manage",
+]);
 
 /** Lifecycle roots whose read mode is selected by an action flag or a positional action, not by the command path. */
 const LIFECYCLE_ROOTS: ReadonlySet<string> = new Set(["package", "packages", "extension"]);
@@ -150,16 +160,18 @@ const LIFECYCLE_ROOTS: ReadonlySet<string> = new Set(["package", "packages", "ex
 /**
  * The read surface a bare lifecycle root (`pm package --manage`, SDK action
  * `package` with `manage: true`, the `package-manage` alias after it resolves)
- * reads, classified by the verb its handler dispatches (pm-bmov36). An explicit
- * catalog selection keeps precedence, so a catalog flag combined with a
- * mutation verb still reaches the hybrid mutation guard; any other call reads
- * only when dispatch would run `manage` or `catalog`.
+ * reads, classified by the verb its handler dispatches (pm-bmov36). The
+ * catalog flag keeps precedence, so `--catalog` beside a mutation verb still
+ * reaches the hybrid mutation guard; otherwise the call reads only when
+ * dispatch runs `manage` or `catalog`. A positional catalog token is judged
+ * as dispatch judges it: an action flag beside it wins, and the token is
+ * trimmed and case-folded first.
  */
 function resolveLifecycleRootReadSurface(options: Record<string, unknown>): NativeReadOutputSurface | undefined {
+  if (options.catalog === true) return "package-catalog";
   const target = typeof options.target === "string" ? options.target : undefined;
-  // The positional is read the way the handler reads it (trimmed, case-folded), so " Catalog " is the catalog too.
-  if (options.catalog === true || options.action === "catalog" || target?.trim().toLowerCase() === "catalog") return "package-catalog";
-  return resolveDispatchedLifecycleAction(target, options) === "manage" ? "package-manage" : undefined;
+  const action = resolveDispatchedLifecycleAction(target, options);
+  return action === "catalog" ? "package-catalog" : action === "manage" ? "package-manage" : undefined;
 }
 
 /** Resolve native read aliases without consulting request-local extension state. */

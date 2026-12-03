@@ -3188,14 +3188,19 @@ unchanged
 tracker record excluded from npm). To catch a missing declaration in the
 package's own suite, call `assertNoUndeclaredReadSurfaces(activation.commands)`
 after the command tests, for example in `afterAll`. It throws for every command
-`runRegisteredCommandForTest` handled whose runs never changed the tracker
-history and that declares no `read_output`, naming the declaration to add;
-`findUndeclaredReadSurfaces` returns the same findings as data. A run counts as
-evidence only when the harness built the command's SDK from `pmRoot`, or when
-no SDK was available; a run that changed the history clears the command
-whoever built the SDK. Native command paths cannot declare `read_output` and
-are never reported. Pass `{ allow: ["<command>"] }` for a command that writes
-outside the tracker, such as a file export or a network call. Avoid
+`runRegisteredCommandForTest` ran successfully whose runs never changed the
+tracker's history or relationship event streams and that declares no
+`read_output`, naming the declaration to add; `findUndeclaredReadSurfaces`
+returns the same findings as data. A successful run counts as evidence only
+when the harness built the command's SDK from `pmRoot`, or when no SDK was
+available. A run that changed the tracker clears the command whoever built the
+SDK, even when the handler then failed or threw; a failed run that wrote
+nothing proves nothing. Native command paths, and commands bound to a native
+action, cannot declare `read_output` and are never reported. A relationship
+store opened at a custom path is not observed, and concurrent runs against one
+tracker can hide a reader but never report a writer. Pass
+`{ allow: ["<command>"] }` for a command that writes outside the tracker, such
+as a file export or a network call. Avoid
 reserved metadata and prototype property names. The declaration promises a
 read-only handler; writers and undeclared commands keep refusing read controls,
 and native commands/actions retain their existing contracts. A declaration

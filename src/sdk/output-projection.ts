@@ -6,7 +6,7 @@
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { resolvePmCommandOperation } from "./cli-contracts/command-aliases.js";
-import { PACKAGE_CATALOG_SPELLINGS } from "./read-output/surfaces.js";
+import { PACKAGE_CATALOG_SPELLINGS, PACKAGE_MANAGE_SPELLINGS } from "./read-output/surfaces.js";
 
 /** One field group that a richer output projection can restore. */
 export interface OutputProjectionFieldGroup {
@@ -295,8 +295,9 @@ export function isReadRowContract(value: unknown): value is ReadRowContract {
     value.command.trim().length > 0 &&
     READ_ROW_KINDS.has(value.row_kind) &&
     isUniqueNonEmptyStringArray(value.row_keys, true) &&
+    // An empty continuation set is explicit: a projection removed every resumable collection, so none falls back to row_keys.
     (value.continuation_row_keys === undefined ||
-      isUniqueNonEmptyStringArray(value.continuation_row_keys, false)) &&
+      isUniqueNonEmptyStringArray(value.continuation_row_keys, true)) &&
     READ_ROW_FIELD_MODES.has(value.fields) &&
     READ_ROW_TOON_ENCODINGS.has(value.toon_encoding) &&
     (value.row_kind === "collection"
@@ -364,8 +365,6 @@ const READ_RESULT_SENTINEL_KEYS: Readonly<Record<string, readonly string[]>> = {
 /** Lifecycle roots whose read mode (`pm package --catalog`, `--manage`, SDK `options.catalog`/`manage`) is an option. */
 const LIFECYCLE_ROOTS: ReadonlySet<string> = new Set(["package", "packages", "extension"]);
 
-/** Every spelling of the package manager read, by command path or SDK action. */
-const PACKAGE_MANAGE_ROW_SPELLINGS: ReadonlySet<string> = new Set(["package manage", "packages manage", "package-manage"]);
 
 /** The lifecycle action whose result each package row declaration describes; other actions share the details envelope. */
 const PACKAGE_READ_ACTIONS: Readonly<Record<string, string>> = { "package-catalog": "catalog", "package-manage": "manage" };
@@ -383,7 +382,7 @@ function resolveRowContractRoot(command: string): string {
   // (Codex review rounds 9 and 15 of PR #1813, pm-bmov36).
   const spelled = command.replace(/\s+/gu, " ");
   if (PACKAGE_CATALOG_SPELLINGS.has(spelled)) return "package-catalog";
-  if (PACKAGE_MANAGE_ROW_SPELLINGS.has(spelled)) return "package-manage";
+  if (PACKAGE_MANAGE_SPELLINGS.has(spelled)) return "package-manage";
   if (LIFECYCLE_ROOTS.has(spelled)) return spelled;
   const raw = command.split(/\s+/u, 1)[0]!;
   return raw === "graph" || raw.startsWith("list-") || Object.hasOwn(PM_READ_ROW_CONTRACTS, raw)

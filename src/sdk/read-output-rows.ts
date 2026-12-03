@@ -4,6 +4,7 @@
  * Resolves and transforms the row collections declared by universal read
  * envelopes, including dot-delimited nested paths used by graph projections.
  */
+import { PM_READ_ROW_JQ_SELECTOR } from "./output-projection.js";
 
 /** One declared array or object-map row collection in a read envelope. */
 export interface PmReadOutputRowCollection {
@@ -58,8 +59,12 @@ function valueAtPath(
  * resolves to an array or object map leaves `row_keys` and
  * `continuation_row_keys`; a contract left with no collection declares
  * `row_kind: "none"`, an empty `row_keys` and no `jq_selector`, as a read
- * without rows does. Key order is kept, and a contract whose every declared
- * path still resolves is returned untouched with its envelope.
+ * without rows does. A declared continuation set stays declared even when
+ * empty, because an absent one falls back to `row_keys`. When the primary
+ * paths change, the selector becomes the canonical one that reads
+ * `row_keys`, so a custom selector never dereferences a removed collection.
+ * Key order is kept, and a contract whose every declared path still resolves
+ * is returned untouched with its envelope.
  */
 export function reconcileReadRowContract(result: Record<string, unknown>): Record<string, unknown> {
   const contract = result.row_contract;
@@ -68,10 +73,11 @@ export function reconcileReadRowContract(result: Record<string, unknown>): Recor
   const rowKeys = contract.row_keys.filter(present);
   const declaredContinuation = Array.isArray(contract.continuation_row_keys) ? contract.continuation_row_keys : [];
   const continuation = declaredContinuation.filter(present);
-  if (rowKeys.length === contract.row_keys.length && continuation.length === declaredContinuation.length) return result;
+  const rowsChanged = rowKeys.length !== contract.row_keys.length;
+  if (!rowsChanged && continuation.length === declaredContinuation.length) return result;
   const reconciled: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(contract)) {
-    const entry = reconciledRowContractEntry(key, value, rowKeys, continuation);
+    const entry = reconciledRowContractEntry(key, value, rowKeys, continuation, rowsChanged);
     if (entry !== undefined) reconciled[key] = entry;
   }
   return { ...result, row_contract: reconciled };
@@ -84,17 +90,23 @@ function isDeliveredRowCollection(result: Record<string, unknown>, key: unknown)
   return Array.isArray(value) || isRecord(value);
 }
 
-/** One row-contract entry after reconciliation; `undefined` drops it (no continuation paths left, or no selector without rows). */
-function reconciledRowContractEntry(key: string, value: unknown, rowKeys: readonly string[], continuation: readonly string[]): unknown {
+/** One row-contract entry after reconciliation; `undefined` drops it (a selector without rows). */
+function reconciledRowContractEntry(
+  key: string,
+  value: unknown,
+  rowKeys: readonly string[],
+  continuation: readonly string[],
+  rowsChanged: boolean,
+): unknown {
   switch (key) {
     case "row_kind":
       return rowKeys.length > 0 ? "collection" : "none";
     case "row_keys":
       return rowKeys;
     case "continuation_row_keys":
-      return continuation.length > 0 ? continuation : undefined;
+      return continuation;
     case "jq_selector":
-      return rowKeys.length > 0 ? value : undefined;
+      return rowKeys.length === 0 ? undefined : rowsChanged ? PM_READ_ROW_JQ_SELECTOR : value;
     default:
       return value;
   }
