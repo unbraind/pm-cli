@@ -3204,7 +3204,9 @@ an empty directory or changing a directory's mode counts. Only creating the
 changing an existing `runtime/` directory's mode, removing it, or creating
 one the harness cannot read counts. A symbolic link is
 identified by its target as well as by what it reaches, so retargeting it
-counts. A tracker file
+counts, even at a cache path: only a regular file there is exempt. The run
+evidence is attached to the registry at activation, so a test may freeze
+`activation.commands` and still run commands and read findings. A tracker file
 or directory the harness cannot read, and any entry that is neither a file nor
 a directory (a FIFO, socket or device, which it never reads because a read
 could block), counts as changed in every run, so no command run while one

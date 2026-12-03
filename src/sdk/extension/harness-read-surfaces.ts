@@ -52,13 +52,23 @@ interface ReadSurfaceRunEvidence {
 /** Symbol under which the harness keeps its run evidence on a command registry, shared across SDK copies. */
 const READ_SURFACE_RUN_LEDGER = Symbol.for("pm.sdk.testing.readSurfaceRunLedger");
 
-/** The run ledger attached to a command registry, created on first use; non-enumerable, so a spread copy of the registry does not carry it. */
+type LedgerHolder = ExtensionCommandRegistry & { [READ_SURFACE_RUN_LEDGER]?: Map<string, ReadSurfaceRunEvidence> };
+
+/**
+ * Attach an empty run ledger to a registry that has none; non-enumerable, so
+ * a spread copy of the registry does not carry it. Activation calls this
+ * before returning the registry, so a caller may freeze it afterwards. A
+ * registry that cannot take one keeps none, and its runs are not recorded,
+ * which can only hide a reader.
+ */
+export function attachReadSurfaceRunLedger(commands: ExtensionCommandRegistry): void {
+  if ((commands as LedgerHolder)[READ_SURFACE_RUN_LEDGER] !== undefined || !Object.isExtensible(commands)) return;
+  Object.defineProperty(commands, READ_SURFACE_RUN_LEDGER, { value: new Map(), enumerable: false, configurable: true });
+}
+
+/** The run ledger attached to a command registry, or an empty detached one, never created as a side effect of reading. */
 function runLedger(commands: ExtensionCommandRegistry): Map<string, ReadSurfaceRunEvidence> {
-  const holder = commands as ExtensionCommandRegistry & { [READ_SURFACE_RUN_LEDGER]?: Map<string, ReadSurfaceRunEvidence> };
-  if (holder[READ_SURFACE_RUN_LEDGER] === undefined) {
-    Object.defineProperty(holder, READ_SURFACE_RUN_LEDGER, { value: new Map(), enumerable: false, configurable: true });
-  }
-  return holder[READ_SURFACE_RUN_LEDGER]!;
+  return (commands as LedgerHolder)[READ_SURFACE_RUN_LEDGER] ?? new Map();
 }
 
 /**
@@ -141,7 +151,8 @@ async function fingerprintDirectory(pmRoot: string, relative: string): Promise<s
       // runtime/ counts like any directory; trackerStateChanged exempts only its creation by a read.
       return [await fingerprintDirectoryEntry(path.join(pmRoot, child), child), ...(await fingerprintDirectory(pmRoot, child))];
     }
-    if (READ_MAINTAINED_PATHS.some((pattern) => pattern.test(child))) return [];
+    // Only a regular file at a cache path is exempt: a link there is fingerprinted, so retargeting it counts.
+    if (entry.isFile() && READ_MAINTAINED_PATHS.some((pattern) => pattern.test(child))) return [];
     return [await fingerprintEntry(path.join(pmRoot, child), child, entry)];
   }));
   return nested.flat();
@@ -218,6 +229,7 @@ export function recordReadSurfaceRun(
   command: string,
   run: { observed: boolean; mutated: boolean },
 ): void {
+  attachReadSurfaceRunLedger(commands);
   const ledger = runLedger(commands);
   const evidence = ledger.get(command) ?? { runs: 0, observedRuns: 0, mutatingRuns: 0, unobservedRuns: 0 };
   evidence.runs += 1;

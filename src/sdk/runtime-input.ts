@@ -30,7 +30,7 @@ export { normalizeActionName };
 import { EXTENSION_ACTION_FLAG_SELECTORS, resolveDispatchedLifecycleAction } from "./extension/lifecycle-action.js";
 import { dispatchedLifecycleOptions } from "./read-output/surfaces.js";
 import type { PmToolAction } from "./cli-contracts/enum-contracts.js";
-import { canonicalLifecycleAliasOptions, lifecycleAliasPublishedKeys, snakeCaseOptionKey } from "./cli-contracts/lifecycle-alias-contracts.js";
+import { canonicalLifecycleAliasOptions, lifecycleAliasPublishedKeys, lifecycleNestedOptionSupplied, snakeCaseOptionKey } from "./cli-contracts/lifecycle-alias-contracts.js";
 import type { GraphCommandOptions } from "./graph/run.js";
 import type { ListOptions } from "./query/list.js";
 import {
@@ -424,8 +424,9 @@ export function lifecycleAliasOptions(
   const published = LIFECYCLE_ACTIONS.has(resolvedAction) ? lifecycleAliasPublishedKeys(alias) : [];
   if (published.length === 0) return nested;
   const canonical = canonicalLifecycleAliasOptions(alias, nested);
-  const flat = published.filter((key) => args[key] !== undefined && canonical[key] === undefined).map((key) => [key, args[key]]);
-  // Flat values fill only keys the nested options leave undefined, including an explicit undefined.
+  const flat = published.filter((key) => args[key] !== undefined && !lifecycleNestedOptionSupplied(key, canonical)).map((key) => [key, args[key]]);
+  // Flat values fill only keys the nested options leave undefined, including an explicit undefined, under their own
+  // name or a synonym the handler reads (a nested `gh` supplies `github`).
   return { ...canonical, ...Object.fromEntries(flat) };
 }
 
@@ -451,7 +452,8 @@ export function lifecycleAliasHonouredOptionKeys(action: string, args: Record<st
   if (!LIFECYCLE_ACTIONS.has(root)) return [];
   const verb = resolveDispatchedLifecycleAction(readRuntimeTarget(args, nested), dispatchedLifecycleOptions(action, nested));
   const verbKeys = verb === undefined ? [] : (pmToolActionNestedOptionKeys(`${root}-${verb}`) ?? []);
-  return [...lifecycleAliasPublishedKeys(action).map(snakeCaseOptionKey), ...LIFECYCLE_SELECTOR_FLAGS, ...verbKeys];
+  // Dispatch reads a nested target as the operand (readRuntimeTarget), whichever verb runs.
+  return [...lifecycleAliasPublishedKeys(action).map(snakeCaseOptionKey), ...LIFECYCLE_SELECTOR_FLAGS, "target", ...verbKeys];
 }
 
 /** Annotation, linked-artifact and linked-test actions whose handlers read only camelCase option keys. */

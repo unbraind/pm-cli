@@ -297,6 +297,8 @@ describe("mcp nested option-key validation (pm-upi0)", () => {
     // Only the invoked alias's snake_case spellings are renamed by dispatch, so another verb's are still warned.
     expect(detect("pm_run", "package-explore", { options: { explore: false, manage: true, fix_managed_state: true } })).toEqual([expect.stringContaining('"fix_managed_state"')]);
     expect(detect("pm_run", "package-explore", { options: { explore: false, manage: true, fixManagedState: true } })).toEqual([]);
+    // Dispatch reads a nested target as the operand, so it is never called ineffective.
+    expect(detect("pm_run", "package-explore", { options: { explore: false, target: "manage", offline: true, outputRowContract: true } })).toEqual([]);
     // A blank top-level target falls back to the nested one, as dispatch reads it.
     expect(detect("pm_run", "package", { target: " ", options: { target: "manage", outputRowContract: true } })).toEqual([]);
     // A positional target selects the verb when no selector does, as dispatch resolves it.

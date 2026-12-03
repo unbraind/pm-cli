@@ -166,6 +166,7 @@ import {
 } from "../core/extensions/index.js";
 import { PmClient } from "./runtime.js";
 import {
+  attachReadSurfaceRunLedger,
   collectUndeclaredReadSurfaces,
   fingerprintTrackerState,
   trackerStateChanged,
@@ -1086,6 +1087,8 @@ export async function activateExtensionForTest(
     value: activation.renderers,
     enumerable: false,
   });
+  // Attached now, so a caller that freezes the registry can still run its commands and read the findings.
+  attachReadSurfaceRunLedger(activation.commands);
   return activation;
 }
 

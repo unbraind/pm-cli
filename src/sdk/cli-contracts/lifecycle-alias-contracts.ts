@@ -70,6 +70,17 @@ export function lifecycleAliasPublishedKeys(alias: string): string[] {
   return [contract.required, contract.optional].flatMap((keys) => keys ?? []).filter((key) => key !== "target");
 }
 
+/**
+ * Nested keys the lifecycle handler reads as the same operand as a published
+ * key: `gh` supplies the GitHub source exactly as `github` does.
+ */
+const LIFECYCLE_OPTION_SYNONYMS: Readonly<Record<string, readonly string[]>> = Object.freeze({ github: ["gh"] });
+
+/** Whether nested options already supply a published key, under its own name or a synonym the handler reads. */
+export function lifecycleNestedOptionSupplied(key: string, nested: Readonly<Record<string, unknown>>): boolean {
+  return [key, ...(LIFECYCLE_OPTION_SYNONYMS[key] ?? [])].some((name) => nested[name] !== undefined);
+}
+
 /** The snake_case spelling of a camelCase option key. */
 export function snakeCaseOptionKey(key: string): string {
   return key.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`);

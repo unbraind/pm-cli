@@ -591,6 +591,38 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     expect(await fingerprintTrackerState(pmRoot)).toContain("snapshots/history-link->../history:directory");
   });
 
+  it.skipIf(process.platform === "win32")("fingerprints a link at a cache path, which only a regular file there escapes", async () => {
+    const pmRoot = await scratchTracker();
+    await mkdir(path.join(pmRoot, "runtime"), { recursive: true });
+    await writeFile(path.join(pmRoot, "runtime", "a.json"), "{}");
+    await writeFile(path.join(pmRoot, "runtime", "b.json"), "{}");
+    const cache = path.join(pmRoot, "runtime", "metadata-cache.json");
+    await symlink("a.json", cache);
+    const before = await fingerprintTrackerState(pmRoot);
+    await rm(cache);
+    await symlink("b.json", cache);
+    expect(await fingerprintTrackerState(pmRoot)).not.toBe(before);
+  });
+
+  it("keeps running commands and reporting findings after the caller freezes the activation registry", async () => {
+    const activation = await activateProbes();
+    Object.freeze(activation.commands);
+    const pmRoot = await scratchTracker();
+    await expect(runRegisteredCommandForTest(activation.commands, { command: "glossary export", pmRoot })).resolves.toMatchObject({ handled: true });
+    expect(findUndeclaredReadSurfaces(activation.commands).map((finding) => finding.command)).toEqual(["glossary export"]);
+    // Reading the findings of a registry that never ran attaches nothing.
+    const untouched = await activateProbes();
+    expect(findUndeclaredReadSurfaces(untouched.commands)).toEqual([]);
+    // A registry frozen before it could take a ledger records nothing, which can only hide a reader.
+    const frozen = { overrides: [], handlers: [] } as ExtensionCommandRegistry;
+    Object.defineProperty(frozen, Symbol.for("pm.sdk.testing.activatedFlagRegistrations"), {
+      value: { flags: [], commands: [{ name: "glossary", command: "glossary resolve" }] },
+    });
+    Object.freeze(frozen);
+    recordReadSurfaceRun(frozen, "glossary resolve", { observed: true, mutated: false });
+    expect(findUndeclaredReadSurfaces(frozen)).toEqual([]);
+  });
+
   it.skipIf(process.platform === "win32")("never reads a FIFO, which could block: it is unobserved", async () => {
     const pmRoot = await scratchTracker();
     const fifo = path.join(pmRoot, "runtime", "events.pipe");
