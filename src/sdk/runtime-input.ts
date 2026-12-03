@@ -391,28 +391,33 @@ function declaredContractActionOptionKeys(action: string): readonly string[] {
 const LIFECYCLE_ACTIONS: ReadonlySet<string> = new Set(["extension", "package"]);
 
 /**
- * The flat parameters a lifecycle alias's strict contract publishes
- * (`extension-doctor`'s `fixManagedState`, `extension-describe`'s `markdown`),
- * picked for the options the extension and package handlers read. Those
- * handlers read nothing else but the target, so before this a published flat
- * key was accepted and silently ignored, and read-output admission could not
- * see a flat `fixManagedState` beside `outputLimit` (pm-yjjo4l, pm-bmov36). A
- * nested option, in either spelling, wins over its flat form; the target
- * stays an operand.
+ * The options a lifecycle alias dispatches with, beneath the alias's own
+ * verb: every parameter its strict contract publishes
+ * (`extension-doctor`'s `fixManagedState`, `extension-describe`'s `markdown`)
+ * taken from its flat form unless the nested options carry it, and a nested
+ * snake_case spelling (`fix_managed_state`) renamed to the camelCase key the
+ * handler reads. The extension and package handlers read nothing else but the
+ * target, so before this a published flat key, or a nested snake_case one,
+ * was accepted and silently ignored, and read-output admission could not see
+ * it beside `outputLimit` (pm-yjjo4l, pm-bmov36). Other actions keep their
+ * nested options unchanged; the target stays an operand.
  */
-export function lifecycleAliasFlatOptions(
+export function lifecycleAliasOptions(
   alias: string,
   resolvedAction: string,
   args: Record<string, unknown>,
   nested: Record<string, unknown>,
 ): Record<string, unknown> {
-  const contract = LIFECYCLE_ACTIONS.has(resolvedAction) && Object.hasOwn(PM_TOOL_ACTION_PARAMETER_CONTRACTS, alias)
-    ? PM_TOOL_ACTION_PARAMETER_CONTRACTS[alias as PmToolAction]
-    : undefined;
-  const published = [...(contract?.required ?? []), ...(contract?.optional ?? [])].filter((key) => key !== "target");
-  return Object.fromEntries(
-    published.filter((key) => args[key] !== undefined && !nestedOptionPresent(nested, key)).map((key) => [key, args[key]]),
-  );
+  if (!LIFECYCLE_ACTIONS.has(resolvedAction) || !Object.hasOwn(PM_TOOL_ACTION_PARAMETER_CONTRACTS, alias)) return nested;
+  const contract = PM_TOOL_ACTION_PARAMETER_CONTRACTS[alias as PmToolAction];
+  const published = [contract.required, contract.optional].flatMap((keys) => keys ?? []).filter((key) => key !== "target");
+  const canonical = { ...nested };
+  for (const key of published) {
+    const snakeKey = key.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`);
+    if (canonical[key] === undefined && canonical[snakeKey] !== undefined) canonical[key] = canonical[snakeKey];
+  }
+  const flat = published.filter((key) => args[key] !== undefined && canonical[key] === undefined).map((key) => [key, args[key]]);
+  return { ...Object.fromEntries(flat), ...canonical };
 }
 
 /** Annotation, linked-artifact and linked-test actions whose handlers read only camelCase option keys. */

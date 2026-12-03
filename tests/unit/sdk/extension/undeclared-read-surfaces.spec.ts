@@ -264,13 +264,18 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
       "runtime/history-event-index-repair-deferred",
       "runtime/history-stream-summary.json",
       "runtime/graph-cache.json",
+      "runtime/metadata-cache-delta.json",
+      "runtime/metadata-query-index.sqlite",
+      "runtime/metadata-query-index.sqlite-shm",
+      "runtime/context-signals.json",
+      "runtime/extension-update-observations.json",
     ];
     for (const scratch of [...readMaintained, "extensions/glossary/node_modules/dep/index.js", ".git/HEAD"]) {
       await write(scratch);
       expect(await fingerprintTrackerState(pmRoot), scratch).toBe(before);
     }
     // Anything else under runtime/ counts, so an unlisted cache can only hide a reader.
-    for (const durable of ["runtime/workspace-snapshots/baseline/manifest.json", "runtime/graph-audit-baseline.json", "runtime/session.json", "runtime/some-future-cache.json", "issues/pm-a.toon", "relationships/events.jsonl", "settings.json"]) {
+    for (const durable of ["runtime/workspace-snapshots/baseline/manifest.json", "runtime/graph-audit-baseline.json", "runtime/session.json", "runtime/some-future-cache.json", "runtime/metadata-cache-policy.json", "runtime/metadata-cache.feedface.json", "runtime/context-signals-custom.json", "issues/pm-a.toon", "relationships/events.jsonl", "settings.json"]) {
       const previous = await fingerprintTrackerState(pmRoot);
       await write(durable);
       expect(await fingerprintTrackerState(pmRoot), durable).not.toBe(previous);

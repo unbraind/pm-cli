@@ -56,24 +56,28 @@ function runLedger(commands: ExtensionCommandRegistry): Map<string, ReadSurfaceR
 }
 
 /**
- * Tracker files that pm reads maintain themselves: rebuildable caches
- * (metadata, graph queries, the history stream summary, the history event
- * index with its SQLite side files and repair backoff marker), context ranking
- * signals and the context usage log. A change confined to these is not
- * evidence of a write. Every other file under the tracker root counts,
- * including the rest of `runtime/` (a saved graph audit baseline, workspace
- * snapshots, session state), so a cache missing from this list can only hide a
- * reader, never report a writer.
+ * Tracker files that pm reads maintain themselves, matched by their exact
+ * names: rebuildable caches (metadata caches and their 16-hex context shards,
+ * the metadata query index, graph queries, the history stream summary, the
+ * history event index with its SQLite side files and repair backoff marker),
+ * context ranking signals, the context usage log, and the package update
+ * observations an online `package manage` read records. A change confined to
+ * these is not evidence of a write. Every other file under the tracker root
+ * counts, including the rest of `runtime/` (a saved graph audit baseline,
+ * workspace snapshots, session state, a file a handler names like a cache), so
+ * a cache missing from this list can only hide a reader, never report a writer.
  */
 const READ_MAINTAINED_PATHS: readonly RegExp[] = [
-  /^runtime\/metadata-cache[^/]*\.json$/u,
-  /^runtime\/context-signals-[^/]+\.json$/u,
+  /^runtime\/metadata-cache(?:-(?:bodies|collections|delta|manifest))?(?:\.[0-9a-f]{16})?\.json$/u,
+  /^runtime\/metadata-query-index\.sqlite(?:-wal|-shm|-journal)?$/u,
+  /^runtime\/context-signals(?:-(?:context|next))?\.json$/u,
   /^runtime\/context-usage\.jsonl$/u,
   /^runtime\/history-drift-cache\.json$/u,
   /^runtime\/history-event-index\.sqlite(?:-wal|-shm|-journal)?$/u,
   /^runtime\/history-event-index-repair-deferred$/u,
   /^runtime\/history-stream-summary\.json$/u,
   /^runtime\/graph-cache\.json$/u,
+  /^runtime\/extension-update-observations\.json$/u,
 ];
 
 /** Installed dependency trees, which only package installs change, and those also change manifests and managed state. */

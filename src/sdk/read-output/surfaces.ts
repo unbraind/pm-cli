@@ -7,6 +7,7 @@
  */
 import { PM_READ_OUTPUT_SURFACES } from "./options.js";
 import { resolveDispatchedLifecycleAction } from "../extension/lifecycle-action.js";
+import { SDK_ACTION_ALIASES } from "../runtime-action-aliases.js";
 
 /** Native read surface named by the universal output contract. */
 type NativeReadOutputSurface = (typeof PM_READ_OUTPUT_SURFACES)[number];
@@ -175,36 +176,34 @@ function resolveLifecycleRootReadSurface(options: Record<string, unknown>): Nati
 }
 
 /**
- * The lifecycle flag each dashed SDK and MCP alias sets beneath the caller's
- * options, as SDK dispatch applies it before the handler runs, so
- * `extension-manage` with `{ manage: false, catalog: true }` is the catalog
- * read dispatch performs. The space-delimited CLI subcommands force their
- * verb instead and stay classified by spelling.
+ * The default options SDK dispatch gives a lifecycle alias (`extension-doctor`
+ * selects `doctor`, `package-catalog` selects `catalog`), read from the alias
+ * table dispatch itself uses, or `undefined` for any other command.
  */
-const DASHED_LIFECYCLE_READ_ALIASES: Readonly<Record<string, "manage" | "catalog">> = {
-  "package-manage": "manage",
-  "extension-manage": "manage",
-  "package-catalog": "catalog",
-  "extension-catalog": "catalog",
-};
+function lifecycleAliasDefaults(normalizedCommand: string): Readonly<Record<string, unknown>> | undefined {
+  const alias = Object.hasOwn(SDK_ACTION_ALIASES, normalizedCommand) ? SDK_ACTION_ALIASES[normalizedCommand]! : undefined;
+  return alias !== undefined && (alias.action === "extension" || alias.action === "package") ? alias.options : undefined;
+}
 
 /**
- * The options a lifecycle call dispatches with: a dashed alias's verb beneath
- * the caller's options, as SDK alias resolution applies it. Surface resolution
- * and the hybrid mutation guard both read this, so the public helpers judge a
- * dashed alias the way a dispatched call is judged. Other commands keep their
- * options.
+ * The options a lifecycle call dispatches with: a dashed alias's default verb
+ * beneath the caller's options, as SDK alias resolution applies it, so a call
+ * is classified by the verb left after caller overrides (`extension-doctor`
+ * with `{ doctor: false, manage: true }` reads installed package state).
+ * Surface resolution and the hybrid mutation guard both read this, so the
+ * public helpers judge a dashed alias the way a dispatched call is judged.
+ * The space-delimited CLI subcommands force their verb instead and stay
+ * classified by spelling. Other commands keep their options.
  */
 export function dispatchedLifecycleOptions(normalizedCommand: string, options: Record<string, unknown>): Record<string, unknown> {
-  return Object.hasOwn(DASHED_LIFECYCLE_READ_ALIASES, normalizedCommand)
-    ? { [DASHED_LIFECYCLE_READ_ALIASES[normalizedCommand]!]: true, ...options }
-    : options;
+  const defaults = lifecycleAliasDefaults(normalizedCommand);
+  return defaults === undefined ? options : { ...defaults, ...options };
 }
 
 /** Resolve native read aliases without consulting request-local extension state. */
 export function resolveNativeReadOutputSurface(normalizedCommand: string, options: Record<string, unknown> = {}): NativeReadOutputSurface | undefined {
   if (LIFECYCLE_ROOTS.has(normalizedCommand)) return resolveLifecycleRootReadSurface(options);
-  if (Object.hasOwn(DASHED_LIFECYCLE_READ_ALIASES, normalizedCommand)) {
+  if (lifecycleAliasDefaults(normalizedCommand) !== undefined) {
     return resolveLifecycleRootReadSurface(dispatchedLifecycleOptions(normalizedCommand, options));
   }
   const root = PACKAGE_CATALOG_SPELLINGS.has(normalizedCommand)

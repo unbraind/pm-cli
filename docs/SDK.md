@@ -3191,9 +3191,11 @@ after the command tests, for example in `afterAll`. It throws for every command
 `runRegisteredCommandForTest` ran successfully whose runs never changed the
 tracker and that declares no `read_output`, naming the declaration to add. A
 change means any file under the tracker root other than the caches pm reads
-maintain themselves (metadata caches, context signals and usage, the history
-drift cache, event index and stream summary, the graph query cache) and
-installed `node_modules` and `.git` trees. Everything else counts, including
+maintain themselves, matched by exact name (metadata caches and their context
+shards, the metadata query index, context signals and usage, the history drift
+cache, event index and stream summary, the graph query cache, and the package
+update observations an online `package manage` records) and installed
+`node_modules` and `.git` trees. Everything else counts, including
 the rest of `runtime/` (workspace snapshots, a saved graph audit baseline,
 session state), so a cache missing from that list can only hide a reader,
 never report a writer; `findUndeclaredReadSurfaces`

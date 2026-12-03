@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { SDK_ACTION_ALIASES } from "../../../../src/sdk/runtime-action-aliases.js";
 import { PM_TOOL_ACTION_PARAMETER_CONTRACTS } from "../../../../src/sdk/cli-contracts/tool-schema.js";
-import { lifecycleAliasFlatOptions } from "../../../../src/sdk/runtime-input.js";
+import { lifecycleAliasOptions } from "../../../../src/sdk/runtime-input.js";
 import { runAction } from "../../../../src/sdk/runtime.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
@@ -21,17 +21,21 @@ describe("lifecycle alias flat options (pm-yjjo4l)", () => {
     for (const [alias, definition] of lifecycleAliases) {
       const published = [...(contracts[alias]!.required ?? []), ...(contracts[alias]!.optional ?? [])].filter((key) => key !== "target");
       const args = Object.fromEntries([...published, "target"].map((key) => [key, `flat-${key}`]));
-      expect(lifecycleAliasFlatOptions(alias, definition.action, args, {}), alias).toEqual(Object.fromEntries(published.map((key) => [key, `flat-${key}`])));
+      expect(lifecycleAliasOptions(alias, definition.action, args, {}), alias).toEqual(Object.fromEntries(published.map((key) => [key, `flat-${key}`])));
     }
   });
 
-  it("lets a nested option in either spelling win, and picks nothing for other aliases", () => {
+  it("lets a nested option win in either spelling, renaming snake_case to the key the handler reads", () => {
     // offline is not published for doctor, so it is left to the generic hoisting rules.
     const args = { fixManagedState: true, detail: true, offline: true };
-    expect(lifecycleAliasFlatOptions("extension-doctor", "extension", args, { fixManagedState: false })).toEqual({ detail: true });
-    expect(lifecycleAliasFlatOptions("extension-doctor", "extension", args, { fix_managed_state: false })).toEqual({ detail: true });
-    expect(lifecycleAliasFlatOptions("list-open", "list", { limit: 1 }, {})).toEqual({});
-    expect(lifecycleAliasFlatOptions("extension-unknown", "extension", args, {})).toEqual({});
+    expect(lifecycleAliasOptions("extension-doctor", "extension", args, { fixManagedState: false })).toEqual({ detail: true, fixManagedState: false });
+    expect(lifecycleAliasOptions("extension-doctor", "extension", args, { fix_managed_state: false })).toEqual({ detail: true, fix_managed_state: false, fixManagedState: false });
+    // An explicit camelCase key wins over its snake_case spelling.
+    expect(lifecycleAliasOptions("extension-doctor", "extension", {}, { fixManagedState: true, fix_managed_state: false })).toEqual({ fixManagedState: true, fix_managed_state: false });
+    // Other actions keep their nested options unchanged.
+    const nested = { limit: 2, fix_managed_state: true };
+    expect(lifecycleAliasOptions("list-open", "list", { limit: 1 }, nested)).toBe(nested);
+    expect(lifecycleAliasOptions("extension-unknown", "extension", args, nested)).toBe(nested);
   });
 
   it("delivers a flat fixManagedState to the handler and lets admission refuse it beside output controls", async () => {
@@ -44,6 +48,12 @@ describe("lifecycle alias flat options (pm-yjjo4l)", () => {
       await expect(runAction({ action: "extension-manage", fixManagedState: true, offline: true, outputLimit: 1, ...scope })).rejects.toMatchObject({
         context: { code: "read_output_mutation_conflict", details: { surface: "package-manage", mutation_options: ["fixManagedState"] } },
       });
+      // A nested snake_case spelling reaches admission and the handler, over a flat false.
+      await expect(runAction({ action: "package-manage", fixManagedState: false, options: { fix_managed_state: true }, offline: true, outputLimit: 1, ...scope })).rejects.toMatchObject({
+        context: { code: "read_output_mutation_conflict" },
+      });
+      const snake = (await runAction({ action: "package-doctor", options: { fix_managed_state: true }, offline: true, ...scope })) as { details: { managed_state_fix: { requested: boolean } } };
+      expect(snake.details.managed_state_fix.requested).toBe(true);
     });
   });
 });

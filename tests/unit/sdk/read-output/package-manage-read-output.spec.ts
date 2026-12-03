@@ -177,6 +177,26 @@ describe("package manage read output (pm-bmov36)", () => {
     expect((comments.comments as unknown[]).length).toBe(100);
     // An option set to false is a read, as admission judges it.
     expect(typeof (attachReadOutputContracts("package manage", { fixManagedState: false }, large()) as { next_cursor?: string }).next_cursor).toBe("string");
+    // So is an empty list: files --add with nothing to add lists, and admission accepts its controls.
+    const files = { id: "pm-a", files: Array.from({ length: 100 }, (_, index) => ({ path: `src/${"p".repeat(1500)}-${index}.ts`, scope: "project" })) };
+    expect(typeof (attachReadOutputContracts("files", { add: [] }, files) as { next_cursor?: string }).next_cursor).toBe("string");
+    expect(() => validateReadOutputOptions("files", { add: [], outputLimit: "1" })).not.toThrow();
+    expect(() => validateReadOutputOptions("files", { add: ["src/a.ts"], outputLimit: "1" })).toThrow(expect.objectContaining({ context: expect.objectContaining({ code: "read_output_mutation_conflict" }) }));
+  });
+
+  it("classifies every lifecycle alias by the verb left after caller overrides, and binds the rows of the mode it reads", () => {
+    expect(resolveReadOutputSurface("extension-doctor", { doctor: false, manage: true })).toBe("package-manage");
+    expect(resolveReadOutputSurface("package-explore", { explore: false, catalog: true })).toBe("package-catalog");
+    expect(resolveReadOutputSurface("extension-doctor")).toBeUndefined();
+    expect(resolveReadOutputSurface("package-install", { install: true })).toBeUndefined();
+    expect(() => validateReadOutputOptions("extension-doctor", { doctor: false, manage: true, outputRowContract: true })).not.toThrow();
+    expect(() => validateReadOutputOptions("extension-doctor", { doctor: false, manage: true, fixManagedState: true, outputLimit: "1" })).toThrow(
+      expect.objectContaining({ context: expect.objectContaining({ code: "read_output_mutation_conflict" }) }),
+    );
+    // An overridden catalog alias that runs manage binds the manage rows, so the limit applies.
+    const bounded = attachReadOutputContracts("package-catalog", { catalog: false, manage: true, outputLimit: "1", outputRowContract: true }, manageResult()) as Record<string, unknown>;
+    expect((bounded.details as { extensions: unknown[] }).extensions).toEqual([{ name: "calendar" }]);
+    expect(bounded.row_contract).toMatchObject({ command: "package-manage", row_keys: ["details.extensions"] });
   });
 
   it("binds the manage declaration only to a result the manage action produced", () => {

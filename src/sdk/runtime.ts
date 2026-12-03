@@ -35,7 +35,7 @@ import type { GlobalOptions } from "../core/shared/command-types.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { asRecordClone } from "../core/shared/primitives.js";
-import { HOISTED_ACTION_OPTION_KEYS, lifecycleAliasFlatOptions, readDispatchSubcommand } from "./runtime-input.js";
+import { HOISTED_ACTION_OPTION_KEYS, lifecycleAliasOptions, readDispatchSubcommand } from "./runtime-input.js";
 import { assertMutationOptionBag } from "./runtime/mutation-value-validation.js";
 export { withCliMutationInput, withLiteralMutationInput } from "./lifecycle/cli-input.js";
 import { createAsyncReadWriteGate } from "../core/shared/serial-queue.js";
@@ -3100,8 +3100,7 @@ function resolveSdkActionInput(args: PmActionInput): {
   const action = alias?.action ?? normalizedAction;
   const resolvedArgs: Record<string, unknown> = { ...args, action };
   if (alias?.options !== undefined) {
-    const nested = asRecordClone(args.options);
-    resolvedArgs.options = { ...alias.options, ...lifecycleAliasFlatOptions(normalizedAction, action, args, nested), ...nested };
+    resolvedArgs.options = { ...alias.options, ...lifecycleAliasOptions(normalizedAction, action, args, asRecordClone(args.options)) };
   }
   if (action === "package") {
     resolvedArgs.options = {

@@ -561,12 +561,18 @@ const HYBRID_READ_MUTATION_KEYS: Readonly<
  * beside any of them, and finalization never pages such a call as a read (a
  * cursor from it could only be replayed with the option admission refuses), so
  * both read this one predicate (pm-bmov36). Empty for a plain read and for
- * every surface that never writes.
+ * every surface that never writes; an empty list value is a read, as the
+ * linked-artifact handlers treat it.
  */
 export function hybridReadMutationOptions(surface: string, options: Record<string, unknown>): string[] {
   return Object.hasOwn(HYBRID_READ_MUTATION_KEYS, surface)
-    ? HYBRID_READ_MUTATION_KEYS[surface as HybridReadOutputSurface].filter((key) => options[key] !== undefined && options[key] !== false)
+    ? HYBRID_READ_MUTATION_KEYS[surface as HybridReadOutputSurface].filter((key) => requestsMutation(options[key]))
     : [];
+}
+
+/** Whether a mutation option's value asks for a write: unset, `false` and an empty list (`files --add` with nothing to add lists) do not. */
+function requestsMutation(value: unknown): boolean {
+  return value !== undefined && value !== false && !(Array.isArray(value) && value.length === 0);
 }
 
 /** Detect shaping controls separately from a renderer-only format selection. */

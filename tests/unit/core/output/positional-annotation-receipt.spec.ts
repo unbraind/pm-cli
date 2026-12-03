@@ -1,0 +1,33 @@
+/**
+ * pm-bmov36: CLI admission folds positional annotation text into `add`
+ * (`pm comments pm-a "text"`), and output finalization folds it the same way,
+ * so both spellings of the write are delivered as a whole mutation receipt
+ * instead of a read page whose cursor admission would refuse.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { setActiveCommandContext } from "../../../../src/core/extensions/index.js";
+import { formatOutput } from "../../../../src/core/output/output.js";
+
+const receipt = { id: "pm-a", comments: Array.from({ length: 60 }, (_, index) => ({ text: `c${index} ${"x".repeat(1500)}` })) };
+
+function finalize(args: string[], options: Record<string, unknown> = {}): { comments: unknown[]; next_cursor?: string } {
+  setActiveCommandContext({ command: "comments", args, options, pm_root: "/nonexistent-pm-root" });
+  return JSON.parse(formatOutput(receipt, { command: "comments", json: true })) as { comments: unknown[]; next_cursor?: string };
+}
+
+describe("positional annotation receipts (pm-bmov36)", () => {
+  afterEach(() => setActiveCommandContext(null));
+
+  it("delivers the positional and --add spellings of a write whole", () => {
+    for (const delivered of [finalize(["pm-a", "new comment"]), finalize(["pm-a"], { add: "new comment" })]) {
+      expect(delivered.comments).toHaveLength(60);
+      expect(delivered.next_cursor).toBeUndefined();
+    }
+  });
+
+  it("still pages a listing, which carries no text", () => {
+    const listing = finalize(["pm-a"]);
+    expect(listing.comments.length).toBeLessThan(60);
+    expect(typeof listing.next_cursor).toBe("string");
+  });
+});

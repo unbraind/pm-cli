@@ -1424,7 +1424,8 @@ export function attachReadOutputContracts(
   // package-catalog row declaration, as read-output admission resolves them (pm-pe2llr).
   // The row resolver binds package-catalog only to a result the catalog action produced.
   const nativeSurface = resolveNativeReadOutputSurface((command ?? "").trim().toLowerCase(), options);
-  const rowCommand = nativeSurface === "package-catalog" ? "package-catalog" : command;
+  // Both lifecycle read modes bind by the resolved surface, so an overridden dashed alias binds the rows it reads.
+  const rowCommand = nativeSurface === "package-catalog" || nativeSurface === "package-manage" ? nativeSurface : command;
   const disclosedResult = attachOutputOmissionReceipt(rowCommand, attachExtensionReadOutputRows(command ?? "", result));
   if (typeof disclosedResult !== "object" || disclosedResult === null || Array.isArray(disclosedResult)) {
     propagateContextUsageServingReceipt(result, disclosedResult);

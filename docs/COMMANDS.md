@@ -161,9 +161,11 @@ the same surface: `pm package manage`, `pm extension manage` (including the
 `pm packages` and `pm extension`, the SDK `package-manage` and
 `extension-manage` aliases in their nested and flat forms, and
 `PmClient.run("package", { target: "manage" })`. A call is classified by the
-lifecycle verb its handler runs: a dashed alias applies its verb beneath the
-caller's options, so `package-manage` options that select the catalog read the
-catalog, an action flag beats a positional `catalog` token
+lifecycle verb its handler runs: every dashed lifecycle alias applies its
+default verb beneath the caller's options, as SDK dispatch does, so
+`package-manage` options that select the catalog read the catalog and
+`extension-doctor` with `{ doctor: false, manage: true }` reads installed
+package state, an action flag beats a positional `catalog` token
 (`{ target: "catalog", manage: true }` reads the manager), and a verb that
 only writes or diagnoses (`--install`, `--doctor`) still refuses the controls.
 `--fix-managed-state` adopts unmanaged packages, a write, so every manage
