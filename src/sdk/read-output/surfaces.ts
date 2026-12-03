@@ -8,6 +8,7 @@
 import { PM_READ_OUTPUT_SURFACES } from "./options.js";
 import { resolveDispatchedLifecycleAction } from "../extension/lifecycle-action.js";
 import { SDK_ACTION_ALIASES } from "../runtime-action-aliases.js";
+import { canonicalLifecycleAliasOptions } from "../cli-contracts/lifecycle-alias-contracts.js";
 
 /** Native read surface named by the universal output contract. */
 type NativeReadOutputSurface = (typeof PM_READ_OUTPUT_SURFACES)[number];
@@ -187,7 +188,8 @@ function lifecycleAliasDefaults(normalizedCommand: string): Readonly<Record<stri
 
 /**
  * The options a lifecycle call dispatches with: a dashed alias's default verb
- * beneath the caller's options, as SDK alias resolution applies it, so a call
+ * beneath the caller's options, with each published key's nested snake_case
+ * spelling renamed as SDK alias resolution renames it, so a call
  * is classified by the verb left after caller overrides (`extension-doctor`
  * with `{ doctor: false, manage: true }` reads installed package state).
  * Surface resolution and the hybrid mutation guard both read this, so the
@@ -197,7 +199,7 @@ function lifecycleAliasDefaults(normalizedCommand: string): Readonly<Record<stri
  */
 export function dispatchedLifecycleOptions(normalizedCommand: string, options: Record<string, unknown>): Record<string, unknown> {
   const defaults = lifecycleAliasDefaults(normalizedCommand);
-  return defaults === undefined ? options : { ...defaults, ...options };
+  return defaults === undefined ? options : { ...defaults, ...canonicalLifecycleAliasOptions(normalizedCommand, options) };
 }
 
 /** Resolve native read aliases without consulting request-local extension state. */

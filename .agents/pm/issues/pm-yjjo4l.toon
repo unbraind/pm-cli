@@ -6,10 +6,10 @@ status: open
 priority: 2
 tags[4]: agent-ux,contracts,mcp,parity
 created_at: "2026-11-07T22:53:23.581Z"
-updated_at: "2026-12-03T10:57:26.900Z"
+updated_at: "2026-12-03T11:57:55.021Z"
 author: "harness:claude-code"
 estimated_minutes: 240
-acceptance_criteria: "A generic parity harness drives every PM_TOOL_ACTION_PARAMETER_CONTRACTS action through tools/call with each declared optional parameter flat, nested camelCase and nested snake_case, and asserts the same effect or a declared exemption with a reason; pm_history honors flat limit, compact, full and the other declared keys the way the nested form does; a nested snake_case declared key (package-upgrade dry_run) is renamed to the camelCase key its handler reads instead of suppressing the flat key; Hoisting is derived from the contract for every action whose handler reads options, and the harness fails when a new declared parameter is dropped"
+acceptance_criteria: "A generic parity harness drives every PM_TOOL_ACTION_PARAMETER_CONTRACTS action through tools/call with each declared optional parameter flat, nested camelCase and nested snake_case, and asserts the same effect or a declared exemption with a reason; pm_history honors flat limit, compact, full and the other declared keys the way the nested form does; a nested snake_case declared key (package-upgrade dry_run) is renamed to the camelCase key its handler reads instead of suppressing the flat key; Hoisting is derived from the contract for every action whose handler reads options, and the harness fails when a new declared parameter is dropped; A nested option explicitly set to undefined never removes a hoisted flat value for any action (list outputBudget keeps its bound); The MCP unknown-option warning accepts exactly the nested spellings dispatch honours, read from the dispatch mapping, including snake_case universal read-output controls; Every strict SDK/MCP contract key has an SDK effect or is removed from the strict contract: package-describe and extension-describe markdown/output are implemented for SDK callers or dropped"
 parent: pm-5k4v
 risk: medium
 confidence: high
@@ -25,7 +25,7 @@ dependencies[7]{id,kind,created_at,author,source_kind,author_source}:
   pm-upi0,related,"2026-11-07T22:53:23.581Z","harness:claude-code","cli:create:dep",detected
   pm-wsqxwb,discovered_from,"2026-11-07T22:53:23.581Z","harness:claude-code","cli:create:dep",detected
   pm-bmov36,related,"2026-12-03T09:22:01.755Z","harness:claude-code","cli:update:dep",detected
-comments[3]:
+comments[4]:
   - created_at: "2026-11-08T18:17:51.770Z"
     author: "harness:claude-code"
     text: "Scope note from the CodeRabbit review of PR 1688. runAction with output_include at the top level and note-edit arguments in options drops the top-level control before validateReadOutputOptions runs. The edit is then written without the read_output_mutation_conflict refusal, and the control is ignored, never applied. This is the same declared-flat-parameter class as pm_history's flat limit; the generic parity harness this item specifies should cover the universal output controls too."
@@ -36,6 +36,9 @@ comments[3]:
   - created_at: "2026-12-03T10:57:25.364Z"
     author: "harness:claude-code"
     text: "Codex review round 5 on PR #1815 found two more cases.\n\nFixed in PR #1815 (lifecycle slice): the MCP unknown-option warning called an honoured nested snake_case lifecycle key ineffective. For example, pm_run package-manage with options.fix_managed_state was honoured, yet the response warned \"has no effect\". The warning now accepts the snake_case spellings from lifecycleAliasNestedSpellings, which reads the same published-key mapping as lifecycleAliasOptions.\n\nStill open here (generic hoisting, outside the lifecycle slice): optionsWithAuthor treats a nested snake_case spelling as present (nestedOptionPresent), suppressing the flat key, but most handlers read only camelCase. Verified: optionsWithAuthor({ action: \"upgrade\", dryRun: false, options: { dry_run: true } }, \"upgrade\") yields { dry_run: true } with no dryRun, so runUpgrade (governance/upgrade.ts) runs live. The MCP warning does flag dry_run as having no effect, so the drop is disclosed, not silent. The generic fix is the one PR #1815 applied to lifecycle aliases: rename a nested snake_case declared key to camelCase (as camelCaseDeclaredOptions already does for annotation actions), so suppression and reading agree. The parity harness in the AC should drive both nested spellings.\n"
+  - created_at: "2026-12-03T11:57:29.861Z"
+    author: "harness:claude-code"
+    text: "Codex review round 6 on PR #1815 found two more generic gaps that fall to this item. Both were verified on a non-lifecycle action, so neither is lifecycle-specific:\n\n1. A nested explicit undefined drops a hoisted flat value: optionsWithAuthor({ action: \"list\", outputBudget: 1, options: { outputBudget: undefined } }, \"list\") returns {} and the bound disappears (flat alone gives { outputBudget: 1 }). nestedOptionPresent treats undefined as absent, but the merge then spreads baseOptions over the hoisted values. Lifecycle aliases already fill an explicitly undefined nested key from the flat value (PR #1815); the generic merge needs the same rule.\n\n2. The MCP unknown-option warning flags the nested snake_case spelling of universal read-output controls (pm_list and pm_deps with options.output_budget) as \"has no effect\". Codex reports runtime honours that spelling for package-manage. Accepted spellings should come from the one mapping dispatch applies.\n\nAlso folded in (pre-existing contract fidelity): the describe aliases (extension-describe, package-describe) publish markdown and output in their strict SDK/MCP contracts, but only the CLI wrapper implements them. runAction({ action: \"package-describe\", markdown: true }) returns the same structured result as the default call. Either drop the CLI-only keys from the strict contract or implement a Markdown result for SDK/MCP callers. PR #1815 removed markdown from the conformance doc's example and states the gap there.\n"
 files[4]{path,scope}:
   docs/SDK_ACTION_CONFORMANCE.md,project
   src/mcp/server.ts,project

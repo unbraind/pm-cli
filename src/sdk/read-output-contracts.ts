@@ -10,6 +10,7 @@ import {
   PM_READ_OUTPUT_SURFACES,
 } from "./read-output/options.js";
 import { resolvePmHistoryOperation } from "./cli-contracts/command-aliases.js";
+import { resolveFilesActionRoute } from "./runtime/files-route.js";
 import { resolveExtensionOutputCommand } from "./read-output/extension.js";
 import {
   BEHAVIOR_PRESERVING_MIGRATION_HINTS,
@@ -567,9 +568,24 @@ const HYBRID_READ_MUTATION_KEYS: Readonly<
  */
 export function hybridReadMutationOptions(surface: string, options: Record<string, unknown>): string[] {
   if (!Object.hasOwn(HYBRID_READ_MUTATION_KEYS, surface)) return [];
+  if (surface === "files") return filesMutationOptions(options);
   // The package handler selects a lifecycle flag only when it is literally true.
   const requests = LIFECYCLE_FLAG_SURFACES.has(surface) ? (value: unknown) => value === true : requestsMutation;
   return HYBRID_READ_MUTATION_KEYS[surface as HybridReadOutputSurface].filter((key) => requests(options[key]));
+}
+
+/**
+ * The mutation options a `files` call runs, by the branch the handler takes: a
+ * lookup writes nothing, discovery writes only for a literal `apply: true`, and
+ * the linked-file branch is judged by its keys. The CLI's `files discover`
+ * subcommand carries no `discover` option, so it is judged on the last branch,
+ * where `apply` still counts.
+ */
+function filesMutationOptions(options: Record<string, unknown>): string[] {
+  const route = resolveFilesActionRoute(options);
+  if (route === "lookup") return [];
+  if (route === "discover") return options.apply === true ? ["apply"] : [];
+  return HYBRID_READ_MUTATION_KEYS.files.filter((key) => requestsMutation(options[key]));
 }
 
 /** Hybrid surfaces whose mutation options are lifecycle flags (`fixManagedState`, `install`), read as booleans. */

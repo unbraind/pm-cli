@@ -7,6 +7,7 @@
  * consumers from a single source of truth.
  */
 import { normalizeUniqueStringList } from "./string-lists.js";
+import { managedLifecycleAliasSchemaContracts } from "./lifecycle-alias-contracts.js";
 import {
   PM_EXPECT_HASH_ACTIONS,
   PM_EXPECT_HASH_CONDITIONAL_ACTIONS,
@@ -498,47 +499,7 @@ function managedLifecycleSchemaContracts(
   prefix: "extension" | "package",
 ): Record<string, PmActionSchemaContract> {
   return {
-    [`${prefix}-init`]: {
-      required: ["target"],
-      optional: [
-        "scope",
-        "capability",
-        ...(prefix === "package" ? ["declarative"] : []),
-      ],
-    },
-    [`${prefix}-install`]: {
-      optional: ["target", "github", "scope", "ref", "dryRun"],
-      anyOfRequired: [["target"], ["github"]],
-    },
-    [`${prefix}-uninstall`]: { required: ["target"], optional: ["scope"] },
-    [`${prefix}-explore`]: { optional: ["scope", "fields"] },
-    [`${prefix}-manage`]: {
-      optional: ["scope", "runtimeProbe", "fixManagedState", "offline", "fields"],
-    },
-    [`${prefix}-describe`]: {
-      optional: ["target", "scope", "markdown", "output"],
-    },
-    [`${prefix}-reload`]: { optional: ["scope", "watch"] },
-    [`${prefix}-doctor`]: {
-      optional: [
-        "scope",
-        "detail",
-        "trace",
-        "fixManagedState",
-        "isolated",
-        "ignoreGlobal",
-        "strictExit",
-        "failOnWarn",
-      ],
-    },
-    [`${prefix}-catalog`]: { optional: ["scope", "fields"] },
-    [`${prefix}-adopt`]: {
-      required: ["target"],
-      optional: ["scope", "github", "ref"],
-    },
-    [`${prefix}-adopt-all`]: { optional: ["scope"] },
-    [`${prefix}-activate`]: { required: ["target"], optional: ["scope"] },
-    [`${prefix}-deactivate`]: { required: ["target"], optional: ["scope"] },
+    ...managedLifecycleAliasSchemaContracts(prefix),
     [prefix]: {
       optional: MANAGED_EXTENSION_PACKAGE_OPTION_KEYS,
       dependentAnyOfRequired: [

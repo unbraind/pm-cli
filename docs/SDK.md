@@ -3196,7 +3196,9 @@ maintain themselves, matched by exact name (metadata caches and their context
 shards, the metadata query index, context signals and usage, the history drift
 cache, event index and stream summary, the graph query cache, and the package
 update observations an online `package manage` records) and installed
-`node_modules` and `.git` trees. Everything else counts, including
+`node_modules` and `.git` trees. A tracker file or directory the harness
+cannot read counts as changed in every run, so no command run while it is unreadable is
+reported as a reader. Everything else counts, including
 the rest of `runtime/` (workspace snapshots, a saved graph audit baseline,
 session state), so a cache missing from that list can only hide a reader,
 never report a writer; `findUndeclaredReadSurfaces`
@@ -3592,8 +3594,10 @@ tracker record excluded from npm):
 `inherited_options`, and text help prints an "Inherited host flags" section.
 Core commands publish the same split when the request names one command, with
 `--no-extensions` included (a core command survives it), the read-output
-controls only on read surfaces (on the `package`, `packages` and `extension`
-roots only with `--catalog`, or with `--manage` without `--fix-managed-state`),
+controls only on read surfaces (help lists them on the `package`, `packages`
+and `extension` roots by command path, each described as applying only with
+`--catalog`, or with `--manage` without `--fix-managed-state`; runtime
+admission refuses them in any other mode),
 and `--expect-hash` where the runtime admits it (not on reads, the static
 inventory, read-only subcommands, or native writers that write no existing
 item, such as `create`, `copy`, `config` and `gc`; pm-oehf5s). `schema`

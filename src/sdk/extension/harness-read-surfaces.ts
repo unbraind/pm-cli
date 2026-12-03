@@ -11,9 +11,10 @@
  * remedy in their own test run instead of after a toolchain bump.
  */
 import type { Dirent } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import { isFileAbsentError } from "../../core/fs/fs-utils.js";
 import type { ExtensionCommandRegistry, RegisteredExtensionCommandDefinition } from "../../core/extensions/extension-types.js";
 import { isNativeExtensionOutputCommand } from "../../core/extensions/read-output-contract.js";
 
@@ -100,13 +101,14 @@ export async function fingerprintTrackerState(pmRoot: string): Promise<string> {
   return entries.sort((left, right) => left.localeCompare(right)).join("\n");
 }
 
-/** Fingerprint entries below one tracker-relative directory; a missing directory has none, and an entry that vanishes before it is read reads as missing. Contents, not size and modification time, decide, so a same-length rewrite that keeps its timestamp still counts. */
+/** Fingerprint entries below one tracker-relative directory; a missing directory has none, an entry that vanishes before it is read reads as missing, and an entry that cannot be read differs in every snapshot. Contents, not size and modification time, decide, so a same-length rewrite that keeps its timestamp still counts. */
 async function fingerprintDirectory(pmRoot: string, relative: string): Promise<string[]> {
   let entries: Dirent[];
   try {
     entries = await readdir(path.join(pmRoot, relative), { withFileTypes: true });
-  } catch {
-    return [];
+  } catch (error) {
+    // An absent directory has no entries; one that cannot be listed is unobserved, like an unreadable file.
+    return isFileAbsentError(error) ? [] : [`${relative}/:unobserved:${randomUUID()}`];
   }
   const nested = await Promise.all(entries.map(async (entry): Promise<string[]> => {
     const child = relative.length > 0 ? `${relative}/${entry.name}` : entry.name;
@@ -115,8 +117,10 @@ async function fingerprintDirectory(pmRoot: string, relative: string): Promise<s
     if (READ_MAINTAINED_PATHS.some((pattern) => pattern.test(child))) return [];
     try {
       return [`${child}:${createHash("sha256").update(await readFile(path.join(pmRoot, child))).digest("hex")}`];
-    } catch {
-      return [`${child}:missing`];
+    } catch (error) {
+      // A file that cannot be read (EACCES, ELOOP) is unobserved, not unchanged: a fresh token
+      // makes every snapshot differ, so the run counts as a write and the command is never a reader.
+      return [isFileAbsentError(error) ? `${child}:missing` : `${child}:unobserved:${randomUUID()}`];
     }
   }));
   return nested.flat();

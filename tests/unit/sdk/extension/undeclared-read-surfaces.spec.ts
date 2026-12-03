@@ -5,7 +5,7 @@
  * is unchanged, and the test harness reports commands that ran without
  * changing the tracker yet never declared `read_output`.
  */
-import { appendFile, mkdir, mkdtemp, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, mkdtemp, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -238,6 +238,10 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     const bare = await mkdtemp(path.join(os.tmpdir(), "pm-undeclared-bare-"));
     roots.push(bare);
     expect(await fingerprintTrackerState(bare)).toBe("");
+    // An absent root, or one that is a file (ENOTDIR), is absent rather than unobserved.
+    expect(await fingerprintTrackerState(path.join(bare, "missing"))).toBe("");
+    await writeFile(path.join(bare, "plain"), "x");
+    expect(await fingerprintTrackerState(path.join(bare, "plain", "pm"))).toBe("");
     const pmRoot = await scratchTracker();
     const before = await fingerprintTrackerState(pmRoot);
     expect(before).toMatch(/^history\/pm-seed\.jsonl:[0-9a-f]{64}$/u);
@@ -325,6 +329,32 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     // Even a registry that holds a ledger but no activation metadata reports nothing.
     await runRegisteredCommandForTest(copy, { command: "glossary resolve", pmRoot });
     expect(findUndeclaredReadSurfaces(copy)).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("never reads an unreadable tracker file as unchanged", async () => {
+    const pmRoot = await scratchTracker();
+    const file = path.join(pmRoot, "issues", "pm-locked.toon");
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "a");
+    await chmod(file, 0o200);
+    try {
+      // Each snapshot of a file it cannot read differs, so a run touching it counts as a write.
+      const first = await fingerprintTrackerState(pmRoot);
+      expect(first).toMatch(/issues\/pm-locked\.toon:unobserved:/u);
+      expect(await fingerprintTrackerState(pmRoot)).not.toBe(first);
+    } finally {
+      await chmod(file, 0o600);
+    }
+    // A directory it cannot list is unobserved the same way, never an empty directory.
+    const locked = path.join(pmRoot, "history");
+    await chmod(locked, 0o300);
+    try {
+      const first = await fingerprintTrackerState(pmRoot);
+      expect(first).toMatch(/history\/:unobserved:/u);
+      expect(await fingerprintTrackerState(pmRoot)).not.toBe(first);
+    } finally {
+      await chmod(locked, 0o700);
+    }
   });
 
   it("counts a same-length rewrite that keeps its modification time as a change", async () => {

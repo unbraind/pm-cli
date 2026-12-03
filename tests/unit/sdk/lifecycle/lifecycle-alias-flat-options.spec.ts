@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { SDK_ACTION_ALIASES } from "../../../../src/sdk/runtime-action-aliases.js";
 import { PM_TOOL_ACTION_PARAMETER_CONTRACTS } from "../../../../src/sdk/cli-contracts/tool-schema.js";
 import { lifecycleAliasOptions } from "../../../../src/sdk/runtime-input.js";
+import { canonicalLifecycleAliasOptions, lifecycleAliasPublishedKeys } from "../../../../src/sdk/cli-contracts/lifecycle-alias-contracts.js";
 import { runAction } from "../../../../src/sdk/runtime.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
@@ -16,6 +17,18 @@ const contracts = PM_TOOL_ACTION_PARAMETER_CONTRACTS as Readonly<Record<string, 
 const lifecycleAliases = Object.entries(SDK_ACTION_ALIASES).filter(([alias, definition]) => ["extension", "package"].includes(definition.action) && contracts[alias] !== undefined);
 
 describe("lifecycle alias flat options (pm-yjjo4l)", () => {
+  it("reads every lifecycle alias's published keys from the contracts the tool schema publishes", () => {
+    for (const [alias, { action }] of Object.entries(SDK_ACTION_ALIASES).filter(([, entry]) => entry.action === "extension" || entry.action === "package")) {
+      const contract = PM_TOOL_ACTION_PARAMETER_CONTRACTS[alias as keyof typeof PM_TOOL_ACTION_PARAMETER_CONTRACTS];
+      const published = [...(contract.required ?? []), ...(contract.optional ?? [])].filter((key) => key !== "target");
+      expect(lifecycleAliasPublishedKeys(alias), `${alias} (${action})`).toEqual(published);
+    }
+    // Any other action publishes no lifecycle keys, so its nested options keep their spelling.
+    const nested = { fix_managed_state: true };
+    expect(lifecycleAliasPublishedKeys("list")).toEqual([]);
+    expect(canonicalLifecycleAliasOptions("list", nested)).toBe(nested);
+  });
+
   it("hoists every published parameter of every lifecycle alias except the target operand", () => {
     expect(lifecycleAliases.map(([alias]) => alias)).toEqual(expect.arrayContaining(["extension-manage", "extension-doctor", "package-manage", "package-describe"]));
     for (const [alias, definition] of lifecycleAliases) {

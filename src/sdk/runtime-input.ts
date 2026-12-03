@@ -25,7 +25,7 @@ import { TOOL_CREATE_OPTION_CONTRACTS, TOOL_SHARED_CREATE_UPDATE_OPTION_CONTRACT
 import { PM_TOOL_PARAMETER_PROPERTIES } from "./cli-contracts/tool-parameter-tables.js";
 import { PM_TOOL_ACTION_PARAMETER_CONTRACTS } from "./cli-contracts/tool-schema.js";
 import type { PmToolAction } from "./cli-contracts/enum-contracts.js";
-import { SDK_ACTION_ALIASES } from "./runtime-action-aliases.js";
+import { canonicalLifecycleAliasOptions, lifecycleAliasPublishedKeys, snakeCaseOptionKey } from "./cli-contracts/lifecycle-alias-contracts.js";
 import type { GraphCommandOptions } from "./graph/run.js";
 import type { ListOptions } from "./query/list.js";
 import {
@@ -409,13 +409,9 @@ export function lifecycleAliasOptions(
   args: Record<string, unknown>,
   nested: Record<string, unknown>,
 ): Record<string, unknown> {
-  const published = lifecycleAliasPublishedKeys(alias, resolvedAction);
+  const published = LIFECYCLE_ACTIONS.has(resolvedAction) ? lifecycleAliasPublishedKeys(alias) : [];
   if (published.length === 0) return nested;
-  const canonical = { ...nested };
-  for (const key of published) {
-    const snakeKey = snakeCaseOptionKey(key);
-    if (canonical[key] === undefined && canonical[snakeKey] !== undefined) canonical[key] = canonical[snakeKey];
-  }
+  const canonical = canonicalLifecycleAliasOptions(alias, nested);
   const flat = published.filter((key) => args[key] !== undefined && canonical[key] === undefined).map((key) => [key, args[key]]);
   // Flat values fill only keys the nested options leave undefined, including an explicit undefined.
   return { ...canonical, ...Object.fromEntries(flat) };
@@ -429,20 +425,7 @@ export function lifecycleAliasOptions(
  * any other action.
  */
 export function lifecycleAliasNestedSpellings(alias: string): string[] {
-  const resolvedAction = Object.hasOwn(SDK_ACTION_ALIASES, alias) ? SDK_ACTION_ALIASES[alias]!.action : "";
-  return lifecycleAliasPublishedKeys(alias, resolvedAction).map(snakeCaseOptionKey);
-}
-
-/** The published, non-target keys of a lifecycle alias's strict contract; none for any other action. */
-function lifecycleAliasPublishedKeys(alias: string, resolvedAction: string): string[] {
-  if (!LIFECYCLE_ACTIONS.has(resolvedAction) || !Object.hasOwn(PM_TOOL_ACTION_PARAMETER_CONTRACTS, alias)) return [];
-  const contract = PM_TOOL_ACTION_PARAMETER_CONTRACTS[alias as PmToolAction];
-  return [contract.required, contract.optional].flatMap((keys) => keys ?? []).filter((key) => key !== "target");
-}
-
-/** The snake_case spelling of a camelCase option key. */
-function snakeCaseOptionKey(key: string): string {
-  return key.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`);
+  return lifecycleAliasPublishedKeys(alias).map(snakeCaseOptionKey);
 }
 
 /** Annotation, linked-artifact and linked-test actions whose handlers read only camelCase option keys. */

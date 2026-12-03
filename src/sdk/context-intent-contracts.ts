@@ -8,7 +8,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { attachExtensionReadOutputRows, resolveExtensionOutputCommand } from "./read-output/extension.js";
 import { quoteCommandArg, renderPmCommand } from "./command-line.js";
 import { attachOutputOmissionReceipt } from "./output-projection.js";
-import { resolveNativeReadOutputSurface } from "./read-output/surfaces.js";
+import { dispatchedLifecycleOptions, resolveNativeReadOutputSurface } from "./read-output/surfaces.js";
 import { decodeQueryCursorEnvelope, encodeQueryCursor } from "./pagination.js";
 import {
   applyReadOutputDimensions,
@@ -1423,7 +1423,8 @@ export function attachReadOutputContracts(
   // Both catalog spellings (pm package catalog, pm package --catalog) bind the one
   // package-catalog row declaration, as read-output admission resolves them (pm-pe2llr).
   // The row resolver binds package-catalog only to a result the catalog action produced.
-  const nativeSurface = resolveNativeReadOutputSurface((command ?? "").trim().toLowerCase(), options);
+  const normalizedCommand = (command ?? "").trim().toLowerCase();
+  const nativeSurface = resolveNativeReadOutputSurface(normalizedCommand, options);
   // Both lifecycle read modes bind by the resolved surface, so an overridden dashed alias binds the rows it reads.
   const rowCommand = nativeSurface === "package-catalog" || nativeSurface === "package-manage" ? nativeSurface : command;
   const disclosedResult = attachOutputOmissionReceipt(rowCommand, attachExtensionReadOutputRows(command ?? "", result));
@@ -1433,7 +1434,7 @@ export function attachReadOutputContracts(
   }
   // A call that writes (package manage --fix-managed-state, comments --add) is a mutation receipt, never
   // paged as a read: admission refuses its cursor's replay, by the same predicate (pm-bmov36).
-  if (nativeSurface !== undefined && hybridReadMutationOptions(nativeSurface, options).length > 0) {
+  if (nativeSurface !== undefined && hybridReadMutationOptions(nativeSurface, dispatchedLifecycleOptions(normalizedCommand, options)).length > 0) {
     return hybridMutationReceipt(result, disclosedResult as Record<string, unknown>);
   }
   const surface = command ?? "";

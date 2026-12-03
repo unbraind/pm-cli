@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { formatOutput } from "../../../../src/core/output/output.js";
 import { attachReadOutputContracts } from "../../../../src/sdk/context-intent-contracts.js";
 import { resolveReadRowContract } from "../../../../src/sdk/output-projection.js";
-import { resolveReadOutputSurface, validateReadOutputOptions } from "../../../../src/sdk/read-output-contracts.js";
+import { hybridReadMutationOptions, resolveReadOutputSurface, validateReadOutputOptions } from "../../../../src/sdk/read-output-contracts.js";
 import { PM_READ_OUTPUT_CONTINUATION_FINGERPRINT_POLICIES, readOutputCollectionFingerprint } from "../../../../src/sdk/read-output/continuation.js";
 
 /** A manage result shaped like the package manager's, with a top-level warnings array. */
@@ -200,6 +200,37 @@ describe("package manage read output (pm-bmov36)", () => {
     expect(typeof (attachReadOutputContracts("files", { add: [] }, files) as { next_cursor?: string }).next_cursor).toBe("string");
     expect(() => validateReadOutputOptions("files", { add: [], outputLimit: "1" })).not.toThrow();
     expect(() => validateReadOutputOptions("files", { add: ["src/a.ts"], outputLimit: "1" })).toThrow(expect.objectContaining({ context: expect.objectContaining({ code: "read_output_mutation_conflict" }) }));
+  });
+
+  it("judges a nested snake_case lifecycle key in the public helpers the way dispatch renames it", () => {
+    const conflict = expect.objectContaining({ context: expect.objectContaining({ code: "read_output_mutation_conflict" }) });
+    expect(() => validateReadOutputOptions("package-manage", { fix_managed_state: true, outputLimit: 1 })).toThrow(conflict);
+    expect(() => validateReadOutputOptions("extension-manage", { fix_managed_state: true, outputLimit: 1 })).toThrow(conflict);
+    // An explicit camelCase value wins over its snake_case spelling, as dispatch applies it.
+    expect(() => validateReadOutputOptions("package-manage", { fixManagedState: false, fix_managed_state: true, outputLimit: 1 })).not.toThrow();
+    // A key the alias does not publish keeps its spelling, so it never reaches the handler and stays a read.
+    expect(() => validateReadOutputOptions("package-catalog", { install: undefined, fix_managed_state: true, outputLimit: 1 })).not.toThrow();
+    const rows = () => ({ ok: true, action: "manage", scope: "project", warnings: [], details: { total: 100, extensions: Array.from({ length: 100 }, (_, index) => ({ name: `pkg-${index}`, description: "d".repeat(1500) })) } });
+    expect(typeof (attachReadOutputContracts("package-manage", {}, rows()) as { next_cursor?: string }).next_cursor).toBe("string");
+    // Finalization renames the same way, so the adoption receipt is delivered whole.
+    expect(attachReadOutputContracts("package-manage", { fix_managed_state: true }, rows())).toEqual(rows());
+  });
+
+  it("judges a files call by the branch its handler runs", () => {
+    const conflict = expect.objectContaining({ context: expect.objectContaining({ code: "read_output_mutation_conflict" }) });
+    // A lookup ignores every write option, so it stays a bounded read.
+    expect(hybridReadMutationOptions("files", { lookupPath: ["src/a.ts"], add: ["src/b.ts"], remove: ["src/c.ts"] })).toEqual([]);
+    expect(() => validateReadOutputOptions("files", { lookupPath: ["src/a.ts"], add: ["src/b.ts"], outputLimit: 1 })).not.toThrow();
+    const lookup = { paths: ["src/a.ts"], total: 100, count: 100, matches: Array.from({ length: 100 }, (_, index) => ({ id: `pm-${index}`, title: "t".repeat(1500) })) };
+    expect(typeof (attachReadOutputContracts("files", { lookupPath: ["src/a.ts"], add: ["src/b.ts"] }, lookup) as { next_cursor?: string }).next_cursor).toBe("string");
+    // Discovery writes only with a literal apply: true, and ignores the linked-file keys.
+    expect(hybridReadMutationOptions("files", { discover: true, add: ["src/b.ts"] })).toEqual([]);
+    expect(hybridReadMutationOptions("files", { discover: true, apply: "true" })).toEqual([]);
+    expect(hybridReadMutationOptions("files", { discover: true, apply: true })).toEqual(["apply"]);
+    // The CLI files discover subcommand carries no discover option, so apply still counts there.
+    expect(() => validateReadOutputOptions("files discover", { apply: true, outputLimit: 1 })).toThrow(conflict);
+    // An empty lookup list is no lookup: the linked-file branch runs and its keys decide.
+    expect(hybridReadMutationOptions("files", { lookupPath: [""], add: ["src/b.ts"] })).toEqual(["add"]);
   });
 
   it("classifies every lifecycle alias by the verb left after caller overrides, and binds the rows of the mode it reads", () => {
