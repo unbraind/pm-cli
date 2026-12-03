@@ -178,7 +178,7 @@ describe("extension test harness parity with native dispatch", () => {
     for (const invocation of [{ global: { outputLimit: "1" } }, { options: { output_budget: "5" } }, { options: { "--output-limit": "5" } }, { global: { outputRowContract: true } }]) {
       await expect(runRegisteredCommandForTest(activation.commands, { command: "probe-plain", ...invocation })).rejects.toMatchObject({
         exitCode: 2,
-        message: "Universal output controls apply only to read commands; probe-plain is not a read surface.",
+        message: "Universal output controls apply only to read commands; extension command probe-plain (harness-parity) declares no read_output.",
         context: expect.objectContaining({ code: "read_output_surface_unsupported" }),
       });
     }

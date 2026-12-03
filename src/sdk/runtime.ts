@@ -3252,6 +3252,18 @@ export function analyzeSdkActionCoverage(
   });
 }
 
+/**
+ * The options read-output admission and finalization classify a lifecycle
+ * action by. The package handler reads a top-level `target` before
+ * `options.target`, so a positional lifecycle verb (`target: "manage"`) selects
+ * the same read surface for admission as it does for dispatch (pm-bmov36).
+ * Every other action classifies by its options unchanged.
+ */
+function lifecycleReadOutputOptions(action: string, args: Record<string, unknown>, options: Record<string, unknown>): Record<string, unknown> {
+  const target = readString(args, "target");
+  return (action === "package" || action === "extension") && target !== undefined ? { ...options, target } : options;
+}
+
 /** Normalize transport options, dispatch the SDK or extension action, and finalize read projections. Detached attestations return complete proof data without lossy projection. */
 /** Admit native mutations lazily, then dispatch through the core or extension handler. */
 async function dispatchAction(
@@ -3272,7 +3284,8 @@ async function dispatchAction(
   }
   const extensionCommand = handler ? undefined : resolveActiveExtensionActionCommand(action, activeExtensions);
   const readCommand = extensionCommand === undefined ? action : `extension:${extensionCommand}`;
-  validateReadOutputOptions(readCommand, options);
+  const readOptions = lifecycleReadOutputOptions(action, args, options);
+  validateReadOutputOptions(readCommand, readOptions);
   normalizeReadOutputIncludeModeOptions(readCommand, options);
   const ctx: McpActionDispatchContext = {
     action,
@@ -3295,7 +3308,7 @@ async function dispatchAction(
   if (action === "history-attest") {
     return result;
   } else {
-    const projected = attachReadOutputContracts(readCommand, options, result);
+    const projected = attachReadOutputContracts(readCommand, readOptions, result);
     await finalizeContextUsageEgress(resolvePmRoot(process.cwd(), global.path), projected);
     return projected;
   }

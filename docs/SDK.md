@@ -3177,7 +3177,25 @@ them as `read_output_mutation_conflict`, positional annotation text
 (`args: ["pm-x", "text"]` on `comments`, `notes` or `learnings`) included. A registry built by hand instead of
 through `activateExtensionForTest` carries no declarations and is not checked
 ([pm-gh1769](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1769.toon),
-tracker record excluded from npm). Avoid
+tracker record excluded from npm). For an extension command the refusal names
+the command and its owner ("Universal output controls apply only to read
+commands; extension command glossary resolve (pm-glossary) declares no
+read_output.") and carries `details.extension`, `details.extension_package`,
+`details.declared_read_output: false` and `details.author_recovery`, the
+declaration that fixes a command that only reads; a core command's refusal is
+unchanged
+([pm-gh1814](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1814.toon),
+tracker record excluded from npm). To catch a missing declaration in the
+package's own suite, call `assertNoUndeclaredReadSurfaces(activation.commands)`
+after the command tests, for example in `afterAll`. It throws for every command
+`runRegisteredCommandForTest` handled whose runs never changed the tracker
+history and that declares no `read_output`, naming the declaration to add;
+`findUndeclaredReadSurfaces` returns the same findings as data. A run counts as
+evidence only when the harness built the command's SDK from `pmRoot`, or when
+no SDK was available; a run that changed the history clears the command
+whoever built the SDK. Native command paths cannot declare `read_output` and
+are never reported. Pass `{ allow: ["<command>"] }` for a command that writes
+outside the tracker, such as a file export or a network call. Avoid
 reserved metadata and prototype property names. The declaration promises a
 read-only handler; writers and undeclared commands keep refusing read controls,
 and native commands/actions retain their existing contracts. A declaration

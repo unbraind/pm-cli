@@ -821,7 +821,7 @@ function formatEffectiveOutput(
     return deliverServiceRendering(service.rendered, {
       format,
       renderNative,
-      contract: () => attachReadOutputContracts(command, resolvedCommandOptions, withCliCatalogRootFields(command, effectiveResult)),
+      contract: () => attachReadOutputContracts(command, resolvedCommandOptions, withCliLifecycleRootFields(command, effectiveResult)),
       effectiveResult,
       quiet: options.quiet === true,
     });
@@ -860,7 +860,7 @@ function formatEffectiveOutput(
   };
   return deliverContractedRead({
     format,
-    contract: () => attachReadOutputContracts(command, resolvedCommandOptions, withCliCatalogRootFields(command, projectedOutputResult)),
+    contract: () => attachReadOutputContracts(command, resolvedCommandOptions, withCliLifecycleRootFields(command, projectedOutputResult)),
     renderDelivered,
     renderNative,
     useNativeRendering: () => {
@@ -1039,21 +1039,23 @@ export function projectPrintedResult(
     : projectMutationResult(result, { compactEnvelope: true });
 }
 
-/** Lifecycle roots whose legacy `--catalog` flag form reads the package catalog. */
-const CATALOG_LIFECYCLE_ROOTS: ReadonlySet<string> = new Set(["package", "packages", "extension"]);
+/** Lifecycle roots whose legacy `--catalog` and `--manage` flag forms read the package catalog or manager. */
+const LIFECYCLE_READ_ROOTS: ReadonlySet<string> = new Set(["package", "packages", "extension"]);
 
 /**
- * The legacy `pm package --catalog` flag form binds the catalog row declaration,
- * but the lifecycle root registers no `--fields` (its subcommands do), so the
- * CLI declares field projection unsupported there; `pm package catalog` and SDK
- * callers, which can pass fields, keep `supported` (pm-pe2llr; Codex review
+ * The legacy `pm package --catalog` and `pm package --manage` flag forms bind
+ * the catalog or manage row declaration, but the lifecycle root registers no
+ * `--fields` (its subcommands do), so the CLI declares field projection
+ * unsupported there; `pm package catalog`, `pm package manage` and SDK callers,
+ * which can pass fields, keep `supported` (pm-pe2llr, pm-bmov36; Codex review
  * round 12 of PR #1813). The contract is declared on the result before the
  * read-output contracts attach, which keep a declared contract, so every budget
  * and session measurement sees the delivered value (round 13).
  */
-function withCliCatalogRootFields<T>(command: string | undefined, result: T): T {
-  if (typeof command !== "string" || !CATALOG_LIFECYCLE_ROOTS.has(command.trim().toLowerCase()) || !isPlainObject(result)) return result;
-  const contract = resolveReadRowContract("package-catalog", result);
+function withCliLifecycleRootFields<T>(command: string | undefined, result: T): T {
+  const root = typeof command === "string" ? command.trim().toLowerCase() : "";
+  if (!LIFECYCLE_READ_ROOTS.has(root) || !isPlainObject(result)) return result;
+  const contract = resolveReadRowContract(root, result);
   return contract === undefined ? result : ({ ...result, row_contract: { ...contract, fields: "unsupported" } } as T);
 }
 

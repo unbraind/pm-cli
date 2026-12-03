@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A row contract keeps declaring a collection that --output-include projected away, so row_kind, row_keys and jq_selector describe rows the envelope does not contain ([pm-obaoqg](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-obaoqg.toon))
+- runAction and MCP refuse read-output controls on the package-manage alias that PmClient.packageManage and the CLI honor, because alias resolution reduces it to the package root first ([pm-bmov36](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-bmov36.toon))
+- GH-1814: extension read-surface refusals should name the read_output remedy for package authors ([pm-gh1814](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1814.toon))
+
 ## 2026.12.3 - 2026-12-03
 
 ### Changed (SDK contract)

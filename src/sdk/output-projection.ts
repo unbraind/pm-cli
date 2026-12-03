@@ -123,6 +123,9 @@ export const PM_READ_ROW_CONTRACTS = {
   // pm package catalog and pm package --catalog list packages under details and
   // project them with --fields (pm-pe2llr).
   "package-catalog": { row_keys: ["details.packages"], fields: "supported" },
+  // pm package manage lists installed extensions under details and projects them
+  // with --fields, so amount, budget and row-contract controls bind those rows (pm-bmov36).
+  "package-manage": { row_keys: ["details.extensions"], fields: "supported" },
 } as const satisfies Readonly<
   Record<
     string,
@@ -355,10 +358,17 @@ const READ_RESULT_SENTINEL_KEYS: Readonly<Record<string, readonly string[]>> = {
   validate: ["checks", "warnings"],
   contracts: ["command_summaries", "commands", "selected"],
   "package-catalog": ["details"],
+  "package-manage": ["details"],
 };
 
-/** Lifecycle roots whose catalog mode (`pm package --catalog`, SDK `options.catalog`) reads the package catalog. */
-const CATALOG_LIFECYCLE_ROOTS: ReadonlySet<string> = new Set(["package", "packages", "extension"]);
+/** Lifecycle roots whose read mode (`pm package --catalog`, `--manage`, SDK `options.catalog`/`manage`) is an option. */
+const LIFECYCLE_ROOTS: ReadonlySet<string> = new Set(["package", "packages", "extension"]);
+
+/** Every spelling of the package manager read, by command path or SDK action. */
+const PACKAGE_MANAGE_ROW_SPELLINGS: ReadonlySet<string> = new Set(["package manage", "packages manage", "package-manage"]);
+
+/** The lifecycle action whose result each package row declaration describes; other actions share the details envelope. */
+const PACKAGE_READ_ACTIONS: Readonly<Record<string, string>> = { "package-catalog": "catalog", "package-manage": "manage" };
 
 /**
  * The root a row declaration is looked up by. A root with its own declaration
@@ -367,11 +377,14 @@ const CATALOG_LIFECYCLE_ROOTS: ReadonlySet<string> = new Set(["package", "packag
  * operation, as the budget path does (cubic review of PR #1807).
  */
 function resolveRowContractRoot(command: string): string {
-  // Catalog aliases (package catalog, extension-catalog, ...) and the bare lifecycle roots, whose
-  // catalog mode is an option, share one declaration; the result discriminator still decides
-  // whether it binds (Codex review rounds 9 and 15 of PR #1813).
+  // Catalog aliases (package catalog, extension-catalog, ...) share one declaration and manage
+  // spellings another; a bare lifecycle root, whose read mode is an option, stays itself so the
+  // result's action picks the declaration, and the discriminator still decides whether it binds
+  // (Codex review rounds 9 and 15 of PR #1813, pm-bmov36).
   const spelled = command.replace(/\s+/gu, " ");
-  if (PACKAGE_CATALOG_SPELLINGS.has(spelled) || CATALOG_LIFECYCLE_ROOTS.has(spelled)) return "package-catalog";
+  if (PACKAGE_CATALOG_SPELLINGS.has(spelled)) return "package-catalog";
+  if (PACKAGE_MANAGE_ROW_SPELLINGS.has(spelled)) return "package-manage";
+  if (LIFECYCLE_ROOTS.has(spelled)) return spelled;
   const raw = command.split(/\s+/u, 1)[0]!;
   return raw === "graph" || raw.startsWith("list-") || Object.hasOwn(PM_READ_ROW_CONTRACTS, raw)
     ? raw
@@ -380,15 +393,22 @@ function resolveRowContractRoot(command: string): string {
 
 /**
  * Whether a result is the read its row declaration describes: it carries one of
- * the root's sentinel keys, and a package-catalog result is one the catalog
- * action produced. Other package actions share the details envelope, but only
- * the catalog's rows sit at details.packages, whatever command name the result
- * is finalized under (pm-pe2llr).
+ * the root's sentinel keys, and a package read is one its own lifecycle action
+ * produced. Package actions share the details envelope, but only the catalog's
+ * rows sit at details.packages and only manage's at details.extensions,
+ * whatever command name the result is finalized under (pm-pe2llr, pm-bmov36).
  */
 function isDeclaredReadResult(rootCommand: string, result: Record<string, unknown>): boolean {
   const sentinelKeys = READ_RESULT_SENTINEL_KEYS[rootCommand];
   if (sentinelKeys === undefined || !sentinelKeys.some((key) => Object.hasOwn(result, key))) return false;
-  return rootCommand !== "package-catalog" || result.action === "catalog";
+  const action = PACKAGE_READ_ACTIONS[rootCommand];
+  return action === undefined || result.action === action;
+}
+
+/** The package row declaration a bare lifecycle root's result binds, chosen by the action that produced it. */
+function resolveLifecycleRootDeclaration(rootCommand: string, result: Record<string, unknown>): string {
+  if (!LIFECYCLE_ROOTS.has(rootCommand)) return rootCommand;
+  return result.action === "manage" ? "package-manage" : "package-catalog";
 }
 
 /** Resolve one command's canonical row collection declaration. */
@@ -396,8 +416,8 @@ export function resolveReadRowContract(
   command: string,
   result: Record<string, unknown>,
 ): ReadRowContract | undefined {
-  const rawRootCommand = resolveRowContractRoot(command.trim().toLowerCase());
-  const rootCommand = rawRootCommand?.startsWith("list-")
+  const rawRootCommand = resolveLifecycleRootDeclaration(resolveRowContractRoot(command.trim().toLowerCase()), result);
+  const rootCommand = rawRootCommand.startsWith("list-")
     ? "list"
     : rawRootCommand;
   if (rootCommand === "graph") {

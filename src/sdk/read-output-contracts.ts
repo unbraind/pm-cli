@@ -48,6 +48,7 @@ import {
   readOutputContinuationRowCollections,
   readOutputRowPaths,
   readOutputRowCollections,
+  reconcileReadRowContract,
   refreshReadOutputDeliveredCounts,
 } from "./read-output-rows.js";
 import {
@@ -684,6 +685,40 @@ export function annotationPositionalMutationOptions(
     : {};
 }
 
+/** Where package authors find the `read_output` declaration, as a canonical URL because docs ship in the npm package. */
+const READ_OUTPUT_DECLARATION_DOC = "https://github.com/unbraind/pm-cli/blob/main/docs/READ_OUTPUT_CONTRACTS.md";
+
+/**
+ * The refusal for universal output controls given to an extension command that
+ * declares no `read_output` (GH-1814). The message stays as short as the core
+ * refusal; `details` tells the agent the command belongs to a package and tells
+ * the package author the one-line remedy, so neither has to guess whether the
+ * command really mutates or only lacks its read declaration.
+ */
+function undeclaredExtensionReadSurface(
+  extension: { command: string; name: string; source_package?: string },
+  present: readonly string[],
+): PmCliError {
+  const owner = extension.source_package ?? extension.name;
+  return new PmCliError(
+    `Universal output controls apply only to read commands; extension command ${extension.command} (${owner}) declares no read_output.`,
+    EXIT_CODE.USAGE,
+    {
+      code: "read_output_surface_unsupported",
+      details: {
+        command: extension.command,
+        output_option_keys: [...present],
+        extension: extension.name,
+        extension_package: extension.source_package ?? null,
+        declared_read_output: false,
+        author_recovery: `If ${extension.command} only reads, declare read_output on its command registration, for example read_output: { row_keys: ["items"] } naming its row collections (an empty row_keys list declares a singleton result). See ${READ_OUTPUT_DECLARATION_DOC}.`,
+      },
+      required: "Drop the universal output controls. If the command only reads, its package must declare read_output on the command registration.",
+      why: "Universal output controls shape a read's rows; an extension command becomes a read surface only by declaring read_output, so pm cannot tell a read from a write without it.",
+    },
+  );
+}
+
 /** Reject malformed or mutation-scoped universal output controls before command execution. */
 export function validateReadOutputOptions(
   command: string,
@@ -700,6 +735,8 @@ export function validateReadOutputOptions(
   const normalizedCommand = resolveReadOutputSurface(command, options);
   if (!normalizedCommand) {
     const present = CANONICAL_OPTION_KEYS.filter((key) => options[key] !== undefined);
+    const extension = resolveExtensionOutputCommand(resolvePmHistoryOperation(command.trim().toLowerCase()));
+    if (extension !== undefined) throw undeclaredExtensionReadSurface(extension, present);
     throw new PmCliError(
       `Universal output controls apply only to read commands; ${command || "this command"} is not a read surface.`,
       EXIT_CODE.USAGE,
@@ -1296,7 +1333,8 @@ function applyGetIncludeProjection(
     omitted_field_group_count: combinedOmittedFieldGroups.length,
     omitted_field_groups: combinedOmittedFieldGroups,
   };
-  return projected;
+  // An unselected children section leaves; the row contract then stops declaring it (pm-obaoqg).
+  return reconcileReadRowContract(projected);
 }
 
 /** Count row objects that still carry at least one field. */
@@ -1369,11 +1407,15 @@ function applyIncludeProjection(
     rejectEmptyIncludeProjection(command, result, shaped, rowSelectors);
     return shaped;
   }
-  return Object.fromEntries(
-    Object.entries(result).filter(
-      ([key]) =>
-        selectors.some((selector) => selector.split(".")[0] === key) ||
-        ENVELOPE_KEYS.has(key),
+  // A root selection can drop declared row collections; the row contract then
+  // declares only what the delivered envelope still carries (pm-obaoqg).
+  return reconcileReadRowContract(
+    Object.fromEntries(
+      Object.entries(result).filter(
+        ([key]) =>
+          selectors.some((selector) => selector.split(".")[0] === key) ||
+          ENVELOPE_KEYS.has(key),
+      ),
     ),
   );
 }

@@ -6,6 +6,7 @@
  * completeness vocabulary without loading the output formatters.
  */
 import { PM_READ_OUTPUT_SURFACES } from "./options.js";
+import { resolveDispatchedLifecycleAction } from "../extension/lifecycle-action.js";
 
 /** Native read surface named by the universal output contract. */
 type NativeReadOutputSurface = (typeof PM_READ_OUTPUT_SURFACES)[number];
@@ -143,17 +144,28 @@ export const PACKAGE_CATALOG_SPELLINGS: ReadonlySet<string> = new Set([
 /** Every spelling of the package manager read, including the packages root alias (pm-6vk110). */
 const PACKAGE_MANAGE_SPELLINGS: ReadonlySet<string> = new Set(["package manage", "packages manage", "package-manage"]);
 
+/** Lifecycle roots whose read mode is selected by an action flag or a positional action, not by the command path. */
+const LIFECYCLE_ROOTS: ReadonlySet<string> = new Set(["package", "packages", "extension"]);
+
+/**
+ * The read surface a bare lifecycle root (`pm package --manage`, SDK action
+ * `package` with `manage: true`, the `package-manage` alias after it resolves)
+ * reads, classified by the verb its handler dispatches (pm-bmov36). An explicit
+ * catalog selection keeps precedence, so a catalog flag combined with a
+ * mutation verb still reaches the hybrid mutation guard; any other call reads
+ * only when dispatch would run `manage` or `catalog`.
+ */
+function resolveLifecycleRootReadSurface(options: Record<string, unknown>): NativeReadOutputSurface | undefined {
+  const target = typeof options.target === "string" ? options.target : undefined;
+  // The positional is read the way the handler reads it (trimmed, case-folded), so " Catalog " is the catalog too.
+  if (options.catalog === true || options.action === "catalog" || target?.trim().toLowerCase() === "catalog") return "package-catalog";
+  return resolveDispatchedLifecycleAction(target, options) === "manage" ? "package-manage" : undefined;
+}
+
 /** Resolve native read aliases without consulting request-local extension state. */
 export function resolveNativeReadOutputSurface(normalizedCommand: string, options: Record<string, unknown> = {}): NativeReadOutputSurface | undefined {
-  const packageMode =
-    PACKAGE_CATALOG_SPELLINGS.has(normalizedCommand) ||
-    ((normalizedCommand === "package" ||
-      normalizedCommand === "packages" ||
-      normalizedCommand === "extension") &&
-      (options.catalog === true ||
-        options.target === "catalog" ||
-        options.action === "catalog"));
-  const root = packageMode
+  if (LIFECYCLE_ROOTS.has(normalizedCommand)) return resolveLifecycleRootReadSurface(options);
+  const root = PACKAGE_CATALOG_SPELLINGS.has(normalizedCommand)
     ? "package-catalog"
     : PACKAGE_MANAGE_SPELLINGS.has(normalizedCommand)
       ? "package-manage"

@@ -52,6 +52,54 @@ function valueAtPath(
   return value;
 }
 
+/**
+ * Reconcile an envelope's row contract with the collections the envelope still
+ * carries after a projection (pm-obaoqg). A declared path that no longer
+ * resolves to an array or object map leaves `row_keys` and
+ * `continuation_row_keys`; a contract left with no collection declares
+ * `row_kind: "none"`, an empty `row_keys` and no `jq_selector`, as a read
+ * without rows does. Key order is kept, and a contract whose every declared
+ * path still resolves is returned untouched with its envelope.
+ */
+export function reconcileReadRowContract(result: Record<string, unknown>): Record<string, unknown> {
+  const contract = result.row_contract;
+  if (!isRecord(contract) || !Array.isArray(contract.row_keys)) return result;
+  const present = (key: unknown): key is string => isDeliveredRowCollection(result, key);
+  const rowKeys = contract.row_keys.filter(present);
+  const declaredContinuation = Array.isArray(contract.continuation_row_keys) ? contract.continuation_row_keys : [];
+  const continuation = declaredContinuation.filter(present);
+  if (rowKeys.length === contract.row_keys.length && continuation.length === declaredContinuation.length) return result;
+  const reconciled: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(contract)) {
+    const entry = reconciledRowContractEntry(key, value, rowKeys, continuation);
+    if (entry !== undefined) reconciled[key] = entry;
+  }
+  return { ...result, row_contract: reconciled };
+}
+
+/** Whether a declared row path still resolves to an array or object-map collection in the envelope. */
+function isDeliveredRowCollection(result: Record<string, unknown>, key: unknown): key is string {
+  if (typeof key !== "string") return false;
+  const value = valueAtPath(result, key);
+  return Array.isArray(value) || isRecord(value);
+}
+
+/** One row-contract entry after reconciliation; `undefined` drops it (no continuation paths left, or no selector without rows). */
+function reconciledRowContractEntry(key: string, value: unknown, rowKeys: readonly string[], continuation: readonly string[]): unknown {
+  switch (key) {
+    case "row_kind":
+      return rowKeys.length > 0 ? "collection" : "none";
+    case "row_keys":
+      return rowKeys;
+    case "continuation_row_keys":
+      return continuation.length > 0 ? continuation : undefined;
+    case "jq_selector":
+      return rowKeys.length > 0 ? value : undefined;
+    default:
+      return value;
+  }
+}
+
 /** Clone the owners along one row path and replace only its terminal value. */
 function replaceValueAtPath(
   result: Record<string, unknown>,

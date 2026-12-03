@@ -164,6 +164,14 @@ import {
   setActiveExtensionServices,
 } from "../core/extensions/index.js";
 import { PmClient } from "./runtime.js";
+import {
+  collectUndeclaredReadSurfaces,
+  fingerprintTrackerHistory,
+  recordReadSurfaceRun,
+  type UndeclaredReadSurfaceFinding,
+  type UndeclaredReadSurfaceOptions,
+} from "./extension/harness-read-surfaces.js";
+export type { UndeclaredReadSurfaceFinding, UndeclaredReadSurfaceOptions } from "./extension/harness-read-surfaces.js";
 
 /** Host-pinned TOON codecs for semantic package-output assertions without deep imports. */
 export { decode as decodeToon, encode as encodeToon } from "@toon-format/toon";
@@ -1221,8 +1229,71 @@ export async function runRegisteredCommandForTest(
     ...resolvePortableWorkspaceContext(pmRoot.length > 0 ? pmRoot : undefined),
     ...(sdk === undefined ? {} : { sdk }),
   };
-  const outcome = await runCommandHandler(commands, context);
+  const outcome = await runCommandHandlerRecordingReads(commands, registrations !== undefined, context, options);
   return await admitRegisteredReadOutputResult(registrations, commands, context, outcome);
+}
+
+/**
+ * Run the handler and, for an activation registry, record whether the run
+ * changed the tracker history, so {@link findUndeclaredReadSurfaces} can flag
+ * a read command that never declared `read_output` (GH-1814). A hand-built
+ * registry has no declarations to judge and is not recorded; neither is a
+ * run the handler did not handle.
+ */
+async function runCommandHandlerRecordingReads(
+  commands: ExtensionCommandRegistry,
+  activated: boolean,
+  context: CommandHandlerContext,
+  options: Pick<RunRegisteredCommandForTestOptions, "sdk" | "sdkFactory">,
+): Promise<CommandHandlerResult> {
+  if (!activated) return runCommandHandler(commands, context);
+  const historyBefore = await fingerprintTrackerHistory(context.pm_root);
+  const outcome = await runCommandHandler(commands, context);
+  if (outcome.handled) {
+    recordReadSurfaceRun(commands, context.command, {
+      // The harness sees every tracker write only when it built the SDK, or when no SDK was available.
+      observed: options.sdk === undefined && options.sdkFactory === undefined,
+      mutated: (await fingerprintTrackerHistory(context.pm_root)) !== historyBefore,
+    });
+  }
+  return outcome;
+}
+
+/**
+ * Extension commands that probably read but declare no `read_output`
+ * (GH-1814): every command {@link runRegisteredCommandForTest} handled at least
+ * once with its tracker effect observed, whose runs never changed the tracker
+ * history, that is not a native pm command path, and that is not in
+ * `options.allow`. A run is observed when the harness built the command's SDK
+ * from `pmRoot`, or when no SDK was available (no `pmRoot`, `sdk` or
+ * `sdkFactory`); a run that changed the history counts as a write whoever built
+ * the SDK. Such a command refuses `--output-limit`, `--output-budget` and the
+ * other universal output controls with `read_output_surface_unsupported`, so
+ * each finding carries the declaration that fixes it. Only an activation
+ * registry is judged; a hand-built registry returns no findings.
+ */
+export function findUndeclaredReadSurfaces(
+  commands: ExtensionCommandRegistry,
+  options: UndeclaredReadSurfaceOptions = {},
+): UndeclaredReadSurfaceFinding[] {
+  return collectUndeclaredReadSurfaces(commands, readActivatedFlagRegistrations(commands)?.commands ?? [], options);
+}
+
+/**
+ * Throw when {@link findUndeclaredReadSurfaces} reports a command, naming each
+ * command, its package and the `read_output` declaration that fixes it. Call it
+ * after the command tests run (for example in `afterAll`), so a read command
+ * that would refuse universal output controls fails the package's own suite.
+ * Returns the empty finding list on success.
+ */
+export function assertNoUndeclaredReadSurfaces(
+  commands: ExtensionCommandRegistry,
+  options: UndeclaredReadSurfaceOptions = {},
+): UndeclaredReadSurfaceFinding[] {
+  const findings = findUndeclaredReadSurfaces(commands, options);
+  if (findings.length === 0) return findings;
+  const lines = findings.map((finding) => `- ${finding.command}${finding.extension_package === null ? "" : ` (${finding.extension_package})`}: ran ${finding.runs} time(s) without changing the tracker. ${finding.recovery}`);
+  throw new Error(`Expected every extension command that only reads to declare read_output, but ${findings.length === 1 ? "one command does" : `${findings.length} commands do`} not:\n${lines.join("\n")}`);
 }
 
 /**

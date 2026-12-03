@@ -3624,6 +3624,13 @@
       ],
       "package_version": "2026.12.1",
       "reason": "PM_READ_ROW_CONTRACTS gains a package-catalog row declaration (row_keys details.packages, fields supported; pm-pe2llr); every existing key and its shape is unchanged, so only code that enumerates all declarations sees the new key"
+    },
+    {
+      "changes": [
+        "signature ./sdk:PM_READ_ROW_CONTRACTS"
+      ],
+      "package_version": "2026.12.3",
+      "reason": "PM_READ_ROW_CONTRACTS gains a package-manage row declaration (row_keys details.extensions, fields supported; pm-bmov36); every existing key and its shape is unchanged, so only code that enumerates all declarations sees the new key"
     }
   ],
   "entrypoints": {
@@ -4571,6 +4578,12 @@
           "kind": "function",
           "name": "assertNonHierarchyCardinalityMutationAllowed",
           "signature": "(before: readonly RelationshipCardinalityItem[], after: readonly RelationshipCardinalityItem[], registry?: RelationshipKindRegistry) => void | calls: (before: readonly RelationshipCardinalityItem[], after: readonly RelationshipCardinalityItem[], registry?: RelationshipKindRegistry) => void"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
+          "name": "assertNoUndeclaredReadSurfaces",
+          "signature": "(commands: ExtensionCommandRegistry, options?: UndeclaredReadSurfaceOptions) => UndeclaredReadSurfaceFinding[] | calls: (commands: ExtensionCommandRegistry, options?: UndeclaredReadSurfaceOptions) => UndeclaredReadSurfaceFinding[]"
         },
         {
           "classification": "advanced_export",
@@ -10001,6 +10014,12 @@
           "kind": "interface",
           "name": "FindSimilarItemsOptions",
           "signature": "export interface FindSimilarItemsOptions { pmRoot?: string; cwd?: string; limit?: number; threshold?: number; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
+          "name": "findUndeclaredReadSurfaces",
+          "signature": "(commands: ExtensionCommandRegistry, options?: UndeclaredReadSurfaceOptions) => UndeclaredReadSurfaceFinding[] | calls: (commands: ExtensionCommandRegistry, options?: UndeclaredReadSurfaceOptions) => UndeclaredReadSurfaceFinding[]"
         },
         {
           "classification": "advanced_export",
@@ -15478,7 +15497,7 @@
           "classification": "advanced_export",
           "kind": "value",
           "name": "PM_READ_ROW_CONTRACTS",
-          "signature": "{ readonly context: { readonly row_keys: readonly [\"high_level\", \"low_level\"]; readonly fields: \"supported\"; }; readonly get: { readonly row_keys: readonly [\"children\"]; readonly fields: \"supported\"; }; readonly list: { readonly row_keys: readonly [\"items\"]; readonly fields: \"supported\"; }; readonly next: { readonly row_keys: readonly [\"recommended\", \"ready\", \"decision_needed\", \"gate_needed\", \"containers\", \"blocked\", \"held_by_others\"]; readonly fields: \"unsupported\"; }; readonly search: { readonly row_keys: readonly [\"items\"]; readonly fields: \"supported\"; }; readonly activity: { readonly row_keys: readonly [\"activity_digest\", \"compact_activity\", \"provenance_activity\", \"activity\"]; readonly fields: \"unsupported\"; }; readonly history: { readonly row_keys: readonly [\"compact_history\", \"provenance_history\", \"history\", \"diff\"]; readonly fields: \"unsupported\"; }; readonly deps: { readonly row_keys: readonly [\"graph.nodes\", \"graph.edges\", \"context.nodes\", \"context.edges\"]; readonly fields: \"unsupported\"; }; readonly health: { readonly row_keys: readonly [\"checks\"]; readonly fields: \"unsupported\"; }; readonly aggregate: { readonly row_keys: readonly [\"groups\"]; readonly fields: \"unsupported\"; }; readonly duplicates: { readonly row_keys: readonly [\"clusters\"]; readonly fields: \"unsupported\"; }; readonly stats: { readonly row_keys: readonly [\"by_type\", \"by_status\"]; readonly fields: \"unsupported\"; }; readonly comments: { readonly row_keys: readonly [\"comments\"]; readonly fields: \"unsupported\"; }; readonly notes: { readonly row_keys: readonly [\"notes\"]; readonly fields: \"unsupported\"; }; readonly learnings: { readonly row_keys: readonly [\"learnings\"]; readonly fields: \"unsupported\"; }; readonly files: { readonly row_keys: readonly [\"files\", \"matches\"]; readonly fields: \"unsupported\"; }; readonly docs: { readonly row_keys: readonly [\"docs\"]; readonly fields: \"unsupported\"; }; readonly validate: { readonly row_keys: readonly [\"checks\", \"warnings\"]; readonly fields: \"unsupported\"; }; readonly contracts: { readonly row_keys: readonly [\"command_summaries\", \"commands\"]; readonly fields: \"unsupported\"; }; readonly \"package-catalog\": { readonly row_keys: readonly [\"details.packages\"]; readonly fields: \"supported\"; }; }"
+          "signature": "{ readonly context: { readonly row_keys: readonly [\"high_level\", \"low_level\"]; readonly fields: \"supported\"; }; readonly get: { readonly row_keys: readonly [\"children\"]; readonly fields: \"supported\"; }; readonly list: { readonly row_keys: readonly [\"items\"]; readonly fields: \"supported\"; }; readonly next: { readonly row_keys: readonly [\"recommended\", \"ready\", \"decision_needed\", \"gate_needed\", \"containers\", \"blocked\", \"held_by_others\"]; readonly fields: \"unsupported\"; }; readonly search: { readonly row_keys: readonly [\"items\"]; readonly fields: \"supported\"; }; readonly activity: { readonly row_keys: readonly [\"activity_digest\", \"compact_activity\", \"provenance_activity\", \"activity\"]; readonly fields: \"unsupported\"; }; readonly history: { readonly row_keys: readonly [\"compact_history\", \"provenance_history\", \"history\", \"diff\"]; readonly fields: \"unsupported\"; }; readonly deps: { readonly row_keys: readonly [\"graph.nodes\", \"graph.edges\", \"context.nodes\", \"context.edges\"]; readonly fields: \"unsupported\"; }; readonly health: { readonly row_keys: readonly [\"checks\"]; readonly fields: \"unsupported\"; }; readonly aggregate: { readonly row_keys: readonly [\"groups\"]; readonly fields: \"unsupported\"; }; readonly duplicates: { readonly row_keys: readonly [\"clusters\"]; readonly fields: \"unsupported\"; }; readonly stats: { readonly row_keys: readonly [\"by_type\", \"by_status\"]; readonly fields: \"unsupported\"; }; readonly comments: { readonly row_keys: readonly [\"comments\"]; readonly fields: \"unsupported\"; }; readonly notes: { readonly row_keys: readonly [\"notes\"]; readonly fields: \"unsupported\"; }; readonly learnings: { readonly row_keys: readonly [\"learnings\"]; readonly fields: \"unsupported\"; }; readonly files: { readonly row_keys: readonly [\"files\", \"matches\"]; readonly fields: \"unsupported\"; }; readonly docs: { readonly row_keys: readonly [\"docs\"]; readonly fields: \"unsupported\"; }; readonly validate: { readonly row_keys: readonly [\"checks\", \"warnings\"]; readonly fields: \"unsupported\"; }; readonly contracts: { readonly row_keys: readonly [\"command_summaries\", \"commands\"]; readonly fields: \"unsupported\"; }; readonly \"package-catalog\": { readonly row_keys: readonly [\"details.packages\"]; readonly fields: \"supported\"; }; readonly \"package-manage\": { readonly row_keys: readonly [\"details.extensions\"]; readonly fields: \"supported\"; }; }"
         },
         {
           "classification": "advanced_export",
@@ -18197,6 +18216,12 @@
           "kind": "function",
           "name": "reconcileExtensionCapabilityUsage",
           "signature": "(loaded: ReadonlyArray<{ layer: ExtensionLayer; name: string; capabilities?: readonly string[]; }>, activation: ExtensionActivationResult) => ExtensionCapabilityUsageReconciliation[] | calls: (loaded: ReadonlyArray<{ layer: ExtensionLayer; name: string; capabilities?: readonly string[]; }>, activation: ExtensionActivationResult) => ExtensionCapabilityUsageReconciliation[]"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "reconcileReadRowContract",
+          "signature": "(result: Record<string, unknown>) => Record<string, unknown> | calls: (result: Record<string, unknown>) => Record<string, unknown>"
         },
         {
           "classification": "advanced_export",
@@ -23525,6 +23550,18 @@
           "kind": "value",
           "name": "TYPE_TO_FOLDER",
           "signature": "Record<\"Chore\" | \"Decision\" | \"Epic\" | \"Event\" | \"Feature\" | \"Issue\" | \"Meeting\" | \"Milestone\" | \"Plan\" | \"Reminder\" | \"Task\", string>"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "UndeclaredReadSurfaceFinding",
+          "signature": "export interface UndeclaredReadSurfaceFinding { command: string; extension: string | null; extension_package: string | null; runs: number; observed_runs: number; recovery: string; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "UndeclaredReadSurfaceOptions",
+          "signature": "export interface UndeclaredReadSurfaceOptions { allow?: readonly string[]; }"
         },
         {
           "classification": "advanced_export",
@@ -40329,6 +40366,12 @@
         {
           "classification": "supported",
           "kind": "function",
+          "name": "assertNoUndeclaredReadSurfaces",
+          "signature": "(commands: ExtensionCommandRegistry, options?: UndeclaredReadSurfaceOptions) => UndeclaredReadSurfaceFinding[] | calls: (commands: ExtensionCommandRegistry, options?: UndeclaredReadSurfaceOptions) => UndeclaredReadSurfaceFinding[]"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
           "name": "assertPackageManifest",
           "signature": "(manifest: PmPackageManifest, expectation: PackageManifestExpectation) => PmPackageManifest | calls: (manifest: PmPackageManifest, expectation: PackageManifestExpectation) => PmPackageManifest"
         },
@@ -40661,6 +40704,12 @@
           "kind": "interface",
           "name": "ExtensionTestHarness",
           "signature": "export interface ExtensionTestHarness { readonly module: unknown; readonly name: string; readonly layer: ExtensionLayer; readonly activation: ExtensionActivationResult; activationSummary(options?: DescribeExtensionActivationOptions): ExtensionActivationSummary; renderMarkdown(options?: RenderExtensionHarnessMarkdownOptions): string; assertCommandContract(expectation: RegisteredCommandContractExpectation): RegisteredCommandContractAssertion; assertFlags(expectation: RegisteredFlagsExpectation): RegisteredExtensionFlagDefinitions; assertItemField(expectation: RegisteredItemFieldExpectation): RegisteredItemFieldAssertion; assertItemType(expectation: RegisteredItemTypeExpectation): RegisteredItemTypeAssertion; assertProfile(expectation: RegisteredProfileExpectation): RegisteredProfileAssertion; assertHook<TKind extends RegisteredHookKind>(expectation: RegisteredHookExpectation & { kind: TKind; }): RegisteredHookEntry<TKind>; assertCommandOverride(expectation: RegisteredCommandOverrideExpectation): RegisteredExtensionCommandOverride; assertParserOverride(expectation: RegisteredParserOverrideExpectation): RegisteredExtensionParserOverride; assertPreflightOverride(expectation?: RegisteredPreflightOverrideExpectation): RegisteredExtensionPreflightOverride; assertRendererOverride(expectation: RegisteredRendererOverrideExpectation): RegisteredExtensionRendererOverride; assertServiceOverride(expectation: RegisteredServiceOverrideExpectation): RegisteredExtensionServiceOverride; assertSearchProvider(expectation: RegisteredSearchProviderExpectation): RegisteredExtensionSearchProvider; assertVectorStoreAdapter(expectation: RegisteredVectorStoreAdapterExpectation): RegisteredExtensionVectorStoreAdapter; assertImporter(expectation: RegisteredImporterExpectation): RegisteredExtensionImporter; assertExporter(expectation: RegisteredExporterExpectation): RegisteredExtensionExporter; assertMigration(expectation: RegisteredMigrationExpectation): RegisteredExtensionSchemaMigrationDefinition; assertCapabilityUsage(expectation: ExtensionCapabilityUsageExpectation): ExtensionCapabilityUsageAssertion; runCommand(options: RunRegisteredCommandForTestOptions): Promise<CommandHandlerResult>; runHook(options: RunRegisteredHookForTestOptions): Promise<string[]>; runMutationGuard(options: RunRegisteredMutationGuardRollbackForTestOptions): Promise<MutationGuardOverride[]>; runMutationGuard(options: RunRegisteredMutationGuardForTestOptions): Promise<void>; runCommandOverride(context: CommandOverrideContext): Promise<CommandOverrideResult>; runParserOverride(context: ParserOverrideContext): Promise<ParserOverrideResult>; runPreflightOverride(context: PreflightOverrideContext): Promise<PreflightOverrideResult>; runRendererOverride(context: RendererOverrideContext): Promise<RendererOverrideResult>; runServiceOverride(context: ServiceOverrideContext): Promise<ServiceOverrideResult>; runSearchProvider<Operation extends keyof SearchProviderOperationContexts>(options: { provider: string; operation: Operation; context: SearchProviderOperationContexts[Operation]; }): Promise<SearchProviderOperationResults[Operation]>; runVectorStoreAdapter<Operation extends keyof VectorStoreAdapterOperationContexts>(options: { adapter: string; operation: Operation; context: VectorStoreAdapterOperationContexts[Operation]; }): Promise<VectorStoreAdapterOperationResults[Operation]>; runMigration(options: RunRegisteredMigrationForTestOptions): Promise<unknown>; runImporter(options: RunRegisteredImporterForTestOptions): Promise<CommandHandlerResult>; runExporter(options: RunRegisteredExporterForTestOptions): Promise<CommandHandlerResult>; deactivate(options?: { deactivateTimeoutMs?: number; }): Promise<ExtensionDeactivationResult>; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
+          "name": "findUndeclaredReadSurfaces",
+          "signature": "(commands: ExtensionCommandRegistry, options?: UndeclaredReadSurfaceOptions) => UndeclaredReadSurfaceFinding[] | calls: (commands: ExtensionCommandRegistry, options?: UndeclaredReadSurfaceOptions) => UndeclaredReadSurfaceFinding[]"
         },
         {
           "classification": "supported",
@@ -41141,6 +41190,18 @@
           "kind": "type",
           "name": "ToonJsonValue",
           "signature": "type JsonValue = JsonPrimitive | JsonObject | JsonArray;"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "UndeclaredReadSurfaceFinding",
+          "signature": "export interface UndeclaredReadSurfaceFinding { command: string; extension: string | null; extension_package: string | null; runs: number; observed_runs: number; recovery: string; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "UndeclaredReadSurfaceOptions",
+          "signature": "export interface UndeclaredReadSurfaceOptions { allow?: readonly string[]; }"
         },
         {
           "classification": "supported",
@@ -41666,10 +41727,10 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1357,
+      "checked_functions": 1360,
       "checked_values": 408,
       "exempt_test_seams": 15,
-      "referenced_types": 1063
+      "referenced_types": 1065
     },
     "./sdk/authoring": {
       "checked_functions": 54,
@@ -41720,10 +41781,10 @@
       "referenced_types": 224
     },
     "./sdk/testing": {
-      "checked_functions": 46,
+      "checked_functions": 48,
       "checked_values": 0,
       "exempt_test_seams": 0,
-      "referenced_types": 89
+      "referenced_types": 91
     }
   }
 }

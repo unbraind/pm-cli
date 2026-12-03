@@ -152,7 +152,20 @@ tracker record excluded from npm).
 alias preserved in `aliases`; totals therefore measure packages rather than
 alias-index entries. `pm package manage` participates in the universal read
 output contract, so `--output-include`, `--output-limit`, `--output-budget`, and
-`--output-format` behave like the same controls on other SDK-backed reads.
+`--output-format` behave like the same controls on other SDK-backed reads. Its
+row collection is `details.extensions`: `--output-limit 1` returns one installed
+extension with `has_more: true` while `details.total` still counts every one,
+and `--output-row-contract` declares that path. Every spelling of the read is
+the same surface: `pm package manage`, the `--manage` flag on `pm package`,
+`pm packages` and `pm extension`, the SDK `package-manage` alias in its nested
+and flat forms, and `PmClient.run("package", { target: "manage" })`. A call is
+classified by the lifecycle verb its handler runs, so `package-manage` options
+that select the catalog read the catalog, and a verb that only writes or
+diagnoses (`--install`, `--doctor`) still refuses the controls. The root flag
+form registers no `--fields`, so its row contract reports field projection as
+`unsupported`
+([pm-bmov36](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-bmov36.toon),
+tracker record excluded from npm).
 Install output includes a light `verification` summary with target tracker root, activation state, registered commands/actions/item types, and an `ok|degraded` health verdict. Runtime activation failure sets the command result and process exit status to failure; inspect `activation_diagnostics` and `command_discovery.next_steps` for the exact recovery path.
 Bare install names use bundled aliases before installed npm packages. Every
 install result reports `source_resolution`; when both candidates exist it marks

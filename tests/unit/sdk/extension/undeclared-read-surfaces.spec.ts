@@ -1,0 +1,204 @@
+/**
+ * GH-1814 (pm-gh1814): an extension read command without a `read_output`
+ * declaration is refused universal output controls. The refusal names the
+ * owning extension and the declaration that fixes it, a core command's refusal
+ * is unchanged, and the test harness reports commands that ran without
+ * changing the tracker yet never declared `read_output`.
+ */
+import { appendFile, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  activateExtensionForTest,
+  assertNoUndeclaredReadSurfaces,
+  findUndeclaredReadSurfaces,
+  runRegisteredCommandForTest,
+} from "../../../../src/sdk/testing.js";
+import { fingerprintTrackerHistory, recordReadSurfaceRun } from "../../../../src/sdk/extension/harness-read-surfaces.js";
+import { validateReadOutputOptions } from "../../../../src/sdk/read-output-contracts.js";
+import { setActiveExtensionRegistrations } from "../../../../src/core/extensions/index.js";
+import type { ExtensionApi, ExtensionCommandRegistry } from "../../../../src/core/extensions/extension-types.js";
+
+const roots: string[] = [];
+
+afterEach(async () => {
+  setActiveExtensionRegistrations(null);
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
+
+/** A scratch tracker root with an existing history directory. */
+async function scratchTracker(): Promise<string> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "pm-undeclared-read-"));
+  roots.push(root);
+  await mkdir(path.join(root, "history"), { recursive: true });
+  await appendFile(path.join(root, "history", "pm-seed.jsonl"), "{}\n");
+  return root;
+}
+
+async function activate(register: (api: ExtensionApi) => void) {
+  const activation = await activateExtensionForTest({ activate: register }, { name: "glossary-probe", capabilities: ["commands"] });
+  expect(activation.failed).toEqual([]);
+  return activation;
+}
+
+/** Register a read command, a declared read command, a tracker writer and a native override. */
+async function activateProbes() {
+  return activate((api) => {
+    api.registerCommand({ name: "glossary resolve", run: () => ({ terms: [{ term: "pm" }] }) });
+    api.registerCommand({ name: "glossary packet", read_output: { row_keys: ["terms"] }, run: () => ({ terms: [] }) });
+    api.registerCommand({
+      name: "glossary define",
+      run: async (context) => {
+        await appendFile(path.join(context.pm_root, "history", "pm-seed.jsonl"), "{}\n");
+        return { ok: true };
+      },
+    });
+    api.registerCommand({ name: "glossary export", run: () => ({ written: "glossary.md" }) });
+    api.registerCommand({ name: "glossary broken", run: () => { throw new Error("boom"); } });
+    // A native command path cannot declare read_output, so it is never reported.
+    api.registerCommand({ name: "list", run: () => ({ items: [] }) });
+  });
+}
+
+describe("undeclared extension read surfaces (GH-1814)", () => {
+  it("names the owning extension and the read_output remedy in the refusal, natively and in the harness", async () => {
+    const activation = await activateProbes();
+    const refusal = runRegisteredCommandForTest(activation.commands, { command: "glossary resolve", global: { outputLimit: "1" } });
+    await expect(refusal).rejects.toMatchObject({
+      exitCode: 2,
+      message: "Universal output controls apply only to read commands; extension command glossary resolve (glossary-probe) declares no read_output.",
+      context: expect.objectContaining({
+        code: "read_output_surface_unsupported",
+        details: expect.objectContaining({
+          command: "glossary resolve",
+          output_option_keys: ["outputLimit"],
+          extension: "glossary-probe",
+          extension_package: null,
+          declared_read_output: false,
+          author_recovery: expect.stringContaining("declare read_output on its command registration"),
+        }),
+        required: expect.stringContaining("its package must declare read_output"),
+      }),
+    });
+    // The SDK spelling of the command (extension:<path>) resolves to the same owner.
+    setActiveExtensionRegistrations(activation.registrations);
+    expect(() => validateReadOutputOptions("extension:glossary resolve", { outputBudget: "100" })).toThrow(
+      "extension command glossary resolve (glossary-probe) declares no read_output",
+    );
+  });
+
+  it("names the package that ships the extension when activation recorded one", () => {
+    setActiveExtensionRegistrations({
+      commands: [{ name: "glossary", source_package: "@unbrained/pm-glossary", layer: "project", command: "glossary resolve", action: "glossary-resolve", examples: [], failure_hints: [], arguments: [] }],
+    } as never);
+    let caught: unknown;
+    try {
+      validateReadOutputOptions("glossary resolve", { outputLimit: "1" });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({
+      message: "Universal output controls apply only to read commands; extension command glossary resolve (@unbrained/pm-glossary) declares no read_output.",
+      context: { details: { extension: "glossary", extension_package: "@unbrained/pm-glossary" } },
+    });
+  });
+
+  it("keeps the core refusal unchanged for a native command that is not a read surface", () => {
+    let caught: unknown;
+    try {
+      validateReadOutputOptions("create", { outputLimit: "1" });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({
+      message: "Universal output controls apply only to read commands; create is not a read surface.",
+      context: { code: "read_output_surface_unsupported", details: { command: "create", output_option_keys: ["outputLimit"] } },
+    });
+    expect((caught as { context: { details: Record<string, unknown> } }).context.details).not.toHaveProperty("declared_read_output");
+  });
+
+  it("reports a command that ran without changing the tracker and declares no read_output, and nothing else", async () => {
+    const activation = await activateProbes();
+    const pmRoot = await scratchTracker();
+    for (const command of ["glossary resolve", "glossary packet", "glossary define", "list"]) {
+      await runRegisteredCommandForTest(activation.commands, { command, pmRoot });
+    }
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary resolve", pmRoot });
+    // A handler that fails is not evidence of a read.
+    await expect(runRegisteredCommandForTest(activation.commands, { command: "glossary broken", pmRoot })).resolves.toMatchObject({ handled: false });
+    expect(findUndeclaredReadSurfaces(activation.commands)).toEqual([
+      {
+        command: "glossary resolve",
+        extension: "glossary-probe",
+        extension_package: null,
+        runs: 2,
+        observed_runs: 2,
+        recovery: expect.stringContaining("declare read_output on its registerCommand definition"),
+      },
+    ]);
+    expect(() => assertNoUndeclaredReadSurfaces(activation.commands)).toThrow(
+      /Expected every extension command that only reads to declare read_output, but one command does not:\n- glossary resolve: ran 2 time\(s\) without changing the tracker\./u,
+    );
+    // An allowed command is not reported, whatever its spelling.
+    expect(assertNoUndeclaredReadSurfaces(activation.commands, { allow: ["Glossary  Resolve"] })).toEqual([]);
+  });
+
+  it("observes a run with no tracker and no SDK, but not a run whose SDK the caller supplied", async () => {
+    const activation = await activateProbes();
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary export", sdk: {} as never });
+    expect(findUndeclaredReadSurfaces(activation.commands)).toEqual([]);
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary export" });
+    expect(findUndeclaredReadSurfaces(activation.commands)).toMatchObject([{ command: "glossary export", runs: 2, observed_runs: 1 }]);
+    // A write observed in any run, whoever built the SDK, clears the command.
+    const pmRoot = await scratchTracker();
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary define", pmRoot, sdkFactory: () => ({}) as never });
+    expect(findUndeclaredReadSurfaces(activation.commands).map((finding) => finding.command)).toEqual(["glossary export"]);
+  });
+
+  it("lists several findings by command path and reports a handler-only command without an owner", async () => {
+    const activation = await activateProbes();
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary resolve" });
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary export" });
+    recordReadSurfaceRun(activation.commands, "glossary orphan", { observed: true, mutated: false });
+    expect(findUndeclaredReadSurfaces(activation.commands)).toMatchObject([
+      { command: "glossary export" },
+      { command: "glossary orphan", extension: null, extension_package: null },
+      { command: "glossary resolve" },
+    ]);
+    expect(() => assertNoUndeclaredReadSurfaces(activation.commands)).toThrow("but 3 commands do not:");
+  });
+
+  it("names the shipping package in the assertion message when activation recorded one", () => {
+    const commands = { overrides: [], handlers: [] } as ExtensionCommandRegistry;
+    Object.defineProperty(commands, Symbol.for("pm.sdk.testing.activatedFlagRegistrations"), {
+      value: { flags: [], commands: [{ name: "glossary", source_package: "@unbrained/pm-glossary", command: "glossary resolve" }] },
+    });
+    recordReadSurfaceRun(commands, "glossary resolve", { observed: true, mutated: false });
+    expect(() => assertNoUndeclaredReadSurfaces(commands)).toThrow("- glossary resolve (@unbrained/pm-glossary): ran 1 time(s)");
+  });
+
+  it("judges only an activation registry, never a hand-built one", async () => {
+    const commands = { overrides: [], handlers: [{ layer: "project", name: "hand-built", command: "hand read", run: () => ({ rows: [] }) }] } as unknown as ExtensionCommandRegistry;
+    await expect(runRegisteredCommandForTest(commands, { command: "hand read" })).resolves.toMatchObject({ handled: true });
+    expect(findUndeclaredReadSurfaces(commands)).toEqual([]);
+  });
+
+  it("fingerprints history streams and treats a missing tracker or history directory as empty", async () => {
+    expect(await fingerprintTrackerHistory("")).toBe("");
+    const bare = await mkdtemp(path.join(os.tmpdir(), "pm-undeclared-bare-"));
+    roots.push(bare);
+    expect(await fingerprintTrackerHistory(bare)).toBe("");
+    const pmRoot = await scratchTracker();
+    const before = await fingerprintTrackerHistory(pmRoot);
+    expect(before).toMatch(/^pm-seed\.jsonl:3:/u);
+    await appendFile(path.join(pmRoot, "history", "pm-seed.jsonl"), "{}\n");
+    expect(await fingerprintTrackerHistory(pmRoot)).not.toBe(before);
+  });
+
+  it.skipIf(process.platform === "win32")("fingerprints an entry that vanishes between listing and stat as missing", async () => {
+    const pmRoot = await scratchTracker();
+    await symlink(path.join(pmRoot, "absent.jsonl"), path.join(pmRoot, "history", "pm-gone.jsonl"));
+    expect(await fingerprintTrackerHistory(pmRoot)).toContain("pm-gone.jsonl:missing");
+  });
+});
