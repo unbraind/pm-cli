@@ -3,6 +3,7 @@
  *
  * Defines public SDK APIs and package-author helpers for Testing.
  */
+import { resolvePmRoot } from "../core/store/paths.js";
 import type {
   AfterCommandHookContext,
   BeforeCommandHookContext,
@@ -1234,6 +1235,18 @@ export async function runRegisteredCommandForTest(
 }
 
 /**
+ * The tracker a run can write: `pmRoot`, or else the tracker an explicit
+ * `global.path` selects, since a handler that forwards `context.global` to an
+ * SDK writer changes that one. With neither, no tracker is observed; the
+ * workspace's own tracker is never fingerprinted by discovery.
+ */
+function observedTrackerRoot(context: CommandHandlerContext): string {
+  if (context.pm_root.length > 0) return context.pm_root;
+  const selected = context.global.path;
+  return typeof selected === "string" && selected.trim().length > 0 ? resolvePmRoot(process.cwd(), selected) : "";
+}
+
+/**
  * Run the handler and, for an activation registry, record whether the run
  * changed the tracker state, so {@link findUndeclaredReadSurfaces} can flag
  * a read command that never declared `read_output` (GH-1814). The comparison
@@ -1248,14 +1261,15 @@ async function runCommandHandlerRecordingReads(
   options: Pick<RunRegisteredCommandForTestOptions, "sdk" | "sdkFactory">,
 ): Promise<CommandHandlerResult> {
   if (!activated) return runCommandHandler(commands, context);
-  const before = await fingerprintTrackerState(context.pm_root);
+  const trackerRoot = observedTrackerRoot(context);
+  const before = await fingerprintTrackerState(trackerRoot);
   let outcome: CommandHandlerResult | undefined;
   try {
     outcome = await runCommandHandler(commands, context);
     return outcome;
   } finally {
     // A write counts even when the run then failed; only a successful run that left the tracker unchanged is read evidence.
-    const mutated = (await fingerprintTrackerState(context.pm_root)) !== before;
+    const mutated = (await fingerprintTrackerState(trackerRoot)) !== before;
     const succeeded = outcome?.handled === true && (outcome.exitCode ?? 0) === 0;
     if (mutated || succeeded) {
       // The harness sees every tracker write only when it built the SDK, or when no SDK was available.

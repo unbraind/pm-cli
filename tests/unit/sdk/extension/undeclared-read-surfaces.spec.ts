@@ -245,7 +245,7 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     expect(await fingerprintTrackerState(path.join(bare, "plain", "pm"))).toBe("");
     const pmRoot = await scratchTracker();
     const before = await fingerprintTrackerState(pmRoot);
-    expect(before).toMatch(/^history\/pm-seed\.jsonl:[0-9a-f]{64}:[0-7]+$/u);
+    expect(before.split("\n")).toEqual([expect.stringMatching(/^history\/:[0-7]+$/u), expect.stringMatching(/^history\/pm-seed\.jsonl:[0-9a-f]{64}:[0-7]+$/u)]);
     await appendFile(path.join(pmRoot, "history", "pm-seed.jsonl"), "{}\n");
     expect(await fingerprintTrackerState(pmRoot)).not.toBe(before);
   });
@@ -257,6 +257,8 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
       await appendFile(path.join(pmRoot, relative), "x");
     };
     await write("runtime/metadata-cache.json");
+    // An installed extension's directory exists; only its dependency tree changes.
+    await mkdir(path.join(pmRoot, "extensions", "glossary"), { recursive: true });
     const before = await fingerprintTrackerState(pmRoot);
     const readMaintained = [
       "runtime/metadata-cache.json",
@@ -356,13 +358,64 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     } finally {
       await chmod(locked, 0o700);
     }
-    // A directory it can list but not search names its files, but none can be stat'ed: each is unobserved.
+    // A directory it can list but not search names its entries, but none can be stat'ed: each is unobserved.
+    await mkdir(path.join(locked, "nested"));
     await chmod(locked, 0o600);
     try {
-      expect(await fingerprintTrackerState(pmRoot)).toMatch(/history\/pm-seed\.jsonl:unobserved:/u);
+      const listed = await fingerprintTrackerState(pmRoot);
+      expect(listed).toMatch(/history\/pm-seed\.jsonl:unobserved:/u);
+      expect(listed).toMatch(/history\/nested\/:unobserved:/u);
     } finally {
       await chmod(locked, 0o700);
     }
+  });
+
+  it.skipIf(process.platform === "win32")("counts a permission-only change to a file or directory as a change", async () => {
+    // POSIX only: Windows changes nothing but the write bit. Explicit starting modes keep the check independent of the umask.
+    const pmRoot = await scratchTracker();
+    const file = path.join(pmRoot, "settings.json");
+    const directory = path.join(pmRoot, "history");
+    await writeFile(file, "{}");
+    await chmod(file, 0o644);
+    await chmod(directory, 0o755);
+    const before = await fingerprintTrackerState(pmRoot);
+    await chmod(file, 0o600);
+    const hardened = await fingerprintTrackerState(pmRoot);
+    expect(hardened).not.toBe(before);
+    await chmod(directory, 0o700);
+    expect(await fingerprintTrackerState(pmRoot)).not.toBe(hardened);
+    await chmod(directory, 0o755);
+  });
+
+  it("counts creating an empty directory as a change, except the runtime directory reads create", async () => {
+    const pmRoot = await scratchTracker();
+    const before = await fingerprintTrackerState(pmRoot);
+    // Reads create runtime/ for their caches, so its own entry is not a write; a directory inside it is.
+    await mkdir(path.join(pmRoot, "runtime"), { recursive: true });
+    expect(await fingerprintTrackerState(pmRoot)).toBe(before);
+    await mkdir(path.join(pmRoot, "runtime", "workspace-snapshots"));
+    expect(await fingerprintTrackerState(pmRoot)).not.toBe(before);
+    const withSnapshots = await fingerprintTrackerState(pmRoot);
+    await mkdir(path.join(pmRoot, "plugin-data"));
+    expect(await fingerprintTrackerState(pmRoot)).not.toBe(withSnapshots);
+  });
+
+  it("observes the tracker an explicit global.path selects when no pmRoot is given", async () => {
+    const pmRoot = await scratchTracker();
+    const activation = await activate((api) => {
+      api.registerCommand({ name: "glossary peek", run: () => ({ terms: [] }) });
+      api.registerCommand({
+        name: "glossary stamp",
+        run: async (context) => {
+          await appendFile(path.join(String(context.global.path), "history", "pm-seed.jsonl"), "{}\n");
+          return { ok: true };
+        },
+      });
+    });
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary peek", global: { path: pmRoot } });
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary stamp", global: { path: pmRoot } });
+    // The writer is seen through global.path; the reader still is one.
+    expect(findUndeclaredReadSurfaces(activation.commands).map((finding) => finding.command)).toEqual(["glossary peek"]);
   });
 
   it("counts a same-length rewrite that keeps its modification time as a change", async () => {
@@ -375,11 +428,6 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     await writeFile(file, "bbbb");
     await utimes(file, mtime, mtime);
     expect(await fingerprintTrackerState(pmRoot)).not.toBe(before);
-    // Hardening a file's mode without touching its bytes is a change too.
-    const hardened = await fingerprintTrackerState(pmRoot);
-    await chmod(file, 0o600);
-    await chmod(file, 0o640);
-    expect(await fingerprintTrackerState(pmRoot)).not.toBe(hardened);
     // Rewriting identical bytes is not a change of tracker state.
     await writeFile(file, "bbbb");
     const settled = await fingerprintTrackerState(pmRoot);

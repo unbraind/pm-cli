@@ -228,6 +228,9 @@ describe("package manage read output (pm-bmov36)", () => {
     expect(hybridReadMutationOptions("files", { discover: true, add: ["src/b.ts"] })).toEqual([]);
     expect(hybridReadMutationOptions("files", { discover: true, apply: "true" })).toEqual([]);
     expect(hybridReadMutationOptions("files", { discover: true, apply: true })).toEqual(["apply"]);
+    // Only discovery consumes apply: the linked-file listing ignores it and stays a bounded read.
+    expect(hybridReadMutationOptions("files", { discover: false, apply: true })).toEqual([]);
+    expect(() => validateReadOutputOptions("files", { discover: false, apply: true, outputLimit: 1 })).not.toThrow();
     // The CLI files discover subcommand runs the same discovery branch: a preview with a note reads, apply writes.
     expect(dispatchedReadOptions("files discover", { note: "preview" })).toEqual({ note: "preview", discover: true });
     expect(() => validateReadOutputOptions("files discover", { note: "preview", outputLimit: 1 })).not.toThrow();

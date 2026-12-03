@@ -87,6 +87,9 @@ const READ_MAINTAINED_PATHS: readonly RegExp[] = [
 /** Installed dependency trees, which only package installs change, and those also change manifests and managed state. */
 const SKIPPED_DIRECTORY_NAMES: ReadonlySet<string> = new Set(["node_modules", ".git"]);
 
+/** The tracker-relative directory reads create for the caches they maintain; its own entry is not a write, its contents are judged. */
+const READ_SCRATCH_DIRECTORY = "runtime";
+
 /**
  * A fingerprint (path and SHA-256 of the contents) of every file under the
  * tracker root except the caches reads maintain themselves and installed
@@ -113,11 +116,28 @@ async function fingerprintDirectory(pmRoot: string, relative: string): Promise<s
   const nested = await Promise.all(entries.map(async (entry): Promise<string[]> => {
     const child = relative.length > 0 ? `${relative}/${entry.name}` : entry.name;
     if (SKIPPED_DIRECTORY_NAMES.has(entry.name)) return [];
-    if (entry.isDirectory()) return fingerprintDirectory(pmRoot, child);
+    if (entry.isDirectory()) {
+      // Reads create runtime/ to hold the caches they maintain; everything inside it is still judged.
+      const own = child === READ_SCRATCH_DIRECTORY ? [] : [await fingerprintDirectoryEntry(path.join(pmRoot, child), child)];
+      return [...own, ...(await fingerprintDirectory(pmRoot, child))];
+    }
     if (READ_MAINTAINED_PATHS.some((pattern) => pattern.test(child))) return [];
     return [await fingerprintEntry(path.join(pmRoot, child), child, entry)];
   }));
   return nested.flat();
+}
+
+/**
+ * A directory's presence and permission bits, so creating an empty directory
+ * or changing a directory's mode counts. Timestamps never count: every write
+ * beneath a directory moves them.
+ */
+async function fingerprintDirectoryEntry(absolute: string, child: string): Promise<string> {
+  try {
+    return `${child}/:${((await stat(absolute)).mode & 0o7777).toString(8)}`;
+  } catch {
+    return `${child}/:unobserved:${randomUUID()}`;
+  }
 }
 
 /**

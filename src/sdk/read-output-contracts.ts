@@ -584,7 +584,8 @@ function filesMutationOptions(options: Record<string, unknown>): string[] {
   const route = resolveFilesActionRoute(options);
   if (route === "lookup") return [];
   if (route === "discover") return options.apply === true ? ["apply"] : [];
-  return HYBRID_READ_MUTATION_KEYS.files.filter((key) => requestsMutation(options[key]));
+  // Only discovery consumes apply; the linked-file branch ignores it.
+  return HYBRID_READ_MUTATION_KEYS.files.filter((key) => key !== "apply" && requestsMutation(options[key]));
 }
 
 /** Hybrid surfaces whose mutation options are lifecycle flags (`fixManagedState`, `install`), read as booleans. */
