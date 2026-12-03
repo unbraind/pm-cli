@@ -3190,18 +3190,23 @@ package's own suite, call `assertNoUndeclaredReadSurfaces(activation.commands)`
 after the command tests, for example in `afterAll`. It throws for every command
 `runRegisteredCommandForTest` ran successfully whose runs never changed the
 tracker and that declares no `read_output`, naming the declaration to add. A
-change means any file under the tracker root other than the read-scratch
-`runtime/` caches that pm reads themselves write (workspace snapshots under
-`runtime/workspace-snapshots` count as changes; `node_modules` and `.git` are
-skipped); `findUndeclaredReadSurfaces`
+change means any file under the tracker root other than the caches pm reads
+maintain themselves (metadata caches, context signals and usage, the history
+drift cache, event index and stream summary, the graph query cache) and
+installed `node_modules` and `.git` trees. Everything else counts, including
+the rest of `runtime/` (workspace snapshots, a saved graph audit baseline,
+session state), so a cache missing from that list can only hide a reader,
+never report a writer; `findUndeclaredReadSurfaces`
 returns the same findings as data. A successful run counts as evidence only
 when the harness built the command's SDK from `pmRoot`, or when no SDK was
 available. A run that changed the tracker clears the command whoever built the
 SDK, even when the handler then failed or threw; a failed run that wrote
 nothing proves nothing. Native command paths, and commands bound to a native
 action, cannot declare `read_output` and are never reported. Writes outside
-the tracker root are not observed, and concurrent runs against one tracker can
-hide a reader but never report a writer. Pass
+the tracker root are not observed. The evidence assumes runs on one tracker do
+not overlap: an overlapping run can undo another's write (one creates a file
+the other removes) and leave both looking like reads, so concurrently running
+tests each need their own tracker. Pass
 `{ allow: ["<command>"] }` for a command that writes outside the tracker, such
 as a file export or a network call. Avoid
 reserved metadata and prototype property names. The declaration promises a
@@ -3585,7 +3590,7 @@ tracker record excluded from npm):
 Core commands publish the same split when the request names one command, with
 `--no-extensions` included (a core command survives it), the read-output
 controls only on read surfaces (on the `package`, `packages` and `extension`
-roots only with `--catalog`),
+roots only with `--catalog`, or with `--manage` without `--fix-managed-state`),
 and `--expect-hash` where the runtime admits it (not on reads, the static
 inventory, read-only subcommands, or native writers that write no existing
 item, such as `create`, `copy`, `config` and `gc`; pm-oehf5s). `schema`

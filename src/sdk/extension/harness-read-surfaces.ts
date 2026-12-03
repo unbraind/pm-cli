@@ -5,10 +5,10 @@
  * `read_output` (GH-1814). The host refuses universal output controls on such a
  * command, so a package whose read command lacks the declaration breaks the
  * first time an agent bounds its output. `runRegisteredCommandForTest` records
- * whether each run changed any tracker file a read leaves alone; the finder
- * reports commands that succeeded, declare no `read_output`, and never changed
- * the tracker, so an author sees the one-line remedy in their own test
- * run instead of after a toolchain bump.
+ * whether each run changed any tracker file other than the caches reads
+ * maintain; the finder reports commands that succeeded, declare no
+ * `read_output`, and never changed the tracker, so an author sees the one-line
+ * remedy in their own test run instead of after a toolchain bump.
  */
 import type { Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
@@ -55,37 +55,42 @@ function runLedger(commands: ExtensionCommandRegistry): Map<string, ReadSurfaceR
   return holder[READ_SURFACE_RUN_LEDGER];
 }
 
-/** The tracker subtree that reads write (caches, context signals, history indexes); its contents are scratch. */
-const READ_SCRATCH_DIRECTORY = "runtime";
-
-/** Durable state kept under the read-scratch subtree, which only writes create. */
-const DURABLE_RUNTIME_DIRECTORIES: readonly string[] = ["workspace-snapshots"];
+/**
+ * Tracker files that pm reads maintain themselves: rebuildable caches
+ * (metadata, graph queries, the history stream summary, the history event
+ * index with its SQLite side files and repair backoff marker), context ranking
+ * signals and the context usage log. A change confined to these is not
+ * evidence of a write. Every other file under the tracker root counts,
+ * including the rest of `runtime/` (a saved graph audit baseline, workspace
+ * snapshots, session state), so a cache missing from this list can only hide a
+ * reader, never report a writer.
+ */
+const READ_MAINTAINED_PATHS: readonly RegExp[] = [
+  /^runtime\/metadata-cache[^/]*\.json$/u,
+  /^runtime\/context-signals-[^/]+\.json$/u,
+  /^runtime\/context-usage\.jsonl$/u,
+  /^runtime\/history-drift-cache\.json$/u,
+  /^runtime\/history-event-index\.sqlite(?:-wal|-shm|-journal)?$/u,
+  /^runtime\/history-event-index-repair-deferred$/u,
+  /^runtime\/history-stream-summary\.json$/u,
+  /^runtime\/graph-cache\.json$/u,
+];
 
 /** Installed dependency trees, which only package installs change, and those also change manifests and managed state. */
 const SKIPPED_DIRECTORY_NAMES: ReadonlySet<string> = new Set(["node_modules", ".git"]);
 
 /**
- * A fingerprint of every file under the tracker root (path, size and
- * modification time) that a read leaves alone: everything except the
- * read-scratch `runtime/` subtree, whose durable workspace snapshots are kept.
- * Item files, history and relationship streams, settings, plans and snapshots
- * are therefore all covered, whatever SDK call or direct file write changed
- * them. An empty tracker root, or a missing one, fingerprints as the empty
- * string.
+ * A fingerprint (path, size and modification time) of every file under the
+ * tracker root except the caches reads maintain themselves and installed
+ * dependency trees. Item files, history and relationship streams, settings,
+ * plans, snapshots and saved baselines are therefore all covered, whatever SDK
+ * call or direct file write changed them. An empty tracker root, or a missing
+ * one, fingerprints as the empty string.
  */
 export async function fingerprintTrackerState(pmRoot: string): Promise<string> {
   if (pmRoot.length === 0) return "";
   const entries = await fingerprintDirectory(pmRoot, "");
   return entries.sort((left, right) => left.localeCompare(right)).join("\n");
-}
-
-/** Whether a tracker-relative path lies in read scratch, outside its durable directories. */
-function isReadScratch(relative: string): boolean {
-  if (!relative.startsWith(`${READ_SCRATCH_DIRECTORY}/`)) return false;
-  return !DURABLE_RUNTIME_DIRECTORIES.some((directory) => {
-    const durable = `${READ_SCRATCH_DIRECTORY}/${directory}`;
-    return relative === durable || relative.startsWith(`${durable}/`);
-  });
 }
 
 /** Fingerprint entries below one tracker-relative directory; a missing directory has none, and an entry that vanishes before stat reads as missing. */
@@ -98,8 +103,9 @@ async function fingerprintDirectory(pmRoot: string, relative: string): Promise<s
   }
   const nested = await Promise.all(entries.map(async (entry): Promise<string[]> => {
     const child = relative.length > 0 ? `${relative}/${entry.name}` : entry.name;
-    if (isReadScratch(child) || SKIPPED_DIRECTORY_NAMES.has(entry.name)) return [];
+    if (SKIPPED_DIRECTORY_NAMES.has(entry.name)) return [];
     if (entry.isDirectory()) return fingerprintDirectory(pmRoot, child);
+    if (READ_MAINTAINED_PATHS.some((pattern) => pattern.test(child))) return [];
     try {
       const info = await stat(path.join(pmRoot, child));
       return [`${child}:${info.size}:${info.mtimeMs}`];
@@ -152,9 +158,10 @@ function canDeclareMissingReadOutput(definition: RegisteredExtensionCommandDefin
  * observed, no run changed the tracker, it is neither a native pm command path
  * nor bound to a native action (neither can declare `read_output`), and it is
  * not in `allow`. Only an activation registry is judged, since a hand-built
- * registry carries no declarations. Concurrent runs against one tracker can
- * only hide a reader (both runs see the write), never report a writer. Rows
- * are sorted by command path.
+ * registry carries no declarations. The evidence assumes runs on one tracker
+ * do not overlap: an overlapping run can undo another's write (one creates a
+ * file the other removes) and leave both looking like reads, so concurrently
+ * running tests each need their own tracker. Rows are sorted by command path.
  */
 export function collectUndeclaredReadSurfaces(
   commands: ExtensionCommandRegistry,

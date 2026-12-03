@@ -45,6 +45,12 @@ describe("core inherited host-flag contracts", () => {
     expect(resolveCoreCommandInheritedFlagContracts("update-many", [], { expectHashAdmissible: true }).find((row) => row.flag === "--expect-hash")?.repeatable).toBe(true);
     const packageRoot = resolveCoreCommandInheritedFlagContracts("package");
     expect(packageRoot.find((row) => row.flag === "--output-limit")?.description).toContain("--catalog");
+    // pm-bmov36: the manage mode reads too, except adoption.
+    for (const root of ["package", "packages", "extension"]) {
+      expect(resolveCoreCommandInheritedFlagContracts(root).find((row) => row.flag === "--output-limit")?.description, root).toBe(
+        "Applies only with --catalog (reads the package catalog) or --manage without --fix-managed-state (reads installed package state).",
+      );
+    }
     expect(resolveCoreCommandInheritedFlagContracts("package catalog").find((row) => row.flag === "--output-limit")?.description).toBeUndefined();
   });
 

@@ -15,6 +15,7 @@ import {
   BEHAVIOR_PRESERVING_MIGRATION_HINTS,
   LEGACY_FLAGS_BY_COMMAND,
   VALUE_BEARING_INCLUDE_ALIASES,
+  dispatchedLifecycleOptions,
   flagSelector,
   optionKey,
   readOutputIncludeModeOptionsForSurface,
@@ -554,6 +555,20 @@ const HYBRID_READ_MUTATION_KEYS: Readonly<
   "package-manage": ["fixManagedState"],
 };
 
+/**
+ * The mutation options a call to a hybrid read surface carries, which make the
+ * call write instead of read. Admission refuses universal output controls
+ * beside any of them, and finalization never pages such a call as a read (a
+ * cursor from it could only be replayed with the option admission refuses), so
+ * both read this one predicate (pm-bmov36). Empty for a plain read and for
+ * every surface that never writes.
+ */
+export function hybridReadMutationOptions(surface: string, options: Record<string, unknown>): string[] {
+  return Object.hasOwn(HYBRID_READ_MUTATION_KEYS, surface)
+    ? HYBRID_READ_MUTATION_KEYS[surface as HybridReadOutputSurface].filter((key) => options[key] !== undefined && options[key] !== false)
+    : [];
+}
+
 /** Detect shaping controls separately from a renderer-only format selection. */
 function hasCanonicalReadOutputOptions(
   options: Record<string, unknown>,
@@ -751,14 +766,13 @@ export function validateReadOutputOptions(
       },
     );
   }
-  if (Object.hasOwn(HYBRID_READ_MUTATION_KEYS, normalizedCommand)) {
-    const surface = normalizedCommand as HybridReadOutputSurface;
-    const mutationOptions = HYBRID_READ_MUTATION_KEYS[surface].filter(
-      (key) => options[key] !== undefined && options[key] !== false,
-    );
-    if (mutationOptions.length > 0) {
-      throw readOutputMutationConflict(surface, options, mutationOptions);
-    }
+  // A dashed lifecycle alias is guarded with its verb applied, as the dispatched call is.
+  const mutationOptions = hybridReadMutationOptions(
+    normalizedCommand,
+    dispatchedLifecycleOptions(resolvePmHistoryOperation(command.trim().toLowerCase()), options),
+  );
+  if (mutationOptions.length > 0) {
+    throw readOutputMutationConflict(normalizedCommand as HybridReadOutputSurface, options, mutationOptions);
   }
   for (const validator of READ_OUTPUT_VALUE_VALIDATORS) {
     const value = validator.keys

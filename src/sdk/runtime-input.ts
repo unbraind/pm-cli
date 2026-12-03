@@ -387,6 +387,34 @@ function declaredContractActionOptionKeys(action: string): readonly string[] {
     : [];
 }
 
+/** The lifecycle actions whose handler reads only its options and the target operand. */
+const LIFECYCLE_ACTIONS: ReadonlySet<string> = new Set(["extension", "package"]);
+
+/**
+ * The flat parameters a lifecycle alias's strict contract publishes
+ * (`extension-doctor`'s `fixManagedState`, `extension-describe`'s `markdown`),
+ * picked for the options the extension and package handlers read. Those
+ * handlers read nothing else but the target, so before this a published flat
+ * key was accepted and silently ignored, and read-output admission could not
+ * see a flat `fixManagedState` beside `outputLimit` (pm-yjjo4l, pm-bmov36). A
+ * nested option, in either spelling, wins over its flat form; the target
+ * stays an operand.
+ */
+export function lifecycleAliasFlatOptions(
+  alias: string,
+  resolvedAction: string,
+  args: Record<string, unknown>,
+  nested: Record<string, unknown>,
+): Record<string, unknown> {
+  const contract = LIFECYCLE_ACTIONS.has(resolvedAction) && Object.hasOwn(PM_TOOL_ACTION_PARAMETER_CONTRACTS, alias)
+    ? PM_TOOL_ACTION_PARAMETER_CONTRACTS[alias as PmToolAction]
+    : undefined;
+  const published = [...(contract?.required ?? []), ...(contract?.optional ?? [])].filter((key) => key !== "target");
+  return Object.fromEntries(
+    published.filter((key) => args[key] !== undefined && !nestedOptionPresent(nested, key)).map((key) => [key, args[key]]),
+  );
+}
+
 /** Annotation, linked-artifact and linked-test actions whose handlers read only camelCase option keys. */
 const CAMEL_CASE_NORMALIZED_ACTIONS: ReadonlySet<string> = new Set([
   "claim",

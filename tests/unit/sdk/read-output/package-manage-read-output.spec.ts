@@ -111,6 +111,14 @@ describe("package manage read output (pm-bmov36)", () => {
     expect(resolveReadOutputSurface("package-manage", { manage: false })).toBeUndefined();
     // A space-delimited CLI subcommand forces its verb.
     expect(resolveReadOutputSurface("package manage", { catalog: true })).toBe("package-manage");
+    // The mutation guard applies the alias verb too, so the helper refuses what a dispatched call refuses.
+    expect(() => validateReadOutputOptions("package-manage", { catalog: true, fixManagedState: true, outputLimit: 1 })).toThrow(
+      expect.objectContaining({ context: expect.objectContaining({ code: "read_output_mutation_conflict", details: expect.objectContaining({ surface: "package-catalog", mutation_options: ["manage"] }) }) }),
+    );
+    expect(() => validateReadOutputOptions("extension-catalog", { manage: true, outputLimit: 1 })).toThrow(
+      expect.objectContaining({ context: expect.objectContaining({ code: "read_output_mutation_conflict" }) }),
+    );
+    expect(() => validateReadOutputOptions("package-catalog", { outputLimit: 1 })).not.toThrow();
   });
 
   it("keeps an online manage cursor valid when only the update-check timestamp moved", () => {
@@ -143,6 +151,32 @@ describe("package manage read output (pm-bmov36)", () => {
     expect(() => attachReadOutputContracts("package manage", { outputBudget: "600", outputCursor: first.next_cursor }, result("2026-12-03T09:30:00Z", "1.0.1"))).toThrow(
       expect.objectContaining({ context: expect.objectContaining({ code: "read_output_cursor_stale" }) }),
     );
+  });
+
+  it("delivers a hybrid mutation receipt whole instead of paging it under the default ceiling", () => {
+    const large = (extra: Record<string, unknown> = {}) => ({
+      ok: true,
+      action: "manage",
+      scope: "project",
+      warnings: [],
+      details: { total: 100, extensions: Array.from({ length: 100 }, (_, index) => ({ name: `pkg-${index}`, description: "d".repeat(1500) })), ...extra },
+    });
+    // A plain read over the default ceiling pages, with a cursor admission accepts.
+    const read = attachReadOutputContracts("package manage", {}, large()) as { next_cursor?: string; details: { extensions: unknown[] } };
+    expect(read.details.extensions.length).toBeLessThan(100);
+    expect(typeof read.next_cursor).toBe("string");
+    // Adoption writes, so its receipt is never paged: a cursor could only replay with the option admission refuses.
+    for (const [command, options] of [["package manage", { fixManagedState: true }], ["package", { manage: true, fixManagedState: true }], ["extension-manage", { fixManagedState: true }]] as const) {
+      const receipt = attachReadOutputContracts(command, options, large({ managed_state_fix: { requested: true } })) as Record<string, unknown>;
+      expect((receipt.details as { extensions: unknown[] }).extensions, command).toHaveLength(100);
+      expect(Object.keys(receipt), command).toEqual(["ok", "action", "scope", "warnings", "details"]);
+    }
+    // The same rule holds for every hybrid surface, by the predicate admission uses.
+    const comments = attachReadOutputContracts("comments", { add: "x" }, { id: "pm-a", comments: Array.from({ length: 100 }, (_, index) => ({ text: `c${index}`.repeat(400) })) }) as Record<string, unknown>;
+    expect(comments).toEqual({ id: "pm-a", comments: expect.any(Array) });
+    expect((comments.comments as unknown[]).length).toBe(100);
+    // An option set to false is a read, as admission judges it.
+    expect(typeof (attachReadOutputContracts("package manage", { fixManagedState: false }, large()) as { next_cursor?: string }).next_cursor).toBe("string");
   });
 
   it("binds the manage declaration only to a result the manage action produced", () => {

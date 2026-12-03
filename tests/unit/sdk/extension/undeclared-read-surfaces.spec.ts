@@ -245,7 +245,7 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     expect(await fingerprintTrackerState(pmRoot)).not.toBe(before);
   });
 
-  it("fingerprints every tracker file a read leaves alone: read-scratch runtime caches and dependency trees are excluded, snapshots are not", async () => {
+  it("fingerprints every tracker file except the caches reads maintain and dependency trees: snapshots, baselines and session state count", async () => {
     const pmRoot = await scratchTracker();
     const write = async (relative: string): Promise<void> => {
       await mkdir(path.dirname(path.join(pmRoot, relative)), { recursive: true });
@@ -253,18 +253,31 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     };
     await write("runtime/metadata-cache.json");
     const before = await fingerprintTrackerState(pmRoot);
-    for (const scratch of ["runtime/metadata-cache.json", "runtime/history-event-index.sqlite", "extensions/glossary/node_modules/dep/index.js", ".git/HEAD"]) {
+    const readMaintained = [
+      "runtime/metadata-cache.json",
+      "runtime/metadata-cache-bodies.6770399a6c1e2a25.json",
+      "runtime/context-signals-next.json",
+      "runtime/context-usage.jsonl",
+      "runtime/history-drift-cache.json",
+      "runtime/history-event-index.sqlite",
+      "runtime/history-event-index.sqlite-wal",
+      "runtime/history-event-index-repair-deferred",
+      "runtime/history-stream-summary.json",
+      "runtime/graph-cache.json",
+    ];
+    for (const scratch of [...readMaintained, "extensions/glossary/node_modules/dep/index.js", ".git/HEAD"]) {
       await write(scratch);
       expect(await fingerprintTrackerState(pmRoot), scratch).toBe(before);
     }
-    for (const durable of ["runtime/workspace-snapshots/baseline/manifest.json", "issues/pm-a.toon", "relationships/events.jsonl", "settings.json"]) {
+    // Anything else under runtime/ counts, so an unlisted cache can only hide a reader.
+    for (const durable of ["runtime/workspace-snapshots/baseline/manifest.json", "runtime/graph-audit-baseline.json", "runtime/session.json", "runtime/some-future-cache.json", "issues/pm-a.toon", "relationships/events.jsonl", "settings.json"]) {
       const previous = await fingerprintTrackerState(pmRoot);
       await write(durable);
       expect(await fingerprintTrackerState(pmRoot), durable).not.toBe(previous);
     }
   });
 
-  it("keeps a command whose SDK reads only touch runtime caches as a reader, and counts a real workspace snapshot as a write", async () => {
+  it("keeps a command whose SDK reads only touch runtime caches as a reader, and counts a real workspace snapshot or saved graph audit baseline as a write", async () => {
     await withTempPmPath(async (temp) => {
       const activation = await activate((api) => {
         api.registerCommand({
@@ -282,9 +295,17 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
             return { backed_up: true };
           },
         });
+        api.registerCommand({
+          name: "audit pin",
+          run: async (context) => {
+            await context.sdk!.client.graph("audit", {}, { saveBaseline: true });
+            return { pinned: true };
+          },
+        });
       });
       await runRegisteredCommandForTest(activation.commands, { command: "glossary scan", pmRoot: temp.pmPath });
       await runRegisteredCommandForTest(activation.commands, { command: "backup now", pmRoot: temp.pmPath });
+      await runRegisteredCommandForTest(activation.commands, { command: "audit pin", pmRoot: temp.pmPath });
       expect(findUndeclaredReadSurfaces(activation.commands).map((finding) => finding.command)).toEqual(["glossary scan"]);
     });
   });

@@ -257,8 +257,9 @@ export function resolveCoreCommandInheritedFlagContracts(
 ): CliFlagContract[] {
   const normalized = normalizeCommandNameForContracts(command);
   const readOutput = resolveNativeReadOutputSurface(normalized) !== undefined;
-  // `package --catalog` (and the extension and packages roots) read the catalog, so the controls apply in that mode only.
-  const catalogReadOutput = !readOutput && resolveNativeReadOutputSurface(normalized, { catalog: true }) !== undefined;
+  // A lifecycle root (package, packages, extension) reads only in its catalog and manage modes, so the controls apply there only.
+  const lifecycleReadModes = readOutput ? [] : LIFECYCLE_READ_MODES.filter((mode) => resolveNativeReadOutputSurface(normalized, { [mode.option]: true }) !== undefined);
+  const catalogReadOutput = lifecycleReadModes.length > 0;
   const declared = new Set(declaredSpellings);
   // A command whose legacy --format selects the output encoding accepts it as a spelling of the host row.
   const encodingAliases =
@@ -279,10 +280,16 @@ export function resolveCoreCommandInheritedFlagContracts(
       return { ...row, description: options.expectHashCondition };
     }
     return catalogReadOutput && definition.extension_command_availability === "read_output"
-      ? { ...row, description: "Applies only with --catalog, which reads the package catalog." }
+      ? { ...row, description: `Applies only with ${lifecycleReadModes.map((mode) => mode.reads).join(" or ")}.` }
       : row;
   }).concat(staticInventoryBudgetRow(normalized, declared));
 }
+
+/** The lifecycle root modes that read, each with the flag that selects it (pm-bmov36). */
+const LIFECYCLE_READ_MODES: readonly { option: string; reads: string }[] = [
+  { option: "catalog", reads: "--catalog (reads the package catalog)" },
+  { option: "manage", reads: "--manage without --fix-managed-state (reads installed package state)" },
+];
 
 /** A static inventory accepts an unbounded output budget, though it is not a read surface (Codex review round 2). */
 function staticInventoryBudgetRow(command: string, declared: ReadonlySet<string>): CliFlagContract[] {

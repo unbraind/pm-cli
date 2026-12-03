@@ -111,6 +111,17 @@ win when both are present. Positional operands stay top-level like `pm_get`'s
 `id`: `pm_search` reads `query` (or its declared alias `keywords`) only from the
 top-level arguments.
 
+The lifecycle aliases (`extension-manage`, `package-doctor`, `package-describe`
+and the rest of the `extension-*` and `package-*` families) follow the same
+rule: their handler reads only its options and the `target` operand, so every
+parameter an alias's strict contract publishes, such as `fixManagedState`,
+`runtimeProbe`, `markdown` or `github`, is hoisted from its flat form, and a
+nested option in either spelling wins. Read-output admission therefore sees a
+flat `fixManagedState` beside `outputLimit` and refuses it with
+`read_output_mutation_conflict`
+([pm-yjjo4l](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-yjjo4l.toon);
+tracker record excluded from npm).
+
 Default intent budgets retain the ordinary page cap. Explicit budgets may
 derive larger pages; recursive compaction and resumable cursor safeguards still
 enforce the final serialized token ceiling.

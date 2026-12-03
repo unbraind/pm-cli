@@ -13,6 +13,7 @@ import { decodeQueryCursorEnvelope, encodeQueryCursor } from "./pagination.js";
 import {
   applyReadOutputDimensions,
   decodeReadOutputContinuationCursor,
+  hybridReadMutationOptions,
   isReadResultOmittedForBudget,
   resolveReadOutputSurface,
   stabilizeReadOutputReceiptEstimates,
@@ -1402,6 +1403,17 @@ function normalizeContextIntentValue(value: unknown): unknown {
   return value;
 }
 
+/**
+ * A hybrid surface's mutation result, delivered whole: without read paging or
+ * budgets, and without the row contract, which is discovery metadata only a
+ * read can request (admission refuses output controls beside a mutation).
+ */
+function hybridMutationReceipt(result: unknown, disclosed: Record<string, unknown>): Record<string, unknown> {
+  const receipt = Object.fromEntries(Object.entries(disclosed).filter(([key]) => key !== "row_contract"));
+  propagateContextUsageServingReceipt(result, receipt);
+  return receipt;
+}
+
 /** Attach universal row, omission, and optional intent-budget contracts in rendering order. */
 export function attachReadOutputContracts(
   command: string | undefined,
@@ -1411,14 +1423,17 @@ export function attachReadOutputContracts(
   // Both catalog spellings (pm package catalog, pm package --catalog) bind the one
   // package-catalog row declaration, as read-output admission resolves them (pm-pe2llr).
   // The row resolver binds package-catalog only to a result the catalog action produced.
-  const rowCommand =
-    resolveNativeReadOutputSurface((command ?? "").trim().toLowerCase(), options) === "package-catalog"
-      ? "package-catalog"
-      : command;
+  const nativeSurface = resolveNativeReadOutputSurface((command ?? "").trim().toLowerCase(), options);
+  const rowCommand = nativeSurface === "package-catalog" ? "package-catalog" : command;
   const disclosedResult = attachOutputOmissionReceipt(rowCommand, attachExtensionReadOutputRows(command ?? "", result));
   if (typeof disclosedResult !== "object" || disclosedResult === null || Array.isArray(disclosedResult)) {
     propagateContextUsageServingReceipt(result, disclosedResult);
     return disclosedResult;
+  }
+  // A call that writes (package manage --fix-managed-state, comments --add) is a mutation receipt, never
+  // paged as a read: admission refuses its cursor's replay, by the same predicate (pm-bmov36).
+  if (nativeSurface !== undefined && hybridReadMutationOptions(nativeSurface, options).length > 0) {
+    return hybridMutationReceipt(result, disclosedResult as Record<string, unknown>);
   }
   const surface = command ?? "";
   const source = disclosedResult as Record<string, unknown>;

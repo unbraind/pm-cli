@@ -188,11 +188,24 @@ const DASHED_LIFECYCLE_READ_ALIASES: Readonly<Record<string, "manage" | "catalog
   "extension-catalog": "catalog",
 };
 
+/**
+ * The options a lifecycle call dispatches with: a dashed alias's verb beneath
+ * the caller's options, as SDK alias resolution applies it. Surface resolution
+ * and the hybrid mutation guard both read this, so the public helpers judge a
+ * dashed alias the way a dispatched call is judged. Other commands keep their
+ * options.
+ */
+export function dispatchedLifecycleOptions(normalizedCommand: string, options: Record<string, unknown>): Record<string, unknown> {
+  return Object.hasOwn(DASHED_LIFECYCLE_READ_ALIASES, normalizedCommand)
+    ? { [DASHED_LIFECYCLE_READ_ALIASES[normalizedCommand]!]: true, ...options }
+    : options;
+}
+
 /** Resolve native read aliases without consulting request-local extension state. */
 export function resolveNativeReadOutputSurface(normalizedCommand: string, options: Record<string, unknown> = {}): NativeReadOutputSurface | undefined {
   if (LIFECYCLE_ROOTS.has(normalizedCommand)) return resolveLifecycleRootReadSurface(options);
   if (Object.hasOwn(DASHED_LIFECYCLE_READ_ALIASES, normalizedCommand)) {
-    return resolveLifecycleRootReadSurface({ [DASHED_LIFECYCLE_READ_ALIASES[normalizedCommand]!]: true, ...options });
+    return resolveLifecycleRootReadSurface(dispatchedLifecycleOptions(normalizedCommand, options));
   }
   const root = PACKAGE_CATALOG_SPELLINGS.has(normalizedCommand)
     ? "package-catalog"

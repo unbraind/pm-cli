@@ -35,7 +35,7 @@ import type { GlobalOptions } from "../core/shared/command-types.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { asRecordClone } from "../core/shared/primitives.js";
-import { HOISTED_ACTION_OPTION_KEYS, readDispatchSubcommand } from "./runtime-input.js";
+import { HOISTED_ACTION_OPTION_KEYS, lifecycleAliasFlatOptions, readDispatchSubcommand } from "./runtime-input.js";
 import { assertMutationOptionBag } from "./runtime/mutation-value-validation.js";
 export { withCliMutationInput, withLiteralMutationInput } from "./lifecycle/cli-input.js";
 import { createAsyncReadWriteGate } from "../core/shared/serial-queue.js";
@@ -3100,7 +3100,8 @@ function resolveSdkActionInput(args: PmActionInput): {
   const action = alias?.action ?? normalizedAction;
   const resolvedArgs: Record<string, unknown> = { ...args, action };
   if (alias?.options !== undefined) {
-    resolvedArgs.options = { ...alias.options, ...asRecordClone(args.options) };
+    const nested = asRecordClone(args.options);
+    resolvedArgs.options = { ...alias.options, ...lifecycleAliasFlatOptions(normalizedAction, action, args, nested), ...nested };
   }
   if (action === "package") {
     resolvedArgs.options = {
@@ -3284,9 +3285,10 @@ async function dispatchAction(
   }
   const extensionCommand = handler ? undefined : resolveActiveExtensionActionCommand(action, activeExtensions);
   const readCommand = extensionCommand === undefined ? action : `extension:${extensionCommand}`;
-  const readOptions = lifecycleReadOutputOptions(action, args, options);
-  validateReadOutputOptions(readCommand, readOptions);
+  validateReadOutputOptions(readCommand, lifecycleReadOutputOptions(action, args, options));
   normalizeReadOutputIncludeModeOptions(readCommand, options);
+  // Finalization reads the options the handler receives, after include-mode normalization.
+  const readOptions = lifecycleReadOutputOptions(action, args, options);
   const ctx: McpActionDispatchContext = {
     action,
     args,

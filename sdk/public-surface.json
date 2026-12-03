@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2172,
+    "covered_symbols": 2173,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2173
+    "required_symbols": 2174
   },
   "breaking_acknowledgements": [
     {
@@ -11425,6 +11425,12 @@
           "kind": "interface",
           "name": "HotFile",
           "signature": "export interface HotFile { path: string; references: number; items: string[]; }"
+        },
+        {
+          "classification": "contract_data",
+          "kind": "function",
+          "name": "hybridReadMutationOptions",
+          "signature": "(surface: string, options: Record<string, unknown>) => string[] | calls: (surface: string, options: Record<string, unknown>) => string[]"
         },
         {
           "classification": "supported",
@@ -27023,6 +27029,12 @@
         {
           "classification": "contract_data",
           "kind": "function",
+          "name": "hybridReadMutationOptions",
+          "signature": "(surface: string, options: Record<string, unknown>) => string[] | calls: (surface: string, options: Record<string, unknown>) => string[]"
+        },
+        {
+          "classification": "contract_data",
+          "kind": "function",
           "name": "inferPmOutputBudgetClass",
           "signature": "(command: string) => PmOutputBudgetClass | calls: (command: string) => PmOutputBudgetClass"
         },
@@ -41740,7 +41752,7 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1360,
+      "checked_functions": 1361,
       "checked_values": 408,
       "exempt_test_seams": 15,
       "referenced_types": 1065
@@ -41752,7 +41764,7 @@
       "referenced_types": 60
     },
     "./sdk/contracts": {
-      "checked_functions": 103,
+      "checked_functions": 104,
       "checked_values": 189,
       "exempt_test_seams": 1,
       "referenced_types": 72
