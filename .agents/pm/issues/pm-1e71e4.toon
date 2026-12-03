@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: contracts,mcp,read-output,sdk
 created_at: "2026-12-02T14:58:43.129Z"
-updated_at: "2026-12-02T15:59:44.828Z"
+updated_at: "2026-12-02T23:41:54.535Z"
 closed_at: "2026-12-02T15:59:44.805Z"
 completed_at: "2026-12-02T15:59:44.805Z"
 author: "harness:claude-code"
@@ -22,8 +22,9 @@ dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-gjjurs,related,"2026-12-02T14:58:43.129Z","harness:claude-code","cli:create:dep",detected
   pm-pe2llr,discovered_from,"2026-12-02T14:58:43.129Z","harness:claude-code","cli:create:dep",detected
   pm-eugaqy,related,"2026-12-02T15:58:42.986Z","harness:claude-code","cli:update:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-02T15:03:39.055Z","harness:claude-code","Fixed in PR #1813: UNIVERSAL_READ_OUTPUT_OPTION_KEYS (runtime-input.ts) now lists outputRowContract with the other universal read controls, and its docstring states it must match what the strict schema publishes. tests/unit/sdk/read-output/flat-read-output-controls.spec.ts derives the read-output keys from pmToolActionParameterKeys('list') and asserts optionsWithAuthor hoists each one (nested still wins), and that runAction returns the same row_contract for the flat and nested forms on list and extension-catalog; removing the entry fails both cases."
+  "2026-12-02T23:41:54.535Z","harness:claude-code","Codex review round 21 of PR #1813: hoisting the flat outputRowContract exposed a gap for SDK aliases. package-manage resolves to the package root with options.manage, and read-output validation judged the resolved root, so a flat outputRowContract on package-manage (and on main the nested form too) was refused with read_output_surface_unsupported, although the strict schema and the CLI accept it. dispatchAction now judges and finalizes read output on the requested alias when that alias is itself a native read surface (readOutputCommandFor, fed by the entry snapshot); other aliases keep their resolved root, so package-explore is refused as before. A spec covers flat and nested package-manage and the package-explore refusal; judging the resolved action fails it."
 files[2]{path,scope}:
   src/sdk/runtime-input.ts,project
   tests/unit/sdk/read-output/flat-read-output-controls.spec.ts,project
