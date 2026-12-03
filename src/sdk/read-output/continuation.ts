@@ -148,9 +148,10 @@ function normalizeReadOutputFingerprintRow(
       ? policy.ignored_detail_field_names_by_row[rowName]
       : undefined;
   const ignoredRowFields = policy.ignored_row_field_names ?? [];
+  // A policy never empties a row: when a projection delivers only ignored fields, the row is fingerprinted whole.
+  const kept = Object.entries(value).filter(([key]) => !ignoredRowFields.includes(key));
   return Object.fromEntries(
-    Object.entries(value)
-      .filter(([key]) => !ignoredRowFields.includes(key))
+    (kept.length > 0 ? kept : Object.entries(value))
       .map(([key, entry]) => {
         if (key !== "details" || !ignoredDetailFields || !isRecord(entry)) {
           return [key, normalizeReadOutputFingerprintValue(entry)];

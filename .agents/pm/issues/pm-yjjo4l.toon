@@ -6,10 +6,10 @@ status: open
 priority: 2
 tags[4]: agent-ux,contracts,mcp,parity
 created_at: "2026-11-07T22:53:23.581Z"
-updated_at: "2026-12-03T10:11:19.189Z"
+updated_at: "2026-12-03T10:57:26.900Z"
 author: "harness:claude-code"
 estimated_minutes: 240
-acceptance_criteria: "A generic parity harness drives every PM_TOOL_ACTION_PARAMETER_CONTRACTS action through tools/call with each declared optional parameter flat and nested and asserts the same effect or a declared exemption with a reason; pm_history honors flat limit, compact, full and the other declared keys the way the nested form does; Hoisting is derived from the contract for every action whose handler reads options, and the harness fails when a new declared parameter is dropped"
+acceptance_criteria: "A generic parity harness drives every PM_TOOL_ACTION_PARAMETER_CONTRACTS action through tools/call with each declared optional parameter flat, nested camelCase and nested snake_case, and asserts the same effect or a declared exemption with a reason; pm_history honors flat limit, compact, full and the other declared keys the way the nested form does; a nested snake_case declared key (package-upgrade dry_run) is renamed to the camelCase key its handler reads instead of suppressing the flat key; Hoisting is derived from the contract for every action whose handler reads options, and the harness fails when a new declared parameter is dropped"
 parent: pm-5k4v
 risk: medium
 confidence: high
@@ -25,7 +25,7 @@ dependencies[7]{id,kind,created_at,author,source_kind,author_source}:
   pm-upi0,related,"2026-11-07T22:53:23.581Z","harness:claude-code","cli:create:dep",detected
   pm-wsqxwb,discovered_from,"2026-11-07T22:53:23.581Z","harness:claude-code","cli:create:dep",detected
   pm-bmov36,related,"2026-12-03T09:22:01.755Z","harness:claude-code","cli:update:dep",detected
-comments[2]:
+comments[3]:
   - created_at: "2026-11-08T18:17:51.770Z"
     author: "harness:claude-code"
     text: "Scope note from the CodeRabbit review of PR 1688. runAction with output_include at the top level and note-edit arguments in options drops the top-level control before validateReadOutputOptions runs. The edit is then written without the read_output_mutation_conflict refusal, and the control is ignored, never applied. This is the same declared-flat-parameter class as pm_history's flat limit; the generic parity harness this item specifies should cover the universal output controls too."
@@ -33,8 +33,12 @@ comments[2]:
     author: "harness:claude-code"
     text: "Lifecycle tranche shipped in PR #1815 (pm-bmov36), found by its Codex review round 3.\n\nThe extension and package SDK handlers read only ctx.options and the target operand (runtime/actions.ts), so every parameter an extension-* or package-* alias's strict contract publishes was dropped in its flat form unless HOISTED_ACTION_OPTION_KEYS listed it (only dryRun, offline, fields, scope). The census found 14 aliases dropping published keys: fixManagedState, runtimeProbe, detail, trace, isolated, ignoreGlobal, strictExit, failOnWarn, markdown, output, watch, capability, declarative, github and ref. Behavioral proof on the built SDK: extension-doctor with a flat fixManagedState reported managed_state_fix.requested false.\n\nFix: lifecycleAliasOptions (src/sdk/runtime-input.ts) picks every published non-target key of the alias contract into the dispatched options during alias resolution; a nested option wins, and a nested snake_case spelling is renamed to the camelCase key the handler reads (Codex round 4). tests/unit/sdk/lifecycle/lifecycle-alias-flat-options.spec.ts derives the alias set from SDK_ACTION_ALIASES and PM_TOOL_ACTION_PARAMETER_CONTRACTS, so a newly published key is covered automatically.\n\nStill open here: the generic tools/call parity harness and the non-lifecycle actions (history, events, activity and the rest of the census)."
     edited_at: "2026-12-03T10:11:19.189Z"
-files[3]{path,scope}:
+  - created_at: "2026-12-03T10:57:25.364Z"
+    author: "harness:claude-code"
+    text: "Codex review round 5 on PR #1815 found two more cases.\n\nFixed in PR #1815 (lifecycle slice): the MCP unknown-option warning called an honoured nested snake_case lifecycle key ineffective. For example, pm_run package-manage with options.fix_managed_state was honoured, yet the response warned \"has no effect\". The warning now accepts the snake_case spellings from lifecycleAliasNestedSpellings, which reads the same published-key mapping as lifecycleAliasOptions.\n\nStill open here (generic hoisting, outside the lifecycle slice): optionsWithAuthor treats a nested snake_case spelling as present (nestedOptionPresent), suppressing the flat key, but most handlers read only camelCase. Verified: optionsWithAuthor({ action: \"upgrade\", dryRun: false, options: { dry_run: true } }, \"upgrade\") yields { dry_run: true } with no dryRun, so runUpgrade (governance/upgrade.ts) runs live. The MCP warning does flag dry_run as having no effect, so the drop is disclosed, not silent. The generic fix is the one PR #1815 applied to lifecycle aliases: rename a nested snake_case declared key to camelCase (as camelCaseDeclaredOptions already does for annotation actions), so suppression and reading agree. The parity harness in the AC should drive both nested spellings.\n"
+files[4]{path,scope}:
   docs/SDK_ACTION_CONFORMANCE.md,project
+  src/mcp/server.ts,project
   src/sdk/runtime-input.ts,project
   tests/unit/sdk/lifecycle/lifecycle-alias-flat-options.spec.ts,project
 body: ""

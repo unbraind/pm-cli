@@ -276,6 +276,10 @@ describe("mcp nested option-key validation (pm-upi0)", () => {
     const flagged = detect("pm_deps", "deps", { options: { dep: "id=x" } });
     expect(flagged).toHaveLength(1);
     expect(flagged[0]).toContain("has no effect");
+    // pm-yjjo4l: a lifecycle alias honours the snake_case spelling of each published key, so it is not called ineffective.
+    expect(detect("pm_run", "package-manage", { options: { fix_managed_state: false, runtime_probe: true } })).toEqual([]);
+    expect(detect("pm_run", "package-manage", { options: { fix_manged_state: false } })).toHaveLength(1);
+    expect(detect("pm_run", "deps", { options: { max_depth: 2 } })).toHaveLength(1);
     // Mutation projection keys stay legal inside options for mutation actions.
     expect(
       detect("pm_update", "update", {

@@ -25,6 +25,7 @@ import { TOOL_CREATE_OPTION_CONTRACTS, TOOL_SHARED_CREATE_UPDATE_OPTION_CONTRACT
 import { PM_TOOL_PARAMETER_PROPERTIES } from "./cli-contracts/tool-parameter-tables.js";
 import { PM_TOOL_ACTION_PARAMETER_CONTRACTS } from "./cli-contracts/tool-schema.js";
 import type { PmToolAction } from "./cli-contracts/enum-contracts.js";
+import { SDK_ACTION_ALIASES } from "./runtime-action-aliases.js";
 import type { GraphCommandOptions } from "./graph/run.js";
 import type { ListOptions } from "./query/list.js";
 import {
@@ -408,16 +409,40 @@ export function lifecycleAliasOptions(
   args: Record<string, unknown>,
   nested: Record<string, unknown>,
 ): Record<string, unknown> {
-  if (!LIFECYCLE_ACTIONS.has(resolvedAction) || !Object.hasOwn(PM_TOOL_ACTION_PARAMETER_CONTRACTS, alias)) return nested;
-  const contract = PM_TOOL_ACTION_PARAMETER_CONTRACTS[alias as PmToolAction];
-  const published = [contract.required, contract.optional].flatMap((keys) => keys ?? []).filter((key) => key !== "target");
+  const published = lifecycleAliasPublishedKeys(alias, resolvedAction);
+  if (published.length === 0) return nested;
   const canonical = { ...nested };
   for (const key of published) {
-    const snakeKey = key.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`);
+    const snakeKey = snakeCaseOptionKey(key);
     if (canonical[key] === undefined && canonical[snakeKey] !== undefined) canonical[key] = canonical[snakeKey];
   }
   const flat = published.filter((key) => args[key] !== undefined && canonical[key] === undefined).map((key) => [key, args[key]]);
-  return { ...Object.fromEntries(flat), ...canonical };
+  // Flat values fill only keys the nested options leave undefined, including an explicit undefined.
+  return { ...canonical, ...Object.fromEntries(flat) };
+}
+
+/**
+ * The nested snake_case spellings a lifecycle alias honours beside its
+ * published camelCase keys (`fix_managed_state` for `package-manage`), read
+ * from the mapping {@link lifecycleAliasOptions} applies, so the MCP
+ * unknown-option warning never calls an honoured key ineffective. Empty for
+ * any other action.
+ */
+export function lifecycleAliasNestedSpellings(alias: string): string[] {
+  const resolvedAction = Object.hasOwn(SDK_ACTION_ALIASES, alias) ? SDK_ACTION_ALIASES[alias]!.action : "";
+  return lifecycleAliasPublishedKeys(alias, resolvedAction).map(snakeCaseOptionKey);
+}
+
+/** The published, non-target keys of a lifecycle alias's strict contract; none for any other action. */
+function lifecycleAliasPublishedKeys(alias: string, resolvedAction: string): string[] {
+  if (!LIFECYCLE_ACTIONS.has(resolvedAction) || !Object.hasOwn(PM_TOOL_ACTION_PARAMETER_CONTRACTS, alias)) return [];
+  const contract = PM_TOOL_ACTION_PARAMETER_CONTRACTS[alias as PmToolAction];
+  return [contract.required, contract.optional].flatMap((keys) => keys ?? []).filter((key) => key !== "target");
+}
+
+/** The snake_case spelling of a camelCase option key. */
+function snakeCaseOptionKey(key: string): string {
+  return key.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`);
 }
 
 /** Annotation, linked-artifact and linked-test actions whose handlers read only camelCase option keys. */

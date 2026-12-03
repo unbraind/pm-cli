@@ -30,6 +30,8 @@ describe("lifecycle alias flat options (pm-yjjo4l)", () => {
     const args = { fixManagedState: true, detail: true, offline: true };
     expect(lifecycleAliasOptions("extension-doctor", "extension", args, { fixManagedState: false })).toEqual({ detail: true, fixManagedState: false });
     expect(lifecycleAliasOptions("extension-doctor", "extension", args, { fix_managed_state: false })).toEqual({ detail: true, fix_managed_state: false, fixManagedState: false });
+    // A nested key set to undefined leaves the flat value in place.
+    expect(lifecycleAliasOptions("extension-doctor", "extension", { fixManagedState: true }, { fixManagedState: undefined })).toEqual({ fixManagedState: true });
     // An explicit camelCase key wins over its snake_case spelling.
     expect(lifecycleAliasOptions("extension-doctor", "extension", {}, { fixManagedState: true, fix_managed_state: false })).toEqual({ fixManagedState: true, fix_managed_state: false });
     // Other actions keep their nested options unchanged.

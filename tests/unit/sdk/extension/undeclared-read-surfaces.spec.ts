@@ -5,7 +5,7 @@
  * is unchanged, and the test harness reports commands that ran without
  * changing the tracker yet never declared `read_output`.
  */
-import { appendFile, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -240,7 +240,7 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     expect(await fingerprintTrackerState(bare)).toBe("");
     const pmRoot = await scratchTracker();
     const before = await fingerprintTrackerState(pmRoot);
-    expect(before).toMatch(/^history\/pm-seed\.jsonl:3:/u);
+    expect(before).toMatch(/^history\/pm-seed\.jsonl:[0-9a-f]{64}$/u);
     await appendFile(path.join(pmRoot, "history", "pm-seed.jsonl"), "{}\n");
     expect(await fingerprintTrackerState(pmRoot)).not.toBe(before);
   });
@@ -313,6 +313,35 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
       await runRegisteredCommandForTest(activation.commands, { command: "audit pin", pmRoot: temp.pmPath });
       expect(findUndeclaredReadSurfaces(activation.commands).map((finding) => finding.command)).toEqual(["glossary scan"]);
     });
+  });
+
+  it("judges only the activation registry: a spread copy carries neither the ledger nor the declarations", async () => {
+    const pmRoot = await scratchTracker();
+    const activation = await activateProbes();
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary resolve", pmRoot });
+    expect(findUndeclaredReadSurfaces(activation.commands).map((finding) => finding.command)).toEqual(["glossary resolve"]);
+    const copy = { ...activation.commands };
+    expect(findUndeclaredReadSurfaces(copy)).toEqual([]);
+    // Even a registry that holds a ledger but no activation metadata reports nothing.
+    await runRegisteredCommandForTest(copy, { command: "glossary resolve", pmRoot });
+    expect(findUndeclaredReadSurfaces(copy)).toEqual([]);
+  });
+
+  it("counts a same-length rewrite that keeps its modification time as a change", async () => {
+    const pmRoot = await scratchTracker();
+    const file = path.join(pmRoot, "issues", "pm-a.toon");
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "aaaa");
+    const { mtime } = await stat(file);
+    const before = await fingerprintTrackerState(pmRoot);
+    await writeFile(file, "bbbb");
+    await utimes(file, mtime, mtime);
+    expect(await fingerprintTrackerState(pmRoot)).not.toBe(before);
+    // Rewriting identical bytes is not a change of tracker state.
+    await writeFile(file, "bbbb");
+    const settled = await fingerprintTrackerState(pmRoot);
+    await writeFile(file, "bbbb");
+    expect(await fingerprintTrackerState(pmRoot)).toBe(settled);
   });
 
   it.skipIf(process.platform === "win32")("fingerprints an entry that vanishes between listing and stat as missing", async () => {

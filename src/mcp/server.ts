@@ -57,6 +57,7 @@ import {
 import { commitItemMutations } from "../sdk/item-transaction.js";
 import {
   isRuntimeRecord,
+  lifecycleAliasNestedSpellings,
   markMcpMutationTransportInput,
 } from "../sdk/runtime-input.js";
 import { attachOutputTokenAccounting } from "../sdk/output-token-accounting.js";
@@ -527,7 +528,8 @@ function detectUnexpectedOptionKeys(
   if (declared === undefined) {
     return [];
   }
-  const declaredSet = new Set(declared);
+  // A lifecycle alias also honours the snake_case spelling of each published key (pm-yjjo4l).
+  const declaredSet = new Set([...declared, ...lifecycleAliasNestedSpellings(action)]);
   const workspaceFields = schema && (action === "create" || action === "update")
     ? resolveRuntimeFieldRegistry(schema).command_to_fields.get(action) ?? [] : [];
   const warnings: string[] = [];

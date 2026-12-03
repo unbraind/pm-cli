@@ -130,6 +130,24 @@ describe("package manage read output (pm-bmov36)", () => {
     // The policy speaks only for package-manage rows.
     expect(readOutputCollectionFingerprint("details.extensions", [row("a")])).not.toBe(readOutputCollectionFingerprint("details.extensions", [row("b")]));
     expect(PM_READ_OUTPUT_CONTINUATION_FINGERPRINT_POLICIES["package-manage"]).toMatchObject({ paths: ["details.extensions"], ignored_row_field_names: ["last_update_check_at"] });
+    // A projection that delivers only the ignored field is fingerprinted whole, so the cursor fails closed instead of matching every row.
+    expect(fingerprint([{ last_update_check_at: "a" }])).not.toBe(fingerprint([{ last_update_check_at: "b" }]));
+    expect(fingerprint([{ last_update_check_at: "a" }, { last_update_check_at: "a" }])).toBe(fingerprint([{ last_update_check_at: "a" }, { last_update_check_at: "a" }]));
+  });
+
+  it("reads lifecycle mutation flags as booleans, as the package handler selects them", () => {
+    // The handler adopts only for a literal true, so any other value is a read for admission and finalization.
+    for (const value of ["false", "true", 1]) {
+      expect(() => validateReadOutputOptions("package-manage", { fixManagedState: value, outputLimit: "1" }), String(value)).not.toThrow();
+      expect(() => validateReadOutputOptions("package", { catalog: true, install: value, outputLimit: "1" }), String(value)).not.toThrow();
+    }
+    expect(() => validateReadOutputOptions("package-manage", { fixManagedState: true, outputLimit: "1" })).toThrow(
+      expect.objectContaining({ context: expect.objectContaining({ code: "read_output_mutation_conflict" }) }),
+    );
+    // Annotation surfaces keep their value rule: any text is a write.
+    expect(() => validateReadOutputOptions("comments", { add: "text", outputLimit: "1" })).toThrow(
+      expect.objectContaining({ context: expect.objectContaining({ code: "read_output_mutation_conflict" }) }),
+    );
   });
 
   it("replays a budget cursor across a refreshed update-check timestamp and fails closed on a real change", () => {

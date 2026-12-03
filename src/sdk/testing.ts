@@ -1268,7 +1268,7 @@ async function runCommandHandlerRecordingReads(
  * Extension commands that probably read but declare no `read_output`
  * (GH-1814): every command {@link runRegisteredCommandForTest} ran successfully
  * at least once with its tracker effect observed, whose runs never changed the
- * tracker outside its read-scratch runtime/ caches, that is neither a native pm
+ * contents of a tracker file other than the caches reads maintain, that is neither a native pm
  * command path nor bound to a native action, and that is not in
  * `options.allow`. A run is observed when the harness built the command's SDK
  * from `pmRoot`, or when no SDK was available (no `pmRoot`, `sdk` or
@@ -1282,7 +1282,8 @@ export function findUndeclaredReadSurfaces(
   commands: ExtensionCommandRegistry,
   options: UndeclaredReadSurfaceOptions = {},
 ): UndeclaredReadSurfaceFinding[] {
-  return collectUndeclaredReadSurfaces(commands, readActivatedFlagRegistrations(commands)?.commands ?? [], options);
+  const activated = readActivatedFlagRegistrations(commands);
+  return activated === undefined ? [] : collectUndeclaredReadSurfaces(commands, activated.commands, options);
 }
 
 /**

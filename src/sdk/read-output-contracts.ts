@@ -562,13 +562,18 @@ const HYBRID_READ_MUTATION_KEYS: Readonly<
  * cursor from it could only be replayed with the option admission refuses), so
  * both read this one predicate (pm-bmov36). Empty for a plain read and for
  * every surface that never writes; an empty list value is a read, as the
- * linked-artifact handlers treat it.
+ * linked-artifact handlers treat it, and a lifecycle flag writes only when it
+ * is literally `true`, as the package handler selects it.
  */
 export function hybridReadMutationOptions(surface: string, options: Record<string, unknown>): string[] {
-  return Object.hasOwn(HYBRID_READ_MUTATION_KEYS, surface)
-    ? HYBRID_READ_MUTATION_KEYS[surface as HybridReadOutputSurface].filter((key) => requestsMutation(options[key]))
-    : [];
+  if (!Object.hasOwn(HYBRID_READ_MUTATION_KEYS, surface)) return [];
+  // The package handler selects a lifecycle flag only when it is literally true.
+  const requests = LIFECYCLE_FLAG_SURFACES.has(surface) ? (value: unknown) => value === true : requestsMutation;
+  return HYBRID_READ_MUTATION_KEYS[surface as HybridReadOutputSurface].filter((key) => requests(options[key]));
 }
+
+/** Hybrid surfaces whose mutation options are lifecycle flags (`fixManagedState`, `install`), read as booleans. */
+const LIFECYCLE_FLAG_SURFACES: ReadonlySet<string> = new Set(["package-catalog", "package-manage"]);
 
 /** Whether a mutation option's value asks for a write: unset, `false` and an empty list (`files --add` with nothing to add lists) do not. */
 function requestsMutation(value: unknown): boolean {

@@ -117,7 +117,8 @@ rule: their handler reads only its options and the `target` operand, so every
 parameter an alias's strict contract publishes, such as `fixManagedState`,
 `runtimeProbe`, `markdown` or `github`, is hoisted from its flat form, and a
 nested option in either spelling wins: a nested snake_case key such as
-`fix_managed_state` is renamed to the camelCase key the handler reads. Read-output admission therefore sees a
+`fix_managed_state` is renamed to the camelCase key the handler reads, and the
+MCP unknown-option warning accepts that spelling from the same mapping. Read-output admission therefore sees a
 flat `fixManagedState` beside `outputLimit` and refuses it with
 `read_output_mutation_conflict`
 ([pm-yjjo4l](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-yjjo4l.toon);

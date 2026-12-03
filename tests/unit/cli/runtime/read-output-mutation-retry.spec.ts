@@ -68,8 +68,9 @@ describe("pm-rrwh2o typed refusal for a mutation given universal output controls
     ["docs", "pm docs <id> --add path=<path>", "pm docs <id> --output-limit 5"],
     ["package-catalog", "pm package install <source> --project", "pm package catalog --output-limit 5"],
   ])("names the write and the separate bounded read for the %s surface", (surface, write, read) => {
-    const key = surface === "package-catalog" ? "install" : "add";
-    const error = refusal(surface, { [key]: "x", outputRowContract: true });
+    // A lifecycle flag writes only when it is literally true, as the package handler selects it.
+    const [key, value] = surface === "package-catalog" ? ["install", true] : ["add", "x"];
+    const error = refusal(surface, { [key]: value, outputRowContract: true });
     expect(error.context?.code).toBe(CODE);
     expect(error.context?.details).toMatchObject({ output_controls: ["--output-row-contract"], mutation_options: [key] });
     expect(error.context?.examples).toEqual([write, read]);

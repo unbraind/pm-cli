@@ -11,7 +11,8 @@
  * remedy in their own test run instead of after a toolchain bump.
  */
 import type { Dirent } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import type { ExtensionCommandRegistry, RegisteredExtensionCommandDefinition } from "../../core/extensions/extension-types.js";
 import { isNativeExtensionOutputCommand } from "../../core/extensions/read-output-contract.js";
@@ -48,11 +49,13 @@ interface ReadSurfaceRunEvidence {
 /** Symbol under which the harness keeps its run evidence on a command registry, shared across SDK copies. */
 const READ_SURFACE_RUN_LEDGER = Symbol.for("pm.sdk.testing.readSurfaceRunLedger");
 
-/** The run ledger attached to a command registry, created on first use. */
+/** The run ledger attached to a command registry, created on first use; non-enumerable, so a spread copy of the registry does not carry it. */
 function runLedger(commands: ExtensionCommandRegistry): Map<string, ReadSurfaceRunEvidence> {
   const holder = commands as ExtensionCommandRegistry & { [READ_SURFACE_RUN_LEDGER]?: Map<string, ReadSurfaceRunEvidence> };
-  holder[READ_SURFACE_RUN_LEDGER] ??= new Map();
-  return holder[READ_SURFACE_RUN_LEDGER];
+  if (holder[READ_SURFACE_RUN_LEDGER] === undefined) {
+    Object.defineProperty(holder, READ_SURFACE_RUN_LEDGER, { value: new Map(), enumerable: false, configurable: true });
+  }
+  return holder[READ_SURFACE_RUN_LEDGER]!;
 }
 
 /**
@@ -84,7 +87,7 @@ const READ_MAINTAINED_PATHS: readonly RegExp[] = [
 const SKIPPED_DIRECTORY_NAMES: ReadonlySet<string> = new Set(["node_modules", ".git"]);
 
 /**
- * A fingerprint (path, size and modification time) of every file under the
+ * A fingerprint (path and SHA-256 of the contents) of every file under the
  * tracker root except the caches reads maintain themselves and installed
  * dependency trees. Item files, history and relationship streams, settings,
  * plans, snapshots and saved baselines are therefore all covered, whatever SDK
@@ -97,7 +100,7 @@ export async function fingerprintTrackerState(pmRoot: string): Promise<string> {
   return entries.sort((left, right) => left.localeCompare(right)).join("\n");
 }
 
-/** Fingerprint entries below one tracker-relative directory; a missing directory has none, and an entry that vanishes before stat reads as missing. */
+/** Fingerprint entries below one tracker-relative directory; a missing directory has none, and an entry that vanishes before it is read reads as missing. Contents, not size and modification time, decide, so a same-length rewrite that keeps its timestamp still counts. */
 async function fingerprintDirectory(pmRoot: string, relative: string): Promise<string[]> {
   let entries: Dirent[];
   try {
@@ -111,8 +114,7 @@ async function fingerprintDirectory(pmRoot: string, relative: string): Promise<s
     if (entry.isDirectory()) return fingerprintDirectory(pmRoot, child);
     if (READ_MAINTAINED_PATHS.some((pattern) => pattern.test(child))) return [];
     try {
-      const info = await stat(path.join(pmRoot, child));
-      return [`${child}:${info.size}:${info.mtimeMs}`];
+      return [`${child}:${createHash("sha256").update(await readFile(path.join(pmRoot, child))).digest("hex")}`];
     } catch {
       return [`${child}:missing`];
     }
