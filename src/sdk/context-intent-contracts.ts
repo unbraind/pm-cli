@@ -8,7 +8,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { attachExtensionReadOutputRows, resolveExtensionOutputCommand } from "./read-output/extension.js";
 import { quoteCommandArg, renderPmCommand } from "./command-line.js";
 import { attachOutputOmissionReceipt } from "./output-projection.js";
-import { dispatchedLifecycleOptions, resolveNativeReadOutputSurface } from "./read-output/surfaces.js";
+import { dispatchedReadOptions, resolveNativeReadOutputSurface } from "./read-output/surfaces.js";
 import { decodeQueryCursorEnvelope, encodeQueryCursor } from "./pagination.js";
 import {
   applyReadOutputDimensions,
@@ -1434,7 +1434,7 @@ export function attachReadOutputContracts(
   }
   // A call that writes (package manage --fix-managed-state, comments --add) is a mutation receipt, never
   // paged as a read: admission refuses its cursor's replay, by the same predicate (pm-bmov36).
-  if (nativeSurface !== undefined && hybridReadMutationOptions(nativeSurface, dispatchedLifecycleOptions(normalizedCommand, options)).length > 0) {
+  if (nativeSurface !== undefined && hybridReadMutationOptions(nativeSurface, dispatchedReadOptions(normalizedCommand, options)).length > 0) {
     return hybridMutationReceipt(result, disclosedResult as Record<string, unknown>);
   }
   const surface = command ?? "";

@@ -16,7 +16,7 @@ import {
   BEHAVIOR_PRESERVING_MIGRATION_HINTS,
   LEGACY_FLAGS_BY_COMMAND,
   VALUE_BEARING_INCLUDE_ALIASES,
-  dispatchedLifecycleOptions,
+  dispatchedReadOptions,
   flagSelector,
   optionKey,
   readOutputIncludeModeOptionsForSurface,
@@ -578,8 +578,7 @@ export function hybridReadMutationOptions(surface: string, options: Record<strin
  * The mutation options a `files` call runs, by the branch the handler takes: a
  * lookup writes nothing, discovery writes only for a literal `apply: true`, and
  * the linked-file branch is judged by its keys. The CLI's `files discover`
- * subcommand carries no `discover` option, so it is judged on the last branch,
- * where `apply` still counts.
+ * subcommand reaches this with `discover: true` from dispatchedReadOptions.
  */
 function filesMutationOptions(options: Record<string, unknown>): string[] {
   const route = resolveFilesActionRoute(options);
@@ -796,7 +795,7 @@ export function validateReadOutputOptions(
   // A dashed lifecycle alias is guarded with its verb applied, as the dispatched call is.
   const mutationOptions = hybridReadMutationOptions(
     normalizedCommand,
-    dispatchedLifecycleOptions(resolvePmHistoryOperation(command.trim().toLowerCase()), options),
+    dispatchedReadOptions(resolvePmHistoryOperation(command.trim().toLowerCase()), options),
   );
   if (mutationOptions.length > 0) {
     throw readOutputMutationConflict(normalizedCommand as HybridReadOutputSurface, options, mutationOptions);

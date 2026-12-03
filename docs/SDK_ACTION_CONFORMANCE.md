@@ -113,7 +113,9 @@ top-level arguments.
 
 The lifecycle aliases (`extension-manage`, `package-doctor`, `package-describe`
 and the rest of the `extension-*` and `package-*` families) follow the same
-rule: their handler reads only its options and the `target` operand, so every
+rule: their handler reads only its options and the `target` operand (an
+operand like `pm_get`'s `id`: a top-level `target` wins and `options.target`
+is the fallback), so every
 parameter an alias's strict contract publishes, such as `fixManagedState`,
 `runtimeProbe` or `github`, is hoisted from its flat form, and a
 nested option in either spelling wins: a nested snake_case key such as

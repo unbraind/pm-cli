@@ -11,6 +11,7 @@ import { attachReadOutputContracts } from "../../../../src/sdk/context-intent-co
 import { resolveReadRowContract } from "../../../../src/sdk/output-projection.js";
 import { hybridReadMutationOptions, resolveReadOutputSurface, validateReadOutputOptions } from "../../../../src/sdk/read-output-contracts.js";
 import { PM_READ_OUTPUT_CONTINUATION_FINGERPRINT_POLICIES, readOutputCollectionFingerprint } from "../../../../src/sdk/read-output/continuation.js";
+import { dispatchedReadOptions } from "../../../../src/sdk/read-output/surfaces.js";
 
 /** A manage result shaped like the package manager's, with a top-level warnings array. */
 function manageResult(): Record<string, unknown> {
@@ -227,8 +228,12 @@ describe("package manage read output (pm-bmov36)", () => {
     expect(hybridReadMutationOptions("files", { discover: true, add: ["src/b.ts"] })).toEqual([]);
     expect(hybridReadMutationOptions("files", { discover: true, apply: "true" })).toEqual([]);
     expect(hybridReadMutationOptions("files", { discover: true, apply: true })).toEqual(["apply"]);
-    // The CLI files discover subcommand carries no discover option, so apply still counts there.
+    // The CLI files discover subcommand runs the same discovery branch: a preview with a note reads, apply writes.
+    expect(dispatchedReadOptions("files discover", { note: "preview" })).toEqual({ note: "preview", discover: true });
+    expect(() => validateReadOutputOptions("files discover", { note: "preview", outputLimit: 1 })).not.toThrow();
     expect(() => validateReadOutputOptions("files discover", { apply: true, outputLimit: 1 })).toThrow(conflict);
+    // The plain files command keeps its linked-file keys, note included.
+    expect(() => validateReadOutputOptions("files", { note: "n", outputLimit: 1 })).toThrow(conflict);
     // An empty lookup list is no lookup: the linked-file branch runs and its keys decide.
     expect(hybridReadMutationOptions("files", { lookupPath: [""], add: ["src/b.ts"] })).toEqual(["add"]);
   });

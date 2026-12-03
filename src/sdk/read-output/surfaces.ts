@@ -202,6 +202,17 @@ export function dispatchedLifecycleOptions(normalizedCommand: string, options: R
   return defaults === undefined ? options : { ...defaults, ...canonicalLifecycleAliasOptions(normalizedCommand, options) };
 }
 
+/**
+ * The options read-output admission and finalization judge a call by: a
+ * lifecycle alias's {@link dispatchedLifecycleOptions}, and `discover: true`
+ * for the CLI `files discover` subcommand, which runs the discovery branch
+ * the SDK `files` action selects with that option. Both stages read this, so
+ * they judge one call alike.
+ */
+export function dispatchedReadOptions(normalizedCommand: string, options: Record<string, unknown>): Record<string, unknown> {
+  return normalizedCommand === "files discover" ? { ...options, discover: true } : dispatchedLifecycleOptions(normalizedCommand, options);
+}
+
 /** Resolve native read aliases without consulting request-local extension state. */
 export function resolveNativeReadOutputSurface(normalizedCommand: string, options: Record<string, unknown> = {}): NativeReadOutputSurface | undefined {
   if (LIFECYCLE_ROOTS.has(normalizedCommand)) return resolveLifecycleRootReadSurface(options);

@@ -3196,9 +3196,12 @@ maintain themselves, matched by exact name (metadata caches and their context
 shards, the metadata query index, context signals and usage, the history drift
 cache, event index and stream summary, the graph query cache, and the package
 update observations an online `package manage` records) and installed
-`node_modules` and `.git` trees. A tracker file or directory the harness
-cannot read counts as changed in every run, so no command run while it is unreadable is
-reported as a reader. Everything else counts, including
+`node_modules` and `.git` trees. A symbolic link is identified by its
+target as well as by what it reaches, so retargeting it counts. A tracker file
+or directory the harness cannot read, and any entry that is neither a file nor
+a directory (a FIFO, socket or device, which it never reads because a read
+could block), counts as changed in every run, so no command run while one
+exists is reported as a reader. Everything else counts, including
 the rest of `runtime/` (workspace snapshots, a saved graph audit baseline,
 session state), so a cache missing from that list can only hide a reader,
 never report a writer; `findUndeclaredReadSurfaces`

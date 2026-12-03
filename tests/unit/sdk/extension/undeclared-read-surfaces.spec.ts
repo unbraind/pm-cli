@@ -5,6 +5,7 @@
  * is unchanged, and the test harness reports commands that ran without
  * changing the tracker yet never declared `read_output`.
  */
+import { execFileSync } from "node:child_process";
 import { appendFile, chmod, mkdir, mkdtemp, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -355,6 +356,13 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     } finally {
       await chmod(locked, 0o700);
     }
+    // A directory it can list but not search names its files, but none can be stat'ed: each is unobserved.
+    await chmod(locked, 0o600);
+    try {
+      expect(await fingerprintTrackerState(pmRoot)).toMatch(/history\/pm-seed\.jsonl:unobserved:/u);
+    } finally {
+      await chmod(locked, 0o700);
+    }
   });
 
   it("counts a same-length rewrite that keeps its modification time as a change", async () => {
@@ -374,9 +382,35 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     expect(await fingerprintTrackerState(pmRoot)).toBe(settled);
   });
 
-  it.skipIf(process.platform === "win32")("fingerprints an entry that vanishes between listing and stat as missing", async () => {
+  it.skipIf(process.platform === "win32")("fingerprints a dangling link as missing, under the target it names", async () => {
     const pmRoot = await scratchTracker();
     await symlink(path.join(pmRoot, "absent.jsonl"), path.join(pmRoot, "history", "pm-gone.jsonl"));
-    expect(await fingerprintTrackerState(pmRoot)).toContain("history/pm-gone.jsonl:missing");
+    expect(await fingerprintTrackerState(pmRoot)).toMatch(/history\/pm-gone\.jsonl->[^\n]*absent\.jsonl:missing/u);
+  });
+
+  it.skipIf(process.platform === "win32")("counts retargeting a link between identical files as a change", async () => {
+    const pmRoot = await scratchTracker();
+    await mkdir(path.join(pmRoot, "snapshots"), { recursive: true });
+    await writeFile(path.join(pmRoot, "snapshots", "a.json"), "{}");
+    await writeFile(path.join(pmRoot, "snapshots", "b.json"), "{}");
+    const current = path.join(pmRoot, "snapshots", "current.json");
+    await symlink("a.json", current);
+    const before = await fingerprintTrackerState(pmRoot);
+    await rm(current);
+    await symlink("b.json", current);
+    expect(await fingerprintTrackerState(pmRoot)).not.toBe(before);
+    // A link to a directory is identified by its target; the directory itself is walked under its own path.
+    await symlink("../history", path.join(pmRoot, "snapshots", "history-link"));
+    expect(await fingerprintTrackerState(pmRoot)).toContain("snapshots/history-link->../history:directory");
+  });
+
+  it.skipIf(process.platform === "win32")("never reads a FIFO, which could block: it is unobserved", async () => {
+    const pmRoot = await scratchTracker();
+    const fifo = path.join(pmRoot, "runtime", "events.pipe");
+    await mkdir(path.dirname(fifo), { recursive: true });
+    execFileSync("mkfifo", [fifo]);
+    const first = await fingerprintTrackerState(pmRoot);
+    expect(first).toMatch(/runtime\/events\.pipe:unobserved:/u);
+    expect(await fingerprintTrackerState(pmRoot)).not.toBe(first);
   });
 });

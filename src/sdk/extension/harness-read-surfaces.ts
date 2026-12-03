@@ -10,9 +10,9 @@
  * `read_output`, and never changed the tracker, so an author sees the one-line
  * remedy in their own test run instead of after a toolchain bump.
  */
-import type { Dirent } from "node:fs";
+import type { Dirent, Stats } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, readlink, stat } from "node:fs/promises";
 import path from "node:path";
 import { isFileAbsentError } from "../../core/fs/fs-utils.js";
 import type { ExtensionCommandRegistry, RegisteredExtensionCommandDefinition } from "../../core/extensions/extension-types.js";
@@ -101,7 +101,7 @@ export async function fingerprintTrackerState(pmRoot: string): Promise<string> {
   return entries.sort((left, right) => left.localeCompare(right)).join("\n");
 }
 
-/** Fingerprint entries below one tracker-relative directory; a missing directory has none, an entry that vanishes before it is read reads as missing, and an entry that cannot be read differs in every snapshot. Contents, not size and modification time, decide, so a same-length rewrite that keeps its timestamp still counts. */
+/** Fingerprint entries below one tracker-relative directory; a missing directory has none, and an entry that cannot be read differs in every snapshot. Contents, not size and modification time, decide, so a same-length rewrite that keeps its timestamp still counts. */
 async function fingerprintDirectory(pmRoot: string, relative: string): Promise<string[]> {
   let entries: Dirent[];
   try {
@@ -115,15 +115,45 @@ async function fingerprintDirectory(pmRoot: string, relative: string): Promise<s
     if (SKIPPED_DIRECTORY_NAMES.has(entry.name)) return [];
     if (entry.isDirectory()) return fingerprintDirectory(pmRoot, child);
     if (READ_MAINTAINED_PATHS.some((pattern) => pattern.test(child))) return [];
-    try {
-      return [`${child}:${createHash("sha256").update(await readFile(path.join(pmRoot, child))).digest("hex")}`];
-    } catch (error) {
-      // A file that cannot be read (EACCES, ELOOP) is unobserved, not unchanged: a fresh token
-      // makes every snapshot differ, so the run counts as a write and the command is never a reader.
-      return [isFileAbsentError(error) ? `${child}:missing` : `${child}:unobserved:${randomUUID()}`];
-    }
+    return [await fingerprintEntry(path.join(pmRoot, child), child, entry)];
   }));
   return nested.flat();
+}
+
+/**
+ * One non-directory tracker entry. A symbolic link is identified by where it
+ * points as well as by what it reaches, so retargeting it between identical
+ * files is a change. An entry that cannot be read (EACCES, ELOOP), or that
+ * vanishes between listing and reading (a concurrent write), is unobserved,
+ * not unchanged: a fresh token makes every snapshot differ, so the run counts
+ * as a write and the command is never a reader.
+ */
+async function fingerprintEntry(absolute: string, child: string, entry: Dirent): Promise<string> {
+  try {
+    const identity = entry.isSymbolicLink() ? `${child}->${await readlink(absolute)}` : child;
+    return `${identity}:${await fingerprintTarget(absolute)}`;
+  } catch {
+    return `${child}:unobserved:${randomUUID()}`;
+  }
+}
+
+/**
+ * What an entry reaches: a regular file's SHA-256, `missing` when a link
+ * dangles, `directory` for a linked directory (walked under its own path when
+ * it lies inside the tracker), and a fresh token for any other kind of entry,
+ * since reading a FIFO, socket or device could block or never end.
+ */
+async function fingerprintTarget(absolute: string): Promise<string> {
+  let info: Stats;
+  try {
+    info = await stat(absolute);
+  } catch (error) {
+    if (isFileAbsentError(error)) return "missing";
+    throw error;
+  }
+  if (info.isDirectory()) return "directory";
+  if (!info.isFile()) return `unobserved:${randomUUID()}`;
+  return createHash("sha256").update(await readFile(absolute)).digest("hex");
 }
 
 /**
