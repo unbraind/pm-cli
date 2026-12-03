@@ -3215,12 +3215,14 @@ returns the same findings as data. The harness observes `pmRoot`, or, when a
 test passes none, the tracker an explicit `global.path` or a non-blank
 `PM_PATH` selects, as the SDK resolves them (a handler that forwards
 `context.global` to an SDK writer changes that one); with none of them, it
-observes no tracker and never discovers the workspace's own, and such a run is
-inconclusive: it never qualifies a command as a reader. A successful run counts as evidence only
-when the harness built the command's SDK from `pmRoot`, or when no SDK was
-available. A run that changed the tracker clears the command whoever built the
-SDK, even when the handler then failed or threw; a failed run that wrote
-nothing proves nothing. Native command paths, and commands bound to a native
+observes no tracker and never discovers the workspace's own. A run is
+observed when the harness observes a tracker and the test passed no `sdk` or
+`sdkFactory`; a successful observed run that left the tracker unchanged is
+read evidence. Any unobserved run, successful or failed, withholds the
+command's finding, since its handler may have written to a tracker the harness
+never saw. A run that changed the tracker clears the command whoever built the
+SDK, even when the handler then failed or threw; an observed failed run that
+wrote nothing proves nothing. Native command paths, and commands bound to a native
 action, cannot declare `read_output` and are never reported. Writes outside
 the tracker root are not observed. The evidence assumes runs on one tracker do
 not overlap: an overlapping run can undo another's write (one creates a file

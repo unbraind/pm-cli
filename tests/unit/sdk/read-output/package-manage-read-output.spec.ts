@@ -30,6 +30,19 @@ function manageResult(): Record<string, unknown> {
 }
 
 describe("package manage read output (pm-bmov36)", () => {
+  it("judges an SDK action spelling as dispatch folds it, and keeps a CLI path's forced verb", () => {
+    for (const spelling of ["package_manage", "PACKAGE_MANAGE", "package__manage"]) {
+      expect(resolveReadOutputSurface(spelling, {}), spelling).toBe("package-manage");
+      expect(() => validateReadOutputOptions(spelling, { outputRowContract: true }), spelling).not.toThrow();
+    }
+    expect(resolveReadOutputSurface("Package_Catalog", {})).toBe("package-catalog");
+    // An overridden alias spelled with underscores dispatches the verb its options select.
+    expect(resolveReadOutputSurface("package_doctor", { doctor: false, manage: true })).toBe("package-manage");
+    expect(resolveReadOutputSurface("extension_doctor", {})).toBeUndefined();
+    // A space-delimited path is never folded into another command.
+    expect(resolveReadOutputSurface("package manage_x", {})).toBeUndefined();
+  });
+
   it.each([
     ["package manage", {}],
     ["packages manage", {}],

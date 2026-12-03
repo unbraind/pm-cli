@@ -9,7 +9,7 @@ import { attachExtensionReadOutputRows, resolveExtensionOutputCommand } from "./
 import { quoteCommandArg, renderPmCommand } from "./command-line.js";
 import { attachOutputOmissionReceipt } from "./output-projection.js";
 import { resolvePmHistoryOperation } from "./cli-contracts/command-aliases.js";
-import { dispatchedReadOptions, resolveNativeReadOutputSurface } from "./read-output/surfaces.js";
+import { dispatchedReadOptions } from "./read-output/surfaces.js";
 import { decodeQueryCursorEnvelope, encodeQueryCursor } from "./pagination.js";
 import {
   applyReadOutputDimensions,
@@ -1415,6 +1415,17 @@ function hybridMutationReceipt(result: unknown, disclosed: Record<string, unknow
   return receipt;
 }
 
+/**
+ * The native surface read-output admission resolves for a command, or
+ * `undefined` when there is none or a registered extension command owns the
+ * name: such a command is never judged as the native command it shadows (an
+ * extension `comments summarize` taking a `file` input is no comments mutation).
+ */
+function admittedNativeSurface(command: string | undefined, options: Record<string, unknown>): string | undefined {
+  const surface = resolveReadOutputSurface(command ?? "", options);
+  return surface?.startsWith("extension:") === false ? surface : undefined;
+}
+
 /** Attach universal row, omission, and optional intent-budget contracts in rendering order. */
 export function attachReadOutputContracts(
   command: string | undefined,
@@ -1426,7 +1437,7 @@ export function attachReadOutputContracts(
   // The row resolver binds package-catalog only to a result the catalog action produced.
   // The namespaced spelling (item files discover) resolves as admission resolves it.
   const normalizedCommand = resolvePmHistoryOperation((command ?? "").trim().toLowerCase());
-  const nativeSurface = resolveNativeReadOutputSurface(normalizedCommand, options);
+  const nativeSurface = admittedNativeSurface(command, options);
   // Both lifecycle read modes bind by the resolved surface, so an overridden dashed alias binds the rows it reads.
   const rowCommand = nativeSurface === "package-catalog" || nativeSurface === "package-manage" ? nativeSurface : command;
   const disclosedResult = attachOutputOmissionReceipt(rowCommand, attachExtensionReadOutputRows(command ?? "", result));

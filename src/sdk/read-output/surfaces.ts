@@ -7,7 +7,7 @@
  */
 import { PM_READ_OUTPUT_SURFACES } from "./options.js";
 import { resolveDispatchedLifecycleAction } from "../extension/lifecycle-action.js";
-import { SDK_ACTION_ALIASES } from "../runtime-action-aliases.js";
+import { normalizeActionName, SDK_ACTION_ALIASES } from "../runtime-action-aliases.js";
 import { canonicalLifecycleAliasOptions } from "../cli-contracts/lifecycle-alias-contracts.js";
 
 /** Native read surface named by the universal output contract. */
@@ -181,6 +181,19 @@ function resolveLifecycleRootReadSurface(options: Record<string, unknown>): Nati
  * selects `doctor`, `package-catalog` selects `catalog`), read from the alias
  * table dispatch itself uses, or `undefined` for any other command.
  */
+/**
+ * The lifecycle root or dashed alias a whitespace-free command spells, folded
+ * as SDK dispatch folds action names (`package_manage` is `package-manage`), so
+ * the public helpers judge an SDK spelling as dispatch runs it. A
+ * space-delimited CLI path keeps its spelling, since its verb is forced, and
+ * any command that folds to no lifecycle action is returned unchanged.
+ */
+function lifecycleCommandSpelling(normalizedCommand: string): string {
+  if (/\s/u.test(normalizedCommand)) return normalizedCommand;
+  const folded = normalizeActionName(normalizedCommand);
+  return LIFECYCLE_ROOTS.has(folded) || lifecycleAliasDefaults(folded) !== undefined ? folded : normalizedCommand;
+}
+
 function lifecycleAliasDefaults(normalizedCommand: string): Readonly<Record<string, unknown>> | undefined {
   const alias = Object.hasOwn(SDK_ACTION_ALIASES, normalizedCommand) ? SDK_ACTION_ALIASES[normalizedCommand]! : undefined;
   return alias !== undefined && (alias.action === "extension" || alias.action === "package") ? alias.options : undefined;
@@ -198,8 +211,9 @@ function lifecycleAliasDefaults(normalizedCommand: string): Readonly<Record<stri
  * classified by spelling. Other commands keep their options.
  */
 export function dispatchedLifecycleOptions(normalizedCommand: string, options: Record<string, unknown>): Record<string, unknown> {
-  const defaults = lifecycleAliasDefaults(normalizedCommand);
-  return defaults === undefined ? options : { ...defaults, ...canonicalLifecycleAliasOptions(normalizedCommand, options) };
+  const command = lifecycleCommandSpelling(normalizedCommand);
+  const defaults = lifecycleAliasDefaults(command);
+  return defaults === undefined ? options : { ...defaults, ...canonicalLifecycleAliasOptions(command, options) };
 }
 
 /**
@@ -215,9 +229,10 @@ export function dispatchedReadOptions(normalizedCommand: string, options: Record
 
 /** Resolve native read aliases without consulting request-local extension state. */
 export function resolveNativeReadOutputSurface(normalizedCommand: string, options: Record<string, unknown> = {}): NativeReadOutputSurface | undefined {
-  if (LIFECYCLE_ROOTS.has(normalizedCommand)) return resolveLifecycleRootReadSurface(options);
-  if (lifecycleAliasDefaults(normalizedCommand) !== undefined) {
-    return resolveLifecycleRootReadSurface(dispatchedLifecycleOptions(normalizedCommand, options));
+  const lifecycle = lifecycleCommandSpelling(normalizedCommand);
+  if (LIFECYCLE_ROOTS.has(lifecycle)) return resolveLifecycleRootReadSurface(options);
+  if (lifecycleAliasDefaults(lifecycle) !== undefined) {
+    return resolveLifecycleRootReadSurface(dispatchedLifecycleOptions(lifecycle, options));
   }
   const root = PACKAGE_CATALOG_SPELLINGS.has(normalizedCommand)
     ? "package-catalog"

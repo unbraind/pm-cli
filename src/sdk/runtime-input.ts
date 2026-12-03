@@ -24,7 +24,9 @@ import { CREATE_COMMANDER_OPTION_REGISTRATION_CONTRACTS, CREATE_COMMANDER_REPEAT
 import { TOOL_CREATE_OPTION_CONTRACTS, TOOL_SHARED_CREATE_UPDATE_OPTION_CONTRACTS, TOOL_UPDATE_OPTION_CONTRACTS } from "./cli-contracts/tool-option-contracts.js";
 import { PM_TOOL_PARAMETER_PROPERTIES } from "./cli-contracts/tool-parameter-tables.js";
 import { PM_TOOL_ACTION_PARAMETER_CONTRACTS, pmToolActionNestedOptionKeys } from "./cli-contracts/tool-schema.js";
-import { SDK_ACTION_ALIASES } from "./runtime-action-aliases.js";
+import { normalizeActionName, SDK_ACTION_ALIASES } from "./runtime-action-aliases.js";
+
+export { normalizeActionName };
 import { resolveDispatchedLifecycleAction } from "./extension/lifecycle-action.js";
 import { dispatchedLifecycleOptions } from "./read-output/surfaces.js";
 import type { PmToolAction } from "./cli-contracts/enum-contracts.js";
@@ -120,6 +122,11 @@ export function readRuntimeString(
   return typeof value === "string" && value.trim().length > 0
     ? value
     : undefined;
+}
+
+/** The `target` operand dispatch reads: a non-blank top-level value, else a non-blank nested one. */
+export function readRuntimeTarget(args: Record<string, unknown>, nested: Record<string, unknown>): string | undefined {
+  return readRuntimeString(args, "target") ?? readRuntimeString(nested, "target");
 }
 
 /** Normalize a non-empty string or finite number into a scalar string. */
@@ -423,26 +430,26 @@ export function lifecycleAliasOptions(
 /**
  * The nested option keys a lifecycle call honours beyond its action's own
  * strict contract, so the MCP unknown-option warning never calls an honoured
- * key ineffective (pm-yjjo4l): the snake_case spelling of each published alias
- * key (`fix_managed_state`), which {@link lifecycleAliasOptions} renames; the
- * family root's selectors, which the handler reads; and both spellings of the
- * keys of the alias for the verb the call dispatches after caller overrides
+ * key ineffective, and never accepts one dispatch ignores (pm-yjjo4l): the
+ * snake_case spelling of each key the invoked alias publishes
+ * (`fix_managed_state`), the only spellings {@link lifecycleAliasOptions}
+ * renames; the family root's selectors, which the handler reads; and the keys
+ * of the alias for the verb the call dispatches after caller overrides
  * (`extension-doctor` with `{ doctor: false, manage: true }` runs as
  * `extension-manage`, and the root `package` with `manage: true` as
  * `package-manage`, read-output keys included). The verb comes from the
- * dispatched options and the shared lifecycle precedence, as read-output
- * admission resolves it, so a call that dispatches `explore` is still warned
- * about `outputLimit`. Empty for any other action.
+ * dispatched options, the target dispatch reads ({@link readRuntimeTarget})
+ * and the shared lifecycle precedence, as read-output admission resolves it,
+ * so a call that dispatches `explore` is still warned about `outputLimit`.
+ * Empty for any other action.
  */
 export function lifecycleAliasHonouredOptionKeys(action: string, args: Record<string, unknown>, nested: Record<string, unknown>): string[] {
   const root = Object.hasOwn(SDK_ACTION_ALIASES, action) ? SDK_ACTION_ALIASES[action]!.action : action;
   if (!LIFECYCLE_ACTIONS.has(root)) return [];
-  const operand = args.target ?? nested.target;
-  const target = typeof operand === "string" ? operand : undefined;
-  const verb = resolveDispatchedLifecycleAction(target, dispatchedLifecycleOptions(action, nested));
-  const verbAlias = verb === undefined ? undefined : `${root}-${verb}`;
-  const spellings = (name: string): string[] => [...(pmToolActionNestedOptionKeys(name) ?? []), ...lifecycleAliasPublishedKeys(name).map(snakeCaseOptionKey)];
-  return [...lifecycleAliasPublishedKeys(action).map(snakeCaseOptionKey), ...spellings(root), ...(verbAlias === undefined ? [] : spellings(verbAlias))];
+  const verb = resolveDispatchedLifecycleAction(readRuntimeTarget(args, nested), dispatchedLifecycleOptions(action, nested));
+  const verbKeys = verb === undefined ? [] : (pmToolActionNestedOptionKeys(`${root}-${verb}`) ?? []);
+  // Both lifecycle roots publish a contract, so the root's keys are always defined.
+  return [...lifecycleAliasPublishedKeys(action).map(snakeCaseOptionKey), ...pmToolActionNestedOptionKeys(root)!, ...verbKeys];
 }
 
 /** Annotation, linked-artifact and linked-test actions whose handlers read only camelCase option keys. */
@@ -808,29 +815,6 @@ export function withFilesDiscoveryOptions(
   return next;
 }
 
-/** Canonicalize one action name into lower-kebab-case tokens. */
-export function normalizeActionName(value: string): string {
-  const chunks: string[] = [];
-  let lastWasSeparator = true;
-  for (const character of value.trim().toLowerCase()) {
-    const isAlphaNumeric =
-      (character >= "a" && character <= "z") ||
-      (character >= "0" && character <= "9");
-    if (isAlphaNumeric) {
-      chunks.push(character);
-      lastWasSeparator = false;
-      continue;
-    }
-    if (!lastWasSeparator) {
-      chunks.push("-");
-      lastWasSeparator = true;
-    }
-  }
-  if (chunks.at(-1) === "-") {
-    chunks.pop();
-  }
-  return chunks.join("");
-}
 
 /** Return whether an action can change workspace extension contracts. */
 export function shouldInvalidateWorkspaceContractsCacheAfterAction(

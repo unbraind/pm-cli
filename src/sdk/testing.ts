@@ -1252,8 +1252,9 @@ function observedTrackerRoot(context: CommandHandlerContext): string {
  * Run the handler and, for an activation registry, record whether the run
  * changed the tracker state, so {@link findUndeclaredReadSurfaces} can flag
  * a read command that never declared `read_output` (GH-1814). The comparison
- * runs even when the handler fails or throws, so a write is never lost; a run
- * that neither succeeded nor wrote is not recorded. A hand-built registry has
+ * runs even when the handler fails or throws, so a write is never lost; an
+ * observed run that neither succeeded nor wrote is not recorded, while an
+ * unobserved run always is. A hand-built registry has
  * no declarations to judge and is not recorded either.
  */
 async function runCommandHandlerRecordingReads(
@@ -1273,23 +1274,26 @@ async function runCommandHandlerRecordingReads(
     // A write counts even when the run then failed; only a successful run that left the tracker unchanged is read evidence.
     const mutated = trackerStateChanged(before, await fingerprintTrackerState(trackerRoot));
     const succeeded = outcome?.handled === true && (outcome.exitCode ?? 0) === 0;
-    if (mutated || succeeded) {
-      // The harness sees every tracker write only when it observed a tracker and built the SDK, or no SDK was
-      // available. A run with no observed tracker is inconclusive: its handler may resolve one the harness never saw.
-      recordReadSurfaceRun(commands, context.command, { observed: trackerRoot.length > 0 && options.sdk === undefined && options.sdkFactory === undefined, mutated });
-    }
+    // The harness sees every tracker write only when it observed a tracker and built the SDK, or no SDK was
+    // available. Any other run is recorded as unobserved, failed or not, since its handler may have written to a
+    // tracker the harness never saw; one such run withholds the command's finding.
+    const observed = trackerRoot.length > 0 && options.sdk === undefined && options.sdkFactory === undefined;
+    if (mutated || succeeded || !observed) recordReadSurfaceRun(commands, context.command, { observed, mutated });
   }
 }
 
 /**
  * Extension commands that probably read but declare no `read_output`
  * (GH-1814): every command {@link runRegisteredCommandForTest} ran successfully
- * at least once with its tracker effect observed, whose runs never changed the
+ * at least once with its tracker effect observed, all of whose recorded runs
+ * were observed, whose runs never changed the
  * contents of a tracker file other than the caches reads maintain, that is neither a native pm
  * command path nor bound to a native action, and that is not in
- * `options.allow`. A run is observed when the harness built the command's SDK
- * from `pmRoot`, or when no SDK was available (no `pmRoot`, `sdk` or
- * `sdkFactory`); a run that changed the tracker counts as a write whoever built
+ * `options.allow`. A run is observed when the harness observes a tracker
+ * (`pmRoot`, an explicit `global.path`, or a non-blank `PM_PATH`) and no
+ * `sdk` or `sdkFactory` was given; any
+ * other run, failed or not, withholds the finding, since it may have written
+ * unseen. A run that changed the tracker counts as a write whoever built
  * the SDK and whether or not it succeeded. Such a command refuses `--output-limit`, `--output-budget` and the
  * other universal output controls with `read_output_surface_unsupported`, so
  * each finding carries the declaration that fixes it. Only an activation

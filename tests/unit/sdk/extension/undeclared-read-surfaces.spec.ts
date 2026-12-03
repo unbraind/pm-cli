@@ -169,21 +169,37 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     expect(assertNoUndeclaredReadSurfaces(activation.commands, { allow: ["Glossary  Resolve"] })).toEqual([]);
   });
 
-  it("observes a run on a tracker whose SDK the harness built, but not a caller-supplied SDK or a rootless run", async () => {
-    const activation = await activateProbes();
+  it("observes a run on a tracker whose SDK the harness built; a caller-supplied SDK or a rootless run withholds the finding", async () => {
     const pmRoot = await scratchTracker();
-    await runRegisteredCommandForTest(activation.commands, { command: "glossary export", pmRoot, sdk: {} as never });
-    expect(findUndeclaredReadSurfaces(activation.commands)).toEqual([]);
-    // With no tracker input at all the run is inconclusive, whatever the runner's environment.
-    vi.stubEnv("PM_PATH", "");
-    try {
-      await runRegisteredCommandForTest(activation.commands, { command: "glossary export" });
-    } finally {
-      vi.unstubAllEnvs();
+    const observedOnly = await activateProbes();
+    await runRegisteredCommandForTest(observedOnly.commands, { command: "glossary export", pmRoot });
+    expect(findUndeclaredReadSurfaces(observedOnly.commands)).toMatchObject([{ command: "glossary export", runs: 1, observed_runs: 1 }]);
+    // A caller-supplied SDK run, even after an observed read, may have written unseen.
+    const withSdk = await activateProbes();
+    await runRegisteredCommandForTest(withSdk.commands, { command: "glossary export", pmRoot });
+    await runRegisteredCommandForTest(withSdk.commands, { command: "glossary export", pmRoot, sdk: {} as never });
+    expect(findUndeclaredReadSurfaces(withSdk.commands)).toEqual([]);
+    // So may a run with no tracker input at all, whatever the runner's environment, and whether or not it succeeds.
+    for (const args of [[], ["fail"]]) {
+      const rootless = await activate((api) => {
+        api.registerCommand({
+          name: "glossary peek",
+          run: (context) => {
+            if (context.args[0] === "fail") throw new Error("failed without a tracker");
+            return { terms: [] };
+          },
+        });
+      });
+      await runRegisteredCommandForTest(rootless.commands, { command: "glossary peek", pmRoot });
+      vi.stubEnv("PM_PATH", "");
+      try {
+        await runRegisteredCommandForTest(rootless.commands, { command: "glossary peek", args });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+      expect(findUndeclaredReadSurfaces(rootless.commands), args.join(" ")).toEqual([]);
     }
-    expect(findUndeclaredReadSurfaces(activation.commands)).toEqual([]);
-    await runRegisteredCommandForTest(activation.commands, { command: "glossary export", pmRoot });
-    expect(findUndeclaredReadSurfaces(activation.commands)).toMatchObject([{ command: "glossary export", runs: 3, observed_runs: 1 }]);
+    const activation = observedOnly;
     // A write observed in any run, whoever built the SDK, clears the command.
     await runRegisteredCommandForTest(activation.commands, { command: "glossary define", pmRoot, sdkFactory: () => ({}) as never });
     expect(findUndeclaredReadSurfaces(activation.commands).map((finding) => finding.command)).toEqual(["glossary export"]);

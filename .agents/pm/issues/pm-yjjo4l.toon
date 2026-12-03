@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[4]: agent-ux,contracts,mcp,parity
 created_at: "2026-11-07T22:53:23.581Z"
-updated_at: "2026-12-03T16:08:21.125Z"
+updated_at: "2026-12-03T16:42:29.405Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "A generic parity harness drives every PM_TOOL_ACTION_PARAMETER_CONTRACTS action through tools/call with each declared optional parameter flat, nested camelCase and nested snake_case, and asserts the same effect or a declared exemption with a reason; pm_history honors flat limit, compact, full and the other declared keys the way the nested form does; a nested snake_case declared key (package-upgrade dry_run) is renamed to the camelCase key its handler reads instead of suppressing the flat key; Hoisting is derived from the contract for every action whose handler reads options, and the harness fails when a new declared parameter is dropped; A nested option explicitly set to undefined never removes a hoisted flat value for any action (list outputBudget keeps its bound); The MCP unknown-option warning accepts exactly the nested spellings dispatch honours, read from the dispatch mapping, including snake_case universal read-output controls; Every strict SDK/MCP contract key has an SDK effect or is removed from the strict contract: package-describe and extension-describe markdown/output are implemented for SDK callers or dropped; package-doctor and extension-doctor strictExit/failOnWarn apply the strict verdict in SDK/MCP dispatch with diagnostics preserved, or are removed from the strict SDK/MCP contract; The extension and package root contracts publish the migrate selector the handler honours, so the MCP warning no longer calls migrate: true ineffective"
@@ -25,7 +25,7 @@ dependencies[7]{id,kind,created_at,author,source_kind,author_source}:
   pm-upi0,related,"2026-11-07T22:53:23.581Z","harness:claude-code","cli:create:dep",detected
   pm-wsqxwb,discovered_from,"2026-11-07T22:53:23.581Z","harness:claude-code","cli:create:dep",detected
   pm-bmov36,related,"2026-12-03T09:22:01.755Z","harness:claude-code","cli:update:dep",detected
-comments[8]:
+comments[9]:
   - created_at: "2026-11-08T18:17:51.770Z"
     author: "harness:claude-code"
     text: "Scope note from the CodeRabbit review of PR 1688. runAction with output_include at the top level and note-edit arguments in options drops the top-level control before validateReadOutputOptions runs. The edit is then written without the read_output_mutation_conflict refusal, and the control is ignored, never applied. This is the same declared-flat-parameter class as pm_history's flat limit; the generic parity harness this item specifies should cover the universal output controls too."
@@ -51,6 +51,9 @@ comments[8]:
   - created_at: "2026-12-03T16:08:21.125Z"
     author: "harness:claude-code"
     text: "CodeRabbit full review of f0cc56095 on PR #1815 (fixed): pm_run with the root action package and options { manage: true, outputLimit: 1 } dispatches package-manage and honours outputLimit, yet the MCP warning called it ineffective. lifecycleAliasHonouredOptionKeys now treats a root extension or package action as its own route, with the same verb rule (resolveDispatchedLifecycleAction over the dispatched options; a positional target selects the verb when no selector does). A root call that dispatches explore is still warned about outputLimit. Mutation-checked.\n"
+  - created_at: "2026-12-03T16:42:29.405Z"
+    author: "harness:claude-code"
+    text: "Codex review round 12 on PR #1815 (Rule 1, fixed in the MCP warning):\n- The warning accepted the snake_case spellings of the dispatched verb's alias, but dispatch renames only the invoked alias's. So package-explore overridden to manage with fix_managed_state ran without the fix and without a warning. Only the invoked alias's snake spellings are accepted now.\n- The warning resolved the verb with args.target ?? options.target, so a blank top-level target masked the nested one that dispatch reads. A new readRuntimeTarget (non-blank top level, else non-blank nested) is shared by dispatch's readMcpTarget and the warning.\nBoth mutation-checked.\n"
 files[4]{path,scope}:
   docs/SDK_ACTION_CONFORMANCE.md,project
   src/mcp/server.ts,project

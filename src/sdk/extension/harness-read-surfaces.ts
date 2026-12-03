@@ -45,6 +45,8 @@ interface ReadSurfaceRunEvidence {
   runs: number;
   observedRuns: number;
   mutatingRuns: number;
+  /** Runs whose tracker effect the harness could not see; any one withholds the finding. */
+  unobservedRuns: number;
 }
 
 /** Symbol under which the harness keeps its run evidence on a command registry, shared across SDK copies. */
@@ -215,10 +217,11 @@ export function recordReadSurfaceRun(
   run: { observed: boolean; mutated: boolean },
 ): void {
   const ledger = runLedger(commands);
-  const evidence = ledger.get(command) ?? { runs: 0, observedRuns: 0, mutatingRuns: 0 };
+  const evidence = ledger.get(command) ?? { runs: 0, observedRuns: 0, mutatingRuns: 0, unobservedRuns: 0 };
   evidence.runs += 1;
   if (run.mutated) evidence.mutatingRuns += 1;
   else if (run.observed) evidence.observedRuns += 1;
+  else evidence.unobservedRuns += 1;
   ledger.set(command, evidence);
 }
 
@@ -241,7 +244,8 @@ function canDeclareMissingReadOutput(definition: RegisteredExtensionCommandDefin
 /**
  * Extension commands the harness ran that probably read but declare no
  * `read_output`: each succeeded at least once with its tracker effect
- * observed, no run changed the tracker, it is neither a native pm command path
+ * observed, every recorded run was observed (a run the harness could not see
+ * may have written), no run changed the tracker, it is neither a native pm command path
  * nor bound to a native action (neither can declare `read_output`), and it is
  * not in `allow`. Only an activation registry is judged, since a hand-built
  * registry carries no declarations. The evidence assumes runs on one tracker
@@ -257,7 +261,7 @@ export function collectUndeclaredReadSurfaces(
   const allowed = new Set((options.allow ?? []).map((entry) => entry.trim().toLowerCase().replace(/\s+/gu, " ")));
   const findings: UndeclaredReadSurfaceFinding[] = [];
   for (const [command, evidence] of runLedger(commands)) {
-    if (evidence.mutatingRuns > 0 || evidence.observedRuns === 0 || allowed.has(command) || isNativeExtensionOutputCommand(command)) continue;
+    if (evidence.mutatingRuns > 0 || evidence.unobservedRuns > 0 || evidence.observedRuns === 0 || allowed.has(command) || isNativeExtensionOutputCommand(command)) continue;
     // The last registration of a command path wins, as dispatch resolves it.
     const definition = [...definitions].reverse().find((entry) => entry.command === command);
     if (!canDeclareMissingReadOutput(definition)) continue;

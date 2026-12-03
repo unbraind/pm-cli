@@ -71,3 +71,27 @@ export const SDK_ACTION_ALIASES: Readonly<Record<string, SdkActionAlias>> = {
     ]),
   ),
 };
+
+/** Canonicalize one action name into lower-kebab-case tokens. */
+export function normalizeActionName(value: string): string {
+  const chunks: string[] = [];
+  let lastWasSeparator = true;
+  for (const character of value.trim().toLowerCase()) {
+    const isAlphaNumeric =
+      (character >= "a" && character <= "z") ||
+      (character >= "0" && character <= "9");
+    if (isAlphaNumeric) {
+      chunks.push(character);
+      lastWasSeparator = false;
+      continue;
+    }
+    if (!lastWasSeparator) {
+      chunks.push("-");
+      lastWasSeparator = true;
+    }
+  }
+  if (chunks.at(-1) === "-") {
+    chunks.pop();
+  }
+  return chunks.join("");
+}

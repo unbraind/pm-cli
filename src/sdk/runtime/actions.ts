@@ -111,6 +111,7 @@ import {
   isMcpMutationTransportInput,
   parseRuntimeInteger as parseMcpInteger,
   readRuntimeString as readString,
+  readRuntimeTarget,
   readRuntimeStringArray as readStringArray,
   resolveRuntimeLimit,
   updateManyOptionsFromFlat,
@@ -133,7 +134,7 @@ import { defaultConfigScope } from "../../core/config/positional-value.js";
 
 /** Resolve a target argument with top-level transport arguments taking precedence over normalized options. */
 function readMcpTarget(ctx: McpActionDispatchContext): string | undefined {
-  return readString(ctx.args, "target") ?? readString(ctx.options, "target");
+  return readRuntimeTarget(ctx.args, ctx.options);
 }
 
 /** Return the dispatch context item ID or require an ID from the selected mutation option record. */

@@ -123,7 +123,15 @@ nested option in either spelling wins: a nested snake_case key such as
 MCP unknown-option warning also accepts the family root's selectors and the
 keys of the verb a call dispatches after overrides, for a dashed alias and for
 the root `extension` or `package` action alike (`package` with `manage: true`
-accepts `outputLimit`; a call that dispatches `explore` is still warned). The warning and the public read-output helpers
+accepts `outputLimit`; a call that dispatches `explore` is still warned). Only
+the invoked alias's snake_case spellings are renamed, so `package-explore`
+overridden to manage still warns about `fix_managed_state`. The verb is read
+with dispatch's `target` operand rule: a non-blank top-level `target`, else a
+non-blank nested one. The public read-output helpers fold a whitespace-free
+lifecycle spelling as SDK dispatch folds action names (`package_manage` is
+`package-manage`), while a space-delimited CLI path keeps its forced verb, and
+a registered extension command is finalized by the surface admission resolves
+for it, never as the native command it shadows. The warning and the public read-output helpers
 (`validateReadOutputOptions`, `attachReadOutputContracts`) apply the same
 mapping. The CLI-only describe flags (`markdown`, `output`) are published but
 not yet read by the SDK handler; pm-yjjo4l tracks that. Read-output admission therefore sees a

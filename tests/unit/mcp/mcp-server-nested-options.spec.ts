@@ -288,6 +288,11 @@ describe("mcp nested option-key validation (pm-upi0)", () => {
     expect(detect("pm_run", "package", { target: "catalog", options: { outputLimit: 1 } })).toEqual([]);
     expect(detect("pm_run", "package", { options: { outputLimit: 1 } })).toEqual([expect.stringContaining('"outputLimit"')]);
     expect(detect("pm_run", "list", { options: { manage: true } })).toHaveLength(1);
+    // Only the invoked alias's snake_case spellings are renamed by dispatch, so another verb's are still warned.
+    expect(detect("pm_run", "package-explore", { options: { explore: false, manage: true, fix_managed_state: true } })).toEqual([expect.stringContaining('"fix_managed_state"')]);
+    expect(detect("pm_run", "package-explore", { options: { explore: false, manage: true, fixManagedState: true } })).toEqual([]);
+    // A blank top-level target falls back to the nested one, as dispatch reads it.
+    expect(detect("pm_run", "package", { target: " ", options: { target: "manage", outputRowContract: true } })).toEqual([]);
     // A positional target selects the verb when no selector does, as dispatch resolves it.
     expect(detect("pm_run", "extension-doctor", { target: "manage", options: { doctor: false, outputLimit: 1 } })).toEqual([]);
     // An ambiguous selection dispatches no verb, and a verb with no alias contract adds no keys.
