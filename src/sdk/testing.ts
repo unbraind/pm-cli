@@ -168,6 +168,7 @@ import { PmClient } from "./runtime.js";
 import {
   collectUndeclaredReadSurfaces,
   fingerprintTrackerState,
+  trackerStateChanged,
   recordReadSurfaceRun,
   type UndeclaredReadSurfaceFinding,
   type UndeclaredReadSurfaceOptions,
@@ -1270,11 +1271,12 @@ async function runCommandHandlerRecordingReads(
     return outcome;
   } finally {
     // A write counts even when the run then failed; only a successful run that left the tracker unchanged is read evidence.
-    const mutated = (await fingerprintTrackerState(trackerRoot)) !== before;
+    const mutated = trackerStateChanged(before, await fingerprintTrackerState(trackerRoot));
     const succeeded = outcome?.handled === true && (outcome.exitCode ?? 0) === 0;
     if (mutated || succeeded) {
-      // The harness sees every tracker write only when it built the SDK, or when no SDK was available.
-      recordReadSurfaceRun(commands, context.command, { observed: options.sdk === undefined && options.sdkFactory === undefined, mutated });
+      // The harness sees every tracker write only when it observed a tracker and built the SDK, or no SDK was
+      // available. A run with no observed tracker is inconclusive: its handler may resolve one the harness never saw.
+      recordReadSurfaceRun(commands, context.command, { observed: trackerRoot.length > 0 && options.sdk === undefined && options.sdkFactory === undefined, mutated });
     }
   }
 }

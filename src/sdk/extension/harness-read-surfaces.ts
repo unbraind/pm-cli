@@ -87,8 +87,22 @@ const READ_MAINTAINED_PATHS: readonly RegExp[] = [
 /** Installed dependency trees, which only package installs change, and those also change manifests and managed state. */
 const SKIPPED_DIRECTORY_NAMES: ReadonlySet<string> = new Set(["node_modules", ".git"]);
 
-/** The tracker-relative directory reads create for the caches they maintain; its own entry is not a write, its contents are judged. */
+/** The tracker-relative directory reads create for the caches they maintain; creating it is not a write, its mode and contents are judged. */
 const READ_SCRATCH_DIRECTORY = "runtime";
+const READ_SCRATCH_ENTRY_PREFIX = `${READ_SCRATCH_DIRECTORY}/:`;
+
+/**
+ * Whether a run changed the tracker, given its fingerprints before and after.
+ * A run that only creates `runtime/` (reads do, for the caches they maintain)
+ * has not changed it; a change to an existing `runtime/`'s mode, its removal,
+ * and anything inside it still count.
+ */
+export function trackerStateChanged(before: string, after: string): boolean {
+  if (before === after) return false;
+  const scratchBefore = before.split("\n").some((line) => line.startsWith(READ_SCRATCH_ENTRY_PREFIX));
+  if (scratchBefore) return true;
+  return after.split("\n").filter((line) => !line.startsWith(READ_SCRATCH_ENTRY_PREFIX)).join("\n") !== before;
+}
 
 /**
  * A fingerprint (path and SHA-256 of the contents) of every file under the
@@ -111,17 +125,17 @@ async function fingerprintDirectory(pmRoot: string, relative: string): Promise<s
   let entries: Dirent[];
   try {
     entries = await readdir(path.join(pmRoot, relative), { withFileTypes: true });
-  } catch (error) {
-    // An absent directory has no entries; one that cannot be listed is unobserved, like an unreadable file.
-    return isFileAbsentError(error) ? [] : [`${relative}/:unobserved:${randomUUID()}`];
+  } catch {
+    // The root was checked to be a directory and every other directory was just listed by its parent, so one
+    // that cannot be listed, or vanished meanwhile, is unobserved, like an unreadable file.
+    return [`${relative}/:unobserved:${randomUUID()}`];
   }
   const nested = await Promise.all(entries.map(async (entry): Promise<string[]> => {
     const child = relative.length > 0 ? `${relative}/${entry.name}` : entry.name;
     if (SKIPPED_DIRECTORY_NAMES.has(entry.name)) return [];
     if (entry.isDirectory()) {
-      // Reads create runtime/ to hold the caches they maintain; everything inside it is still judged.
-      const own = child === READ_SCRATCH_DIRECTORY ? [] : [await fingerprintDirectoryEntry(path.join(pmRoot, child), child)];
-      return [...own, ...(await fingerprintDirectory(pmRoot, child))];
+      // runtime/ counts like any directory; trackerStateChanged exempts only its creation by a read.
+      return [await fingerprintDirectoryEntry(path.join(pmRoot, child), child), ...(await fingerprintDirectory(pmRoot, child))];
     }
     if (READ_MAINTAINED_PATHS.some((pattern) => pattern.test(child))) return [];
     return [await fingerprintEntry(path.join(pmRoot, child), child, entry)];

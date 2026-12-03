@@ -23,7 +23,10 @@ import type { UpdateManyCommandOptions } from "./lifecycle/update-many.js";
 import { CREATE_COMMANDER_OPTION_REGISTRATION_CONTRACTS, CREATE_COMMANDER_REPEATABLE_OPTION_CONTRACTS, CREATE_COMMANDER_STRING_OPTION_CONTRACTS, UPDATE_COMMANDER_OPTION_REGISTRATION_CONTRACTS, UPDATE_COMMANDER_REPEATABLE_OPTION_CONTRACTS, UPDATE_COMMANDER_STRING_OPTION_CONTRACTS } from "./cli-contracts/commander-mutation-options.js";
 import { TOOL_CREATE_OPTION_CONTRACTS, TOOL_SHARED_CREATE_UPDATE_OPTION_CONTRACTS, TOOL_UPDATE_OPTION_CONTRACTS } from "./cli-contracts/tool-option-contracts.js";
 import { PM_TOOL_PARAMETER_PROPERTIES } from "./cli-contracts/tool-parameter-tables.js";
-import { PM_TOOL_ACTION_PARAMETER_CONTRACTS } from "./cli-contracts/tool-schema.js";
+import { PM_TOOL_ACTION_PARAMETER_CONTRACTS, pmToolActionNestedOptionKeys } from "./cli-contracts/tool-schema.js";
+import { SDK_ACTION_ALIASES } from "./runtime-action-aliases.js";
+import { resolveDispatchedLifecycleAction } from "./extension/lifecycle-action.js";
+import { dispatchedLifecycleOptions } from "./read-output/surfaces.js";
 import type { PmToolAction } from "./cli-contracts/enum-contracts.js";
 import { canonicalLifecycleAliasOptions, lifecycleAliasPublishedKeys, snakeCaseOptionKey } from "./cli-contracts/lifecycle-alias-contracts.js";
 import type { GraphCommandOptions } from "./graph/run.js";
@@ -418,14 +421,28 @@ export function lifecycleAliasOptions(
 }
 
 /**
- * The nested snake_case spellings a lifecycle alias honours beside its
- * published camelCase keys (`fix_managed_state` for `package-manage`), read
- * from the mapping {@link lifecycleAliasOptions} applies, so the MCP
- * unknown-option warning never calls an honoured key ineffective. Empty for
- * any other action.
+ * The nested option keys a lifecycle call honours beyond its action's own
+ * strict contract, so the MCP unknown-option warning never calls an honoured
+ * key ineffective (pm-yjjo4l): the snake_case spelling of each published alias
+ * key (`fix_managed_state`), which {@link lifecycleAliasOptions} renames; the
+ * family root's selectors, which the handler reads; and both spellings of the
+ * keys of the alias for the verb the call dispatches after caller overrides
+ * (`extension-doctor` with `{ doctor: false, manage: true }` runs as
+ * `extension-manage`, and the root `package` with `manage: true` as
+ * `package-manage`, read-output keys included). The verb comes from the
+ * dispatched options and the shared lifecycle precedence, as read-output
+ * admission resolves it, so a call that dispatches `explore` is still warned
+ * about `outputLimit`. Empty for any other action.
  */
-export function lifecycleAliasNestedSpellings(alias: string): string[] {
-  return lifecycleAliasPublishedKeys(alias).map(snakeCaseOptionKey);
+export function lifecycleAliasHonouredOptionKeys(action: string, args: Record<string, unknown>, nested: Record<string, unknown>): string[] {
+  const root = Object.hasOwn(SDK_ACTION_ALIASES, action) ? SDK_ACTION_ALIASES[action]!.action : action;
+  if (!LIFECYCLE_ACTIONS.has(root)) return [];
+  const operand = args.target ?? nested.target;
+  const target = typeof operand === "string" ? operand : undefined;
+  const verb = resolveDispatchedLifecycleAction(target, dispatchedLifecycleOptions(action, nested));
+  const verbAlias = verb === undefined ? undefined : `${root}-${verb}`;
+  const spellings = (name: string): string[] => [...(pmToolActionNestedOptionKeys(name) ?? []), ...lifecycleAliasPublishedKeys(name).map(snakeCaseOptionKey)];
+  return [...lifecycleAliasPublishedKeys(action).map(snakeCaseOptionKey), ...spellings(root), ...(verbAlias === undefined ? [] : spellings(verbAlias))];
 }
 
 /** Annotation, linked-artifact and linked-test actions whose handlers read only camelCase option keys. */

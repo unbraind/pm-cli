@@ -16,7 +16,7 @@ import {
   findUndeclaredReadSurfaces,
   runRegisteredCommandForTest,
 } from "../../../../src/sdk/testing.js";
-import { fingerprintTrackerState, recordReadSurfaceRun } from "../../../../src/sdk/extension/harness-read-surfaces.js";
+import { fingerprintTrackerState, recordReadSurfaceRun, trackerStateChanged } from "../../../../src/sdk/extension/harness-read-surfaces.js";
 import { validateReadOutputOptions } from "../../../../src/sdk/read-output-contracts.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 import { setActiveExtensionRegistrations } from "../../../../src/core/extensions/index.js";
@@ -169,14 +169,22 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     expect(assertNoUndeclaredReadSurfaces(activation.commands, { allow: ["Glossary  Resolve"] })).toEqual([]);
   });
 
-  it("observes a run with no tracker and no SDK, but not a run whose SDK the caller supplied", async () => {
+  it("observes a run on a tracker whose SDK the harness built, but not a caller-supplied SDK or a rootless run", async () => {
     const activation = await activateProbes();
-    await runRegisteredCommandForTest(activation.commands, { command: "glossary export", sdk: {} as never });
-    expect(findUndeclaredReadSurfaces(activation.commands)).toEqual([]);
-    await runRegisteredCommandForTest(activation.commands, { command: "glossary export" });
-    expect(findUndeclaredReadSurfaces(activation.commands)).toMatchObject([{ command: "glossary export", runs: 2, observed_runs: 1 }]);
-    // A write observed in any run, whoever built the SDK, clears the command.
     const pmRoot = await scratchTracker();
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary export", pmRoot, sdk: {} as never });
+    expect(findUndeclaredReadSurfaces(activation.commands)).toEqual([]);
+    // With no tracker input at all the run is inconclusive, whatever the runner's environment.
+    vi.stubEnv("PM_PATH", "");
+    try {
+      await runRegisteredCommandForTest(activation.commands, { command: "glossary export" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(findUndeclaredReadSurfaces(activation.commands)).toEqual([]);
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary export", pmRoot });
+    expect(findUndeclaredReadSurfaces(activation.commands)).toMatchObject([{ command: "glossary export", runs: 3, observed_runs: 1 }]);
+    // A write observed in any run, whoever built the SDK, clears the command.
     await runRegisteredCommandForTest(activation.commands, { command: "glossary define", pmRoot, sdkFactory: () => ({}) as never });
     expect(findUndeclaredReadSurfaces(activation.commands).map((finding) => finding.command)).toEqual(["glossary export"]);
   });
@@ -208,8 +216,9 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
 
   it("lists several findings by command path and reports a handler-only command without an owner", async () => {
     const activation = await activateProbes();
-    await runRegisteredCommandForTest(activation.commands, { command: "glossary resolve" });
-    await runRegisteredCommandForTest(activation.commands, { command: "glossary export" });
+    const pmRoot = await scratchTracker();
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary resolve", pmRoot });
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary export", pmRoot });
     recordReadSurfaceRun(activation.commands, "glossary orphan", { observed: true, mutated: false });
     expect(findUndeclaredReadSurfaces(activation.commands)).toMatchObject([
       { command: "glossary export" },
@@ -402,14 +411,30 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
   it("counts creating an empty directory as a change, except the runtime directory reads create", async () => {
     const pmRoot = await scratchTracker();
     const before = await fingerprintTrackerState(pmRoot);
-    // Reads create runtime/ for their caches, so its own entry is not a write; a directory inside it is.
+    // Reads create runtime/ for their caches, so creating it is not a write; a directory inside it is.
     await mkdir(path.join(pmRoot, "runtime"), { recursive: true });
-    expect(await fingerprintTrackerState(pmRoot)).toBe(before);
+    const withRuntime = await fingerprintTrackerState(pmRoot);
+    expect(withRuntime).not.toBe(before);
+    expect(trackerStateChanged(before, withRuntime)).toBe(false);
     await mkdir(path.join(pmRoot, "runtime", "workspace-snapshots"));
-    expect(await fingerprintTrackerState(pmRoot)).not.toBe(before);
     const withSnapshots = await fingerprintTrackerState(pmRoot);
+    expect(trackerStateChanged(before, withSnapshots)).toBe(true);
+    expect(trackerStateChanged(withRuntime, withSnapshots)).toBe(true);
     await mkdir(path.join(pmRoot, "plugin-data"));
-    expect(await fingerprintTrackerState(pmRoot)).not.toBe(withSnapshots);
+    expect(trackerStateChanged(withSnapshots, await fingerprintTrackerState(pmRoot))).toBe(true);
+    // Removing an existing runtime/ is a change.
+    await rm(path.join(pmRoot, "runtime"), { recursive: true });
+    expect(trackerStateChanged(withRuntime, await fingerprintTrackerState(pmRoot))).toBe(true);
+  });
+
+  it.skipIf(process.platform === "win32")("counts a mode change to an existing runtime directory as a change", async () => {
+    const pmRoot = await scratchTracker();
+    await mkdir(path.join(pmRoot, "runtime"));
+    await chmod(path.join(pmRoot, "runtime"), 0o755);
+    const before = await fingerprintTrackerState(pmRoot);
+    expect(trackerStateChanged(before, await fingerprintTrackerState(pmRoot))).toBe(false);
+    await chmod(path.join(pmRoot, "runtime"), 0o700);
+    expect(trackerStateChanged(before, await fingerprintTrackerState(pmRoot))).toBe(true);
   });
 
   it("observes the tracker an explicit global.path selects when no pmRoot is given", async () => {
@@ -445,6 +470,17 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
       vi.unstubAllEnvs();
     }
     expect(findUndeclaredReadSurfaces(viaEnv.commands)).toEqual([]);
+    // With no tracker input at all, a run is inconclusive: its handler may resolve a tracker the harness never saw.
+    const rootless = await activate((api) => {
+      api.registerCommand({ name: "glossary peek", run: () => ({ terms: [] }) });
+    });
+    vi.stubEnv("PM_PATH", "");
+    try {
+      await runRegisteredCommandForTest(rootless.commands, { command: "glossary peek" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(findUndeclaredReadSurfaces(rootless.commands)).toEqual([]);
   });
 
   it("counts a same-length rewrite that keeps its modification time as a change", async () => {

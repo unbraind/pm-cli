@@ -279,6 +279,20 @@ describe("mcp nested option-key validation (pm-upi0)", () => {
     // pm-yjjo4l: a lifecycle alias honours the snake_case spelling of each published key, so it is not called ineffective.
     expect(detect("pm_run", "package-manage", { options: { fix_managed_state: false, runtime_probe: true } })).toEqual([]);
     expect(detect("pm_run", "package-manage", { options: { fix_manged_state: false } })).toHaveLength(1);
+    // An alias overridden to another verb honours that verb's keys and its family's selectors, as dispatch runs it.
+    expect(detect("pm_run", "extension-doctor", { options: { doctor: false, manage: true, offline: true, outputLimit: 1, outputRowContract: true } })).toEqual([]);
+    expect(detect("pm_run", "extension-doctor", { options: { outputLimit: 1 } })).toHaveLength(1);
+    expect(detect("pm_run", "extension-doctor", { options: { doctor: false, manage: true, ofline: true } })).toHaveLength(1);
+    // A root lifecycle call honours the keys of the verb it dispatches; one that dispatches explore is still warned.
+    expect(detect("pm_run", "package", { options: { manage: true, outputLimit: 1 } })).toEqual([]);
+    expect(detect("pm_run", "package", { target: "catalog", options: { outputLimit: 1 } })).toEqual([]);
+    expect(detect("pm_run", "package", { options: { outputLimit: 1 } })).toEqual([expect.stringContaining('"outputLimit"')]);
+    expect(detect("pm_run", "list", { options: { manage: true } })).toHaveLength(1);
+    // A positional target selects the verb when no selector does, as dispatch resolves it.
+    expect(detect("pm_run", "extension-doctor", { target: "manage", options: { doctor: false, outputLimit: 1 } })).toEqual([]);
+    // An ambiguous selection dispatches no verb, and a verb with no alias contract adds no keys.
+    expect(detect("pm_run", "extension-doctor", { options: { doctor: true, manage: true, outputLimit: 1 } })).toEqual([expect.stringContaining('"outputLimit"')]);
+    expect(detect("pm_run", "extension-doctor", { options: { doctor: false, migrate: true, outputLimit: 1 } })).toContainEqual(expect.stringContaining('"outputLimit"'));
     expect(detect("pm_run", "deps", { options: { max_depth: 2 } })).toHaveLength(1);
     // Mutation projection keys stay legal inside options for mutation actions.
     expect(

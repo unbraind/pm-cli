@@ -457,7 +457,9 @@ publishes the exact ignored detail fields per dynamic row. The package manager
 `last_update_check_at`, which an online read refreshes even when nothing
 changed; installed and remote versions, commits and update verdicts stay
 fingerprinted, so a real change still fails closed. A policy never empties a
-row: a projection that delivers only the ignored field is fingerprinted whole
+row: a projection that delivers only the ignored field is fingerprinted whole,
+so a cursor issued under it fails closed once an online read refreshes the
+timestamps (project a stable field such as `name` beside it to keep paging)
 ([pm-bmov36](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-bmov36.toon);
 tracker record excluded from npm). Other commands still
 fingerprint every field, including fields with the same spelling, and any

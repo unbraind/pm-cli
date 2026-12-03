@@ -6,10 +6,10 @@ status: open
 priority: 2
 tags[4]: agent-ux,contracts,mcp,parity
 created_at: "2026-11-07T22:53:23.581Z"
-updated_at: "2026-12-03T13:26:09.625Z"
+updated_at: "2026-12-03T16:08:21.125Z"
 author: "harness:claude-code"
 estimated_minutes: 240
-acceptance_criteria: "A generic parity harness drives every PM_TOOL_ACTION_PARAMETER_CONTRACTS action through tools/call with each declared optional parameter flat, nested camelCase and nested snake_case, and asserts the same effect or a declared exemption with a reason; pm_history honors flat limit, compact, full and the other declared keys the way the nested form does; a nested snake_case declared key (package-upgrade dry_run) is renamed to the camelCase key its handler reads instead of suppressing the flat key; Hoisting is derived from the contract for every action whose handler reads options, and the harness fails when a new declared parameter is dropped; A nested option explicitly set to undefined never removes a hoisted flat value for any action (list outputBudget keeps its bound); The MCP unknown-option warning accepts exactly the nested spellings dispatch honours, read from the dispatch mapping, including snake_case universal read-output controls; Every strict SDK/MCP contract key has an SDK effect or is removed from the strict contract: package-describe and extension-describe markdown/output are implemented for SDK callers or dropped; package-doctor and extension-doctor strictExit/failOnWarn apply the strict verdict in SDK/MCP dispatch with diagnostics preserved, or are removed from the strict SDK/MCP contract"
+acceptance_criteria: "A generic parity harness drives every PM_TOOL_ACTION_PARAMETER_CONTRACTS action through tools/call with each declared optional parameter flat, nested camelCase and nested snake_case, and asserts the same effect or a declared exemption with a reason; pm_history honors flat limit, compact, full and the other declared keys the way the nested form does; a nested snake_case declared key (package-upgrade dry_run) is renamed to the camelCase key its handler reads instead of suppressing the flat key; Hoisting is derived from the contract for every action whose handler reads options, and the harness fails when a new declared parameter is dropped; A nested option explicitly set to undefined never removes a hoisted flat value for any action (list outputBudget keeps its bound); The MCP unknown-option warning accepts exactly the nested spellings dispatch honours, read from the dispatch mapping, including snake_case universal read-output controls; Every strict SDK/MCP contract key has an SDK effect or is removed from the strict contract: package-describe and extension-describe markdown/output are implemented for SDK callers or dropped; package-doctor and extension-doctor strictExit/failOnWarn apply the strict verdict in SDK/MCP dispatch with diagnostics preserved, or are removed from the strict SDK/MCP contract; The extension and package root contracts publish the migrate selector the handler honours, so the MCP warning no longer calls migrate: true ineffective"
 parent: pm-5k4v
 risk: medium
 confidence: high
@@ -25,7 +25,7 @@ dependencies[7]{id,kind,created_at,author,source_kind,author_source}:
   pm-upi0,related,"2026-11-07T22:53:23.581Z","harness:claude-code","cli:create:dep",detected
   pm-wsqxwb,discovered_from,"2026-11-07T22:53:23.581Z","harness:claude-code","cli:create:dep",detected
   pm-bmov36,related,"2026-12-03T09:22:01.755Z","harness:claude-code","cli:update:dep",detected
-comments[5]:
+comments[8]:
   - created_at: "2026-11-08T18:17:51.770Z"
     author: "harness:claude-code"
     text: "Scope note from the CodeRabbit review of PR 1688. runAction with output_include at the top level and note-edit arguments in options drops the top-level control before validateReadOutputOptions runs. The edit is then written without the read_output_mutation_conflict refusal, and the control is ignored, never applied. This is the same declared-flat-parameter class as pm_history's flat limit; the generic parity harness this item specifies should cover the universal output controls too."
@@ -42,6 +42,15 @@ comments[5]:
   - created_at: "2026-12-03T13:26:08.801Z"
     author: "harness:claude-code"
     text: "From Codex review round 8 on PR #1815: package-doctor and extension-doctor publish strictExit and failOnWarn in their strict contracts, and lifecycle alias hoisting now delivers both flat and nested (fail_on_warn) to the handler. Only the CLI wrapper applies the strict verdict, though. On a workspace with an invalid manifest.json, runAction({ action: \"package-doctor\", strictExit: true }) returns ok: true with details.summary.status \"warn\". Same class as the describe markdown/output keys: apply the strict verdict in shared dispatch, keeping the diagnostics, or stop publishing the flags for SDK/MCP.\n"
+  - created_at: "2026-12-03T15:24:47.333Z"
+    author: "harness:claude-code"
+    text: "Codex review round 11 on PR #1815 (P3, fixed in the lifecycle slice): pm_run with action extension-doctor and options { doctor: false, manage: true, offline: true, outputLimit: 1, outputRowContract: true } dispatches as manage and honours all five keys, yet the MCP warning called each of them ineffective. The warning now also accepts the family root's selectors and the keys (both spellings) of the alias for the verb the call dispatches. The verb comes from resolveDispatchedLifecycleAction over dispatchedLifecycleOptions, the precedence read-output admission uses. Mutation-checked.\n"
+  - created_at: "2026-12-03T15:48:15.094Z"
+    author: "harness:claude-code"
+    text: "Implementation note for the round 11 fix on PR #1815: the honoured-keys helper is lifecycleAliasHonouredOptionKeys in src/sdk/runtime-input.ts, because the MCP server may import only SDK modules in the public export closure (static-quality sdk_import_boundary). Pre-existing gap found while covering its branches: the extension and package root contracts do not publish the migrate selector, although the handler honours migrate: true. So pm_run with options { migrate: true } still warns that migrate has no effect. Publishing it is a root-contract change, outside this PR.\n"
+  - created_at: "2026-12-03T16:08:21.125Z"
+    author: "harness:claude-code"
+    text: "CodeRabbit full review of f0cc56095 on PR #1815 (fixed): pm_run with the root action package and options { manage: true, outputLimit: 1 } dispatches package-manage and honours outputLimit, yet the MCP warning called it ineffective. lifecycleAliasHonouredOptionKeys now treats a root extension or package action as its own route, with the same verb rule (resolveDispatchedLifecycleAction over the dispatched options; a positional target selects the verb when no selector does). A root call that dispatches explore is still warned about outputLimit. Mutation-checked.\n"
 files[4]{path,scope}:
   docs/SDK_ACTION_CONFORMANCE.md,project
   src/mcp/server.ts,project
