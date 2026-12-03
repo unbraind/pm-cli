@@ -119,14 +119,17 @@ is the fallback), so every
 parameter an alias's strict contract publishes, such as `fixManagedState`,
 `runtimeProbe` or `github`, is hoisted from its flat form, and a
 nested option in either spelling, or under a synonym the handler reads as the
-same operand (a nested `gh` supplies `github`), wins: a nested snake_case key such as
+same operand (a nested non-blank `gh` supplies `github`; the handler discards
+a blank one, so it never displaces a flat `github`), wins: a nested snake_case key such as
 `fix_managed_state` is renamed to the camelCase key the handler reads. The
 MCP unknown-option warning also accepts the shared lifecycle selector flags
 (`manage`, `doctor`, `migrate`, …), but no other key of the family root's
 contract (a `package-catalog` call is still warned about `github`), and the
 keys of the verb a call dispatches after overrides, for a dashed alias and for
 the root `extension` or `package` action alike (`package` with `manage: true`
-accepts `outputLimit`; a call that dispatches `explore` is still warned). Only
+accepts `outputLimit`; a call that dispatches `explore` is still warned). A
+verb with no alias of its own (`migrate`) is described by the family root's
+contract, so `package-explore` overridden to migrate accepts `dryRun`. Only
 the invoked alias's snake_case spellings are renamed, so `package-explore`
 overridden to manage still warns about `fix_managed_state`. The verb is read
 with dispatch's `target` operand rule: a non-blank top-level `target`, else a

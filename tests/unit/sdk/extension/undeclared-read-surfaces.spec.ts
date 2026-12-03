@@ -485,6 +485,26 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     expect(findUndeclaredReadSurfaces(activation.commands)).toEqual([]);
   });
 
+  it.skipIf(process.platform === "win32")("fingerprints the shared tracker a workspace pmRoot links to through .agents/pm", async () => {
+    const shared = await scratchTracker();
+    await writeFile(path.join(shared, "settings.json"), "{}");
+    const workspace = await mkdtemp(path.join(os.tmpdir(), "pm-harness-workspace-"));
+    await mkdir(path.join(workspace, ".agents"));
+    await symlink(shared, path.join(workspace, ".agents", "pm"));
+    const activation = await activate((api) => {
+      api.registerCommand({
+        name: "glossary stamp",
+        run: async (context) => {
+          await appendFile(path.join(resolvePmRoot(process.cwd(), context.pm_root), "history", "pm-seed.jsonl"), "{}\n");
+          return { ok: true };
+        },
+      });
+    });
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary stamp", pmRoot: workspace });
+    expect(findUndeclaredReadSurfaces(activation.commands)).toEqual([]);
+    await rm(workspace, { recursive: true, force: true });
+  });
+
   it("treats a run whose pmRoot and global.path name different trackers as unobserved", async () => {
     const fingerprinted = await scratchTracker();
     const other = await scratchTracker();

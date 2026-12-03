@@ -1198,6 +1198,31 @@ function resolveCommandRefusalListing(
   return resolveExtensionCommandRefusalListing(definitions, readOutput);
 }
 
+/**
+ * Read-output admission for one CLI invocation: the command's options beside
+ * the output controls the user typed (read from the raw globals) and any
+ * positional annotation write. It runs on the typed options and again on the
+ * options a parser override hands the handler, so a write an override adds is
+ * refused as a typed one is.
+ */
+function admitCliReadOutputOptions(
+  actionCommand: Command,
+  commandPath: string,
+  commandOptions: Record<string, unknown>,
+  rawGlobalOptions: Record<string, unknown>,
+): void {
+  validateReadOutputOptions(commandPath, {
+    ...commandOptions,
+    ...annotationPositionalMutationOptions(commandPath, actionCommand.processedArgs),
+    outputInclude: rawGlobalOptions.outputInclude,
+    outputLimit: rawGlobalOptions.outputLimit,
+    outputBudget: rawGlobalOptions.outputBudget,
+    outputFormat: rawGlobalOptions.outputFormat,
+    outputSession: rawGlobalOptions.outputSession,
+    outputCursor: rawGlobalOptions.outputCursor,
+  });
+}
+
 /** Wrap each action once so validated parser overrides and extension handlers precede the original core action. */
 function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
   /** Traverse nested command registrations and wrap each action at most once. */
@@ -1571,16 +1596,7 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     let globalOptions = { ...bootstrapGlobalOptions };
     const fallbackPmRoot = resolvePmRoot(process.cwd(), bootstrapGlobalOptions.path);
     const runtimeExtensions = await loadRuntimeReadDeclarations(actionCommand);
-    validateReadOutputOptions(commandPath, {
-      ...commandOptions,
-      ...annotationPositionalMutationOptions(commandPath, actionCommand.processedArgs),
-      outputInclude: rawGlobalOptions.outputInclude,
-      outputLimit: rawGlobalOptions.outputLimit,
-      outputBudget: rawGlobalOptions.outputBudget,
-      outputFormat: rawGlobalOptions.outputFormat,
-      outputSession: rawGlobalOptions.outputSession,
-      outputCursor: rawGlobalOptions.outputCursor,
-    });
+    admitCliReadOutputOptions(actionCommand, commandPath, commandOptions, rawGlobalOptions);
     forwardReadOutputIncludeModes(actionCommand, commandPath, globalOptions, commandOptions);
     // Refuse an unusable guard before the first-use consent prompt can persist its answer (Codex review round 4 of PR #1813).
     // A legacy action rewrite (extension manage --offline -> extension --manage) is judged by the typed verb (round 14).
@@ -1634,6 +1650,9 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     }
     commandArgs = parserOverride.context.args;
     commandOptions = parserOverride.context.options;
+    // An override may add a write (fixManagedState on package manage) after admission judged the typed options, so
+    // the options the handler receives are judged again (CodeRabbit review of PR #1815).
+    admitCliReadOutputOptions(actionCommand, commandPath, commandOptions, rawGlobalOptions);
     copyReadOutputInvocationProvenance(actionCommand, commandOptions);
     globalOptions = parserOverride.context.global;
     const parserStage = { args: [...commandArgs], path: globalOptions.path };

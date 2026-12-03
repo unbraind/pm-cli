@@ -45,6 +45,9 @@ describe("lifecycle alias flat options (pm-yjjo4l)", () => {
     // A nested gh supplies the GitHub source the handler reads as github, so the flat github is not hoisted beside it.
     expect(lifecycleAliasOptions("package-install", "package", { github: "flat/example", dryRun: true }, { gh: "nested/example" })).toEqual({ gh: "nested/example", dryRun: true });
     expect(lifecycleAliasOptions("package-install", "package", { github: "flat/example" }, {})).toEqual({ github: "flat/example" });
+    // The handler discards a blank or non-string source, so it never displaces the flat one.
+    expect(lifecycleAliasOptions("package-install", "package", { github: "flat/example" }, { gh: " " })).toEqual({ gh: " ", github: "flat/example" });
+    expect(lifecycleAliasOptions("package-install", "package", { github: "flat/example" }, { github: "", gh: 7 })).toEqual({ github: "flat/example", gh: 7 });
     expect(lifecycleAliasOptions("extension-doctor", "extension", args, { fix_managed_state: false })).toEqual({ detail: true, fix_managed_state: false, fixManagedState: false });
     // A nested key set to undefined leaves the flat value in place.
     expect(lifecycleAliasOptions("extension-doctor", "extension", { fixManagedState: true }, { fixManagedState: undefined })).toEqual({ fixManagedState: true });

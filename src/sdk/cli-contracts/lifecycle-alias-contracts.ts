@@ -72,13 +72,28 @@ export function lifecycleAliasPublishedKeys(alias: string): string[] {
 
 /**
  * Nested keys the lifecycle handler reads as the same operand as a published
- * key: `gh` supplies the GitHub source exactly as `github` does.
+ * key: `gh` supplies the GitHub source exactly as `github` does, and the
+ * handler (`resolveGithubOption`) reads either only as a non-blank string.
  */
 const LIFECYCLE_OPTION_SYNONYMS: Readonly<Record<string, readonly string[]>> = Object.freeze({ github: ["gh"] });
 
-/** Whether nested options already supply a published key, under its own name or a synonym the handler reads. */
+/**
+ * Whether nested options already supply a published key, under its own name
+ * or a synonym the handler reads. A key with synonyms is supplied only by a
+ * non-blank string, as the handler reads it; any other key by any defined value.
+ */
 export function lifecycleNestedOptionSupplied(key: string, nested: Readonly<Record<string, unknown>>): boolean {
-  return [key, ...(LIFECYCLE_OPTION_SYNONYMS[key] ?? [])].some((name) => nested[name] !== undefined);
+  const synonyms = LIFECYCLE_OPTION_SYNONYMS[key];
+  if (synonyms === undefined) return nested[key] !== undefined;
+  return [key, ...synonyms].some((name) => {
+    const value = nested[name];
+    return typeof value === "string" && value.trim().length > 0;
+  });
+}
+
+/** The synonyms the lifecycle handler reads for any of `keys` (`gh` for `github`). */
+export function lifecycleOptionSynonyms(keys: readonly string[]): string[] {
+  return keys.flatMap((key) => LIFECYCLE_OPTION_SYNONYMS[key] ?? []);
 }
 
 /** The snake_case spelling of a camelCase option key. */

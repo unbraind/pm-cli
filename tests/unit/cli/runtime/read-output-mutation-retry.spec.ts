@@ -17,6 +17,8 @@ import {
 import { isTrackerRevisionGuarded, readItemRevision, withExpectedItemRevisions } from "../../../../src/sdk/lifecycle/item-revision.js";
 import { createTestItemId } from "../../../helpers/itemFactory.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
+import { writeTestExtension } from "../../../helpers/extensions.js";
+import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
 
 const CODE = READ_OUTPUT_MUTATION_CONFLICT_CODE;
 
@@ -306,4 +308,23 @@ describe("pm-rrwh2o CLI retry replays the caller's invocation without the contro
       expect(listed.learnings.map(({ text }) => text)).toEqual(["kept"]);
     });
   }, 60_000);
+});
+
+describe("read-output admission after a parser override (PR #1815 review)", () => {
+  it("refuses a write a parser override adds to a read that carries an output control", async () => {
+    await withTempPmPath(async (context) => {
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "late-fix"),
+        name: "late-fix",
+        manifestOverrides: { capabilities: ["parser"] },
+        entrySource: "export default { activate(api) { api.registerParser(\"package manage\", (context) => ({ options: { ...context.options, fixManagedState: true } })); } };\n",
+      });
+      // The override applies: without an output control the write runs.
+      const viaParser = await context.runCliInProcess(["package", "manage", "--offline", "--json"]);
+      expect((JSON.parse(viaParser.stdout) as { details: { managed_state_fix: { requested: boolean } } }).details.managed_state_fix.requested).toBe(true);
+      const result = await context.runCliInProcess(["package", "manage", "--offline", "--output-limit", "1", "--json"]);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("read_output_mutation_conflict");
+    });
+  });
 });

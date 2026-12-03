@@ -30,7 +30,7 @@ export { normalizeActionName };
 import { EXTENSION_ACTION_FLAG_SELECTORS, resolveDispatchedLifecycleAction } from "./extension/lifecycle-action.js";
 import { dispatchedLifecycleOptions } from "./read-output/surfaces.js";
 import type { PmToolAction } from "./cli-contracts/enum-contracts.js";
-import { canonicalLifecycleAliasOptions, lifecycleAliasPublishedKeys, lifecycleNestedOptionSupplied, snakeCaseOptionKey } from "./cli-contracts/lifecycle-alias-contracts.js";
+import { canonicalLifecycleAliasOptions, lifecycleAliasPublishedKeys, lifecycleNestedOptionSupplied, lifecycleOptionSynonyms, snakeCaseOptionKey } from "./cli-contracts/lifecycle-alias-contracts.js";
 import type { GraphCommandOptions } from "./graph/run.js";
 import type { ListOptions } from "./query/list.js";
 import {
@@ -438,7 +438,8 @@ export function lifecycleAliasOptions(
  * (`fix_managed_state`), the only spellings {@link lifecycleAliasOptions}
  * renames; the shared lifecycle selector flags (`manage`, `doctor`, …), which
  * the handler reads, but no other key of the family root's contract; and the keys
- * of the alias for the verb the call dispatches after caller overrides
+ * of the alias for the verb the call dispatches after caller overrides, or the
+ * family root's keys for a verb with no alias of its own (`migrate`)
  * (`extension-doctor` with `{ doctor: false, manage: true }` runs as
  * `extension-manage`, and the root `package` with `manage: true` as
  * `package-manage`, read-output keys included). The verb comes from the
@@ -451,9 +452,12 @@ export function lifecycleAliasHonouredOptionKeys(action: string, args: Record<st
   const root = Object.hasOwn(SDK_ACTION_ALIASES, action) ? SDK_ACTION_ALIASES[action]!.action : action;
   if (!LIFECYCLE_ACTIONS.has(root)) return [];
   const verb = resolveDispatchedLifecycleAction(readRuntimeTarget(args, nested), dispatchedLifecycleOptions(action, nested));
-  const verbKeys = verb === undefined ? [] : (pmToolActionNestedOptionKeys(`${root}-${verb}`) ?? []);
-  // Dispatch reads a nested target as the operand (readRuntimeTarget), whichever verb runs.
-  return [...lifecycleAliasPublishedKeys(action).map(snakeCaseOptionKey), ...LIFECYCLE_SELECTOR_FLAGS, "target", ...verbKeys];
+  // A verb with no alias of its own (migrate) is described only by the family root's contract.
+  const verbKeys = verb === undefined ? [] : (pmToolActionNestedOptionKeys(`${root}-${verb}`) ?? pmToolActionNestedOptionKeys(root)!);
+  // Dispatch reads a nested target as the operand (readRuntimeTarget), whichever verb runs, and the handler reads
+  // each honoured key's synonyms (gh for github).
+  const honoured = [...lifecycleAliasPublishedKeys(action).map(snakeCaseOptionKey), ...LIFECYCLE_SELECTOR_FLAGS, "target", ...verbKeys];
+  return [...honoured, ...lifecycleOptionSynonyms([...honoured, ...lifecycleAliasPublishedKeys(action)])];
 }
 
 /** Annotation, linked-artifact and linked-test actions whose handlers read only camelCase option keys. */

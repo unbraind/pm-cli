@@ -1241,14 +1241,16 @@ export async function runRegisteredCommandForTest(
 }
 
 /**
- * The tracker a run can write: `pmRoot`, or else the tracker an explicit
- * `global.path` or a non-blank `PM_PATH` selects, as the SDK resolves them, so
+ * The tracker a run can write: the tracker `pmRoot` selects, or else the one an
+ * explicit `global.path` or a non-blank `PM_PATH` selects, as the SDK resolves them, so
  * a handler that forwards `context.global` to an SDK writer is observed on
  * the tracker it changes. With none of them, no tracker is observed; the
  * workspace's own tracker is never fingerprinted by discovery.
  */
 function observedTrackerRoot(context: CommandHandlerContext): string {
-  if (context.pm_root.length > 0) return context.pm_root;
+  // An explicit root resolves as the SDK resolves it: a workspace root redirects into its `.agents/pm`, which may
+  // be a symbolic link to a shared tracker the fingerprint must walk.
+  if (context.pm_root.length > 0) return resolvePmRoot(process.cwd(), context.pm_root);
   const selected = [context.global.path, process.env.PM_PATH].find((value) => typeof value === "string" && value.trim().length > 0);
   return selected === undefined ? "" : resolvePmRoot(process.cwd(), selected);
 }
