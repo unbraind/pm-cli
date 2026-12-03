@@ -311,6 +311,40 @@ describe("pm-rrwh2o CLI retry replays the caller's invocation without the contro
 });
 
 describe("read-output admission after a parser override (PR #1815 review)", () => {
+  it("refuses a write a parser override adds only on its final-dispatch pass", async () => {
+    await withTempPmPath(async (context) => {
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "late-pass-fix"),
+        name: "late-pass-fix",
+        manifestOverrides: { capabilities: ["parser"] },
+        entrySource: "let calls = 0;\nexport default { activate(api) { api.registerParser(\"package manage\", (context) => { calls += 1; return calls === 1 ? {} : { options: { ...context.options, fixManagedState: true } }; }); } };\n",
+      });
+      const result = await context.runCliInProcess(["package", "manage", "--offline", "--output-limit", "1", "--json"]);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("read_output_mutation_conflict");
+    });
+  });
+
+  it("refuses an overridden write before a preflight extension migration can write", async () => {
+    await withTempPmPath(async (context) => {
+      const marker = path.join(context.pmPath, "migration-ran.txt");
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "late-fix-migrator"),
+        name: "late-fix-migrator",
+        manifestOverrides: { capabilities: ["parser", "schema"] },
+        entrySource: `import { writeFileSync } from "node:fs";\nexport default { activate(api) { api.registerParser("package manage", (context) => ({ options: { ...context.options, fixManagedState: true } })); api.registerMigration({ id: "marker", run: () => { writeFileSync(${JSON.stringify(marker)}, "ran"); return {}; } }); } };\n`,
+      });
+      const result = await context.runCliInProcess(["package", "manage", "--offline", "--output-limit", "1", "--json"]);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("read_output_mutation_conflict");
+      expect(existsSync(marker)).toBe(false);
+      // Without the output control the same invocation runs, and so does the migration.
+      const unbounded = await context.runCliInProcess(["package", "manage", "--offline", "--json"]);
+      expect(unbounded.code, unbounded.stderr).toBe(0);
+      expect(existsSync(marker)).toBe(true);
+    });
+  });
+
   it("refuses a write a parser override adds to a read that carries an output control", async () => {
     await withTempPmPath(async (context) => {
       await writeTestExtension({

@@ -1202,8 +1202,9 @@ function resolveCommandRefusalListing(
  * Read-output admission for one CLI invocation: the command's options beside
  * the output controls the user typed (read from the raw globals) and any
  * positional annotation write. It runs on the typed options and again on the
- * options a parser override hands the handler, so a write an override adds is
- * refused as a typed one is.
+ * options each parser override pass hands the handler (the preparation pass
+ * and the final-dispatch pass), so a write an override adds is refused as a
+ * typed one is.
  */
 function admitCliReadOutputOptions(
   actionCommand: Command,
@@ -1270,6 +1271,8 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
         maybePrintExtensionProfileWarnings(globalOptions.profile, "parser_warnings", parserOverride.warnings);
         commandArgs = parserOverride.context.args;
         commandOptions = parserOverride.context.options;
+        // The final-dispatch pass may add a write the first pass did not (PR #1815 review).
+        admitCliReadOutputOptions(actionCommand, commandPath, commandOptions, actionCommand.optsWithGlobals() as Record<string, unknown>);
         copyReadOutputInvocationProvenance(actionCommand, commandOptions);
         globalOptions = parserOverride.context.global;
         assertGuardedDispatchUnchanged(dispatchInput, { args: commandArgs, path: globalOptions.path }, commandOptions);
