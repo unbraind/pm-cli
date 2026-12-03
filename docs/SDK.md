@@ -3190,8 +3190,9 @@ package's own suite, call `assertNoUndeclaredReadSurfaces(activation.commands)`
 after the command tests, for example in `afterAll`. It throws for every command
 `runRegisteredCommandForTest` ran successfully whose runs never changed the
 tracker and that declares no `read_output`, naming the declaration to add. A
-change means changed contents (compared by SHA-256, so a same-length rewrite
-that keeps its timestamp counts) in any file under the tracker root other than the caches pm reads
+change means changed contents or permission bits (contents are compared by
+SHA-256, so a same-length rewrite that keeps its timestamp counts; timestamps
+alone do not) in any file under the tracker root other than the caches pm reads
 maintain themselves, matched by exact name (metadata caches and their context
 shards, the metadata query index, context signals and usage, the history drift
 cache, event index and stream summary, the graph query cache, and the package

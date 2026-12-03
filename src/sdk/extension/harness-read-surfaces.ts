@@ -138,7 +138,7 @@ async function fingerprintEntry(absolute: string, child: string, entry: Dirent):
 }
 
 /**
- * What an entry reaches: a regular file's SHA-256, `missing` when a link
+ * What an entry reaches: a regular file's SHA-256 and permission bits, `missing` when a link
  * dangles, `directory` for a linked directory (walked under its own path when
  * it lies inside the tracker), and a fresh token for any other kind of entry,
  * since reading a FIFO, socket or device could block or never end.
@@ -153,7 +153,8 @@ async function fingerprintTarget(absolute: string): Promise<string> {
   }
   if (info.isDirectory()) return "directory";
   if (!info.isFile()) return `unobserved:${randomUUID()}`;
-  return createHash("sha256").update(await readFile(absolute)).digest("hex");
+  // Permission bits count (a run that only hardens a file's mode changed it); timestamps do not.
+  return `${createHash("sha256").update(await readFile(absolute)).digest("hex")}:${(info.mode & 0o7777).toString(8)}`;
 }
 
 /**

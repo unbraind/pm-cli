@@ -232,6 +232,10 @@ describe("package manage read output (pm-bmov36)", () => {
     expect(dispatchedReadOptions("files discover", { note: "preview" })).toEqual({ note: "preview", discover: true });
     expect(() => validateReadOutputOptions("files discover", { note: "preview", outputLimit: 1 })).not.toThrow();
     expect(() => validateReadOutputOptions("files discover", { apply: true, outputLimit: 1 })).toThrow(conflict);
+    // Finalization resolves the namespaced spelling as admission does, so an applied discovery is delivered whole.
+    const linked = () => ({ id: "pm-a", files: Array.from({ length: 100 }, (_, index) => ({ path: `src/${"p".repeat(1500)}-${index}.ts`, scope: "project" })) });
+    expect(typeof (attachReadOutputContracts("item files discover", {}, linked()) as { next_cursor?: string }).next_cursor).toBe("string");
+    expect(attachReadOutputContracts("item files discover", { apply: true }, linked())).toEqual(linked());
     // The plain files command keeps its linked-file keys, note included.
     expect(() => validateReadOutputOptions("files", { note: "n", outputLimit: 1 })).toThrow(conflict);
     // An empty lookup list is no lookup: the linked-file branch runs and its keys decide.

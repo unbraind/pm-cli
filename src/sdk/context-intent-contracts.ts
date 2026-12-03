@@ -8,6 +8,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { attachExtensionReadOutputRows, resolveExtensionOutputCommand } from "./read-output/extension.js";
 import { quoteCommandArg, renderPmCommand } from "./command-line.js";
 import { attachOutputOmissionReceipt } from "./output-projection.js";
+import { resolvePmHistoryOperation } from "./cli-contracts/command-aliases.js";
 import { dispatchedReadOptions, resolveNativeReadOutputSurface } from "./read-output/surfaces.js";
 import { decodeQueryCursorEnvelope, encodeQueryCursor } from "./pagination.js";
 import {
@@ -1423,7 +1424,8 @@ export function attachReadOutputContracts(
   // Both catalog spellings (pm package catalog, pm package --catalog) bind the one
   // package-catalog row declaration, as read-output admission resolves them (pm-pe2llr).
   // The row resolver binds package-catalog only to a result the catalog action produced.
-  const normalizedCommand = (command ?? "").trim().toLowerCase();
+  // The namespaced spelling (item files discover) resolves as admission resolves it.
+  const normalizedCommand = resolvePmHistoryOperation((command ?? "").trim().toLowerCase());
   const nativeSurface = resolveNativeReadOutputSurface(normalizedCommand, options);
   // Both lifecycle read modes bind by the resolved surface, so an overridden dashed alias binds the rows it reads.
   const rowCommand = nativeSurface === "package-catalog" || nativeSurface === "package-manage" ? nativeSurface : command;

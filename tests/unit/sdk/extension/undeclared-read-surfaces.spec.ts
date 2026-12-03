@@ -245,7 +245,7 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     expect(await fingerprintTrackerState(path.join(bare, "plain", "pm"))).toBe("");
     const pmRoot = await scratchTracker();
     const before = await fingerprintTrackerState(pmRoot);
-    expect(before).toMatch(/^history\/pm-seed\.jsonl:[0-9a-f]{64}$/u);
+    expect(before).toMatch(/^history\/pm-seed\.jsonl:[0-9a-f]{64}:[0-7]+$/u);
     await appendFile(path.join(pmRoot, "history", "pm-seed.jsonl"), "{}\n");
     expect(await fingerprintTrackerState(pmRoot)).not.toBe(before);
   });
@@ -375,6 +375,11 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     await writeFile(file, "bbbb");
     await utimes(file, mtime, mtime);
     expect(await fingerprintTrackerState(pmRoot)).not.toBe(before);
+    // Hardening a file's mode without touching its bytes is a change too.
+    const hardened = await fingerprintTrackerState(pmRoot);
+    await chmod(file, 0o600);
+    await chmod(file, 0o640);
+    expect(await fingerprintTrackerState(pmRoot)).not.toBe(hardened);
     // Rewriting identical bytes is not a change of tracker state.
     await writeFile(file, "bbbb");
     const settled = await fingerprintTrackerState(pmRoot);
