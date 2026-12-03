@@ -11,7 +11,7 @@ import {
 } from "../../types/index.js";
 import { PM_READ_OUTPUT_SESSION_MAX_SEEN_ITEM_IDS } from "../read-output-session.js";
 import { ASSURANCE_DEFINITION_SCHEMA } from "./schemas/assurance-definition.js";
-import type { PmToolAction } from "./enum-contracts.js";
+import { PM_EXPECT_HASH_SCHEMA_SUBCOMMANDS, type PmToolAction } from "./enum-contracts.js";
 
 /** Public contract for pm tool parameter properties, shared by SDK and presentation-layer consumers. */
 export const PM_TOOL_PARAMETER_PROPERTIES: Record<string, unknown> = {
@@ -1408,7 +1408,7 @@ export const PM_TOOL_PARAMETER_METADATA: Record<
   },
   expectHash: {
     description:
-      "Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items.",
+      `Expected item revision: the item_hash from get. Each locked write refuses with item_revision_conflict when the item changed since; a bare hash binds to id, <id>=<item_hash> names other items. On schema only ${PM_EXPECT_HASH_SCHEMA_SUBCOMMANDS.join(", ")} admit it (other verbs refuse with expect_hash_requires_mutation), and they take <id>=<item_hash>.`,
   },
   attributedAuthor: {
     description:

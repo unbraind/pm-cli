@@ -35,9 +35,9 @@ import { readSettings } from "../../core/store/settings.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError, type PmCliErrorDetails } from "../../core/shared/errors.js";
 import type { HistoryEntry, ItemDocument } from "../../types/index.js";
-import { isExpectHashAdmissibleAction, resolveExpectHashAction } from "./expect-hash-admission.js";
+import { expectHashAdmittedSchemaSubcommands, isExpectHashAdmissibleInvocation, resolveExpectHashAction, resolveExpectHashCallAction } from "./expect-hash-admission.js";
 /** Re-exported so presentation layers judge `--expect-hash` admission through this public module (pm-6vk110). */
-export { isExpectHashAdmissibleAction } from "./expect-hash-admission.js";
+export { expectHashAdmissionCondition, isExpectHashAdmissibleAction } from "./expect-hash-admission.js";
 import { resolveHistorySubject } from "../history/subject.js";
 import { resolvePhysicalItemId } from "../query/declared-blockers.js";
 import { EMPTY_CANONICAL_DOCUMENT } from "../../core/shared/constants.js";
@@ -457,8 +457,8 @@ export function itemRevisionUncheckedWarning(id: string): string {
 export function assertExpectHashAdmissible(path: string, options: Record<string, unknown> = {}): void {
   // CLI subcommand paths (`package catalog`) classify as their native action (`package-catalog`).
   const action = resolveExpectHashAction(path);
-  if (!isExpectHashAdmissibleAction(path)) {
-    throw expectHashRequiresMutationError(action);
+  if (!isExpectHashAdmissibleInvocation(path, options.subcommand)) {
+    throw expectHashRequiresMutationError(action, options.subcommand);
   }
   // A background worker is a separate process the in-process scope cannot reach, so refuse instead of
   // reporting a guard its result recording would never evaluate.
@@ -470,11 +470,23 @@ export function assertExpectHashAdmissible(path: string, options: Record<string,
   }
 }
 
-/** Refusal for a revision guard on a command or action that writes no items. */
-export function expectHashRequiresMutationError(action: string): PmCliError {
-  return new PmCliError(`--expect-hash guards item writes, and ${action} is not a mutation.`, EXIT_CODE.USAGE, {
+/**
+ * Refusal for a revision guard on a command or action that writes no existing
+ * item. `create` and `copy` do write items, but only new ones, so the message
+ * says to remove the guard there rather than calling them reads.
+ */
+export function expectHashRequiresMutationError(action: string, subcommand?: unknown): PmCliError {
+  const message =
+    action === "create" || action === "copy"
+      ? `--expect-hash guards writes to an existing item, and ${action} writes only new items.`
+      : action === "schema"
+        ? // A verbless schema call is refused too, but the guidance still names the verbs that write items.
+          `--expect-hash guards writes to existing items, and schema ${typeof subcommand === "string" ? subcommand : "without a verb"} writes none; only ${expectHashAdmittedSchemaSubcommands().join(", ")} do.`
+        : `--expect-hash guards writes to existing items, and ${action} writes none.`;
+  return new PmCliError(message, EXIT_CODE.USAGE, {
     code: "expect_hash_requires_mutation",
-    required: "Use --expect-hash (MCP/SDK expectHash) only on a command or action that writes items.",
+    required:
+      "Use --expect-hash (MCP/SDK expectHash) only on a command or action that writes an existing item; remove it from this call, and guard a later write to the item instead.",
   });
 }
 
@@ -494,6 +506,8 @@ function withUncheckedRevisionWarnings<T>(result: T, unchecked: readonly string[
  */
 export async function dispatchWithExpectedItemRevisions<T>(params: {
   action: string;
+  /** The caller's own action name before alias resolution, which names the operation a guard is judged on. */
+  requestedAction?: string;
   expectHash: unknown;
   defaultId?: string;
   pmRoot: string;
@@ -502,6 +516,8 @@ export async function dispatchWithExpectedItemRevisions<T>(params: {
   options?: Record<string, unknown>;
   /** Top-level background flag, consulted like `options.background`. */
   background?: unknown;
+  /** The verb a subcommand-dispatched action runs, resolved as its handler resolves it. */
+  subcommand?: unknown;
   /** Invocation whose tracker scope a revision refusal's recovery commands replay. */
   invocation?: ItemRevisionRecoveryInvocation;
 }): Promise<T> {
@@ -511,7 +527,10 @@ export async function dispatchWithExpectedItemRevisions<T>(params: {
   }
   const specs = parseExpectHashSpecs(raw as string | string[] | undefined);
   if (specs.length === 0) return params.run();
-  assertExpectHashAdmissible(params.action, { background: params.background === true || params.options?.background === true });
+  assertExpectHashAdmissible(resolveExpectHashCallAction(params.requestedAction, params.action), {
+    background: params.background === true || params.options?.background === true,
+    subcommand: params.subcommand,
+  });
   const scope = createItemRevisionScope();
   bindItemRevisionScope(scope, params.pmRoot, await resolveExpectedItemRevisions(params.pmRoot, specs, params.defaultId));
   const outcome = await runWithBoundItemRevisionScope(scope, params.run, params.invocation);

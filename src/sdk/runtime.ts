@@ -35,7 +35,7 @@ import type { GlobalOptions } from "../core/shared/command-types.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { asRecordClone } from "../core/shared/primitives.js";
-import { HOISTED_ACTION_OPTION_KEYS } from "./runtime-input.js";
+import { HOISTED_ACTION_OPTION_KEYS, readDispatchSubcommand } from "./runtime-input.js";
 import { assertMutationOptionBag } from "./runtime/mutation-value-validation.js";
 export { withCliMutationInput, withLiteralMutationInput } from "./lifecycle/cli-input.js";
 import { createAsyncReadWriteGate } from "../core/shared/serial-queue.js";
@@ -3076,8 +3076,22 @@ async function withCwd<T>(cwd: string, run: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * The item a bare revision guard binds to, with lifecycle dispatch's precedence:
+ * a top-level id, else the nested options.id. A schema verb writes the items its
+ * own arguments name (policy-approve writes name), so it has no default target and
+ * a bare hash must name one, as on the CLI (pm-oehf5s; Codex review round 19 of
+ * PR #1813).
+ */
+function defaultRevisionTarget(action: string, dispatchArgs: Record<string, unknown>): string | undefined {
+  if (action === "schema") return undefined;
+  return readString(dispatchArgs, "id") ?? readString(asRecordClone(dispatchArgs.options), "id");
+}
+
 function resolveSdkActionInput(args: PmActionInput): {
   action: string;
+  /** The caller's normalized action name, snapshotted at entry; an alias names its operation (pm-oehf5s). */
+  requestedAction: string;
   args: Record<string, unknown>;
 } {
   const rawAction = readRequiredString(args, "action");
@@ -3094,7 +3108,7 @@ function resolveSdkActionInput(args: PmActionInput): {
       vocabulary: "package",
     };
   }
-  return { action, args: resolvedArgs };
+  return { action, requestedAction: normalizedAction, args: resolvedArgs };
 }
 
 /**
@@ -3151,10 +3165,14 @@ export async function runAction(args: PmActionInput): Promise<unknown> {
     const { dispatchWithExpectedItemRevisions } = await import("./lifecycle/item-revision.js");
     return dispatchWithExpectedItemRevisions({
       action: resolved.action,
+      // An alias such as package-catalog names its operation; the guard is judged on the name the caller
+      // sent, snapshotted at entry rather than re-read from a caller object that may since have changed.
+      requestedAction: resolved.requestedAction,
       expectHash,
-      // Same precedence as lifecycle dispatch: a top-level id, else the nested options.id.
-      defaultId: readString(dispatchArgs, "id") ?? readString(asRecordClone(dispatchArgs.options), "id"),
+      defaultId: defaultRevisionTarget(resolved.action, dispatchArgs),
       options: asRecordClone(dispatchArgs.options),
+      // The verb the action's handler dispatches, so admission and dispatch agree (pm-oehf5s).
+      subcommand: readDispatchSubcommand(dispatchArgs, asRecordClone(dispatchArgs.options)),
       background: dispatchArgs.background,
       pmRoot: resolvePmRoot(resolutionCwd, global.path),
       // pm-gh1677: recovery reads keep the caller's tracker spelling and extension isolation. An explicit

@@ -3,7 +3,7 @@
  * Coordinates CLI invocation state, extension lifecycle and command dispatch.
  */
 import { attachPreflightWarnings, attachSerializedPreflightWarnings, emitPreflightWarning, runWithPreflightWarnings } from "./preflight-warnings.js";
-import { assertGuardedDispatchUnchanged, bindInvocationExpectedRevisions, invocationRewritten, parseWithInvocationRevisionScope, refuseInventoryExpectHash } from "./expected-revisions.js";
+import { assertGuardedDispatchUnchanged, assertInvocationExpectHashAdmissible, bindInvocationExpectedRevisions, invocationRewritten, parseWithInvocationRevisionScope, refuseInventoryExpectHash } from "./expected-revisions.js";
 import { Command,CommanderError } from "commander";
 import { PM_COMMAND_ALIAS_CONTRACTS,findPmNamespacedCommand,resolvePmCommandOperation } from "../sdk/cli-contracts/command-aliases.js";
 import { STATIC_INVENTORY_COMMAND_PATHS } from "../sdk/cli-contracts/flag-contracts.js";
@@ -19,7 +19,7 @@ import { redactRefusalArgv } from "./runtime/refusal-credential-redaction.js";
 import { redactUrlCredentialsInText, runWithUrlCredentialInvocation } from "../sdk/command-line.js";
 import { isTrackerRevisionGuarded } from "../sdk/lifecycle/item-revision.js";
 import { repairSchemaFieldRecovery } from "./runtime/field-route-retry.js";
-import { isRegistrableFieldFlagSpelling } from "../sdk/schema/field-flag-spelling.js";
+import { RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH, resolveRuntimeFieldOptionSpelling } from "./runtime-field-commands.js";
 import { ANNOTATION_OPTION_REFUSAL_CODE, repairAnnotationOptionRecovery } from "./runtime/annotation-option-retry.js";
 import { CLOSE_FIELDS_REFUSAL_CODE, repairCloseFieldsRecovery } from "./runtime/close-fields-retry.js";
 import { resolvePmCommandScopeArgs } from "../sdk/command-line.js";
@@ -46,7 +46,6 @@ import {
   type PmCliErrorRecoveryPayload,
   type PreflightRuntimeDecision,
   type RegisteredExtensionSchemaMigrationDefinition,
-  type RuntimeFieldCommand,
   type TelemetryCommandOutcome,
   type TelemetryCommandResolution,
   type TelemetryErrorCategory,
@@ -200,7 +199,7 @@ import { activationCommandMatchesProbe,buildBootstrapActivationProbe,buildRuntim
 import { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation } from "./runtime/invocation-options.js";
 import type { CoreCommandRegistrationSelection } from "./runtime/selection.js";
 import { LIST_QUERY_COMMAND_NAMES,enforceExplicitRetryForFlagTypos,invocationRequestsVersion,isStaticExtensionInventoryInvocation,resolveStructuredMutationPreviewInvocation,resolveCoreCommandRegistrationSelection,shouldAttachRichHelpTextForInvocation,shouldRegisterDynamicExtensionPaths,shouldRegisterRuntimeSchemaFlags } from "./runtime/selection.js";
-import { recordInvocationPromotions } from "./runtime/invocation-rewrites.js";
+import { currentInvocationLegacyActionPath, recordInvocationLegacyAction, recordInvocationPromotions } from "./runtime/invocation-rewrites.js";
 import { buildPostActionTelemetryOutcome,inferPostActionErrorCode,inferPostActionFailureMessage,normalizeTelemetryCommandResolution,normalizeTelemetryErrorCategory,normalizeTelemetryResolutionStage,readRecordBoolean,readRecordNumber,readRecordString } from "./runtime/telemetry-outcome.js";
 
 const PM_PACKAGE_ROOT_ENV = "PM_CLI_PACKAGE_ROOT";
@@ -679,23 +678,6 @@ async function handleGenericRunPmCliError(params: {
 
 /* c8 ignore stop */
 
-const RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH: Readonly<Record<string, RuntimeFieldCommand>> = {
-  create: "create",
-  update: "update",
-  "update-many": "update_many",
-  list: "list",
-  "list-all": "list",
-  "list-draft": "list",
-  "list-open": "list",
-  "list-in-progress": "list",
-  "list-blocked": "list",
-  "list-closed": "list",
-  "list-canceled": "list",
-  search: "search",
-  calendar: "calendar",
-  context: "context",
-  "templates save": "create",
-};
 
 const runtimeFieldLooseFlagDefinitionCache = new Map<string, LooseCommandFlagDefinition[]>();
 
@@ -718,25 +700,26 @@ function commandHasShortOption(command: Command, shortFlag: string): boolean {
 }
 
 function addRuntimeFieldOption(command: Command, flagToken: string, description: string, repeatable: boolean): void {
-  const normalizedToken = flagToken.trim();
   // A stored spelling the parser would split, or the implicit help option, must not stop the command from
-  // starting or take over help; validate reports such a definition (pm-8patuh).
-  if (!normalizedToken || !isRegistrableFieldFlagSpelling(normalizedToken)) {
+  // starting or take over help; validate reports such a definition (pm-8patuh). Unknown-option recovery
+  // indexes long options through the same helper (pm-89egb3).
+  const spelling = resolveRuntimeFieldOptionSpelling(flagToken);
+  if (spelling === undefined) {
     return;
   }
   const helpText = description.length > 0 ? description : `Runtime schema field (${flagToken})`;
-  if (normalizedToken.startsWith("-") && !normalizedToken.startsWith("--")) {
-    if (commandHasShortOption(command, normalizedToken)) {
+  if (spelling.kind === "short") {
+    if (commandHasShortOption(command, spelling.flag)) {
       return;
     }
     if (repeatable) {
-      command.option(`${normalizedToken} <value>`, `${helpText} (repeatable)`, collect);
+      command.option(`${spelling.flag} <value>`, `${helpText} (repeatable)`, collect);
       return;
     }
-    command.option(`${normalizedToken} <value>`, helpText);
+    command.option(`${spelling.flag} <value>`, helpText);
     return;
   }
-  const longFlag = normalizedToken.startsWith("--") ? normalizedToken : `--${normalizedToken}`;
+  const longFlag = spelling.flag;
   if (commandHasLongOption(command, longFlag)) {
     return;
   }
@@ -785,29 +768,13 @@ async function registerRuntimeSchemaFieldFlags(rootProgram: Command, invocationA
     runtimeExtensionDiscoverySnapshotCache?.key === buildRuntimeExtensionDiscoverySnapshotCacheKey(pmRoot) ? runtimeExtensionDiscoverySnapshotCache.snapshot : null;
   const settings = cachedDiscovery === null ? await readSettings(pmRoot) : cachedDiscovery.settings;
   const fieldRegistry = resolveRuntimeFieldRegistry(settings.schema);
-  const mappings: Array<{ path: string; command: RuntimeFieldCommand }> = [
-    { path: "create", command: "create" },
-    { path: "update", command: "update" },
-    { path: "update-many", command: "update_many" },
-    { path: "list", command: "list" },
-    { path: "list-all", command: "list" },
-    { path: "list-draft", command: "list" },
-    { path: "list-open", command: "list" },
-    { path: "list-in-progress", command: "list" },
-    { path: "list-blocked", command: "list" },
-    { path: "list-closed", command: "list" },
-    { path: "list-canceled", command: "list" },
-    { path: "search", command: "search" },
-    { path: "calendar", command: "calendar" },
-    { path: "context", command: "context" },
-    { path: "templates save", command: "create" },
-  ];
-  for (const mapping of mappings) {
-    const command = findCommandByPath(rootProgram, mapping.path.split(" "));
+  // The same table unknown-option recovery reads (pm-89egb3).
+  for (const [path, runtimeCommand] of Object.entries(RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH)) {
+    const command = findCommandByPath(rootProgram, path.split(" "));
     if (!command) {
       continue;
     }
-    for (const field of fieldRegistry.command_to_fields.get(mapping.command) ?? []) {
+    for (const field of fieldRegistry.command_to_fields.get(runtimeCommand) ?? []) {
       const description = field.description ?? "";
       addRuntimeFieldOption(command, field.cli_flag, description, field.repeatable);
       for (const alias of field.cli_aliases) {
@@ -1615,6 +1582,9 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
       outputCursor: rawGlobalOptions.outputCursor,
     });
     forwardReadOutputIncludeModes(actionCommand, commandPath, globalOptions, commandOptions);
+    // Refuse an unusable guard before the first-use consent prompt can persist its answer (Codex review round 4 of PR #1813).
+    // A legacy action rewrite (extension manage --offline -> extension --manage) is judged by the typed verb (round 14).
+    assertInvocationExpectHashAdmissible({ commandPath: currentInvocationLegacyActionPath() ?? commandPath, commandArgs, expectHash: bootstrapGlobalOptions.expectHash });
     await runCommandPreparation(actionCommand, undefined, () => maybeRunFirstUseTelemetryPrompt(commandPath, globalOptions));
     if (!runtimeExtensions) {
       activeExtensionHookContext = createCoreCommandHookContext({
@@ -2272,6 +2242,7 @@ async function runPmCliInReproducibleContext(rawArgv: string[], settingsPolicy: 
     const bootstrapInvocation = normalizeBootstrapInvocation(rawArgv);
     invocationArgv = bootstrapInvocation.argv;
     recordInvocationPromotions(bootstrapInvocation.trace);
+    recordInvocationLegacyAction(bootstrapInvocation.trace);
     captureInvokedDeprecatedAlias(program, rawArgv);
     const invocationProcessArgv = buildInvocationProcessArgv(invocationArgv);
     const isBareInvocation = invocationArgv.length === 0;

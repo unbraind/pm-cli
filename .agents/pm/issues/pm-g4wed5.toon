@@ -1,0 +1,23 @@
+id: pm-g4wed5
+title: "A refused CLI invocation can write telemetry:install_id into the tracker's settings.json when the tracker is also the global settings root, so a usage refusal mutates an audited tracker file"
+description: "Found by Codex review round 7 of PR #1813 (2026-12-02). When the selected tracker is also PM_GLOBAL_PATH and telemetry is enabled without an installation id, a refused invocation (for example pm create --expect-hash <hash>, refused with expect_hash_requires_mutation before any preflight) still reaches emitTelemetryErrorEvent. That initializes the telemetry identity and writes telemetry:install_id into the global settings.json, which here is the tracker's own settings.json. The write is not specific to the revision guard: any refusal that emits error telemetry on such a tracker does it, so a refusal that should leave the tracker untouched records a settings change in audited tracker state. Expected fix: the error-path identity initialization skips persisting telemetry:install_id when PM_GLOBAL_PATH resolves to the tracker root (keeping the existing global write for distinct roots, and using an ephemeral id for that event), so refusals never modify the tracker's settings.json; a same-root regression with telemetry enabled covers it. Writing only to the global location is not a fix, because that is the tracker's file in this configuration (CodeRabbit on PR #1813). Duplicate check: searched telemetry install_id settings write on refusal; pm-yjq2x0 (closed) covers revoked consent, pm-gh1660 covers project telemetry blocks, nothing covers error-path identity writes into a same-root tracker."
+type: Issue
+status: open
+priority: 2
+tags[4]: "area:settings","area:telemetry",refusals,tracker-integrity
+created_at: "2026-12-02T10:29:26.460Z"
+updated_at: "2026-12-02T22:29:52.237Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: "With PM_GLOBAL_PATH equal to the tracker root and telemetry enabled without an install id, a refused invocation leaves settings.json byte-identical; error telemetry still records the refusal; a regression spec covers the same-root case"
+parent: pm-doxj
+risk: low
+confidence: medium
+expected_result: A refused invocation never writes the tracker's settings.json
+actual_result: "With the global settings root equal to the tracker and no install id, a refusal's error telemetry writes telemetry:install_id into the tracker's settings.json"
+dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1660,related,"2026-12-02T10:29:26.460Z","harness:claude-code","cli:create:dep",detected
+  pm-oehf5s,discovered_from,"2026-12-02T10:29:26.460Z","harness:claude-code","cli:create:dep",detected
+  pm-yjq2x0,related,"2026-12-02T10:29:26.460Z","harness:claude-code","cli:create:dep",detected
+  pm-nroemi,related,"2026-12-02T10:29:50.983Z","harness:claude-code","cli:update:dep",detected
+body: ""

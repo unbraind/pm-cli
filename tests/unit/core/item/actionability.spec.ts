@@ -197,6 +197,19 @@ describe("collectBlockedByIds", () => {
     ]);
   });
 
+  it("ignores a foreign blocks row that shares a local dependent's id, as the forward collector does (GH-1812)", () => {
+    const dependent = item({ id: "pm-a1", dependencies: [blockedByDep("pm-b1")] });
+    const localBlocker = item({ id: "pm-b1" });
+    const foreignPeers = ["global", "external", " External "].map((sourceKind, index) =>
+      item({ id: `pm-c${index}`, dependencies: [{ ...blocksDep("pm-a1"), source_kind: sourceKind }] }),
+    );
+    const localPeer = item({ id: "pm-d1", dependencies: [{ ...blocksDep("pm-a1"), source_kind: "local_mutation" }] });
+    expect(indexBlockedByIds([dependent, localBlocker, ...foreignPeers]).get("pm-a1")).toEqual(["pm-b1"]);
+    expect(collectBlockedByIdsFromCorpus(dependent, [dependent, localBlocker, ...foreignPeers])).toEqual(["pm-b1"]);
+    // A local blocks row still counts, so only provenance decides.
+    expect(indexBlockedByIds([dependent, localBlocker, localPeer]).get("pm-a1")).toEqual(["pm-b1", "pm-d1"]);
+  });
+
   it("does not scan reverse edges for a blank legacy item id", () => {
     expect(
       collectBlockedByIdsFromCorpus(item({ id: "   " }), [

@@ -38,6 +38,8 @@ describe("universal read row jq selector", () => {
         stats: "totals",
       };
       result[sentinelByCommand[command]!] ??= {};
+      // Package actions share the details envelope; only a catalog result binds the catalog rows.
+      if (command === "package-catalog") result.action = "catalog";
       const rowContract = resolveReadRowContract(command, result);
       expect(rowContract).toBeDefined();
       if (declaration.row_keys.length === 0) {

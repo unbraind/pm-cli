@@ -469,6 +469,11 @@ function hoistedActionOptionKeys(action: string): readonly string[] {
   ];
 }
 
+/**
+ * Read-output controls every action hoists from the top level, the same set the
+ * strict tool schema publishes; a published control left off this list was
+ * accepted and silently ignored in its flat form (outputRowContract until pm-1e71e4).
+ */
 const UNIVERSAL_READ_OUTPUT_OPTION_KEYS = [
   "outputInclude",
   "outputLimit",
@@ -476,6 +481,7 @@ const UNIVERSAL_READ_OUTPUT_OPTION_KEYS = [
   "outputFormat",
   "outputSession",
   "outputCursor",
+  "outputRowContract",
 ] as const;
 
 /** Reconcile MCP array/scalar option spellings with CLI flag expectations. */
@@ -780,6 +786,18 @@ export function shouldInvalidateWorkspaceContractsCacheAfterAction(
 /** Canonicalize one space-separated command path for lookup comparisons. */
 export function normalizeCommandPath(value: string): string {
   return value.trim().toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+}
+
+/**
+ * The subcommand a subcommand-dispatched action (schema) runs: a top-level
+ * `subcommand` wins over `options.subcommand`, the precedence its handler reads.
+ * Revision-guard admission reads the same verb (pm-oehf5s).
+ */
+export function readDispatchSubcommand(
+  args: Record<string, unknown>,
+  options: Record<string, unknown>,
+): string | undefined {
+  return readRuntimeString(args, "subcommand") ?? readRuntimeString(options, "subcommand");
 }
 
 /** Coerce an unknown payload value into a non-empty string array. */

@@ -377,3 +377,38 @@ export const PM_EXPECT_HASH_ACTIONS: ReadonlySet<string> = new Set([
   // validate --auto-fix and --prune-missing write existing items through audited mutation paths.
   "validate",
 ]);
+
+/**
+ * Native actions that write existing items in some modes only, so they admit
+ * an expected revision conditionally: `schema` through its migrations and
+ * `policy-approve` (see `sdk/lifecycle/expect-hash-admission.ts`). Discovery,
+ * including the MCP tool parameters, publishes the guard on them; the runtime
+ * admits it per invocation (pm-oehf5s).
+ */
+export const PM_EXPECT_HASH_CONDITIONAL_ACTIONS: ReadonlySet<string> = new Set(["schema"]);
+
+/**
+ * The schema subcommands that write existing items through the guarded write
+ * path (the lossless migrations and policy-approve), so they admit an expected
+ * revision; one list for admission, contracts, help and the MCP description.
+ */
+export const PM_EXPECT_HASH_SCHEMA_SUBCOMMANDS: readonly string[] = ["rename-field", "rename-type", "remap-status", "policy-approve"];
+
+/**
+ * Native package-lifecycle actions whose handlers may run package code that
+ * writes existing items, so only the handler knows: the `package` and
+ * `extension` roots, whose operation (install, upgrade, migrate, ...) the
+ * handler selects from options, and every install or upgrade spelling. They
+ * keep the admitted fallback extension and package-owned actions have; the
+ * other package subcommands (catalog, explore, describe, ...) refuse the guard
+ * in every surface (pm-oehf5s; Codex review round 8 and CodeRabbit on PR #1813).
+ */
+export const PM_EXPECT_HASH_HANDLER_DECIDED_ACTIONS: ReadonlySet<string> = new Set([
+  "package",
+  "extension",
+  "install",
+  "upgrade",
+  "package-install",
+  "extension-install",
+  "package-upgrade",
+]);

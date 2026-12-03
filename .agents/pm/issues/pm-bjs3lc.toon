@@ -1,0 +1,22 @@
+id: pm-bjs3lc
+title: "The narrow MCP pm_schema tool omits the lossless migration verbs (rename-field, rename-type, remap-status) and their to/migrationId parameters, so MCP clients that validate against tools/list cannot run a migration through it"
+description: "Found by Codex review round 5 of PR #1813 (2026-12-02). src/mcp/tool-definitions.ts declares pm_schema with a subcommand enum of the inspection, registry and workflow-policy verbs, and no to, migrationId, migration_id or fieldTypeScope property. The CLI (pm schema rename-field <from> --to <to>), the SDK (PmClient.run('schema', { subcommand: 'rename-field', ... })) and pm_run all run the lossless migrations, and since PR #1813 pm_schema publishes expectHash because its policy-approve verb writes item history; a migration is the other guarded schema writer, yet a client that validates its arguments against tools/list rejects subcommand rename-field before dispatch. Expected: pm_schema lists rename-field, rename-type and remap-status with their parameters (to, migrationId, fieldTypeScope, dryRun), derived from the same verb list admission uses (expectHashAdmittedSchemaSubcommands for the guard), and a spec asserts the published tool schema accepts a guarded migration. Duplicate check: searched pm_schema MCP migration verbs and rename-field MCP; pm-dijg owns the migration feature itself, nothing owns the narrow tool's verb list."
+type: Issue
+status: open
+priority: 2
+tags[5]: agent-ux,"area:mcp","area:schema",contracts,migrations
+created_at: "2026-12-02T08:49:14.334Z"
+updated_at: "2026-12-02T08:49:25.371Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "tools/list publishes rename-field, rename-type and remap-status in pm_schema's subcommand enum with to, migrationId and fieldTypeScope parameters; a guarded rename-field through pm_schema reaches revision binding (stale hash conflicts) without a tools/list validation error; the contracts snapshot and MCP token budgets are updated"
+parent: pm-5k4v
+risk: low
+confidence: high
+expected_result: "Every schema verb the runtime runs, including the guarded migrations, is published on pm_schema"
+actual_result: "pm_schema's subcommand enum omits the three migration verbs and their parameters, so a tools/list-validating MCP client cannot run a migration through it"
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-dijg,related,"2026-12-02T08:49:14.334Z","harness:claude-code","cli:create:dep",detected
+  pm-oehf5s,discovered_from,"2026-12-02T08:49:14.334Z","harness:claude-code","cli:create:dep",detected
+  pm-opw1l3,related,"2026-12-02T08:49:25.117Z","harness:claude-code","cli:update:dep",detected
+body: ""

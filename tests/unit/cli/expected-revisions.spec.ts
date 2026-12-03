@@ -9,6 +9,7 @@ import {
   bindInvocationExpectedRevisions,
   enrichInvocationRevisionError,
   invocationRevisionRecovery,
+  assertInvocationExpectHashAdmissible,
   invocationRewritten,
   parseWithInvocationRevisionScope,
   refuseInventoryExpectHash,
@@ -181,6 +182,27 @@ describe("pm-gh1576 --expect-hash invocation binding", () => {
       const plain = new Error("plain");
       expect(await enrichInvocationRevisionError(createItemRevisionScope(), plain)).toBe(plain);
     });
+  });
+});
+
+describe("pm-oehf5s guard admission before write-producing preflight", () => {
+  it("refuses unusable guards before any preflight and admits the guarded verbs", () => {
+    const hash = "0".repeat(64);
+    expect(() => assertInvocationExpectHashAdmissible({ commandPath: "create", commandArgs: [], expectHash: undefined })).not.toThrow();
+    expect(() => assertInvocationExpectHashAdmissible({ commandPath: "create", commandArgs: [], expectHash: [`pm-a1=${hash}`] })).toThrow(
+      expect.objectContaining({ context: expect.objectContaining({ code: "expect_hash_requires_mutation" }) }),
+    );
+    expect(() => assertInvocationExpectHashAdmissible({ commandPath: " Update ", commandArgs: ["pm-a1"], expectHash: [hash] })).not.toThrow();
+    // The typed positional verb decides schema admission.
+    expect(() => assertInvocationExpectHashAdmissible({ commandPath: "schema", commandArgs: ["rename-field", "a"], expectHash: [hash] })).not.toThrow();
+    expect(() => assertInvocationExpectHashAdmissible({ commandPath: "schema", commandArgs: ["list-fields"], expectHash: [hash] })).toThrow(/schema list-fields writes none/);
+    // The execution mode is not judged here: an extension override may still set or clear --background,
+    // so binding judges it after overrides (Codex review round 6 of PR #1813).
+    expect(() => assertInvocationExpectHashAdmissible({ commandPath: "test", commandArgs: ["pm-a1"], expectHash: [hash] })).not.toThrow();
+    // Malformed tokens are refused here too, before the tracker is touched.
+    expect(() => assertInvocationExpectHashAdmissible({ commandPath: "update", commandArgs: ["pm-a1"], expectHash: [""] })).toThrow(
+      expect.objectContaining({ context: expect.objectContaining({ code: "expect_hash_invalid" }) }),
+    );
   });
 });
 

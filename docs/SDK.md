@@ -3561,8 +3561,21 @@ Core commands publish the same split when the request names one command, with
 controls only on read surfaces (on the `package`, `packages` and `extension`
 roots only with `--catalog`),
 and `--expect-hash` where the runtime admits it (not on reads, the static
-inventory or read-only subcommands; native mutations that write no existing
-item still admit it until pm-oehf5s lands)
+inventory, read-only subcommands, or native writers that write no existing
+item, such as `create`, `copy`, `config` and `gc`; pm-oehf5s). `schema`
+admits it only with `subcommand` `rename-field`, `rename-type`,
+`remap-status` or `policy-approve`, which write existing items, read with the
+handler's precedence (a top-level `subcommand` wins over `options.subcommand`),
+and its contract row says so; the strict MCP schema encodes the same condition
+for every placement dispatch reads (`expectHash` or `expect_hash`, top-level or
+inside `options`), where an empty list counts as no guard, as it does at dispatch.
+The package roots (`package`, `extension`) and the install and upgrade spellings
+keep the guard, because the package code they run may write existing items; an
+SDK alias is judged by its own name, so `package-catalog` refuses it as
+`pm package catalog` does. An
+SDK or MCP caller that passes `expectHash` to one of the refusing actions now
+receives `expect_hash_requires_mutation` instead of an `expect_hash_unchecked`
+warning; drop the guard there, since those actions never evaluated it
 ([pm-6vk110](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6vk110.toon),
 tracker record excluded from npm).
 For an extension command the inherited set is derived from the reserved

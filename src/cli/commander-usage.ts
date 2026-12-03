@@ -11,12 +11,15 @@ import {
   getSettingsPath,
   resolvePmRoot,
   readSettings,
+  resolveRegistrableExtensionCommands,
+  resolveRuntimeFieldRegistry,
   getActiveExtensionRegistrations,
   locateItem,
   runActiveServiceOverride,
   levenshteinDistanceWithinLimit,
 } from "../sdk/runtime-primitives.js";
 import { BUILTIN_ITEM_TYPE_VALUES } from "../types/index.js";
+import { collectRuntimeFieldFlagCommandPaths } from "./runtime-field-commands.js";
 import {
   PM_CORE_COMMAND_NAMES,
   resolveSubcommandFlagContractsForCommand,
@@ -506,18 +509,83 @@ function getCrossCommandFlagIndex(): Map<string, string[]> {
   return crossCommandFlagIndexCache;
 }
 
+/**
+ * Command paths the installed, enabled packages contribute, read from extension
+ * discovery rather than activation: a package activates only for its own
+ * commands, so pm close never activates the calendar or templates package whose
+ * paths a field may live on. --no-extensions contributes none (Codex review
+ * round 2 of PR #1813).
+ */
+async function resolveContributedCommandPaths(
+  pmRoot: string,
+  settings: Awaited<ReturnType<typeof readSettings>>,
+  noExtensions: boolean,
+): Promise<ReadonlySet<string>> {
+  try {
+    // Discovery plus the policy check activation applies (blocked_commands under enforce).
+    return new Set(await resolveRegistrableExtensionCommands({ pmRoot, settings, cwd: process.cwd(), noExtensions }));
+  } catch {
+    // A discovery failure (an extension entry removed mid-scan) omits package paths only;
+    // the workspace types and core field paths of the refusal stay (CodeRabbit review of PR #1813).
+    return new Set();
+  }
+}
+
+/**
+ * Keep the runtime field paths this invocation can reach: core commands, and
+ * package commands (templates save, calendar) only when an installed, enabled
+ * package contributes them, as the parser registers field flags only on paths
+ * it finds (pm-89egb3).
+ */
+function filterReachableRuntimeFieldPaths(
+  runtimeFieldFlags: ReadonlyMap<string, readonly string[]>,
+  contributedCommands: ReadonlySet<string>,
+): Map<string, string[]> {
+  const reachable = (path: string): boolean => {
+    const root = path.split(" ", 1)[0];
+    return PM_CORE_COMMAND_NAMES.some((name) => name === root) || contributedCommands.has(path);
+  };
+  return new Map([...runtimeFieldFlags].map(([flag, paths]) => [flag, paths.filter(reachable)]));
+}
+
+/**
+ * Whether bootstrap normalization leaves a field flag spelling as typed on a
+ * command path. It runs before workspace field flags register, so a spelling it
+ * reads as a typo or alias of a built-in flag (--titel for --title) never
+ * reaches the field there, and recovery must not name that path (pm-89egb3;
+ * Codex review round 13 of PR #1813; the shadowing itself is pm-v2zrkn).
+ */
+function bootstrapKeepsFlagSpelling(commandPath: string, spelling: string): boolean {
+  return normalizeBootstrapInvocation([...commandPath.split(" "), spelling, "value"]).argv.includes(spelling);
+}
+
 /** Rank accepting commands by shared flags, then deduplicate their canonical alias targets. */
 function findOtherCommandsForFlag(
   unknownOption: string,
   currentCommand: string | undefined,
+  runtimeFieldFlags: ReadonlyMap<string, readonly string[]>,
 ): string[] {
   if (!unknownOption.startsWith("--")) {
     return [];
   }
-  const commands = getCrossCommandFlagIndex().get(
-    normalizeLongFlag(unknownOption),
+  // Static owners match the bootstrap-normalized spelling. A runtime schema field
+  // flag is absent from the static contracts, so the workspace field registry names
+  // its paths, matched by the exact registered spelling: bootstrap leaves an
+  // undeclared spelling (--escape_class) as typed. Both owner lists are merged, so
+  // a static owner elsewhere never hides a write path that registers the field
+  // (pm-89egb3; Codex review round 2 of PR #1813).
+  // An attached value (--escape-class=high) is not part of the registered spelling.
+  const spelling = unknownOption.split("=", 1)[0]!;
+  const runtimeOwners = (runtimeFieldFlags.get(spelling) ?? []).filter(
+    (command) => !CROSS_COMMAND_FLAG_EXCLUSIONS.has(command) && bootstrapKeepsFlagSpelling(command, spelling),
   );
-  if (!commands) {
+  const commands = [
+    ...new Set([
+      ...(getCrossCommandFlagIndex().get(normalizeLongFlag(unknownOption)) ?? []),
+      ...runtimeOwners,
+    ]),
+  ];
+  if (commands.length === 0) {
     return [];
   }
   const normalizedCurrent = currentCommand?.trim().toLowerCase();
@@ -946,11 +1014,12 @@ async function resolveWorkspaceUsageContext(
   settings?: Awaited<ReturnType<typeof readSettings>>;
   typeToFolder?: Record<string, string>;
   verifiedCollectionItemId?: string;
+  runtimeFieldFlags: ReadonlyMap<string, readonly string[]>;
 }> {
   try {
     const pmRoot = resolvePmRoot(process.cwd(), bootstrapGlobal.path);
     if (!(await pathExists(getSettingsPath(pmRoot)))) {
-      return { allowedTypes: BUILTIN_TYPE_HELP_VALUES };
+      return { allowedTypes: BUILTIN_TYPE_HELP_VALUES, runtimeFieldFlags: new Map() };
     }
     const settings = await readSettings(pmRoot);
     const extensionRegistrations = bootstrapGlobal.noExtensions
@@ -1000,10 +1069,14 @@ async function resolveWorkspaceUsageContext(
       settings,
       typeToFolder: typeRegistry.type_to_folder,
       verifiedCollectionItemId,
+      runtimeFieldFlags: filterReachableRuntimeFieldPaths(
+        collectRuntimeFieldFlagCommandPaths(resolveRuntimeFieldRegistry(settings.schema)),
+        await resolveContributedCommandPaths(pmRoot, settings, bootstrapGlobal.noExtensions === true),
+      ),
     };
   } catch {
     /* v8 ignore start -- defensive fallback for corrupted settings during usage-error rendering; command behavior is covered through normal settings paths */
-    return { allowedTypes: BUILTIN_TYPE_HELP_VALUES };
+    return { allowedTypes: BUILTIN_TYPE_HELP_VALUES, runtimeFieldFlags: new Map() };
     /* v8 ignore stop */
   }
 }
@@ -1011,6 +1084,7 @@ async function resolveWorkspaceUsageContext(
 function resolveUnknownOptionSuggestions(
   message: string,
   commandName: string | undefined,
+  runtimeFieldFlags: ReadonlyMap<string, readonly string[]>,
 ): {
   match: RegExpMatchArray | null;
   suggestions: string[] | undefined;
@@ -1029,7 +1103,7 @@ function resolveUnknownOptionSuggestions(
         ]).filter((candidate) => isCompatibleRecoveryFlag(match[1], candidate))
       : undefined;
   const otherCommands = match
-    ? findOtherCommandsForFlag(match[1], commandName)
+    ? findOtherCommandsForFlag(match[1], commandName, runtimeFieldFlags)
     : [];
   const declaredOnPath =
     match !== null &&
@@ -1183,7 +1257,11 @@ export async function resolveCommanderUsageContext(
     extensionDescriptors,
     invocationArgv,
   );
-  const unknownOption = resolveUnknownOptionSuggestions(message, commandName);
+  const unknownOption = resolveUnknownOptionSuggestions(
+    message,
+    commandName,
+    workspaceUsage.runtimeFieldFlags,
+  );
   const splitSchemaSubcommand = resolveSplitSchemaSubcommand(
     message,
     invocationArgv,

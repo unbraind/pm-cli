@@ -627,6 +627,50 @@ async function scanExtensionDirectory(
   };
 }
 
+/**
+ * Command paths that installed, enabled extensions declare in their
+ * contribution inventory and that the extension policy would let them register
+ * as handlers, read from discovery without activating them. Unknown-option
+ * recovery uses it to name package paths a refused flag is accepted on
+ * (pm-89egb3); `noExtensions` yields none.
+ */
+export async function resolveRegistrableExtensionCommands(
+  options: DiscoverExtensionsOptions,
+): Promise<string[]> {
+  const discovery = await discoverExtensions(options);
+  const policy = normalizeExtensionPolicy(options.settings);
+  return [
+    ...new Set(
+      discovery.effective.flatMap((extension) => {
+        // Activation refuses registerCommand for a package whose capabilities omit commands;
+        // discovery normalizes a manifest without a capability list to none, which is enforced too.
+        const capabilities = extension.capabilities;
+        if (Array.isArray(capabilities) && !capabilities.some((capability) => capability.trim().toLowerCase() === "commands")) {
+          return [];
+        }
+        // An explicit activation list is authoritative: the package loads only on
+        // those paths and their subcommands, as the CLI's activation matcher reads it.
+        const activation = extension.activation?.commands?.map(normalizeCommandName).filter((entry) => entry.length > 0);
+        return (extension.contributions?.commands ?? []).map(normalizeCommandName).filter(
+          (command) =>
+            (activation === undefined ||
+              activation.some((entry) => command === entry || command.startsWith(`${entry} `))) &&
+            // The policy check registerCommand applies, with the handler's default action
+            // (its command path, hyphenated); a custom action name needs activation to read.
+            evaluateExtensionPolicyForRegistration(
+              policy,
+              { layer: extension.layer, name: extension.name },
+              "commands.handler",
+              "registerCommand",
+              "commands",
+              { command, action: command.replace(/\s+/g, "-") },
+            ).allowed,
+        );
+      }),
+    ),
+  ];
+}
+
 /** Implements discover extensions for the public runtime surface of this module. */
 export async function discoverExtensions(
   options: DiscoverExtensionsOptions,

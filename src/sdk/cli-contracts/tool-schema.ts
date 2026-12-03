@@ -7,7 +7,14 @@
  * consumers from a single source of truth.
  */
 import { normalizeUniqueStringList } from "./string-lists.js";
-import { PM_EXPECT_HASH_ACTIONS, PM_TOOL_ACTIONS, type PmToolAction } from "./enum-contracts.js";
+import {
+  PM_EXPECT_HASH_ACTIONS,
+  PM_EXPECT_HASH_CONDITIONAL_ACTIONS,
+  PM_EXPECT_HASH_HANDLER_DECIDED_ACTIONS,
+  PM_EXPECT_HASH_SCHEMA_SUBCOMMANDS,
+  PM_TOOL_ACTIONS,
+  type PmToolAction,
+} from "./enum-contracts.js";
 import {
   TOOL_CREATE_OPTION_CONTRACTS,
   TOOL_SHARED_CREATE_UPDATE_OPTION_CONTRACTS,
@@ -578,6 +585,78 @@ const UPGRADE_ACTION_SCHEMA_CONTRACT: PmActionSchemaContract = {
   ],
 };
 
+/**
+ * A JSON Schema pattern matching a verb as the schema handler reads it (trimmed,
+ * lower-cased), so the strict schema admits exactly what the runtime admits:
+ * each ASCII letter matches either case and surrounding whitespace is allowed.
+ * A hyphen stays unescaped: outside a class `\-` is invalid under the `u` flag
+ * JSON Schema validators compile patterns with.
+ */
+function caseInsensitiveTrimmedVerbPattern(verbs: readonly string[]): string {
+  const alternatives = verbs.map((verb) =>
+    [...verb].map((char) => (/[a-z]/u.test(char) ? `[${char}${char.toUpperCase()}]` : char.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))).join(""),
+  );
+  return `^\\s*(?:${alternatives.join("|")})\\s*$`;
+}
+
+/** The schema verbs that admit a revision guard, as a strict-schema pattern (pm-oehf5s). */
+const EXPECT_HASH_SCHEMA_VERB_PATTERN = caseInsensitiveTrimmedVerbPattern(PM_EXPECT_HASH_SCHEMA_SUBCOMMANDS);
+
+/**
+ * A schema verb that admits a revision guard. `pattern` alone ignores
+ * non-strings, which dispatch does not read as a verb, so the type is explicit
+ * (it also keeps the published schema valid under Ajv strictTypes; Codex
+ * review round 17 of PR #1813).
+ */
+const ADMITTED_SCHEMA_VERB = { type: "string", pattern: EXPECT_HASH_SCHEMA_VERB_PATTERN };
+
+/** The spellings dispatch reads a revision guard from, top-level and inside `options` (splitExpectHashInput). */
+const EXPECT_HASH_KEYS = ["expectHash", "expect_hash"] as const;
+
+/** A guard value dispatch treats as supplied: anything but an empty list, which parses to no guard. */
+const SUPPLIED_EXPECT_HASH_SCHEMA = { not: { type: "array", maxItems: 0 } };
+
+/**
+ * The `schema` action's revision-guard admission as dispatch decides it: when a
+ * guard is supplied in any placement, the verb dispatch reads must admit it.
+ * Dispatch reads a non-blank top-level `subcommand` first, else
+ * `options.subcommand`, so the rule accepts an admitted top-level verb, or a
+ * blank or absent one with an admitted nested verb. A schema that declares no
+ * `options` (the strict union) can satisfy only the first branch, exactly as
+ * dispatch refuses there (pm-oehf5s; Codex review rounds 9-16, CodeRabbit).
+ */
+const SCHEMA_GUARD_ADMISSION_RULE: Record<string, unknown> = schemaConditional(
+  {
+    anyOf: [
+      ...EXPECT_HASH_KEYS.map((key) => ({ properties: { [key]: SUPPLIED_EXPECT_HASH_SCHEMA }, required: [key] })),
+      {
+        properties: {
+          options: { type: "object", anyOf: EXPECT_HASH_KEYS.map((key) => ({ properties: { [key]: SUPPLIED_EXPECT_HASH_SCHEMA }, required: [key] })) },
+        },
+        required: ["options"],
+      },
+    ],
+  },
+  {
+    anyOf: [
+      { properties: { subcommand: ADMITTED_SCHEMA_VERB }, required: ["subcommand"] },
+      {
+        properties: {
+          // Dispatch reads only a non-blank string top-level verb; anything else falls through to options.
+          subcommand: { not: { type: "string", pattern: "\\S" } },
+          options: { type: "object", properties: { subcommand: ADMITTED_SCHEMA_VERB }, required: ["subcommand"] },
+        },
+        required: ["options"],
+      },
+    ],
+  },
+);
+
+/** Action-scoped constraints the contract tables cannot express, appended after the contract's own. */
+const PM_TOOL_ACTION_EXTRA_ALL_OF: Readonly<Partial<Record<string, Record<string, unknown>>>> = {
+  schema: SCHEMA_GUARD_ADMISSION_RULE,
+};
+
 const PM_TOOL_ACTION_SCHEMA_CONTRACTS: Record<string, PmActionSchemaContract> =
   {
     init: {
@@ -862,10 +941,12 @@ const PM_TOOL_ACTION_SCHEMA_CONTRACTS: Record<string, PmActionSchemaContract> =
       ],
     },
     schema: {
-      mutuallyExclusiveWhen: [[
-        { property: "subcommand", schema: { const: "policy-mode" } },
-        { property: "name", schema: { not: { enum: ["advise", "refuse"] } } },
-      ]],
+      mutuallyExclusiveWhen: [
+        [
+          { property: "subcommand", schema: { const: "policy-mode" } },
+          { property: "name", schema: { not: { enum: ["advise", "refuse"] } } },
+        ],
+      ],
       required: ["subcommand"],
       optional: [
         "definition",
@@ -1687,6 +1768,12 @@ function buildOneOfSchemaEntries(
   });
 }
 
+/** A JSON Schema conditional: a value matching `ifSchema` must also match `thenSchema`. */
+function schemaConditional(ifSchema: Record<string, unknown>, thenSchema: Record<string, unknown>): Record<string, unknown> {
+  // eslint-disable-next-line unicorn/no-thenable -- JSON Schema conditional keyword, not a Promise-like object.
+  return { if: ifSchema, then: thenSchema };
+}
+
 /** Match property presence or a specific value before applying a cross-field requirement. */
 function schemaPropertyCondition(property: string, value?: string | boolean): Record<string, unknown> {
   return {
@@ -1702,13 +1789,7 @@ function buildActionScopedAllOf(
   const allOf: Array<Record<string, unknown>> = [];
   if (contract.conditionalRequired && contract.conditionalRequired.length > 0) {
     for (const entry of contract.conditionalRequired) {
-      allOf.push({
-        if: schemaPropertyCondition(entry.property, entry.value),
-        // eslint-disable-next-line unicorn/no-thenable -- JSON Schema conditional keyword, not a Promise-like object.
-        then: {
-          required: entry.required,
-        },
-      });
+      allOf.push(schemaConditional(schemaPropertyCondition(entry.property, entry.value), { required: entry.required }));
     }
   }
   if (
@@ -1716,15 +1797,11 @@ function buildActionScopedAllOf(
     contract.dependentAnyOfRequired.length > 0
   ) {
     for (const entry of contract.dependentAnyOfRequired) {
-      allOf.push({
-        if: schemaPropertyCondition(entry.property, entry.value),
-        // eslint-disable-next-line unicorn/no-thenable -- JSON Schema conditional keyword, not a Promise-like object.
-        then: {
-          anyOf: entry.anyOfRequired.map((requiredFields) => ({
-            required: [...requiredFields],
-          })),
-        },
-      });
+      allOf.push(
+        schemaConditional(schemaPropertyCondition(entry.property, entry.value), {
+          anyOf: entry.anyOfRequired.map((requiredFields) => ({ required: [...requiredFields] })),
+        }),
+      );
     }
   }
   if (contract.mutuallyExclusive && contract.mutuallyExclusive.length > 0) {
@@ -1780,7 +1857,14 @@ export function pmToolActionParameterKeys(
       ? PM_TOOL_READ_OUTPUT_PARAMETER_KEYS
       : []),
     ...mutationParameterKeys,
-    ...(PM_EXPECT_HASH_ACTIONS.has(action) ? ["expectHash"] : []),
+    // A conditional writer (schema migrations, policy-approve) and a package-lifecycle action
+    // whose package code decides publish the guard too, as admission, pm contracts and help
+    // read them (pm-oehf5s); the runtime admits a schema guard per verb.
+    ...(PM_EXPECT_HASH_ACTIONS.has(action) ||
+    PM_EXPECT_HASH_CONDITIONAL_ACTIONS.has(action) ||
+    PM_EXPECT_HASH_HANDLER_DECIDED_ACTIONS.has(action)
+      ? ["expectHash"]
+      : []),
     ...(contract.required ?? []),
     ...(contract.optional ?? []),
   ]);
@@ -1806,6 +1890,8 @@ export function pmToolActionNestedOptionKeys(
     ...parameterKeys,
     ...mutationContracts.flatMap(({ keys, target }) => [target, ...keys]),
     ...(PM_TOOL_ACTION_NESTED_OPTION_COMPATIBILITY_KEYS[action] ?? []),
+    // Dispatch reads the guard under its snake_case spelling too (splitExpectHashInput).
+    ...(parameterKeys.includes("expectHash") ? ["expect_hash"] : []),
   ]);
 }
 
@@ -1830,7 +1916,8 @@ function buildActionScopedToolSchema(
   if (contract.oneOfRequired && contract.oneOfRequired.length > 0) {
     schema.oneOf = buildOneOfSchemaEntries(action, contract.oneOfRequired);
   }
-  const allOf = buildActionScopedAllOf(contract);
+  const extra = PM_TOOL_ACTION_EXTRA_ALL_OF[action];
+  const allOf = [...buildActionScopedAllOf(contract), ...(extra === undefined ? [] : [extra])];
   if (allOf.length > 0) {
     schema.allOf = allOf;
   }

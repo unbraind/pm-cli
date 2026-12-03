@@ -46,6 +46,8 @@ export function invocationRevisionRecovery(globalOptions: GlobalOptions): ItemRe
 }
 /** Invocation scopes whose guard preAction bound, with the command path admitted; final dispatch must not rewrite them. */
 const guardedInvocations = new WeakMap<ItemRevisionScope, string>();
+/** The positional subcommand a guarded invocation was admitted with, re-checked at final dispatch. */
+const guardedSubcommands = new WeakMap<ItemRevisionScope, unknown>();
 
 /**
  * The registered `id` positional names the item a bare revision binds to, at its
@@ -77,6 +79,25 @@ export function invocationRewritten(initial: InvocationStage, stages: readonly I
 }
 
 /**
+ * Refuse an unusable guard (malformed tokens, or a command and typed verb that
+ * write no existing item) before the first-use prompt and the item-format
+ * preflight can write, so such a refusal leaves the tracker untouched. It
+ * judges only what extension overrides cannot change; an execution mode an
+ * override may set or clear (test --background) is judged at binding, after
+ * overrides, in {@link bindInvocationExpectedRevisions} (Codex review rounds
+ * 3 and 6 of PR #1813).
+ */
+export function assertInvocationExpectHashAdmissible(params: {
+  commandPath: string;
+  commandArgs: readonly string[];
+  expectHash: readonly string[] | undefined;
+}): void {
+  if (params.expectHash === undefined) return;
+  parseExpectHashSpecs(params.expectHash);
+  assertExpectHashAdmissible(params.commandPath.trim().toLowerCase(), { subcommand: params.commandArgs[0] });
+}
+
+/**
  * Bind `--expect-hash` tokens to canonical item ids before the command runs.
  * Tokens without an enclosing invocation scope (a command dispatched outside
  * {@link parseWithInvocationRevisionScope}) are refused rather than dropped.
@@ -97,13 +118,17 @@ export async function bindInvocationExpectedRevisions(params: {
   if (params.expectHash === undefined) return;
   const specs = parseExpectHashSpecs(params.expectHash);
   const action = params.commandPath.trim().toLowerCase();
-  assertExpectHashAdmissible(action, params.commandOptions);
+  // The positional verb (schema rename-field) is what the native handler dispatches, so it decides
+  // admission; an options.subcommand an extension parser sets does not.
+  const subcommand = params.commandArgs[0];
+  assertExpectHashAdmissible(action, { ...params.commandOptions, subcommand });
   if (params.rewritten === true) throw expectHashInvocationRewrittenError();
   const scope = invocationScopes.getStore();
   if (scope === undefined) throw new TypeError("--expect-hash was parsed outside an invocation revision scope");
   const expectations = await resolveExpectedItemRevisions(params.pmRoot, specs, itemArgumentOf(params.command, params.commandArgs));
   bindItemRevisionScope(scope, params.pmRoot, expectations);
   guardedInvocations.set(scope, action);
+  guardedSubcommands.set(scope, subcommand);
   if (params.globalOptions !== undefined) invocationRecoveries.set(scope, invocationRevisionRecovery(params.globalOptions));
 }
 
@@ -115,10 +140,12 @@ export async function bindInvocationExpectedRevisions(params: {
  */
 export function assertGuardedDispatchUnchanged(input: InvocationStage, output: InvocationStage, options: Record<string, unknown>): void {
   const scope = invocationScopes.getStore();
-  const action = scope === undefined ? undefined : guardedInvocations.get(scope);
+  if (scope === undefined) return;
+  const action = guardedInvocations.get(scope);
   if (action === undefined) return;
   if (invocationRewritten(input, [output])) throw expectHashInvocationRewrittenError();
-  assertExpectHashAdmissible(action, options);
+  // The rewrite check above keeps the positionals bound at preAction, so their verb still decides.
+  assertExpectHashAdmissible(action, { ...options, subcommand: guardedSubcommands.get(scope) });
 }
 
 /**

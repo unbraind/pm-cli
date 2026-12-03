@@ -1,0 +1,58 @@
+id: pm-kwqwrp
+title: "subcommand-flag-contracts spec replays a cwd-relative recovery retry from another cwd, so it passes on Linux only because surplus '..' clamps at '/' and fails the macOS nightly"
+description: "Nightly Validation run 46758755610 on 1ce339e59 (GH-1811, macos-latest Node 24 shard 1/2) failed tests/integration/cli/subcommand-flag-contracts.integration.spec.ts (added by PR #1807 for pm-9ke7h9): the last step runs recovery.suggested_retry_args and expected exit 0 but got 3 (Item not found). Root cause: the refused files --json discover --apply invocation ran from the runner's default cwd, while the retry ran with cwd tempRoot. The retry carries --pm-path as a path relative to the refusal's cwd (for example ../../../../tmp/<dir>/.agents/pm), so it is valid only from that cwd. On Linux tempRoot is shallow (/tmp/pm-xyz) and the surplus '..' segments clamp at '/', so the path still resolved; on macOS tempRoot sits deep under /var/folders, so the same relative path resolves elsewhere and the item is not found. The product is consistent (a retry replays from the invocation's cwd); the spec was not. Duplicate check: searched subcommand flag contracts nightly macos, relative pm-path retry and suggested_retry_args cwd; no item covers it."
+type: Issue
+status: closed
+priority: 1
+tags[5]: "area:ci",flaky,nightly,"platform:macos",tests
+created_at: "2026-12-02T03:00:31.566Z"
+updated_at: "2026-12-02T22:25:49.705Z"
+closed_at: "2026-12-02T03:01:07.618Z"
+completed_at: "2026-12-02T03:01:07.618Z"
+author: "harness:claude-code"
+estimated_minutes: 30
+acceptance_criteria: The spec runs the refused invocation and its suggested retry from the same cwd; with TMPDIR set to a deep directory on Linux the old spec reproduces the macOS failure (expected 3 to be 0) and the fixed spec passes; the macOS nightly leg passes this spec.
+parent: pm-doxj
+risk: low
+confidence: high
+resolution: "subcommand-flag-contracts.integration.spec.ts passes cwd tempRoot to the refused files --json discover --apply invocation as well as to its retry, so the retry replays from the cwd the refusal was produced in. From tempRoot, where PM_PATH is the implicit tracker, the refusal emits no --pm-path, so the spec does not exercise a relative prefix; its comment says a --pm-path, when one is emitted, is relative to the refusal's cwd."
+expected_result: "The spec replays the suggested retry from the cwd the refusal was produced in, so it passes on every platform regardless of temp-directory depth"
+actual_result: With a deep TMPDIR on Linux the old spec fails with the macOS assertion and the fixed spec passes 4 of 4; with the default TMPDIR it passes 4 of 4
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-2zjs0g,related,"2026-12-02T03:00:31.566Z","harness:claude-code","cli:create:dep",detected
+  pm-89egb3,related,"2026-12-02T03:00:31.566Z","harness:claude-code","cli:create:dep",detected
+  pm-9ke7h9,discovered_from,"2026-12-02T03:00:31.566Z","harness:claude-code","cli:create:dep",detected
+comments[7]{created_at,author,text}:
+  "2026-12-02T03:00:43.593Z","harness:claude-code","Reproduced on Linux 2026-12-02: with TMPDIR set to a nine-level scratch directory (macOS-like temp depth), the spec from main fails with the macOS assertion 'expected 3 to be +0', and the fixed spec, which passes cwd tempRoot to the refused invocation as well, passes all 4 tests. Built CLI from the repository root with PM_PATH set to a scratch tracker: files --json discover <id> --apply --output-limit 2 suggests --pm-path ../../../../tmp/<scratch>/.agents/pm item files --json discover <id> --apply, a path relative to the refusal's cwd."
+  "2026-12-02T09:38:53.001Z","harness:claude-code","Codex review round 6 of PR #1813 noted that the spec comment overstated what it exercises: running the refusal from tempRoot, where PM_PATH is also the implicit tracker, emits no --pm-path, so the replay does not exercise a relative prefix. The spec's purpose is unchanged (the retry replays from the refusal's cwd, which the macOS failure violated); the comment now says a --pm-path, when one is emitted, is relative to the refusal's cwd."
+  "2026-12-02T13:17:26.926Z","harness:claude-code","CodeRabbit review of PR #1813 (Minor): the resolution still said the cwd-relative --pm-path resolves on every platform, which the round-6 note retracted (no --pm-path is emitted from tempRoot). The resolution now describes the same-cwd replay without claiming relative-prefix coverage."
+  "2026-12-02T16:44:42.373Z","harness:claude-code","CodeRabbit (Trivial) on 8af1f44f8, PR #1813: the same-cwd fix left no case exercising a relative --pm-path. A new case runs the refusal from a sibling directory outside the tracker, asserts the retry carries a relative --pm-path that resolves (realpath) to the tracker, and replays it from that same cwd successfully."
+  "2026-12-02T17:41:34.767Z","harness:claude-code","Codex review round 13 of PR #1813: the relative-prefix case used a sibling directory, from which the emitted ../<root>/.agents/pm resolves to the same tracker as from tempRoot, and the fixture's PM_PATH could mask a dropped --pm-path. The refusal now runs two levels deeper, the replay spawns the built CLI with PM_PATH pointing at an empty decoy, and the spec asserts the replay succeeds from the refusal's cwd and fails from tempRoot."
+  "2026-12-02T19:14:17.942Z","harness:claude-code","Codex review round 15 of PR #1813: the wrong-cwd negative control accepted any non-zero status, including a timeout or failed spawn (status null). It now requires a completed child (no error, no signal, status > 0) refused with tracker_root_missing, the structured code for the relative path naming no tracker from that cwd."
+  "2026-12-02T22:25:49.704Z","harness:claude-code","Codex review round 19 of PR #1813 (P3): with a shallow TMPDIR the wrong-cwd control replayed from tempRoot could clamp surplus .. at / and select the real tracker. It now replays from a child of the refusal's directory, asserts the prefix resolves to a missing path inside the fixture, and still requires a completed tracker_root_missing refusal."
+files[1]{path,scope}:
+  tests/integration/cli/subcommand-flag-contracts.integration.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/integration/cli/subcommand-flag-contracts.integration.spec.ts,project,"harness:claude-code","2026-12-02T03:00:42.787Z",local_mutation,feat/advertised-control-fidelity
+test_runs[1]:
+  - run_id: test-local-mx5jgtbk-ptclmk
+    kind: test
+    status: passed
+    started_at: "2026-12-02T03:00:44.148Z"
+    finished_at: "2026-12-02T03:00:55.280Z"
+    recorded_at: "2026-12-02T03:00:55.280Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test tests/integration/cli/subcommand-flag-contracts.integration.spec.ts,schema,schema,source,local_source_ref
+close_reason: The spec replays the suggested retry from the refusal's cwd
+escape_class: nightly_regression
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-kwqwrp
+  gate_id: subcommand-flag-contracts
+  negative_control: "With TMPDIR set to a deep directory on Linux, the spec from main fails exactly as the macOS nightly did (expected 3 to be +0, Item not found from the cwd-relative retry); the fixed spec, which runs the refusal and its retry from the same cwd, passes"
+  local_checks[2]: TMPDIR=<deep dir> node scripts/run-tests.mjs test tests/integration/cli/subcommand-flag-contracts.integration.spec.ts,node scripts/run-tests.mjs test tests/integration/cli/subcommand-flag-contracts.integration.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
+body: ""

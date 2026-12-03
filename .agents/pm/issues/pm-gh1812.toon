@@ -1,0 +1,54 @@
+id: pm-gh1812
+title: "GH-1812: close fan-out withholds auto-unblocking when a foreign (global or external) blocks row shares the dependent's id, because the reverse blocker index ignores source_kind"
+description: "GitHub report https://github.com/unbraind/pm-cli/issues/1812. indexBlockedByIds (src/core/item/actionability.ts) builds forward and reverse blocker sets for pm next readiness and the close-time auto-unblock sweep. Its forward collector, collectBlockedByIds, treats a blocked_by row with source_kind global or external as an external key, but its reverse pass adds every blocks row whose id names a local item, whatever the row's source_kind. A peer item holding a global or external blocks row whose target id equals a local dependent's id (it refers to another workspace) is therefore counted as a local blocker, and close fan-out keeps the dependent out of its candidates until that peer is terminal; nothing reports the skip. Found by a pm-github regression (the extension now skips foreign reverse rows in its own check). Expected: only local rows count as local blockers in the reverse index, using the same isExternalDependencySourceKind predicate as the forward collector. Duplicate check: searched close fan-out, auto unblock, foreign source_kind and reverse blocker index; pm-scbr0s and pm-4yxzvd (closed) cover other blocker-edge defects, nothing covers source_kind in the reverse index."
+type: Issue
+status: closed
+priority: 1
+tags[6]: "area:dependencies",auto-unblock,close,"gh:1812",graph,sdk
+created_at: "2026-12-02T03:02:25.567Z"
+updated_at: "2026-12-02T03:15:23.515Z"
+closed_at: "2026-12-02T03:14:58.197Z"
+completed_at: "2026-12-02T03:14:58.197Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: "indexBlockedByIds ignores blocks rows whose source_kind is global or external in its reverse pass, exactly as collectBlockedByIds does for blocked_by rows; a unit spec shows a foreign blocks row sharing the dependent's id no longer counts as a blocker while a local blocks row still does; closing the dependent's only local blocker auto-unblocks it although the foreign peer stays open."
+parent: pm-96h7
+risk: low
+confidence: high
+resolution: "indexBlockedByIds skips blocks rows whose source_kind is global or external in its reverse pass, the predicate collectBlockedByIds already applied to blocked_by rows, so a foreign row that shares a local dependent's id no longer keeps it out of close fan-out."
+expected_result: "Close fan-out unblocks a dependent when its local blockers are terminal, regardless of foreign rows that share its id"
+actual_result: "Unit spec: global, external and padded External peers no longer count as blockers, a local blocks row still does, and removing the predicate fails the spec. Sandbox CLI: closing the dependent's only local blocker leaves it blocked without the fix and auto-unblocks it (status open) with the fix, while the peer holding the external row stays open"
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-4yxzvd,related,"2026-12-02T03:02:25.567Z","harness:claude-code","cli:create:dep",detected
+  pm-scbr0s,related,"2026-12-02T03:02:25.567Z","harness:claude-code","cli:create:dep",detected
+  pm-is1a,related,"2026-12-02T03:02:39.904Z","harness:claude-code","cli:update:dep",detected
+comments[2]{created_at,author,text}:
+  "2026-12-02T03:14:31.144Z","harness:claude-code","Fix 2026-12-02: the reverse pass of indexBlockedByIds now skips blocks rows whose source_kind is global or external, with the same isExternalDependencySourceKind predicate collectBlockedByIds applies to blocked_by rows. Unit spec: three foreign peers (global, external, padded External) sharing the dependent's id no longer count as blockers in indexBlockedByIds or collectBlockedByIdsFromCorpus, while a local_mutation blocks row still does; removing the predicate fails it. End to end in a sandbox tracker: A blocked by B, peer C created through --stdin-json with an external blocks row naming A (stored as source_kind global); closing B leaves A blocked without the fix and auto-unblocks A (status open) with it. The plain --dep id=...,source_kind=external spelling does not store source_kind, so foreign rows arrive through importers and JSON input."
+  "2026-12-02T03:15:23.514Z","harness:claude-code","Correction to the previous comment: the plain --dep id=<id>,kind=blocks,source_kind=external spelling DOES store the row as source_kind global, as docs/COMMANDS.md states; the first sandbox run's item file shows it, and that run already auto-unblocked the dependent with the fix. Only the default pm get --json dependency rows omit source_kind (they show id and kind), which made the row look local. The --stdin-json run is therefore a second confirmation, not a workaround."
+files[2]{path,scope}:
+  src/core/item/actionability.ts,project
+  tests/unit/core/item/actionability.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/core/item/actionability.spec.ts,project,"harness:claude-code","2026-12-02T03:14:30.009Z",local_mutation,feat/advertised-control-fidelity
+test_runs[1]:
+  - run_id: test-local-mx5jyhtf-utp2cc
+    kind: test
+    status: passed
+    started_at: "2026-12-02T03:14:32.157Z"
+    finished_at: "2026-12-02T03:14:40.179Z"
+    recorded_at: "2026-12-02T03:14:40.179Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test tests/unit/core/item/actionability.spec.ts,schema,schema,source,local_source_ref
+close_reason: "The reverse blocker index ignores foreign blocks rows, so close fan-out unblocks the dependent"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1812
+  gate_id: actionability-reverse-blocker-index
+  negative_control: "tests/unit/core/item/actionability.spec.ts builds a dependent blocked by one local item plus three peers whose global or external blocks rows share its id; without the source_kind predicate the reverse index counts the peers and the spec fails; end to end, closing the local blocker leaves the dependent blocked without the fix and unblocks it with the fix"
+  local_checks[2]: node scripts/run-tests.mjs test tests/unit/core/item/actionability.spec.ts,"sandbox CLI close fan-out with a stored external blocks row, with and without the fix"
+  hosted_checks[2]: Gates (coverage),Gates (static)
+body: ""

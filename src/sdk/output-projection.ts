@@ -6,6 +6,7 @@
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { resolvePmCommandOperation } from "./cli-contracts/command-aliases.js";
+import { PACKAGE_CATALOG_SPELLINGS } from "./read-output/surfaces.js";
 
 /** One field group that a richer output projection can restore. */
 export interface OutputProjectionFieldGroup {
@@ -119,6 +120,9 @@ export const PM_READ_ROW_CONTRACTS = {
     row_keys: ["command_summaries", "commands"],
     fields: "unsupported",
   },
+  // pm package catalog and pm package --catalog list packages under details and
+  // project them with --fields (pm-pe2llr).
+  "package-catalog": { row_keys: ["details.packages"], fields: "supported" },
 } as const satisfies Readonly<
   Record<
     string,
@@ -350,7 +354,11 @@ const READ_RESULT_SENTINEL_KEYS: Readonly<Record<string, readonly string[]>> = {
   docs: ["docs"],
   validate: ["checks", "warnings"],
   contracts: ["command_summaries", "commands", "selected"],
+  "package-catalog": ["details"],
 };
+
+/** Lifecycle roots whose catalog mode (`pm package --catalog`, SDK `options.catalog`) reads the package catalog. */
+const CATALOG_LIFECYCLE_ROOTS: ReadonlySet<string> = new Set(["package", "packages", "extension"]);
 
 /**
  * The root a row declaration is looked up by. A root with its own declaration
@@ -359,10 +367,28 @@ const READ_RESULT_SENTINEL_KEYS: Readonly<Record<string, readonly string[]>> = {
  * operation, as the budget path does (cubic review of PR #1807).
  */
 function resolveRowContractRoot(command: string): string {
+  // Catalog aliases (package catalog, extension-catalog, ...) and the bare lifecycle roots, whose
+  // catalog mode is an option, share one declaration; the result discriminator still decides
+  // whether it binds (Codex review rounds 9 and 15 of PR #1813).
+  const spelled = command.replace(/\s+/gu, " ");
+  if (PACKAGE_CATALOG_SPELLINGS.has(spelled) || CATALOG_LIFECYCLE_ROOTS.has(spelled)) return "package-catalog";
   const raw = command.split(/\s+/u, 1)[0]!;
   return raw === "graph" || raw.startsWith("list-") || Object.hasOwn(PM_READ_ROW_CONTRACTS, raw)
     ? raw
     : resolvePmCommandOperation(command).split(/\s+/u, 1)[0]!;
+}
+
+/**
+ * Whether a result is the read its row declaration describes: it carries one of
+ * the root's sentinel keys, and a package-catalog result is one the catalog
+ * action produced. Other package actions share the details envelope, but only
+ * the catalog's rows sit at details.packages, whatever command name the result
+ * is finalized under (pm-pe2llr).
+ */
+function isDeclaredReadResult(rootCommand: string, result: Record<string, unknown>): boolean {
+  const sentinelKeys = READ_RESULT_SENTINEL_KEYS[rootCommand];
+  if (sentinelKeys === undefined || !sentinelKeys.some((key) => Object.hasOwn(result, key))) return false;
+  return rootCommand !== "package-catalog" || result.action === "catalog";
 }
 
 /** Resolve one command's canonical row collection declaration. */
@@ -405,10 +431,7 @@ export function resolveReadRowContract(
       >
     >
   )[rootCommand];
-  const sentinelKeys = READ_RESULT_SENTINEL_KEYS[rootCommand];
-  return declaration === undefined ||
-    sentinelKeys === undefined ||
-    !sentinelKeys.some((key) => Object.hasOwn(result, key))
+  return declaration === undefined || !isDeclaredReadResult(rootCommand, result)
     ? undefined
     : (() => {
         const rowKeys = declaration.row_keys.filter((key) => {
