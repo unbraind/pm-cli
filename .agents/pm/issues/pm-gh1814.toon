@@ -1,0 +1,21 @@
+id: pm-gh1814
+title: "GH-1814: extension read-surface refusals should name the read_output remedy for package authors"
+description: "GitHub issue #1814 (opened by the maintainer 2026-12-02). Since 2026.11.27 the host refuses universal output controls on any command that is not a read surface (read_output_surface_unsupported, exit 2; contract from #1769). For an extension command the refusal only says the command is not a read surface, so neither the agent nor the package author can tell a command that really mutates from one whose extension never declared read_output, and the refusal carries no author-facing recovery. On 2026-12-02 the toolchain bump to 2026.11.27/11.28 turned three published extensions (pm-glossary, pm-case, pm-unit) red on their native harness tests, each needing an investigation to find the one-line read_output declaration documented deep in docs/READ_OUTPUT_CONTRACTS.md. Proposal from the issue: when the refused command comes from an extension, say so and add author-facing recovery in details (extension package, declared_read_output false, a hint to declare read_output if the command only reads); and have pm extension doctor or the extension test harness report commands that declare no read_output yet perform no tracker mutation during harness runs. Related: pm-extension-read-output-controls (closed) introduced the declaration, pm-bmov36 covers package-alias read admission."
+type: Issue
+status: open
+priority: 2
+tags[5]: extensions,"gh:1814",read-output,refusals,sdk
+created_at: "2026-12-03T02:19:55.021Z"
+updated_at: "2026-12-03T02:19:55.021Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "A read_output_surface_unsupported refusal for an extension command names the owning package, states that no read_output was declared, and carries an author-facing recovery hint pointing at the declaration; agent-facing text stays short; the extension doctor or test harness reports commands without read_output that performed no tracker mutation; specs cover a declared and an undeclared extension read"
+parent: pm-doxj
+risk: low
+confidence: medium
+expected_result: An extension command refused for read-output controls tells its author how to declare the read surface
+actual_result: "The refusal says only that the command is not a read surface, with no author recovery, so three extensions needed separate investigations after the toolchain bump"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-bmov36,related,"2026-12-03T02:19:55.021Z","harness:claude-code","cli:create:dep",detected
+  pm-extension-read-output-controls,related,"2026-12-03T02:19:55.021Z","harness:claude-code","cli:create:dep",detected
+body: ""
