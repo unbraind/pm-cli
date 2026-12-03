@@ -196,7 +196,7 @@ import {
 } from "./registration-helpers.js";
 import type { RuntimeExtensionActivationProbe } from "./runtime/activation.js";
 import { activationCommandMatchesProbe,buildBootstrapActivationProbe,buildRuntimeExtensionActivationScope,buildRuntimeExtensionFilterForProbe,collectActivationCommandCandidates,collectLeadingCommandArgs,collectParsedActivationCommandArgs,commandPathNeedsSearchExtensions,commandPathNeedsTemplateExtensions,discoveryNeedsActivationForProbe,extensionActivationCommands,extensionCapabilities,extensionNeedsActivationForProbe,extensionProvidesTemplatesRuntime,hasAnyCapability,hasGlobalExtensionContributions,matchesStaticExtensionCommand,probeUsesAnyFlag,resolveStaticExtensionActivationDecision } from "./runtime/activation.js";
-import { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation } from "./runtime/invocation-options.js";
+import { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation } from "./runtime/invocation-options.js";
 import type { CoreCommandRegistrationSelection } from "./runtime/selection.js";
 import { LIST_QUERY_COMMAND_NAMES,enforceExplicitRetryForFlagTypos,invocationRequestsVersion,isStaticExtensionInventoryInvocation,resolveStructuredMutationPreviewInvocation,resolveCoreCommandRegistrationSelection,shouldAttachRichHelpTextForInvocation,shouldRegisterDynamicExtensionPaths,shouldRegisterRuntimeSchemaFlags } from "./runtime/selection.js";
 import { currentInvocationLegacyActionPath, recordInvocationLegacyAction, recordInvocationPromotions } from "./runtime/invocation-rewrites.js";
@@ -1272,8 +1272,6 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
         maybePrintExtensionProfileWarnings(globalOptions.profile, "parser_warnings", parserOverride.warnings);
         commandArgs = parserOverride.context.args;
         commandOptions = parserOverride.context.options;
-        // The final-dispatch pass may add a write the first pass did not (PR #1815 review).
-        admitCliReadOutputOptions(commandPath, commandOptions, commandArgs, actionCommand.optsWithGlobals() as Record<string, unknown>);
         copyReadOutputInvocationProvenance(actionCommand, commandOptions);
         globalOptions = parserOverride.context.global;
         assertGuardedDispatchUnchanged(dispatchInput, { args: commandArgs, path: globalOptions.path }, commandOptions);
@@ -1292,6 +1290,11 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
         setResolvedGlobalOptions(actionCommand, globalOptions);
         syncCommanderActionArgs(actionCommand, actionArgs, commandArgs);
         syncCommanderActionOptions(actionCommand, commandOptions);
+        // The final-dispatch pass may add a write the first pass did not, and the handler receives Commander's
+        // options after synchronization, which keep a key the override omitted (a preflight write flag). Admission
+        // and finalization judge that view, before anything is written (PR #1815 review).
+        recordCliHandlerReadOptions(commandOptions, actionCommand.opts());
+        admitCliReadOutputOptions(commandPath, commandOptions, commandArgs, actionCommand.optsWithGlobals() as Record<string, unknown>);
         setActiveCommandResult(undefined);
         setActiveCommandContext({
           command: commandPath,

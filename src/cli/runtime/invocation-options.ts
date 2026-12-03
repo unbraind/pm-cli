@@ -44,6 +44,8 @@ import {
 } from "../registration-helpers.js";
 
 const READ_OUTPUT_INVOCATION_PROVENANCE = Symbol.for("pm.readOutputInvocationProvenance");
+/** The key cliReadOutputOptions reads the handler's post-synchronization options under (sdk/read-output/provenance). */
+const CLI_HANDLER_READ_OPTIONS = Symbol.for("pm.cliHandlerReadOptions");
 
 /** Root-only host flags by the option key Commander delivers them under; extension commands never inherit them. */
 const ROOT_ONLY_FLAG_BY_OPTION_KEY: ReadonlyMap<string, string> = new Map(
@@ -58,6 +60,16 @@ function copyReadOutputInvocationProvenance(source: object, target: object): voi
   if (provenance !== undefined) {
     Reflect.set(target, READ_OUTPUT_INVOCATION_PROVENANCE, provenance);
   }
+}
+
+/**
+ * Record the options the handler receives after Commander synchronization on
+ * the command options, hidden from extensions, so read-output admission and
+ * output finalization judge a key an override omitted that Commander still
+ * hands the handler.
+ */
+function recordCliHandlerReadOptions(commandOptions: Record<string, unknown>, handlerOptions: Record<string, unknown>): void {
+  Reflect.set(commandOptions, CLI_HANDLER_READ_OPTIONS, { ...handlerOptions });
 }
 
 /** Record the exact compatibility flags present in the raw CLI invocation. */
@@ -496,4 +508,4 @@ function validateDynamicExtensionCommandInvocation(
   validateDynamicExtensionCommandOptions(descriptor, options, extensionFlagDefinitions);
 }
 
-export { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation };
+export { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation };

@@ -634,6 +634,16 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     await symlink(second, pmRoot);
     expect(await fingerprintTrackerState(first)).toBe(await fingerprintTrackerState(second));
     expect(await fingerprintTrackerState(pmRoot)).not.toBe(before);
+    // A root link whose target is unavailable still counts by its target, so relinking between two missing
+    // locations is a change, while a missing plain path stays empty.
+    await rm(pmRoot);
+    await symlink(path.join(linkParent, "unmounted-a"), pmRoot);
+    const dangling = await fingerprintTrackerState(pmRoot);
+    expect(dangling).toBe(`./->${path.join(linkParent, "unmounted-a")}`);
+    await rm(pmRoot);
+    await symlink(path.join(linkParent, "unmounted-b"), pmRoot);
+    expect(await fingerprintTrackerState(pmRoot)).not.toBe(dangling);
+    expect(await fingerprintTrackerState(path.join(linkParent, "absent"))).toBe("");
   });
 
   it.skipIf(process.platform === "win32")("fingerprints a link at a cache path, which only a regular file there escapes", async () => {

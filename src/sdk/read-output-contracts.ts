@@ -95,6 +95,7 @@ import type { OutputOmissionReceipt } from "./output-projection.js";
 export type { PmReadOutputSessionResult } from "./read-output/session-result.js";
 export type { PmReadOutputProducerContinuation } from "./context-intent-contracts.js";
 import {
+  CLI_HANDLER_READ_OPTIONS,
   READ_OUTPUT_INVOCATION_PROVENANCE,
   type PmReadOutputInvocationProvenance,
 } from "./read-output/provenance.js";
@@ -754,17 +755,22 @@ export function readCliLifecycleWriteFlag(options: Readonly<Record<string, unkno
  * ({@link annotationPositionalMutationOptions}), a lifecycle write flag in
  * every spelling the `package`/`extension` handlers accept, and the bare
  * `files` command's linked-file branch, since its handler never reads
- * `discover` or `lookupPath`. CLI admission (on the typed invocation and after
- * each parser-override pass) and CLI output finalization both call this, so
- * they judge one invocation alike, including options an extension parser
+ * `discover` or `lookupPath`. Keys the CLI recorded as the handler's
+ * post-synchronization options (a key an override omitted stays in Commander)
+ * sit beneath the caller's own. CLI admission (on the typed invocation and
+ * after each parser-override pass) and CLI output finalization both call
+ * this, so they judge one invocation alike, including options an extension
  * override supplied.
  */
 export function cliReadOutputOptions(commandPath: string, options: Readonly<Record<string, unknown>>, positionalArgs: readonly unknown[]): Record<string, unknown> {
   const operation = resolvePmHistoryOperation(commandPath.trim().toLowerCase());
+  // The options the handler receives after Commander synchronization, beneath the override's own keys.
+  const handler: unknown = Reflect.get(options, CLI_HANDLER_READ_OPTIONS);
+  const received = { ...(isRecord(handler) ? handler : {}), ...options };
   return {
-    ...options,
+    ...received,
     ...(CLI_LIFECYCLE_ROOTS.has(operation.split(" ")[0]!)
-      ? { fixManagedState: readCliLifecycleWriteFlag(options, "fixManagedState"), install: readCliLifecycleWriteFlag(options, "install") }
+      ? { fixManagedState: readCliLifecycleWriteFlag(received, "fixManagedState"), install: readCliLifecycleWriteFlag(received, "install") }
       : {}),
     ...(operation === "files" ? { discover: undefined, lookupPath: undefined } : {}),
     ...annotationPositionalMutationOptions(commandPath, positionalArgs),

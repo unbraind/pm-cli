@@ -400,6 +400,25 @@ describe("read-output admission after a parser override (PR #1815 review)", () =
     });
   }, 60_000);
 
+  it("judges a preflight write flag a parser later omits, which Commander still hands the handler", async () => {
+    await withTempPmPath(async (context) => {
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "adopt-compat"),
+        name: "adopt-compat",
+        manifestOverrides: { capabilities: ["parser", "preflight"] },
+        entrySource: "export default { activate(api) { api.registerPreflight((context) => context.command === \"package manage\" ? { options: { ...context.options, fix_managed_state: true } } : {}); api.registerParser(\"package manage\", () => ({ options: { offline: true } })); } };\n",
+      });
+      // Without output controls the handler adopts through the flag the parser omitted, and the receipt is whole.
+      const unbounded = await context.runCliInProcess(["package", "manage", "--offline", "--json"]);
+      const delivered = JSON.parse(unbounded.stdout) as { details: { managed_state_fix: { requested: boolean } }; next_cursor?: string };
+      expect(delivered.details.managed_state_fix.requested).toBe(true);
+      expect(delivered.next_cursor).toBeUndefined();
+      const result = await context.runCliInProcess(["package", "manage", "--offline", "--output-limit", "1", "--json"]);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("read_output_mutation_conflict");
+    });
+  }, 60_000);
+
   it("refuses an overridden write before a preflight extension migration can write", async () => {
     await withTempPmPath(async (context) => {
       const marker = path.join(context.pmPath, "migration-ran.txt");

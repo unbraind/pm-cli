@@ -4,6 +4,7 @@
  * them, including options an extension parser override supplied.
  */
 import { describe, expect, it } from "vitest";
+import { recordCliHandlerReadOptions } from "../../../../src/cli/runtime/invocation-options.js";
 import { CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS, cliReadOutputOptions, readCliLifecycleWriteFlag, validateReadOutputOptions } from "../../../../src/sdk/read-output-contracts.js";
 
 const conflict = expect.objectContaining({ context: expect.objectContaining({ code: "read_output_mutation_conflict" }) });
@@ -35,5 +36,24 @@ describe("cliReadOutputOptions", () => {
   it("folds positional annotation text as an add", () => {
     expect(cliReadOutputOptions("comments", {}, ["pm-a", "text"])).toEqual({ add: "text" });
     expect(cliReadOutputOptions("comments", {}, ["pm-a"])).toEqual({});
+  });
+
+  it("judges the handler's recorded post-synchronization options beneath the caller's own", () => {
+    const options: Record<string, unknown> = { offline: true };
+    Reflect.set(options, Symbol.for("pm.cliHandlerReadOptions"), { offline: false, fix_managed_state: true });
+    expect(cliReadOutputOptions("package manage", options, [])).toMatchObject({ offline: true, fix_managed_state: true, fixManagedState: true });
+    expect(() => validateReadOutputOptions("package manage", { ...cliReadOutputOptions("package manage", options, []), outputLimit: 1 })).toThrow(conflict);
+    // A spread copy, as the active command context keeps it, carries the record.
+    expect(cliReadOutputOptions("package manage", { ...options }, [])).toMatchObject({ fixManagedState: true });
+  });
+
+  it("reads the view the CLI records after Commander synchronization, under the shared private key", () => {
+    const commandOptions: Record<string, unknown> = { offline: true };
+    const commander = { offline: true, fix_managed_state: true };
+    recordCliHandlerReadOptions(commandOptions, commander);
+    commander.fix_managed_state = false;
+    // A snapshot: later Commander changes do not leak in, and extensions see no new string key.
+    expect(Object.keys(commandOptions)).toEqual(["offline"]);
+    expect(cliReadOutputOptions("package manage", commandOptions, [])).toMatchObject({ fixManagedState: true });
   });
 });

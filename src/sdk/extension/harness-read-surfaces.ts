@@ -128,10 +128,13 @@ export function trackerStateChanged(before: string, after: string): boolean {
  * fingerprints as the empty string.
  */
 export async function fingerprintTrackerState(pmRoot: string): Promise<string> {
-  if (pmRoot.length === 0 || !(await isDirectory(pmRoot))) return "";
-  // The root's own mode counts like any directory's, and a symlinked root's target counts, so retargeting the link
-  // to another tracker with identical contents is a change (PR #1815 review).
-  const rootLink = (await lstat(pmRoot)).isSymbolicLink() ? [`./->${await readlink(pmRoot)}`] : [];
+  if (pmRoot.length === 0) return "";
+  // A symlinked root's target counts, read before following the link, so retargeting it to another tracker with
+  // identical contents, or between two unavailable targets, is a change (PR #1815 review).
+  const rootStats = await lstat(pmRoot).catch(() => undefined);
+  const rootLink = rootStats?.isSymbolicLink() === true ? [`./->${await readlink(pmRoot)}`] : [];
+  if (!(await isDirectory(pmRoot))) return rootLink.join("\n");
+  // The root's own mode counts like any directory's.
   const entries = [await fingerprintDirectoryEntry(pmRoot, "."), ...rootLink, ...(await fingerprintDirectory(pmRoot, ""))];
   return entries.sort((left, right) => left.localeCompare(right)).join("\n");
 }
