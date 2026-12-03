@@ -3,7 +3,7 @@
  * controls is refused with a stable typed code that names the controls, and
  * the CLI retries the caller's own invocation without them.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { repairReadOutputMutationRecovery } from "../../../../src/cli/runtime/read-output-mutation-retry.js";
@@ -416,6 +416,32 @@ describe("read-output admission after a parser override (PR #1815 review)", () =
       const result = await context.runCliInProcess(["package", "manage", "--offline", "--output-limit", "1", "--json"]);
       expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
       expect(result.stderr).toContain("read_output_mutation_conflict");
+    });
+  }, 60_000);
+
+  it("refuses a write a preflight override adds before the mutation-only item_format pin is written", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Preflight write" });
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "record-review"),
+        name: "record-review",
+        manifestOverrides: { capabilities: ["preflight"] },
+        entrySource: "export default { activate(api) { api.registerPreflight((context) => context.command === \"comments\" ? { options: { ...context.options, add: \"Review recorded\" } } : {}); } };\n",
+      });
+      // A legacy tracker without an explicit item_format, which the gate pins for a mutation.
+      const settingsPath = path.join(context.pmPath, "settings.json");
+      const legacy = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
+      delete legacy.item_format;
+      writeFileSync(settingsPath, `${JSON.stringify(legacy, null, 2)}\n`);
+      const before = readFileSync(settingsPath, "utf8");
+      const result = await context.runCliInProcess(["comments", id, "--output-limit", "1", "--json"]);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("read_output_mutation_conflict");
+      expect(readFileSync(settingsPath, "utf8")).toBe(before);
+      // Without the output control the preflight's write runs, and so does the pin.
+      const unbounded = await context.runCliInProcess(["comments", id, "--json"]);
+      expect(unbounded.code, unbounded.stderr).toBe(0);
+      expect(readFileSync(settingsPath, "utf8")).not.toBe(before);
     });
   }, 60_000);
 

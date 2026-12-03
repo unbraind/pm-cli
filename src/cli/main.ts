@@ -1202,10 +1202,10 @@ function resolveCommandRefusalListing(
  * Read-output admission for one CLI invocation: the command's options beside
  * the output controls the user typed (read from the raw globals) and any
  * positional annotation write. It runs on the typed options and positionals,
- * and again on the options and positionals each parser override pass hands
- * the handler (the preparation pass and the final-dispatch pass), so a write
- * an override adds, as an option or as positional text, is refused as a typed
- * one is.
+ * and again after each extension override (the preparation parser pass, the
+ * preflight override before the mutation-only write gates, and the
+ * final-dispatch parser pass), so a write an override adds, as an option or as
+ * positional text, is refused as a typed one is, before anything is written.
  */
 function admitCliReadOutputOptions(
   commandPath: string,
@@ -1682,6 +1682,10 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     copyReadOutputInvocationProvenance(actionCommand, commandOptions);
     globalOptions = preflightOverride.context.global;
     syncCommanderActionOptions(actionCommand, commandOptions);
+    // A preflight override may add a write the mutation-only gates below act on (the item_format pin), so the
+    // synchronized view is judged before them (Codex review round 19 of PR #1815).
+    recordCliHandlerReadOptions(commandOptions, actionCommand.opts());
+    admitCliReadOutputOptions(commandPath, commandOptions, commandArgs, rawGlobalOptions);
     const preflightDecision = preflightOverride.decision;
 
     await enforceItemFormatWriteGateAndPreflightMigration(commandPath, commandOptions, runtimeExtensions.pmRoot, preflightDecision);
