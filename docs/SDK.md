@@ -3198,8 +3198,8 @@ shards, the metadata query index, context signals and usage, the history drift
 cache, event index and stream summary, the graph query cache, and the package
 update observations an online `package manage` records) and installed
 `node_modules` and `.git` trees. A directory counts by its presence and
-permission bits (never its timestamps), so creating an empty directory or
-changing a directory's mode counts; only the `runtime/` directory's own entry
+permission bits (never its timestamps), the tracker root included, so creating
+an empty directory or changing a directory's mode counts; only the `runtime/` directory's own entry
 is exempt, because reads create it for their caches. A symbolic link is
 identified by its target as well as by what it reaches, so retargeting it
 counts. A tracker file
@@ -3211,9 +3211,10 @@ the rest of `runtime/` (workspace snapshots, a saved graph audit baseline,
 session state), so a cache missing from that list can only hide a reader,
 never report a writer; `findUndeclaredReadSurfaces`
 returns the same findings as data. The harness observes `pmRoot`, or, when a
-test passes none, the tracker an explicit `global.path` selects (a handler that
-forwards `context.global` to an SDK writer changes that one); with neither, it
-observes no tracker. A successful run counts as evidence only
+test passes none, the tracker an explicit `global.path` or a non-blank
+`PM_PATH` selects, as the SDK resolves them (a handler that forwards
+`context.global` to an SDK writer changes that one); with none of them, it
+observes no tracker and never discovers the workspace's own. A successful run counts as evidence only
 when the harness built the command's SDK from `pmRoot`, or when no SDK was
 available. A run that changed the tracker clears the command whoever built the
 SDK, even when the handler then failed or threw; a failed run that wrote

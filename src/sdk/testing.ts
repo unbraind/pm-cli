@@ -1236,14 +1236,15 @@ export async function runRegisteredCommandForTest(
 
 /**
  * The tracker a run can write: `pmRoot`, or else the tracker an explicit
- * `global.path` selects, since a handler that forwards `context.global` to an
- * SDK writer changes that one. With neither, no tracker is observed; the
+ * `global.path` or a non-blank `PM_PATH` selects, as the SDK resolves them, so
+ * a handler that forwards `context.global` to an SDK writer is observed on
+ * the tracker it changes. With none of them, no tracker is observed; the
  * workspace's own tracker is never fingerprinted by discovery.
  */
 function observedTrackerRoot(context: CommandHandlerContext): string {
   if (context.pm_root.length > 0) return context.pm_root;
-  const selected = context.global.path;
-  return typeof selected === "string" && selected.trim().length > 0 ? resolvePmRoot(process.cwd(), selected) : "";
+  const selected = [context.global.path, process.env.PM_PATH].find((value) => typeof value === "string" && value.trim().length > 0);
+  return selected === undefined ? "" : resolvePmRoot(process.cwd(), selected);
 }
 
 /**

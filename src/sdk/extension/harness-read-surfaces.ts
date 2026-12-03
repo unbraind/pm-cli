@@ -95,12 +95,14 @@ const READ_SCRATCH_DIRECTORY = "runtime";
  * tracker root except the caches reads maintain themselves and installed
  * dependency trees. Item files, history and relationship streams, settings,
  * plans, snapshots and saved baselines are therefore all covered, whatever SDK
- * call or direct file write changed them. An empty tracker root, or a missing
- * one, fingerprints as the empty string.
+ * call or direct file write changed them. The root contributes its own
+ * permission bits; a missing root, or one that is not a directory,
+ * fingerprints as the empty string.
  */
 export async function fingerprintTrackerState(pmRoot: string): Promise<string> {
-  if (pmRoot.length === 0) return "";
-  const entries = await fingerprintDirectory(pmRoot, "");
+  if (pmRoot.length === 0 || !(await isDirectory(pmRoot))) return "";
+  // The root's own mode counts like any directory's.
+  const entries = [await fingerprintDirectoryEntry(pmRoot, "."), ...(await fingerprintDirectory(pmRoot, ""))];
   return entries.sort((left, right) => left.localeCompare(right)).join("\n");
 }
 
@@ -125,6 +127,15 @@ async function fingerprintDirectory(pmRoot: string, relative: string): Promise<s
     return [await fingerprintEntry(path.join(pmRoot, child), child, entry)];
   }));
   return nested.flat();
+}
+
+/** Whether a path is an existing directory (a missing root fingerprints as the empty string). */
+async function isDirectory(absolute: string): Promise<boolean> {
+  try {
+    return (await stat(absolute)).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /**

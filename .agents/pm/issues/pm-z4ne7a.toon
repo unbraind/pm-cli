@@ -1,0 +1,19 @@
+id: pm-z4ne7a
+title: "Typed PmClient read helpers type an outputInclude projection as the full result, so projected fields type-check and throw"
+description: "Typed PmClient read helpers type an outputInclude projection as the full result. PmReadOutputResultFor (src/sdk/read-output-contracts.ts) models outputSession, outputBudget, outputCursor and producer continuations, but has no outputInclude branch. A projected call is therefore typed as the unprojected result for every typed read helper: list, get, context, search and, since PR #1815, packageManage.\n\nVerified by Codex review round 10 on PR #1815: PmClient.packageManage and the standalone packageManage, called with { offline: true, outputInclude: \"scope\" }, return only scope and read_output, yet their signatures guarantee details, roots and warnings. result.warnings.length type-checks and throws at runtime. The same holds for client.list({ outputInclude: \"id\" }) and the other typed reads, because they share the type.\n\nFix direction: give PmReadOutputResultFor an outputInclude branch that yields a projected envelope type, in which the selected fields are optional or the type is narrowed by the literal selector, plus read_output metadata. Unprojected calls keep the full result type. Record the change through the SDK surface snapshot as a classified breaking or additive change, as appropriate."
+type: Issue
+status: open
+priority: 3
+tags[3]: read-output,sdk,typing
+created_at: "2026-12-03T14:41:51.608Z"
+updated_at: "2026-12-03T14:41:51.608Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "PmReadOutputResultFor has an outputInclude branch covering every typed read helper (list, get, context, search, packageManage); A type test proves a projected packageManage result does not expose warnings or details as required, and an unprojected call still does; The SDK surface snapshot classifies the change"
+parent: pm-doxj
+risk: medium
+confidence: high
+expected_result: "A typed read helper called with outputInclude returns a type that marks unselected envelope fields as absent or optional, so result.warnings.length on a scope-only projection is a type error; unprojected calls keep the full result type"
+dependencies[1]{id,kind,created_at,source_kind,author_source}:
+  pm-bmov36,discovered_from,"2026-12-03T14:41:51.608Z","cli:create:dep",detected
+body: ""

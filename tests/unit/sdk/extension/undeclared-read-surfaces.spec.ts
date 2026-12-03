@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { appendFile, chmod, mkdir, mkdtemp, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   activateExtensionForTest,
   assertNoUndeclaredReadSurfaces,
@@ -238,14 +238,19 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     expect(await fingerprintTrackerState("")).toBe("");
     const bare = await mkdtemp(path.join(os.tmpdir(), "pm-undeclared-bare-"));
     roots.push(bare);
-    expect(await fingerprintTrackerState(bare)).toBe("");
+    // An empty root contributes only its own permission bits.
+    expect(await fingerprintTrackerState(bare)).toMatch(/^\.\/:[0-7]+$/u);
     // An absent root, or one that is a file (ENOTDIR), is absent rather than unobserved.
     expect(await fingerprintTrackerState(path.join(bare, "missing"))).toBe("");
     await writeFile(path.join(bare, "plain"), "x");
     expect(await fingerprintTrackerState(path.join(bare, "plain", "pm"))).toBe("");
     const pmRoot = await scratchTracker();
     const before = await fingerprintTrackerState(pmRoot);
-    expect(before.split("\n")).toEqual([expect.stringMatching(/^history\/:[0-7]+$/u), expect.stringMatching(/^history\/pm-seed\.jsonl:[0-9a-f]{64}:[0-7]+$/u)]);
+    expect(before.split("\n")).toEqual([
+      expect.stringMatching(/^\.\/:[0-7]+$/u),
+      expect.stringMatching(/^history\/:[0-7]+$/u),
+      expect.stringMatching(/^history\/pm-seed\.jsonl:[0-9a-f]{64}:[0-7]+$/u),
+    ]);
     await appendFile(path.join(pmRoot, "history", "pm-seed.jsonl"), "{}\n");
     expect(await fingerprintTrackerState(pmRoot)).not.toBe(before);
   });
@@ -383,8 +388,15 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     const hardened = await fingerprintTrackerState(pmRoot);
     expect(hardened).not.toBe(before);
     await chmod(directory, 0o700);
-    expect(await fingerprintTrackerState(pmRoot)).not.toBe(hardened);
+    const narrowed = await fingerprintTrackerState(pmRoot);
+    expect(narrowed).not.toBe(hardened);
     await chmod(directory, 0o755);
+    // The tracker root's own mode counts the same way.
+    await chmod(pmRoot, 0o755);
+    const rooted = await fingerprintTrackerState(pmRoot);
+    await chmod(pmRoot, 0o700);
+    expect(await fingerprintTrackerState(pmRoot)).not.toBe(rooted);
+    await chmod(pmRoot, 0o755);
   });
 
   it("counts creating an empty directory as a change, except the runtime directory reads create", async () => {
@@ -416,6 +428,23 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     await runRegisteredCommandForTest(activation.commands, { command: "glossary stamp", global: { path: pmRoot } });
     // The writer is seen through global.path; the reader still is one.
     expect(findUndeclaredReadSurfaces(activation.commands).map((finding) => finding.command)).toEqual(["glossary peek"]);
+    // A tracker selected only through PM_PATH is observed the same way.
+    const viaEnv = await activate((api) => {
+      api.registerCommand({
+        name: "glossary stamp",
+        run: async () => {
+          await appendFile(path.join(String(process.env.PM_PATH), "history", "pm-seed.jsonl"), "{}\n");
+          return { ok: true };
+        },
+      });
+    });
+    vi.stubEnv("PM_PATH", pmRoot);
+    try {
+      await runRegisteredCommandForTest(viaEnv.commands, { command: "glossary stamp" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(findUndeclaredReadSurfaces(viaEnv.commands)).toEqual([]);
   });
 
   it("counts a same-length rewrite that keeps its modification time as a change", async () => {
