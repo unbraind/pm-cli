@@ -27,7 +27,7 @@ import { PM_TOOL_ACTION_PARAMETER_CONTRACTS, pmToolActionNestedOptionKeys } from
 import { normalizeActionName, SDK_ACTION_ALIASES } from "./runtime-action-aliases.js";
 
 export { normalizeActionName };
-import { resolveDispatchedLifecycleAction } from "./extension/lifecycle-action.js";
+import { EXTENSION_ACTION_FLAG_SELECTORS, resolveDispatchedLifecycleAction } from "./extension/lifecycle-action.js";
 import { dispatchedLifecycleOptions } from "./read-output/surfaces.js";
 import type { PmToolAction } from "./cli-contracts/enum-contracts.js";
 import { canonicalLifecycleAliasOptions, lifecycleAliasPublishedKeys, snakeCaseOptionKey } from "./cli-contracts/lifecycle-alias-contracts.js";
@@ -400,6 +400,8 @@ function declaredContractActionOptionKeys(action: string): readonly string[] {
 
 /** The lifecycle actions whose handler reads only its options and the target operand. */
 const LIFECYCLE_ACTIONS: ReadonlySet<string> = new Set(["extension", "package"]);
+/** The boolean flags that select a lifecycle verb, read by every extension and package call. */
+const LIFECYCLE_SELECTOR_FLAGS: readonly string[] = EXTENSION_ACTION_FLAG_SELECTORS.map(([flag]) => flag);
 
 /**
  * The options a lifecycle alias dispatches with, beneath the alias's own
@@ -433,7 +435,8 @@ export function lifecycleAliasOptions(
  * key ineffective, and never accepts one dispatch ignores (pm-yjjo4l): the
  * snake_case spelling of each key the invoked alias publishes
  * (`fix_managed_state`), the only spellings {@link lifecycleAliasOptions}
- * renames; the family root's selectors, which the handler reads; and the keys
+ * renames; the shared lifecycle selector flags (`manage`, `doctor`, …), which
+ * the handler reads, but no other key of the family root's contract; and the keys
  * of the alias for the verb the call dispatches after caller overrides
  * (`extension-doctor` with `{ doctor: false, manage: true }` runs as
  * `extension-manage`, and the root `package` with `manage: true` as
@@ -448,8 +451,7 @@ export function lifecycleAliasHonouredOptionKeys(action: string, args: Record<st
   if (!LIFECYCLE_ACTIONS.has(root)) return [];
   const verb = resolveDispatchedLifecycleAction(readRuntimeTarget(args, nested), dispatchedLifecycleOptions(action, nested));
   const verbKeys = verb === undefined ? [] : (pmToolActionNestedOptionKeys(`${root}-${verb}`) ?? []);
-  // Both lifecycle roots publish a contract, so the root's keys are always defined.
-  return [...lifecycleAliasPublishedKeys(action).map(snakeCaseOptionKey), ...pmToolActionNestedOptionKeys(root)!, ...verbKeys];
+  return [...lifecycleAliasPublishedKeys(action).map(snakeCaseOptionKey), ...LIFECYCLE_SELECTOR_FLAGS, ...verbKeys];
 }
 
 /** Annotation, linked-artifact and linked-test actions whose handlers read only camelCase option keys. */

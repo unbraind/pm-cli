@@ -92,18 +92,20 @@ const SKIPPED_DIRECTORY_NAMES: ReadonlySet<string> = new Set(["node_modules", ".
 /** The tracker-relative directory reads create for the caches they maintain; creating it is not a write, its mode and contents are judged. */
 const READ_SCRATCH_DIRECTORY = "runtime";
 const READ_SCRATCH_ENTRY_PREFIX = `${READ_SCRATCH_DIRECTORY}/:`;
+/** The entry of a `runtime/` directory the harness read successfully: its mode, never an unobserved marker. */
+const READ_SCRATCH_ENTRY = new RegExp(`^${READ_SCRATCH_DIRECTORY}/:[0-7]+$`, "u");
 
 /**
  * Whether a run changed the tracker, given its fingerprints before and after.
  * A run that only creates `runtime/` (reads do, for the caches they maintain)
  * has not changed it; a change to an existing `runtime/`'s mode, its removal,
- * and anything inside it still count.
+ * anything inside it, and a new `runtime/` the harness cannot read still count.
  */
 export function trackerStateChanged(before: string, after: string): boolean {
   if (before === after) return false;
   const scratchBefore = before.split("\n").some((line) => line.startsWith(READ_SCRATCH_ENTRY_PREFIX));
   if (scratchBefore) return true;
-  return after.split("\n").filter((line) => !line.startsWith(READ_SCRATCH_ENTRY_PREFIX)).join("\n") !== before;
+  return after.split("\n").filter((line) => !READ_SCRATCH_ENTRY.test(line)).join("\n") !== before;
 }
 
 /**

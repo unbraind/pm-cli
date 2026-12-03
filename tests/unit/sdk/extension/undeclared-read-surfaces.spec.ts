@@ -20,6 +20,7 @@ import { fingerprintTrackerState, recordReadSurfaceRun, trackerStateChanged } fr
 import { validateReadOutputOptions } from "../../../../src/sdk/read-output-contracts.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 import { setActiveExtensionRegistrations } from "../../../../src/core/extensions/index.js";
+import { resolvePmRoot } from "../../../../src/core/store/paths.js";
 import type { ExtensionApi, ExtensionCommandRegistry } from "../../../../src/core/extensions/extension-types.js";
 
 const roots: string[] = [];
@@ -443,6 +444,12 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     expect(trackerStateChanged(withRuntime, await fingerprintTrackerState(pmRoot))).toBe(true);
   });
 
+  it("ignores only a readable new runtime directory, never an unobserved one", () => {
+    expect(trackerStateChanged("./:755", "./:755\nruntime/:755")).toBe(false);
+    expect(trackerStateChanged("./:755", "./:755\nruntime/:unobserved:5f0c")).toBe(true);
+    expect(trackerStateChanged("./:755", "./:755\nruntime/:755\nruntime/session.json:ab:644")).toBe(true);
+  });
+
   it.skipIf(process.platform === "win32")("counts a mode change to an existing runtime directory as a change", async () => {
     const pmRoot = await scratchTracker();
     await mkdir(path.join(pmRoot, "runtime"));
@@ -451,6 +458,52 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     expect(trackerStateChanged(before, await fingerprintTrackerState(pmRoot))).toBe(false);
     await chmod(path.join(pmRoot, "runtime"), 0o700);
     expect(trackerStateChanged(before, await fingerprintTrackerState(pmRoot))).toBe(true);
+  });
+
+  it("fingerprints the tracker a padded pmRoot resolves to, and treats a blank pmRoot as none", async () => {
+    const pmRoot = await scratchTracker();
+    const activation = await activate((api) => {
+      // Resolves its tracker as the SDK resolves an explicit root, then writes to it.
+      api.registerCommand({
+        name: "glossary stamp",
+        run: async (context) => {
+          await appendFile(path.join(resolvePmRoot(process.cwd(), context.pm_root), "history", "pm-seed.jsonl"), "{}\n");
+          return { ok: true };
+        },
+      });
+      api.registerCommand({ name: "glossary peek", run: () => ({ terms: [] }) });
+    });
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary stamp", pmRoot: ` ${pmRoot} ` });
+    expect(findUndeclaredReadSurfaces(activation.commands)).toEqual([]);
+    vi.stubEnv("PM_PATH", "");
+    try {
+      await runRegisteredCommandForTest(activation.commands, { command: "glossary peek", pmRoot: "   " });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    // A blank pmRoot observes no tracker, so the run is inconclusive.
+    expect(findUndeclaredReadSurfaces(activation.commands)).toEqual([]);
+  });
+
+  it("treats a run whose pmRoot and global.path name different trackers as unobserved", async () => {
+    const fingerprinted = await scratchTracker();
+    const other = await scratchTracker();
+    const activation = await activate((api) => {
+      api.registerCommand({
+        name: "glossary stamp",
+        run: async (context) => {
+          await appendFile(path.join(String(context.global.path), "history", "pm-seed.jsonl"), "{}\n");
+          return { ok: true };
+        },
+      });
+      api.registerCommand({ name: "glossary peek", run: () => ({ terms: [] }) });
+    });
+    // The write lands in the global.path tracker the harness does not fingerprint, so the run is inconclusive.
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary stamp", pmRoot: fingerprinted, global: { path: other } });
+    expect(findUndeclaredReadSurfaces(activation.commands)).toEqual([]);
+    // Selectors that name one tracker keep a run eligible.
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary peek", pmRoot: fingerprinted, global: { path: fingerprinted } });
+    expect(findUndeclaredReadSurfaces(activation.commands).map((finding) => finding.command)).toEqual(["glossary peek"]);
   });
 
   it("observes the tracker an explicit global.path selects when no pmRoot is given", async () => {

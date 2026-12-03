@@ -288,6 +288,12 @@ describe("mcp nested option-key validation (pm-upi0)", () => {
     expect(detect("pm_run", "package", { target: "catalog", options: { outputLimit: 1 } })).toEqual([]);
     expect(detect("pm_run", "package", { options: { outputLimit: 1 } })).toEqual([expect.stringContaining('"outputLimit"')]);
     expect(detect("pm_run", "list", { options: { manage: true } })).toHaveLength(1);
+    // Only the selector flags join from the family root: keys the dispatched verb ignores are still warned.
+    expect(detect("pm_run", "package-catalog", { options: { github: "example/extension", ref: "dev", outputLimit: 1 } })).toEqual([
+      expect.stringContaining('"github"'),
+      expect.stringContaining('"ref"'),
+    ]);
+    expect(detect("pm_run", "package-catalog", { options: { catalog: true, migrate: false, outputLimit: 1 } })).toEqual([]);
     // Only the invoked alias's snake_case spellings are renamed by dispatch, so another verb's are still warned.
     expect(detect("pm_run", "package-explore", { options: { explore: false, manage: true, fix_managed_state: true } })).toEqual([expect.stringContaining('"fix_managed_state"')]);
     expect(detect("pm_run", "package-explore", { options: { explore: false, manage: true, fixManagedState: true } })).toEqual([]);

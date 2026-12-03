@@ -120,7 +120,9 @@ parameter an alias's strict contract publishes, such as `fixManagedState`,
 `runtimeProbe` or `github`, is hoisted from its flat form, and a
 nested option in either spelling wins: a nested snake_case key such as
 `fix_managed_state` is renamed to the camelCase key the handler reads. The
-MCP unknown-option warning also accepts the family root's selectors and the
+MCP unknown-option warning also accepts the shared lifecycle selector flags
+(`manage`, `doctor`, `migrate`, …), but no other key of the family root's
+contract (a `package-catalog` call is still warned about `github`), and the
 keys of the verb a call dispatches after overrides, for a dashed alias and for
 the root `extension` or `package` action alike (`package` with `manage: true`
 accepts `outputLimit`; a call that dispatches `explore` is still warned). Only

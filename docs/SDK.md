@@ -3201,7 +3201,8 @@ update observations an online `package manage` records) and installed
 permission bits (never its timestamps), the tracker root included, so creating
 an empty directory or changing a directory's mode counts. Only creating the
 `runtime/` directory is exempt, because reads create it for their caches;
-changing an existing `runtime/` directory's mode, or removing it, counts. A symbolic link is
+changing an existing `runtime/` directory's mode, removing it, or creating
+one the harness cannot read counts. A symbolic link is
 identified by its target as well as by what it reaches, so retargeting it
 counts. A tracker file
 or directory the harness cannot read, and any entry that is neither a file nor
@@ -3211,7 +3212,9 @@ exists is reported as a reader. Everything else counts, including
 the rest of `runtime/` (workspace snapshots, a saved graph audit baseline,
 session state), so a cache missing from that list can only hide a reader,
 never report a writer; `findUndeclaredReadSurfaces`
-returns the same findings as data. The harness observes `pmRoot`, or, when a
+returns the same findings as data. `pmRoot` is trimmed as the SDK trims an
+explicit root, so a blank one selects no tracker; a run whose `pmRoot` and
+explicit `global.path` resolve to different trackers is unobserved. The harness observes `pmRoot`, or, when a
 test passes none, the tracker an explicit `global.path` or a non-blank
 `PM_PATH` selects, as the SDK resolves them (a handler that forwards
 `context.global` to an SDK writer changes that one); with none of them, it

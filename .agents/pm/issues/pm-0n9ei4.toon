@@ -1,0 +1,19 @@
+id: pm-0n9ei4
+title: SDK actions files-discover and files-lookup refuse universal read-output controls their CLI forms accept
+description: "The SDK actions files-discover and files-lookup refuse the universal read-output controls their CLI forms accept. validateReadOutputOptions(\"files-discover\", { outputLimit: 1 }) and the files-lookup equivalent throw read_output_surface_unsupported, and resolveReadOutputSurface returns undefined for both. The CLI path \"files discover\", and the files action itself, resolve to the files surface and are admitted. An SDK or MCP caller therefore cannot bound a discovery or lookup listing with outputLimit or outputBudget, although the same read through the CLI can be bounded.\n\nReported as pre-existing by Codex review round 13 on PR #1815, and verified against the source at that head. Fix direction: resolve the dashed SDK spellings to the files surface, with the route the action runs (files-discover is the discovery branch, so apply counts as its mutation; files-lookup is a pure read). Reuse resolveFilesActionRoute and dispatchedReadOptions so that admission, finalization and the handler keep judging one call alike."
+type: Issue
+status: open
+priority: 3
+tags[3]: files,read-output,sdk
+created_at: "2026-12-03T17:30:20.469Z"
+updated_at: "2026-12-03T17:30:32.194Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: resolveReadOutputSurface returns files for files-discover and files-lookup; files-discover with apply true is classified as a mutation by the shared hybrid predicate; files-lookup is always a read; A spec drives both SDK actions with outputLimit through runAction and through the public helpers
+parent: pm-doxj
+risk: low
+confidence: high
+expected_result: "validateReadOutputOptions and attachReadOutputContracts resolve files-discover and files-lookup to the files surface with the route each action runs, so outputLimit and outputBudget bound their listings through the SDK and MCP as they do through the CLI"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-bmov36,discovered_from,"2026-12-03T17:30:31.904Z","harness:claude-code","cli:update:dep",detected
+body: ""

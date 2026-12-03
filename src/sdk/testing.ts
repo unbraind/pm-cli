@@ -1193,7 +1193,9 @@ export async function runRegisteredCommandForTest(
   if (options.sdk !== undefined && options.sdkFactory !== undefined) {
     throw new TypeError("runRegisteredCommandForTest accepts sdk or sdkFactory, not both");
   }
-  const pmRoot = options.pmRoot ?? "";
+  // Trimmed as the SDK resolves an explicit root, so the harness fingerprints the tracker the SDK writes; a blank
+  // root selects none.
+  const pmRoot = (options.pmRoot ?? "").trim();
   const global = { json: true, quiet: true, noPager: true, ...options.global };
   const registrations = readActivatedFlagRegistrations(commands);
   const handlerOptions = options.options ? { ...options.options } : {};
@@ -1249,6 +1251,19 @@ function observedTrackerRoot(context: CommandHandlerContext): string {
 }
 
 /**
+ * Whether the run's explicit tracker selectors name one tracker: with both
+ * `pmRoot` and a non-blank `global.path`, they must resolve alike, since a
+ * handler that forwards `context.global` to an SDK writer changes the
+ * `global.path` tracker while the harness fingerprints `pmRoot`. A run whose
+ * selectors disagree is unobserved.
+ */
+function trackerSelectorsAgree(context: CommandHandlerContext): boolean {
+  const selected = context.global.path;
+  if (context.pm_root.length === 0 || typeof selected !== "string" || selected.trim().length === 0) return true;
+  return resolvePmRoot(process.cwd(), selected) === resolvePmRoot(process.cwd(), context.pm_root);
+}
+
+/**
  * Run the handler and, for an activation registry, record whether the run
  * changed the tracker state, so {@link findUndeclaredReadSurfaces} can flag
  * a read command that never declared `read_output` (GH-1814). The comparison
@@ -1277,7 +1292,7 @@ async function runCommandHandlerRecordingReads(
     // The harness sees every tracker write only when it observed a tracker and built the SDK, or no SDK was
     // available. Any other run is recorded as unobserved, failed or not, since its handler may have written to a
     // tracker the harness never saw; one such run withholds the command's finding.
-    const observed = trackerRoot.length > 0 && options.sdk === undefined && options.sdkFactory === undefined;
+    const observed = trackerRoot.length > 0 && trackerSelectorsAgree(context) && options.sdk === undefined && options.sdkFactory === undefined;
     if (mutated || succeeded || !observed) recordReadSurfaceRun(commands, context.command, { observed, mutated });
   }
 }
