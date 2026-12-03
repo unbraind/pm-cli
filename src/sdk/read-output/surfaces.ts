@@ -218,13 +218,17 @@ export function dispatchedLifecycleOptions(normalizedCommand: string, options: R
 
 /**
  * The options read-output admission and finalization judge a call by: a
- * lifecycle alias's {@link dispatchedLifecycleOptions}, and `discover: true`
- * for the CLI `files discover` subcommand, which runs the discovery branch
- * the SDK `files` action selects with that option. Both stages read this, so
- * they judge one call alike.
+ * lifecycle alias's {@link dispatchedLifecycleOptions}, and for the CLI
+ * `files discover` subcommand the options as its handler reads them: always
+ * the discovery branch (`discover: true`, never `lookupPath`, which the
+ * subcommand does not consult) and `apply` as `Boolean(apply)`, as
+ * runFilesDiscoverAction coerces it. Both stages read this, so they judge one
+ * call alike.
  */
 export function dispatchedReadOptions(normalizedCommand: string, options: Record<string, unknown>): Record<string, unknown> {
-  return normalizedCommand === "files discover" ? { ...options, discover: true } : dispatchedLifecycleOptions(normalizedCommand, options);
+  return normalizedCommand === "files discover"
+    ? { ...options, lookupPath: undefined, discover: true, apply: Boolean(options.apply) }
+    : dispatchedLifecycleOptions(normalizedCommand, options);
 }
 
 /** Resolve native read aliases without consulting request-local extension state. */

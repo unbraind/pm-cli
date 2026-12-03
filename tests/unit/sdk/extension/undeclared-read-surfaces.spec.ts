@@ -312,6 +312,13 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
       await write(scratch);
       expect(await fingerprintTrackerState(pmRoot), scratch).toBe(before);
     }
+    // Only installed directories are skipped: a regular .git pointer file or a node_modules link counts (PR #1815 review).
+    await rm(path.join(pmRoot, ".git"), { recursive: true, force: true });
+    for (const named of [".git", "node_modules"]) {
+      const previous = await fingerprintTrackerState(pmRoot);
+      await write(named);
+      expect(await fingerprintTrackerState(pmRoot), named).not.toBe(previous);
+    }
     // Anything else under runtime/ counts, so an unlisted cache can only hide a reader.
     for (const durable of ["runtime/workspace-snapshots/baseline/manifest.json", "runtime/graph-audit-baseline.json", "runtime/session.json", "runtime/some-future-cache.json", "runtime/metadata-cache-policy.json", "runtime/metadata-cache.feedface.json", "runtime/context-signals-custom.json", "issues/pm-a.toon", "relationships/events.jsonl", "settings.json"]) {
       const previous = await fingerprintTrackerState(pmRoot);

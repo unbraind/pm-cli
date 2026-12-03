@@ -78,6 +78,18 @@ export function lifecycleAliasPublishedKeys(alias: string): string[] {
 const LIFECYCLE_OPTION_SYNONYMS: Readonly<Record<string, readonly string[]>> = Object.freeze({ github: ["gh"] });
 
 /**
+ * The option keys a lifecycle verb with no alias contract of its own reads,
+ * declared from its handler until that alias is published (pm-yjjo4l):
+ * `migrate` reads `dryRun` (runExtensionMigrateAction) and the scope
+ * selectors (resolveScope), and nothing else of the family root's contract,
+ * such as `ref`. A spec pins that every selector verb without an alias
+ * contract has an entry here.
+ */
+export const LIFECYCLE_UNALIASED_VERB_KEYS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  migrate: Object.freeze(["dryRun", "scope", "project", "local", "global"]),
+});
+
+/**
  * Whether nested options already supply a published key, under its own name
  * or a synonym the handler reads. A key with synonyms is supplied only by a
  * non-blank string, as the handler reads it; any other key by any defined value.

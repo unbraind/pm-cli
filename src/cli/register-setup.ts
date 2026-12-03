@@ -3,6 +3,7 @@
  *
  * Provides CLI runtime support for Register Setup.
  */
+import { readCliLifecycleWriteFlag } from "./lifecycle-write-flags.js";
 import type { Command } from "commander";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -193,7 +194,7 @@ function normalizeExtensionOptions(
   return {
     init: readBoolean("init"),
     scaffold: readBoolean("scaffold"),
-    install: readBoolean("install"),
+    install: readCliLifecycleWriteFlag(normalizedOptions, "install"),
     uninstall: readBoolean("uninstall"),
     explore: readBoolean("explore", "list"),
     manage: readBoolean("manage"),
@@ -222,11 +223,7 @@ function normalizeExtensionOptions(
     watch: readBoolean("watch"),
     runtimeProbe: readBoolean("runtimeProbe", "runtime_probe", "runtime-probe"),
     offline: readBoolean("offline"),
-    fixManagedState: readBoolean(
-      "fixManagedState",
-      "fix_managed_state",
-      "fix-managed-state",
-    ),
+    fixManagedState: readCliLifecycleWriteFlag(normalizedOptions, "fixManagedState"),
     isolated: readBoolean("isolated"),
     ignoreGlobal: readBoolean("ignoreGlobal", "ignore_global", "ignore-global"),
     strictExit: readBoolean("strictExit", "strict_exit", "strict-exit"),

@@ -245,7 +245,15 @@ describe("package manage read output (pm-bmov36)", () => {
     expect(hybridReadMutationOptions("files", { discover: false, apply: true })).toEqual([]);
     expect(() => validateReadOutputOptions("files", { discover: false, apply: true, outputLimit: 1 })).not.toThrow();
     // The CLI files discover subcommand runs the same discovery branch: a preview with a note reads, apply writes.
-    expect(dispatchedReadOptions("files discover", { note: "preview" })).toEqual({ note: "preview", discover: true });
+    expect(dispatchedReadOptions("files discover", { note: "preview" })).toEqual({ note: "preview", lookupPath: undefined, discover: true, apply: false });
+    // The subcommand never consults lookupPath and reads apply as Boolean(apply) (PR #1815 review), so a parser
+    // override cannot turn an applied discovery into an SDK lookup or a truthy apply into a read.
+    expect(() => validateReadOutputOptions("files discover", { lookupPath: ["src/a.ts"], apply: true, outputLimit: 1 })).toThrow(conflict);
+    expect(() => validateReadOutputOptions("files discover", { apply: "true", outputLimit: 1 })).toThrow(conflict);
+    expect(() => validateReadOutputOptions("files discover", { apply: 0, outputLimit: 1 })).not.toThrow();
+    // The SDK files action keeps lookup precedence and literal-boolean apply.
+    expect(hybridReadMutationOptions("files", { discover: true, lookupPath: ["src/a.ts"], apply: true })).toEqual([]);
+    expect(hybridReadMutationOptions("files", { discover: true, apply: "true" })).toEqual([]);
     expect(() => validateReadOutputOptions("files discover", { note: "preview", outputLimit: 1 })).not.toThrow();
     expect(() => validateReadOutputOptions("files discover", { apply: true, outputLimit: 1 })).toThrow(conflict);
     // Finalization resolves the namespaced spelling as admission does, so an applied discovery is delivered whole.

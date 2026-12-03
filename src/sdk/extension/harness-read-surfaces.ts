@@ -146,8 +146,9 @@ async function fingerprintDirectory(pmRoot: string, relative: string): Promise<s
   }
   const nested = await Promise.all(entries.map(async (entry): Promise<string[]> => {
     const child = relative.length > 0 ? `${relative}/${entry.name}` : entry.name;
-    if (SKIPPED_DIRECTORY_NAMES.has(entry.name)) return [];
     if (entry.isDirectory()) {
+      // Only an installed directory is skipped: a regular .git pointer file or a link by that name is fingerprinted.
+      if (SKIPPED_DIRECTORY_NAMES.has(entry.name)) return [];
       // runtime/ counts like any directory; trackerStateChanged exempts only its creation by a read.
       return [await fingerprintDirectoryEntry(path.join(pmRoot, child), child), ...(await fingerprintDirectory(pmRoot, child))];
     }

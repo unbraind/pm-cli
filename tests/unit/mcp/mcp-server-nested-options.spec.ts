@@ -299,6 +299,8 @@ describe("mcp nested option-key validation (pm-upi0)", () => {
     expect(detect("pm_run", "package-explore", { options: { explore: false, manage: true, fixManagedState: true } })).toEqual([]);
     // A verb with no alias contract (migrate) honours the family root's keys, such as its dryRun preview guard.
     expect(detect("pm_run", "package-explore", { options: { explore: false, migrate: true, dryRun: true } })).toEqual([]);
+    // ...but not a root key migration never reads (Greptile review of PR #1815).
+    expect(detect("pm_run", "package-explore", { options: { explore: false, migrate: true, ref: "dev" } })).toEqual([expect.stringContaining('Unknown option "ref"')]);
     // The handler reads gh as github wherever github is honoured.
     expect(detect("pm_run", "package-install", { options: { gh: "owner/repo" } })).toEqual([]);
     expect(detect("pm_run", "package-catalog", { options: { gh: "owner/repo" } })).toEqual([expect.stringContaining('"gh"')]);

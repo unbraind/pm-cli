@@ -3197,7 +3197,8 @@ maintain themselves, matched by exact name (metadata caches and their context
 shards, the metadata query index, context signals and usage, the history drift
 cache, event index and stream summary, the graph query cache, and the package
 update observations an online `package manage` records) and installed
-`node_modules` and `.git` trees. A directory counts by its presence and
+`node_modules` and `.git` directories (a regular `.git` pointer file, as in a
+Git worktree, or a link by either name is fingerprinted). A directory counts by its presence and
 permission bits (never its timestamps), the tracker root included, so creating
 an empty directory or changing a directory's mode counts. Only creating the
 `runtime/` directory is exempt, because reads create it for their caches;

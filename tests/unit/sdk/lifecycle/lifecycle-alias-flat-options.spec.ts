@@ -7,9 +7,10 @@
  */
 import { describe, expect, it } from "vitest";
 import { SDK_ACTION_ALIASES } from "../../../../src/sdk/runtime-action-aliases.js";
-import { PM_TOOL_ACTION_PARAMETER_CONTRACTS } from "../../../../src/sdk/cli-contracts/tool-schema.js";
+import { PM_TOOL_ACTION_PARAMETER_CONTRACTS, pmToolActionNestedOptionKeys } from "../../../../src/sdk/cli-contracts/tool-schema.js";
+import { EXTENSION_ACTION_FLAG_SELECTORS } from "../../../../src/sdk/extension/lifecycle-action.js";
 import { lifecycleAliasOptions } from "../../../../src/sdk/runtime-input.js";
-import { canonicalLifecycleAliasOptions, lifecycleAliasPublishedKeys } from "../../../../src/sdk/cli-contracts/lifecycle-alias-contracts.js";
+import { canonicalLifecycleAliasOptions, LIFECYCLE_UNALIASED_VERB_KEYS, lifecycleAliasPublishedKeys } from "../../../../src/sdk/cli-contracts/lifecycle-alias-contracts.js";
 import { runAction } from "../../../../src/sdk/runtime.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
@@ -76,5 +77,16 @@ describe("lifecycle alias flat options (pm-yjjo4l)", () => {
       const snake = (await runAction({ action: "package-doctor", options: { fix_managed_state: true }, offline: true, ...scope })) as { details: { managed_state_fix: { requested: boolean } } };
       expect(snake.details.managed_state_fix.requested).toBe(true);
     });
+  });
+
+  it("declares the keys of every selector verb that has no alias contract, each published by the family root", () => {
+    for (const root of ["extension", "package"]) {
+      const rootKeys = pmToolActionNestedOptionKeys(root) ?? [];
+      const unaliased = [...new Set(EXTENSION_ACTION_FLAG_SELECTORS.map(([, verb]) => verb))].filter((verb) => pmToolActionNestedOptionKeys(`${root}-${verb}`) === undefined);
+      expect(unaliased.sort()).toEqual(Object.keys(LIFECYCLE_UNALIASED_VERB_KEYS).sort());
+      for (const verb of unaliased) {
+        expect(LIFECYCLE_UNALIASED_VERB_KEYS[verb]!.filter((key) => !rootKeys.includes(key))).toEqual([]);
+      }
+    }
   });
 });
