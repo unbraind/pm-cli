@@ -5,11 +5,12 @@
  * `read_output` (GH-1814). The host refuses universal output controls on such a
  * command, so a package whose read command lacks the declaration breaks the
  * first time an agent bounds its output. `runRegisteredCommandForTest` records
- * whether each run changed the tracker's history or relationship streams; the
- * finder reports commands that succeeded, declare no `read_output`, and never
- * changed the tracker, so an author sees the one-line remedy in their own test
+ * whether each run changed any tracker file a read leaves alone; the finder
+ * reports commands that succeeded, declare no `read_output`, and never changed
+ * the tracker, so an author sees the one-line remedy in their own test
  * run instead of after a toolchain bump.
  */
+import type { Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import type { ExtensionCommandRegistry, RegisteredExtensionCommandDefinition } from "../../core/extensions/extension-types.js";
@@ -54,48 +55,66 @@ function runLedger(commands: ExtensionCommandRegistry): Map<string, ReadSurfaceR
   return holder[READ_SURFACE_RUN_LEDGER];
 }
 
-/**
- * Tracker directories every pm write appends to: item history streams, and the
- * SDK relationship event store at its default path. A relationship store a
- * handler opens at a custom path is not observed.
- */
-const TRACKER_STREAM_DIRECTORIES = ["history", "relationships"] as const;
+/** The tracker subtree that reads write (caches, context signals, history indexes); its contents are scratch. */
+const READ_SCRATCH_DIRECTORY = "runtime";
+
+/** Durable state kept under the read-scratch subtree, which only writes create. */
+const DURABLE_RUNTIME_DIRECTORIES: readonly string[] = ["workspace-snapshots"];
+
+/** Installed dependency trees, which only package installs change, and those also change manifests and managed state. */
+const SKIPPED_DIRECTORY_NAMES: ReadonlySet<string> = new Set(["node_modules", ".git"]);
 
 /**
- * A fingerprint of the tracker's write streams (name, size and modification
- * time of each file in {@link TRACKER_STREAM_DIRECTORIES}). An empty tracker
- * root, or one without those directories, fingerprints as the empty string.
+ * A fingerprint of every file under the tracker root (path, size and
+ * modification time) that a read leaves alone: everything except the
+ * read-scratch `runtime/` subtree, whose durable workspace snapshots are kept.
+ * Item files, history and relationship streams, settings, plans and snapshots
+ * are therefore all covered, whatever SDK call or direct file write changed
+ * them. An empty tracker root, or a missing one, fingerprints as the empty
+ * string.
  */
-export async function fingerprintTrackerStreams(pmRoot: string): Promise<string> {
+export async function fingerprintTrackerState(pmRoot: string): Promise<string> {
   if (pmRoot.length === 0) return "";
-  const listings = await Promise.all(TRACKER_STREAM_DIRECTORIES.map((directory) => fingerprintStreamDirectory(pmRoot, directory)));
-  return listings.flat().join("\n");
+  const entries = await fingerprintDirectory(pmRoot, "");
+  return entries.sort((left, right) => left.localeCompare(right)).join("\n");
 }
 
-/** Fingerprint entries for one stream directory; a missing directory has none, and an entry that vanishes before stat reads as missing. */
-async function fingerprintStreamDirectory(pmRoot: string, directory: string): Promise<string[]> {
-  const absolute = path.join(pmRoot, directory);
-  let names: string[];
+/** Whether a tracker-relative path lies in read scratch, outside its durable directories. */
+function isReadScratch(relative: string): boolean {
+  if (!relative.startsWith(`${READ_SCRATCH_DIRECTORY}/`)) return false;
+  return !DURABLE_RUNTIME_DIRECTORIES.some((directory) => {
+    const durable = `${READ_SCRATCH_DIRECTORY}/${directory}`;
+    return relative === durable || relative.startsWith(`${durable}/`);
+  });
+}
+
+/** Fingerprint entries below one tracker-relative directory; a missing directory has none, and an entry that vanishes before stat reads as missing. */
+async function fingerprintDirectory(pmRoot: string, relative: string): Promise<string[]> {
+  let entries: Dirent[];
   try {
-    names = (await readdir(absolute)).sort((left, right) => left.localeCompare(right));
+    entries = await readdir(path.join(pmRoot, relative), { withFileTypes: true });
   } catch {
     return [];
   }
-  return Promise.all(names.map(async (name) => {
+  const nested = await Promise.all(entries.map(async (entry): Promise<string[]> => {
+    const child = relative.length > 0 ? `${relative}/${entry.name}` : entry.name;
+    if (isReadScratch(child) || SKIPPED_DIRECTORY_NAMES.has(entry.name)) return [];
+    if (entry.isDirectory()) return fingerprintDirectory(pmRoot, child);
     try {
-      const info = await stat(path.join(absolute, name));
-      return `${directory}/${name}:${info.size}:${info.mtimeMs}`;
+      const info = await stat(path.join(pmRoot, child));
+      return [`${child}:${info.size}:${info.mtimeMs}`];
     } catch {
-      return `${directory}/${name}:missing`;
+      return [`${child}:missing`];
     }
   }));
+  return nested.flat();
 }
 
 /**
  * Record one harness run: a successful run, or any run that changed the
  * tracker. `observed` says whether the harness could see every tracker write
  * the handler was able to make (it built the SDK, or no SDK was available);
- * `mutated` says whether the tracker streams changed. A run that changed them
+ * `mutated` says whether the tracker state changed. A run that changed it
  * counts as a write whoever built the SDK and whether or not it succeeded.
  */
 export function recordReadSurfaceRun(

@@ -28,7 +28,7 @@ describe("package manage output controls (pm-bmov36)", () => {
       }
       const client = new PmClient({ pmRoot: context.pmPath });
       const sdkPages = [
-        await client.packageManage(undefined, { offline: true, outputLimit: 1 } as never),
+        await client.packageManage(undefined, { offline: true, outputLimit: 1 }),
         await client.run("package-manage", { options: { offline: true, outputLimit: 1 } }),
         await client.run("package-manage", { offline: true, outputLimit: 1 } as never),
         await client.run("package", { target: "manage", options: { offline: true, outputLimit: 1 } }),

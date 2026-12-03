@@ -272,13 +272,10 @@ const READ_ROW_TOON_ENCODINGS = new Set<unknown>([
 const READ_ROW_KINDS = new Set<unknown>(["collection", "none"]);
 const READ_ROW_FIELD_MODES = new Set<unknown>(["supported", "unsupported"]);
 
-function isUniqueNonEmptyStringArray(
-  value: unknown,
-  allowEmpty: boolean,
-): value is string[] {
+/** An array of unique, non-empty path strings; the array itself may be empty (`row_keys` of a read without rows, an emptied continuation set). */
+function isUniqueNonEmptyStringArray(value: unknown): value is string[] {
   return (
     Array.isArray(value) &&
-    (allowEmpty || value.length > 0) &&
     value.every(
       (entry): entry is string =>
         typeof entry === "string" && entry.length > 0,
@@ -294,10 +291,10 @@ export function isReadRowContract(value: unknown): value is ReadRowContract {
     typeof value.command === "string" &&
     value.command.trim().length > 0 &&
     READ_ROW_KINDS.has(value.row_kind) &&
-    isUniqueNonEmptyStringArray(value.row_keys, true) &&
+    isUniqueNonEmptyStringArray(value.row_keys) &&
     // An empty continuation set is explicit: a projection removed every resumable collection, so none falls back to row_keys.
     (value.continuation_row_keys === undefined ||
-      isUniqueNonEmptyStringArray(value.continuation_row_keys, true)) &&
+      isUniqueNonEmptyStringArray(value.continuation_row_keys)) &&
     READ_ROW_FIELD_MODES.has(value.fields) &&
     READ_ROW_TOON_ENCODINGS.has(value.toon_encoding) &&
     (value.row_kind === "collection"

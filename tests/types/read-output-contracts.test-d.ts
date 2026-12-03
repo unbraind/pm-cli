@@ -18,7 +18,8 @@ import {
   type PmReadOutputSessionReceipt,
   type ContextEvaluationReader,
   runContextEvaluationScenario,
-  list, context, search, get,
+  list, context, search, get, packageManage,
+  type PackageCommandResult,
   type OutputOmissionReceipt, type PmReadOutputReceipt, type PmReadOutputTruncationDisclosure,
   type PmReadOutputMetadata,
 } from "../../src/sdk/index.js";
@@ -136,6 +137,15 @@ const sessionClientRead: Promise<PmReadOutputResult<ListResult>> = client.list({
 const cursorClientRead: Promise<PmReadOutputResult<ListResult>> = client.list({
   outputCursor: "opaque-cursor",
 });
+// pm-bmov36: the package manager read takes the universal controls without casts, like packageCatalog.
+const ordinaryManageRead: Promise<PackageCommandResult> = client.packageManage(undefined, { offline: true });
+const budgetedManageRead: Promise<PmReadOutputResult<PackageCommandResult>> = client.packageManage(undefined, {
+  offline: true,
+  outputLimit: 1,
+  outputBudget: 400,
+});
+const standaloneManageRead: Promise<PmReadOutputResult<PackageCommandResult>> = packageManage(undefined, { outputBudget: 400 });
+void [ordinaryManageRead, budgetedManageRead, standaloneManageRead];
 void ordinaryClientRead;
 void budgetedClientRead;
 void sessionClientRead;

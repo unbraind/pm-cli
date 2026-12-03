@@ -452,7 +452,13 @@ verdict, enabled state, capture level, endpoint, environment overrides, probe
 result, and failure errors remain fingerprinted. Every other health check also
 remains fully fingerprinted; changing storage, integrity, history, or another
 stable check fails closed. `PM_READ_OUTPUT_CONTINUATION_FINGERPRINT_POLICIES`
-publishes the exact ignored detail fields per dynamic row. Other commands still
+publishes the exact ignored detail fields per dynamic row. The package manager
+(`package-manage`, path `details.extensions`) ignores only each row's
+`last_update_check_at`, which an online read refreshes even when nothing
+changed; installed and remote versions, commits and update verdicts stay
+fingerprinted, so a real change still fails closed
+([pm-bmov36](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-bmov36.toon);
+tracker record excluded from npm). Other commands still
 fingerprint every field, including fields with the same spelling, and any
 policy-version change fails closed against an older cursor.
 

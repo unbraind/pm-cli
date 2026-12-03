@@ -176,8 +176,9 @@ SDK and package authors can import `PM_READ_ROW_CONTRACTS`,
 delivered-envelope rule above to a result a package projected itself: declared
 paths that no longer hold a collection leave the contract, which then declares
 `row_kind: "none"` without a selector when nothing remains. Existing package declarations are preserved only
-when `command`, `row_kind`, `row_keys`, optional unique non-empty
-`continuation_row_keys`, `fields`, the conditional
+when `command`, `row_kind`, `row_keys`, an optional `continuation_row_keys`
+list of unique non-empty paths (the list itself may be empty, which disables
+the fallback to `row_keys`), `fields`, the conditional
 `jq_selector`, and any supplied `toon_encoding` form a structurally valid row contract; malformed declarations
 are replaced by the canonical built-in contract when one applies.
 

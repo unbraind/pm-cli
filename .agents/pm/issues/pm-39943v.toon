@@ -1,0 +1,20 @@
+id: pm-39943v
+title: Sparse renderings omit an empty row collection the delivered row contract names
+description: "Decide once whether lean JSON and TOON keep a declared empty row collection, and apply the rule on every surface and in budget measurement."
+type: Issue
+status: open
+priority: 3
+tags[3]: output,read-output,row-contract
+created_at: "2026-12-03T08:33:16.745Z"
+updated_at: "2026-12-03T08:33:16.745Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "pm list with no matching rows and pm package manage on an empty tracker render the declared collection the same way in JSON, lean JSON and TOON, and OUTPUT_PROJECTION_CONTRACTS.md states the rule"
+parent: pm-doxj
+risk: low
+confidence: high
+expected_result: "A declared empty row collection is either delivered as [] or documented as absent-when-empty, consistently on every surface"
+actual_result: Lean JSON and TOON drop the empty collection while the row contract still declares it
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-obaoqg,discovered_from,"2026-12-03T08:33:16.745Z","harness:claude-code","cli:create:dep",detected
+body: "Found by the Codex review of PR #1815 (pm-obaoqg), rounds 1 and 2.\n\nLean JSON and default TOON drop empty arrays under the sparse policy, including a row collection the delivered row contract names: pm list --status blocked --output-row-contract --lean --json on a tracker with no blocked items declares row_keys [\"items\"] but carries no items key, and pm package manage --offline --output-include details --output-row-contract does the same for details.extensions on an empty tracker. This predates PR #1815, which only restored the contract's own row_keys: [] and continuation_row_keys: [] arrays. The canonical jq selector tolerates the absence (getpath on a missing path yields nothing), but OUTPUT_PROJECTION_CONTRACTS.md says an absent collection is distinguishable from a legitimate empty one. Decide the rule once for every surface: either keep declared empty collections in sparse renderings and budget measurement (as get --fields already does with restoreRequestedEmptyCollections), or document that a declared path may be absent when empty and that consumers read it through the selector."

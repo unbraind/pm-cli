@@ -15,8 +15,9 @@ import {
   findUndeclaredReadSurfaces,
   runRegisteredCommandForTest,
 } from "../../../../src/sdk/testing.js";
-import { fingerprintTrackerStreams, recordReadSurfaceRun } from "../../../../src/sdk/extension/harness-read-surfaces.js";
+import { fingerprintTrackerState, recordReadSurfaceRun } from "../../../../src/sdk/extension/harness-read-surfaces.js";
 import { validateReadOutputOptions } from "../../../../src/sdk/read-output-contracts.js";
+import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 import { setActiveExtensionRegistrations } from "../../../../src/core/extensions/index.js";
 import type { ExtensionApi, ExtensionCommandRegistry } from "../../../../src/core/extensions/extension-types.js";
 
@@ -233,20 +234,64 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
   });
 
   it("fingerprints history streams and treats a missing tracker or history directory as empty", async () => {
-    expect(await fingerprintTrackerStreams("")).toBe("");
+    expect(await fingerprintTrackerState("")).toBe("");
     const bare = await mkdtemp(path.join(os.tmpdir(), "pm-undeclared-bare-"));
     roots.push(bare);
-    expect(await fingerprintTrackerStreams(bare)).toBe("");
+    expect(await fingerprintTrackerState(bare)).toBe("");
     const pmRoot = await scratchTracker();
-    const before = await fingerprintTrackerStreams(pmRoot);
+    const before = await fingerprintTrackerState(pmRoot);
     expect(before).toMatch(/^history\/pm-seed\.jsonl:3:/u);
     await appendFile(path.join(pmRoot, "history", "pm-seed.jsonl"), "{}\n");
-    expect(await fingerprintTrackerStreams(pmRoot)).not.toBe(before);
+    expect(await fingerprintTrackerState(pmRoot)).not.toBe(before);
+  });
+
+  it("fingerprints every tracker file a read leaves alone: read-scratch runtime caches and dependency trees are excluded, snapshots are not", async () => {
+    const pmRoot = await scratchTracker();
+    const write = async (relative: string): Promise<void> => {
+      await mkdir(path.dirname(path.join(pmRoot, relative)), { recursive: true });
+      await appendFile(path.join(pmRoot, relative), "x");
+    };
+    await write("runtime/metadata-cache.json");
+    const before = await fingerprintTrackerState(pmRoot);
+    for (const scratch of ["runtime/metadata-cache.json", "runtime/history-event-index.sqlite", "extensions/glossary/node_modules/dep/index.js", ".git/HEAD"]) {
+      await write(scratch);
+      expect(await fingerprintTrackerState(pmRoot), scratch).toBe(before);
+    }
+    for (const durable of ["runtime/workspace-snapshots/baseline/manifest.json", "issues/pm-a.toon", "relationships/events.jsonl", "settings.json"]) {
+      const previous = await fingerprintTrackerState(pmRoot);
+      await write(durable);
+      expect(await fingerprintTrackerState(pmRoot), durable).not.toBe(previous);
+    }
+  });
+
+  it("keeps a command whose SDK reads only touch runtime caches as a reader, and counts a real workspace snapshot as a write", async () => {
+    await withTempPmPath(async (temp) => {
+      const activation = await activate((api) => {
+        api.registerCommand({
+          name: "glossary scan",
+          run: async (context) => {
+            await context.sdk!.client.list();
+            await context.sdk!.client.context();
+            return { scanned: true };
+          },
+        });
+        api.registerCommand({
+          name: "backup now",
+          run: async (context) => {
+            await context.sdk!.client.run("workspace", { subcommand: "snapshot", snapshotAction: "create", name: "baseline" });
+            return { backed_up: true };
+          },
+        });
+      });
+      await runRegisteredCommandForTest(activation.commands, { command: "glossary scan", pmRoot: temp.pmPath });
+      await runRegisteredCommandForTest(activation.commands, { command: "backup now", pmRoot: temp.pmPath });
+      expect(findUndeclaredReadSurfaces(activation.commands).map((finding) => finding.command)).toEqual(["glossary scan"]);
+    });
   });
 
   it.skipIf(process.platform === "win32")("fingerprints an entry that vanishes between listing and stat as missing", async () => {
     const pmRoot = await scratchTracker();
     await symlink(path.join(pmRoot, "absent.jsonl"), path.join(pmRoot, "history", "pm-gone.jsonl"));
-    expect(await fingerprintTrackerStreams(pmRoot)).toContain("history/pm-gone.jsonl:missing");
+    expect(await fingerprintTrackerState(pmRoot)).toContain("history/pm-gone.jsonl:missing");
   });
 });

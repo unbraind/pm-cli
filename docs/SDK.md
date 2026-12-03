@@ -3189,16 +3189,19 @@ tracker record excluded from npm). To catch a missing declaration in the
 package's own suite, call `assertNoUndeclaredReadSurfaces(activation.commands)`
 after the command tests, for example in `afterAll`. It throws for every command
 `runRegisteredCommandForTest` ran successfully whose runs never changed the
-tracker's history or relationship event streams and that declares no
-`read_output`, naming the declaration to add; `findUndeclaredReadSurfaces`
+tracker and that declares no `read_output`, naming the declaration to add. A
+change means any file under the tracker root other than the read-scratch
+`runtime/` caches that pm reads themselves write (workspace snapshots under
+`runtime/workspace-snapshots` count as changes; `node_modules` and `.git` are
+skipped); `findUndeclaredReadSurfaces`
 returns the same findings as data. A successful run counts as evidence only
 when the harness built the command's SDK from `pmRoot`, or when no SDK was
 available. A run that changed the tracker clears the command whoever built the
 SDK, even when the handler then failed or threw; a failed run that wrote
 nothing proves nothing. Native command paths, and commands bound to a native
-action, cannot declare `read_output` and are never reported. A relationship
-store opened at a custom path is not observed, and concurrent runs against one
-tracker can hide a reader but never report a writer. Pass
+action, cannot declare `read_output` and are never reported. Writes outside
+the tracker root are not observed, and concurrent runs against one tracker can
+hide a reader but never report a writer. Pass
 `{ allow: ["<command>"] }` for a command that writes outside the tracker, such
 as a file export or a network call. Avoid
 reserved metadata and prototype property names. The declaration promises a

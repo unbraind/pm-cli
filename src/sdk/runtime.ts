@@ -1761,11 +1761,11 @@ export class PmClient {
     return this.runTyped("package-doctor", { options });
   }
 
-  /** Inspect managed package state using the same action as `pm package manage`. */
-  packageManage(
+  /** Inspect managed package state using the same action as `pm package manage`; read-output controls bound `details.extensions` (pm-bmov36). */
+  packageManage<Options extends ReadOptions<PackageCommandOptions> = PackageCommandOptions>(
     target?: string,
-    options: PackageCommandOptions = {},
-  ): Promise<PackageCommandResult> {
+    options: Options = {} as Options,
+  ): ReadPromise<PackageCommandResult, Options> {
     return this.runTyped("package-manage", {
       ...(target === undefined ? {} : { target }),
       options,
@@ -2591,12 +2591,12 @@ export function packageDoctor(
   return new PmClient(clientOptions).packageDoctor(options);
 }
 
-/** Inspect managed package state without constructing a reusable client. */
-export function packageManage(
+/** Inspect managed package state without constructing a reusable client; read-output controls bound `details.extensions`. */
+export function packageManage<Options extends ReadOptions<PackageCommandOptions> = PackageCommandOptions>(
   target?: string,
-  options: PackageCommandOptions = {},
+  options: Options = {} as Options,
   clientOptions: PmClientOptions = {},
-): Promise<PackageCommandResult> {
+): ReadPromise<PackageCommandResult, Options> {
   return new PmClient(clientOptions).packageManage(target, options);
 }
 

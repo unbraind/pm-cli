@@ -10,6 +10,7 @@ import { formatOutput } from "../../../../src/core/output/output.js";
 import { attachReadOutputContracts } from "../../../../src/sdk/context-intent-contracts.js";
 import { resolveReadRowContract } from "../../../../src/sdk/output-projection.js";
 import { resolveReadOutputSurface, validateReadOutputOptions } from "../../../../src/sdk/read-output-contracts.js";
+import { PM_READ_OUTPUT_CONTINUATION_FINGERPRINT_POLICIES, readOutputCollectionFingerprint } from "../../../../src/sdk/read-output/continuation.js";
 
 /** A manage result shaped like the package manager's, with a top-level warnings array. */
 function manageResult(): Record<string, unknown> {
@@ -100,6 +101,48 @@ describe("package manage read output (pm-bmov36)", () => {
     expect(bounded).toMatchObject({ has_more: true, truncated: true, warnings: ["one"] });
     const disclosed = attachReadOutputContracts(command, { ...options, outputRowContract: true }, manageResult()) as Record<string, unknown>;
     expect(disclosed.row_contract).toMatchObject({ command: "package-manage", row_kind: "collection", row_keys: ["details.extensions"], fields: "supported" });
+  });
+
+  it("classifies a dashed alias with its default verb beneath the caller's options, as dispatch does", () => {
+    expect(resolveReadOutputSurface("extension-manage", { manage: false, catalog: true })).toBe("package-catalog");
+    expect(resolveReadOutputSurface("package-manage", { manage: false, catalog: true })).toBe("package-catalog");
+    expect(resolveReadOutputSurface("package-catalog", { catalog: false, manage: true })).toBe("package-manage");
+    expect(resolveReadOutputSurface("extension-catalog")).toBe("package-catalog");
+    expect(resolveReadOutputSurface("package-manage", { manage: false })).toBeUndefined();
+    // A space-delimited CLI subcommand forces its verb.
+    expect(resolveReadOutputSurface("package manage", { catalog: true })).toBe("package-manage");
+  });
+
+  it("keeps an online manage cursor valid when only the update-check timestamp moved", () => {
+    const row = (checkedAt: string, remote = "1.2.0") => ({ name: "glossary", version: "1.1.0", update_check_status: "update_available", last_update_remote_version: remote, last_update_check_at: checkedAt });
+    const fingerprint = (rows: unknown[]) => readOutputCollectionFingerprint("details.extensions", rows, "package-manage");
+    expect(fingerprint([row("2026-12-03T08:00:00Z")])).toBe(fingerprint([row("2026-12-03T09:30:00Z")]));
+    // A new remote version, or any other field, still invalidates the cursor.
+    expect(fingerprint([row("2026-12-03T08:00:00Z")])).not.toBe(fingerprint([row("2026-12-03T08:00:00Z", "1.3.0")]));
+    // The policy speaks only for package-manage rows.
+    expect(readOutputCollectionFingerprint("details.extensions", [row("a")])).not.toBe(readOutputCollectionFingerprint("details.extensions", [row("b")]));
+    expect(PM_READ_OUTPUT_CONTINUATION_FINGERPRINT_POLICIES["package-manage"]).toMatchObject({ paths: ["details.extensions"], ignored_row_field_names: ["last_update_check_at"] });
+  });
+
+  it("replays a budget cursor across a refreshed update-check timestamp and fails closed on a real change", () => {
+    const result = (checkedAt: string, version = "1.0.0") => ({
+      ok: true,
+      action: "manage",
+      scope: "project",
+      warnings: [],
+      details: {
+        total: 20,
+        extensions: Array.from({ length: 20 }, (_, index) => ({ name: `pkg-${index}`, version, description: "x".repeat(400), update_check_status: "current", last_update_check_at: checkedAt })),
+      },
+    });
+    const first = attachReadOutputContracts("package manage", { outputBudget: "600" }, result("2026-12-03T08:00:00Z")) as { next_cursor?: string; details: { extensions: { name: string }[] } };
+    expect(first.details.extensions.map((entry) => entry.name)).toEqual(["pkg-0", "pkg-1"]);
+    expect(typeof first.next_cursor).toBe("string");
+    const replay = attachReadOutputContracts("package manage", { outputBudget: "600", outputCursor: first.next_cursor }, result("2026-12-03T09:30:00Z")) as { details: { extensions: { name: string }[] } };
+    expect(replay.details.extensions.map((entry) => entry.name)).toEqual(["pkg-2", "pkg-3"]);
+    expect(() => attachReadOutputContracts("package manage", { outputBudget: "600", outputCursor: first.next_cursor }, result("2026-12-03T09:30:00Z", "1.0.1"))).toThrow(
+      expect.objectContaining({ context: expect.objectContaining({ code: "read_output_cursor_stale" }) }),
+    );
   });
 
   it("binds the manage declaration only to a result the manage action produced", () => {

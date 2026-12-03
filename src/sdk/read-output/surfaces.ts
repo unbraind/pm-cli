@@ -174,9 +174,26 @@ function resolveLifecycleRootReadSurface(options: Record<string, unknown>): Nati
   return action === "catalog" ? "package-catalog" : action === "manage" ? "package-manage" : undefined;
 }
 
+/**
+ * The lifecycle flag each dashed SDK and MCP alias sets beneath the caller's
+ * options, as SDK dispatch applies it before the handler runs, so
+ * `extension-manage` with `{ manage: false, catalog: true }` is the catalog
+ * read dispatch performs. The space-delimited CLI subcommands force their
+ * verb instead and stay classified by spelling.
+ */
+const DASHED_LIFECYCLE_READ_ALIASES: Readonly<Record<string, "manage" | "catalog">> = {
+  "package-manage": "manage",
+  "extension-manage": "manage",
+  "package-catalog": "catalog",
+  "extension-catalog": "catalog",
+};
+
 /** Resolve native read aliases without consulting request-local extension state. */
 export function resolveNativeReadOutputSurface(normalizedCommand: string, options: Record<string, unknown> = {}): NativeReadOutputSurface | undefined {
   if (LIFECYCLE_ROOTS.has(normalizedCommand)) return resolveLifecycleRootReadSurface(options);
+  if (Object.hasOwn(DASHED_LIFECYCLE_READ_ALIASES, normalizedCommand)) {
+    return resolveLifecycleRootReadSurface({ [DASHED_LIFECYCLE_READ_ALIASES[normalizedCommand]!]: true, ...options });
+  }
   const root = PACKAGE_CATALOG_SPELLINGS.has(normalizedCommand)
     ? "package-catalog"
     : PACKAGE_MANAGE_SPELLINGS.has(normalizedCommand)

@@ -6,10 +6,10 @@ status: open
 priority: 3
 tags[3]: cli,packages,read-output
 created_at: "2026-12-03T07:41:30.614Z"
-updated_at: "2026-12-03T08:10:50.934Z"
+updated_at: "2026-12-03T08:33:18.888Z"
 author: "harness:claude-code"
 estimated_minutes: 120
-acceptance_criteria: "pm package MANAGE and pm package CATALOG with --output-limit 1 return one bounded row, matching the lowercase subcommands; the operand is not passed to the handler as an option"
+acceptance_criteria: "pm package MANAGE and pm package CATALOG with --output-limit 1 return one bounded row like the lowercase subcommands; pm extension manage reports fields supported unless typed as extension --manage; a --list beside --manage is refused for the action conflict, not as a manage mutation"
 parent: pm-doxj
 risk: low
 confidence: high
@@ -17,4 +17,6 @@ expected_result: pm package MANAGE --output-limit 1 bounds the manager's extensi
 actual_result: It exits 2 with read_output_surface_unsupported because admission sees only parsed options
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-bmov36,discovered_from,"2026-12-03T07:41:30.614Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-03T08:33:17.846Z","harness:claude-code","Scope extended from the Codex review round 2 of PR #1815: the same seam, CLI finalization and admission seeing a different invocation than the user typed, has two more cases.\n\n1. pm extension manage --offline --output-row-contract reports fields unsupported, because bootstrap rewrites it to extension --manage; the same subcommand accepts --fields (that flag prevents the rewrite). Field-capability discovery should use the recorded pre-rewrite path (currentInvocationLegacyActionPath), so only the literal extension --manage spelling reports unsupported.\n2. pm package --manage --list --fix-managed-state --output-limit 1 is refused as a manage mutation with a retry that drops --output-limit, yet that retry cannot run: the CLI handler normalizes --list to explore and rejects it beside --manage. Admission should classify the lifecycle flags dispatch actually consumes, so the refusal names the real action conflict instead of offering a dead-end retry.\n"
 body: "Found by the Codex review of PR #1815 (pm-bmov36).\n\nCommander routes a lifecycle verb it does not recognize as a subcommand (`pm package MANAGE`, `pm package CATALOG`, a padded spelling) to the root command as an operand. The handler trims and case-folds that operand and runs manage or catalog, but the CLI passes only parsed options into read admission (src/cli/main.ts, the validateReadOutputOptions call in the preAction hook) and into output finalization, so `pm package MANAGE --offline --output-limit 1` exits 2 with read_output_surface_unsupported while the same call without the limit runs the manager. The SDK forwards its top-level target (lifecycleReadOutputOptions in src/sdk/runtime.ts); the CLI should forward the root operand the same way to admission, invocation provenance and finalization, without passing it to the handler as an option. The catalog half predates PR #1815."

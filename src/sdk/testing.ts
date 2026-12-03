@@ -166,7 +166,7 @@ import {
 import { PmClient } from "./runtime.js";
 import {
   collectUndeclaredReadSurfaces,
-  fingerprintTrackerStreams,
+  fingerprintTrackerState,
   recordReadSurfaceRun,
   type UndeclaredReadSurfaceFinding,
   type UndeclaredReadSurfaceOptions,
@@ -1235,7 +1235,7 @@ export async function runRegisteredCommandForTest(
 
 /**
  * Run the handler and, for an activation registry, record whether the run
- * changed the tracker streams, so {@link findUndeclaredReadSurfaces} can flag
+ * changed the tracker state, so {@link findUndeclaredReadSurfaces} can flag
  * a read command that never declared `read_output` (GH-1814). The comparison
  * runs even when the handler fails or throws, so a write is never lost; a run
  * that neither succeeded nor wrote is not recorded. A hand-built registry has
@@ -1248,14 +1248,14 @@ async function runCommandHandlerRecordingReads(
   options: Pick<RunRegisteredCommandForTestOptions, "sdk" | "sdkFactory">,
 ): Promise<CommandHandlerResult> {
   if (!activated) return runCommandHandler(commands, context);
-  const before = await fingerprintTrackerStreams(context.pm_root);
+  const before = await fingerprintTrackerState(context.pm_root);
   let outcome: CommandHandlerResult | undefined;
   try {
     outcome = await runCommandHandler(commands, context);
     return outcome;
   } finally {
     // A write counts even when the run then failed; only a successful run that left the tracker unchanged is read evidence.
-    const mutated = (await fingerprintTrackerStreams(context.pm_root)) !== before;
+    const mutated = (await fingerprintTrackerState(context.pm_root)) !== before;
     const succeeded = outcome?.handled === true && (outcome.exitCode ?? 0) === 0;
     if (mutated || succeeded) {
       // The harness sees every tracker write only when it built the SDK, or when no SDK was available.
@@ -1268,7 +1268,7 @@ async function runCommandHandlerRecordingReads(
  * Extension commands that probably read but declare no `read_output`
  * (GH-1814): every command {@link runRegisteredCommandForTest} ran successfully
  * at least once with its tracker effect observed, whose runs never changed the
- * tracker's history or relationship streams, that is neither a native pm
+ * tracker outside its read-scratch runtime/ caches, that is neither a native pm
  * command path nor bound to a native action, and that is not in
  * `options.allow`. A run is observed when the harness built the command's SDK
  * from `pmRoot`, or when no SDK was available (no `pmRoot`, `sdk` or

@@ -57,6 +57,8 @@ export interface PmReadOutputContinuationFingerprintPolicy {
   ignored_detail_field_names_by_row: Readonly<
     Record<string, readonly string[]>
   >;
+  /** Exact top-level fields excluded from every row: observation timestamps a repeated read refreshes. */
+  ignored_row_field_names?: readonly string[];
   /** Promise that verdicts, stable configuration, and nonvolatile evidence remain bound. */
   guarantee: "nonvolatile_snapshot_and_stable_configuration";
 }
@@ -73,6 +75,15 @@ export const PM_READ_OUTPUT_CONTINUATION_FINGERPRINT_POLICIES: Readonly<
     ignored_detail_field_names_by_row: Object.freeze({
       telemetry: HEALTH_TELEMETRY_VOLATILE_DETAIL_FIELDS,
     }),
+    guarantee: "nonvolatile_snapshot_and_stable_configuration",
+  }),
+  // An online manage read refreshes each package's update-check timestamp even when nothing changed;
+  // versions, commits and update verdicts stay bound (pm-bmov36).
+  "package-manage": Object.freeze({
+    version: 3,
+    paths: Object.freeze(["details.extensions"]),
+    ignored_detail_field_names_by_row: Object.freeze({}),
+    ignored_row_field_names: Object.freeze(["last_update_check_at"]),
     guarantee: "nonvolatile_snapshot_and_stable_configuration",
   }),
 });
@@ -136,8 +147,10 @@ function normalizeReadOutputFingerprintRow(
     Object.hasOwn(policy.ignored_detail_field_names_by_row, rowName)
       ? policy.ignored_detail_field_names_by_row[rowName]
       : undefined;
+  const ignoredRowFields = policy.ignored_row_field_names ?? [];
   return Object.fromEntries(
     Object.entries(value)
+      .filter(([key]) => !ignoredRowFields.includes(key))
       .map(([key, entry]) => {
         if (key !== "details" || !ignoredDetailFields || !isRecord(entry)) {
           return [key, normalizeReadOutputFingerprintValue(entry)];
