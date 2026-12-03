@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2173,
+    "covered_symbols": 2176,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2174
+    "required_symbols": 2177
   },
   "breaking_acknowledgements": [
     {
@@ -6076,6 +6076,12 @@
         },
         {
           "classification": "contract_data",
+          "kind": "value",
+          "name": "CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS",
+          "signature": "Readonly<{ fixManagedState: readonly string[]; install: readonly string[]; }>"
+        },
+        {
+          "classification": "contract_data",
           "kind": "interface",
           "name": "CliFlagArityObservation",
           "signature": "export interface CliFlagArityObservation { command: string; flag: string; takes_value: boolean; value_required: boolean; repeatable: boolean; }"
@@ -6109,6 +6115,12 @@
           "kind": "interface",
           "name": "CliFlagInvocationParityReport",
           "signature": "export interface CliFlagInvocationParityReport { ok: boolean; declared_count: number; observed_count: number; findings: CliFlagInvocationParityFinding[]; }"
+        },
+        {
+          "classification": "contract_data",
+          "kind": "function",
+          "name": "cliReadOutputOptions",
+          "signature": "(commandPath: string, options: Readonly<Record<string, unknown>>, positionalArgs: readonly unknown[]) => Record<string, unknown> | calls: (commandPath: string, options: Readonly<Record<string, unknown>>, positionalArgs: readonly unknown[]) => Record<string, unknown>"
         },
         {
           "classification": "supported",
@@ -17883,6 +17895,12 @@
           "signature": "(options: Record<string, unknown>, key: string, aliases?: string[]) => boolean | undefined | calls: (options: Record<string, unknown>, key: string, aliases?: string[]) => boolean | undefined"
         },
         {
+          "classification": "contract_data",
+          "kind": "function",
+          "name": "readCliLifecycleWriteFlag",
+          "signature": "(options: Readonly<Record<string, unknown>>, flag: keyof typeof CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS) => boolean | calls: (options: Readonly<Record<string, unknown>>, flag: keyof typeof CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS) => boolean"
+        },
+        {
           "classification": "advanced_export",
           "kind": "interface",
           "name": "ReadCompletenessControls",
@@ -26488,6 +26506,12 @@
         },
         {
           "classification": "contract_data",
+          "kind": "value",
+          "name": "CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS",
+          "signature": "Readonly<{ fixManagedState: readonly string[]; install: readonly string[]; }>"
+        },
+        {
+          "classification": "contract_data",
           "kind": "interface",
           "name": "CliFlagArityObservation",
           "signature": "export interface CliFlagArityObservation { command: string; flag: string; takes_value: boolean; value_required: boolean; repeatable: boolean; }"
@@ -26521,6 +26545,12 @@
           "kind": "interface",
           "name": "CliFlagInvocationParityReport",
           "signature": "export interface CliFlagInvocationParityReport { ok: boolean; declared_count: number; observed_count: number; findings: CliFlagInvocationParityFinding[]; }"
+        },
+        {
+          "classification": "contract_data",
+          "kind": "function",
+          "name": "cliReadOutputOptions",
+          "signature": "(commandPath: string, options: Readonly<Record<string, unknown>>, positionalArgs: readonly unknown[]) => Record<string, unknown> | calls: (commandPath: string, options: Readonly<Record<string, unknown>>, positionalArgs: readonly unknown[]) => Record<string, unknown>"
         },
         {
           "classification": "contract_data",
@@ -28447,6 +28477,12 @@
           "kind": "value",
           "name": "READ_OUTPUT_SURFACE_UNSUPPORTED_CODE",
           "signature": "\"read_output_surface_unsupported\""
+        },
+        {
+          "classification": "contract_data",
+          "kind": "function",
+          "name": "readCliLifecycleWriteFlag",
+          "signature": "(options: Readonly<Record<string, unknown>>, flag: keyof typeof CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS) => boolean | calls: (options: Readonly<Record<string, unknown>>, flag: keyof typeof CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS) => boolean"
         },
         {
           "classification": "contract_data",
@@ -41752,8 +41788,8 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1361,
-      "checked_values": 408,
+      "checked_functions": 1363,
+      "checked_values": 409,
       "exempt_test_seams": 15,
       "referenced_types": 1065
     },
@@ -41764,8 +41800,8 @@
       "referenced_types": 60
     },
     "./sdk/contracts": {
-      "checked_functions": 104,
-      "checked_values": 189,
+      "checked_functions": 106,
+      "checked_values": 190,
       "exempt_test_seams": 1,
       "referenced_types": 72
     },

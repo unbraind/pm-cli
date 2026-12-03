@@ -618,6 +618,24 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     expect(await fingerprintTrackerState(pmRoot)).toContain("snapshots/history-link->../history:directory");
   });
 
+  it.skipIf(process.platform === "win32")("counts retargeting a symlinked tracker root between identical trackers as a change (PR #1815 review)", async () => {
+    const first = await scratchTracker();
+    const second = await scratchTracker();
+    const linkParent = await mkdtemp(path.join(os.tmpdir(), "pm-undeclared-root-link-"));
+    roots.push(linkParent);
+    const pmRoot = path.join(linkParent, "pm");
+    await symlink(first, pmRoot);
+    const before = await fingerprintTrackerState(pmRoot);
+    // An unchanged link stays stable, and a plain directory root carries no target.
+    expect(await fingerprintTrackerState(pmRoot)).toBe(before);
+    expect(await fingerprintTrackerState(first)).not.toContain("./->");
+    expect(before).toContain(`./->${first}`);
+    await rm(pmRoot);
+    await symlink(second, pmRoot);
+    expect(await fingerprintTrackerState(first)).toBe(await fingerprintTrackerState(second));
+    expect(await fingerprintTrackerState(pmRoot)).not.toBe(before);
+  });
+
   it.skipIf(process.platform === "win32")("fingerprints a link at a cache path, which only a regular file there escapes", async () => {
     const pmRoot = await scratchTracker();
     await mkdir(path.join(pmRoot, "runtime"), { recursive: true });

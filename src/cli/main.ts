@@ -26,7 +26,7 @@ import { resolvePmCommandScopeArgs } from "../sdk/command-line.js";
 import { applyInvocationAuthorOverride } from "../sdk/invocation-author.js";
 import { attachOutputTokenAccounting } from "../sdk/output-token-accounting.js";
 import {
-  annotationPositionalMutationOptions,
+  cliReadOutputOptions,
   validateReadOutputOptions
 } from "../sdk/read-output-contracts.js";
 import { runWithReproducibleProcessEnvironment } from "../sdk/reproducibility/process.js";
@@ -182,7 +182,6 @@ import {
 import type { registerListQueryCommands as RegisterListQueryCommandsFn } from "./register-list-query.js";
 import type { registerMutationCommands as RegisterMutationCommandsFn } from "./register-mutation.js";
 import type { registerOperationCommands as RegisterOperationCommandsFn } from "./register-operations.js";
-import { CLI_LIFECYCLE_ROOTS, readCliLifecycleWriteFlags } from "./lifecycle-write-flags.js";
 import type { registerSetupCommands as RegisterSetupCommandsFn } from "./register-setup.js";
 import {
   applyDefaultOutputFormat,
@@ -1214,12 +1213,8 @@ function admitCliReadOutputOptions(
   positionalArgs: readonly unknown[],
   rawGlobalOptions: Record<string, unknown>,
 ): void {
-  // A lifecycle handler reads its write flags under several spellings; judge them as it reads them.
-  const lifecycleFlags = CLI_LIFECYCLE_ROOTS.has(commandPath.split(" ")[0]!) ? readCliLifecycleWriteFlags(commandOptions) : {};
   validateReadOutputOptions(commandPath, {
-    ...commandOptions,
-    ...lifecycleFlags,
-    ...annotationPositionalMutationOptions(commandPath, positionalArgs),
+    ...cliReadOutputOptions(commandPath, commandOptions, positionalArgs),
     outputInclude: rawGlobalOptions.outputInclude,
     outputLimit: rawGlobalOptions.outputLimit,
     outputBudget: rawGlobalOptions.outputBudget,

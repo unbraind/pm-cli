@@ -30,4 +30,20 @@ describe("positional annotation receipts (pm-bmov36)", () => {
     expect(listing.comments.length).toBeLessThan(60);
     expect(typeof listing.next_cursor).toBe("string");
   });
+
+  it("finalizes a lifecycle write in a handler spelling, and a bare files write beside discover, as receipts (PR #1815 review)", () => {
+    const packages = { ok: true, action: "manage", details: { total: 60, extensions: Array.from({ length: 60 }, (_, index) => ({ name: `p${index}`, version: "1.0.0", note: "x".repeat(1500) })) } };
+    const manage = (options: Record<string, unknown>): { details: { extensions: unknown[] }; next_cursor?: string } => {
+      setActiveCommandContext({ command: "package manage", args: [], options, pm_root: "/nonexistent-pm-root" });
+      return JSON.parse(formatOutput(packages, { command: "package manage", json: true })) as { details: { extensions: unknown[] }; next_cursor?: string };
+    };
+    expect(manage({ offline: true, fix_managed_state: true }).details.extensions).toHaveLength(60);
+    expect(manage({ offline: true, fix_managed_state: true }).next_cursor).toBeUndefined();
+    expect(typeof manage({ offline: true }).next_cursor).toBe("string");
+    const linked = { id: "pm-a", files: Array.from({ length: 60 }, (_, index) => ({ path: `src/${"p".repeat(1500)}-${index}.ts`, scope: "project" })) };
+    setActiveCommandContext({ command: "files", args: ["pm-a"], options: { add: ["path=src/main.ts"], discover: true }, pm_root: "/nonexistent-pm-root" });
+    const files = JSON.parse(formatOutput(linked, { command: "files", json: true })) as { files: unknown[]; next_cursor?: string };
+    expect(files.files).toHaveLength(60);
+    expect(files.next_cursor).toBeUndefined();
+  });
 });

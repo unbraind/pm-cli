@@ -730,6 +730,47 @@ export function annotationPositionalMutationOptions(
     : {};
 }
 
+/** The CLI command roots whose handlers read {@link CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS}. */
+const CLI_LIFECYCLE_ROOTS: ReadonlySet<string> = new Set(["package", "packages", "extension"]);
+
+/**
+ * The option spellings the CLI `package` and `extension` handlers read each
+ * lifecycle write flag under; a literal `true` in any of them selects the
+ * write. The handlers and {@link cliReadOutputOptions} read this one table.
+ */
+export const CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS: Readonly<{ fixManagedState: readonly string[]; install: readonly string[] }> = Object.freeze({
+  fixManagedState: Object.freeze(["fixManagedState", "fix_managed_state", "fix-managed-state"]),
+  install: Object.freeze(["install"]),
+});
+
+/** Whether a CLI lifecycle handler selects a write flag: any accepted spelling holding a literal `true`. */
+export function readCliLifecycleWriteFlag(options: Readonly<Record<string, unknown>>, flag: keyof typeof CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS): boolean {
+  return CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS[flag].some((key) => options[key] === true);
+}
+
+/**
+ * The options a CLI invocation is judged by for read output, as its handler
+ * reads them: positional annotation text as `add`
+ * ({@link annotationPositionalMutationOptions}), a lifecycle write flag in
+ * every spelling the `package`/`extension` handlers accept, and the bare
+ * `files` command's linked-file branch, since its handler never reads
+ * `discover` or `lookupPath`. CLI admission (on the typed invocation and after
+ * each parser-override pass) and CLI output finalization both call this, so
+ * they judge one invocation alike, including options an extension parser
+ * override supplied.
+ */
+export function cliReadOutputOptions(commandPath: string, options: Readonly<Record<string, unknown>>, positionalArgs: readonly unknown[]): Record<string, unknown> {
+  const operation = resolvePmHistoryOperation(commandPath.trim().toLowerCase());
+  return {
+    ...options,
+    ...(CLI_LIFECYCLE_ROOTS.has(operation.split(" ")[0]!)
+      ? { fixManagedState: readCliLifecycleWriteFlag(options, "fixManagedState"), install: readCliLifecycleWriteFlag(options, "install") }
+      : {}),
+    ...(operation === "files" ? { discover: undefined, lookupPath: undefined } : {}),
+    ...annotationPositionalMutationOptions(commandPath, positionalArgs),
+  };
+}
+
 /** Where package authors find the `read_output` declaration, as a canonical URL because docs ship in the npm package. */
 const READ_OUTPUT_DECLARATION_DOC = "https://github.com/unbraind/pm-cli/blob/main/docs/READ_OUTPUT_CONTRACTS.md";
 

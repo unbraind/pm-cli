@@ -19,7 +19,7 @@ import { resolveReadRowContract } from "../../sdk/output-projection.js";
 import { attachOutputTokenAccounting } from "../../sdk/output-token-accounting.js";
 import { propagateContextUsageServingReceipt } from "../../sdk/context-usage.js";
 import {
-  annotationPositionalMutationOptions,
+  cliReadOutputOptions,
   isReadResultOmittedForBudget,
   resolveReadOutputEncoding,
   resolveReadOutputSurface,
@@ -811,10 +811,9 @@ function formatEffectiveOutput(
   const activeCommandContext = getActiveCommandContext();
   const command = options.command ?? activeCommandContext?.command;
   const commandOptions: Record<string, unknown> = {
-    ...activeCommandContext?.options,
-    // Positional annotation text is an add, folded as CLI admission folds it, so
-    // both spellings of a write are finalized as a mutation receipt (pm-bmov36).
-    ...annotationPositionalMutationOptions(command ?? "", activeCommandContext?.args ?? []),
+    // The invocation as its handler reads it, as CLI admission judges it: positional annotation text is an add
+    // (pm-bmov36), a lifecycle write flag counts in every spelling, and bare files runs its linked-file branch.
+    ...cliReadOutputOptions(command ?? "", activeCommandContext?.options ?? {}, activeCommandContext?.args ?? []),
     ...options.commandOptions,
     ...Object.fromEntries(
       [

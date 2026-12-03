@@ -3200,7 +3200,9 @@ update observations an online `package manage` records) and installed
 `node_modules` and `.git` directories (a regular `.git` pointer file, as in a
 Git worktree, or a link by either name is fingerprinted). A directory counts by its presence and
 permission bits (never its timestamps), the tracker root included, so creating
-an empty directory or changing a directory's mode counts. Only creating the
+an empty directory or changing a directory's mode counts. A symlinked tracker
+root also counts by its link target, so retargeting it to another tracker with
+identical contents counts. Only creating the
 `runtime/` directory is exempt, because reads create it for their caches;
 changing an existing `runtime/` directory's mode, removing it, or creating
 one the harness cannot read counts. A symbolic link is

@@ -12,7 +12,7 @@
  */
 import type { Dirent, Stats } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { readdir, readFile, readlink, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, readlink, stat } from "node:fs/promises";
 import path from "node:path";
 import { isFileAbsentError } from "../../core/fs/fs-utils.js";
 import type { ExtensionCommandRegistry, RegisteredExtensionCommandDefinition } from "../../core/extensions/extension-types.js";
@@ -129,8 +129,10 @@ export function trackerStateChanged(before: string, after: string): boolean {
  */
 export async function fingerprintTrackerState(pmRoot: string): Promise<string> {
   if (pmRoot.length === 0 || !(await isDirectory(pmRoot))) return "";
-  // The root's own mode counts like any directory's.
-  const entries = [await fingerprintDirectoryEntry(pmRoot, "."), ...(await fingerprintDirectory(pmRoot, ""))];
+  // The root's own mode counts like any directory's, and a symlinked root's target counts, so retargeting the link
+  // to another tracker with identical contents is a change (PR #1815 review).
+  const rootLink = (await lstat(pmRoot)).isSymbolicLink() ? [`./->${await readlink(pmRoot)}`] : [];
+  const entries = [await fingerprintDirectoryEntry(pmRoot, "."), ...rootLink, ...(await fingerprintDirectory(pmRoot, ""))];
   return entries.sort((left, right) => left.localeCompare(right)).join("\n");
 }
 

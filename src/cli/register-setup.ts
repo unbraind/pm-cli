@@ -3,7 +3,7 @@
  *
  * Provides CLI runtime support for Register Setup.
  */
-import { readCliLifecycleWriteFlag } from "./lifecycle-write-flags.js";
+import { readCliLifecycleWriteFlag } from "../sdk/read-output-contracts.js";
 import type { Command } from "commander";
 import fs from "node:fs/promises";
 import path from "node:path";

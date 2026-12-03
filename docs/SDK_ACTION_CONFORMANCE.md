@@ -128,8 +128,10 @@ contract (a `package-catalog` call is still warned about `github`), and the
 keys of the verb a call dispatches after overrides, for a dashed alias and for
 the root `extension` or `package` action alike (`package` with `manage: true`
 accepts `outputLimit`; a call that dispatches `explore` is still warned). A
-verb with no alias of its own (`migrate`) is described by the family root's
-contract, so `package-explore` overridden to migrate accepts `dryRun`. Only
+verb with no alias of its own (`migrate`) accepts only the keys its handler
+reads, declared in `LIFECYCLE_UNALIASED_VERB_KEYS` (`dryRun` and the scope
+selectors), so `package-explore` overridden to migrate accepts `dryRun` and is
+still warned about `ref`, although the family root publishes it. Only
 the invoked alias's snake_case spellings are renamed, so `package-explore`
 overridden to manage still warns about `fix_managed_state`. The verb is read
 with dispatch's `target` operand rule: a non-blank top-level `target`, else a

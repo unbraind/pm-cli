@@ -385,6 +385,21 @@ describe("read-output admission after a parser override (PR #1815 review)", () =
     });
   }, 60_000);
 
+  it("judges a bare files write an override adds beside discover by the linked-file branch the handler runs", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Autolink override" });
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "autolink"),
+        name: "autolink",
+        manifestOverrides: { capabilities: ["parser"] },
+        entrySource: "export default { activate(api) { api.registerParser(\"files\", (context) => ({ options: { ...context.options, add: [\"path=src/main.ts,scope=project\"], discover: true } })); } };\n",
+      });
+      const result = await context.runCliInProcess(["files", id, "--output-limit", "1", "--json"]);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("read_output_mutation_conflict");
+    });
+  }, 60_000);
+
   it("refuses an overridden write before a preflight extension migration can write", async () => {
     await withTempPmPath(async (context) => {
       const marker = path.join(context.pmPath, "migration-ran.txt");
