@@ -916,14 +916,15 @@ function formatEffectiveOutput(
     effectiveOptions,
     format,
   );
-  // Lean JSON keeps the positions of the collections the contracted result declares: the structured result an
-  // output_format service returns in place of the command's (Greptile review), or the command's own, read before
-  // any projection, which can drop the facts (a lifecycle result's action) that identify them (Codex review round 28).
-  // A service's rendered text declares none; that branch renders natively only a budget omission, which has no rows.
-  const renderNative = nativeRenderer(format, command, resolvedCommandOptions, options.lean === true, declaredRowPaths(command, resolvedCommandOptions, service.result));
   // Only the CLI's own lifecycle-root read declares its fields unsupported; an SDK caller's result keeps its own
   // declaration (Codex review round 28 of PR #1815).
   const lifecycleFields = <T>(result: T): T => (cliInvocation === null ? result : withCliLifecycleRootFields(cliInvocation.command, result));
+  // Lean JSON keeps the positions of the collections the contracted result declares: the structured result an
+  // output_format service returns in place of the command's (Greptile review), or the command's own, as the
+  // lifecycle-root rewrite hands it to finalization (round 34), read before any projection, which can drop the facts
+  // (a lifecycle result's action) that identify them (Codex review round 28). A service's rendered text declares
+  // none; that branch renders natively only a budget omission, which has no rows.
+  const renderNative = nativeRenderer(format, command, resolvedCommandOptions, options.lean === true, declaredRowPaths(command, resolvedCommandOptions, lifecycleFields(service.result)));
   if (service.rendered !== null) {
     return deliverServiceRendering(service.rendered, {
       format,

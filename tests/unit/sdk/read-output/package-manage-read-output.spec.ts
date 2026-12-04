@@ -6,7 +6,7 @@
  * bound.
  */
 import { describe, expect, it } from "vitest";
-import { setActiveCommandContext } from "../../../../src/core/extensions/index.js";
+import { setActiveCommandContext, setActiveExtensionServices } from "../../../../src/core/extensions/index.js";
 import { formatOutput } from "../../../../src/core/output/output.js";
 import { attachReadOutputContracts } from "../../../../src/sdk/context-intent-contracts.js";
 import { resolveReadRowContract } from "../../../../src/sdk/output-projection.js";
@@ -314,6 +314,20 @@ describe("package manage read output (pm-bmov36)", () => {
     expect(contractFields("package manage", {})).toBe("supported");
     // pm extension manage --fields keeps its path, so it advertises the projection it accepts.
     expect(contractFields("extension manage", {})).toBe("supported");
+    // The lifecycle-root rewrite replaces a contract an output_format service carries; lean JSON keeps the positions of
+    // the rows finalization then pages (Codex review round 34 of PR #1815).
+    const diagnostics = { command: "package-manage", row_kind: "collection", row_keys: ["diagnostics"], fields: "supported", jq_selector: ".diagnostics[]", toon_encoding: "tabular_when_uniform" };
+    const serviced = { ok: true, action: "manage", details: { extensions: [{ name: "a", update_error: null }, { name: "b", update_error: "unreachable" }] }, diagnostics: [{ code: "x" }], row_contract: diagnostics };
+    setActiveExtensionServices({ overrides: [{ layer: "project", name: "diag", service: "output_format", run: () => ({ handled: true, result: serviced }) }] });
+    setActiveCommandContext({ command: "package", args: [], options: { manage: true }, pm_root: "/nonexistent-pm-root" });
+    try {
+      const lean = JSON.parse(formatOutput(manageResult(), { command: "package", commandOptions: { manage: true }, json: true, lean: true, outputInclude: "details.extensions.update_error", outputLimit: "2", outputRowContract: true })) as { details: { extensions: unknown[] }; row_contract: { row_keys: string[] } };
+      expect(lean.details.extensions).toEqual([{}, { update_error: "unreachable" }]);
+      expect(lean.row_contract.row_keys).toEqual(["details.extensions"]);
+    } finally {
+      setActiveCommandContext(null);
+      setActiveExtensionServices(null);
+    }
     // A root result whose action is neither catalog nor manage gets no package contract, printed by the CLI or not.
     expect(JSON.parse(formatOutput({ ok: true, action: "doctor", details: {} }, { command: "package", outputRowContract: true, json: true })).row_contract).toBeUndefined();
     setActiveCommandContext({ command: "package", args: ["doctor"], options: {}, pm_root: "/nonexistent-pm-root" });
