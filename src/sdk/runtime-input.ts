@@ -30,7 +30,7 @@ export { normalizeActionName };
 import { EXTENSION_ACTION_FLAG_SELECTORS, resolveDispatchedLifecycleAction } from "./extension/lifecycle-action.js";
 import { dispatchedLifecycleOptions } from "./read-output/surfaces.js";
 import type { PmToolAction } from "./cli-contracts/enum-contracts.js";
-import { canonicalLifecycleAliasOptions, LIFECYCLE_UNALIASED_VERB_KEYS, lifecycleAliasPublishedKeys, lifecycleNestedOptionSupplied, lifecycleOptionSynonyms, snakeCaseOptionKey } from "./cli-contracts/lifecycle-alias-contracts.js";
+import { canonicalLifecycleAliasOptions, LIFECYCLE_CLI_ONLY_KEYS, LIFECYCLE_UNALIASED_VERB_KEYS, lifecycleAliasPublishedKeys, lifecycleNestedOptionSupplied, lifecycleOptionSynonyms, snakeCaseOptionKey } from "./cli-contracts/lifecycle-alias-contracts.js";
 import type { GraphCommandOptions } from "./graph/run.js";
 import type { ListOptions } from "./query/list.js";
 import {
@@ -454,7 +454,8 @@ export function lifecycleAliasHonouredOptionKeys(action: string, args: Record<st
   if (!LIFECYCLE_ACTIONS.has(root)) return [];
   const verb = resolveDispatchedLifecycleAction(readRuntimeTarget(args, nested), dispatchedLifecycleOptions(action, nested));
   // A verb with no alias of its own (migrate) is described by the keys its handler reads, never the whole root contract.
-  const verbKeys = verb === undefined ? [] : (pmToolActionNestedOptionKeys(`${root}-${verb}`) ?? LIFECYCLE_UNALIASED_VERB_KEYS[verb]!);
+  // A key the verb's alias publishes but the handler never reads (describe's markdown) is not inherited.
+  const verbKeys = (verb === undefined ? [] : (pmToolActionNestedOptionKeys(`${root}-${verb}`) ?? LIFECYCLE_UNALIASED_VERB_KEYS[verb]!)).filter((key) => !LIFECYCLE_CLI_ONLY_KEYS.has(key));
   // Dispatch reads a nested target as the operand (readRuntimeTarget), whichever verb runs, and the handler reads
   // each honoured key's synonyms (gh for github).
   const honoured = [...lifecycleAliasPublishedKeys(action).map(snakeCaseOptionKey), ...LIFECYCLE_SELECTOR_FLAGS, "target", ...verbKeys];

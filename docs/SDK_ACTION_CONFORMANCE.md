@@ -144,7 +144,10 @@ for it, never as the native command it shadows. The warning and the public read-
 mapping. The CLI-only describe flags (`markdown`, `output`) and the doctor exit
 flags (`strictExit`, `failOnWarn`, which only set the CLI's exit code) are
 published but not yet read by the SDK handler, so an SDK `package-doctor` call
-that sets either gets the same result as one that omits it; pm-yjjo4l tracks that. Read-output admission therefore sees a
+that sets either gets the same result as one that omits it; pm-yjjo4l tracks that. A call that
+dispatches one of those verbs through another alias (`package-explore` with
+`explore: false, describe: true`) does not inherit them as honoured keys
+(`LIFECYCLE_CLI_ONLY_KEYS`), so the MCP warning still says they have no effect. Read-output admission therefore sees a
 flat `fixManagedState` beside `outputLimit` and refuses it with
 `read_output_mutation_conflict`
 ([pm-yjjo4l](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-yjjo4l.toon);

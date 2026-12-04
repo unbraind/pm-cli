@@ -299,6 +299,16 @@ describe("mcp nested option-key validation (pm-upi0)", () => {
     expect(detect("pm_run", "package-explore", { options: { explore: false, manage: true, fixManagedState: true } })).toEqual([]);
     // A verb with no alias contract (migrate) honours the family root's keys, such as its dryRun preview guard.
     expect(detect("pm_run", "package-explore", { options: { explore: false, migrate: true, dryRun: true } })).toEqual([]);
+    // A key the dispatched verb's alias publishes but the SDK handler never reads is not inherited, so a describe
+    // call through another alias is still told its file flags have no effect (Codex review round 41 of PR #1815).
+    expect(detect("pm_run", "package-explore", { options: { explore: false, describe: true, target: "pkg", markdown: true, output: "d.md" } })).toEqual([
+      expect.stringContaining('"markdown"'),
+      expect.stringContaining('"output"'),
+    ]);
+    expect(detect("pm_run", "package-explore", { options: { explore: false, doctor: true, strictExit: true, failOnWarn: true, detail: true } })).toEqual([
+      expect.stringContaining('"strictExit"'),
+      expect.stringContaining('"failOnWarn"'),
+    ]);
     // ...but not a root key migration never reads (Greptile review of PR #1815).
     expect(detect("pm_run", "package-explore", { options: { explore: false, migrate: true, ref: "dev" } })).toEqual([expect.stringContaining('Unknown option "ref"')]);
     // The handler reads gh as github wherever github is honoured.

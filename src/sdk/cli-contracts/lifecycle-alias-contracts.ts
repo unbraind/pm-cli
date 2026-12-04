@@ -90,6 +90,15 @@ export const LIFECYCLE_UNALIASED_VERB_KEYS: Readonly<Record<string, readonly str
 });
 
 /**
+ * Published lifecycle keys the SDK handler never reads: the describe file flags
+ * (`markdown`, `output`) and the doctor exit flags (`strictExit`, `failOnWarn`),
+ * which only the CLI wrapper applies (pm-yjjo4l). A call that dispatches another
+ * alias's verb never inherits them as honoured, so the MCP warning still says
+ * they have no effect (Codex review round 41 of PR #1815).
+ */
+export const LIFECYCLE_CLI_ONLY_KEYS: ReadonlySet<string> = new Set(["markdown", "output", "strictExit", "failOnWarn"]);
+
+/**
  * Whether nested options already supply a published key, under its own name
  * or a synonym the handler reads. A key with synonyms is supplied only by a
  * non-blank string, as the handler reads it; any other key by any defined value.
