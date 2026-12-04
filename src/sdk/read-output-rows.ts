@@ -64,12 +64,17 @@ function valueAtPath(
  * paths change, the selector becomes the canonical one that reads
  * `row_keys`, so a custom selector never dereferences a removed collection.
  * Key order is kept, and a contract whose every declared path still resolves
- * is returned untouched with its envelope.
+ * is returned untouched with its envelope. Given the envelope `before` a step
+ * that only removes rows (an amount bound), only the paths that step removed
+ * leave (a continuation path whose owning row was cut); a declared path the
+ * envelope never carried stays declared as it was (CodeRabbit review of PR
+ * #1815).
  */
-export function reconcileReadRowContract(result: Record<string, unknown>): Record<string, unknown> {
+export function reconcileReadRowContract(result: Record<string, unknown>, before?: Record<string, unknown>): Record<string, unknown> {
   const contract = result.row_contract;
   if (!isRecord(contract) || !Array.isArray(contract.row_keys)) return result;
-  const present = (key: unknown): key is string => isDeliveredRowCollection(result, key);
+  const present = (key: unknown): key is string =>
+    isDeliveredRowCollection(result, key) || (before !== undefined && typeof key === "string" && !isDeliveredRowCollection(before, key));
   const rowKeys = contract.row_keys.filter(present);
   const declaredContinuation = Array.isArray(contract.continuation_row_keys) ? contract.continuation_row_keys : [];
   const continuation = declaredContinuation.filter(present);

@@ -627,8 +627,27 @@ function cliNativeLinkedArtifactSources(received: Readonly<Record<string, unknow
   };
 }
 
-/** The annotation options the CLI handlers read as text: the `--add` aliases, `--add-json` and `--file`. */
-const CLI_ANNOTATION_TEXT_KEYS = ["add", "text", "body", "comment", "note", "addJson", "file"] as const;
+/** The annotation text options CLI admission types: every text mutation option of the annotation surfaces. */
+const CLI_ANNOTATION_TEXT_KEYS = ["add", "text", "body", "comment", "note", "learning", "addJson", "file"] as const;
+
+/**
+ * The text option aliases each native CLI annotation handler reads as its
+ * `--add` text, in the order its source resolver passes them to its alias
+ * check. The CLI `comments`, `notes` and `learnings` resolvers and CLI
+ * read-output admission and finalization read this one table, so an alias a
+ * handler never reads (a preset's `learning: null` on `learnings`) never
+ * counts as a write (Codex review round 27 of PR #1815).
+ */
+export const CLI_ANNOTATION_TEXT_ALIASES: Readonly<Record<"comments" | "notes" | "learnings", readonly string[]>> = Object.freeze({
+  comments: Object.freeze(["add", "text", "body", "comment"]),
+  notes: Object.freeze(["add", "text", "note"]),
+  learnings: Object.freeze(["add", "text"]),
+});
+
+/** Every text option one native CLI annotation handler reads: its aliases, `--file`, and for notes `--add-json`. */
+function cliAnnotationTextSources(surface: keyof typeof CLI_ANNOTATION_TEXT_ALIASES): ReadonlySet<string> {
+  return new Set([...CLI_ANNOTATION_TEXT_ALIASES[surface], "file", ...(surface === "notes" ? ["addJson"] : [])]);
+}
 
 /** The annotation options the CLI handlers read as one-based entry indexes. */
 const CLI_ANNOTATION_INDEX_KEYS = ["edit", "delete"] as const;
@@ -662,12 +681,16 @@ export function readCliAnnotationIndex(options: Readonly<Record<string, unknown>
  * handler ignores (a parser preset's `edit: null`) never counts as a write
  * (Codex review round 25 of PR #1815). An SDK caller's options keep the SDK's
  * own rules. A list value, which only an extension-declared list flag
- * produces, keeps its presence rule (pm-2nwcgg).
+ * produces, keeps its presence rule (pm-2nwcgg). A text option the surface's
+ * handler never reads is absent, list or not (round 27).
  */
-function cliNativeAnnotationSources(received: Readonly<Record<string, unknown>>): Record<string, unknown> {
-  const typed = (keys: readonly string[], read: (options: Readonly<Record<string, unknown>>, key: string) => unknown): Array<[string, unknown]> =>
-    keys.filter((key) => !Array.isArray(received[key])).map((key) => [key, read(received, key)]);
-  return Object.fromEntries([...typed(CLI_ANNOTATION_TEXT_KEYS, readCliAnnotationText), ...typed(CLI_ANNOTATION_INDEX_KEYS, readCliAnnotationIndex)]);
+function cliNativeAnnotationSources(surface: keyof typeof CLI_ANNOTATION_TEXT_ALIASES, received: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const sources = cliAnnotationTextSources(surface);
+  const text = CLI_ANNOTATION_TEXT_KEYS.flatMap((key): Array<[string, unknown]> =>
+    !sources.has(key) ? [[key, undefined]] : Array.isArray(received[key]) ? [] : [[key, readCliAnnotationText(received, key)]],
+  );
+  const index = CLI_ANNOTATION_INDEX_KEYS.flatMap((key): Array<[string, unknown]> => (Array.isArray(received[key]) ? [] : [[key, readCliAnnotationIndex(received, key)]]));
+  return Object.fromEntries([...text, ...index]);
 }
 
 /** Hybrid surfaces whose handlers select a text source by the annotation input rules below. */
@@ -933,7 +956,7 @@ export function cliReadOutputOptions(commandPath: string, options: Readonly<Reco
     // Bare files runs its linked-file branch only in the native handler; an extension handler on the path reads
     // discover and apply its own way, so they stay (Codex review round 22 of PR #1815).
     ...(operation === "files" && nativeHandler ? { discover: undefined, lookupPath: undefined } : {}),
-    ...(ANNOTATION_SURFACES.has(operation) && nativeHandler ? cliNativeAnnotationSources(received) : {}),
+    ...(ANNOTATION_SURFACES.has(operation) && nativeHandler ? cliNativeAnnotationSources(operation as keyof typeof CLI_ANNOTATION_TEXT_ALIASES, received) : {}),
     ...(LINKED_ARTIFACT_SURFACES.has(operation) && nativeHandler ? cliNativeLinkedArtifactSources(received) : {}),
     ...annotationPositionalMutationOptions(commandPath, positionalArgs),
   };
@@ -981,7 +1004,9 @@ function undeclaredExtensionReadSurface(
       },
       required: importExport
         ? "Drop the universal output controls: an importer or exporter command cannot declare read_output."
-        : "Drop the universal output controls. If the command only reads, its package must declare read_output on the command registration.",
+        : nativeAction === undefined
+          ? "Drop the universal output controls. If the command only reads, its package must declare read_output on the command registration."
+          : "Drop the universal output controls: a command bound to a native action cannot declare read_output. If it only reads, its package must bind it to an action of its own before declaring read_output.",
       why: "Universal output controls shape a read's rows; an extension command becomes a read surface only by declaring read_output, so pm cannot tell a read from a write without it.",
     },
   );
@@ -1731,7 +1756,9 @@ function applyAmountBound(
     source: "explicit",
     value: amount,
   };
-  return bounded;
+  // The bound can remove a row that owns a declared continuation path (checks.1.details.* when one check stays), so
+  // the paths it removed leave the contract (CodeRabbit review of PR #1815).
+  return reconcileReadRowContract(bounded, result);
 }
 
 /** List caller-selected dimensions without presenting implicit defaults as requests. */

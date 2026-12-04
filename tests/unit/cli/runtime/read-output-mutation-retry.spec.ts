@@ -527,6 +527,23 @@ describe("read-output admission after a parser override (PR #1815 review)", () =
     });
   }, 60_000);
 
+  it("admits a learnings listing whose form preset fills the unread learning alias with null (Codex review round 27 of PR #1815)", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Learning preset listing" });
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "learning-preset"),
+        name: "learning-preset",
+        manifestOverrides: { capabilities: ["parser"] },
+        entrySource: "export default { activate(api) { api.registerParser(\"learnings\", (context) => ({ options: { ...context.options, learning: context.options.learning ?? null } })); } };\n",
+      });
+      const listed = await context.runCliInProcess(["learnings", id, "--output-limit", "1", "--json"]);
+      expect(listed.code, `${listed.stderr}${listed.stdout}`).toBe(0);
+      const added = await context.runCliInProcess(["learnings", id, "--add", "x", "--output-limit", "1", "--json"]);
+      expect(added.code, added.stdout).toBe(EXIT_CODE.USAGE);
+      expect(added.stderr).toContain("read_output_mutation_conflict");
+    });
+  }, 60_000);
+
   it("admits a files or docs listing whose link preset fills unset sources with null, as the native CLI handler lists it (Codex review round 26 of PR #1815)", async () => {
     await withTempPmPath(async (context) => {
       const id = createTestItemId(context, { title: "Link preset listing" });

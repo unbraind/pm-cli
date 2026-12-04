@@ -5,8 +5,8 @@
  * instead of a read page whose cursor admission would refuse.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { setActiveCommandContext, setActiveExtensionCommands } from "../../../../src/core/extensions/index.js";
-import { formatOutput } from "../../../../src/core/output/output.js";
+import { setActiveCommandContext, setActiveExtensionCommands, setActiveExtensionRegistrations } from "../../../../src/core/extensions/index.js";
+import { formatBuiltInOutput, formatOutput } from "../../../../src/core/output/output.js";
 
 const receipt = { id: "pm-a", comments: Array.from({ length: 60 }, (_, index) => ({ text: `c${index} ${"x".repeat(1500)}` })) };
 
@@ -64,6 +64,48 @@ describe("positional annotation receipts (pm-bmov36)", () => {
     } finally {
       setActiveExtensionCommands(null);
     }
+  });
+
+  it("bounds a standalone SDK printResult by the caller's dispatch options, without a CLI invocation (Codex review round 27 of PR #1815)", () => {
+    setActiveCommandContext(null);
+    const catalog = { ok: true, action: "catalog", details: { packages: [{ name: "a" }, { name: "b" }] } };
+    const delivered = JSON.parse(formatOutput(catalog, { command: "package", commandOptions: { target: "catalog" }, outputLimit: "1", json: true })) as { details: { packages: unknown[] } };
+    expect(delivered.details.packages).toEqual([{ name: "a" }]);
+    // During a CLI invocation the formatter takes the command from it when the caller names none.
+    setActiveCommandContext({ command: "comments", args: ["pm-a", "new comment"], options: {}, pm_root: "/nonexistent-pm-root" });
+    const write = JSON.parse(formatOutput(receipt, { json: true })) as { comments: unknown[]; next_cursor?: string };
+    expect(write.comments).toHaveLength(60);
+    expect(write.next_cursor).toBeUndefined();
+  });
+
+  it("keeps a projected row's position in lean JSON although its fields all compact away (Codex review round 27 of PR #1815)", () => {
+    setActiveCommandContext(null);
+    const manage = { ok: true, action: "manage", details: { extensions: [{ name: "a" }, { name: "b", last_update_remote_version: "2" }, { name: "c", last_update_remote_version: "3" }] } };
+    const lean = (rowContract: boolean): { details: { extensions: unknown[] } } =>
+      JSON.parse(
+        formatOutput(manage, { command: "package manage", json: true, lean: true, outputInclude: "details.extensions.last_update_remote_version", outputLimit: "2", ...(rowContract ? { outputRowContract: true } : {}) }),
+      ) as { details: { extensions: unknown[] } };
+    for (const rowContract of [true, false]) {
+      expect(lean(rowContract).details.extensions, String(rowContract)).toEqual([{}, { last_update_remote_version: "2" }]);
+    }
+    // A row's sparse fields still compact, and a null row keeps its position as null.
+    const listed = JSON.parse(formatOutput({ items: [{ id: "pm-a", title: null }, null, { id: "pm-c" }] }, { command: "list", json: true, lean: true })) as { items: unknown[] };
+    expect(listed.items).toEqual([{ id: "pm-a" }, null, { id: "pm-c" }]);
+    // Rows that all keep a field are delivered as compacted, and a parent the sparse policy dropped is rebuilt.
+    expect(JSON.parse(formatOutput({ items: [{ id: "pm-a" }, { id: "pm-b" }] }, { command: "list", json: true, lean: true }))).toMatchObject({ items: [{ id: "pm-a" }, { id: "pm-b" }] });
+    const emptied = JSON.parse(formatOutput({ ok: true, action: "manage", details: { extensions: [{ note: null }, { note: null }] } }, { command: "package manage", json: true, lean: true })) as { details: { extensions: unknown[] } };
+    expect(emptied.details.extensions).toEqual([{}, {}]);
+    // An extension command's declared row paths count too.
+    setActiveExtensionRegistrations({ commands: [{ layer: "project", name: "ledger", command: "ledger rows", action: "ledger-rows", read_output: { row_keys: ["rows"] } }] } as never);
+    try {
+      expect(JSON.parse(formatOutput({ rows: [{ a: null }, { b: 1 }] }, { command: "ledger rows", json: true, lean: true }))).toEqual({ rows: [{}, { b: 1 }] });
+    } finally {
+      setActiveExtensionRegistrations(null);
+    }
+    // A declared path the value does not carry as a list (a payload without rows, a path through a scalar, an object
+    // map) has no positions to keep.
+    const payload = { meta: "x", map: { k: { v: null } }, rows: [{ a: null }] };
+    expect(JSON.parse(formatBuiltInOutput(payload, "json", true, { rowPaths: ["meta.inner", "map", "absent", "rows"] }))).toEqual({ meta: "x", rows: [{}] });
   });
 
   it("pages a native files or docs listing whose link preset fills unset sources with null, as the native handler lists it (Codex review round 26 of PR #1815)", () => {

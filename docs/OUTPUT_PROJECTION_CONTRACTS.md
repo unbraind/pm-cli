@@ -142,7 +142,9 @@ selection that drops collections drops them from the contract too:
 summary,low_level` keeps only `low_level`, and a nested path such as
 `details.packages` leaves with its parent. A row-field selection such as
 `pm validate --output-include checks.name` keeps the rows but drops nested
-continuation paths whose owners it removed. A declared continuation set stays
+continuation paths whose owners it removed, and so does an `--output-limit`
+that cuts the rows owning a continuation path (`checks.1.details.*` when one
+check stays), while a declared path the envelope never carried stays declared. A declared continuation set stays
 declared when nothing survives (`continuation_row_keys: []`), because an absent
 set falls back to `row_keys`. When the primary paths change, `jq_selector`
 becomes the canonical selector, so a custom selector never reads a removed

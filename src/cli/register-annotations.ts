@@ -5,7 +5,7 @@
  * annotation SDK contract.
  */
 import type { Command } from "commander";
-import { readCliAnnotationIndex, readCliAnnotationText } from "../sdk/read-output-contracts.js";
+import { CLI_ANNOTATION_TEXT_ALIASES, readCliAnnotationIndex, readCliAnnotationText } from "../sdk/read-output-contracts.js";
 import {
   EXIT_CODE,
   PmCliError,
@@ -169,12 +169,7 @@ function resolveCommentSources(
 } {
   const editIndex = readCliAnnotationIndex(options, "edit");
   const deleteIndex = readCliAnnotationIndex(options, "delete");
-  const addFromOption = resolveAnnotationTextAliases("comment", options, [
-    "add",
-    "text",
-    "body",
-    "comment",
-  ]);
+  const addFromOption = resolveAnnotationTextAliases("comment", options, CLI_ANNOTATION_TEXT_ALIASES.comments);
   const addFromPositional = typeof text === "string" ? text : undefined;
   const readFromStdin = options.stdin === true;
   const readFromFile = readCliAnnotationText(options, "file");
@@ -233,7 +228,7 @@ function resolveSingleAnnotationSources(
   const addFromOption = resolveAnnotationTextAliases(
     label,
     options,
-    label === "note" ? ["add", "text", "note"] : ["add", "text"],
+    label === "note" ? CLI_ANNOTATION_TEXT_ALIASES.notes : CLI_ANNOTATION_TEXT_ALIASES.learnings,
   );
   const addFromPositional =
     typeof positional === "string" ? positional : undefined;

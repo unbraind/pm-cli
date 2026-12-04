@@ -94,6 +94,22 @@ describe("cliReadOutputOptions", () => {
     expect(cliReadOutputOptions("package manage", commandOptions, [])).toMatchObject({ fixManagedState: true });
   });
 
+  it("never counts a text alias the native CLI annotation handler does not read (Codex review round 27 of PR #1815)", () => {
+    const judged = (surface: string, options: Record<string, unknown>): string[] => hybridReadMutationOptions(surface, cliReadOutputOptions(surface, options, ["pm-a"]));
+    // learnings reads add and text only, so a preset's learning: null, or even a learning string, lists.
+    expect(judged("learnings", { learning: null })).toEqual([]);
+    expect(judged("learnings", { learning: "x" })).toEqual([]);
+    expect(judged("learnings", { learning: ["x"] })).toEqual([]);
+    expect(judged("learnings", { text: "x" })).toEqual(["text"]);
+    // The aliases each handler reads still count, a list keeping its presence rule (pm-2nwcgg).
+    expect(judged("comments", { body: "x", comment: ["y"] })).toEqual(["body", "comment"]);
+    expect(judged("notes", { note: "x", addJson: "{}" })).toEqual(["note", "addJson"]);
+    expect(judged("comments", { edit: [1] })).toEqual(["edit"]);
+    // An extension handler on the path reads its options its own way, so every alias it receives counts.
+    setActiveExtensionCommands({ overrides: [], handlers: [{ layer: "project", name: "lessons", command: "learnings", run: () => ({}) }] } as never);
+    expect(readOutputMutationOptions("learnings", cliReadOutputOptions("learnings", { learning: null }, ["pm-a"]), false)).toEqual(["learning"]);
+  });
+
   it("judges an annotation text source as the handlers select one: stdin only when true, file only as a path string", () => {
     for (const surface of ["comments", "notes", "learnings"]) {
       for (const value of ["false", "true", 1, null]) {

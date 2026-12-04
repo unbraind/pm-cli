@@ -25,6 +25,7 @@ import {
   resolveReadOutputSurface,
 } from "../../sdk/read-output-contracts.js";
 import { readOutputPositionalRowPaths } from "../../sdk/read-output/positional-rows.js";
+import { resolveExtensionReadOutput } from "../../sdk/read-output/extension.js";
 import { GET_FACET_ROOTS } from "../../sdk/query/get-facet-roots.js";
 import { withDeliveredOutputRenderer } from "../../sdk/read-output-budget.js";
 import { encode as encodeToon, type JsonValue } from "@toon-format/toon";
@@ -529,12 +530,39 @@ function restoreRowContractPathKeys(source: unknown, compacted: unknown): unknow
   return { ...compacted, row_contract: restored };
 }
 
-/** Remove sparse values and list echoes while preserving legacy JSON count aliases. */
-function projectLeanJsonValue(value: unknown): unknown {
-  const compacted = restoreRowContractPathKeys(value, compactToonValue(value, {
-    omitDuplicateCountAliases: false,
-    preserveRowFacts: false,
-  }));
+/** The sparse lean JSON policy: legacy count aliases stay, and row facts compact like any other value. */
+const LEAN_JSON_COMPACTION_POLICY: OutputCompactionPolicy = {
+  omitDuplicateCountAliases: false,
+  preserveRowFacts: false,
+};
+
+/**
+ * Put back the positions the sparse policy dropped from a declared row
+ * collection: a row whose fields all compact away stays as `{}` (a null row as
+ * `null`), so lean JSON delivers the page finalization selected, row for row,
+ * while each row's fields still compact (Codex review round 27 of PR #1815).
+ */
+function restoreLeanRowPositions(source: unknown, compacted: unknown, rowPaths: readonly string[]): unknown {
+  return rowPaths.reduce<unknown>((current, rowPath) => {
+    const segments = rowPath.split(".");
+    const rows = segments.reduce<unknown>((value, segment) => (isPlainObject(value) ? value[segment] : undefined), source);
+    if (!Array.isArray(rows)) return current;
+    const kept = rows.map((row) => compactToonValue(row, LEAN_JSON_COMPACTION_POLICY));
+    if (!kept.includes(undefined)) return current;
+    return writeLeanPath(current, segments, kept.map((row, index) => row ?? (isPlainObject(rows[index]) ? {} : null)));
+  }, compacted);
+}
+
+/** Set one dot-path inside a compacted value, keeping every sibling and creating absent parents. */
+function writeLeanPath(target: unknown, segments: readonly string[], value: unknown): unknown {
+  const [head, ...rest] = segments as [string, ...string[]];
+  const base = isPlainObject(target) ? target : {};
+  return { ...base, [head]: rest.length === 0 ? value : writeLeanPath(base[head], rest, value) };
+}
+
+/** Remove sparse values and list echoes while preserving legacy JSON count aliases and declared row positions. */
+function projectLeanJsonValue(value: unknown, rowPaths: readonly string[] = []): unknown {
+  const compacted = restoreLeanRowPositions(value, restoreRowContractPathKeys(value, compactToonValue(value, LEAN_JSON_COMPACTION_POLICY)), rowPaths);
   if (!isPlainObject(compacted) || !Array.isArray(compacted.items)) {
     return compacted ?? null;
   }
@@ -586,7 +614,7 @@ export function formatBuiltInOutput(
 ): string {
   result = prepareWellFormedOutputText(result);
   if (format === "json") {
-    const value = lean ? projectLeanJsonValue(result) : result;
+    const value = lean ? projectLeanJsonValue(result, toon.rowPaths ?? []) : result;
     const briefList = isPlainObject(result) && isPlainObject(result.projection) &&
       result.projection.mode === "brief" && Array.isArray(result.items);
     return `${JSON.stringify(value, null, briefList ? undefined : 2)}\n`;
@@ -628,6 +656,12 @@ export interface BuiltInToonOptions {
    * count and each row's position matches its address (pm-e3hfv8).
    */
   positionalRowPaths?: readonly string[];
+  /**
+   * The result's declared row collections (dot paths). Lean JSON keeps a row's
+   * position there although its fields all compact away, so it delivers the
+   * page finalization selected (Codex review round 27 of PR #1815).
+   */
+  rowPaths?: readonly string[];
 }
 
 /** The sparse TOON presentation policy every built-in rendering compacts with. */
@@ -801,6 +835,16 @@ function resolveOutputService(
   };
 }
 
+/**
+ * The row collections a result declares: the command's native declaration,
+ * else the `read_output` of the extension command that produced it, the same
+ * declarations its attached row contract names.
+ */
+function declaredRowPaths(command: string | undefined, value: unknown): readonly string[] {
+  if (!isPlainObject(value) || command === undefined) return [];
+  return resolveReadRowContract(command, value)?.row_keys ?? resolveExtensionReadOutput(command)?.read_output?.row_keys ?? [];
+}
+
 /** Formats a command result after command-level output ownership is resolved. */
 function formatEffectiveOutput(
   effectiveResult: unknown,
@@ -811,11 +855,14 @@ function formatEffectiveOutput(
   const activeCommandContext = getActiveCommandContext();
   const command = options.command ?? activeCommandContext?.command;
   const commandOptions: Record<string, unknown> = {
-    // The invocation as its handler reads it, as CLI admission judges it: positional annotation text is an add
+    // A CLI invocation as its handler reads it, as CLI admission judges it: positional annotation text is an add
     // (pm-bmov36), a lifecycle write flag counts in every spelling, and bare files runs its linked-file branch. The
     // raw option sources merge first, so a raw value never overrides what that view derives (Codex review round 26
-    // of PR #1815).
-    ...cliReadOutputOptions(command ?? "", { ...activeCommandContext?.options, ...options.commandOptions }, activeCommandContext?.args ?? []),
+    // of PR #1815). Without an active CLI invocation (a standalone SDK printResult) the caller's dispatch options
+    // stand as given (round 27).
+    ...(activeCommandContext === null
+      ? options.commandOptions
+      : cliReadOutputOptions(options.command ?? activeCommandContext.command, { ...activeCommandContext.options, ...options.commandOptions }, activeCommandContext.args)),
     ...Object.fromEntries(
       [
         ["outputInclude", options.outputInclude],
@@ -911,7 +958,7 @@ function nativeRenderer(
   commandOptions: Record<string, unknown>,
   lean: boolean,
 ): (value: unknown) => string {
-  if (format === "json") return (value) => formatBuiltInOutput(value, "json", lean);
+  if (format === "json") return (value) => formatBuiltInOutput(value, "json", lean, lean ? { rowPaths: declaredRowPaths(command, value) } : {});
   const selectedFields = commandOptions.fields;
   const preserveEmptyItemCollections =
     command === "get" && typeof selectedFields === "string" && selectedFields.trim().length > 0;

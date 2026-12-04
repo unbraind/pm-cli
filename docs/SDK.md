@@ -2648,7 +2648,10 @@ CLI JSON consumers can add `--lean` to compact null and empty values. On
 item-list envelopes, lean output also removes request echoes (`filters`, `now`,
 `projection`, and `sorting`) and removes `next_cursor` when `has_more` is not
 true. The normal JSON envelope remains unchanged, and an actionable cursor is
-always retained. SDK query functions continue returning their full typed
+always retained. A row in a declared row collection (`items`,
+`details.extensions`, an extension's `read_output` rows) keeps its position
+even when all its fields compact away: it stays as `{}` (a null row as `null`),
+so lean JSON delivers the same page as ordinary JSON. SDK query functions continue returning their full typed
 results; lean projection belongs to the CLI presentation boundary.
 
 Custom agent hosts can import `projectPmBriefListEnvelope` from
@@ -3202,7 +3205,9 @@ in them counts by its stat signature (path, kind, permission bits, size, inode
 and change time, read without following links), so a write inside one, a
 same-size rewrite included, counts at the file system's timestamp granularity,
 and an unchanged tree leaves the run eligible (a regular `.git` pointer file,
-as in a Git worktree, or a link by either name is fingerprinted by contents). A directory counts by its presence and
+as in a Git worktree, or a link by either name is fingerprinted by contents). A tracker root that exists but cannot be
+reached (under an unsearchable parent, or a link to such a target) is
+unobserved, never an absent tracker. A directory counts by its presence and
 permission bits (never its timestamps), the tracker root included, so creating
 an empty directory or changing a directory's mode counts. A symlinked tracker
 root also counts by its link target, read before following the link, so

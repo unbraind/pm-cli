@@ -126,12 +126,15 @@ export function trackerStateChanged(before: string, after: string): boolean {
 
 /**
  * A fingerprint (path and SHA-256 of the contents) of every file under the
- * tracker root except the caches reads maintain themselves and installed
- * dependency trees. Item files, history and relationship streams, settings,
- * plans, snapshots and saved baselines are therefore all covered, whatever SDK
- * call or direct file write changed them. The root contributes its own
- * permission bits; a missing root, or one that is not a directory,
- * fingerprints as the empty string.
+ * tracker root except the caches reads maintain themselves, with installed
+ * dependency trees fingerprinted by stat signature. Item files, history and
+ * relationship streams, settings, plans, snapshots and saved baselines are
+ * therefore all covered, whatever SDK call or direct file write changed them.
+ * The root contributes its own permission bits; a missing root, or one that is
+ * not a directory, fingerprints as the empty string. A root that exists but
+ * cannot be read (under an unsearchable parent) is unobserved: a fresh token
+ * makes every snapshot differ, as for an unreadable entry (CodeRabbit review of
+ * PR #1815).
  */
 export async function fingerprintTrackerState(pmRoot: string): Promise<string> {
   if (pmRoot.length === 0) return "";
@@ -139,7 +142,9 @@ export async function fingerprintTrackerState(pmRoot: string): Promise<string> {
   // identical contents, or between two unavailable targets, is a change (PR #1815 review).
   const rootStats = await lstat(pmRoot).catch(() => undefined);
   const rootLink = rootStats?.isSymbolicLink() === true ? [`./->${await readlink(pmRoot)}`] : [];
-  if (!(await isDirectory(pmRoot))) return rootLink.join("\n");
+  const root = await rootDirectoryState(pmRoot);
+  if (root === "unobserved") return [...rootLink, `./:unobserved:${randomUUID()}`].join("\n");
+  if (root === "absent") return rootLink.join("\n");
   // The root's own mode counts like any directory's.
   const entries = [await fingerprintDirectoryEntry(pmRoot, "."), ...rootLink, ...(await fingerprintDirectory(pmRoot, ""))];
   return entries.sort((left, right) => left.localeCompare(right)).join("\n");
@@ -206,12 +211,16 @@ async function installedEntrySignature(absolute: string, child: string): Promise
   }
 }
 
-/** Whether a path is an existing directory (a missing root fingerprints as the empty string). */
-async function isDirectory(absolute: string): Promise<boolean> {
+/**
+ * What the tracker root resolves to: a directory, absent (missing, or not a
+ * directory, which fingerprints as the empty string), or unobserved when it
+ * exists but cannot be read.
+ */
+async function rootDirectoryState(absolute: string): Promise<"directory" | "absent" | "unobserved"> {
   try {
-    return (await stat(absolute)).isDirectory();
-  } catch {
-    return false;
+    return (await stat(absolute)).isDirectory() ? "directory" : "absent";
+  } catch (error) {
+    return isFileAbsentError(error) ? "absent" : "unobserved";
   }
 }
 

@@ -201,6 +201,8 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
       message: expect.stringContaining("(ledger-bound) declares no read_output"),
       context: expect.objectContaining({
         details: expect.objectContaining({ extension: "ledger-bound", native_action: "get", author_recovery: expect.stringContaining("bind it to an action of its own") }),
+        // The prominent requirement gives the same remedy, never the declaration activation would refuse (round 27).
+        required: expect.stringContaining("bind it to an action of its own before declaring read_output"),
       }),
     });
     // An SDK caller naming a command by its own action reaches the same owner.
@@ -397,6 +399,8 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     expect(await fingerprintTrackerState(path.join(bare, "missing"))).toBe("");
     await writeFile(path.join(bare, "plain"), "x");
     expect(await fingerprintTrackerState(path.join(bare, "plain", "pm"))).toBe("");
+    // A root that is itself a regular file is absent too.
+    expect(await fingerprintTrackerState(path.join(bare, "plain"))).toBe("");
     const pmRoot = await scratchTracker();
     const before = await fingerprintTrackerState(pmRoot);
     expect(before.split("\n")).toEqual([
@@ -622,6 +626,28 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
       expect(await fingerprintTrackerState(pmRoot)).toMatch(/node_modules\/dep:unobserved:/u);
     } finally {
       await chmod(installed, 0o700);
+    }
+    // A root that exists but cannot be reached is unobserved, never an absent tracker; so is a linked root whose
+    // target cannot be reached (CodeRabbit review of PR #1815).
+    // The parent is a directory this test created, never the system temp directory itself.
+    const parent = await mkdtemp(path.join(os.tmpdir(), "pm-root-parent-"));
+    roots.push(parent);
+    const nested = path.join(parent, "tracker");
+    await mkdir(nested);
+    const linkDirectory = await mkdtemp(path.join(os.tmpdir(), "pm-root-link-"));
+    roots.push(linkDirectory);
+    const link = path.join(linkDirectory, "tracker");
+    await symlink(nested, link);
+    await chmod(parent, 0o600);
+    try {
+      const unreachable = await fingerprintTrackerState(nested);
+      expect(unreachable).toMatch(/^\.\/:unobserved:/u);
+      expect(await fingerprintTrackerState(nested)).not.toBe(unreachable);
+      const linked = await fingerprintTrackerState(link);
+      expect(linked).toContain(`./->${nested}`);
+      expect(linked).toMatch(/\.\/:unobserved:/u);
+    } finally {
+      await chmod(parent, 0o700);
     }
   });
 

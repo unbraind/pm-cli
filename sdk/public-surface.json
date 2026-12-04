@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2181,
+    "covered_symbols": 2182,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2182
+    "required_symbols": 2183
   },
   "breaking_acknowledgements": [
     {
@@ -3652,6 +3652,13 @@
       ],
       "package_version": "2026.12.3",
       "reason": "pm-bmov36: isImporterOrExporterCommandPath and ImportExportRegistrations were added to ./sdk earlier on this unreleased branch (PR #1815) and are withdrawn before any release; the read-output refusal and the test harness now identify importer and exporter commands by the handler dispatch runs, so a registerCommand that replaces the path is judged as itself, and cliReadOutputAdmissionOptions is added for CLI admission of typed output controls."
+    },
+    {
+      "changes": [
+        "signature ./sdk:reconcileReadRowContract"
+      ],
+      "package_version": "2026.12.3",
+      "reason": "reconcileReadRowContract is unreleased: it was added on this branch (PR #1815) and is on neither main nor npm; the change only adds an optional before parameter, so no published consumer can depend on the old signature"
     }
   ],
   "entrypoints": {
@@ -6081,6 +6088,12 @@
           "kind": "function",
           "name": "clearWorkspaceContractsCache",
           "signature": "() => void | calls: () => void"
+        },
+        {
+          "classification": "contract_data",
+          "kind": "value",
+          "name": "CLI_ANNOTATION_TEXT_ALIASES",
+          "signature": "Readonly<Record<\"comments\" | \"learnings\" | \"notes\", readonly string[]>>"
         },
         {
           "classification": "contract_data",
@@ -18302,7 +18315,7 @@
           "classification": "advanced_export",
           "kind": "function",
           "name": "reconcileReadRowContract",
-          "signature": "(result: Record<string, unknown>) => Record<string, unknown> | calls: (result: Record<string, unknown>) => Record<string, unknown>"
+          "signature": "(result: Record<string, unknown>, before?: Record<string, unknown>) => Record<string, unknown> | calls: (result: Record<string, unknown>, before?: Record<string, unknown>) => Record<string, unknown>"
         },
         {
           "classification": "advanced_export",
@@ -26547,6 +26560,12 @@
           "kind": "value",
           "name": "CLAIM_FLAG_CONTRACTS",
           "signature": "CliFlagContract[]"
+        },
+        {
+          "classification": "contract_data",
+          "kind": "value",
+          "name": "CLI_ANNOTATION_TEXT_ALIASES",
+          "signature": "Readonly<Record<\"comments\" | \"learnings\" | \"notes\", readonly string[]>>"
         },
         {
           "classification": "contract_data",
@@ -41863,7 +41882,7 @@
     },
     "./sdk": {
       "checked_functions": 1369,
-      "checked_values": 409,
+      "checked_values": 410,
       "exempt_test_seams": 15,
       "referenced_types": 1065
     },
@@ -41875,7 +41894,7 @@
     },
     "./sdk/contracts": {
       "checked_functions": 111,
-      "checked_values": 190,
+      "checked_values": 191,
       "exempt_test_seams": 1,
       "referenced_types": 72
     },
