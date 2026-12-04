@@ -4,6 +4,7 @@
  * so both spellings of the write are delivered as a whole mutation receipt
  * instead of a read page whose cursor admission would refuse.
  */
+import { decode as decodeToon } from "@toon-format/toon";
 import { afterEach, describe, expect, it } from "vitest";
 import { setActiveCommandContext, setActiveExtensionCommands, setActiveExtensionRegistrations, setActiveExtensionServices } from "../../../../src/core/extensions/index.js";
 import { formatBuiltInOutput, formatOutput } from "../../../../src/core/output/output.js";
@@ -145,6 +146,12 @@ describe("positional annotation receipts (pm-bmov36)", () => {
     const sparse: unknown[] = [];
     sparse[1] = { id: "pm-b" };
     expect((JSON.parse(formatOutput({ items: sparse }, { command: "list", json: true, lean: true })) as { items: unknown[] }).items).toEqual([null, { id: "pm-b" }]);
+    // TOON restores empty collections over the same indexes compaction walked, so a declared row kept as null at an
+    // unassigned slot never displaces the real row after it (Greptile review of PR #1815).
+    const sparseRows: unknown[] = [];
+    sparseRows[1] = { id: "b", tags: [] };
+    const sparseToon = formatBuiltInOutput({ item: { rows: sparseRows } }, "toon", false, { rowPaths: ["item.rows"], preserveEmptyItemCollections: true });
+    expect((decodeToon(sparseToon) as { item: { rows: unknown[] } }).item.rows).toEqual([null, { id: "b", tags: [] }]);
     // An extension's read_output replaces any contract its result carries, as attachExtensionReadOutputRows does.
     setActiveExtensionRegistrations({ commands: [{ layer: "project", name: "ledger", command: "ledger rows", action: "ledger-rows", read_output: { row_keys: ["rows"] } }] } as never);
     try {

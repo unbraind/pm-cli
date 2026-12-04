@@ -746,13 +746,14 @@ function restoreEmptyCollections(source: unknown, compacted: unknown, preserveEm
     const kept = Array.isArray(compacted) ? compacted : [];
     const aligned = kept.length === source.length;
     let next = 0;
-    const rows = source.flatMap((row) => {
+    // Walk every index, an unassigned slot included, as compaction does (compactToonArray), so a declared row kept
+    // as null at a slot pairs with that slot and the rows after it stay aligned (Greptile review of PR #1815).
+    const rows = Array.from(source, (row) => {
       const rowPreservesEmpty = preserveEmpty || isPlainObject(row);
       const dropped =
         !aligned && compactToonValue(row, TOON_COMPACTION_POLICY, rowPreservesEmpty) === undefined;
-      const restored = restoreEmptyCollections(row, dropped ? undefined : kept[next++], rowPreservesEmpty);
-      return restored === undefined ? [] : [restored];
-    });
+      return restoreEmptyCollections(row, dropped ? undefined : kept[next++], rowPreservesEmpty);
+    }).filter((row) => row !== undefined);
     return rows.length > 0 ? rows : compacted;
   }
   if (!isPlainObject(source)) return compacted;

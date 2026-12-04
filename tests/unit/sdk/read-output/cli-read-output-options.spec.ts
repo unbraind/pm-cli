@@ -250,7 +250,18 @@ describe("cliReadOutputOptions", () => {
     expect(() => validateReadOutputOptions("files", { lookupPath: ["src/a.ts"], add: ["path=src/b.ts"], outputLimit: 1 })).not.toThrow();
     expect(() => validateReadOutputOptions("notes", { stdin: "markdown", outputLimit: 1 })).not.toThrow();
     expect(() => validateReadOutputOptions("package manage", { ...cliReadOutputOptions("package manage", { offline: true, fix_managed_state: "yes" }, []), outputLimit: 1 })).not.toThrow();
-    expect(readOutputMutationOptions("comments", { stdin: "markdown", add: [] }, true)).toEqual([]);
+    // A native annotation handler reads a defined add as its text, so an empty list still asks for a write and is
+    // refused before the handler runs, as the merge base refused it (Codex review round 39 of PR #1815). Only the
+    // linked-artifact handlers (files, docs) treat an empty list as nothing to write.
+    expect(readOutputMutationOptions("comments", { stdin: "markdown", add: [] }, true)).toEqual(["add"]);
+    for (const surface of ["comments", "notes", "learnings"]) {
+      expect(() => validateReadOutputOptions(surface, { add: [], outputLimit: 1 })).toThrow(conflict);
+      expect(() => validateReadOutputOptions(surface, { edit: [], outputLimit: 1 })).toThrow(conflict);
+      expect(() => validateReadOutputOptions(surface, { add: false, outputLimit: 1 })).not.toThrow();
+    }
+    expect(() => validateReadOutputOptions("files", { add: [], remove: [], outputLimit: 1 })).not.toThrow();
+    expect(() => validateReadOutputOptions("docs", { add: [], addGlob: [], outputLimit: 1 })).not.toThrow();
+    expect(() => validateReadOutputOptions("docs", { add: ["path=a.md"], outputLimit: 1 })).toThrow(conflict);
     setActiveExtensionCommands({
       handlers: ["files", "notes", "package manage"].map((command) => ({ layer: "project", name: "inherit", command, run: () => ({}) })),
       definitions: [],
@@ -260,7 +271,9 @@ describe("cliReadOutputOptions", () => {
     expect(() => validateReadOutputOptions("files", { lookupPath: ["src/a.ts"], add: ["path=src/b.ts"], outputLimit: 1 })).toThrow(conflict);
     expect(() => validateReadOutputOptions("notes", { stdin: "markdown", outputLimit: 1 })).toThrow(conflict);
     expect(() => validateReadOutputOptions("package manage", { ...cliReadOutputOptions("package manage", { offline: true, fix_managed_state: "yes" }, []), outputLimit: 1 })).toThrow(conflict);
-    expect(readOutputMutationOptions("comments", { stdin: "markdown", add: [] }, false)).toEqual(["stdin"]);
+    expect(readOutputMutationOptions("comments", { stdin: "markdown", add: [] }, false)).toEqual(["add", "stdin"]);
+    // An extension handler is judged by presence too: an empty list is not known to be ignored.
+    expect(() => validateReadOutputOptions("files", { add: [], outputLimit: 1 })).toThrow(conflict);
     expect(readOutputMutationOptions("list", { add: ["x"] }, false)).toEqual([]);
   });
 
@@ -307,6 +320,10 @@ describe("cliReadOutputOptions", () => {
       });
       const lookup = await runAction({ action: "files", path: context.pmPath, options: { lookupPath: ["src/a.ts"], apply: true, outputLimit: 1 } });
       expect(lookup).not.toMatchObject({ linked: true });
+      // An empty add on an annotation surface is refused with the typed code before the handler, which would read
+      // it as text, runs (Codex review round 39 of PR #1815); an empty files add stays a bounded listing.
+      await expect(runAction({ action: "comments", path: context.pmPath, options: { id: "pm-none", add: [], outputLimit: 1 } })).rejects.toMatchObject({ code: "read_output_mutation_conflict" });
+      await expect(runAction({ action: "files", path: context.pmPath, options: { id: "pm-none", add: [], outputLimit: 1 } })).rejects.not.toMatchObject({ code: "read_output_mutation_conflict" });
     });
   }, 60_000);
 

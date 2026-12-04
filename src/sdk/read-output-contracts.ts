@@ -574,8 +574,8 @@ export function hybridReadMutationOptions(surface: string, options: Record<strin
   if (ANNOTATION_SURFACES.has(surface)) {
     return NATIVE_ANNOTATION_MUTATION_KEYS[surface as keyof typeof NATIVE_ANNOTATION_MUTATION_KEYS].filter((key) => (ANNOTATION_TYPED_SOURCES[key] ?? requestsMutation)(options[key]));
   }
-  // The package handler selects a lifecycle flag only when it is literally true.
-  const requests = LIFECYCLE_FLAG_SURFACES.has(surface) ? (value: unknown) => value === true : requestsMutation;
+  // The package handler selects a lifecycle flag only when it is literally true; docs is a linked-artifact handler.
+  const requests = LIFECYCLE_FLAG_SURFACES.has(surface) ? (value: unknown) => value === true : requestsLinkedArtifactMutation;
   return HYBRID_READ_MUTATION_KEYS[surface as HybridReadOutputSurface].filter((key) => requests(options[key]));
 }
 
@@ -742,15 +742,30 @@ function filesMutationOptions(options: Record<string, unknown>): string[] {
   if (route === "lookup") return [];
   if (route === "discover") return options.apply === true ? ["apply"] : [];
   // Only discovery consumes apply; the linked-file branch ignores it.
-  return HYBRID_READ_MUTATION_KEYS.files.filter((key) => key !== "apply" && requestsMutation(options[key]));
+  return HYBRID_READ_MUTATION_KEYS.files.filter((key) => key !== "apply" && requestsLinkedArtifactMutation(options[key]));
 }
 
 /** Hybrid surfaces whose mutation options are lifecycle flags (`fixManagedState`, `install`), read as booleans. */
 const LIFECYCLE_FLAG_SURFACES: ReadonlySet<string> = new Set(["package-catalog", "package-manage"]);
 
-/** Whether a mutation option's value asks for a write: unset, `false` and an empty list (`files --add` with nothing to add lists) do not. */
+/**
+ * Whether a mutation option's value asks for a write: anything but unset or
+ * `false`. A handler that is not known to ignore a value, an extension handler
+ * or a native annotation handler (which reads a defined `add` as its text), is
+ * judged by presence, so admission refuses before it runs (Codex review round
+ * 39 of PR #1815).
+ */
 function requestsMutation(value: unknown): boolean {
-  return value !== undefined && value !== false && !(Array.isArray(value) && value.length === 0);
+  return value !== undefined && value !== false;
+}
+
+/**
+ * Whether a native linked-artifact list option asks for a write. The files and
+ * docs handlers (`runLinkedArtifacts`) write only when a parsed list is
+ * non-empty, so an empty list (`files --add` with nothing to add) lists.
+ */
+function requestsLinkedArtifactMutation(value: unknown): boolean {
+  return requestsMutation(value) && !(Array.isArray(value) && value.length === 0);
 }
 
 /** Detect shaping controls separately from a renderer-only format selection. */
