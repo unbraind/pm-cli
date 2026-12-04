@@ -47,6 +47,8 @@ import {
 const READ_OUTPUT_INVOCATION_PROVENANCE = Symbol.for("pm.readOutputInvocationProvenance");
 /** The key cliReadOutputOptions reads the handler's post-synchronization options under (sdk/read-output/provenance). */
 const CLI_HANDLER_READ_OPTIONS = Symbol.for("pm.cliHandlerReadOptions");
+/** The key nativeHandlerRuns reads the handler identity dispatch settled under (sdk/read-output/provenance). */
+const CLI_NATIVE_HANDLER_RUNS = Symbol.for("pm.cliNativeHandlerRuns");
 
 /** Root-only host flags by the option key Commander delivers them under; extension commands never inherit them. */
 const ROOT_ONLY_FLAG_BY_OPTION_KEY: ReadonlyMap<string, string> = new Map(
@@ -114,9 +116,13 @@ function cliDispatchHandlerOptions(actionCommand: Command, commandPath: string):
  * command options, hidden from extensions, so read-output admission and output
  * finalization judge a key an override omitted that Commander still hands the
  * handler, and an ancestor's value a lifecycle handler reads over the leaf's.
+ * When dispatch has settled which handler runs (the native action after an
+ * extension handler declined), `nativeHandler` records it, and admission and
+ * finalization judge that handler's branch rules.
  */
-function recordCliHandlerReadOptions(commandOptions: Record<string, unknown>, handlerOptions: Record<string, unknown>): void {
+function recordCliHandlerReadOptions(commandOptions: Record<string, unknown>, handlerOptions: Record<string, unknown>, nativeHandler?: boolean): void {
   Reflect.set(commandOptions, CLI_HANDLER_READ_OPTIONS, { ...handlerOptions });
+  if (nativeHandler !== undefined) Reflect.set(commandOptions, CLI_NATIVE_HANDLER_RUNS, nativeHandler);
 }
 
 /** Record the exact compatibility flags present in the raw CLI invocation. */

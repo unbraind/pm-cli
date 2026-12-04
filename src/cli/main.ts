@@ -1326,9 +1326,12 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
         }
 
         // No extension handler took the call, or one failed with an ordinary error and declined it: the native
-        // action runs and reads its own declared view, which finalization judges (CodeRabbit review of PR #1815).
-        // Admission already judged that view's argv-supplied values on the typed pass.
-        recordCliHandlerReadOptions(commandOptions, readCliHandlerOptions(actionCommand));
+        // action runs and reads its own declared view (CodeRabbit review of PR #1815). The invocation records that
+        // the native handler runs, so its branch rules apply (a files discover override's apply becomes a
+        // discovery write), and admission judges it again before the native action writes; finalization reads the
+        // same identity (Codex review round 23).
+        recordCliHandlerReadOptions(commandOptions, readCliHandlerOptions(actionCommand), true);
+        admitCliReadOutputOptions(commandPath, commandOptions, commandArgs, typedGlobalOptions);
         setActiveCommandContext({
           command: commandPath,
           args: commandArgs,
@@ -1589,6 +1592,9 @@ async function finishActiveSentryCommandSpan(ok: boolean, error?: string, metada
 async function loadRuntimeReadDeclarations(actionCommand: Command): Promise<Awaited<ReturnType<typeof maybeLoadRuntimeExtensions>>> {
   const snapshot = await maybeLoadRuntimeExtensions(actionCommand);
   setActiveExtensionRegistrations(snapshot?.registrations ?? null);
+  // The winning command handlers too, so the first (typed) admission judges a path by the handler dispatch runs,
+  // as every later pass does: an importer's or exporter's command gets its own recovery (Codex review round 23).
+  setActiveExtensionCommands(snapshot?.commands ?? null);
   return snapshot;
 }
 

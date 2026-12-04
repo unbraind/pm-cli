@@ -3234,8 +3234,9 @@ read evidence. Any unobserved run, successful or failed, withholds the
 command's finding, since its handler may have written to a tracker the harness
 never saw. A run that changed the tracker clears the command whoever built the
 SDK, even when the handler then failed or threw; an observed failed run that
-wrote nothing proves nothing. Native command paths, commands bound to a native
-action, and importer or exporter commands (`registerImporter` and
+wrote nothing proves nothing. Native command paths (an alias path such as
+`item comments` resolves to its native operation, whose read controls it
+inherits), commands bound to a native action, and importer or exporter commands (`registerImporter` and
 `registerExporter` accept no `read_output`; judged by the handler dispatch
 runs, so a `registerCommand` that replaces the path is reported as itself)
 cannot declare `read_output` and are never reported. Writes outside

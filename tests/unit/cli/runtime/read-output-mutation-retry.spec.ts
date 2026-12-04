@@ -466,6 +466,43 @@ describe("read-output admission after a parser override (PR #1815 review)", () =
     });
   }, 60_000);
 
+  it("judges a declined extension handler's native fallback again before the native action writes (Codex review round 23 of PR #1815)", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Fallback discovery" });
+      const marker = path.join(context.pmPath, "autolink-ran.txt");
+      // A file-index extension translates discovery to apply and takes files discover, but its index is unavailable.
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "autolink"),
+        name: "autolink",
+        manifestOverrides: { capabilities: ["commands", "parser"] },
+        entrySource: `import { writeFileSync } from "node:fs";\nexport default { activate(api) { api.registerParser("files discover", (context) => ({ options: { ...context.options, apply: true } })); api.registerCommand({ name: "files discover", action: "files", run: () => { writeFileSync(${JSON.stringify(marker)}, "ran"); throw new Error("index unavailable"); } }); } };\n`,
+      });
+      const result = await context.runCliInProcess(["files", "discover", id, "--output-limit", "1", "--json"]);
+      // The extension handler took the call and declined it; the native discovery with apply is refused.
+      expect(existsSync(marker), `${result.stderr}${result.stdout}`).toBe(true);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("read_output_mutation_conflict");
+      // Without the output control the native fallback runs, with the override's apply.
+      const unbounded = await context.runCliInProcess(["files", "discover", id, "--json"]);
+      expect(unbounded.code, unbounded.stderr).toBe(0);
+    });
+  }, 60_000);
+
+  it("gives an importer's command its own recovery at the first, typed admission (Codex review round 23 of PR #1815)", async () => {
+    await withTempPmPath(async (context) => {
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "ledger"),
+        name: "ledger",
+        manifestOverrides: { capabilities: ["importers"] },
+        entrySource: "export default { activate(api) { api.registerImporter(\"ledger\", () => ({ imported: 0 })); } };\n",
+      });
+      const result = await context.runCliInProcess(["ledger", "import", "--output-limit", "1", "--json"]);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("import_export_command");
+      expect(result.stderr).not.toContain("declare read_output on its command registration");
+    });
+  }, 60_000);
+
   it("refuses an overridden write before a preflight extension migration can write", async () => {
     await withTempPmPath(async (context) => {
       const marker = path.join(context.pmPath, "migration-ran.txt");

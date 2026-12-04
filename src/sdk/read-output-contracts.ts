@@ -824,7 +824,7 @@ export function cliReadOutputOptions(commandPath: string, options: Readonly<Reco
       : {}),
     // Bare files runs its linked-file branch only in the native handler; an extension handler on the path reads
     // discover and apply its own way, so they stay (Codex review round 22 of PR #1815).
-    ...(operation === "files" && nativeHandlerRuns(operation) ? { discover: undefined, lookupPath: undefined } : {}),
+    ...(operation === "files" && nativeHandlerRuns(operation, options) ? { discover: undefined, lookupPath: undefined } : {}),
     ...annotationPositionalMutationOptions(commandPath, positionalArgs),
   };
 }
@@ -908,7 +908,7 @@ export function validateReadOutputOptions(
     dispatchedReadOptions(
       resolvePmHistoryOperation(command.trim().toLowerCase()),
       options,
-      nativeHandlerRuns(resolvePmHistoryOperation(command.trim().toLowerCase())),
+      nativeHandlerRuns(resolvePmHistoryOperation(command.trim().toLowerCase()), options),
     ),
   );
   if (mutationOptions.length > 0) {

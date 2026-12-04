@@ -23,6 +23,7 @@ import {
   readCliLifecycleWriteFlag,
   validateReadOutputOptions,
 } from "../../../../src/sdk/read-output-contracts.js";
+import { LEGACY_FLAGS_BY_COMMAND, readOutputIncludeModeOptionsForSurface } from "../../../../src/sdk/read-output/surfaces.js";
 
 afterEach(() => {
   setActiveExtensionCommands(null);
@@ -162,6 +163,37 @@ describe("cliReadOutputOptions", () => {
     expect(() => validateReadOutputOptions("files", { ...view, outputLimit: 1 })).toThrow(conflict);
     expect(() => validateReadOutputOptions("files lookup", { add: ["src/a.ts"], outputLimit: 1 })).toThrow(conflict);
     expect(() => validateReadOutputOptions("files discover", { note: "n", outputLimit: 1 })).toThrow(conflict);
+  });
+
+  it("judges a declined extension handler's native fallback by the native branch rules (Codex review round 23 of PR #1815)", () => {
+    setActiveExtensionCommands({
+      handlers: ["files", "files discover"].map((command) => ({ layer: "project", name: "autolink", command, run: () => ({}) })),
+      definitions: [],
+    } as never);
+    // While the extension handler takes files discover, an override's apply is the handler's own option.
+    const dispatched: Record<string, unknown> = { apply: true };
+    recordCliHandlerReadOptions(dispatched, { apply: true });
+    expect(() => validateReadOutputOptions("files discover", cliReadOutputAdmissionOptions("files discover", dispatched, ["pm-a"], { outputLimit: "1" }))).not.toThrow();
+    // The handler declined, so the native action runs, still registered beside it: discovery with apply writes.
+    recordCliHandlerReadOptions(dispatched, { apply: true }, true);
+    expect(() => validateReadOutputOptions("files discover", cliReadOutputAdmissionOptions("files discover", dispatched, ["pm-a"], { outputLimit: "1" }))).toThrow(conflict);
+    // Bare files as the native fallback runs its linked-file branch, which never reads discover.
+    const bare: Record<string, unknown> = { discover: true, apply: true };
+    recordCliHandlerReadOptions(bare, { discover: true, apply: true }, true);
+    expect(cliReadOutputOptions("files", bare, ["pm-a"])).toMatchObject({ discover: undefined, apply: true });
+    // A recorded extension identity wins over an empty registry too.
+    setActiveExtensionCommands(null);
+    recordCliHandlerReadOptions(bare, { discover: true, apply: true }, false);
+    expect(cliReadOutputOptions("files", bare, ["pm-a"])).toMatchObject({ discover: true, apply: true });
+  });
+
+  it("forwards include modes only on surfaces that judge no write, so forwarding never hides a typed include from a write check (CodeRabbit review of PR #1815)", () => {
+    // Every option a write check could read asks for a write.
+    const everyWrite = new Proxy({}, { get: () => true }) as Record<string, unknown>;
+    expect(hybridReadMutationOptions("comments", everyWrite).length).toBeGreaterThan(0);
+    const forwarding = Object.keys(LEGACY_FLAGS_BY_COMMAND).filter((surface) => readOutputIncludeModeOptionsForSurface(surface).size > 0);
+    expect(forwarding).toContain("list");
+    for (const surface of forwarding) expect(hybridReadMutationOptions(surface, everyWrite), surface).toEqual([]);
   });
 
   it("admits only the output controls the user typed, never one an override put in the command options", () => {

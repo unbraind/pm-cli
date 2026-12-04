@@ -5,7 +5,7 @@
  * instead of a read page whose cursor admission would refuse.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { setActiveCommandContext } from "../../../../src/core/extensions/index.js";
+import { setActiveCommandContext, setActiveExtensionCommands } from "../../../../src/core/extensions/index.js";
 import { formatOutput } from "../../../../src/core/output/output.js";
 
 const receipt = { id: "pm-a", comments: Array.from({ length: 60 }, (_, index) => ({ text: `c${index} ${"x".repeat(1500)}` })) };
@@ -51,5 +51,25 @@ describe("positional annotation receipts (pm-bmov36)", () => {
     const files = JSON.parse(formatOutput(linked, { command: "files", json: true })) as { files: unknown[]; next_cursor?: string };
     expect(files.files).toHaveLength(60);
     expect(files.next_cursor).toBeUndefined();
+  });
+
+  it("finalizes a declined extension handler's native discovery as a receipt (Codex review round 23 of PR #1815)", () => {
+    const linked = { id: "pm-a", files: Array.from({ length: 60 }, (_, index) => ({ path: `src/${"p".repeat(1500)}-${index}.ts`, scope: "project" })) };
+    const discover = (options: Record<string, unknown>): { files: unknown[]; next_cursor?: string } => {
+      setActiveCommandContext({ command: "files discover", args: ["pm-a"], options, pm_root: "/nonexistent-pm-root" });
+      return JSON.parse(formatOutput(linked, { command: "files discover", json: true })) as { files: unknown[]; next_cursor?: string };
+    };
+    setActiveExtensionCommands({ overrides: [], handlers: [{ layer: "project", name: "autolink", command: "files discover", run: () => ({}) }] } as never);
+    try {
+      // While the extension handler takes the path, its apply is its own option, and its rows page.
+      expect(typeof discover({ apply: true }).next_cursor).toBe("string");
+      // It declined, and the native discovery with apply ran: the write receipt is delivered whole.
+      const fallback: Record<string, unknown> = { apply: true };
+      Reflect.set(fallback, Symbol.for("pm.cliNativeHandlerRuns"), true);
+      expect(discover(fallback).files).toHaveLength(60);
+      expect(discover(fallback).next_cursor).toBeUndefined();
+    } finally {
+      setActiveExtensionCommands(null);
+    }
   });
 });

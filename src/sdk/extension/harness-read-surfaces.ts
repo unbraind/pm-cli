@@ -18,6 +18,7 @@ import { isFileAbsentError } from "../../core/fs/fs-utils.js";
 import type { ExtensionCommandRegistry, RegisteredExtensionCommandDefinition } from "../../core/extensions/extension-types.js";
 import { isNativeExtensionOutputCommand } from "../../core/extensions/read-output-contract.js";
 import { isImportExportCommand } from "../../core/extensions/extension-hook-runtime.js";
+import { resolvePmHistoryOperation } from "../cli-contracts/command-aliases.js";
 
 /** One extension command the harness ran that reads like a read surface yet declares no `read_output`. */
 export interface UndeclaredReadSurfaceFinding {
@@ -267,7 +268,7 @@ function canDeclareMissingReadOutput(definition: RegisteredExtensionCommandDefin
  * `read_output`: each succeeded at least once with its tracker effect
  * observed, every recorded run was observed (a run the harness could not see
  * may have written), no run changed the tracker, it is neither a native pm command path
- * nor bound to a native action, nor an importer's or exporter's command (none
+ * (nor an alias path such as `item comments` that resolves to one) nor bound to a native action, nor an importer's or exporter's command (none
  * of which can declare `read_output`), and it is
  * not in `allow`. Only an activation registry is judged, since a hand-built
  * registry carries no declarations. The evidence assumes runs on one tracker
@@ -283,7 +284,10 @@ export function collectUndeclaredReadSurfaces(
   const allowed = new Set((options.allow ?? []).map((entry) => entry.trim().toLowerCase().replace(/\s+/gu, " ")));
   const findings: UndeclaredReadSurfaceFinding[] = [];
   for (const [command, evidence] of runLedger(commands)) {
-    if (evidence.mutatingRuns > 0 || evidence.unobservedRuns > 0 || evidence.observedRuns === 0 || allowed.has(command) || isNativeExtensionOutputCommand(command)) continue;
+    if (evidence.mutatingRuns > 0 || evidence.unobservedRuns > 0 || evidence.observedRuns === 0 || allowed.has(command)) continue;
+    // A native alias path (item comments) resolves to its native operation (comments), which admission judges as
+    // that native read surface, so the command already inherits read controls (Codex review round 23).
+    if (isNativeExtensionOutputCommand(command) || isNativeExtensionOutputCommand(resolvePmHistoryOperation(command))) continue;
     // registerImporter and registerExporter accept no read_output, so the commands they own have nothing to
     // declare; a registerCommand that replaces the path is the winner and is judged as itself.
     if (isImportExportCommand(commands, command)) continue;

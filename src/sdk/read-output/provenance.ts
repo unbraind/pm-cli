@@ -17,6 +17,15 @@ export const READ_OUTPUT_INVOCATION_PROVENANCE = Symbol.for(
  */
 export const CLI_HANDLER_READ_OPTIONS = Symbol.for("pm.cliHandlerReadOptions");
 
+/**
+ * Private: whether the native handler runs the CLI invocation, recorded when
+ * dispatch knows it. An extension handler that fails with an ordinary error
+ * declines the call and the native action runs although the handler is still
+ * registered, so admission and finalization read the recorded identity over
+ * the registry lookup (Codex review round 23 of PR #1815).
+ */
+export const CLI_NATIVE_HANDLER_RUNS = Symbol.for("pm.cliNativeHandlerRuns");
+
 /** Internal evidence that distinguishes caller aliases from forwarded command options. */
 export interface PmReadOutputInvocationProvenance {
   /** Canonical include modes forwarded through command-local option keys. */

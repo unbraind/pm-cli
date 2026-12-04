@@ -409,6 +409,19 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     }
   });
 
+  it("never reports a native alias path, which admission judges as its native read surface (Codex review round 23 of PR #1815)", async () => {
+    const pmRoot = await scratchTracker();
+    const activation = await activateExtensionForTest(
+      { activate: (api: ExtensionApi) => api.registerCommand({ name: "item comments", run: () => ({ comments: [] }) }) },
+      { name: "comments-probe", capabilities: ["commands"] },
+    );
+    expect(activation.failed).toEqual([]);
+    await runRegisteredCommandForTest(activation.commands, { command: "item comments", pmRoot });
+    expect(findUndeclaredReadSurfaces(activation.commands)).toEqual([]);
+    // The same harness admits its output controls: item comments resolves to the native comments read surface.
+    await expect(runRegisteredCommandForTest(activation.commands, { command: "item comments", pmRoot, global: { outputLimit: "1" } })).resolves.toBeDefined();
+  });
+
   it("builds the command SDK on the resolved tracker, so a workspace pmRoot's settings write lands in the observed tracker (PR #1815 review)", async () => {
     await withTempPmPath(async (temp) => {
       // The workspace root redirects into its .agents/pm, as native dispatch resolves it before building the SDK.
