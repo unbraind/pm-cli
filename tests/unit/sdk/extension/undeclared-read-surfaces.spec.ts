@@ -533,6 +533,29 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     expect(findUndeclaredReadSurfaces(activation.commands).map((finding) => finding.command)).toEqual(["glossary peek"]);
   });
 
+  it("keeps a run unobserved when its handler makes disagreeing selectors agree (PR #1815 review)", async () => {
+    // A project directory that is itself a tracker root and also holds a nested .agents/pm tracker.
+    const project = await scratchTracker();
+    await writeFile(path.join(project, "settings.json"), "{}\n");
+    const nested = path.join(project, ".agents", "pm");
+    await mkdir(path.join(nested, "history"), { recursive: true });
+    await writeFile(path.join(nested, "settings.json"), "{}\n");
+    const activation = await activate((api) => {
+      api.registerCommand({
+        name: "glossary unpin",
+        // Removing the outer tracker's settings makes global.path resolve into the nested tracker afterwards.
+        run: async () => {
+          await rm(path.join(project, "settings.json"));
+          return { ok: true };
+        },
+      });
+    });
+    expect(resolvePmRoot(process.cwd(), project)).toBe(project);
+    await runRegisteredCommandForTest(activation.commands, { command: "glossary unpin", pmRoot: nested, global: { path: project } });
+    expect(resolvePmRoot(process.cwd(), project)).toBe(nested);
+    expect(findUndeclaredReadSurfaces(activation.commands)).toEqual([]);
+  });
+
   it("observes the tracker an explicit global.path selects when no pmRoot is given", async () => {
     const pmRoot = await scratchTracker();
     const activation = await activate((api) => {

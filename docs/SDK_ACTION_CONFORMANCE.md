@@ -135,7 +135,7 @@ still warned about `ref`, although the family root publishes it. Only
 the invoked alias's snake_case spellings are renamed, so `package-explore`
 overridden to manage still warns about `fix_managed_state`. The verb is read
 with dispatch's `target` operand rule: a non-blank top-level `target`, else a
-non-blank nested one, so a nested `target` is never called ineffective. The public read-output helpers fold a whitespace-free
+non-blank nested one, so a nested `target` is never called ineffective. The public read-output helpers and `resolveReadRowContract` fold a whitespace-free
 lifecycle spelling as SDK dispatch folds action names (`package_manage` is
 `package-manage`), while a space-delimited CLI path keeps its forced verb, and
 a registered extension command is finalized by the surface admission resolves

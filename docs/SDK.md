@@ -3222,7 +3222,8 @@ returns the same findings as data. `pmRoot` is trimmed as the SDK trims an
 explicit root, so a blank one selects no tracker, and the harness fingerprints
 the tracker the SDK resolves it to (a workspace root redirects into its
 `.agents/pm`, which may link to a shared tracker); a run whose `pmRoot` and
-explicit `global.path` resolve to different trackers is unobserved. The harness observes `pmRoot`, or, when a
+explicit `global.path` resolve to different trackers, before or after the
+handler runs, is unobserved. The harness observes `pmRoot`, or, when a
 test passes none, the tracker an explicit `global.path` or a non-blank
 `PM_PATH` selects, as the SDK resolves them (a handler that forwards
 `context.global` to an SDK writer changes that one); with none of them, it

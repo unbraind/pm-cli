@@ -1285,6 +1285,9 @@ async function runCommandHandlerRecordingReads(
 ): Promise<CommandHandlerResult> {
   if (!activated) return runCommandHandler(commands, context);
   const trackerRoot = observedTrackerRoot(context);
+  // Selectors must agree before and after dispatch: a handler can change how they resolve (deleting the other
+  // tracker's settings.json), which would hide a write to the tracker it named (CodeRabbit review of PR #1815).
+  const selectorsAgreedBefore = trackerSelectorsAgree(context);
   const before = await fingerprintTrackerState(trackerRoot);
   let outcome: CommandHandlerResult | undefined;
   try {
@@ -1297,7 +1300,7 @@ async function runCommandHandlerRecordingReads(
     // The harness sees every tracker write only when it observed a tracker and built the SDK, or no SDK was
     // available. Any other run is recorded as unobserved, failed or not, since its handler may have written to a
     // tracker the harness never saw; one such run withholds the command's finding.
-    const observed = trackerRoot.length > 0 && trackerSelectorsAgree(context) && options.sdk === undefined && options.sdkFactory === undefined;
+    const observed = trackerRoot.length > 0 && selectorsAgreedBefore && trackerSelectorsAgree(context) && options.sdk === undefined && options.sdkFactory === undefined;
     if (mutated || succeeded || !observed) recordReadSurfaceRun(commands, context.command, { observed, mutated });
   }
 }

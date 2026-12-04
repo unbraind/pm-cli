@@ -251,6 +251,11 @@ describe("package manage read output (pm-bmov36)", () => {
     expect(() => validateReadOutputOptions("files discover", { lookupPath: ["src/a.ts"], apply: true, outputLimit: 1 })).toThrow(conflict);
     expect(() => validateReadOutputOptions("files discover", { apply: "true", outputLimit: 1 })).toThrow(conflict);
     expect(() => validateReadOutputOptions("files discover", { apply: 0, outputLimit: 1 })).not.toThrow();
+    // The lookup subcommand always looks up and reads no mutation option, so a parser-supplied note stays a read.
+    for (const command of ["files lookup", "item files lookup"]) {
+      expect(() => validateReadOutputOptions(command, { note: "provenance", outputLimit: 1 }), command).not.toThrow();
+      expect(() => validateReadOutputOptions(command, { add: ["src/a.ts"], discover: true, apply: true, outputLimit: 1 }), command).not.toThrow();
+    }
     // The SDK files action keeps lookup precedence and literal-boolean apply.
     expect(hybridReadMutationOptions("files", { discover: true, lookupPath: ["src/a.ts"], apply: true })).toEqual([]);
     expect(hybridReadMutationOptions("files", { discover: true, apply: "true" })).toEqual([]);
@@ -282,7 +287,8 @@ describe("package manage read output (pm-bmov36)", () => {
   });
 
   it("binds the manage declaration only to a result the manage action produced", () => {
-    for (const command of ["package manage", "packages  manage", "Package-Manage", "extension manage", "extension-manage", "package", "extension"]) {
+    // SDK dispatch spellings fold as dispatch folds action names (Codex review round 20 of PR #1815).
+    for (const command of ["package manage", "packages  manage", "Package-Manage", "extension manage", "extension-manage", "package", "extension", "package_manage", "PACKAGE_MANAGE", "extension_manage"]) {
       expect(resolveReadRowContract(command, manageResult())?.row_keys, command).toEqual(["details.extensions"]);
       expect(resolveReadRowContract(command, { ...manageResult(), action: "explore" }), command).toBeUndefined();
     }

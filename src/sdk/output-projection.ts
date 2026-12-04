@@ -6,7 +6,7 @@
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { resolvePmCommandOperation } from "./cli-contracts/command-aliases.js";
-import { PACKAGE_CATALOG_SPELLINGS, PACKAGE_MANAGE_SPELLINGS } from "./read-output/surfaces.js";
+import { lifecycleCommandSpelling, PACKAGE_CATALOG_SPELLINGS, PACKAGE_MANAGE_SPELLINGS } from "./read-output/surfaces.js";
 
 /** One field group that a richer output projection can restore. */
 export interface OutputProjectionFieldGroup {
@@ -377,7 +377,8 @@ function resolveRowContractRoot(command: string): string {
   // spellings another; a bare lifecycle root, whose read mode is an option, stays itself so the
   // result's action picks the declaration, and the discriminator still decides whether it binds
   // (Codex review rounds 9 and 15 of PR #1813, pm-bmov36).
-  const spelled = command.replace(/\s+/gu, " ");
+  // A whitespace-free SDK spelling folds as dispatch folds action names (package_manage is package-manage).
+  const spelled = lifecycleCommandSpelling(command.replace(/\s+/gu, " "));
   if (PACKAGE_CATALOG_SPELLINGS.has(spelled)) return "package-catalog";
   if (PACKAGE_MANAGE_SPELLINGS.has(spelled)) return "package-manage";
   if (LIFECYCLE_ROOTS.has(spelled)) return spelled;

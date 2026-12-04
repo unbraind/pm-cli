@@ -46,7 +46,7 @@ describe("package catalog read output (pm-pe2llr)", () => {
   });
 
   it("resolves every catalog spelling in the public row helper, bound only to a catalog result (Codex review round 9)", () => {
-    for (const command of ["package catalog", "packages  catalog", "Extension Catalog", "extension-catalog", "package-catalog"]) {
+    for (const command of ["package catalog", "packages  catalog", "Extension Catalog", "extension-catalog", "package-catalog", "package_catalog", "Extension_Catalog"]) {
       expect(resolveReadRowContract(command, catalogResult())?.row_keys, command).toEqual(["details.packages"]);
       expect(resolveReadRowContract(command, { ...catalogResult(), action: "explore" }), command).toBeUndefined();
     }

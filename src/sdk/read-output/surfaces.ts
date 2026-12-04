@@ -188,7 +188,7 @@ function resolveLifecycleRootReadSurface(options: Record<string, unknown>): Nati
  * space-delimited CLI path keeps its spelling, since its verb is forced, and
  * any command that folds to no lifecycle action is returned unchanged.
  */
-function lifecycleCommandSpelling(normalizedCommand: string): string {
+export function lifecycleCommandSpelling(normalizedCommand: string): string {
   if (/\s/u.test(normalizedCommand)) return normalizedCommand;
   const folded = normalizeActionName(normalizedCommand);
   return LIFECYCLE_ROOTS.has(folded) || lifecycleAliasDefaults(folded) !== undefined ? folded : normalizedCommand;
@@ -222,13 +222,17 @@ export function dispatchedLifecycleOptions(normalizedCommand: string, options: R
  * `files discover` subcommand the options as its handler reads them: always
  * the discovery branch (`discover: true`, never `lookupPath`, which the
  * subcommand does not consult) and `apply` as `Boolean(apply)`, as
- * runFilesDiscoverAction coerces it. Both stages read this, so they judge one
- * call alike.
+ * runFilesDiscoverAction coerces it. The CLI `files lookup` subcommand always
+ * runs the lookup branch, which writes nothing and reads no mutation option, so
+ * it is judged with a non-empty `lookupPath` (the subcommand looks up its
+ * positional operand; nothing here reads the value). Both stages read this, so
+ * they judge one call alike.
  */
 export function dispatchedReadOptions(normalizedCommand: string, options: Record<string, unknown>): Record<string, unknown> {
-  return normalizedCommand === "files discover"
-    ? { ...options, lookupPath: undefined, discover: true, apply: Boolean(options.apply) }
-    : dispatchedLifecycleOptions(normalizedCommand, options);
+  if (normalizedCommand === "files discover") return { ...options, lookupPath: undefined, discover: true, apply: Boolean(options.apply) };
+  // Lookup takes precedence over discovery in resolveFilesActionRoute, so a non-empty lookupPath alone selects it.
+  if (normalizedCommand === "files lookup") return { ...options, lookupPath: ["<operand>"] };
+  return dispatchedLifecycleOptions(normalizedCommand, options);
 }
 
 /** Resolve native read aliases without consulting request-local extension state. */
