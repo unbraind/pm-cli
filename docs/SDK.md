@@ -2650,8 +2650,13 @@ item-list envelopes, lean output also removes request echoes (`filters`, `now`,
 true. The normal JSON envelope remains unchanged, and an actionable cursor is
 always retained. A row in a declared row collection (`items`,
 `details.extensions`, an extension's `read_output` rows) keeps its position
-even when all its fields compact away: it stays as `{}` (a null row as `null`),
-so lean JSON delivers the same page as ordinary JSON. SDK query functions continue returning their full typed
+even when all its fields compact away: it stays as `{}` (a null row as `null`;
+an object-map collection keeps the entry under its key), so lean JSON delivers
+the same page as ordinary JSON. The collections are identified on the result
+before any projection, so an `--output-include` that drops the facts naming
+them (a lifecycle result's `action`) keeps them too. Only the CLI's own
+lifecycle-root read declares its row fields unsupported; a result an SDK
+caller prints keeps the field support it declares. SDK query functions continue returning their full typed
 results; lean projection belongs to the CLI presentation boundary.
 
 Custom agent hosts can import `projectPmBriefListEnvelope` from

@@ -100,10 +100,13 @@ describe("cliReadOutputOptions", () => {
     expect(judged("learnings", { learning: null })).toEqual([]);
     expect(judged("learnings", { learning: "x" })).toEqual([]);
     expect(judged("learnings", { learning: ["x"] })).toEqual([]);
-    expect(judged("learnings", { text: "x" })).toEqual(["text"]);
-    // The aliases each handler reads still count, a list keeping its presence rule (pm-2nwcgg).
-    expect(judged("comments", { body: "x", comment: ["y"] })).toEqual(["body", "comment"]);
-    expect(judged("notes", { note: "x", addJson: "{}" })).toEqual(["note", "addJson"]);
+    // The aliases each handler reads resolve into its add, as its alias check does (Codex review round 28), a list
+    // keeping its presence rule (pm-2nwcgg).
+    expect(judged("learnings", { text: "x" })).toEqual(["add"]);
+    expect(judged("comments", { body: "x", comment: ["y"] })).toEqual(["add"]);
+    expect(judged("comments", { comment: ["y"] })).toEqual(["add"]);
+    expect(judged("comments", { comment: 1 })).toEqual([]);
+    expect(judged("notes", { note: "x", addJson: "{}" })).toEqual(["add", "addJson"]);
     expect(judged("comments", { edit: [1] })).toEqual(["edit"]);
     // An extension handler on the path reads its options its own way, so every alias it receives counts.
     setActiveExtensionCommands({ overrides: [], handlers: [{ layer: "project", name: "lessons", command: "learnings", run: () => ({}) }] } as never);

@@ -6,6 +6,7 @@
  * bound.
  */
 import { describe, expect, it } from "vitest";
+import { setActiveCommandContext } from "../../../../src/core/extensions/index.js";
 import { formatOutput } from "../../../../src/core/output/output.js";
 import { attachReadOutputContracts } from "../../../../src/sdk/context-intent-contracts.js";
 import { resolveReadRowContract } from "../../../../src/sdk/output-projection.js";
@@ -298,10 +299,18 @@ describe("package manage read output (pm-bmov36)", () => {
   });
 
   it("reports field projection unsupported on the CLI root flag form, which registers no --fields", () => {
-    const contractFields = (command: string, commandOptions: Record<string, unknown>) =>
-      (JSON.parse(formatOutput(manageResult(), { command, commandOptions, outputRowContract: true, json: true })) as { row_contract?: { fields?: string } })
-        .row_contract?.fields;
+    // The CLI prints inside the invocation it runs (Codex review round 28 of PR #1815).
+    const contractFields = (command: string, commandOptions: Record<string, unknown>) => {
+      setActiveCommandContext({ command, args: [], options: commandOptions, pm_root: "/nonexistent-pm-root" });
+      try {
+        return (JSON.parse(formatOutput(manageResult(), { command, commandOptions, outputRowContract: true, json: true })) as { row_contract?: { fields?: string } }).row_contract?.fields;
+      } finally {
+        setActiveCommandContext(null);
+      }
+    };
     for (const root of ["package", "packages", "extension"]) expect(contractFields(root, { manage: true }), root).toBe("unsupported");
+    // An SDK caller printing its own root read, outside a CLI invocation, keeps the support its result declares.
+    expect((JSON.parse(formatOutput(manageResult(), { command: "package", commandOptions: { manage: true }, outputRowContract: true, json: true })) as { row_contract: { fields: string } }).row_contract.fields).toBe("supported");
     expect(contractFields("package manage", {})).toBe("supported");
     // pm extension manage --fields keeps its path, so it advertises the projection it accepts.
     expect(contractFields("extension manage", {})).toBe("supported");

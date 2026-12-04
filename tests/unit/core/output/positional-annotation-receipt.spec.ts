@@ -102,10 +102,48 @@ describe("positional annotation receipts (pm-bmov36)", () => {
     } finally {
       setActiveExtensionRegistrations(null);
     }
-    // A declared path the value does not carry as a list (a payload without rows, a path through a scalar, an object
-    // map) has no positions to keep.
-    const payload = { meta: "x", map: { k: { v: null } }, rows: [{ a: null }] };
-    expect(JSON.parse(formatBuiltInOutput(payload, "json", true, { rowPaths: ["meta.inner", "map", "absent", "rows"] }))).toEqual({ meta: "x", rows: [{}] });
+    // A declared path the value does not carry (a payload without rows, a path through a scalar) has nothing to keep;
+    // an object-map collection keeps its entries by key (Codex review round 28 of PR #1815).
+    const payload = { meta: "x", map: { k: { v: null }, j: { v: 1 } }, rows: [{ a: null }] };
+    expect(JSON.parse(formatBuiltInOutput(payload, "json", true, { rowPaths: ["meta.inner", "map", "absent", "rows"] }))).toEqual({ meta: "x", map: { k: {}, j: { v: 1 } }, rows: [{}] });
+    expect(JSON.parse(formatBuiltInOutput({ map: { j: { v: 1 } } }, "json", true, { rowPaths: ["map"] }))).toEqual({ map: { j: { v: 1 } } });
+    // The collection is identified on the result before projection: an --output-include that drops the lifecycle
+    // action still keeps the declared rows' positions (round 28).
+    const manageResult = { ok: true, action: "manage", details: { extensions: [{ note: null }, { last_update_remote_version: "2" }, { name: "c" }] } };
+    const included = JSON.parse(formatOutput(manageResult, { command: "package manage", json: true, lean: true, outputInclude: "details", outputLimit: "2" })) as { details: { extensions: unknown[] } };
+    expect(included.details.extensions).toEqual([{}, { last_update_remote_version: "2" }]);
+  });
+
+  it("judges a result an extension prints for another command by that command's options, not the active invocation's (Codex review round 28 of PR #1815)", () => {
+    setActiveCommandContext({ command: "ledger export", args: ["inventory.json"], options: {}, pm_root: "/nonexistent-pm-root" });
+    const catalog = { ok: true, action: "catalog", details: { packages: [{ name: "a" }, { name: "b" }] } };
+    const delivered = JSON.parse(formatOutput(catalog, { command: "package", commandOptions: { target: "catalog" }, outputLimit: "1", json: true })) as { details: { packages: unknown[] } };
+    expect(delivered.details.packages).toEqual([{ name: "a" }]);
+    // The invocation's own options (the ledger command's --install) never reach the result printed for package.
+    setActiveCommandContext({ command: "ledger export", args: ["inventory.json"], options: { install: true }, pm_root: "/nonexistent-pm-root" });
+    const ownOptions = JSON.parse(formatOutput(catalog, { command: "package", commandOptions: { target: "catalog" }, outputLimit: "1", json: true })) as { details: { packages: unknown[] } };
+    expect(ownOptions.details.packages).toEqual([{ name: "a" }]);
+    // A standalone SDK manage read keeps the field support its result declares; only the CLI's lifecycle root
+    // declares fields unsupported.
+    setActiveCommandContext(null);
+    const manage = { ok: true, action: "manage", details: { extensions: [{ name: "a" }] } };
+    const sdk = JSON.parse(formatOutput(manage, { command: "package", commandOptions: { target: "manage", fields: "name" }, outputRowContract: true, json: true })) as { row_contract: { fields: string } };
+    expect(sdk.row_contract.fields).toBe("supported");
+    setActiveCommandContext({ command: "package", args: ["manage"], options: { fields: "name" }, pm_root: "/nonexistent-pm-root" });
+    const cli = JSON.parse(formatOutput(manage, { command: "package", outputRowContract: true, json: true })) as { row_contract: { fields: string } };
+    expect(cli.row_contract.fields).toBe("unsupported");
+  });
+
+  it("pages a native SDK learnings listing that carries an alias the SDK handler never reads (Codex review round 28 of PR #1815)", () => {
+    setActiveCommandContext(null);
+    const learnings = { id: "pm-a", learnings: Array.from({ length: 60 }, (_, index) => ({ text: `l${index} ${"x".repeat(1500)}` })) };
+    const page = (options: Record<string, unknown>): { learnings: unknown[]; next_cursor?: string } =>
+      JSON.parse(formatOutput(learnings, { command: "learnings", commandOptions: options, json: true })) as { learnings: unknown[]; next_cursor?: string };
+    const plain = page({});
+    expect(typeof plain.next_cursor).toBe("string");
+    expect(page({ learning: null })).toEqual(plain);
+    // A source the SDK handler reads is still a write receipt, delivered whole.
+    expect(page({ add: "x" }).learnings).toHaveLength(60);
   });
 
   it("pages a native files or docs listing whose link preset fills unset sources with null, as the native handler lists it (Codex review round 26 of PR #1815)", () => {

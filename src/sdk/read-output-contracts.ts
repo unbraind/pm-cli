@@ -571,11 +571,29 @@ const HYBRID_READ_MUTATION_KEYS: Readonly<
 export function hybridReadMutationOptions(surface: string, options: Record<string, unknown>): string[] {
   if (!Object.hasOwn(HYBRID_READ_MUTATION_KEYS, surface)) return [];
   if (surface === "files") return filesMutationOptions(options);
+  if (ANNOTATION_SURFACES.has(surface)) {
+    return NATIVE_ANNOTATION_MUTATION_KEYS[surface as keyof typeof NATIVE_ANNOTATION_MUTATION_KEYS].filter((key) => (ANNOTATION_TYPED_SOURCES[key] ?? requestsMutation)(options[key]));
+  }
   // The package handler selects a lifecycle flag only when it is literally true.
   const requests = LIFECYCLE_FLAG_SURFACES.has(surface) ? (value: unknown) => value === true : requestsMutation;
-  const typedSources = ANNOTATION_SURFACES.has(surface) ? ANNOTATION_TYPED_SOURCES : {};
-  return HYBRID_READ_MUTATION_KEYS[surface as HybridReadOutputSurface].filter((key) => (typedSources[key] ?? requests)(options[key]));
+  return HYBRID_READ_MUTATION_KEYS[surface as HybridReadOutputSurface].filter((key) => requests(options[key]));
 }
+
+/**
+ * The mutation options the native annotation handlers read, after their own
+ * source resolution: the SDK handlers read `add` (input normalization folds
+ * `text` into it), `stdin`, `file`, `edit` and `delete`, and notes also
+ * `addJson`; the CLI handlers resolve their text aliases into the same `add`,
+ * which the CLI read view does too ({@link CLI_ANNOTATION_TEXT_ALIASES}). An
+ * alias neither reads (`learning`, or `body` on an SDK call) never counts for
+ * a native handler; an extension handler is still judged by every alias it
+ * receives (Codex review round 28 of PR #1815).
+ */
+const NATIVE_ANNOTATION_MUTATION_KEYS: Readonly<Record<"comments" | "notes" | "learnings", readonly string[]>> = {
+  comments: ["add", "text", "stdin", "file", "edit", "delete"],
+  notes: ["add", "text", "addJson", "stdin", "file", "edit", "delete"],
+  learnings: ["add", "text", "stdin", "file", "edit", "delete"],
+};
 
 /**
  * The mutation options a call carries as the handler that runs it reads them.
@@ -686,11 +704,15 @@ export function readCliAnnotationIndex(options: Readonly<Record<string, unknown>
  */
 function cliNativeAnnotationSources(surface: keyof typeof CLI_ANNOTATION_TEXT_ALIASES, received: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const sources = cliAnnotationTextSources(surface);
+  // The handler resolves its text aliases into one add, as its alias check does; a list an extension-declared flag
+  // supplied keeps its presence rule (pm-2nwcgg).
+  const aliases = CLI_ANNOTATION_TEXT_ALIASES[surface];
+  const add = aliases.map((key) => readCliAnnotationText(received, key)).find((value) => value !== undefined) ?? aliases.map((key) => received[key]).find(Array.isArray);
   const text = CLI_ANNOTATION_TEXT_KEYS.flatMap((key): Array<[string, unknown]> =>
-    !sources.has(key) ? [[key, undefined]] : Array.isArray(received[key]) ? [] : [[key, readCliAnnotationText(received, key)]],
+    !sources.has(key) || aliases.includes(key) ? [[key, undefined]] : Array.isArray(received[key]) ? [] : [[key, readCliAnnotationText(received, key)]],
   );
   const index = CLI_ANNOTATION_INDEX_KEYS.flatMap((key): Array<[string, unknown]> => (Array.isArray(received[key]) ? [] : [[key, readCliAnnotationIndex(received, key)]]));
-  return Object.fromEntries([...text, ...index]);
+  return { ...Object.fromEntries([...text, ...index]), add };
 }
 
 /** Hybrid surfaces whose handlers select a text source by the annotation input rules below. */

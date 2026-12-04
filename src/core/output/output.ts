@@ -26,6 +26,7 @@ import {
 } from "../../sdk/read-output-contracts.js";
 import { readOutputPositionalRowPaths } from "../../sdk/read-output/positional-rows.js";
 import { resolveExtensionReadOutput } from "../../sdk/read-output/extension.js";
+import { resolvePmHistoryOperation } from "../../sdk/cli-contracts/command-aliases.js";
 import { GET_FACET_ROOTS } from "../../sdk/query/get-facet-roots.js";
 import { withDeliveredOutputRenderer } from "../../sdk/read-output-budget.js";
 import { encode as encodeToon, type JsonValue } from "@toon-format/toon";
@@ -546,10 +547,13 @@ function restoreLeanRowPositions(source: unknown, compacted: unknown, rowPaths: 
   return rowPaths.reduce<unknown>((current, rowPath) => {
     const segments = rowPath.split(".");
     const rows = segments.reduce<unknown>((value, segment) => (isPlainObject(value) ? value[segment] : undefined), source);
-    if (!Array.isArray(rows)) return current;
-    const kept = rows.map((row) => compactToonValue(row, LEAN_JSON_COMPACTION_POLICY));
-    if (!kept.includes(undefined)) return current;
-    return writeLeanPath(current, segments, kept.map((row, index) => row ?? (isPlainObject(rows[index]) ? {} : null)));
+    // An object-map collection keeps its entries by key, as a list keeps its rows by position.
+    const entries: Array<[string, unknown]> | undefined = Array.isArray(rows) ? rows.map((row, index) => [String(index), row]) : isPlainObject(rows) ? Object.entries(rows) : undefined;
+    if (entries === undefined) return current;
+    const kept = entries.map(([key, row]): [string, unknown, unknown] => [key, row, compactToonValue(row, LEAN_JSON_COMPACTION_POLICY)]);
+    if (!kept.some(([, , compactedRow]) => compactedRow === undefined)) return current;
+    const restored = kept.map(([key, row, compactedRow]): [string, unknown] => [key, compactedRow ?? (isPlainObject(row) ? {} : null)]);
+    return writeLeanPath(current, segments, Array.isArray(rows) ? restored.map(([, row]) => row) : Object.fromEntries(restored));
   }, compacted);
 }
 
@@ -845,6 +849,21 @@ function declaredRowPaths(command: string | undefined, value: unknown): readonly
   return resolveReadRowContract(command, value)?.row_keys ?? resolveExtensionReadOutput(command)?.read_output?.row_keys ?? [];
 }
 
+/**
+ * The active CLI invocation a result belongs to: the one in progress, unless
+ * the caller names another command (an extension printing a catalog page from
+ * inside `ledger export`), whose result is that caller's, not the invocation's
+ * (Codex review round 28 of PR #1815).
+ */
+function activeCliInvocation(
+  context: ReturnType<typeof getActiveCommandContext>,
+  command: string | undefined,
+): NonNullable<ReturnType<typeof getActiveCommandContext>> | null {
+  if (context === null) return null;
+  const path = (value: string): string => resolvePmHistoryOperation(value.trim().toLowerCase().replace(/\s+/gu, " "));
+  return command === undefined || path(command) === path(context.command) ? context : null;
+}
+
 /** Formats a command result after command-level output ownership is resolved. */
 function formatEffectiveOutput(
   effectiveResult: unknown,
@@ -854,15 +873,16 @@ function formatEffectiveOutput(
 ): string {
   const activeCommandContext = getActiveCommandContext();
   const command = options.command ?? activeCommandContext?.command;
+  const cliInvocation = activeCliInvocation(activeCommandContext, options.command);
   const commandOptions: Record<string, unknown> = {
     // A CLI invocation as its handler reads it, as CLI admission judges it: positional annotation text is an add
     // (pm-bmov36), a lifecycle write flag counts in every spelling, and bare files runs its linked-file branch. The
     // raw option sources merge first, so a raw value never overrides what that view derives (Codex review round 26
-    // of PR #1815). Without an active CLI invocation (a standalone SDK printResult) the caller's dispatch options
-    // stand as given (round 27).
-    ...(activeCommandContext === null
+    // of PR #1815). A result that is not the active CLI invocation's (a standalone SDK printResult, or one an
+    // extension prints for another command) keeps the caller's dispatch options as given (rounds 27 and 28).
+    ...(cliInvocation === null
       ? options.commandOptions
-      : cliReadOutputOptions(options.command ?? activeCommandContext.command, { ...activeCommandContext.options, ...options.commandOptions }, activeCommandContext.args)),
+      : cliReadOutputOptions(cliInvocation.command, { ...cliInvocation.options, ...options.commandOptions }, cliInvocation.args)),
     ...Object.fromEntries(
       [
         ["outputInclude", options.outputInclude],
@@ -894,12 +914,17 @@ function formatEffectiveOutput(
     effectiveOptions,
     format,
   );
-  const renderNative = nativeRenderer(format, command, resolvedCommandOptions, options.lean === true);
+  // Lean JSON keeps the positions of the collections the result declares, read from the result before any
+  // projection, which can drop the facts (a lifecycle result's action) that identify them (Codex review round 28).
+  const renderNative = nativeRenderer(format, command, resolvedCommandOptions, options.lean === true, declaredRowPaths(command, effectiveResult));
+  // Only the CLI's own lifecycle-root read declares its fields unsupported; an SDK caller's result keeps its own
+  // declaration (Codex review round 28 of PR #1815).
+  const lifecycleFields = <T>(result: T): T => (cliInvocation === null ? result : withCliLifecycleRootFields(command, result));
   if (service.rendered !== null) {
     return deliverServiceRendering(service.rendered, {
       format,
       renderNative,
-      contract: () => attachReadOutputContracts(command, resolvedCommandOptions, withCliLifecycleRootFields(command, effectiveResult)),
+      contract: () => attachReadOutputContracts(command, resolvedCommandOptions, lifecycleFields(effectiveResult)),
       effectiveResult,
       quiet: options.quiet === true,
     });
@@ -938,7 +963,7 @@ function formatEffectiveOutput(
   };
   return deliverContractedRead({
     format,
-    contract: () => attachReadOutputContracts(command, resolvedCommandOptions, withCliLifecycleRootFields(command, projectedOutputResult)),
+    contract: () => attachReadOutputContracts(command, resolvedCommandOptions, lifecycleFields(projectedOutputResult)),
     renderDelivered,
     renderNative,
     useNativeRendering: () => {
@@ -957,8 +982,9 @@ function nativeRenderer(
   command: string | undefined,
   commandOptions: Record<string, unknown>,
   lean: boolean,
+  rowPaths: readonly string[],
 ): (value: unknown) => string {
-  if (format === "json") return (value) => formatBuiltInOutput(value, "json", lean, lean ? { rowPaths: declaredRowPaths(command, value) } : {});
+  if (format === "json") return (value) => formatBuiltInOutput(value, "json", lean, lean ? { rowPaths } : {});
   const selectedFields = commandOptions.fields;
   const preserveEmptyItemCollections =
     command === "get" && typeof selectedFields === "string" && selectedFields.trim().length > 0;
