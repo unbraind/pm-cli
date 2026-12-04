@@ -360,18 +360,74 @@ interface OutputCompactionPolicy {
   readonly preserveRowFacts: boolean;
 }
 
+/**
+ * The declared row collections a compaction walks toward, addressed in
+ * pagination's path grammar (`valueAtPath` in read-output-rows): an array index
+ * is a numeric segment and an object-map entry its key, so `groups.0.rows`
+ * names the rows of the first group (Codex review round 36 of PR #1815).
+ */
+interface CompactionRowScope {
+  readonly paths: readonly string[];
+  /** The path reached so far; undefined at the root. */
+  readonly path: string | undefined;
+}
+
+/** The scope at a result's root, or none when it declares no row collection. */
+function rootRowScope(paths: readonly string[]): CompactionRowScope | undefined {
+  return paths.length === 0 ? undefined : { paths, path: undefined };
+}
+
+/** The scope one segment down, or none once no declared row path continues there. */
+function rowScopeBelow(scope: CompactionRowScope | undefined, segment: string): CompactionRowScope | undefined {
+  if (scope === undefined) return undefined;
+  const path = scope.path === undefined ? segment : `${scope.path}.${segment}`;
+  return scope.paths.some((declared) => declared === path || declared.startsWith(`${path}.`)) ? { paths: scope.paths, path } : undefined;
+}
+
+/** Whether the value a scope reached is a declared row collection. */
+function isDeclaredRowCollection(scope: CompactionRowScope | undefined): boolean {
+  return scope?.path !== undefined && scope.paths.includes(scope.path);
+}
+
+/**
+ * Compact one entry of a collection. An entry that is a row of a declared
+ * collection (an object-map entry as much as an array element), or any element
+ * of an array a declared path runs through (its index is an address), never
+ * vanishes: when everything in it
+ * compacts away it stays in place as its empty shape (`{}`, `[]`, or `null`),
+ * so the renderer delivers the page finalization selected, row for row, at the
+ * positions and keys pagination addresses (Codex review rounds 27 and 36 of PR
+ * #1815).
+ */
+function compactCollectionEntry(
+  entry: unknown,
+  policy: OutputCompactionPolicy,
+  preserveEmpty: boolean,
+  scope: CompactionRowScope | undefined,
+  keepInPlace: boolean,
+): unknown | undefined {
+  const compacted = compactToonValue(entry, policy, preserveEmpty, scope);
+  if (compacted !== undefined || !keepInPlace) return compacted;
+  return Array.isArray(entry) ? [] : isPlainObject(entry) ? {} : null;
+}
+
 /** Preserve row cells recursively while retaining explicit lean-JSON compaction. */
 function compactToonArray(
   values: unknown[],
   policy: OutputCompactionPolicy,
   preserveEmpty: boolean,
+  scope?: CompactionRowScope,
 ): unknown[] | undefined {
+  // An array has a scope only when it is a declared collection or a declared path continues through one of its
+  // indexes; either way every element keeps its position.
   const compactedEntries = values
-    .map((entry) =>
-      compactToonValue(
+    .map((entry, index) =>
+      compactCollectionEntry(
         entry,
         policy,
         preserveEmpty || (policy.preserveRowFacts && isPlainObject(entry)),
+        rowScopeBelow(scope, String(index)),
+        scope !== undefined,
       ),
     )
     .filter((entry): entry is unknown => entry !== undefined);
@@ -388,15 +444,17 @@ function compactToonValue(
     preserveRowFacts: true,
   },
   preserveEmpty = false,
+  scope?: CompactionRowScope,
 ): unknown | undefined {
   if (value === null) return preserveEmpty ? null : undefined;
 
   if (Array.isArray(value)) {
-    return compactToonArray(value, policy, preserveEmpty);
+    return compactToonArray(value, policy, preserveEmpty, scope);
   }
 
   if (isPlainObject(value)) {
     const compacted: Array<[string, unknown]> = [];
+    const rows = isDeclaredRowCollection(scope);
     const entries = Object.entries(value).filter(([key, entry]) => {
       const canonicalCount = COLLECTION_COUNT_ALIASES.get(key);
       return (
@@ -415,10 +473,13 @@ function compactToonValue(
         compacted.push([key, []]);
         continue;
       }
-      const compactedEntry = compactToonValue(
+      // A declared keyed collection's entry is a row, kept in place as an array element is.
+      const compactedEntry = compactCollectionEntry(
         entry,
         policy,
         preserveEmpty,
+        rowScopeBelow(scope, key),
+        rows,
       );
       if (compactedEntry !== undefined) {
         compacted.push([key, compactedEntry]);
@@ -537,36 +598,9 @@ const LEAN_JSON_COMPACTION_POLICY: OutputCompactionPolicy = {
   preserveRowFacts: false,
 };
 
-/**
- * Put back the positions the sparse policy dropped from a declared row
- * collection: a row whose fields all compact away stays as `{}` (a null row as
- * `null`), so lean JSON delivers the page finalization selected, row for row,
- * while each row's fields still compact (Codex review round 27 of PR #1815).
- */
-function restoreLeanRowPositions(source: unknown, compacted: unknown, rowPaths: readonly string[]): unknown {
-  return rowPaths.reduce<unknown>((current, rowPath) => {
-    const segments = rowPath.split(".");
-    const rows = segments.reduce<unknown>((value, segment) => (isPlainObject(value) ? value[segment] : undefined), source);
-    // An object-map collection keeps its entries by key, as a list keeps its rows by position.
-    const entries: Array<[string, unknown]> | undefined = Array.isArray(rows) ? rows.map((row, index) => [String(index), row]) : isPlainObject(rows) ? Object.entries(rows) : undefined;
-    if (entries === undefined) return current;
-    const kept = entries.map(([key, row]): [string, unknown, unknown] => [key, row, compactToonValue(row, LEAN_JSON_COMPACTION_POLICY)]);
-    if (!kept.some(([, , compactedRow]) => compactedRow === undefined)) return current;
-    const restored = kept.map(([key, row, compactedRow]): [string, unknown] => [key, compactedRow ?? (isPlainObject(row) ? {} : null)]);
-    return writeLeanPath(current, segments, Array.isArray(rows) ? restored.map(([, row]) => row) : Object.fromEntries(restored));
-  }, compacted);
-}
-
-/** Set one dot-path inside a compacted value, keeping every sibling and creating absent parents. */
-function writeLeanPath(target: unknown, segments: readonly string[], value: unknown): unknown {
-  const [head, ...rest] = segments as [string, ...string[]];
-  const base = isPlainObject(target) ? target : {};
-  return { ...base, [head]: rest.length === 0 ? value : writeLeanPath(base[head], rest, value) };
-}
-
 /** Remove sparse values and list echoes while preserving legacy JSON count aliases and declared row positions. */
 function projectLeanJsonValue(value: unknown, rowPaths: readonly string[] = []): unknown {
-  const compacted = restoreLeanRowPositions(value, restoreRowContractPathKeys(value, compactToonValue(value, LEAN_JSON_COMPACTION_POLICY)), rowPaths);
+  const compacted = restoreRowContractPathKeys(value, compactToonValue(value, LEAN_JSON_COMPACTION_POLICY, false, rootRowScope(rowPaths)));
   if (!isPlainObject(compacted) || !Array.isArray(compacted.items)) {
     return compacted ?? null;
   }
@@ -637,6 +671,8 @@ export function formatBuiltInOutput(
             projectPmBriefSearchEnvelope(projectPmBriefListEnvelope(result)),
           ),
           TOON_COMPACTION_POLICY,
+          false,
+          rootRowScope(toon.rowPaths ?? []),
         ),
       ),
       toon.preserveEmptyItemCollections === true,
@@ -664,9 +700,11 @@ export interface BuiltInToonOptions {
    */
   positionalRowPaths?: readonly string[];
   /**
-   * The result's declared row collections (dot paths). Lean JSON keeps a row's
-   * position there although its fields all compact away, so it delivers the
-   * page finalization selected (Codex review round 27 of PR #1815).
+   * The result's declared row collections, in pagination's path grammar (an
+   * array index is a numeric segment). Lean JSON and TOON keep every row there,
+   * an object-map entry under its key as much as an array element, although its
+   * fields all compact away, so they deliver the page finalization selected
+   * (Codex review rounds 27 and 36 of PR #1815).
    */
   rowPaths?: readonly string[];
 }
@@ -996,7 +1034,7 @@ function nativeRenderer(
   const positionalRowPaths = readOutputPositionalRowPaths(
     command === undefined ? undefined : resolveReadOutputSurface(command, commandOptions),
   );
-  return (value) => formatBuiltInOutput(value, "toon", false, { preserveEmptyItemCollections, positionalRowPaths });
+  return (value) => formatBuiltInOutput(value, "toon", false, { preserveEmptyItemCollections, positionalRowPaths, rowPaths });
 }
 
 /**

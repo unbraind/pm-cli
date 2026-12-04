@@ -174,7 +174,7 @@ function normalizeReadOutputFingerprintRow(
 function normalizeReadOutputFingerprintSnapshot(
   value: unknown[] | Record<string, unknown>,
   policy: PmReadOutputContinuationFingerprintPolicy,
-): unknown {
+): unknown[] | Record<string, unknown> {
   // A keyed collection (an object map an output_format service returns) holds one row per key, as an array holds
   // one per element, so the policy normalizes each entry under its key (Codex review round 35 of PR #1815).
   return Array.isArray(value)
@@ -194,13 +194,14 @@ export function readOutputCollectionFingerprint(
     ? PM_READ_OUTPUT_CONTINUATION_FINGERPRINT_POLICIES[command]
     : undefined;
   const policyApplies = policy?.paths.includes(path) === true;
+  const rows = policyApplies ? normalizeReadOutputFingerprintSnapshot(value, policy) : value;
   return createHash("sha256")
     .update(
       stableStringify({
         path,
-        value: policyApplies
-          ? normalizeReadOutputFingerprintSnapshot(value, policy)
-          : value,
+        // stableStringify sorts object keys, but pagination slices a keyed collection in its entry order, so the
+        // fingerprint binds that order as [key, row] pairs (Codex review round 36 of PR #1815).
+        value: Array.isArray(rows) ? rows : Object.entries(rows),
         ...(policyApplies
           ? { fingerprint_policy_version: policy.version }
           : {}),

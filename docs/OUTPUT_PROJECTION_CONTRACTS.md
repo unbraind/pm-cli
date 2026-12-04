@@ -148,7 +148,9 @@ check stays), while a declared path the envelope never carried stays declared. A
 declared when nothing survives (`continuation_row_keys: []`), because an absent
 set falls back to `row_keys`. When the primary paths change, `jq_selector`
 becomes the canonical selector, so a custom selector never reads a removed
-collection. Lean JSON and TOON keep `row_keys: []` and an empty continuation
+collection; when a kept path has a numeric segment (an array index such as
+`checks.0.details.rows`), it becomes a selector that walks each path as
+pagination does instead, indexing arrays by number and objects by key. Lean JSON and TOON keep `row_keys: []` and an empty continuation
 set instead of dropping them as sparse values. Budget receipts measure the
 reconciled contract
 ([pm-obaoqg](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-obaoqg.toon),

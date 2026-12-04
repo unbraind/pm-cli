@@ -2,9 +2,11 @@ import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import {
   PM_READ_ROW_CONTRACTS,
+  PM_READ_ROW_JQ_SELECTOR,
   resolveReadRowContract,
 } from "../../src/sdk/output-projection.js";
 import { attachReadOutputContracts } from "../../src/sdk/context-intent-contracts.js";
+import { reconcileReadRowContract } from "../../src/sdk/read-output-rows.js";
 
 /** Run a row contract's published jq selector over its envelope and return one line per selected row. */
 function selectRows(envelope: Record<string, unknown>, selector: string): string[] {
@@ -96,5 +98,25 @@ describe("universal read row jq selector", () => {
       expect(contract.row_keys, command).toEqual(expectedKeys);
       expect(selectRows(kept, contract.jq_selector!), command).toHaveLength(expectedKeys.length);
     }
+  });
+
+  it("reconciles an index path to a selector that walks it as pagination does (CodeRabbit review of PR #1815)", () => {
+    const contract = { command: "health", row_kind: "collection", row_keys: ["checks.0.details.rows", "warnings"], fields: "supported", jq_selector: ".custom[]", toon_encoding: "tabular_when_uniform" };
+    // An include projection removed warnings, so reconciliation replaces the custom selector.
+    const indexed = reconcileReadRowContract({ checks: [{ details: { rows: [{ a: 1 }, { a: 2 }] } }], row_contract: contract });
+    expect(indexed.row_contract).toMatchObject({ row_keys: ["checks.0.details.rows"] });
+    expect(selectRows(indexed, (indexed.row_contract as { jq_selector: string }).jq_selector)).toEqual(['{"a":1}', '{"a":2}']);
+    // The walk keys an object by a numeric segment as much as by any other, yields map entries, and selects nothing
+    // where a path reaches no collection.
+    const keyed = reconcileReadRowContract({ byid: { "0": { rows: [1, 2] } }, n: 5, details: { extensions: { x: { n: 1 } } }, row_contract: { ...contract, row_keys: ["byid.0.rows", "n.0", "details.extensions", "warnings"] } });
+    expect(selectRows(keyed, (keyed.row_contract as { jq_selector: string }).jq_selector)).toEqual(["1", "2", '{"key":"x","value":{"n":1}}']);
+    // Given the envelope before an amount bound, a declared path it never carried stays declared; walking it over an
+    // array by a non-numeric segment selects nothing instead of failing the selector.
+    const checks = [{ details: { rows: [{ a: 1 }] } }];
+    const bounded = reconcileReadRowContract({ items: [{ id: 1 }], checks, row_contract: { ...contract, row_keys: ["checks.0.details.rows", "items.x", "warnings"] } }, { items: [{ id: 1 }], checks, warnings: [1] });
+    expect(bounded.row_contract).toMatchObject({ row_keys: ["checks.0.details.rows", "items.x"] });
+    expect(selectRows(bounded, (bounded.row_contract as { jq_selector: string }).jq_selector)).toEqual(['{"a":1}']);
+    // A reconciled contract without an index segment keeps the canonical selector, so native envelopes are unchanged.
+    expect(reconcileReadRowContract({ items: [{ id: 1 }], row_contract: { ...contract, row_keys: ["items", "warnings"] } }).row_contract).toMatchObject({ jq_selector: PM_READ_ROW_JQ_SELECTOR });
   });
 });

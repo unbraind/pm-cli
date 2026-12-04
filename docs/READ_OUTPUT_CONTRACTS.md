@@ -458,7 +458,10 @@ publishes the exact ignored detail fields per dynamic row. The package manager
 changed (a keyed collection, such as an `output_format` service's map by
 package name, is normalized entry by entry under its key, like an array); installed and remote versions, commits and update verdicts stay
 fingerprinted when the projected rows carry them, so a real change in a
-delivered field still fails closed. The fingerprint covers the rows as
+delivered field still fails closed. A keyed collection's fingerprint binds its
+entry order, which is the order pagination slices it in, so a producer that
+reorders the keys invalidates the cursor instead of resuming at the wrong
+entry. The fingerprint covers the rows as
 projected: a field the projection omits is never fingerprinted, so a change to
 it alone leaves the cursor valid. A policy never empties a
 row: a projection that delivers only the ignored field is fingerprinted whole,

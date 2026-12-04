@@ -154,6 +154,11 @@ describe("package manage read output (pm-bmov36)", () => {
     expect(fingerprint({ glossary: row("2026-12-03T08:00:00Z") })).not.toBe(fingerprint({ glossary: row("2026-12-03T08:00:00Z", "1.3.0") }));
     expect(fingerprint({ glossary: row("a") })).not.toBe(fingerprint({ renamed: row("a") }));
     expect(fingerprint({ glossary: { last_update_check_at: "a" } })).not.toBe(fingerprint({ glossary: { last_update_check_at: "b" } }));
+    // Pagination slices a keyed collection in entry order, so reordering the keys invalidates the cursor, under the
+    // policy and without it (Codex review round 36 of PR #1815).
+    expect(fingerprint({ glossary: row("a"), atlas: row("a") })).not.toBe(fingerprint({ atlas: row("a"), glossary: row("a") }));
+    expect(readOutputCollectionFingerprint("rows", { a: 1, b: 2 })).not.toBe(readOutputCollectionFingerprint("rows", { b: 2, a: 1 }));
+    expect(readOutputCollectionFingerprint("rows", { a: 1, b: 2 })).toBe(readOutputCollectionFingerprint("rows", { a: 1, b: 2 }));
   });
 
   it("reads lifecycle mutation flags as booleans, as the package handler selects them", () => {
@@ -349,6 +354,25 @@ describe("package manage read output (pm-bmov36)", () => {
       const catalog = leanPage("package", { manage: true }, "details.packages.summary") as unknown as { details: { packages: unknown[] }; row_contract: { row_keys: string[] } };
       expect(catalog.row_contract.row_keys).toEqual(["details.packages"]);
       expect(catalog.details.packages).toEqual([{}, { summary: "s" }]);
+      // TOON keeps every row of a declared keyed collection, in the budget it measures and in the page it renders,
+      // and lean JSON keeps the rows of a collection declared under an array index (Codex review round 36).
+      const keyed = { ok: true, action: "manage", details: { extensions: { healthy: { name: "healthy", update_error: null }, failing: { name: "failing", update_error: "unreachable" }, third: { name: "third", update_error: "x" } } } };
+      setActiveExtensionServices({ overrides: [{ layer: "project", name: "diag", service: "output_format", run: () => ({ handled: true, result: keyed }) }] });
+      setActiveCommandContext({ command: "package", args: [], options: { manage: true }, pm_root: "/nonexistent-pm-root" });
+      const toon = formatOutput(manageResult(), { command: "package", commandOptions: { manage: true }, outputInclude: "details.extensions.update_error", outputLimit: "2", outputRowContract: true });
+      expect(toon).toMatch(/^ {4}healthy: \{\}$/mu);
+      expect(toon).toMatch(/^ {4}failing:\n {6}update_error: "unreachable"$/mu);
+      expect(toon).not.toMatch(/third/u);
+      carried = { command: "package-manage", row_kind: "collection", row_keys: ["groups.0.rows"], fields: "supported", jq_selector: ".groups[0].rows[]", toon_encoding: "tabular_when_uniform" };
+      setActiveExtensionServices({ overrides: [{ layer: "project", name: "diag", service: "output_format", run: () => ({ handled: true, result: { ok: true, action: "manage", details: { extensions: [] }, groups: [{ rows: [{ update_error: null }, { update_error: "unreachable" }, { update_error: "x" }] }], row_contract: carried } }) }] });
+      const nested = leanPage("package", { manage: true }, "groups.0.rows.update_error") as unknown as { groups: Array<{ rows: unknown[] }>; row_contract: { row_keys: string[] } };
+      expect(nested.row_contract.row_keys).toEqual(["groups.0.rows"]);
+      expect(nested.groups[0]?.rows).toEqual([{}, { update_error: "unreachable" }]);
+      // Every element of an array a declared path runs through keeps its index, an earlier one that compacts away too.
+      carried = { ...(carried as object), row_keys: ["groups.1.rows"], jq_selector: ".groups[1].rows[]" };
+      setActiveExtensionServices({ overrides: [{ layer: "project", name: "diag", service: "output_format", run: () => ({ handled: true, result: { ok: true, action: "manage", details: { extensions: [] }, groups: [{ rows: [], note: null }, { rows: [{ update_error: null }, { update_error: "unreachable" }, { update_error: "x" }] }], row_contract: carried } }) }] });
+      const shifted = leanPage("package", { manage: true }, "groups") as unknown as { groups: Array<{ rows?: unknown[] }> };
+      expect(shifted.groups).toEqual([{}, { rows: [{}, { update_error: "unreachable" }] }]);
     } finally {
       setActiveCommandContext(null);
       setActiveExtensionServices(null);

@@ -95,6 +95,24 @@ function isDeliveredRowCollection(result: Record<string, unknown>, key: unknown)
   return Array.isArray(value) || isRecord(value);
 }
 
+/**
+ * The selector a reconciled contract gets in place of its own. The canonical
+ * selector reads each path with `getpath` over string segments, which every
+ * native declaration satisfies. A kept path with a numeric segment (an array
+ * index a carried contract may declare, `checks.0.details.rows`) instead gets
+ * a selector that walks it as {@link valueAtPath} does: a numeric segment
+ * indexes an array, any segment keys an object (a numeric map key included),
+ * and a path that reaches no collection selects nothing (CodeRabbit review of
+ * PR #1815).
+ */
+const PATH_WALKING_ROW_JQ_SELECTOR =
+  '.row_contract.row_keys[] as $key | reduce ($key | split("."))[] as $segment (.; if type == "array" and ($segment | test("^[0-9]+$")) then .[$segment | tonumber] elif type == "object" then .[$segment] else null end) | if type == "array" then .[] else if type == "object" then to_entries[] else empty end end';
+
+/** The selector for the kept primary paths of a reconciled contract. */
+function reconciledRowSelector(rowKeys: readonly string[]): string {
+  return rowKeys.some((key) => key.split(".").some((segment) => /^\d+$/u.test(segment))) ? PATH_WALKING_ROW_JQ_SELECTOR : PM_READ_ROW_JQ_SELECTOR;
+}
+
 /** One row-contract entry after reconciliation; `undefined` drops it (a selector without rows). */
 function reconciledRowContractEntry(
   key: string,
@@ -111,7 +129,7 @@ function reconciledRowContractEntry(
     case "continuation_row_keys":
       return continuation;
     case "jq_selector":
-      return rowKeys.length === 0 ? undefined : rowsChanged ? PM_READ_ROW_JQ_SELECTOR : value;
+      return rowKeys.length === 0 ? undefined : rowsChanged ? reconciledRowSelector(rowKeys) : value;
     default:
       return value;
   }
