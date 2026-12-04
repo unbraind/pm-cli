@@ -1,0 +1,22 @@
+id: pm-pxa8vw
+title: "TOON output writes an object key containing a colon unquoted, so the strict decoder rejects the document"
+description: "The built-in TOON object renderer (renderToonObjectEntry in src/core/output/output.ts) writes each key verbatim. A key the TOON grammar requires quoted, such as one containing a colon (a URL or path used as an object-map key), is emitted bare: {links: {'https://example.test/a': {ok: true}}} renders as 'https://example.test/a:', and @toon-format/toon decode fails with 'Over-indented line'. The canonical encoder quotes the same key. Pre-existing since the bootstrap renderer; surfaced by Codex review round 37 of PR #1815 while declared keyed row collections were being made to render in TOON."
+type: Issue
+status: open
+priority: 2
+tags[4]: defect,output,read-output,toon
+created_at: "2026-12-04T17:08:35.226Z"
+updated_at: "2026-12-04T17:21:08.154Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "A round-trip spec decodes built-in TOON output for object keys containing colons, spaces, quotes and leading dashes, and gets the source value back"
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: medium
+expected_result: "Every key the TOON renderer writes decodes back to the same key: keys that need quoting under the TOON grammar are quoted exactly as the canonical encoder quotes them, at any depth and in table headers."
+actual_result: A key containing a colon is written bare and the strict decoder rejects the whole document (Over-indented line).
+component: core/output
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-bmov36,discovered_from,"2026-12-04T17:08:35.226Z","harness:claude-code","cli:create:dep",detected
+body: ""

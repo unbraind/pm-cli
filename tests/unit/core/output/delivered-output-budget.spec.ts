@@ -383,13 +383,13 @@ describe("pm-sj66lm TOON explicit selection keeps requested empties and a one-li
   it("restores only the empty collections an explicit selection kept, in order", () => {
     const selection = { item: { id: "pm-a", tags: [], meta: {}, gone: null, files: [{ path: "a.ts" }] }, omission_receipt: complete };
     const toon = formatBuiltInOutput(selection, "toon", false, { preserveEmptyItemCollections: true });
-    expect(toon).toBe('item:\n  id: "pm-a"\n  tags: []\n  meta: {}\n  files[1]{path}:\n    a.ts\nomission_receipt: complete\n');
+    expect(toon).toBe('item:\n  id: "pm-a"\n  tags: []\n  meta:\n  files[1]{path}:\n    a.ts\nomission_receipt: complete\n');
     expect(formatBuiltInOutput(selection, "toon")).not.toContain("tags");
     // An item whose every requested value is empty still renders each requested key.
     expect(formatBuiltInOutput({ item: { comments: [] } }, "toon", false, { preserveEmptyItemCollections: true })).toBe("item:\n  comments: []\n");
     // Nothing to restore: no item or a scalar result; an empty selection stays visible.
     expect(formatBuiltInOutput({ ok: true }, "toon", false, { preserveEmptyItemCollections: true })).toBe("ok: true\n");
-    expect(formatBuiltInOutput({ item: {} }, "toon", false, { preserveEmptyItemCollections: true })).toBe("item: {}\n");
+    expect(formatBuiltInOutput({ item: {} }, "toon", false, { preserveEmptyItemCollections: true })).toBe("item:\n");
     // A dropped item is restored ahead of the envelope keys that survived.
     expect(formatBuiltInOutput({ item: { comments: [] }, omission_receipt: complete }, "toon", false, { preserveEmptyItemCollections: true })).toBe("item:\n  comments: []\nomission_receipt: complete\n");
     expect(formatBuiltInOutput("value", "toon", false, { preserveEmptyItemCollections: true })).toBe('"value"\n');

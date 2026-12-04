@@ -200,8 +200,9 @@ export function readOutputCollectionFingerprint(
       stableStringify({
         path,
         // stableStringify sorts object keys, but pagination slices a keyed collection in its entry order, so the
-        // fingerprint binds that order as [key, row] pairs (Codex review round 36 of PR #1815).
-        value: Array.isArray(rows) ? rows : Object.entries(rows),
+        // fingerprint binds that order as [key, row] pairs (Codex review round 36 of PR #1815), tagged so a keyed
+        // collection never matches an array that holds the same pairs (round 37). Array hashes are unchanged.
+        value: Array.isArray(rows) ? rows : { keyed_entries: Object.entries(rows) },
         ...(policyApplies
           ? { fingerprint_policy_version: policy.version }
           : {}),

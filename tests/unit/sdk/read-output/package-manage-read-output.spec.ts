@@ -5,6 +5,7 @@
  * declared row collection (`details.extensions`) is what read-output controls
  * bound.
  */
+import { decode } from "@toon-format/toon";
 import { describe, expect, it } from "vitest";
 import { setActiveCommandContext, setActiveExtensionServices } from "../../../../src/core/extensions/index.js";
 import { formatOutput } from "../../../../src/core/output/output.js";
@@ -159,6 +160,9 @@ describe("package manage read output (pm-bmov36)", () => {
     expect(fingerprint({ glossary: row("a"), atlas: row("a") })).not.toBe(fingerprint({ atlas: row("a"), glossary: row("a") }));
     expect(readOutputCollectionFingerprint("rows", { a: 1, b: 2 })).not.toBe(readOutputCollectionFingerprint("rows", { b: 2, a: 1 }));
     expect(readOutputCollectionFingerprint("rows", { a: 1, b: 2 })).toBe(readOutputCollectionFingerprint("rows", { a: 1, b: 2 }));
+    // A keyed collection never matches an array that already holds its [key, row] pairs (Codex review round 37).
+    expect(readOutputCollectionFingerprint("rows", { a: 1 })).not.toBe(readOutputCollectionFingerprint("rows", [["a", 1]]));
+    expect(fingerprint({ glossary: row("a") })).not.toBe(fingerprint(Object.entries({ glossary: row("a") })));
   });
 
   it("reads lifecycle mutation flags as booleans, as the package handler selects them", () => {
@@ -360,14 +364,18 @@ describe("package manage read output (pm-bmov36)", () => {
       setActiveExtensionServices({ overrides: [{ layer: "project", name: "diag", service: "output_format", run: () => ({ handled: true, result: keyed }) }] });
       setActiveCommandContext({ command: "package", args: [], options: { manage: true }, pm_root: "/nonexistent-pm-root" });
       const toon = formatOutput(manageResult(), { command: "package", commandOptions: { manage: true }, outputInclude: "details.extensions.update_error", outputLimit: "2", outputRowContract: true });
-      expect(toon).toMatch(/^ {4}healthy: \{\}$/mu);
-      expect(toon).toMatch(/^ {4}failing:\n {6}update_error: "unreachable"$/mu);
-      expect(toon).not.toMatch(/third/u);
+      // The decoder reads the kept healthy row back as an empty object, not the string "{}" (Codex review round 37).
+      expect((decode(toon) as { details: { extensions: unknown } }).details.extensions).toEqual({ healthy: {}, failing: { update_error: "unreachable" } });
       carried = { command: "package-manage", row_kind: "collection", row_keys: ["groups.0.rows"], fields: "supported", jq_selector: ".groups[0].rows[]", toon_encoding: "tabular_when_uniform" };
       setActiveExtensionServices({ overrides: [{ layer: "project", name: "diag", service: "output_format", run: () => ({ handled: true, result: { ok: true, action: "manage", details: { extensions: [] }, groups: [{ rows: [{ update_error: null }, { update_error: "unreachable" }, { update_error: "x" }] }], row_contract: carried } }) }] });
       const nested = leanPage("package", { manage: true }, "groups.0.rows.update_error") as unknown as { groups: Array<{ rows: unknown[] }>; row_contract: { row_keys: string[] } };
       expect(nested.row_contract.row_keys).toEqual(["groups.0.rows"]);
       expect(nested.groups[0]?.rows).toEqual([{}, { update_error: "unreachable" }]);
+      // A continuation-only collection is paged too, so its rows keep their positions (Codex review round 37).
+      carried = { ...diagnostics, row_keys: ["details.extensions"], continuation_row_keys: ["details.diagnostics"], jq_selector: ".details.extensions[]" };
+      setActiveExtensionServices({ overrides: [{ layer: "project", name: "diag", service: "output_format", run: () => ({ handled: true, result: { ok: true, action: "manage", details: { extensions: [{ name: "a" }], diagnostics: [{ code: null }, { code: "x" }] }, row_contract: carried } }) }] });
+      const continued = leanPage("package manage", {}, "details") as unknown as { details: { diagnostics: unknown[] } };
+      expect(continued.details.diagnostics).toEqual([{}, { code: "x" }]);
       // Every element of an array a declared path runs through keeps its index, an earlier one that compacts away too.
       carried = { ...(carried as object), row_keys: ["groups.1.rows"], jq_selector: ".groups[1].rows[]" };
       setActiveExtensionServices({ overrides: [{ layer: "project", name: "diag", service: "output_format", run: () => ({ handled: true, result: { ok: true, action: "manage", details: { extensions: [] }, groups: [{ rows: [], note: null }, { rows: [{ update_error: null }, { update_error: "unreachable" }, { update_error: "x" }] }], row_contract: carried } }) }] });

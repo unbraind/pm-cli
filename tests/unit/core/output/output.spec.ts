@@ -264,7 +264,7 @@ describe("core/output/output", () => {
     expect(outputTestOnly.renderToonValue({}, 0)).toBe("{}");
     expect(
       outputTestOnly.renderToonValue({ empty_arr: [], empty_obj: {} }, 0),
-    ).toBe("empty_arr: []\nempty_obj: {}");
+    ).toBe("empty_arr: []\nempty_obj:");
     expect(outputTestOnly.renderToonValue(null, 0)).toBe("null");
     expect(outputTestOnly.renderToonValue(Symbol.for("pm-output"), 0)).toBe(
       "undefined",

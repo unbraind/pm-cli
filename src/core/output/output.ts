@@ -25,7 +25,7 @@ import {
   resolveReadOutputSurface,
 } from "../../sdk/read-output-contracts.js";
 import { readOutputPositionalRowPaths } from "../../sdk/read-output/positional-rows.js";
-import { resolveFinalizedRowKeys } from "../../sdk/read-output/row-command.js";
+import { resolveFinalizedRowPaths } from "../../sdk/read-output/row-command.js";
 import { resolvePmHistoryOperation } from "../../sdk/cli-contracts/command-aliases.js";
 import { GET_FACET_ROOTS } from "../../sdk/query/get-facet-roots.js";
 import { withDeliveredOutputRenderer } from "../../sdk/read-output-budget.js";
@@ -297,8 +297,10 @@ function renderToonObjectEntry(
     }
     return expanded;
   }
+  // An empty object is a bare `key:`, as the TOON encoder writes it: `key: {}` decodes as the string "{}" (Codex
+  // review round 37 of PR #1815).
   if (isPlainObject(entry) && Object.keys(entry).length === 0) {
-    return `${indent}${key}: {}`;
+    return `${indent}${key}:`;
   }
   return `${indent}${key}:\n${renderToonValue(entry, depth + 1)}`;
 }
@@ -420,8 +422,8 @@ function compactToonArray(
 ): unknown[] | undefined {
   // An array has a scope only when it is a declared collection or a declared path continues through one of its
   // indexes; either way every element keeps its position.
-  const compactedEntries = values
-    .map((entry, index) =>
+  // Array.from visits every index, an unassigned slot included, so a declared row keeps its position.
+  const compactedEntries = Array.from(values, (entry, index) =>
       compactCollectionEntry(
         entry,
         policy,
@@ -429,8 +431,7 @@ function compactToonArray(
         rowScopeBelow(scope, String(index)),
         scope !== undefined,
       ),
-    )
-    .filter((entry): entry is unknown => entry !== undefined);
+    ).filter((entry): entry is unknown => entry !== undefined);
   return compactedEntries.length > 0 || preserveEmpty
     ? compactedEntries
     : undefined;
@@ -882,11 +883,11 @@ function resolveOutputService(
 
 /**
  * The row collections the contracted result declares, as finalization
- * resolves them (`resolveFinalizedRowKeys`).
+ * resolves them (`resolveFinalizedRowPaths`).
  */
 function declaredRowPaths(command: string | undefined, options: Record<string, unknown>, value: unknown): readonly string[] {
   if (!isPlainObject(value) || command === undefined) return [];
-  return resolveFinalizedRowKeys(command, options, value);
+  return resolveFinalizedRowPaths(command, options, value);
 }
 
 /**

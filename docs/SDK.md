@@ -2652,11 +2652,14 @@ always retained. A row in a declared row collection (`items`,
 `details.extensions`, an extension's `read_output` rows) keeps its position
 even when all its fields compact away: it stays as `{}` (a null row as `null`,
 a list row as `[]`; an object-map collection keeps the entry under its key), so
-lean JSON delivers the same page as ordinary JSON. TOON keeps the entries of a
-declared object-map collection the same way, in the budget it measures and in
-the page it renders. Paths use pagination's grammar: a numeric segment indexes
-an array (`groups.0.rows`), and every element of an array such a path runs
-through keeps its position, so the index still addresses the same element. The collections are identified on the result
+lean JSON delivers the same page as ordinary JSON (an unassigned array slot as
+`null`, as ordinary JSON writes it). TOON keeps the entries of a declared
+object-map collection the same way, in the budget it measures and in the page
+it renders, writing an empty row as a bare `healthy:` that decodes as an empty
+object. The paths are every collection pagination pages, `row_keys` and
+`continuation_row_keys` alike, in pagination's grammar: a numeric segment
+indexes an array (`groups.0.rows`), and every element of an array such a path
+runs through keeps its position, so the index still addresses the same element. The collections are identified on the result
 that is delivered (the structured result of an `output_format` service that
 replaces the command's), before any projection, so an `--output-include` that
 drops the facts naming them (a lifecycle result's `action`) keeps them too. An

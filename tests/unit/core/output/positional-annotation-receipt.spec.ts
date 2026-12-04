@@ -141,6 +141,10 @@ describe("positional annotation receipts (pm-bmov36)", () => {
     expect((JSON.parse(formatOutput({ items: [{ title: null }, { id: "pm-b" }], row_contract: { row_keys: ["bogus"] } }, { command: "list", json: true, lean: true })) as { items: unknown[] }).items).toEqual([{}, { id: "pm-b" }]);
     // A row that compacts away keeps its own empty shape: a list row stays a list, a null row null.
     expect((JSON.parse(formatOutput({ items: [[], null, { id: "pm-b" }] }, { command: "list", json: true, lean: true })) as { items: unknown[] }).items).toEqual([[], null, { id: "pm-b" }]);
+    // An unassigned slot is a row position as ordinary JSON delivers it (null), never skipped (Codex review round 37).
+    const sparse: unknown[] = [];
+    sparse[1] = { id: "pm-b" };
+    expect((JSON.parse(formatOutput({ items: sparse }, { command: "list", json: true, lean: true })) as { items: unknown[] }).items).toEqual([null, { id: "pm-b" }]);
     // An extension's read_output replaces any contract its result carries, as attachExtensionReadOutputRows does.
     setActiveExtensionRegistrations({ commands: [{ layer: "project", name: "ledger", command: "ledger rows", action: "ledger-rows", read_output: { row_keys: ["rows"] } }] } as never);
     try {

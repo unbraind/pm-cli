@@ -19,18 +19,19 @@ export function resolveReadRowCommand<C extends string | undefined>(command: C, 
 }
 
 /**
- * The row collections a finalized result declares, in finalization's
- * precedence: the winning extension command's `read_output`
- * (`attachExtensionReadOutputRows` attaches it as the row contract), else a
- * valid row contract the result already carries (an `output_format` service's
- * declaration, which `attachOutputOmissionReceipt` keeps), else the native
- * declaration of the command {@link resolveReadRowCommand} binds. The CLI's
- * lean renderer keeps row positions at these paths (Codex review rounds 29, 30
- * and 33 of PR #1815).
+ * The row collections a finalized result pages, in finalization's precedence:
+ * the winning extension command's `read_output` (`attachExtensionReadOutputRows`
+ * attaches it as the row contract), else a valid row contract the result
+ * already carries (an `output_format` service's declaration, which
+ * `attachOutputOmissionReceipt` keeps), else the native declaration of the
+ * command {@link resolveReadRowCommand} binds. Pagination resumes every
+ * `continuation_row_keys` path as well as every `row_keys` path, so both are
+ * returned. The CLI's renderers keep row positions at these paths (Codex review
+ * rounds 29, 30, 33 and 37 of PR #1815).
  */
-export function resolveFinalizedRowKeys(command: string, options: Record<string, unknown>, result: Record<string, unknown>): readonly string[] {
+export function resolveFinalizedRowPaths(command: string, options: Record<string, unknown>, result: Record<string, unknown>): readonly string[] {
   const extension = resolveExtensionReadOutput(command)?.read_output;
   if (extension !== undefined) return extension.row_keys;
-  if (isReadRowContract(result.row_contract)) return result.row_contract.row_keys;
-  return resolveReadRowContract(resolveReadRowCommand(command, options), result)?.row_keys ?? [];
+  const contract = isReadRowContract(result.row_contract) ? result.row_contract : resolveReadRowContract(resolveReadRowCommand(command, options), result);
+  return contract === undefined ? [] : [...new Set([...contract.row_keys, ...(contract.continuation_row_keys ?? [])])];
 }

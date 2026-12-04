@@ -461,7 +461,8 @@ fingerprinted when the projected rows carry them, so a real change in a
 delivered field still fails closed. A keyed collection's fingerprint binds its
 entry order, which is the order pagination slices it in, so a producer that
 reorders the keys invalidates the cursor instead of resuming at the wrong
-entry. The fingerprint covers the rows as
+entry; the keyed form is tagged, so a producer that switches to an array of the
+same `[key, row]` pairs invalidates it too. The fingerprint covers the rows as
 projected: a field the projection omits is never fingerprinted, so a change to
 it alone leaves the cursor valid. A policy never empties a
 row: a projection that delivers only the ignored field is fingerprinted whole,
