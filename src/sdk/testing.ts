@@ -153,6 +153,7 @@ import {
 import { resolveDirectExtensionOptionPolicy } from "./extension/native-command-options.js";
 import { formatOutput, projectPrintedResult } from "../core/output/output.js";
 import { annotationPositionalMutationOptions, validateReadOutputOptions } from "./read-output-contracts.js";
+import { DISPATCH_NATIVE_HANDLER_RUNS } from "./read-output/provenance.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import {
@@ -1430,7 +1431,12 @@ async function admitRegisteredOutputControls(
     // The attached object is the activation's full registration registry.
     setActiveExtensionRegistrations(registrations as ExtensionActivationResult["registrations"]);
     setActiveExtensionCommands(commands);
-    validateReadOutputOptions(command, { ...options, ...annotationPositionalMutationOptions(command, args), ...pickOutputControls(global) });
+    // The harness runs the handler registered at the exact path, never a native one, so admission judges it as SDK
+    // dispatch judges an extension dispatch, whatever native surface the path resolves to (`item notes` is notes)
+    // (Codex review round 32 of PR #1815).
+    const admitted = { ...options, ...annotationPositionalMutationOptions(command, args), ...pickOutputControls(global) };
+    Reflect.set(admitted, DISPATCH_NATIVE_HANDLER_RUNS, false);
+    validateReadOutputOptions(command, admitted);
   });
 }
 

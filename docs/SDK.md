@@ -3187,7 +3187,11 @@ message) while a renderer-only `outputFormat` stays accepted, a malformed
 value such as `outputFormat: "yaml"` is refused, and a
 native hybrid surface an extension extends refuses a mutation combined with
 them as `read_output_mutation_conflict`, positional annotation text
-(`args: ["pm-x", "text"]` on `comments`, `notes` or `learnings`) included. A registry built by hand instead of
+(`args: ["pm-x", "text"]` on `comments`, `notes` or `learnings`) included. The
+harness runs the handler registered at the exact path, so it judges the call
+as SDK dispatch judges an extension dispatch, by presence, whatever native
+surface the path resolves to: an `item notes` handler given `stdin:
+"markdown"` is refused like one registered at `notes`. A registry built by hand instead of
 through `activateExtensionForTest` carries no declarations and is not checked
 ([pm-gh1769](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1769.toon),
 tracker record excluded from npm). For an extension command the refusal names
@@ -3266,7 +3270,9 @@ wrote nothing proves nothing. Native command paths (an alias path such as
 `item comments` resolves to its native operation, whose read controls it
 inherits), commands bound to a native action, and importer or exporter commands (`registerImporter` and
 `registerExporter` accept no `read_output`; judged by the handler dispatch
-runs, so a `registerCommand` that replaces the path is reported as itself)
+runs, so a `registerCommand` that replaces the path is reported as itself,
+and marked on that handler entry under a registry-wide symbol, so every SDK
+copy loaded in the process recognizes it)
 cannot declare `read_output` and are never reported. Writes outside
 the tracker root are not observed. The evidence assumes runs on one tracker do
 not overlap: an overlapping run can undo another's write (one creates a file

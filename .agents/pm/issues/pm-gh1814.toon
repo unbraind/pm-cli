@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[5]: extensions,"gh:1814",read-output,refusals,sdk
 created_at: "2026-12-03T02:19:55.021Z"
-updated_at: "2026-12-04T10:41:01.216Z"
+updated_at: "2026-12-04T12:24:58.219Z"
 closed_at: "2026-12-03T07:03:48.726Z"
 completed_at: "2026-12-03T07:03:48.726Z"
 author: "harness:claude-code"
@@ -49,7 +49,7 @@ comments[25]{created_at,author,text}:
   "2026-12-04T00:54:18.023Z","harness:claude-code","Codex review round 21 (PR #1815, fixed): an importer or exporter command that leaves the tracker unchanged (CSV to stdout) was reported by findUndeclaredReadSurfaces, and its output-control refusal told the author to declare read_output. registerImporter and registerExporter accept none. One predicate, isImporterOrExporterCommandPath (moved to core and shared by the CLI arity check, the refusal and the harness), now excludes these commands from the harness. The refusal keeps naming the owner, adds details.import_export_command, and advises dropping the controls or exposing the rows through a separate registerCommand read command.\n"
   "2026-12-04T02:21:43.916Z","harness:claude-code","CodeRabbit on PR #1815 (fixed): the harness built the command SDK on the raw pmRoot, while it observed the resolved tracker. With a workspace pmRoot (the root redirects into .agents/pm), SDK helpers such as writeSettingsSection wrote <workspace>/settings.json, outside the observed tracker, so the run looked read-only. The harness now resolves the root once, as native dispatch does, and builds the SDK on it. The spec writes a settings section from a workspace pmRoot, and the raw-root mutant is killed. The harness's pre-run admission also now holds the activation's command handlers, and importer and exporter commands are judged by the winning handler (Codex round 22).\n"
   "2026-12-04T04:58:26.858Z","harness:claude-code","CodeRabbit and Greptile on PR #1815 (5643660f1), fixed on the branch:\n- The harness now resolves pmRoot once and hands the handler that resolved tracker as context.pm_root, as native dispatch does. A pmRoot without a global.path runs as pm --path <pmRoot>, so a writer the handler hands context.global writes the observed tracker whatever PM_PATH names. Before, a disagreeing PM_PATH let such a write go unobserved, and the command could be reported as a reader.\n- The CLI's extension-handler view is the copy of the command options the handler receives, so a key a parser override removed but Commander kept is no longer judged.\n- Greptile's SDK finding duplicates Codex round 25's P2: SDK dispatch now records the handler it runs.\n"
-files[9]:
+files[10]:
   - path: sdk/public-surface.json
     scope: project
   - path: src/sdk/extension/harness-read-surfaces.ts
@@ -63,6 +63,9 @@ files[9]:
     scope: project
   - path: tests/integration/extensions/direct-caller-option-contract.integration.spec.ts
     scope: project
+  - path: tests/unit/core/extensions/import-export-handler-marker.spec.ts
+    scope: project
+    note: Importer and exporter handler marker shared across SDK copies through a registry-wide symbol (PR 1815 review)
   - path: tests/unit/sdk/extension/harness-fingerprint-fs-metadata.spec.ts
     scope: project
     note: "Harness fingerprint metadata an unprivileged test cannot produce: ownership changes and an unreadable root link (PR 1815 review)"
