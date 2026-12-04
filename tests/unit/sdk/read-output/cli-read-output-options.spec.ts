@@ -100,17 +100,19 @@ describe("cliReadOutputOptions", () => {
     expect(judged("learnings", { learning: null })).toEqual([]);
     expect(judged("learnings", { learning: "x" })).toEqual([]);
     expect(judged("learnings", { learning: ["x"] })).toEqual([]);
-    // The aliases each handler reads resolve into its add, as its alias check does (Codex review round 28), a list
-    // keeping its presence rule (pm-2nwcgg).
+    // The aliases each handler reads resolve into its add, as its alias check does (Codex review round 28).
     expect(judged("learnings", { text: "x" })).toEqual(["add"]);
     expect(judged("comments", { body: "x", comment: ["y"] })).toEqual(["add"]);
-    expect(judged("comments", { comment: ["y"] })).toEqual(["add"]);
     expect(judged("comments", { comment: 1 })).toEqual([]);
     expect(judged("notes", { note: "x", addJson: "{}" })).toEqual(["add", "addJson"]);
-    expect(judged("comments", { edit: [1] })).toEqual(["edit"]);
-    // An extension handler on the path reads its options its own way, so every alias it receives counts.
+    // A list, which only an extension-declared list flag produces, is a value the native handler's readers ignore:
+    // the call lists (CodeRabbit review of PR #1815).
+    expect(judged("comments", { comment: ["y"], edit: [1], delete: [2], file: ["a.md"], stdin: [true] })).toEqual([]);
+    expect(judged("notes", { note: ["y"], addJson: ["{}"] })).toEqual([]);
+    // An extension handler on the path reads its options its own way, so every alias it receives counts, lists too.
     setActiveExtensionCommands({ overrides: [], handlers: [{ layer: "project", name: "lessons", command: "learnings", run: () => ({}) }] } as never);
     expect(readOutputMutationOptions("learnings", cliReadOutputOptions("learnings", { learning: null }, ["pm-a"]), false)).toEqual(["learning"]);
+    expect(readOutputMutationOptions("learnings", cliReadOutputOptions("learnings", { edit: [1], file: ["a.md"] }, ["pm-a"]), false)).toEqual(["file", "edit"]);
   });
 
   it("judges an annotation text source as the handlers select one: stdin only when true, file only as a path string", () => {
@@ -121,9 +123,10 @@ describe("cliReadOutputOptions", () => {
       expect(hybridReadMutationOptions(surface, { stdin: true }), surface).toEqual(["stdin"]);
       expect(hybridReadMutationOptions(surface, { file: true }), surface).toEqual([]);
       expect(hybridReadMutationOptions(surface, { file: "notes.md" }), surface).toEqual(["file"]);
-      // A list comes only from an extension-declared list flag, whose handler reads it its own way (pm-2nwcgg).
-      expect(hybridReadMutationOptions(surface, { stdin: [true], file: ["notes.md"] }), surface).toEqual(["stdin", "file"]);
-      expect(hybridReadMutationOptions(surface, { stdin: [], file: [] }), surface).toEqual([]);
+      // A list comes only from an extension-declared list flag; the native handler ignores it, and only an extension
+      // handler, judged by presence, can read it (CodeRabbit review of PR #1815).
+      expect(hybridReadMutationOptions(surface, { stdin: [true], file: ["notes.md"] }), surface).toEqual([]);
+      expect(readOutputMutationOptions(surface, { stdin: [true], file: ["notes.md"] }, false), surface).toEqual(["stdin", "file"]);
       // A forwarded stdin: "false" leaves the call a listing, so output controls are admitted.
       expect(() => validateReadOutputOptions(surface, { stdin: "false", file: false, outputLimit: 1 }), surface).not.toThrow();
       expect(() => validateReadOutputOptions(surface, { stdin: true, outputLimit: 1 }), surface).toThrow(conflict);
@@ -264,8 +267,8 @@ describe("cliReadOutputOptions", () => {
     expect(() => validateReadOutputOptions("comments", { ...cliReadOutputOptions("comments", { edit: 2 }, ["pm-a"]), outputLimit: 1 })).toThrow(conflict);
     expect(() => validateReadOutputOptions("notes", { ...cliReadOutputOptions("notes", { addJson: "{}" }, ["pm-a"]), outputLimit: 1 })).toThrow(conflict);
     expect(() => validateReadOutputOptions("learnings", { ...cliReadOutputOptions("learnings", { text: "t" }, ["pm-a"]), outputLimit: 1 })).toThrow(conflict);
-    // An extension-declared list flag keeps its presence rule.
-    expect(() => validateReadOutputOptions("comments", { ...cliReadOutputOptions("comments", { file: ["a.md"] }, ["pm-a"]), outputLimit: 1 })).toThrow(conflict);
+    // An extension-declared list flag is a value the native handler ignores, so the call lists (CodeRabbit review).
+    expect(() => validateReadOutputOptions("comments", { ...cliReadOutputOptions("comments", { file: ["a.md"], edit: [1] }, ["pm-a"]), outputLimit: 1 })).not.toThrow();
     // An SDK caller's options keep the SDK's own rules: a defined edit selects the edit mode.
     expect(() => validateReadOutputOptions("comments", { edit: null, outputLimit: 1 })).toThrow(conflict);
     // An extension handler on the path reads its options its own way.

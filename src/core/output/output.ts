@@ -840,13 +840,16 @@ function resolveOutputService(
 }
 
 /**
- * The row collections a result declares: the command's native declaration,
- * else the `read_output` of the extension command that produced it, the same
- * declarations its attached row contract names.
+ * The row collections a result declares, resolved in the order finalization
+ * resolves them: the `read_output` of the winning extension command, which
+ * finalization attaches as the row contract (`attachExtensionReadOutputRows`),
+ * else the command's native declaration. An extension at a native path
+ * (`files audit-links`) therefore keeps its own rows (Codex review round 29 of
+ * PR #1815).
  */
 function declaredRowPaths(command: string | undefined, value: unknown): readonly string[] {
   if (!isPlainObject(value) || command === undefined) return [];
-  return resolveReadRowContract(command, value)?.row_keys ?? resolveExtensionReadOutput(command)?.read_output?.row_keys ?? [];
+  return resolveExtensionReadOutput(command)?.read_output?.row_keys ?? resolveReadRowContract(command, value)?.row_keys ?? [];
 }
 
 /**
@@ -914,9 +917,11 @@ function formatEffectiveOutput(
     effectiveOptions,
     format,
   );
-  // Lean JSON keeps the positions of the collections the result declares, read from the result before any
-  // projection, which can drop the facts (a lifecycle result's action) that identify them (Codex review round 28).
-  const renderNative = nativeRenderer(format, command, resolvedCommandOptions, options.lean === true, declaredRowPaths(command, effectiveResult));
+  // Lean JSON keeps the positions of the collections the contracted result declares: the structured result an
+  // output_format service returns in place of the command's (Greptile review), or the command's own, read before
+  // any projection, which can drop the facts (a lifecycle result's action) that identify them (Codex review round 28).
+  // A service's rendered text declares none; that branch renders natively only a budget omission, which has no rows.
+  const renderNative = nativeRenderer(format, command, resolvedCommandOptions, options.lean === true, declaredRowPaths(command, service.result));
   // Only the CLI's own lifecycle-root read declares its fields unsupported; an SDK caller's result keeps its own
   // declaration (Codex review round 28 of PR #1815).
   const lifecycleFields = <T>(result: T): T => (cliInvocation === null ? result : withCliLifecycleRootFields(command, result));

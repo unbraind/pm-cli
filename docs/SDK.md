@@ -2653,8 +2653,11 @@ always retained. A row in a declared row collection (`items`,
 even when all its fields compact away: it stays as `{}` (a null row as `null`;
 an object-map collection keeps the entry under its key), so lean JSON delivers
 the same page as ordinary JSON. The collections are identified on the result
-before any projection, so an `--output-include` that drops the facts naming
-them (a lifecycle result's `action`) keeps them too. Only the CLI's own
+that is delivered (the structured result of an `output_format` service that
+replaces the command's), before any projection, so an `--output-include` that
+drops the facts naming them (a lifecycle result's `action`) keeps them too. An
+extension command's `read_output` decides over a native declaration at the
+same path, as finalization decides. Only the CLI's own
 lifecycle-root read declares its row fields unsupported; a result an SDK
 caller prints keeps the field support it declares. SDK query functions continue returning their full typed
 results; lean projection belongs to the CLI presentation boundary.
@@ -3198,7 +3201,9 @@ package's own suite, call `assertNoUndeclaredReadSurfaces(activation.commands)`
 after the command tests, for example in `afterAll`. It throws for every command
 `runRegisteredCommandForTest` ran successfully whose runs never changed the
 tracker and that declares no `read_output`, naming the declaration to add. A
-change means changed contents or permission bits (contents are compared by
+change means changed contents, permission bits or owning user and group
+(on a shared tracker a repair that only regroups `settings.json` changes who
+can edit it; contents are compared by
 SHA-256, so a same-length rewrite that keeps its timestamp counts; timestamps
 alone do not) in any file under the tracker root other than the caches pm reads
 maintain themselves, matched by exact name (metadata caches and their context
@@ -3212,9 +3217,10 @@ same-size rewrite included, counts at the file system's timestamp granularity,
 and an unchanged tree leaves the run eligible (a regular `.git` pointer file,
 as in a Git worktree, or a link by either name is fingerprinted by contents). A tracker root that exists but cannot be
 reached (under an unsearchable parent, or a link to such a target) is
-unobserved, never an absent tracker. A directory counts by its presence and
-permission bits (never its timestamps), the tracker root included, so creating
-an empty directory or changing a directory's mode counts. A symlinked tracker
+unobserved, never an absent tracker. A directory counts by its presence,
+permission bits and owner (never its timestamps), the tracker root included,
+so creating an empty directory or changing a directory's mode or ownership
+counts. A symlinked tracker
 root also counts by its link target, read before following the link, so
 retargeting it to another tracker with identical contents, or between two
 unavailable targets, counts. Only creating the

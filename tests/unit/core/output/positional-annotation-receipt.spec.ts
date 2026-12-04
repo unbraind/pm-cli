@@ -5,7 +5,7 @@
  * instead of a read page whose cursor admission would refuse.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { setActiveCommandContext, setActiveExtensionCommands, setActiveExtensionRegistrations } from "../../../../src/core/extensions/index.js";
+import { setActiveCommandContext, setActiveExtensionCommands, setActiveExtensionRegistrations, setActiveExtensionServices } from "../../../../src/core/extensions/index.js";
 import { formatBuiltInOutput, formatOutput } from "../../../../src/core/output/output.js";
 
 const receipt = { id: "pm-a", comments: Array.from({ length: 60 }, (_, index) => ({ text: `c${index} ${"x".repeat(1500)}` })) };
@@ -99,6 +99,25 @@ describe("positional annotation receipts (pm-bmov36)", () => {
     setActiveExtensionRegistrations({ commands: [{ layer: "project", name: "ledger", command: "ledger rows", action: "ledger-rows", read_output: { row_keys: ["rows"] } }] } as never);
     try {
       expect(JSON.parse(formatOutput({ rows: [{ a: null }, { b: 1 }] }, { command: "ledger rows", json: true, lean: true }))).toEqual({ rows: [{}, { b: 1 }] });
+    } finally {
+      setActiveExtensionRegistrations(null);
+    }
+    // A structured output_format service result is the one contracted, so its rows keep their positions (Greptile
+    // review of PR #1815).
+    setActiveExtensionServices({ overrides: [{ layer: "project", name: "structured-next", service: "output_format", run: () => ({ handled: true, result: { ready: [{ title: null }, { id: "pm-b" }] } }) }] });
+    try {
+      expect((JSON.parse(formatOutput({ recommended: { id: "pm-a" } }, { command: "next", json: true, lean: true })) as { ready: unknown[] }).ready).toEqual([{}, { id: "pm-b" }]);
+    } finally {
+      setActiveExtensionServices(null);
+    }
+    // An extension at a native path keeps the rows it declares, which finalization pages, over the native files rows
+    // (Codex review round 29 of PR #1815).
+    setActiveExtensionRegistrations({ commands: [{ layer: "project", name: "links", command: "files audit-links", action: "files-audit-links", read_output: { row_keys: ["entries"] } }] } as never);
+    try {
+      const audit = { files: [{ path: "README.md" }], entries: [{ problem: null }, { problem: "missing" }] };
+      const delivered = JSON.parse(formatOutput(audit, { command: "files audit-links", json: true, lean: true, outputLimit: "1", outputRowContract: true })) as { entries: unknown[]; row_contract: { row_keys: string[] } };
+      expect(delivered.entries).toEqual([{}]);
+      expect(delivered.row_contract.row_keys).toEqual(["entries"]);
     } finally {
       setActiveExtensionRegistrations(null);
     }

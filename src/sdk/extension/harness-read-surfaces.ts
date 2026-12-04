@@ -108,8 +108,8 @@ const INSTALLED_DIRECTORY_NAMES: ReadonlySet<string> = new Set(["node_modules", 
 /** The tracker-relative directory reads create for the caches they maintain; creating it is not a write, its mode and contents are judged. */
 const READ_SCRATCH_DIRECTORY = "runtime";
 const READ_SCRATCH_ENTRY_PREFIX = `${READ_SCRATCH_DIRECTORY}/:`;
-/** The entry of a `runtime/` directory the harness read successfully: its mode, never an unobserved marker. */
-const READ_SCRATCH_ENTRY = new RegExp(`^${READ_SCRATCH_DIRECTORY}/:[0-7]+$`, "u");
+/** The entry of a `runtime/` directory the harness read successfully: its mode and owner, never an unobserved marker. */
+const READ_SCRATCH_ENTRY = new RegExp(`^${READ_SCRATCH_DIRECTORY}/:[0-7]+:\\d+:\\d+$`, "u");
 
 /**
  * Whether a run changed the tracker, given its fingerprints before and after.
@@ -130,7 +130,7 @@ export function trackerStateChanged(before: string, after: string): boolean {
  * dependency trees fingerprinted by stat signature. Item files, history and
  * relationship streams, settings, plans, snapshots and saved baselines are
  * therefore all covered, whatever SDK call or direct file write changed them.
- * The root contributes its own permission bits; a missing root, or one that is
+ * The root contributes its own permission bits and owner; a missing root, or one that is
  * not a directory, fingerprints as the empty string. A root that exists but
  * cannot be read (under an unsearchable parent) is unobserved: a fresh token
  * makes every snapshot differ, as for an unreadable entry (CodeRabbit review of
@@ -141,7 +141,8 @@ export async function fingerprintTrackerState(pmRoot: string): Promise<string> {
   // A symlinked root's target counts, read before following the link, so retargeting it to another tracker with
   // identical contents, or between two unavailable targets, is a change (PR #1815 review).
   const rootStats = await lstat(pmRoot).catch(() => undefined);
-  const rootLink = rootStats?.isSymbolicLink() === true ? [`./->${await readlink(pmRoot)}`] : [];
+  // A link that cannot be read (replaced between the two calls) is unobserved, as a child link is (CodeRabbit review).
+  const rootLink = rootStats?.isSymbolicLink() === true ? [await readlink(pmRoot).then((target) => `./->${target}`, () => `./->:unobserved:${randomUUID()}`)] : [];
   const root = await rootDirectoryState(pmRoot);
   if (root === "unobserved") return [...rootLink, `./:unobserved:${randomUUID()}`].join("\n");
   if (root === "absent") return rootLink.join("\n");
@@ -225,13 +226,13 @@ async function rootDirectoryState(absolute: string): Promise<"directory" | "abse
 }
 
 /**
- * A directory's presence and permission bits, so creating an empty directory
- * or changing a directory's mode counts. Timestamps never count: every write
- * beneath a directory moves them.
+ * A directory's presence, permission bits and owner, so creating an empty
+ * directory or changing a directory's mode or ownership counts. Timestamps
+ * never count: every write beneath a directory moves them.
  */
 async function fingerprintDirectoryEntry(absolute: string, child: string): Promise<string> {
   try {
-    return `${child}/:${((await stat(absolute)).mode & 0o7777).toString(8)}`;
+    return `${child}/:${ownedModeSignature(await stat(absolute))}`;
   } catch {
     return `${child}/:unobserved:${randomUUID()}`;
   }
@@ -255,7 +256,16 @@ async function fingerprintEntry(absolute: string, child: string, entry: Dirent):
 }
 
 /**
- * What an entry reaches: a regular file's SHA-256 and permission bits, `missing` when a link
+ * Permission bits with the owning user and group. On a shared POSIX tracker a
+ * repair that only changes a file's group changes who can edit it, so it is a
+ * write like a mode change (Codex review round 29 of PR #1815).
+ */
+function ownedModeSignature(info: Stats): string {
+  return `${(info.mode & 0o7777).toString(8)}:${info.uid}:${info.gid}`;
+}
+
+/**
+ * What an entry reaches: a regular file's SHA-256, permission bits and owner, `missing` when a link
  * dangles, `directory` for a linked directory (walked under its own path when
  * it lies inside the tracker), and a fresh token for any other kind of entry,
  * since reading a FIFO, socket or device could block or never end.
@@ -270,8 +280,9 @@ async function fingerprintTarget(absolute: string): Promise<string> {
   }
   if (info.isDirectory()) return "directory";
   if (!info.isFile()) return `unobserved:${randomUUID()}`;
-  // Permission bits count (a run that only hardens a file's mode changed it); timestamps do not.
-  return `${createHash("sha256").update(await readFile(absolute)).digest("hex")}:${(info.mode & 0o7777).toString(8)}`;
+  // Permission bits and owner count (a run that only hardens a file's mode, or regroups it, changed it); timestamps
+  // do not.
+  return `${createHash("sha256").update(await readFile(absolute)).digest("hex")}:${ownedModeSignature(info)}`;
 }
 
 /**

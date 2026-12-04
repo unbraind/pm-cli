@@ -698,20 +698,18 @@ export function readCliAnnotationIndex(options: Readonly<Record<string, unknown>
  * sources only as strings and entry indexes only as numbers, so a value the
  * handler ignores (a parser preset's `edit: null`) never counts as a write
  * (Codex review round 25 of PR #1815). An SDK caller's options keep the SDK's
- * own rules. A list value, which only an extension-declared list flag
- * produces, keeps its presence rule (pm-2nwcgg). A text option the surface's
- * handler never reads is absent, list or not (round 27).
+ * own rules. A list value (only an extension-declared list flag produces one)
+ * is a value those readers ignore, so it is absent like any other (CodeRabbit
+ * review of PR #1815); a text option the surface's handler never reads is
+ * absent too (round 27).
  */
 function cliNativeAnnotationSources(surface: keyof typeof CLI_ANNOTATION_TEXT_ALIASES, received: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const sources = cliAnnotationTextSources(surface);
-  // The handler resolves its text aliases into one add, as its alias check does; a list an extension-declared flag
-  // supplied keeps its presence rule (pm-2nwcgg).
+  // The handler resolves its text aliases into one add, as its alias check does.
   const aliases = CLI_ANNOTATION_TEXT_ALIASES[surface];
-  const add = aliases.map((key) => readCliAnnotationText(received, key)).find((value) => value !== undefined) ?? aliases.map((key) => received[key]).find(Array.isArray);
-  const text = CLI_ANNOTATION_TEXT_KEYS.flatMap((key): Array<[string, unknown]> =>
-    !sources.has(key) || aliases.includes(key) ? [[key, undefined]] : Array.isArray(received[key]) ? [] : [[key, readCliAnnotationText(received, key)]],
-  );
-  const index = CLI_ANNOTATION_INDEX_KEYS.flatMap((key): Array<[string, unknown]> => (Array.isArray(received[key]) ? [] : [[key, readCliAnnotationIndex(received, key)]]));
+  const add = aliases.map((key) => readCliAnnotationText(received, key)).find((value) => value !== undefined);
+  const text = CLI_ANNOTATION_TEXT_KEYS.map((key): [string, unknown] => [key, !sources.has(key) || aliases.includes(key) ? undefined : readCliAnnotationText(received, key)]);
+  const index = CLI_ANNOTATION_INDEX_KEYS.map((key): [string, unknown] => [key, readCliAnnotationIndex(received, key)]);
   return { ...Object.fromEntries([...text, ...index]), add };
 }
 
@@ -719,16 +717,18 @@ function cliNativeAnnotationSources(surface: keyof typeof CLI_ANNOTATION_TEXT_AL
 const ANNOTATION_SURFACES: ReadonlySet<string> = new Set(["comments", "notes", "learnings"]);
 
 /**
- * Annotation text sources the comments, notes and learnings handlers select by
- * type, not presence: `stdin` only when literally true and `file` only as a path
- * string. Any other scalar leaves the call a listing, so admission and
- * finalization judge it a read (Codex review round 21 of PR #1815). A list value
- * comes only from an extension that declared the flag as a list, whose handler
- * reads that list its own way, so a kept entry still counts (pm-2nwcgg).
+ * Annotation text sources the native comments, notes and learnings handlers
+ * select by type, not presence: `stdin` only when literally true and `file`
+ * only as a path string. Any other value, a list included, leaves the call a
+ * listing, so admission and finalization judge it a read (Codex review round 21
+ * of PR #1815). A list comes only from an extension that declared the flag as
+ * one, and only an extension handler can read it: that handler is judged by
+ * presence (readOutputMutationOptions), never by these rules (CodeRabbit review
+ * of PR #1815).
  */
 const ANNOTATION_TYPED_SOURCES: Readonly<Record<string, (value: unknown) => boolean>> = {
-  stdin: (value) => (Array.isArray(value) ? requestsMutation(value) : value === true),
-  file: (value) => (Array.isArray(value) ? requestsMutation(value) : typeof value === "string"),
+  stdin: (value) => value === true,
+  file: (value) => typeof value === "string",
 };
 
 /**

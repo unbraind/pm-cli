@@ -393,8 +393,8 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     expect(await fingerprintTrackerState("")).toBe("");
     const bare = await mkdtemp(path.join(os.tmpdir(), "pm-undeclared-bare-"));
     roots.push(bare);
-    // An empty root contributes only its own permission bits.
-    expect(await fingerprintTrackerState(bare)).toMatch(/^\.\/:[0-7]+$/u);
+    // An empty root contributes only its own permission bits and owner.
+    expect(await fingerprintTrackerState(bare)).toMatch(/^\.\/:[0-7]+:\d+:\d+$/u);
     // An absent root, or one that is a file (ENOTDIR), is absent rather than unobserved.
     expect(await fingerprintTrackerState(path.join(bare, "missing"))).toBe("");
     await writeFile(path.join(bare, "plain"), "x");
@@ -404,9 +404,9 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     const pmRoot = await scratchTracker();
     const before = await fingerprintTrackerState(pmRoot);
     expect(before.split("\n")).toEqual([
-      expect.stringMatching(/^\.\/:[0-7]+$/u),
-      expect.stringMatching(/^history\/:[0-7]+$/u),
-      expect.stringMatching(/^history\/pm-seed\.jsonl:[0-9a-f]{64}:[0-7]+$/u),
+      expect.stringMatching(/^\.\/:[0-7]+:\d+:\d+$/u),
+      expect.stringMatching(/^history\/:[0-7]+:\d+:\d+$/u),
+      expect.stringMatching(/^history\/pm-seed\.jsonl:[0-9a-f]{64}:[0-7]+:\d+:\d+$/u),
     ]);
     await appendFile(path.join(pmRoot, "history", "pm-seed.jsonl"), "{}\n");
     expect(await fingerprintTrackerState(pmRoot)).not.toBe(before);
@@ -695,9 +695,9 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
   });
 
   it("ignores only a readable new runtime directory, never an unobserved one", () => {
-    expect(trackerStateChanged("./:755", "./:755\nruntime/:755")).toBe(false);
-    expect(trackerStateChanged("./:755", "./:755\nruntime/:unobserved:5f0c")).toBe(true);
-    expect(trackerStateChanged("./:755", "./:755\nruntime/:755\nruntime/session.json:ab:644")).toBe(true);
+    expect(trackerStateChanged("./:755:1000:1000", "./:755:1000:1000\nruntime/:755:1000:1000")).toBe(false);
+    expect(trackerStateChanged("./:755:1000:1000", "./:755:1000:1000\nruntime/:unobserved:5f0c")).toBe(true);
+    expect(trackerStateChanged("./:755:1000:1000", "./:755:1000:1000\nruntime/:755:1000:1000\nruntime/session.json:ab:644:1000:1000")).toBe(true);
   });
 
   it.skipIf(process.platform === "win32")("counts a mode change to an existing runtime directory as a change", async () => {
