@@ -865,7 +865,7 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
   it.skipIf(process.platform === "win32")("fingerprints a dangling link as missing, under the target it names", async () => {
     const pmRoot = await scratchTracker();
     await symlink(path.join(pmRoot, "absent.jsonl"), path.join(pmRoot, "history", "pm-gone.jsonl"));
-    expect(await fingerprintTrackerState(pmRoot)).toMatch(/history\/pm-gone\.jsonl->[^\n]*absent\.jsonl:missing/u);
+    expect(await fingerprintTrackerState(pmRoot)).toMatch(/history\/pm-gone\.jsonl->[^\n]*absent\.jsonl@\d+:\d+:missing/u);
   });
 
   it.skipIf(process.platform === "win32")("counts retargeting a link between identical files as a change", async () => {
@@ -881,7 +881,7 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     expect(await fingerprintTrackerState(pmRoot)).not.toBe(before);
     // A link to a directory is identified by its target; the directory itself is walked under its own path.
     await symlink("../history", path.join(pmRoot, "snapshots", "history-link"));
-    expect(await fingerprintTrackerState(pmRoot)).toContain("snapshots/history-link->../history:directory");
+    expect(await fingerprintTrackerState(pmRoot)).toMatch(/snapshots\/history-link->\.\.\/history@\d+:\d+:directory/u);
   });
 
   it.skipIf(process.platform === "win32")("counts retargeting a symlinked tracker root between identical trackers as a change (PR #1815 review)", async () => {
@@ -905,7 +905,7 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     await rm(pmRoot);
     await symlink(path.join(linkParent, "unmounted-a"), pmRoot);
     const dangling = await fingerprintTrackerState(pmRoot);
-    expect(dangling).toBe(`./->${path.join(linkParent, "unmounted-a")}`);
+    expect(dangling).toMatch(new RegExp(`^\\./->${path.join(linkParent, "unmounted-a").replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}@\\d+:\\d+$`, "u"));
     await rm(pmRoot);
     await symlink(path.join(linkParent, "unmounted-b"), pmRoot);
     expect(await fingerprintTrackerState(pmRoot)).not.toBe(dangling);

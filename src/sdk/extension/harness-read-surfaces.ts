@@ -141,8 +141,9 @@ export async function fingerprintTrackerState(pmRoot: string): Promise<string> {
   // A symlinked root's target counts, read before following the link, so retargeting it to another tracker with
   // identical contents, or between two unavailable targets, is a change (PR #1815 review).
   const rootStats = await lstat(pmRoot).catch(() => undefined);
-  // A link that cannot be read (replaced between the two calls) is unobserved, as a child link is (CodeRabbit review).
-  const rootLink = rootStats?.isSymbolicLink() === true ? [await readlink(pmRoot).then((target) => `./->${target}`, () => `./->:unobserved:${randomUUID()}`)] : [];
+  // A link that cannot be read (replaced between the two calls) is unobserved, as a child link is (CodeRabbit review);
+  // the link's own owner counts, as a child link's does (Codex review round 30).
+  const rootLink = rootStats?.isSymbolicLink() === true ? [await readlink(pmRoot).then((target) => `./->${target}@${rootStats.uid}:${rootStats.gid}`, () => `./->:unobserved:${randomUUID()}`)] : [];
   const root = await rootDirectoryState(pmRoot);
   if (root === "unobserved") return [...rootLink, `./:unobserved:${randomUUID()}`].join("\n");
   if (root === "absent") return rootLink.join("\n");
@@ -240,15 +241,16 @@ async function fingerprintDirectoryEntry(absolute: string, child: string): Promi
 
 /**
  * One non-directory tracker entry. A symbolic link is identified by where it
- * points as well as by what it reaches, so retargeting it between identical
- * files is a change. An entry that cannot be read (EACCES, ELOOP), or that
+ * points and by its own owner as well as by what it reaches, so retargeting it
+ * between identical files, or regrouping only the link (`lchown`), is a change
+ * (Codex review round 30 of PR #1815). An entry that cannot be read (EACCES, ELOOP), or that
  * vanishes between listing and reading (a concurrent write), is unobserved,
  * not unchanged: a fresh token makes every snapshot differ, so the run counts
  * as a write and the command is never a reader.
  */
 async function fingerprintEntry(absolute: string, child: string, entry: Dirent): Promise<string> {
   try {
-    const identity = entry.isSymbolicLink() ? `${child}->${await readlink(absolute)}` : child;
+    const identity = entry.isSymbolicLink() ? `${child}->${await readlink(absolute)}@${await linkOwner(absolute)}` : child;
     return `${identity}:${await fingerprintTarget(absolute)}`;
   } catch {
     return `${child}:unobserved:${randomUUID()}`;
@@ -262,6 +264,12 @@ async function fingerprintEntry(absolute: string, child: string, entry: Dirent):
  */
 function ownedModeSignature(info: Stats): string {
   return `${(info.mode & 0o7777).toString(8)}:${info.uid}:${info.gid}`;
+}
+
+/** A symbolic link's own owning user and group, read without following it. */
+async function linkOwner(absolute: string): Promise<string> {
+  const info = await lstat(absolute);
+  return `${info.uid}:${info.gid}`;
 }
 
 /**

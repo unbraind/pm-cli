@@ -314,7 +314,13 @@ describe("package manage read output (pm-bmov36)", () => {
     expect(contractFields("package manage", {})).toBe("supported");
     // pm extension manage --fields keeps its path, so it advertises the projection it accepts.
     expect(contractFields("extension manage", {})).toBe("supported");
-    // A root result whose action is neither catalog nor manage gets no package contract.
+    // A root result whose action is neither catalog nor manage gets no package contract, printed by the CLI or not.
     expect(JSON.parse(formatOutput({ ok: true, action: "doctor", details: {} }, { command: "package", outputRowContract: true, json: true })).row_contract).toBeUndefined();
+    setActiveCommandContext({ command: "package", args: ["doctor"], options: {}, pm_root: "/nonexistent-pm-root" });
+    try {
+      expect(JSON.parse(formatOutput({ ok: true, action: "doctor", details: {} }, { outputRowContract: true, json: true })).row_contract).toBeUndefined();
+    } finally {
+      setActiveCommandContext(null);
+    }
   });
 });

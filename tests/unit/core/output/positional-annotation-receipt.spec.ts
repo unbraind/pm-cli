@@ -131,6 +131,12 @@ describe("positional annotation receipts (pm-bmov36)", () => {
     const manageResult = { ok: true, action: "manage", details: { extensions: [{ note: null }, { last_update_remote_version: "2" }, { name: "c" }] } };
     const included = JSON.parse(formatOutput(manageResult, { command: "package manage", json: true, lean: true, outputInclude: "details", outputLimit: "2" })) as { details: { extensions: unknown[] } };
     expect(included.details.extensions).toEqual([{}, { last_update_remote_version: "2" }]);
+    // A dashed lifecycle alias binds the rows of the surface it reads, as finalization binds them (Codex review round
+    // 30 of PR #1815).
+    const doctorAlias = { ok: true, action: "manage", details: { extensions: [{ name: "a", update_error: null }, { name: "b", update_error: "offline" }] } };
+    const aliased = JSON.parse(formatOutput(doctorAlias, { command: "package-doctor", commandOptions: { doctor: false, manage: true }, json: true, lean: true, outputInclude: "details.extensions.update_error", outputLimit: "1", outputRowContract: true })) as { details: { extensions: unknown[] }; row_contract: { row_keys: string[] } };
+    expect(aliased.details.extensions).toEqual([{}]);
+    expect(aliased.row_contract.row_keys).toEqual(["details.extensions"]);
   });
 
   it("judges a result an extension prints for another command by that command's options, not the active invocation's (Codex review round 28 of PR #1815)", () => {

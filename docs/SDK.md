@@ -2657,7 +2657,9 @@ that is delivered (the structured result of an `output_format` service that
 replaces the command's), before any projection, so an `--output-include` that
 drops the facts naming them (a lifecycle result's `action`) keeps them too. An
 extension command's `read_output` decides over a native declaration at the
-same path, as finalization decides. Only the CLI's own
+same path, and a dashed lifecycle alias binds the rows of the surface it reads
+(`package-doctor` with `manage: true` binds package-manage's), as finalization
+decides. Only the CLI's own
 lifecycle-root read declares its row fields unsupported; a result an SDK
 caller prints keeps the field support it declares. SDK query functions continue returning their full typed
 results; lean projection belongs to the CLI presentation boundary.
@@ -3221,14 +3223,16 @@ unobserved, never an absent tracker. A directory counts by its presence,
 permission bits and owner (never its timestamps), the tracker root included,
 so creating an empty directory or changing a directory's mode or ownership
 counts. A symlinked tracker
-root also counts by its link target, read before following the link, so
-retargeting it to another tracker with identical contents, or between two
-unavailable targets, counts. Only creating the
+root also counts by its link target and the link's own owner, read before
+following the link, so retargeting it to another tracker with identical
+contents, or between two unavailable targets, or regrouping only the link,
+counts; a root link that cannot be read is unobserved. Only creating the
 `runtime/` directory is exempt, because reads create it for their caches;
 changing an existing `runtime/` directory's mode, removing it, or creating
 one the harness cannot read counts. A symbolic link is
-identified by its target as well as by what it reaches, so retargeting it
-counts, even at a cache path: only a regular file there is exempt. The run
+identified by its target and its own owner as well as by what it reaches, so
+retargeting it or regrouping only the link (`lchown`) counts, even at a cache
+path: only a regular file there is exempt. The run
 evidence is attached to the registry at activation, so a test may freeze
 `activation.commands` and still run commands and read findings. A tracker file
 or directory the harness cannot read, and any entry that is neither a file nor

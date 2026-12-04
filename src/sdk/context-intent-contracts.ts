@@ -36,6 +36,7 @@ import {
   isContinuationTokenKey,
   isTrackerItemDocumentKey,
 } from "../core/shared/text-normalization.js";
+import { resolveReadRowCommand } from "./read-output/row-command.js";
 
 /** Read commands that ship built-in intent projections. */
 export type PmContextIntentCommand =
@@ -1439,7 +1440,7 @@ export function attachReadOutputContracts(
   const normalizedCommand = resolvePmHistoryOperation((command ?? "").trim().toLowerCase());
   const nativeSurface = admittedNativeSurface(command, options);
   // Both lifecycle read modes bind by the resolved surface, so an overridden dashed alias binds the rows it reads.
-  const rowCommand = nativeSurface === "package-catalog" || nativeSurface === "package-manage" ? nativeSurface : command;
+  const rowCommand = resolveReadRowCommand(command, options);
   const disclosedResult = attachOutputOmissionReceipt(rowCommand, attachExtensionReadOutputRows(command ?? "", result));
   if (typeof disclosedResult !== "object" || disclosedResult === null || Array.isArray(disclosedResult)) {
     propagateContextUsageServingReceipt(result, disclosedResult);

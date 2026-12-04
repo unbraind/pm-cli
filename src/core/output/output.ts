@@ -26,6 +26,7 @@ import {
 } from "../../sdk/read-output-contracts.js";
 import { readOutputPositionalRowPaths } from "../../sdk/read-output/positional-rows.js";
 import { resolveExtensionReadOutput } from "../../sdk/read-output/extension.js";
+import { resolveReadRowCommand } from "../../sdk/read-output/row-command.js";
 import { resolvePmHistoryOperation } from "../../sdk/cli-contracts/command-aliases.js";
 import { GET_FACET_ROOTS } from "../../sdk/query/get-facet-roots.js";
 import { withDeliveredOutputRenderer } from "../../sdk/read-output-budget.js";
@@ -843,13 +844,14 @@ function resolveOutputService(
  * The row collections a result declares, resolved in the order finalization
  * resolves them: the `read_output` of the winning extension command, which
  * finalization attaches as the row contract (`attachExtensionReadOutputRows`),
- * else the command's native declaration. An extension at a native path
- * (`files audit-links`) therefore keeps its own rows (Codex review round 29 of
- * PR #1815).
+ * else the native declaration of the command finalization binds
+ * (`resolveReadRowCommand`: a dashed lifecycle alias by the surface it reads).
+ * An extension at a native path (`files audit-links`) therefore keeps its own
+ * rows (Codex review rounds 29 and 30 of PR #1815).
  */
-function declaredRowPaths(command: string | undefined, value: unknown): readonly string[] {
+function declaredRowPaths(command: string | undefined, options: Record<string, unknown>, value: unknown): readonly string[] {
   if (!isPlainObject(value) || command === undefined) return [];
-  return resolveExtensionReadOutput(command)?.read_output?.row_keys ?? resolveReadRowContract(command, value)?.row_keys ?? [];
+  return resolveExtensionReadOutput(command)?.read_output?.row_keys ?? resolveReadRowContract(resolveReadRowCommand(command, options), value)?.row_keys ?? [];
 }
 
 /**
@@ -921,10 +923,10 @@ function formatEffectiveOutput(
   // output_format service returns in place of the command's (Greptile review), or the command's own, read before
   // any projection, which can drop the facts (a lifecycle result's action) that identify them (Codex review round 28).
   // A service's rendered text declares none; that branch renders natively only a budget omission, which has no rows.
-  const renderNative = nativeRenderer(format, command, resolvedCommandOptions, options.lean === true, declaredRowPaths(command, service.result));
+  const renderNative = nativeRenderer(format, command, resolvedCommandOptions, options.lean === true, declaredRowPaths(command, resolvedCommandOptions, service.result));
   // Only the CLI's own lifecycle-root read declares its fields unsupported; an SDK caller's result keeps its own
   // declaration (Codex review round 28 of PR #1815).
-  const lifecycleFields = <T>(result: T): T => (cliInvocation === null ? result : withCliLifecycleRootFields(command, result));
+  const lifecycleFields = <T>(result: T): T => (cliInvocation === null ? result : withCliLifecycleRootFields(cliInvocation.command, result));
   if (service.rendered !== null) {
     return deliverServiceRendering(service.rendered, {
       format,
@@ -1161,8 +1163,8 @@ const LIFECYCLE_READ_ROOTS: ReadonlySet<string> = new Set(["package", "packages"
  * read-output contracts attach, which keep a declared contract, so every budget
  * and session measurement sees the delivered value (round 13).
  */
-function withCliLifecycleRootFields<T>(command: string | undefined, result: T): T {
-  const root = typeof command === "string" ? command.trim().toLowerCase() : "";
+function withCliLifecycleRootFields<T>(command: string, result: T): T {
+  const root = command.trim().toLowerCase();
   if (!LIFECYCLE_READ_ROOTS.has(root) || !isPlainObject(result)) return result;
   const contract = resolveReadRowContract(root, result);
   return contract === undefined ? result : ({ ...result, row_contract: { ...contract, fields: "unsupported" } } as T);
