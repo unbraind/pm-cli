@@ -842,12 +842,7 @@ export async function runFilesDiscover(
   options: FilesDiscoverOptions,
   global: GlobalOptions,
 ): Promise<FilesDiscoverResult> {
-  // Discovery trims its note even for a preview, so a note that is not text is a usage error, typed before the
-  // tracker is read rather than a TypeError from the handler (Codex review round 40 of PR #1815).
-  const requestedNote: unknown = options.note;
-  if (requestedNote !== undefined && requestedNote !== null && typeof requestedNote !== "string") {
-    throw new PmCliError("Files discovery --note must be a string.", EXIT_CODE.USAGE);
-  }
+  assertDiscoveryNoteIsText(options.note);
   const pmRoot = resolvePmRoot(process.cwd(), global.path);
   const workspaceRoot = resolveWorkspaceRoot(pmRoot);
   await assertInitializedTracker(pmRoot);
@@ -983,4 +978,16 @@ export async function runFilesDiscover(
     added,
     skipped_existing: allSkippedExisting,
   };
+}
+
+/**
+ * Discovery trims its note even for a preview, so a note that is not text
+ * (null and undefined mean no note) is a usage error, typed before the tracker
+ * is read rather than a TypeError from the handler (Codex review round 40 of
+ * PR #1815).
+ */
+function assertDiscoveryNoteIsText(note: unknown): void {
+  if (note !== undefined && note !== null && typeof note !== "string") {
+    throw new PmCliError("Files discovery --note must be a string.", EXIT_CODE.USAGE);
+  }
 }
