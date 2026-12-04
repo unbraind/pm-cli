@@ -3,7 +3,7 @@
  *
  * Provides CLI runtime support for Register Setup.
  */
-import { readCliLifecycleWriteFlag } from "../sdk/read-output-contracts.js";
+import { readCliLifecycleSelector, readCliLifecycleWriteFlag } from "../sdk/read-output-contracts.js";
 import type { Command } from "commander";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -197,7 +197,7 @@ function normalizeExtensionOptions(
     scaffold: readBoolean("scaffold"),
     install: readCliLifecycleWriteFlag(normalizedOptions, "install"),
     uninstall: readBoolean("uninstall"),
-    explore: readBoolean("explore", "list"),
+    explore: readCliLifecycleSelector(normalizedOptions, "explore"),
     manage: readBoolean("manage"),
     describe: readBoolean("describe"),
     markdown: readBoolean("markdown"),
@@ -205,7 +205,7 @@ function normalizeExtensionOptions(
     doctor: readBoolean("doctor"),
     catalog: readBoolean("catalog"),
     adopt: readBoolean("adopt"),
-    adoptAll: readBoolean("adoptAll", "adopt_all", "adopt-all"),
+    adoptAll: readCliLifecycleSelector(normalizedOptions, "adoptAll"),
     activate: readBoolean("activate"),
     deactivate: readBoolean("deactivate"),
     migrate: readBoolean("migrate"),

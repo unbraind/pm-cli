@@ -16,10 +16,12 @@ import { registerSetupCommands } from "../../../../src/cli/register-setup.js";
 import { setActiveExtensionCommands } from "../../../../src/core/extensions/index.js";
 import { syncCommanderActionOptions } from "../../../../src/sdk/cli-contracts/registration-helpers.js";
 import {
+  CLI_LIFECYCLE_SELECTOR_SPELLINGS,
   CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS,
   cliReadOutputAdmissionOptions,
   cliReadOutputOptions,
   hybridReadMutationOptions,
+  readCliLifecycleSelector,
   readCliLifecycleWriteFlag,
   readOutputMutationOptions,
   resolveReadOutputSurface,
@@ -113,6 +115,23 @@ describe("cliReadOutputOptions", () => {
     setActiveExtensionCommands({ overrides: [], handlers: [{ layer: "project", name: "lessons", command: "learnings", run: () => ({}) }] } as never);
     expect(readOutputMutationOptions("learnings", cliReadOutputOptions("learnings", { learning: null }, ["pm-a"]), false)).toEqual(["learning"]);
     expect(readOutputMutationOptions("learnings", cliReadOutputOptions("learnings", { edit: [1], file: ["a.md"] }, ["pm-a"]), false)).toEqual(["file", "edit"]);
+  });
+
+  it("classifies a lifecycle call by the selector aliases the native handler folds (Codex review round 31 of PR #1815)", () => {
+    // pm package --list 'manage ' runs explore, which wins over the positional, so it is refused like --explore.
+    for (const [flags, operand] of [[{ list: true }, "manage "], [{ adopt_all: true }, "manage"], [{ "adopt-all": true }, "catalog"], [{ explore: true }, "manage"]] as const) {
+      const view = cliReadOutputOptions("package", { ...flags, outputLimit: "1" }, [operand]);
+      expect(resolveReadOutputSurface("package", view), JSON.stringify(flags)).toBeUndefined();
+      expect(() => validateReadOutputOptions("package", view), JSON.stringify(flags)).toThrow("package is not a read surface");
+    }
+    // Only a literal true selects, as the handler reads it; every path under the root folds the same way.
+    expect(resolveReadOutputSurface("package", cliReadOutputOptions("package", { list: "true" }, ["manage"]))).toBe("package-manage");
+    expect(cliReadOutputOptions("extension doctor", { list: true }, [])).toMatchObject({ explore: true, adoptAll: false });
+    expect(CLI_LIFECYCLE_SELECTOR_SPELLINGS.explore).toEqual(["explore", "list"]);
+    expect(readCliLifecycleSelector({ "adopt-all": true }, "adoptAll")).toBe(true);
+    // An extension handler on the root reads its options its own way, so its list option stays as given.
+    setActiveExtensionCommands({ overrides: [], handlers: [{ layer: "project", name: "pkgx", command: "package", run: () => ({}) }] } as never);
+    expect(cliReadOutputOptions("package", { list: true }, ["manage"])).not.toHaveProperty("explore");
   });
 
   it("judges an annotation text source as the handlers select one: stdin only when true, file only as a path string", () => {

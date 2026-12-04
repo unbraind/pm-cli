@@ -571,9 +571,12 @@ function projectLeanJsonValue(value: unknown, rowPaths: readonly string[] = []):
   if (!isPlainObject(compacted) || !Array.isArray(compacted.items)) {
     return compacted ?? null;
   }
+  // A key the result declares as a row collection (an extension's filters rows) is never a request echo (Codex
+  // review round 31 of PR #1815).
+  const ownsRows = (key: string): boolean => rowPaths.some((rowPath) => rowPath === key || rowPath.startsWith(`${key}.`));
   const projected = Object.fromEntries(
     Object.entries(compacted).filter(
-      ([key]) => !LEAN_READ_ENVELOPE_ECHO_KEYS.has(key),
+      ([key]) => !LEAN_READ_ENVELOPE_ECHO_KEYS.has(key) || ownsRows(key),
     ),
   );
   if (projected.has_more !== true) {

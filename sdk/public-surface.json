@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2182,
+    "covered_symbols": 2184,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2183
+    "required_symbols": 2185
   },
   "breaking_acknowledgements": [
     {
@@ -6094,6 +6094,12 @@
           "kind": "value",
           "name": "CLI_ANNOTATION_TEXT_ALIASES",
           "signature": "Readonly<Record<\"comments\" | \"learnings\" | \"notes\", readonly string[]>>"
+        },
+        {
+          "classification": "contract_data",
+          "kind": "value",
+          "name": "CLI_LIFECYCLE_SELECTOR_SPELLINGS",
+          "signature": "Readonly<{ explore: readonly string[]; adoptAll: readonly string[]; }>"
         },
         {
           "classification": "contract_data",
@@ -17942,6 +17948,12 @@
         {
           "classification": "contract_data",
           "kind": "function",
+          "name": "readCliLifecycleSelector",
+          "signature": "(options: Readonly<Record<string, unknown>>, selector: keyof typeof CLI_LIFECYCLE_SELECTOR_SPELLINGS) => boolean | calls: (options: Readonly<Record<string, unknown>>, selector: keyof typeof CLI_LIFECYCLE_SELECTOR_SPELLINGS) => boolean"
+        },
+        {
+          "classification": "contract_data",
+          "kind": "function",
           "name": "readCliLifecycleWriteFlag",
           "signature": "(options: Readonly<Record<string, unknown>>, flag: keyof typeof CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS) => boolean | calls: (options: Readonly<Record<string, unknown>>, flag: keyof typeof CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS) => boolean"
         },
@@ -26570,6 +26582,12 @@
         {
           "classification": "contract_data",
           "kind": "value",
+          "name": "CLI_LIFECYCLE_SELECTOR_SPELLINGS",
+          "signature": "Readonly<{ explore: readonly string[]; adoptAll: readonly string[]; }>"
+        },
+        {
+          "classification": "contract_data",
+          "kind": "value",
           "name": "CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS",
           "signature": "Readonly<{ fixManagedState: readonly string[]; install: readonly string[]; }>"
         },
@@ -28558,6 +28576,12 @@
           "kind": "function",
           "name": "readCliAnnotationText",
           "signature": "(options: Readonly<Record<string, unknown>>, key: string) => string | undefined | calls: (options: Readonly<Record<string, unknown>>, key: string) => string | undefined"
+        },
+        {
+          "classification": "contract_data",
+          "kind": "function",
+          "name": "readCliLifecycleSelector",
+          "signature": "(options: Readonly<Record<string, unknown>>, selector: keyof typeof CLI_LIFECYCLE_SELECTOR_SPELLINGS) => boolean | calls: (options: Readonly<Record<string, unknown>>, selector: keyof typeof CLI_LIFECYCLE_SELECTOR_SPELLINGS) => boolean"
         },
         {
           "classification": "contract_data",
@@ -41881,8 +41905,8 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1369,
-      "checked_values": 410,
+      "checked_functions": 1370,
+      "checked_values": 411,
       "exempt_test_seams": 15,
       "referenced_types": 1065
     },
@@ -41893,8 +41917,8 @@
       "referenced_types": 60
     },
     "./sdk/contracts": {
-      "checked_functions": 111,
-      "checked_values": 191,
+      "checked_functions": 112,
+      "checked_values": 192,
       "exempt_test_seams": 1,
       "referenced_types": 72
     },

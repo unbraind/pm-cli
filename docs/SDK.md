@@ -2646,8 +2646,8 @@ and any omission receipt all prevent certification.
 
 CLI JSON consumers can add `--lean` to compact null and empty values. On
 item-list envelopes, lean output also removes request echoes (`filters`, `now`,
-`projection`, and `sorting`) and removes `next_cursor` when `has_more` is not
-true. The normal JSON envelope remains unchanged, and an actionable cursor is
+`projection`, and `sorting`), never a key the result declares as a row
+collection, and removes `next_cursor` when `has_more` is not true. The normal JSON envelope remains unchanged, and an actionable cursor is
 always retained. A row in a declared row collection (`items`,
 `details.extensions`, an extension's `read_output` rows) keeps its position
 even when all its fields compact away: it stays as `{}` (a null row as `null`;

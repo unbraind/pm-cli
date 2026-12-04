@@ -102,6 +102,22 @@ describe("positional annotation receipts (pm-bmov36)", () => {
     } finally {
       setActiveExtensionRegistrations(null);
     }
+    // A declared row collection is never removed as a request echo, even beside surviving items; a native list still
+    // loses its filters echo (Codex review round 31 of PR #1815).
+    setActiveExtensionRegistrations({ commands: [{ layer: "project", name: "audit", command: "audit report", action: "audit-report", read_output: { row_keys: ["items", "filters"] } }] } as never);
+    try {
+      expect(JSON.parse(formatOutput({ items: [{ message: null }], filters: [{ field: "status" }] }, { command: "audit report", json: true, lean: true }))).toEqual({ items: [{}], filters: [{ field: "status" }] });
+    } finally {
+      setActiveExtensionRegistrations(null);
+    }
+    // A declared collection nested under an echo key keeps that key too.
+    setActiveExtensionRegistrations({ commands: [{ layer: "project", name: "audit", command: "audit report", action: "audit-report", read_output: { row_keys: ["items", "filters.applied"] } }] } as never);
+    try {
+      expect(JSON.parse(formatOutput({ items: [{ message: null }], filters: { applied: [{ field: "status" }] } }, { command: "audit report", json: true, lean: true }))).toEqual({ items: [{}], filters: { applied: [{ field: "status" }] } });
+    } finally {
+      setActiveExtensionRegistrations(null);
+    }
+    expect(JSON.parse(formatOutput({ items: [{ id: "pm-a" }], filters: { status: "open" } }, { command: "list", json: true, lean: true }))).not.toHaveProperty("filters");
     // A structured output_format service result is the one contracted, so its rows keep their positions (Greptile
     // review of PR #1815).
     setActiveExtensionServices({ overrides: [{ layer: "project", name: "structured-next", service: "output_format", run: () => ({ handled: true, result: { ready: [{ title: null }, { id: "pm-b" }] } }) }] });

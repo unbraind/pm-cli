@@ -906,6 +906,24 @@ export function readCliLifecycleWriteFlag(options: Readonly<Record<string, unkno
 }
 
 /**
+ * The option spellings the CLI `package` and `extension` handlers read each
+ * aliased lifecycle selector under (`--list` selects explore; `adopt_all` and
+ * `adopt-all` select adopt-all); a literal `true` in any of them selects the
+ * action. The handlers and {@link cliReadOutputOptions} read this one table, so
+ * a lifecycle call is classified by the action its handler runs (Codex review
+ * round 31 of PR #1815).
+ */
+export const CLI_LIFECYCLE_SELECTOR_SPELLINGS: Readonly<{ explore: readonly string[]; adoptAll: readonly string[] }> = Object.freeze({
+  explore: Object.freeze(["explore", "list"]),
+  adoptAll: Object.freeze(["adoptAll", "adopt_all", "adopt-all"]),
+});
+
+/** Whether a CLI lifecycle handler selects an aliased action: any accepted spelling holding a literal `true`. */
+export function readCliLifecycleSelector(options: Readonly<Record<string, unknown>>, selector: keyof typeof CLI_LIFECYCLE_SELECTOR_SPELLINGS): boolean {
+  return CLI_LIFECYCLE_SELECTOR_SPELLINGS[selector].some((key) => options[key] === true);
+}
+
+/**
  * A CLI lifecycle invocation's write flags under their camelCase names. The
  * native handlers select a flag only when one of its spellings holds a literal
  * `true`; an extension handler on the path reads its options its own way, so
@@ -972,6 +990,10 @@ export function cliReadOutputOptions(commandPath: string, options: Readonly<Reco
   return {
     ...received,
     ...(CLI_LIFECYCLE_ROOTS.has(operation.split(" ")[0]!) ? cliLifecycleWriteFlags(received, nativeHandler) : {}),
+    // The native lifecycle handlers fold their selector aliases (--list is explore) before choosing the action.
+    ...(CLI_LIFECYCLE_ROOTS.has(operation.split(" ")[0]!) && nativeHandler
+      ? { explore: readCliLifecycleSelector(received, "explore"), adoptAll: readCliLifecycleSelector(received, "adoptAll") }
+      : {}),
     // The native lifecycle root handler takes its verb from the positional operand, never from an options.target an
     // override supplies, so the root is classified by that operand, absent included (Codex review round 24 of PR #1815).
     ...(CLI_LIFECYCLE_ROOTS.has(operation) && nativeHandler ? { target: typeof positionalArgs[0] === "string" ? positionalArgs[0] : undefined } : {}),
