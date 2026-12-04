@@ -332,6 +332,12 @@ function readHandlerResultExitCode(result: unknown): number | undefined {
   return exitCode;
 }
 
+/** The handler dispatch runs for a command path: the last registration of the normalized path wins. */
+export function findCommandHandler(commands: ExtensionCommandRegistry, command: string): ExtensionCommandRegistry["handlers"][number] | undefined {
+  const name = normalizeCommandName(command);
+  return name.length === 0 ? undefined : [...commands.handlers].reverse().find((entry) => entry.command === name);
+}
+
 /** Implements run command handler for the public runtime surface of this module. */
 export async function runCommandHandler(
   commands: ExtensionCommandRegistry,
@@ -346,9 +352,7 @@ export async function runCommandHandler(
     };
   }
 
-  const matched = [...commands.handlers]
-    .reverse()
-    .find((entry) => entry.command === command);
+  const matched = findCommandHandler(commands, command);
   if (!matched) {
     return {
       handled: false,

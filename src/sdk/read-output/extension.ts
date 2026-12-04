@@ -7,6 +7,7 @@ import type { ExtensionCommandReadOutput, RegisteredExtensionCommandDefinition }
 import { PmCliError } from "../../core/shared/errors.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { isNativeExtensionOutputCommand } from "../../core/extensions/read-output-contract.js";
+import { isImporterOrExporterCommandPath } from "../../core/extensions/extension-runtime-helpers.js";
 import { PM_READ_ROW_JQ_SELECTOR } from "../output-projection.js";
 
 /** Find the winning command declaration by CLI path, SDK action or receipt identity. */
@@ -18,6 +19,15 @@ export function resolveExtensionOutputCommand(command: string): RegisteredExtens
   const commandPath = [...commands].reverse().find((entry) => entry.command === normalized)?.command ?? (canonicalPath ? undefined : commands.find((entry) => entry.action === normalized)?.command);
   const registration = [...commands].reverse().find((entry) => entry.command === commandPath);
   return registration === undefined || isNativeExtensionOutputCommand(registration.command) || isNativeExtensionOutputCommand(registration.action) ? undefined : registration;
+}
+
+/**
+ * Whether a command path is an active importer's or exporter's generated
+ * command. registerImporter and registerExporter accept no `read_output`, so
+ * such a command can never become a read surface.
+ */
+export function isActiveImportExportCommand(command: string): boolean {
+  return isImporterOrExporterCommandPath(getActiveExtensionRegistrations(), command);
 }
 
 /** Resolve read permission only from the winning command registration. */

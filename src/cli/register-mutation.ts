@@ -5,6 +5,7 @@
  */
 import { renderPmCommand, resolvePmCommandScopeArgs } from "../sdk/command-line.js";
 import { currentInvocationPromotions } from "./runtime/invocation-rewrites.js";
+import { declareCliHandlerOptionView, readCliHandlerOptions } from "./runtime/invocation-options.js";
 import type { Command } from "commander";
 import {
   type GlobalOptions,
@@ -1486,18 +1487,16 @@ async function runFilesAction(
 
 async function runFilesDiscoverAction(
   id: string,
-  options: Record<string, unknown>,
+  _options: Record<string, unknown>,
   command: Command,
 ): Promise<void> {
   const globalOptions = getGlobalOptions(command);
   const startedAt = Date.now();
   // Flags also declared on the parent files command (--note/--append-stable/
-  // --author/--message/--force) are consumed by the parent during parse, so
-  // merge ancestor opts back in (own options win) instead of reading opts() alone.
-  const mergedOptions: Record<string, unknown> = {
-    ...command.optsWithGlobals(),
-    ...options,
-  };
+  // --author/--message/--force) are consumed by the parent during parse, so the
+  // declared leaf-wins view merges ancestor opts back in (own options win), the
+  // view read-output admission also judges.
+  const mergedOptions = readCliHandlerOptions(command);
   const result = await runFilesDiscover(
     id,
     {
@@ -2578,7 +2577,7 @@ export function registerMutationCommands(
     .option("--force", "Force ownership override")
     .action(runFilesAction);
 
-  filesCommand
+  declareCliHandlerOptionView(filesCommand
     .command("discover")
     .argument("<id>", "Item id")
     .option("--apply", "Add discovered missing files to the item")
@@ -2593,7 +2592,7 @@ export function registerMutationCommands(
     .description(
       "Discover existing file paths referenced in item text and optionally link missing files.",
     )
-    .action(runFilesDiscoverAction);
+    .action(runFilesDiscoverAction), "leaf-wins");
 
   registerFilesLookupCommand(filesCommand);
 

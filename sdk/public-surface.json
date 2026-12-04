@@ -10769,6 +10769,12 @@
         {
           "classification": "advanced_export",
           "kind": "function",
+          "name": "hasActiveCommandHandler",
+          "signature": "(command: string) => boolean | calls: (command: string) => boolean"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
           "name": "hashDocument",
           "signature": "(document: ItemDocument) => string | calls: (document: ItemDocument) => string"
         },
@@ -11470,6 +11476,12 @@
         },
         {
           "classification": "advanced_export",
+          "kind": "interface",
+          "name": "ImportExportRegistrations",
+          "signature": "export interface ImportExportRegistrations { readonly importers?: readonly { readonly importer: string; }[]; readonly exporters?: readonly { readonly exporter: string; }[]; }"
+        },
+        {
+          "classification": "advanced_export",
           "kind": "type",
           "name": "ImportLinkedScope",
           "signature": "export type ImportLinkedScope = \"project\" | \"global\";"
@@ -11845,6 +11857,12 @@
           "kind": "function",
           "name": "isHostOutputSuppressed",
           "signature": "(value: unknown) => value is SuppressedHostOutput | calls: (value: unknown) => value is SuppressedHostOutput"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "isImporterOrExporterCommandPath",
+          "signature": "(registrations: ImportExportRegistrations | null | undefined, commandPath: string) => boolean | calls: (registrations: ImportExportRegistrations | null | undefined, commandPath: string) => boolean"
         },
         {
           "classification": "supported",
@@ -41788,10 +41806,10 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1363,
+      "checked_functions": 1365,
       "checked_values": 409,
       "exempt_test_seams": 15,
-      "referenced_types": 1065
+      "referenced_types": 1066
     },
     "./sdk/authoring": {
       "checked_functions": 54,

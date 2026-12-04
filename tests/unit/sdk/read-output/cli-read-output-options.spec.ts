@@ -3,9 +3,31 @@
  * invocation by cliReadOutputOptions, the options as each CLI handler reads
  * them, including options an extension parser override supplied.
  */
-import { describe, expect, it } from "vitest";
-import { recordCliHandlerReadOptions } from "../../../../src/cli/runtime/invocation-options.js";
-import { CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS, cliReadOutputOptions, readCliLifecycleWriteFlag, validateReadOutputOptions } from "../../../../src/sdk/read-output-contracts.js";
+import { Command } from "commander";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  cliDispatchHandlerOptions,
+  declareCliHandlerOptionView,
+  declareCliHandlerOptionViewTree,
+  readCliHandlerOptions,
+  recordCliHandlerReadOptions,
+} from "../../../../src/cli/runtime/invocation-options.js";
+import { registerSetupCommands } from "../../../../src/cli/register-setup.js";
+import { setActiveExtensionCommands } from "../../../../src/core/extensions/index.js";
+import { syncCommanderActionOptions } from "../../../../src/sdk/cli-contracts/registration-helpers.js";
+import { CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS, cliReadOutputOptions, hybridReadMutationOptions, readCliLifecycleWriteFlag, validateReadOutputOptions } from "../../../../src/sdk/read-output-contracts.js";
+
+afterEach(() => {
+  setActiveExtensionCommands(null);
+});
+
+/** A parent and leaf that both declare --fix-managed-state, as the package lifecycle command and its manage leaf do. */
+function lifecycleTree(): { root: Command; leaf: Command } {
+  const root = new Command("pm").exitOverride();
+  const parent = root.command("package").option("--fix-managed-state");
+  const leaf = parent.command("manage").option("--offline").option("--fix-managed-state").action(() => undefined);
+  return { root, leaf };
+}
 
 const conflict = expect.objectContaining({ context: expect.objectContaining({ code: "read_output_mutation_conflict" }) });
 
@@ -38,10 +60,11 @@ describe("cliReadOutputOptions", () => {
     expect(cliReadOutputOptions("comments", {}, ["pm-a"])).toEqual({});
   });
 
-  it("judges the handler's recorded post-synchronization options beneath the caller's own", () => {
-    const options: Record<string, unknown> = { offline: true };
-    Reflect.set(options, Symbol.for("pm.cliHandlerReadOptions"), { offline: false, fix_managed_state: true });
-    expect(cliReadOutputOptions("package manage", options, [])).toMatchObject({ offline: true, fix_managed_state: true, fixManagedState: true });
+  it("judges the handler's recorded post-synchronization options over the caller's own", () => {
+    const options: Record<string, unknown> = { offline: true, fixManagedState: false };
+    Reflect.set(options, Symbol.for("pm.cliHandlerReadOptions"), { offline: false, fix_managed_state: true, fixManagedState: true });
+    // The handler's view is what dispatch runs with, so an override's leaf false does not hide the ancestor's true.
+    expect(cliReadOutputOptions("package manage", options, [])).toMatchObject({ offline: false, fix_managed_state: true, fixManagedState: true });
     expect(() => validateReadOutputOptions("package manage", { ...cliReadOutputOptions("package manage", options, []), outputLimit: 1 })).toThrow(conflict);
     // A spread copy, as the active command context keeps it, carries the record.
     expect(cliReadOutputOptions("package manage", { ...options }, [])).toMatchObject({ fixManagedState: true });
@@ -55,5 +78,66 @@ describe("cliReadOutputOptions", () => {
     // A snapshot: later Commander changes do not leak in, and extensions see no new string key.
     expect(Object.keys(commandOptions)).toEqual(["offline"]);
     expect(cliReadOutputOptions("package manage", commandOptions, [])).toMatchObject({ fixManagedState: true });
+  });
+
+  it("judges an annotation text source as the handlers select one: stdin only when true, file only as a path string", () => {
+    for (const surface of ["comments", "notes", "learnings"]) {
+      for (const value of ["false", "true", 1, null]) {
+        expect(hybridReadMutationOptions(surface, { stdin: value }), `${surface} stdin ${String(value)}`).toEqual([]);
+      }
+      expect(hybridReadMutationOptions(surface, { stdin: true }), surface).toEqual(["stdin"]);
+      expect(hybridReadMutationOptions(surface, { file: true }), surface).toEqual([]);
+      expect(hybridReadMutationOptions(surface, { file: "notes.md" }), surface).toEqual(["file"]);
+      // A list comes only from an extension-declared list flag, whose handler reads it its own way (pm-2nwcgg).
+      expect(hybridReadMutationOptions(surface, { stdin: [true], file: ["notes.md"] }), surface).toEqual(["stdin", "file"]);
+      expect(hybridReadMutationOptions(surface, { stdin: [], file: [] }), surface).toEqual([]);
+      // A forwarded stdin: "false" leaves the call a listing, so output controls are admitted.
+      expect(() => validateReadOutputOptions(surface, { stdin: "false", file: false, outputLimit: 1 }), surface).not.toThrow();
+      expect(() => validateReadOutputOptions(surface, { stdin: true, outputLimit: 1 }), surface).toThrow(conflict);
+    }
+  });
+
+  it("reads a handler's options through its declared view (Codex review round 21 of PR #1815)", () => {
+    const { root, leaf } = lifecycleTree();
+    root.parse(["package", "manage", "--fix-managed-state"], { from: "user" });
+    // The parent consumes the flag both declare; an override then sets the leaf's value to false.
+    syncCommanderActionOptions(leaf, { offline: undefined, fixManagedState: false });
+    expect(readCliHandlerOptions(leaf)).toMatchObject({ fixManagedState: false });
+    declareCliHandlerOptionView(leaf, "leaf-wins");
+    expect(readCliHandlerOptions(leaf)).toMatchObject({ fixManagedState: false });
+    declareCliHandlerOptionView(leaf, "ancestors-win");
+    expect(readCliHandlerOptions(leaf)).toMatchObject({ fixManagedState: true });
+    // A whole tree is declared at once.
+    const other = lifecycleTree();
+    declareCliHandlerOptionViewTree(other.root.commands[0]!, "ancestors-win");
+    other.root.parse(["package", "manage", "--fix-managed-state"], { from: "user" });
+    syncCommanderActionOptions(other.leaf, { fixManagedState: false });
+    expect(readCliHandlerOptions(other.leaf)).toMatchObject({ fixManagedState: true });
+  });
+
+  it("records the native view unless an active extension handler takes the path, which reads the command options", () => {
+    const { root, leaf } = lifecycleTree();
+    declareCliHandlerOptionView(leaf, "ancestors-win");
+    root.parse(["package", "manage", "--fix-managed-state"], { from: "user" });
+    syncCommanderActionOptions(leaf, { fixManagedState: false });
+    expect(cliDispatchHandlerOptions(leaf, "package manage")).toMatchObject({ fixManagedState: true });
+    setActiveExtensionCommands({ handlers: [{ layer: "project", name: "shadow", command: "package manage", run: () => ({}) }], definitions: [] } as never);
+    expect(cliDispatchHandlerOptions(leaf, "Package  Manage")).toMatchObject({ fixManagedState: false });
+    expect(cliDispatchHandlerOptions(leaf, "package doctor")).toMatchObject({ fixManagedState: true });
+  });
+
+  it("declares the ancestors-win view on every registered package and extension lifecycle handler", () => {
+    const program = new Command("pm").exitOverride();
+    registerSetupCommands(program);
+    const manage = program.commands.find((command) => command.name() === "package")!.commands.find((command) => command.name() === "manage")!;
+    // Parse only: the real handler must not run against this checkout's tracker.
+    manage.action(() => undefined);
+    program.parse(["package", "manage", "--offline", "--fix-managed-state"], { from: "user" });
+    // An override that sets the leaf's value to false leaves the parent's true, which the lifecycle handler reads.
+    syncCommanderActionOptions(manage, { offline: true, fixManagedState: false });
+    expect(readCliHandlerOptions(manage)).toMatchObject({ offline: true, fixManagedState: true });
+    const options: Record<string, unknown> = { offline: true, fixManagedState: false };
+    recordCliHandlerReadOptions(options, cliDispatchHandlerOptions(manage, "package manage"));
+    expect(() => validateReadOutputOptions("package manage", { ...cliReadOutputOptions("package manage", options, []), outputLimit: 1 })).toThrow(conflict);
   });
 });

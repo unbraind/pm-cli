@@ -38,6 +38,7 @@ import {
 import { runConfig } from "./commands/workspace/config.js";
 import { runInit, summarizeInitResult } from "./commands/workspace/init.js";
 import { runUpgrade } from "./commands/workspace/upgrade.js";
+import { declareCliHandlerOptionView, declareCliHandlerOptionViewTree, readCliHandlerOptions } from "./runtime/invocation-options.js";
 import {
   INVENTORY_ROW_FIELDS,
   inspectStaticExtensionInventory,
@@ -55,7 +56,7 @@ import {
  */
 async function runStaticInventoryCommand(name: string | undefined, command: Command, vocabulary: LifecycleCommandVocabulary): Promise<void> {
   const baseGlobalOptions = getGlobalOptions(command);
-  const options = command.optsWithGlobals() as Record<string, unknown>;
+  const options = readCliHandlerOptions(command);
   const projectRoot = resolvePmRoot(process.cwd(), baseGlobalOptions.path);
   // The deprecated extension spelling keeps its migration hint, read statically (Codex review round 11).
   if (vocabulary === "extension" && (await readStaticDeprecationHints(projectRoot))) {
@@ -643,7 +644,7 @@ async function executeUpgradeCommand(
   }
   const result = await runUpgrade(
     target,
-    command.optsWithGlobals() as Record<string, unknown>,
+    readCliHandlerOptions(command),
     globalOptions,
   );
   printResult(result, globalOptions);
@@ -761,7 +762,7 @@ function registerLifecycleCommand(
       ) => {
         await executeExtensionCommand(
           target,
-          command.optsWithGlobals() as Record<string, unknown>,
+          readCliHandlerOptions(command),
           command,
           undefined,
           vocabulary,
@@ -807,7 +808,7 @@ function registerLifecycleCommand(
     async (target: string, _options: Record<string, unknown>, command) => {
       await executeExtensionCommand(
         target,
-        command.optsWithGlobals() as Record<string, unknown>,
+        readCliHandlerOptions(command),
         command,
         "init",
         vocabulary,
@@ -841,7 +842,7 @@ function registerLifecycleCommand(
     ) => {
       await executeExtensionInstallCommand(
         targets,
-        command.optsWithGlobals() as Record<string, unknown>,
+        readCliHandlerOptions(command),
         command,
         vocabulary,
       );
@@ -858,7 +859,7 @@ function registerLifecycleCommand(
     async (target: string, _options: Record<string, unknown>, command) => {
       await executeExtensionCommand(
         target,
-        command.optsWithGlobals() as Record<string, unknown>,
+        readCliHandlerOptions(command),
         command,
         "uninstall",
         vocabulary,
@@ -875,7 +876,7 @@ function registerLifecycleCommand(
   ).action(async (_options: Record<string, unknown>, command) => {
     await executeExtensionCommand(
       undefined,
-      command.optsWithGlobals() as Record<string, unknown>,
+      readCliHandlerOptions(command),
       command,
       "explore",
       vocabulary,
@@ -912,7 +913,7 @@ function registerLifecycleCommand(
   ).action(async (_options: Record<string, unknown>, command) => {
     await executeExtensionCommand(
       undefined,
-      command.optsWithGlobals() as Record<string, unknown>,
+      readCliHandlerOptions(command),
       command,
       "manage",
       vocabulary,
@@ -946,7 +947,7 @@ function registerLifecycleCommand(
     ) => {
       await executeExtensionCommand(
         target,
-        command.optsWithGlobals() as Record<string, unknown>,
+        readCliHandlerOptions(command),
         command,
         "describe",
         vocabulary,
@@ -963,7 +964,7 @@ function registerLifecycleCommand(
   ).action(async (_options: Record<string, unknown>, command) => {
     await executeExtensionCommand(
       undefined,
-      command.optsWithGlobals() as Record<string, unknown>,
+      readCliHandlerOptions(command),
       command,
       "reload",
       vocabulary,
@@ -1002,7 +1003,7 @@ function registerLifecycleCommand(
   ).action(async (_options: Record<string, unknown>, command) => {
     await executeExtensionCommand(
       undefined,
-      command.optsWithGlobals() as Record<string, unknown>,
+      readCliHandlerOptions(command),
       command,
       "doctor",
       vocabulary,
@@ -1021,7 +1022,7 @@ function registerLifecycleCommand(
   ).action(async (_options: Record<string, unknown>, command) => {
     await executeExtensionCommand(
       undefined,
-      command.optsWithGlobals() as Record<string, unknown>,
+      readCliHandlerOptions(command),
       command,
       "catalog",
       vocabulary,
@@ -1046,7 +1047,7 @@ function registerLifecycleCommand(
     async (target: string, _options: Record<string, unknown>, command) => {
       await executeExtensionCommand(
         target,
-        command.optsWithGlobals() as Record<string, unknown>,
+        readCliHandlerOptions(command),
         command,
         "adopt",
         vocabulary,
@@ -1062,7 +1063,7 @@ function registerLifecycleCommand(
   ).action(async (_options: Record<string, unknown>, command) => {
     await executeExtensionCommand(
       undefined,
-      command.optsWithGlobals() as Record<string, unknown>,
+      readCliHandlerOptions(command),
       command,
       "adopt-all",
       vocabulary,
@@ -1083,7 +1084,7 @@ function registerLifecycleCommand(
   ).action(async (_options: Record<string, unknown>, command) => {
     await executeExtensionCommand(
       undefined,
-      command.optsWithGlobals() as Record<string, unknown>,
+      readCliHandlerOptions(command),
       command,
       "migrate",
       vocabulary,
@@ -1100,7 +1101,7 @@ function registerLifecycleCommand(
     async (target: string, _options: Record<string, unknown>, command) => {
       await executeExtensionCommand(
         target,
-        command.optsWithGlobals() as Record<string, unknown>,
+        readCliHandlerOptions(command),
         command,
         "activate",
         vocabulary,
@@ -1118,7 +1119,7 @@ function registerLifecycleCommand(
     async (target: string, _options: Record<string, unknown>, command) => {
       await executeExtensionCommand(
         target,
-        command.optsWithGlobals() as Record<string, unknown>,
+        readCliHandlerOptions(command),
         command,
         "deactivate",
         vocabulary,
@@ -1149,6 +1150,9 @@ function registerLifecycleCommand(
       },
     );
   }
+  // Every lifecycle handler reads Commander's optsWithGlobals(), where the parent's value of a flag both declare
+  // wins; read-output admission judges that same view (Codex review round 21 of PR #1815).
+  declareCliHandlerOptionViewTree(lifecycleCommand, "ancestors-win");
 }
 
 async function runInitCommandAction(
@@ -1460,7 +1464,7 @@ export function registerSetupCommands(program: Command): void {
   registerLifecycleCommand(program, "extension");
   registerLifecycleCommand(program, "package");
 
-  addPackageScopeOptions(
+  declareCliHandlerOptionView(addPackageScopeOptions(
     program
       .command("install", { hidden: true })
       .option("--dry-run", "Resolve sources and estimate copying without destination writes or activation")
@@ -1486,14 +1490,14 @@ export function registerSetupCommands(program: Command): void {
       await emitDeprecatedAliasHint("install", command);
       await executeExtensionInstallCommand(
         targets,
-        command.optsWithGlobals() as Record<string, unknown>,
+        readCliHandlerOptions(command),
         command,
         "package",
       );
     },
-  );
+  ), "ancestors-win");
 
-  addUpgradeOptions(
+  declareCliHandlerOptionView(addUpgradeOptions(
     addPackageScopeOptions(
       program
         .command("upgrade", { hidden: true })
@@ -1513,5 +1517,5 @@ export function registerSetupCommands(program: Command): void {
     ) => {
       await executeUpgradeCommand(target, command, true);
     },
-  );
+  ), "ancestors-win");
 }

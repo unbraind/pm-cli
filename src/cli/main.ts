@@ -196,7 +196,7 @@ import {
 } from "./registration-helpers.js";
 import type { RuntimeExtensionActivationProbe } from "./runtime/activation.js";
 import { activationCommandMatchesProbe,buildBootstrapActivationProbe,buildRuntimeExtensionActivationScope,buildRuntimeExtensionFilterForProbe,collectActivationCommandCandidates,collectLeadingCommandArgs,collectParsedActivationCommandArgs,commandPathNeedsSearchExtensions,commandPathNeedsTemplateExtensions,discoveryNeedsActivationForProbe,extensionActivationCommands,extensionCapabilities,extensionNeedsActivationForProbe,extensionProvidesTemplatesRuntime,hasAnyCapability,hasGlobalExtensionContributions,matchesStaticExtensionCommand,probeUsesAnyFlag,resolveStaticExtensionActivationDecision } from "./runtime/activation.js";
-import { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation } from "./runtime/invocation-options.js";
+import { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation } from "./runtime/invocation-options.js";
 import type { CoreCommandRegistrationSelection } from "./runtime/selection.js";
 import { LIST_QUERY_COMMAND_NAMES,enforceExplicitRetryForFlagTypos,invocationRequestsVersion,isStaticExtensionInventoryInvocation,resolveStructuredMutationPreviewInvocation,resolveCoreCommandRegistrationSelection,shouldAttachRichHelpTextForInvocation,shouldRegisterDynamicExtensionPaths,shouldRegisterRuntimeSchemaFlags } from "./runtime/selection.js";
 import { currentInvocationLegacyActionPath, recordInvocationLegacyAction, recordInvocationPromotions } from "./runtime/invocation-rewrites.js";
@@ -1290,10 +1290,11 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
         setResolvedGlobalOptions(actionCommand, globalOptions);
         syncCommanderActionArgs(actionCommand, actionArgs, commandArgs);
         syncCommanderActionOptions(actionCommand, commandOptions);
-        // The final-dispatch pass may add a write the first pass did not, and the handler receives Commander's
-        // options after synchronization, which keep a key the override omitted (a preflight write flag). Admission
-        // and finalization judge that view, before anything is written (PR #1815 review).
-        recordCliHandlerReadOptions(commandOptions, actionCommand.opts());
+        // The final-dispatch pass may add a write the first pass did not, and the handler reads Commander's options
+        // after synchronization, which keep a key the override omitted (a preflight write flag), through its declared
+        // view (a lifecycle handler reads an ancestor's value over the leaf's). Admission and finalization judge that
+        // view, before anything is written (PR #1815 review).
+        recordCliHandlerReadOptions(commandOptions, cliDispatchHandlerOptions(actionCommand, commandPath));
         admitCliReadOutputOptions(commandPath, commandOptions, commandArgs, actionCommand.optsWithGlobals() as Record<string, unknown>);
         setActiveCommandResult(undefined);
         setActiveCommandContext({
@@ -1684,7 +1685,7 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     syncCommanderActionOptions(actionCommand, commandOptions);
     // A preflight override may add a write the mutation-only gates below act on (the item_format pin), so the
     // synchronized view is judged before them (Codex review round 19 of PR #1815).
-    recordCliHandlerReadOptions(commandOptions, actionCommand.opts());
+    recordCliHandlerReadOptions(commandOptions, cliDispatchHandlerOptions(actionCommand, commandPath));
     admitCliReadOutputOptions(commandPath, commandOptions, commandArgs, rawGlobalOptions);
     const preflightDecision = preflightOverride.decision;
 

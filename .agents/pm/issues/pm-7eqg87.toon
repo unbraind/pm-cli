@@ -1,0 +1,21 @@
+id: pm-7eqg87
+title: "PmClient.run comments/notes: a non-string add option crashes with an untyped TypeError instead of a typed usage refusal"
+description: A wrong-typed annotation add option reaches the text resolver and throws a raw TypeError through the public client.
+type: Issue
+status: open
+priority: 2
+tags[3]: annotations,input-validation,sdk
+created_at: "2026-12-04T00:54:03.448Z"
+updated_at: "2026-12-04T01:08:02.403Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "PmClient.run and runAction refuse a non-string add for comments, notes and learnings with a typed PmCliError naming the action, the add option, the expected string type and a corrective example, and write nothing"
+parent: pm-doxj
+risk: low
+confidence: high
+expected_result: A typed usage refusal naming the add option
+actual_result: Uncaught TypeError value.trim is not a function
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-bmov36,discovered_from,"2026-12-04T00:54:03.448Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1606,related,"2026-12-04T00:54:03.448Z","harness:claude-code","cli:create:dep",detected
+body: "Found while handling Codex review round 21 of PR #1815, under pm-bmov36. Wrong-typed annotation inputs were probed through the public client.\n\nRepro: `new PmClient({ pmRoot }).run(\"comments\", { id, options: { add: false } })`. The same happens for `notes`, and through the generic `runAction` dispatcher.\n\nObserved: an uncaught `TypeError: value.trim is not a function`. It has no `PmCliError`, no code, and nothing naming the `add` operand. Nothing is written.\n\nGH-1606 (pm-gh1606, closed) says contract-declared options \"reject malformed values with typed usage errors before coercion\". Its AC requires validation that \"derives from SDK-owned contracts across convenience methods and JSON bridges\". The annotation `add` option is outside that coverage.\n\nRelated observations from the same probe, all correct and not defects:\n- `edit: false` and `delete: false` already give typed usage errors (\"--edit must be a positive integer\").\n- `stdin: \"false\"` and `file: true` are read as listings. Read-output admission now judges them the same way (PR #1815)."

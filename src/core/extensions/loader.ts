@@ -195,7 +195,7 @@ export {
 
 export {
   runAfterCommandHooks,runBeforeCommandHooks,
-  runBeforeMutationHooks,runCommandHandler,runCommandOverride,runOnIndexHooks,runOnReadHooks,runOnWriteHooks,runParserOverride,
+  findCommandHandler,runBeforeMutationHooks,runCommandHandler,runCommandOverride,runOnIndexHooks,runOnReadHooks,runOnWriteHooks,runParserOverride,
   runPreflightOverride,runRendererOverride,runServiceOverride,runServiceOverrideSync
 } from "./extension-hook-runtime.js";
 

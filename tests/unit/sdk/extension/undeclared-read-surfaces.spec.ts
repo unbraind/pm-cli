@@ -114,6 +114,54 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     );
   });
 
+  it("never reports an importer or exporter command, and refuses its output controls without prescribing read_output (Codex review round 21 of PR #1815)", async () => {
+    const pmRoot = await scratchTracker();
+    const activation = await activateExtensionForTest(
+      {
+        activate: (api: ExtensionApi) => {
+          // An exporter that writes CSV to stdout leaves the tracker unchanged, yet cannot declare read_output.
+          api.registerExporter("ledger", () => ({ format: "csv", rows: 0 }));
+          api.registerImporter("ledger", () => ({ imported: 0 }));
+          api.registerCommand({ name: "ledger peek", run: () => ({ rows: [] }) });
+        },
+      },
+      { name: "ledger-probe", capabilities: ["commands", "importers"] },
+    );
+    expect(activation.failed).toEqual([]);
+    for (const command of ["ledger export", "ledger import", "ledger peek"]) {
+      await runRegisteredCommandForTest(activation.commands, { command, pmRoot });
+    }
+    // Only the registerCommand reader can declare read_output, so only it is reported.
+    expect(findUndeclaredReadSurfaces(activation.commands).map((finding) => finding.command)).toEqual(["ledger peek"]);
+    setActiveExtensionRegistrations(activation.registrations);
+    for (const command of ["ledger export", "Ledger  Import"]) {
+      let caught: unknown;
+      try {
+        validateReadOutputOptions(command, { outputLimit: "1" });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, command).toMatchObject({
+        message: expect.stringContaining("(ledger-probe) declares no read_output"),
+        context: expect.objectContaining({
+          code: "read_output_surface_unsupported",
+          details: expect.objectContaining({
+            extension: "ledger-probe",
+            import_export_command: true,
+            author_recovery: expect.stringContaining("separate registerCommand command that declares read_output"),
+          }),
+          required: expect.stringContaining("cannot declare read_output"),
+        }),
+      });
+    }
+    // A registerCommand reader keeps the read_output remedy.
+    expect(() => validateReadOutputOptions("ledger peek", { outputLimit: "1" })).toThrow(
+      expect.objectContaining({
+        context: expect.objectContaining({ details: expect.not.objectContaining({ import_export_command: true }), required: expect.stringContaining("its package must declare read_output") }),
+      }),
+    );
+  });
+
   it("names the package that ships the extension when activation recorded one", () => {
     setActiveExtensionRegistrations({
       commands: [{ name: "glossary", source_package: "@unbrained/pm-glossary", layer: "project", command: "glossary resolve", action: "glossary-resolve", examples: [], failure_hints: [], arguments: [] }],

@@ -40,6 +40,12 @@ describe("positional annotation receipts (pm-bmov36)", () => {
     expect(manage({ offline: true, fix_managed_state: true }).details.extensions).toHaveLength(60);
     expect(manage({ offline: true, fix_managed_state: true }).next_cursor).toBeUndefined();
     expect(typeof manage({ offline: true }).next_cursor).toBe("string");
+    // An override's leaf false beside the parent's true the lifecycle handler reads (recorded as its view) is a
+    // write receipt, delivered whole (Codex review round 21 of PR #1815).
+    const overridden: Record<string, unknown> = { offline: true, fixManagedState: false };
+    Reflect.set(overridden, Symbol.for("pm.cliHandlerReadOptions"), { offline: true, fixManagedState: true });
+    expect(manage(overridden).details.extensions).toHaveLength(60);
+    expect(manage(overridden).next_cursor).toBeUndefined();
     const linked = { id: "pm-a", files: Array.from({ length: 60 }, (_, index) => ({ path: `src/${"p".repeat(1500)}-${index}.ts`, scope: "project" })) };
     setActiveCommandContext({ command: "files", args: ["pm-a"], options: { add: ["path=src/main.ts"], discover: true }, pm_root: "/nonexistent-pm-root" });
     const files = JSON.parse(formatOutput(linked, { command: "files", json: true })) as { files: unknown[]; next_cursor?: string };

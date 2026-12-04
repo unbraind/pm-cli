@@ -140,8 +140,10 @@ describe("newest-tail retention for annotation reads (pm-8s53lj)", () => {
   });
 
   it("refuses universal output controls on a learnings mutation before it can write", () => {
+    // A text source counts as the handler selects one: stdin when literally true, file as a path string.
+    const sources: Record<string, unknown> = { stdin: true, file: "learning.md" };
     for (const key of ["add", "learning", "text", "stdin", "file", "edit", "delete"]) {
-      expect(() => validateReadOutputOptions("learnings", { [key]: key === "stdin" ? true : 1, outputCursor: "cursor" })).toThrow(
+      expect(() => validateReadOutputOptions("learnings", { [key]: sources[key] ?? 1, outputCursor: "cursor" })).toThrow(
         "Universal output controls (--output-cursor) cannot be combined with a learnings mutation; nothing was written.",
       );
     }

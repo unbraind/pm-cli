@@ -17,6 +17,7 @@ import path from "node:path";
 import { isFileAbsentError } from "../../core/fs/fs-utils.js";
 import type { ExtensionCommandRegistry, RegisteredExtensionCommandDefinition } from "../../core/extensions/extension-types.js";
 import { isNativeExtensionOutputCommand } from "../../core/extensions/read-output-contract.js";
+import { isImporterOrExporterCommandPath, type ImportExportRegistrations } from "../../core/extensions/extension-runtime-helpers.js";
 
 /** One extension command the harness ran that reads like a read surface yet declares no `read_output`. */
 export interface UndeclaredReadSurfaceFinding {
@@ -266,7 +267,8 @@ function canDeclareMissingReadOutput(definition: RegisteredExtensionCommandDefin
  * `read_output`: each succeeded at least once with its tracker effect
  * observed, every recorded run was observed (a run the harness could not see
  * may have written), no run changed the tracker, it is neither a native pm command path
- * nor bound to a native action (neither can declare `read_output`), and it is
+ * nor bound to a native action, nor an importer's or exporter's command (none
+ * of which can declare `read_output`), and it is
  * not in `allow`. Only an activation registry is judged, since a hand-built
  * registry carries no declarations. The evidence assumes runs on one tracker
  * do not overlap: an overlapping run can undo another's write (one creates a
@@ -275,13 +277,16 @@ function canDeclareMissingReadOutput(definition: RegisteredExtensionCommandDefin
  */
 export function collectUndeclaredReadSurfaces(
   commands: ExtensionCommandRegistry,
-  definitions: readonly RegisteredExtensionCommandDefinition[],
+  registrations: { readonly commands: readonly RegisteredExtensionCommandDefinition[] } & ImportExportRegistrations,
   options: UndeclaredReadSurfaceOptions = {},
 ): UndeclaredReadSurfaceFinding[] {
+  const definitions = registrations.commands;
   const allowed = new Set((options.allow ?? []).map((entry) => entry.trim().toLowerCase().replace(/\s+/gu, " ")));
   const findings: UndeclaredReadSurfaceFinding[] = [];
   for (const [command, evidence] of runLedger(commands)) {
     if (evidence.mutatingRuns > 0 || evidence.unobservedRuns > 0 || evidence.observedRuns === 0 || allowed.has(command) || isNativeExtensionOutputCommand(command)) continue;
+    // registerImporter and registerExporter accept no read_output, so their commands have nothing to declare.
+    if (isImporterOrExporterCommandPath(registrations, command)) continue;
     // The last registration of a command path wins, as dispatch resolves it.
     const definition = [...definitions].reverse().find((entry) => entry.command === command);
     if (!canDeclareMissingReadOutput(definition)) continue;

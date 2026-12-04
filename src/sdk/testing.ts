@@ -291,7 +291,7 @@ function readActivatedServices(commands: ExtensionCommandRegistry): ExtensionSer
 }
 
 /** The activation registrations the harness reads: declared flags, and command declarations such as `read_output`. */
-type ActivatedCommandRegistrations = Pick<ExtensionActivationResult["registrations"], "flags" | "commands">;
+type ActivatedCommandRegistrations = Pick<ExtensionActivationResult["registrations"], "flags" | "commands" | "importers" | "exporters">;
 
 /**
  * Admit a handled read-output result through the native output pipeline
@@ -1327,7 +1327,7 @@ export function findUndeclaredReadSurfaces(
   options: UndeclaredReadSurfaceOptions = {},
 ): UndeclaredReadSurfaceFinding[] {
   const activated = readActivatedFlagRegistrations(commands);
-  return activated === undefined ? [] : collectUndeclaredReadSurfaces(commands, activated.commands, options);
+  return activated === undefined ? [] : collectUndeclaredReadSurfaces(commands, activated, options);
 }
 
 /**

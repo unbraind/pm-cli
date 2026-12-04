@@ -11,7 +11,7 @@ import {
 } from "./read-output/options.js";
 import { resolvePmHistoryOperation } from "./cli-contracts/command-aliases.js";
 import { resolveFilesActionRoute } from "./runtime/files-route.js";
-import { resolveExtensionOutputCommand } from "./read-output/extension.js";
+import { isActiveImportExportCommand, resolveExtensionOutputCommand } from "./read-output/extension.js";
 import {
   BEHAVIOR_PRESERVING_MIGRATION_HINTS,
   LEGACY_FLAGS_BY_COMMAND,
@@ -572,8 +572,25 @@ export function hybridReadMutationOptions(surface: string, options: Record<strin
   if (surface === "files") return filesMutationOptions(options);
   // The package handler selects a lifecycle flag only when it is literally true.
   const requests = LIFECYCLE_FLAG_SURFACES.has(surface) ? (value: unknown) => value === true : requestsMutation;
-  return HYBRID_READ_MUTATION_KEYS[surface as HybridReadOutputSurface].filter((key) => requests(options[key]));
+  const typedSources = ANNOTATION_SURFACES.has(surface) ? ANNOTATION_TYPED_SOURCES : {};
+  return HYBRID_READ_MUTATION_KEYS[surface as HybridReadOutputSurface].filter((key) => (typedSources[key] ?? requests)(options[key]));
 }
+
+/** Hybrid surfaces whose handlers select a text source by the annotation input rules below. */
+const ANNOTATION_SURFACES: ReadonlySet<string> = new Set(["comments", "notes", "learnings"]);
+
+/**
+ * Annotation text sources the comments, notes and learnings handlers select by
+ * type, not presence: `stdin` only when literally true and `file` only as a path
+ * string. Any other scalar leaves the call a listing, so admission and
+ * finalization judge it a read (Codex review round 21 of PR #1815). A list value
+ * comes only from an extension that declared the flag as a list, whose handler
+ * reads that list its own way, so a kept entry still counts (pm-2nwcgg).
+ */
+const ANNOTATION_TYPED_SOURCES: Readonly<Record<string, (value: unknown) => boolean>> = {
+  stdin: (value) => (Array.isArray(value) ? requestsMutation(value) : value === true),
+  file: (value) => (Array.isArray(value) ? requestsMutation(value) : typeof value === "string"),
+};
 
 /**
  * The mutation options a `files` call runs, by the branch the handler takes: a
@@ -755,18 +772,20 @@ export function readCliLifecycleWriteFlag(options: Readonly<Record<string, unkno
  * ({@link annotationPositionalMutationOptions}), a lifecycle write flag in
  * every spelling the `package`/`extension` handlers accept, and the bare
  * `files` command's linked-file branch, since its handler never reads
- * `discover` or `lookupPath`. Keys the CLI recorded as the handler's
- * post-synchronization options (a key an override omitted stays in Commander)
- * sit beneath the caller's own. CLI admission (on the typed invocation and
+ * `discover` or `lookupPath`. The options the CLI recorded as the handler's
+ * post-synchronization view replace the caller's own: they keep a key an
+ * override omitted (it stays in Commander), and a lifecycle handler reads an
+ * ancestor command's value of a flag over the leaf's, as Commander's
+ * `optsWithGlobals()` merges them. CLI admission (on the typed invocation and
  * after each parser-override pass) and CLI output finalization both call
  * this, so they judge one invocation alike, including options an extension
  * override supplied.
  */
 export function cliReadOutputOptions(commandPath: string, options: Readonly<Record<string, unknown>>, positionalArgs: readonly unknown[]): Record<string, unknown> {
   const operation = resolvePmHistoryOperation(commandPath.trim().toLowerCase());
-  // The options the handler receives after Commander synchronization, beneath the override's own keys.
+  // The options the handler reads after Commander synchronization, which is what dispatch runs with (Rule 1).
   const handler: unknown = Reflect.get(options, CLI_HANDLER_READ_OPTIONS);
-  const received = { ...(isRecord(handler) ? handler : {}), ...options };
+  const received = { ...options, ...(isRecord(handler) ? handler : {}) };
   return {
     ...received,
     ...(CLI_LIFECYCLE_ROOTS.has(operation.split(" ")[0]!)
@@ -785,13 +804,18 @@ const READ_OUTPUT_DECLARATION_DOC = "https://github.com/unbraind/pm-cli/blob/mai
  * declares no `read_output` (GH-1814). The message stays as short as the core
  * refusal; `details` tells the agent the command belongs to a package and tells
  * the package author the one-line remedy, so neither has to guess whether the
- * command really mutates or only lacks its read declaration.
+ * command really mutates or only lacks its read declaration. An importer's or
+ * exporter's command cannot declare `read_output` (registerImporter and
+ * registerExporter accept none), so its remedy is to drop the controls or to
+ * expose the rows through a separate registerCommand read command (Codex review
+ * round 21 of PR #1815).
  */
 function undeclaredExtensionReadSurface(
   extension: { command: string; name: string; source_package?: string },
   present: readonly string[],
 ): PmCliError {
   const owner = extension.source_package ?? extension.name;
+  const importExport = isActiveImportExportCommand(extension.command);
   return new PmCliError(
     `Universal output controls apply only to read commands; extension command ${extension.command} (${owner}) declares no read_output.`,
     EXIT_CODE.USAGE,
@@ -803,9 +827,14 @@ function undeclaredExtensionReadSurface(
         extension: extension.name,
         extension_package: extension.source_package ?? null,
         declared_read_output: false,
-        author_recovery: `If ${extension.command} only reads, declare read_output on its command registration, for example read_output: { row_keys: ["items"] } naming its row collections (an empty row_keys list declares a singleton result). See ${READ_OUTPUT_DECLARATION_DOC}.`,
+        ...(importExport ? { import_export_command: true } : {}),
+        author_recovery: importExport
+          ? `${extension.command} is an importer or exporter command, and registerImporter and registerExporter accept no read_output. To offer its rows to universal output controls, expose them through a separate registerCommand command that declares read_output. See ${READ_OUTPUT_DECLARATION_DOC}.`
+          : `If ${extension.command} only reads, declare read_output on its command registration, for example read_output: { row_keys: ["items"] } naming its row collections (an empty row_keys list declares a singleton result). See ${READ_OUTPUT_DECLARATION_DOC}.`,
       },
-      required: "Drop the universal output controls. If the command only reads, its package must declare read_output on the command registration.",
+      required: importExport
+        ? "Drop the universal output controls: an importer or exporter command cannot declare read_output."
+        : "Drop the universal output controls. If the command only reads, its package must declare read_output on the command registration.",
       why: "Universal output controls shape a read's rows; an extension command becomes a read surface only by declaring read_output, so pm cannot tell a read from a write without it.",
     },
   );
