@@ -14,7 +14,7 @@ import { decodeQueryCursorEnvelope, encodeQueryCursor } from "./pagination.js";
 import {
   applyReadOutputDimensions,
   decodeReadOutputContinuationCursor,
-  hybridReadMutationOptions,
+  readOutputMutationOptions,
   isReadResultOmittedForBudget,
   resolveReadOutputSurface,
   stabilizeReadOutputReceiptEstimates,
@@ -1447,7 +1447,8 @@ export function attachReadOutputContracts(
   }
   // A call that writes (package manage --fix-managed-state, comments --add) is a mutation receipt, never
   // paged as a read: admission refuses its cursor's replay, by the same predicate (pm-bmov36).
-  if (nativeSurface !== undefined && hybridReadMutationOptions(nativeSurface, dispatchedReadOptions(normalizedCommand, options, nativeHandlerRuns(normalizedCommand, options))).length > 0) {
+  const nativeHandler = nativeHandlerRuns(normalizedCommand, options);
+  if (nativeSurface !== undefined && readOutputMutationOptions(nativeSurface, dispatchedReadOptions(normalizedCommand, options, nativeHandler), nativeHandler).length > 0) {
     return hybridMutationReceipt(result, disclosedResult as Record<string, unknown>);
   }
   const surface = command ?? "";

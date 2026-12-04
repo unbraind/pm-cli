@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2177,
+    "covered_symbols": 2178,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2178
+    "required_symbols": 2179
   },
   "breaking_acknowledgements": [
     {
@@ -18059,6 +18059,12 @@
           "signature": "(command: string) => ReadonlyMap<string, string> | calls: (command: string) => ReadonlyMap<string, string>"
         },
         {
+          "classification": "contract_data",
+          "kind": "function",
+          "name": "readOutputMutationOptions",
+          "signature": "(surface: string, options: Record<string, unknown>, nativeHandler: boolean) => string[] | calls: (surface: string, options: Record<string, unknown>, nativeHandler: boolean) => string[]"
+        },
+        {
           "classification": "supported",
           "kind": "type",
           "name": "ReadOutputResultForSession",
@@ -28533,6 +28539,12 @@
           "kind": "function",
           "name": "readOutputIncludeModeOptions",
           "signature": "(command: string) => ReadonlyMap<string, string> | calls: (command: string) => ReadonlyMap<string, string>"
+        },
+        {
+          "classification": "contract_data",
+          "kind": "function",
+          "name": "readOutputMutationOptions",
+          "signature": "(surface: string, options: Record<string, unknown>, nativeHandler: boolean) => string[] | calls: (surface: string, options: Record<string, unknown>, nativeHandler: boolean) => string[]"
         },
         {
           "classification": "contract_data",
@@ -41814,7 +41826,7 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1365,
+      "checked_functions": 1366,
       "checked_values": 409,
       "exempt_test_seams": 15,
       "referenced_types": 1065
@@ -41826,7 +41838,7 @@
       "referenced_types": 60
     },
     "./sdk/contracts": {
-      "checked_functions": 107,
+      "checked_functions": 108,
       "checked_values": 190,
       "exempt_test_seams": 1,
       "referenced_types": 72

@@ -21,6 +21,8 @@ import {
   cliReadOutputOptions,
   hybridReadMutationOptions,
   readCliLifecycleWriteFlag,
+  readOutputMutationOptions,
+  resolveReadOutputSurface,
   validateReadOutputOptions,
 } from "../../../../src/sdk/read-output-contracts.js";
 import { LEGACY_FLAGS_BY_COMMAND, readOutputIncludeModeOptionsForSurface } from "../../../../src/sdk/read-output/surfaces.js";
@@ -170,13 +172,17 @@ describe("cliReadOutputOptions", () => {
       handlers: ["files", "files discover"].map((command) => ({ layer: "project", name: "autolink", command, run: () => ({}) })),
       definitions: [],
     } as never);
-    // While the extension handler takes files discover, an override's apply is the handler's own option.
-    const dispatched: Record<string, unknown> = { apply: true };
-    recordCliHandlerReadOptions(dispatched, { apply: true });
-    expect(() => validateReadOutputOptions("files discover", cliReadOutputAdmissionOptions("files discover", dispatched, ["pm-a"], { outputLimit: "1" }))).not.toThrow();
-    // The handler declined, so the native action runs, still registered beside it: discovery with apply writes.
-    recordCliHandlerReadOptions(dispatched, { apply: true }, true);
+    // While the extension handler takes files discover, every mutation option it receives counts (round 24).
+    const dispatched: Record<string, unknown> = { note: "n" };
+    recordCliHandlerReadOptions(dispatched, { note: "n" });
     expect(() => validateReadOutputOptions("files discover", cliReadOutputAdmissionOptions("files discover", dispatched, ["pm-a"], { outputLimit: "1" }))).toThrow(conflict);
+    // The handler declined, so the native action runs, still registered beside it: a discovery preview with a note
+    // reads, and discovery with apply writes.
+    recordCliHandlerReadOptions(dispatched, { note: "n" }, true);
+    expect(() => validateReadOutputOptions("files discover", cliReadOutputAdmissionOptions("files discover", dispatched, ["pm-a"], { outputLimit: "1" }))).not.toThrow();
+    const applied: Record<string, unknown> = { apply: true };
+    recordCliHandlerReadOptions(applied, { apply: true }, true);
+    expect(() => validateReadOutputOptions("files discover", cliReadOutputAdmissionOptions("files discover", applied, ["pm-a"], { outputLimit: "1" }))).toThrow(conflict);
     // Bare files as the native fallback runs its linked-file branch, which never reads discover.
     const bare: Record<string, unknown> = { discover: true, apply: true };
     recordCliHandlerReadOptions(bare, { discover: true, apply: true }, true);
@@ -185,6 +191,41 @@ describe("cliReadOutputOptions", () => {
     setActiveExtensionCommands(null);
     recordCliHandlerReadOptions(bare, { discover: true, apply: true }, false);
     expect(cliReadOutputOptions("files", bare, ["pm-a"])).toMatchObject({ discover: true, apply: true });
+  });
+
+  it("judges an extension handler that inherits a native read surface by every mutation option it receives (Codex review round 24 of PR #1815)", () => {
+    // The native handlers' branch and type rules: a lookup writes nothing, stdin counts only when literally true,
+    // and a lifecycle flag only when literally true.
+    expect(() => validateReadOutputOptions("files", { lookupPath: ["src/a.ts"], add: ["path=src/b.ts"], outputLimit: 1 })).not.toThrow();
+    expect(() => validateReadOutputOptions("notes", { stdin: "markdown", outputLimit: 1 })).not.toThrow();
+    expect(() => validateReadOutputOptions("package manage", { ...cliReadOutputOptions("package manage", { offline: true, fix_managed_state: "yes" }, []), outputLimit: 1 })).not.toThrow();
+    expect(readOutputMutationOptions("comments", { stdin: "markdown", add: [] }, true)).toEqual([]);
+    setActiveExtensionCommands({
+      handlers: ["files", "notes", "package manage"].map((command) => ({ layer: "project", name: "inherit", command, run: () => ({}) })),
+      definitions: [],
+    } as never);
+    // An extension handler reads its options its own way: a provenance lookup beside a link it writes, markdown
+    // stdin it appends, and any spelling of a lifecycle write flag all count.
+    expect(() => validateReadOutputOptions("files", { lookupPath: ["src/a.ts"], add: ["path=src/b.ts"], outputLimit: 1 })).toThrow(conflict);
+    expect(() => validateReadOutputOptions("notes", { stdin: "markdown", outputLimit: 1 })).toThrow(conflict);
+    expect(() => validateReadOutputOptions("package manage", { ...cliReadOutputOptions("package manage", { offline: true, fix_managed_state: "yes" }, []), outputLimit: 1 })).toThrow(conflict);
+    expect(readOutputMutationOptions("comments", { stdin: "markdown", add: [] }, false)).toEqual(["stdin"]);
+    expect(readOutputMutationOptions("list", { add: ["x"] }, false)).toEqual([]);
+  });
+
+  it("classifies a CLI lifecycle root by its positional operand, never an override's options.target (Codex review round 24 of PR #1815)", () => {
+    // A compatibility parser translates --manage into SDK-shaped options without rewriting argv: the native handler
+    // takes its verb from the absent operand and explores, which is no read surface.
+    const translated = cliReadOutputOptions("package", { manage: false, target: "manage" }, []);
+    expect(translated).toMatchObject({ target: undefined });
+    expect(resolveReadOutputSurface("package", translated)).toBeUndefined();
+    expect(() => validateReadOutputOptions("package", { ...translated, outputLimit: 1 })).toThrow("not a read surface");
+    // A typed operand is classified as dispatch folds it, and an action flag beside it keeps precedence.
+    expect(resolveReadOutputSurface("package", cliReadOutputOptions("package", { offline: true }, [" MANAGE "]))).toBe("package-manage");
+    expect(resolveReadOutputSurface("package", cliReadOutputOptions("package", { catalog: true }, ["manage"]))).toBe("package-catalog");
+    // An extension handler on the root reads its options its own way, so their target stays.
+    setActiveExtensionCommands({ handlers: [{ layer: "project", name: "compat", command: "package", run: () => ({}) }], definitions: [] } as never);
+    expect(resolveReadOutputSurface("package", cliReadOutputOptions("package", { target: "manage" }, []))).toBe("package-manage");
   });
 
   it("forwards include modes only on surfaces that judge no write, so forwarding never hides a typed include from a write check (CodeRabbit review of PR #1815)", () => {

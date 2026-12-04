@@ -576,6 +576,22 @@ export function hybridReadMutationOptions(surface: string, options: Record<strin
   return HYBRID_READ_MUTATION_KEYS[surface as HybridReadOutputSurface].filter((key) => (typedSources[key] ?? requests)(options[key]));
 }
 
+/**
+ * The mutation options a call carries as the handler that runs it reads them.
+ * The branch and type rules {@link hybridReadMutationOptions} applies (a lookup
+ * writes nothing, only discovery consumes `apply`, `stdin` counts only when
+ * literally true, a lifecycle flag only when literally `true`) describe the
+ * native handlers. An extension handler that inherits a native read surface
+ * reads its options its own way, so every mutation option it receives that asks
+ * for a write counts (Codex review round 24 of PR #1815). Admission and
+ * finalization both call this, so they judge one call alike.
+ */
+export function readOutputMutationOptions(surface: string, options: Record<string, unknown>, nativeHandler: boolean): string[] {
+  if (nativeHandler) return hybridReadMutationOptions(surface, options);
+  if (!Object.hasOwn(HYBRID_READ_MUTATION_KEYS, surface)) return [];
+  return HYBRID_READ_MUTATION_KEYS[surface as HybridReadOutputSurface].filter((key) => requestsMutation(options[key]));
+}
+
 /** Hybrid surfaces whose handlers select a text source by the annotation input rules below. */
 const ANNOTATION_SURFACES: ReadonlySet<string> = new Set(["comments", "notes", "learnings"]);
 
@@ -766,6 +782,18 @@ export function readCliLifecycleWriteFlag(options: Readonly<Record<string, unkno
   return CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS[flag].some((key) => options[key] === true);
 }
 
+/**
+ * A CLI lifecycle invocation's write flags under their camelCase names. The
+ * native handlers select a flag only when one of its spellings holds a literal
+ * `true`; an extension handler on the path reads its options its own way, so
+ * any spelling that asks for a write counts (Codex review round 24 of PR #1815).
+ */
+function cliLifecycleWriteFlags(received: Readonly<Record<string, unknown>>, nativeHandler: boolean): { fixManagedState: boolean; install: boolean } {
+  const requested = (flag: keyof typeof CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS): boolean =>
+    nativeHandler ? readCliLifecycleWriteFlag(received, flag) : CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS[flag].some((key) => requestsMutation(received[key]));
+  return { fixManagedState: requested("fixManagedState"), install: requested("install") };
+}
+
 /** The universal output controls a CLI invocation types, by the option key Commander delivers them under. */
 const CLI_TYPED_OUTPUT_CONTROL_KEYS = [
   "outputInclude",
@@ -817,14 +845,16 @@ export function cliReadOutputOptions(commandPath: string, options: Readonly<Reco
   // The options the handler reads after Commander synchronization, which is what dispatch runs with (Rule 1).
   const handler: unknown = Reflect.get(options, CLI_HANDLER_READ_OPTIONS);
   const received = { ...options, ...(isRecord(handler) ? handler : {}) };
+  const nativeHandler = nativeHandlerRuns(operation, options);
   return {
     ...received,
-    ...(CLI_LIFECYCLE_ROOTS.has(operation.split(" ")[0]!)
-      ? { fixManagedState: readCliLifecycleWriteFlag(received, "fixManagedState"), install: readCliLifecycleWriteFlag(received, "install") }
-      : {}),
+    ...(CLI_LIFECYCLE_ROOTS.has(operation.split(" ")[0]!) ? cliLifecycleWriteFlags(received, nativeHandler) : {}),
+    // The native lifecycle root handler takes its verb from the positional operand, never from an options.target an
+    // override supplies, so the root is classified by that operand, absent included (Codex review round 24 of PR #1815).
+    ...(CLI_LIFECYCLE_ROOTS.has(operation) && nativeHandler ? { target: typeof positionalArgs[0] === "string" ? positionalArgs[0] : undefined } : {}),
     // Bare files runs its linked-file branch only in the native handler; an extension handler on the path reads
     // discover and apply its own way, so they stay (Codex review round 22 of PR #1815).
-    ...(operation === "files" && nativeHandlerRuns(operation, options) ? { discover: undefined, lookupPath: undefined } : {}),
+    ...(operation === "files" && nativeHandler ? { discover: undefined, lookupPath: undefined } : {}),
     ...annotationPositionalMutationOptions(commandPath, positionalArgs),
   };
 }
@@ -903,14 +933,9 @@ export function validateReadOutputOptions(
     );
   }
   // A dashed lifecycle alias is guarded with its verb applied, as the dispatched call is.
-  const mutationOptions = hybridReadMutationOptions(
-    normalizedCommand,
-    dispatchedReadOptions(
-      resolvePmHistoryOperation(command.trim().toLowerCase()),
-      options,
-      nativeHandlerRuns(resolvePmHistoryOperation(command.trim().toLowerCase()), options),
-    ),
-  );
+  const operation = resolvePmHistoryOperation(command.trim().toLowerCase());
+  const nativeHandler = nativeHandlerRuns(operation, options);
+  const mutationOptions = readOutputMutationOptions(normalizedCommand, dispatchedReadOptions(operation, options, nativeHandler), nativeHandler);
   if (mutationOptions.length > 0) {
     throw readOutputMutationConflict(normalizedCommand as HybridReadOutputSurface, options, mutationOptions);
   }

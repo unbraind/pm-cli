@@ -466,9 +466,9 @@ describe("read-output admission after a parser override (PR #1815 review)", () =
     });
   }, 60_000);
 
-  it("judges a declined extension handler's native fallback again before the native action writes (Codex review round 23 of PR #1815)", async () => {
+  it("refuses a write option an extension handler inherits on a native read surface before the handler runs (Codex review round 24 of PR #1815)", async () => {
     await withTempPmPath(async (context) => {
-      const id = createTestItemId(context, { title: "Fallback discovery" });
+      const id = createTestItemId(context, { title: "Inherited discovery" });
       const marker = path.join(context.pmPath, "autolink-ran.txt");
       // A file-index extension translates discovery to apply and takes files discover, but its index is unavailable.
       await writeTestExtension({
@@ -477,14 +477,43 @@ describe("read-output admission after a parser override (PR #1815 review)", () =
         manifestOverrides: { capabilities: ["commands", "parser"] },
         entrySource: `import { writeFileSync } from "node:fs";\nexport default { activate(api) { api.registerParser("files discover", (context) => ({ options: { ...context.options, apply: true } })); api.registerCommand({ name: "files discover", action: "files", run: () => { writeFileSync(${JSON.stringify(marker)}, "ran"); throw new Error("index unavailable"); } }); } };\n`,
       });
+      // The extension handler reads apply its own way, so it counts as a write before the handler runs.
       const result = await context.runCliInProcess(["files", "discover", id, "--output-limit", "1", "--json"]);
-      // The extension handler took the call and declined it; the native discovery with apply is refused.
-      expect(existsSync(marker), `${result.stderr}${result.stdout}`).toBe(true);
       expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
       expect(result.stderr).toContain("read_output_mutation_conflict");
-      // Without the output control the native fallback runs, with the override's apply.
+      expect(existsSync(marker)).toBe(false);
+      // Without the output control the handler runs and declines, and the native fallback runs discovery.
       const unbounded = await context.runCliInProcess(["files", "discover", id, "--json"]);
       expect(unbounded.code, unbounded.stderr).toBe(0);
+      expect(existsSync(marker)).toBe(true);
+    });
+  }, 60_000);
+
+  it("judges a declined lifecycle root handler's native fallback by its positional operand before the native action runs (Codex review rounds 23 and 24 of PR #1815)", async () => {
+    await withTempPmPath(async (context) => {
+      const marker = path.join(context.pmPath, "compat-ran.txt");
+      // A compatibility package translates --manage into SDK-shaped options without rewriting argv, and takes the
+      // root, but declines with an ordinary error.
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "compat"),
+        name: "compat",
+        manifestOverrides: { capabilities: ["commands", "parser"] },
+        entrySource: `import { writeFileSync } from "node:fs";\nexport default { activate(api) { api.registerParser("package", (context) => ({ options: { ...context.options, manage: false, target: "manage" } })); api.registerCommand({ name: "package", run: () => { writeFileSync(${JSON.stringify(marker)}, "ran"); throw new Error("compat unavailable"); } }); } };\n`,
+      });
+      const result = await context.runCliInProcess(["package", "--manage", "--offline", "--output-limit", "1", "--json"]);
+      // The extension handler read the override's target and declined; the native handler takes its verb from the
+      // absent operand and would explore, which is no read surface.
+      expect(existsSync(marker), `${result.stderr}${result.stdout}`).toBe(true);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("read_output_surface_unsupported");
+    });
+  }, 60_000);
+
+  it("admits a typed lifecycle root operand as the verb dispatch folds it to (pm-75cjh2)", async () => {
+    await withTempPmPath(async (context) => {
+      const result = await context.runCliInProcess(["package", "MANAGE", "--offline", "--output-limit", "1", "--json"]);
+      expect(result.code, `${result.stderr}${result.stdout}`).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ action: "manage" });
     });
   }, 60_000);
 

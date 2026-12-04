@@ -53,7 +53,7 @@ describe("positional annotation receipts (pm-bmov36)", () => {
     expect(files.next_cursor).toBeUndefined();
   });
 
-  it("finalizes a declined extension handler's native discovery as a receipt (Codex review round 23 of PR #1815)", () => {
+  it("finalizes a declined extension handler's native discovery by the native branch rules (Codex review rounds 23 and 24 of PR #1815)", () => {
     const linked = { id: "pm-a", files: Array.from({ length: 60 }, (_, index) => ({ path: `src/${"p".repeat(1500)}-${index}.ts`, scope: "project" })) };
     const discover = (options: Record<string, unknown>): { files: unknown[]; next_cursor?: string } => {
       setActiveCommandContext({ command: "files discover", args: ["pm-a"], options, pm_root: "/nonexistent-pm-root" });
@@ -61,13 +61,20 @@ describe("positional annotation receipts (pm-bmov36)", () => {
     };
     setActiveExtensionCommands({ overrides: [], handlers: [{ layer: "project", name: "autolink", command: "files discover", run: () => ({}) }] } as never);
     try {
-      // While the extension handler takes the path, its apply is its own option, and its rows page.
-      expect(typeof discover({ apply: true }).next_cursor).toBe("string");
-      // It declined, and the native discovery with apply ran: the write receipt is delivered whole.
-      const fallback: Record<string, unknown> = { apply: true };
-      Reflect.set(fallback, Symbol.for("pm.cliNativeHandlerRuns"), true);
-      expect(discover(fallback).files).toHaveLength(60);
-      expect(discover(fallback).next_cursor).toBeUndefined();
+      // While the extension handler takes the path, every mutation option it receives counts: its note is a write
+      // receipt, delivered whole.
+      expect(discover({ note: "n" }).files).toHaveLength(60);
+      expect(discover({ note: "n" }).next_cursor).toBeUndefined();
+      // So is an apply it reads without discovery, which the native linked-file branch would ignore (round 24).
+      expect(discover({ apply: true }).next_cursor).toBeUndefined();
+      // It declined, and the native discovery ran as a preview (a note without apply): its rows page as a read.
+      const preview: Record<string, unknown> = { note: "n" };
+      Reflect.set(preview, Symbol.for("pm.cliNativeHandlerRuns"), true);
+      expect(typeof discover(preview).next_cursor).toBe("string");
+      // The native discovery with apply wrote: the receipt is delivered whole.
+      const applied: Record<string, unknown> = { apply: true };
+      Reflect.set(applied, Symbol.for("pm.cliNativeHandlerRuns"), true);
+      expect(discover(applied).next_cursor).toBeUndefined();
     } finally {
       setActiveExtensionCommands(null);
     }
