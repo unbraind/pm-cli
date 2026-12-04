@@ -2,11 +2,13 @@ id: pm-pxa8vw
 title: "TOON output writes an object key containing a colon unquoted, so the strict decoder rejects the document"
 description: "The built-in TOON object renderer (renderToonObjectEntry in src/core/output/output.ts) writes each key verbatim. A key the TOON grammar requires quoted, such as one containing a colon (a URL or path used as an object-map key), is emitted bare: {links: {'https://example.test/a': {ok: true}}} renders as 'https://example.test/a:', and @toon-format/toon decode fails with 'Over-indented line'. The canonical encoder quotes the same key. Pre-existing since the bootstrap renderer; surfaced by Codex review round 37 of PR #1815 while declared keyed row collections were being made to render in TOON."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: defect,output,read-output,toon
 created_at: "2026-12-04T17:08:35.226Z"
-updated_at: "2026-12-04T17:21:08.154Z"
+updated_at: "2026-12-04T19:30:48.371Z"
+closed_at: "2026-12-04T19:30:48.308Z"
+completed_at: "2026-12-04T19:30:48.308Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "A round-trip spec decodes built-in TOON output for object keys containing colons, spaces, quotes and leading dashes, and gets the source value back"
@@ -14,9 +16,26 @@ parent: pm-doxj
 risk: medium
 confidence: high
 severity: medium
-expected_result: "Every key the TOON renderer writes decodes back to the same key: keys that need quoting under the TOON grammar are quoted exactly as the canonical encoder quotes them, at any depth and in table headers."
-actual_result: A key containing a colon is written bare and the strict decoder rejects the whole document (Over-indented line).
+resolution: "renderToonKey in src/core/output/output.ts spells every key the built-in renderer writes itself (scalar, empty array, empty object and nested object entries). A key matching the encoder's bare-key rule ([A-Za-z_][\\w.]*, ASCII, no Unicode case folding) stays bare; every other key takes the canonical encoder's own quoted, escaped spelling from encode({ [key]: null }), so quoting is never re-implemented. Array and table entries already went through the encoder. Reached a new path in PR #1815 when round 37 kept an empty declared row (Codex review round 38: events[2] written bare read as an array header)."
+expected_result: "Every key the TOON renderer writes decodes back to the same key under the strict decoder, at any depth"
+actual_result: "decode(renderToonValue) returns the source value for 16 key spellings x 8 shapes at root and nested; the rendered text is byte-identical to encode() for each key; a continuation row keyed events[2] decodes as {} when its fields compact away and with its field when they do not"
 component: core/output
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-bmov36,discovered_from,"2026-12-04T17:08:35.226Z","harness:claude-code","cli:create:dep",detected
+files[2]{path,scope}:
+  src/core/output/output.ts,project
+  tests/unit/core/output/toon-key-spelling.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/core/output/toon-key-spelling.spec.ts,project,"harness:claude-code","2026-12-04T19:12:32.976Z",local_mutation,feat/extension-read-surface-remedy
+docs[1]{path,scope}:
+  docs/SDK.md,project
+close_reason: "The built-in TOON renderer spells every key as the canonical encoder does, so URL, colon, bracket and other non-bare keys decode back"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-pxa8vw
+  gate_id: toon-key-round-trip
+  negative_control: tests/unit/core/output/toon-key-spelling.spec.ts round-trips 16 key spellings across eight value shapes through the strict @toon-format/toon decoder and pins byte equality with the canonical encoder; making renderToonKey return the raw key fails all four specs
+  local_checks[1]: node scripts/run-tests.mjs test tests/unit/core/output/toon-key-spelling.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""

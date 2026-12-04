@@ -259,6 +259,21 @@ function isNestedTableCandidateBounded(
   return rows.length * columns.size <= presentCells * 2;
 }
 
+/** A key the TOON grammar reads bare; the canonical encoder's own rule, written without the `i` flag. */
+const BARE_TOON_KEY = /^[A-Za-z_][\w.]*$/u;
+const TOON_NULL_ENTRY_SUFFIX = ": null";
+
+/**
+ * Spell an object key as the canonical TOON encoder does (pm-pxa8vw): a key
+ * the grammar reads bare stays bare, and every other key (a colon, bracket,
+ * space, quote or leading dash) takes the encoder's own quoted, escaped form,
+ * so the strict decoder reads the same key back.
+ */
+function renderToonKey(key: string): string {
+  if (BARE_TOON_KEY.test(key)) return key;
+  return encodeToon({ [key]: null }).slice(0, -TOON_NULL_ENTRY_SUFFIX.length);
+}
+
 /** Render one object field while preserving nested and tabular TOON structure. */
 function renderToonObjectEntry(
   key: string,
@@ -267,13 +282,14 @@ function renderToonObjectEntry(
   allowNestedTable: boolean,
 ): string {
   const indent = "  ".repeat(depth);
+  const spelledKey = renderToonKey(key);
   if (!isPlainObject(entry) && !Array.isArray(entry)) {
-    return `${indent}${key}: ${renderScalar(entry)}`;
+    return `${indent}${spelledKey}: ${renderScalar(entry)}`;
   }
   const receipt = key === "omission_receipt" ? renderToonOmissionReceipt(entry, depth) : undefined;
   if (receipt !== undefined) return receipt;
   if (Array.isArray(entry)) {
-    if (entry.length === 0) return `${indent}${key}: []`;
+    if (entry.length === 0) return `${indent}${spelledKey}: []`;
     const expanded = indentToon(encodeToon({ [key]: entry }), depth);
     if (
       allowNestedTable &&
@@ -300,9 +316,9 @@ function renderToonObjectEntry(
   // An empty object is a bare `key:`, as the TOON encoder writes it: `key: {}` decodes as the string "{}" (Codex
   // review round 37 of PR #1815).
   if (isPlainObject(entry) && Object.keys(entry).length === 0) {
-    return `${indent}${key}:`;
+    return `${indent}${spelledKey}:`;
   }
-  return `${indent}${key}:\n${renderToonValue(entry, depth + 1)}`;
+  return `${indent}${spelledKey}:\n${renderToonValue(entry, depth + 1)}`;
 }
 
 /**

@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- TOON output writes an object key containing a colon unquoted, so the strict decoder rejects the document ([pm-pxa8vw](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-pxa8vw.toon))
 - A row contract keeps declaring a collection that --output-include projected away, so row_kind, row_keys and jq_selector describe rows the envelope does not contain ([pm-obaoqg](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-obaoqg.toon))
 - runAction, MCP and PmClient.packageManage refuse read-output controls on the package-manage alias that the CLI honors, because alias resolution reduces it to the package root first ([pm-bmov36](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-bmov36.toon))
 - GH-1814: extension read-surface refusals should name the read_output remedy for package authors ([pm-gh1814](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1814.toon))

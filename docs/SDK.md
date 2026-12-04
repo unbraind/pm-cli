@@ -2656,7 +2656,9 @@ lean JSON delivers the same page as ordinary JSON (an unassigned array slot as
 `null`, as ordinary JSON writes it). TOON keeps the entries of a declared
 object-map collection the same way, in the budget it measures and in the page
 it renders, writing an empty row as a bare `healthy:` that decodes as an empty
-object. The paths are every collection pagination pages, `row_keys` and
+object. Every TOON key is spelled as the canonical encoder spells it: a key the
+grammar cannot read bare (a URL, `events[2]`, a leading dash) is quoted and
+escaped, so the strict decoder reads the same key back. The paths are every collection pagination pages, `row_keys` and
 `continuation_row_keys` alike, in pagination's grammar: a numeric segment
 indexes an array (`groups.0.rows`), and every element of an array such a path
 runs through keeps its position, so the index still addresses the same element. The collections are identified on the result
