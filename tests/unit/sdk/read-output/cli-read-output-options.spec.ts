@@ -324,6 +324,13 @@ describe("cliReadOutputOptions", () => {
       // it as text, runs (Codex review round 39 of PR #1815); an empty files add stays a bounded listing.
       await expect(runAction({ action: "comments", path: context.pmPath, options: { id: "pm-none", add: [], outputLimit: 1 } })).rejects.toMatchObject({ code: "read_output_mutation_conflict" });
       await expect(runAction({ action: "files", path: context.pmPath, options: { id: "pm-none", add: [], outputLimit: 1 } })).rejects.not.toMatchObject({ code: "read_output_mutation_conflict" });
+      // A discovery preview is a read, and a note that is not text is a typed usage error, never the handler's
+      // TypeError, with or without output controls (Codex review round 40 of PR #1815).
+      for (const outputLimit of [1, undefined]) {
+        const call = runAction({ action: "files", path: context.pmPath, options: { id: "pm-none", discover: true, note: [], outputLimit } });
+        await expect(call).rejects.toMatchObject({ exitCode: 2, message: "Files discovery --note must be a string." });
+      }
+      await expect(runAction({ action: "files", path: context.pmPath, options: { id: "pm-none", discover: true, note: null, outputLimit: 1 } })).rejects.toMatchObject({ exitCode: 3 });
     });
   }, 60_000);
 
