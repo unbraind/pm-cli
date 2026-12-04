@@ -138,7 +138,7 @@ describe("package manage read output (pm-bmov36)", () => {
 
   it("keeps an online manage cursor valid when only the update-check timestamp moved", () => {
     const row = (checkedAt: string, remote = "1.2.0") => ({ name: "glossary", version: "1.1.0", update_check_status: "update_available", last_update_remote_version: remote, last_update_check_at: checkedAt });
-    const fingerprint = (rows: unknown[]) => readOutputCollectionFingerprint("details.extensions", rows, "package-manage");
+    const fingerprint = (rows: unknown[] | Record<string, unknown>) => readOutputCollectionFingerprint("details.extensions", rows, "package-manage");
     expect(fingerprint([row("2026-12-03T08:00:00Z")])).toBe(fingerprint([row("2026-12-03T09:30:00Z")]));
     // A new remote version, or any other field, still invalidates the cursor.
     expect(fingerprint([row("2026-12-03T08:00:00Z")])).not.toBe(fingerprint([row("2026-12-03T08:00:00Z", "1.3.0")]));
@@ -148,6 +148,12 @@ describe("package manage read output (pm-bmov36)", () => {
     // A projection that delivers only the ignored field is fingerprinted whole, so the cursor fails closed instead of matching every row.
     expect(fingerprint([{ last_update_check_at: "a" }])).not.toBe(fingerprint([{ last_update_check_at: "b" }]));
     expect(fingerprint([{ last_update_check_at: "a" }, { last_update_check_at: "a" }])).toBe(fingerprint([{ last_update_check_at: "a" }, { last_update_check_at: "a" }]));
+    // A keyed collection (an output_format service's map by package name) is normalized entry by entry under its key,
+    // as an array is element by element (Codex review round 35 of PR #1815).
+    expect(fingerprint({ glossary: row("2026-12-03T08:00:00Z") })).toBe(fingerprint({ glossary: row("2026-12-03T09:30:00Z") }));
+    expect(fingerprint({ glossary: row("2026-12-03T08:00:00Z") })).not.toBe(fingerprint({ glossary: row("2026-12-03T08:00:00Z", "1.3.0") }));
+    expect(fingerprint({ glossary: row("a") })).not.toBe(fingerprint({ renamed: row("a") }));
+    expect(fingerprint({ glossary: { last_update_check_at: "a" } })).not.toBe(fingerprint({ glossary: { last_update_check_at: "b" } }));
   });
 
   it("reads lifecycle mutation flags as booleans, as the package handler selects them", () => {
@@ -314,16 +320,35 @@ describe("package manage read output (pm-bmov36)", () => {
     expect(contractFields("package manage", {})).toBe("supported");
     // pm extension manage --fields keeps its path, so it advertises the projection it accepts.
     expect(contractFields("extension manage", {})).toBe("supported");
-    // The lifecycle-root rewrite replaces a contract an output_format service carries; lean JSON keeps the positions of
-    // the rows finalization then pages (Codex review round 34 of PR #1815).
+    // The root form pages the rows a valid contract an output_format service carries declares, as pm package manage
+    // does, and declares only its fields unsupported; lean JSON keeps those rows' positions (Codex review rounds 34 and
+    // 35 of PR #1815).
     const diagnostics = { command: "package-manage", row_kind: "collection", row_keys: ["diagnostics"], fields: "supported", jq_selector: ".diagnostics[]", toon_encoding: "tabular_when_uniform" };
-    const serviced = { ok: true, action: "manage", details: { extensions: [{ name: "a", update_error: null }, { name: "b", update_error: "unreachable" }] }, diagnostics: [{ code: "x" }], row_contract: diagnostics };
-    setActiveExtensionServices({ overrides: [{ layer: "project", name: "diag", service: "output_format", run: () => ({ handled: true, result: serviced }) }] });
-    setActiveCommandContext({ command: "package", args: [], options: { manage: true }, pm_root: "/nonexistent-pm-root" });
+    let carried: unknown = diagnostics;
+    const serviced = () => ({ ok: true, action: "manage", details: { extensions: [{ name: "a", update_error: null }, { name: "b", update_error: "unreachable" }] }, diagnostics: [{ code: null }, { code: "x" }, { code: "y" }], row_contract: carried });
+    setActiveExtensionServices({ overrides: [{ layer: "project", name: "diag", service: "output_format", run: () => ({ handled: true, result: serviced() }) }] });
+    const leanPage = (command: string, options: Record<string, unknown>, include: string) => {
+      setActiveCommandContext({ command, args: [], options, pm_root: "/nonexistent-pm-root" });
+      return JSON.parse(formatOutput(manageResult(), { command, commandOptions: options, json: true, lean: true, outputInclude: include, outputLimit: "2", outputRowContract: true })) as { diagnostics?: unknown[]; details?: { extensions: unknown[] }; row_contract: { row_keys: string[]; fields: string } };
+    };
     try {
-      const lean = JSON.parse(formatOutput(manageResult(), { command: "package", commandOptions: { manage: true }, json: true, lean: true, outputInclude: "details.extensions.update_error", outputLimit: "2", outputRowContract: true })) as { details: { extensions: unknown[] }; row_contract: { row_keys: string[] } };
-      expect(lean.details.extensions).toEqual([{}, { update_error: "unreachable" }]);
-      expect(lean.row_contract.row_keys).toEqual(["details.extensions"]);
+      for (const [command, options, fields] of [["package", { manage: true }, "unsupported"], ["package manage", {}, "supported"]] as const) {
+        const lean = leanPage(command, options, "diagnostics.code");
+        expect(lean.diagnostics, command).toEqual([{}, { code: "x" }]);
+        expect(lean.row_contract.row_keys, command).toEqual(["diagnostics"]);
+        expect(lean.row_contract.fields, command).toBe(fields);
+      }
+      // A carried contract that is not valid is dropped, so the root form falls back to the native package rows.
+      carried = { row_keys: ["diagnostics"] };
+      const native = leanPage("package", { manage: true }, "details.extensions.update_error");
+      expect(native.details?.extensions).toEqual([{}, { update_error: "unreachable" }]);
+      expect(native.row_contract).toMatchObject({ row_keys: ["details.extensions"], fields: "unsupported" });
+      // The root form resolves the rows from the delivered result's action: a service answering --manage with a catalog
+      // result is paged by its packages, in lean JSON too, not by the options' verb.
+      setActiveExtensionServices({ overrides: [{ layer: "project", name: "diag", service: "output_format", run: () => ({ handled: true, result: { ok: true, action: "catalog", details: { packages: [{ name: "a", summary: null }, { name: "b", summary: "s" }, { name: "c", summary: "t" }] } } }) }] });
+      const catalog = leanPage("package", { manage: true }, "details.packages.summary") as unknown as { details: { packages: unknown[] }; row_contract: { row_keys: string[] } };
+      expect(catalog.row_contract.row_keys).toEqual(["details.packages"]);
+      expect(catalog.details.packages).toEqual([{}, { summary: "s" }]);
     } finally {
       setActiveCommandContext(null);
       setActiveExtensionServices(null);

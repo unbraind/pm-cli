@@ -2659,9 +2659,11 @@ drops the facts naming them (a lifecycle result's `action`) keeps them too. An
 extension command's `read_output` decides first, then a valid row contract the
 result already carries (an `output_format` service's declaration), then the
 native declaration, where a dashed lifecycle alias binds the rows of the
-surface it reads (`package-doctor` with `manage: true` binds package-manage's),
-as finalization decides. Only the CLI's own
-lifecycle-root read declares its row fields unsupported; a result an SDK
+surface it reads (`package-doctor` with `doctor: false, manage: true` binds
+package-manage's), as finalization decides. Only the CLI's own
+lifecycle-root read (`pm package --manage`) declares its row fields
+unsupported, and it changes nothing else in the contract that precedence
+selects, so it pages the same rows as `pm package manage`; a result an SDK
 caller prints keeps the field support it declares. SDK query functions continue returning their full typed
 results; lean projection belongs to the CLI presentation boundary.
 

@@ -285,13 +285,29 @@ describe("read-output continuation fingerprints", () => {
       ),
     );
 
+    // A keyed collection holds one row per key, as pagination counts it, so the exclusion applies entry by entry
+    // (Codex review round 35 of PR #1815).
+    expect(
+      readOutputCollectionFingerprint(
+        "checks",
+        { telemetry: { name: "telemetry", details: { queue_entries: 1 } } },
+        "health",
+      ),
+    ).toBe(
+      readOutputCollectionFingerprint(
+        "checks",
+        { telemetry: { name: "telemetry", details: { queue_entries: 2 } } },
+        "health",
+      ),
+    );
+    // A bare check record is two keyed rows, so its nameless details row stays fully fingerprinted.
     expect(
       readOutputCollectionFingerprint(
         "checks",
         { name: "telemetry", details: { queue_entries: 1 } },
         "health",
       ),
-    ).toBe(
+    ).not.toBe(
       readOutputCollectionFingerprint(
         "checks",
         { name: "telemetry", details: { queue_entries: 2 } },

@@ -15,7 +15,7 @@ import { isHostOutputSuppressed } from "./output-control.js";
 import { projectMutationResult } from "./mutation-projection.js";
 import { projectLinkedTestReply } from "./linked-test-projection.js";
 import { attachReadOutputContracts } from "../../sdk/context-intent-contracts.js";
-import { resolveReadRowContract } from "../../sdk/output-projection.js";
+import { isReadRowContract, resolveReadRowContract } from "../../sdk/output-projection.js";
 import { attachOutputTokenAccounting } from "../../sdk/output-token-accounting.js";
 import { propagateContextUsageServingReceipt } from "../../sdk/context-usage.js";
 import {
@@ -1164,7 +1164,9 @@ const LIFECYCLE_READ_ROOTS: ReadonlySet<string> = new Set(["package", "packages"
 function withCliLifecycleRootFields<T>(command: string, result: T): T {
   const root = command.trim().toLowerCase();
   if (!LIFECYCLE_READ_ROOTS.has(root) || !isPlainObject(result)) return result;
-  const contract = resolveReadRowContract(root, result);
+  // Only field support differs on the root form: the rows stay those finalization takes for every spelling, a valid
+  // contract the result carries (an output_format service's declaration) first (Codex review round 35 of PR #1815).
+  const contract = isReadRowContract(result.row_contract) ? result.row_contract : resolveReadRowContract(root, result);
   return contract === undefined ? result : ({ ...result, row_contract: { ...contract, fields: "unsupported" } } as T);
 }
 

@@ -172,12 +172,16 @@ function normalizeReadOutputFingerprintRow(
 }
 
 function normalizeReadOutputFingerprintSnapshot(
-  value: unknown,
+  value: unknown[] | Record<string, unknown>,
   policy: PmReadOutputContinuationFingerprintPolicy,
 ): unknown {
+  // A keyed collection (an object map an output_format service returns) holds one row per key, as an array holds
+  // one per element, so the policy normalizes each entry under its key (Codex review round 35 of PR #1815).
   return Array.isArray(value)
     ? value.map((row) => normalizeReadOutputFingerprintRow(row, policy))
-    : normalizeReadOutputFingerprintRow(value, policy);
+    : Object.fromEntries(
+        Object.entries(value).map(([key, row]) => [key, normalizeReadOutputFingerprintRow(row, policy)]),
+      );
 }
 
 /** Fingerprint the policy-normalized row snapshot so stable evidence changes fail closed. */

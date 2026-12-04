@@ -455,7 +455,8 @@ stable check fails closed. `PM_READ_OUTPUT_CONTINUATION_FINGERPRINT_POLICIES`
 publishes the exact ignored detail fields per dynamic row. The package manager
 (`package-manage`, path `details.extensions`) ignores only each row's
 `last_update_check_at`, which an online read refreshes even when nothing
-changed; installed and remote versions, commits and update verdicts stay
+changed (a keyed collection, such as an `output_format` service's map by
+package name, is normalized entry by entry under its key, like an array); installed and remote versions, commits and update verdicts stay
 fingerprinted when the projected rows carry them, so a real change in a
 delivered field still fails closed. The fingerprint covers the rows as
 projected: a field the projection omits is never fingerprinted, so a change to
