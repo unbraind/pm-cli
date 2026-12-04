@@ -1196,10 +1196,7 @@ export async function runRegisteredCommandForTest(
   if (options.sdk !== undefined && options.sdkFactory !== undefined) {
     throw new TypeError("runRegisteredCommandForTest accepts sdk or sdkFactory, not both");
   }
-  // Trimmed as the SDK resolves an explicit root, so the harness fingerprints the tracker the SDK writes; a blank
-  // root selects none.
-  const pmRoot = (options.pmRoot ?? "").trim();
-  const global = { json: true, quiet: true, noPager: true, ...options.global };
+  const { pmRoot, global } = harnessTrackerSelection(options);
   const registrations = readActivatedFlagRegistrations(commands);
   const handlerOptions = options.options ? { ...options.options } : {};
   const args = options.args ? [...options.args] : [];
@@ -1236,15 +1233,32 @@ export async function runRegisteredCommandForTest(
 }
 
 /**
- * The command SDK native dispatch hands a handler, built on the resolved
- * tracker root (a workspace root redirects into its `.agents/pm`), the root the
- * harness observes, so SDK helpers such as `writeSettingsSection` write the
- * tracker the run is judged on (CodeRabbit review of PR #1815). A blank root
- * selects no tracker and gets no SDK.
+ * The tracker a harness run selects and the global options its handler
+ * receives. `pmRoot` is trimmed as the SDK trims an explicit root and resolved
+ * once as native dispatch resolves it (a workspace root redirects into its
+ * `.agents/pm`), so the SDK, the handler's `context.pm_root` and the
+ * observation name the tracker the run writes; a blank root selects none.
+ * Natively a handler's `context.global` and its `pm_root` always name one
+ * tracker, so a root without a global path runs as `pm --path <root>` does: a
+ * writer the handler hands `context.global` writes the observed tracker,
+ * whatever `PM_PATH` names (CodeRabbit review of PR #1815).
  */
-function buildHarnessCommandSdk(pmRoot: string, command: string): ReturnType<typeof createExtensionCommandSdk> | undefined {
-  if (pmRoot.length === 0) return undefined;
-  const trackerRoot = resolvePmRoot(process.cwd(), pmRoot);
+function harnessTrackerSelection(options: RunRegisteredCommandForTestOptions): { pmRoot: string; global: GlobalOptions } {
+  const requestedRoot = (options.pmRoot ?? "").trim();
+  const global: GlobalOptions = { json: true, quiet: true, noPager: true, ...options.global };
+  if (requestedRoot.length === 0) return { pmRoot: "", global };
+  if (typeof global.path !== "string" || global.path.trim().length === 0) global.path = requestedRoot;
+  return { pmRoot: resolvePmRoot(process.cwd(), requestedRoot), global };
+}
+
+/**
+ * The command SDK native dispatch hands a handler, built on the resolved
+ * tracker root the harness observes, so SDK helpers such as
+ * `writeSettingsSection` write the tracker the run is judged on (CodeRabbit
+ * review of PR #1815). A blank root selects no tracker and gets no SDK.
+ */
+function buildHarnessCommandSdk(trackerRoot: string, command: string): ReturnType<typeof createExtensionCommandSdk> | undefined {
+  if (trackerRoot.length === 0) return undefined;
   return createExtensionCommandSdk(trackerRoot, new PmClient({ pmRoot: trackerRoot }), undefined, command);
 }
 

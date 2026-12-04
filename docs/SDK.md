@@ -3219,9 +3219,13 @@ the rest of `runtime/` (workspace snapshots, a saved graph audit baseline,
 session state), so a cache missing from that list can only hide a reader,
 never report a writer; `findUndeclaredReadSurfaces`
 returns the same findings as data. `pmRoot` is trimmed as the SDK trims an
-explicit root, so a blank one selects no tracker, and the harness fingerprints
-the tracker the SDK resolves it to (a workspace root redirects into its
-`.agents/pm`, which may link to a shared tracker); a run whose `pmRoot` and
+explicit root, so a blank one selects no tracker, and resolved once as native
+dispatch resolves it (a workspace root redirects into its `.agents/pm`, which
+may link to a shared tracker): the handler's `context.pm_root`, the command
+SDK and the fingerprint all use that tracker. A `pmRoot` without a
+`global.path` runs as `pm --path <pmRoot>` does, so the handler's
+`context.global.path` names it and a writer the handler hands `context.global`
+writes the observed tracker, whatever `PM_PATH` names. A run whose `pmRoot` and
 explicit `global.path` resolve to different trackers, before or after the
 handler runs, is unobserved. The harness observes `pmRoot`, or, when a
 test passes none, the tracker an explicit `global.path` or a non-blank

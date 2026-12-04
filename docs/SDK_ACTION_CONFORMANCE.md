@@ -141,8 +141,10 @@ lifecycle spelling as SDK dispatch folds action names (`package_manage` is
 a registered extension command is finalized by the surface admission resolves
 for it, never as the native command it shadows. The warning and the public read-output helpers
 (`validateReadOutputOptions`, `attachReadOutputContracts`) apply the same
-mapping. The CLI-only describe flags (`markdown`, `output`) are published but
-not yet read by the SDK handler; pm-yjjo4l tracks that. Read-output admission therefore sees a
+mapping. The CLI-only describe flags (`markdown`, `output`) and the doctor exit
+flags (`strictExit`, `failOnWarn`, which only set the CLI's exit code) are
+published but not yet read by the SDK handler, so an SDK `package-doctor` call
+that sets either gets the same result as one that omits it; pm-yjjo4l tracks that. Read-output admission therefore sees a
 flat `fixManagedState` beside `outputLimit` and refuses it with
 `read_output_mutation_conflict`
 ([pm-yjjo4l](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-yjjo4l.toon);

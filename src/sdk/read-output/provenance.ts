@@ -18,13 +18,15 @@ export const READ_OUTPUT_INVOCATION_PROVENANCE = Symbol.for(
 export const CLI_HANDLER_READ_OPTIONS = Symbol.for("pm.cliHandlerReadOptions");
 
 /**
- * Private: whether the native handler runs the CLI invocation, recorded when
- * dispatch knows it. An extension handler that fails with an ordinary error
- * declines the call and the native action runs although the handler is still
- * registered, so admission and finalization read the recorded identity over
- * the registry lookup (Codex review round 23 of PR #1815).
+ * Private: whether the native handler runs the call, recorded by the dispatcher
+ * that knows it, which admission and finalization read over the CLI registry
+ * lookup. The CLI records it before a native fallback: an extension handler
+ * that fails with an ordinary error declines the call and the native action
+ * runs although the handler is still registered (Codex review round 23 of PR
+ * #1815). SDK dispatch records it for every action: it runs its own handler for
+ * a native action whatever CLI extension commands are active (round 25).
  */
-export const CLI_NATIVE_HANDLER_RUNS = Symbol.for("pm.cliNativeHandlerRuns");
+export const DISPATCH_NATIVE_HANDLER_RUNS = Symbol.for("pm.dispatchNativeHandlerRuns");
 
 /** Internal evidence that distinguishes caller aliases from forwarded command options. */
 export interface PmReadOutputInvocationProvenance {

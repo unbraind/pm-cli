@@ -509,6 +509,24 @@ describe("read-output admission after a parser override (PR #1815 review)", () =
     });
   }, 60_000);
 
+  it("admits a listing whose parser preset fills an unset annotation index with null, as the native CLI handler lists it (Codex review round 25 of PR #1815)", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Preset listing" });
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "annotation-preset"),
+        name: "annotation-preset",
+        manifestOverrides: { capabilities: ["parser"] },
+        entrySource: "export default { activate(api) { api.registerParser(\"comments\", (context) => ({ options: { ...context.options, edit: context.options.edit ?? null } })); } };\n",
+      });
+      const listed = await context.runCliInProcess(["comments", id, "--output-limit", "1", "--json"]);
+      expect(listed.code, `${listed.stderr}${listed.stdout}`).toBe(0);
+      // A typed edit index is still a write.
+      const edited = await context.runCliInProcess(["comments", id, "--edit", "1", "--add", "x", "--output-limit", "1", "--json"]);
+      expect(edited.code, edited.stdout).toBe(EXIT_CODE.USAGE);
+      expect(edited.stderr).toContain("read_output_mutation_conflict");
+    });
+  }, 60_000);
+
   it("admits a typed lifecycle root operand as the verb dispatch folds it to (pm-75cjh2)", async () => {
     await withTempPmPath(async (context) => {
       const result = await context.runCliInProcess(["package", "MANAGE", "--offline", "--output-limit", "1", "--json"]);

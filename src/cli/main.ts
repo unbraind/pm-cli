@@ -1290,7 +1290,7 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
         // after synchronization, which keep a key the override omitted (a preflight write flag), through its declared
         // view (a lifecycle handler reads an ancestor's value over the leaf's). Admission and finalization judge that
         // view, before anything is written (PR #1815 review).
-        recordCliHandlerReadOptions(commandOptions, cliDispatchHandlerOptions(actionCommand, commandPath));
+        recordCliHandlerReadOptions(commandOptions, cliDispatchHandlerOptions(actionCommand, commandPath, commandOptions));
         admitCliReadOutputOptions(commandPath, commandOptions, commandArgs, typedGlobalOptions);
         setActiveCommandResult(undefined);
         setActiveCommandContext({
@@ -1698,7 +1698,7 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     syncCommanderActionOptions(actionCommand, commandOptions);
     // A preflight override may add a write the mutation-only gates below act on (the item_format pin), so the
     // synchronized view is judged before them (Codex review round 19 of PR #1815).
-    recordCliHandlerReadOptions(commandOptions, cliDispatchHandlerOptions(actionCommand, commandPath));
+    recordCliHandlerReadOptions(commandOptions, cliDispatchHandlerOptions(actionCommand, commandPath, commandOptions));
     admitCliReadOutputOptions(commandPath, commandOptions, commandArgs, rawGlobalOptions);
     const preflightDecision = preflightOverride.decision;
 

@@ -2090,7 +2090,8 @@ console.log(JSON.stringify(payload));`,
     );
 
     // A clean run forwards args/options/pmRoot and merges agent-safe global
-    // defaults (json+quiet+noPager) with the caller's override.
+    // defaults (json+quiet+noPager) with the caller's override. A root without a
+    // global path runs as `pm --path <root>` does, so context.global names it.
     const result = await runRegisteredCommandForTest(activation.commands, {
       command: "greet hello",
       args: ["alice"],
@@ -2103,7 +2104,7 @@ console.log(JSON.stringify(payload));`,
       {
         args: ["alice"],
         options: { loud: true },
-        global: { json: true, quiet: false, noPager: true },
+        global: { json: true, quiet: false, noPager: true, path: "/tmp/example-root" },
         pmRoot: "/tmp/example-root",
       },
     ]);

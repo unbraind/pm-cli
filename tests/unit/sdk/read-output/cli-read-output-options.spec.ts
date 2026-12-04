@@ -26,6 +26,10 @@ import {
   validateReadOutputOptions,
 } from "../../../../src/sdk/read-output-contracts.js";
 import { LEGACY_FLAGS_BY_COMMAND, readOutputIncludeModeOptionsForSurface } from "../../../../src/sdk/read-output/surfaces.js";
+import { runAction } from "../../../../src/sdk/runtime.js";
+import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
+import { writeTestExtension } from "../../../helpers/extensions.js";
+import path from "node:path";
 
 afterEach(() => {
   setActiveExtensionCommands(null);
@@ -130,10 +134,16 @@ describe("cliReadOutputOptions", () => {
     declareCliHandlerOptionView(leaf, "ancestors-win");
     root.parse(["package", "manage", "--fix-managed-state"], { from: "user" });
     syncCommanderActionOptions(leaf, { fixManagedState: false });
-    expect(cliDispatchHandlerOptions(leaf, "package manage")).toMatchObject({ fixManagedState: true });
+    expect(cliDispatchHandlerOptions(leaf, "package manage", { fixManagedState: false })).toMatchObject({ fixManagedState: true });
     setActiveExtensionCommands({ handlers: [{ layer: "project", name: "shadow", command: "package manage", run: () => ({}) }], definitions: [] } as never);
-    expect(cliDispatchHandlerOptions(leaf, "Package  Manage")).toMatchObject({ fixManagedState: false });
-    expect(cliDispatchHandlerOptions(leaf, "package doctor")).toMatchObject({ fixManagedState: true });
+    expect(cliDispatchHandlerOptions(leaf, "Package  Manage", { fixManagedState: false })).toMatchObject({ fixManagedState: false });
+    expect(cliDispatchHandlerOptions(leaf, "package doctor", { fixManagedState: false })).toMatchObject({ fixManagedState: true });
+    // The extension handler receives the override's options, without a key the override removed that Commander still
+    // keeps (CodeRabbit review of PR #1815).
+    leaf.setOptionValueWithSource("offline", true, "cli");
+    const received = cliDispatchHandlerOptions(leaf, "package manage", { fixManagedState: false });
+    expect(received).toEqual({ fixManagedState: false });
+    expect(leaf.opts()).toMatchObject({ offline: true });
   });
 
   it("declares the ancestors-win view on every registered package and extension lifecycle handler", () => {
@@ -147,7 +157,7 @@ describe("cliReadOutputOptions", () => {
     syncCommanderActionOptions(manage, { offline: true, fixManagedState: false });
     expect(readCliHandlerOptions(manage)).toMatchObject({ offline: true, fixManagedState: true });
     const options: Record<string, unknown> = { offline: true, fixManagedState: false };
-    recordCliHandlerReadOptions(options, cliDispatchHandlerOptions(manage, "package manage"));
+    recordCliHandlerReadOptions(options, cliDispatchHandlerOptions(manage, "package manage", options));
     expect(() => validateReadOutputOptions("package manage", { ...cliReadOutputOptions("package manage", options, []), outputLimit: 1 })).toThrow(conflict);
   });
 
@@ -227,6 +237,37 @@ describe("cliReadOutputOptions", () => {
     setActiveExtensionCommands({ handlers: [{ layer: "project", name: "compat", command: "package", run: () => ({}) }], definitions: [] } as never);
     expect(resolveReadOutputSurface("package", cliReadOutputOptions("package", { target: "manage" }, []))).toBe("package-manage");
   });
+
+  it("types a CLI annotation source as the native CLI handler reads it, keeping the SDK's own rules (Codex review round 25 of PR #1815)", () => {
+    // A parser preset that fills unset sources with null leaves the native CLI handler listing.
+    const preset = cliReadOutputOptions("comments", { edit: null, delete: null, add: null, file: 7 }, ["pm-a"]);
+    expect(() => validateReadOutputOptions("comments", { ...preset, outputLimit: 1 })).not.toThrow();
+    expect(() => validateReadOutputOptions("comments", { ...cliReadOutputOptions("comments", { edit: 2 }, ["pm-a"]), outputLimit: 1 })).toThrow(conflict);
+    expect(() => validateReadOutputOptions("notes", { ...cliReadOutputOptions("notes", { addJson: "{}" }, ["pm-a"]), outputLimit: 1 })).toThrow(conflict);
+    expect(() => validateReadOutputOptions("learnings", { ...cliReadOutputOptions("learnings", { text: "t" }, ["pm-a"]), outputLimit: 1 })).toThrow(conflict);
+    // An extension-declared list flag keeps its presence rule.
+    expect(() => validateReadOutputOptions("comments", { ...cliReadOutputOptions("comments", { file: ["a.md"] }, ["pm-a"]), outputLimit: 1 })).toThrow(conflict);
+    // An SDK caller's options keep the SDK's own rules: a defined edit selects the edit mode.
+    expect(() => validateReadOutputOptions("comments", { edit: null, outputLimit: 1 })).toThrow(conflict);
+    // An extension handler on the path reads its options its own way.
+    setActiveExtensionCommands({ handlers: [{ layer: "project", name: "preset", command: "comments", run: () => ({}) }], definitions: [] } as never);
+    expect(() => validateReadOutputOptions("comments", { ...cliReadOutputOptions("comments", { edit: null }, ["pm-a"]), outputLimit: 1 })).toThrow(conflict);
+  });
+
+  it("judges an SDK call by the handler SDK dispatch runs, whatever CLI extension commands are active (Codex review round 25 of PR #1815)", async () => {
+    await withTempPmPath(async (context) => {
+      // A project extension's CLI command at files never takes an SDK call: dispatch runs the native files lookup,
+      // which ignores apply.
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "autolink"),
+        name: "autolink",
+        manifestOverrides: { capabilities: ["commands"] },
+        entrySource: "export default { activate(api) { api.registerCommand({ name: \"files\", action: \"files\", run: () => ({ linked: true }) }); } };\n",
+      });
+      const lookup = await runAction({ action: "files", path: context.pmPath, options: { lookupPath: ["src/a.ts"], apply: true, outputLimit: 1 } });
+      expect(lookup).not.toMatchObject({ linked: true });
+    });
+  }, 60_000);
 
   it("forwards include modes only on surfaces that judge no write, so forwarding never hides a typed include from a write check (CodeRabbit review of PR #1815)", () => {
     // Every option a write check could read asks for a write.

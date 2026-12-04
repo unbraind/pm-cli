@@ -592,6 +592,49 @@ export function readOutputMutationOptions(surface: string, options: Record<strin
   return HYBRID_READ_MUTATION_KEYS[surface as HybridReadOutputSurface].filter((key) => requestsMutation(options[key]));
 }
 
+/** The annotation options the CLI handlers read as text: the `--add` aliases, `--add-json` and `--file`. */
+const CLI_ANNOTATION_TEXT_KEYS = ["add", "text", "body", "comment", "note", "addJson", "file"] as const;
+
+/** The annotation options the CLI handlers read as one-based entry indexes. */
+const CLI_ANNOTATION_INDEX_KEYS = ["edit", "delete"] as const;
+
+/**
+ * A text source (`--add` and its aliases, `--add-json`, `--file`) as the CLI
+ * `comments`, `notes` and `learnings` handlers read it: a string, or nothing.
+ * Their source resolvers and CLI read-output admission and finalization call
+ * this, so a value the handler ignores never counts as a write.
+ */
+export function readCliAnnotationText(options: Readonly<Record<string, unknown>>, key: string): string | undefined {
+  const value = options[key];
+  return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * A one-based entry index (`--edit`, `--delete`) as the CLI `comments`,
+ * `notes` and `learnings` handlers read it: a number, or nothing. Their source
+ * resolvers and CLI read-output admission and finalization call this, so a
+ * parser preset's `edit: null` never counts as a write.
+ */
+export function readCliAnnotationIndex(options: Readonly<Record<string, unknown>>, key: string): number | undefined {
+  const value = options[key];
+  return typeof value === "number" ? value : undefined;
+}
+
+/**
+ * Annotation sources as the native CLI comments, notes and learnings handlers
+ * read them, through the same readers their source resolvers call: text
+ * sources only as strings and entry indexes only as numbers, so a value the
+ * handler ignores (a parser preset's `edit: null`) never counts as a write
+ * (Codex review round 25 of PR #1815). An SDK caller's options keep the SDK's
+ * own rules. A list value, which only an extension-declared list flag
+ * produces, keeps its presence rule (pm-2nwcgg).
+ */
+function cliNativeAnnotationSources(received: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const typed = (keys: readonly string[], read: (options: Readonly<Record<string, unknown>>, key: string) => unknown): Array<[string, unknown]> =>
+    keys.filter((key) => !Array.isArray(received[key])).map((key) => [key, read(received, key)]);
+  return Object.fromEntries([...typed(CLI_ANNOTATION_TEXT_KEYS, readCliAnnotationText), ...typed(CLI_ANNOTATION_INDEX_KEYS, readCliAnnotationIndex)]);
+}
+
 /** Hybrid surfaces whose handlers select a text source by the annotation input rules below. */
 const ANNOTATION_SURFACES: ReadonlySet<string> = new Set(["comments", "notes", "learnings"]);
 
@@ -855,6 +898,7 @@ export function cliReadOutputOptions(commandPath: string, options: Readonly<Reco
     // Bare files runs its linked-file branch only in the native handler; an extension handler on the path reads
     // discover and apply its own way, so they stay (Codex review round 22 of PR #1815).
     ...(operation === "files" && nativeHandler ? { discover: undefined, lookupPath: undefined } : {}),
+    ...(ANNOTATION_SURFACES.has(operation) && nativeHandler ? cliNativeAnnotationSources(received) : {}),
     ...annotationPositionalMutationOptions(commandPath, positionalArgs),
   };
 }

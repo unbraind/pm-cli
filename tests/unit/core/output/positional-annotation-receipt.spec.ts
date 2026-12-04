@@ -69,11 +69,11 @@ describe("positional annotation receipts (pm-bmov36)", () => {
       expect(discover({ apply: true }).next_cursor).toBeUndefined();
       // It declined, and the native discovery ran as a preview (a note without apply): its rows page as a read.
       const preview: Record<string, unknown> = { note: "n" };
-      Reflect.set(preview, Symbol.for("pm.cliNativeHandlerRuns"), true);
+      Reflect.set(preview, Symbol.for("pm.dispatchNativeHandlerRuns"), true);
       expect(typeof discover(preview).next_cursor).toBe("string");
       // The native discovery with apply wrote: the receipt is delivered whole.
       const applied: Record<string, unknown> = { apply: true };
-      Reflect.set(applied, Symbol.for("pm.cliNativeHandlerRuns"), true);
+      Reflect.set(applied, Symbol.for("pm.dispatchNativeHandlerRuns"), true);
       expect(discover(applied).next_cursor).toBeUndefined();
     } finally {
       setActiveExtensionCommands(null);

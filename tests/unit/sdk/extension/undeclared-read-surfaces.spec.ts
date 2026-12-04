@@ -422,6 +422,34 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     await expect(runRegisteredCommandForTest(activation.commands, { command: "item comments", pmRoot, global: { outputLimit: "1" } })).resolves.toBeDefined();
   });
 
+  it("hands the handler the resolved tracker root and a global path that names it, whatever PM_PATH names (PR #1815 review)", async () => {
+    await withTempPmPath(async (temp) => {
+      // The environment selects another tracker, as a test runner's PM_PATH does.
+      vi.stubEnv("PM_PATH", await scratchTracker());
+      const seen: Array<{ root: string; path: unknown }> = [];
+      const activation = await activate((api) => {
+        api.registerCommand({
+          name: "glossary stamp",
+          run: async (context) => {
+            seen.push({ root: context.pm_root, path: context.global.path });
+            // A writer handed context.global resolves its tracker as the SDK does.
+            await writeFile(path.join(resolvePmRoot(process.cwd(), context.global.path), "stamp.txt"), "x");
+            return { stamped: true };
+          },
+        });
+      });
+      // The run is `pm --path <workspace> glossary stamp`: pm_root is the tracker the workspace redirects into.
+      try {
+        await runRegisteredCommandForTest(activation.commands, { command: "glossary stamp", pmRoot: temp.tempRoot });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+      expect(seen).toEqual([{ root: temp.pmPath, path: temp.tempRoot }]);
+      expect(existsSync(path.join(temp.pmPath, "stamp.txt"))).toBe(true);
+      expect(findUndeclaredReadSurfaces(activation.commands)).toEqual([]);
+    });
+  });
+
   it("builds the command SDK on the resolved tracker, so a workspace pmRoot's settings write lands in the observed tracker (PR #1815 review)", async () => {
     await withTempPmPath(async (temp) => {
       // The workspace root redirects into its .agents/pm, as native dispatch resolves it before building the SDK.

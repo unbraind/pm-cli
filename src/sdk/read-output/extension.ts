@@ -8,7 +8,7 @@ import { PmCliError } from "../../core/shared/errors.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { isNativeExtensionOutputCommand } from "../../core/extensions/read-output-contract.js";
 import { PM_READ_ROW_JQ_SELECTOR } from "../output-projection.js";
-import { CLI_NATIVE_HANDLER_RUNS } from "./provenance.js";
+import { DISPATCH_NATIVE_HANDLER_RUNS } from "./provenance.js";
 
 /** Find the winning command declaration by CLI path, SDK action or receipt identity. */
 export function resolveExtensionOutputCommand(command: string): RegisteredExtensionCommandDefinition | undefined {
@@ -36,12 +36,13 @@ export function isActiveImportExportCommand(command: string): boolean {
  * handler takes it. The native branch rules (bare `files` runs its linked-file
  * branch, `files lookup` and `files discover` their own) describe only the
  * native handler; an extension handler reads its options its own way (Codex
- * review round 22 of PR #1815). The identity the CLI recorded on the
- * invocation's options wins: a declined extension handler leaves the native
- * action to run although it is still registered (round 23).
+ * review round 22 of PR #1815). The identity the dispatcher recorded on the
+ * call's options wins: a declined extension handler leaves the native action to
+ * run although it is still registered (round 23), and SDK dispatch runs its own
+ * handler for a native action whatever CLI extension commands are active (round 25).
  */
 export function nativeHandlerRuns(command: string, options: Readonly<Record<string, unknown>>): boolean {
-  const recorded: unknown = Reflect.get(options, CLI_NATIVE_HANDLER_RUNS);
+  const recorded: unknown = Reflect.get(options, DISPATCH_NATIVE_HANDLER_RUNS);
   return typeof recorded === "boolean" ? recorded : !hasActiveCommandHandler(command);
 }
 

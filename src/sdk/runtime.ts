@@ -227,6 +227,7 @@ import type {
   SchemaResult,
   StartTaskResult,
 } from "./runtime-public-contracts.js";
+import { DISPATCH_NATIVE_HANDLER_RUNS } from "./read-output/provenance.js";
 import { SDK_ACTION_HANDLERS } from "./runtime/actions.js";
 import type { ActiveExtensionRuntime,ExtensionActivationResult,McpActionDispatchContext } from "./runtime/context.js";
 import { getOwnHandler,readRequiredString } from "./runtime/context.js";
@@ -3274,6 +3275,9 @@ async function dispatchAction(
 ): Promise<unknown> {
   const handler = getOwnHandler(SDK_ACTION_HANDLERS, action);
   const options = optionsWithAuthor(args, action, { nativeAction: handler !== undefined });
+  // SDK dispatch runs its own handler for a native action whatever CLI extension commands are active, so read-output
+  // admission and finalization judge that handler, not the CLI registry (Codex review round 25 of PR #1815).
+  Reflect.set(options, DISPATCH_NATIVE_HANDLER_RUNS, handler !== undefined);
   if (action === "create" || action === "update") {
     const { assertNativeMutationOptions } = await import("./runtime/mutation-admission.js");
     await assertNativeMutationOptions(action, args, options, global.path, HOISTED_ACTION_OPTION_KEYS[action]!);

@@ -48,7 +48,7 @@ const READ_OUTPUT_INVOCATION_PROVENANCE = Symbol.for("pm.readOutputInvocationPro
 /** The key cliReadOutputOptions reads the handler's post-synchronization options under (sdk/read-output/provenance). */
 const CLI_HANDLER_READ_OPTIONS = Symbol.for("pm.cliHandlerReadOptions");
 /** The key nativeHandlerRuns reads the handler identity dispatch settled under (sdk/read-output/provenance). */
-const CLI_NATIVE_HANDLER_RUNS = Symbol.for("pm.cliNativeHandlerRuns");
+const DISPATCH_NATIVE_HANDLER_RUNS = Symbol.for("pm.dispatchNativeHandlerRuns");
 
 /** Root-only host flags by the option key Commander delivers them under; extension commands never inherit them. */
 const ROOT_ONLY_FLAG_BY_OPTION_KEY: ReadonlyMap<string, string> = new Map(
@@ -104,11 +104,13 @@ function readCliHandlerOptions(command: Command): Record<string, unknown> {
 
 /**
  * The options the handler dispatch runs reads: an active extension handler
- * receives the command options, which Commander's leaf `opts()` carries after
- * synchronization, and a native handler reads its declared view.
+ * receives a copy of the command options the last override returned
+ * (runActiveCommandHandler clones them), without a key the override removed
+ * that Commander still keeps, and a native handler reads its declared view
+ * (CodeRabbit review of PR #1815).
  */
-function cliDispatchHandlerOptions(actionCommand: Command, commandPath: string): Record<string, unknown> {
-  return hasActiveCommandHandler(commandPath) ? actionCommand.opts() : readCliHandlerOptions(actionCommand);
+function cliDispatchHandlerOptions(actionCommand: Command, commandPath: string, commandOptions: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  return hasActiveCommandHandler(commandPath) ? Object.fromEntries(Object.entries(commandOptions)) : readCliHandlerOptions(actionCommand);
 }
 
 /**
@@ -122,7 +124,7 @@ function cliDispatchHandlerOptions(actionCommand: Command, commandPath: string):
  */
 function recordCliHandlerReadOptions(commandOptions: Record<string, unknown>, handlerOptions: Record<string, unknown>, nativeHandler?: boolean): void {
   Reflect.set(commandOptions, CLI_HANDLER_READ_OPTIONS, { ...handlerOptions });
-  if (nativeHandler !== undefined) Reflect.set(commandOptions, CLI_NATIVE_HANDLER_RUNS, nativeHandler);
+  if (nativeHandler !== undefined) Reflect.set(commandOptions, DISPATCH_NATIVE_HANDLER_RUNS, nativeHandler);
 }
 
 /** Record the exact compatibility flags present in the raw CLI invocation. */

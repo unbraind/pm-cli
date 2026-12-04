@@ -5,6 +5,7 @@
  * annotation SDK contract.
  */
 import type { Command } from "commander";
+import { readCliAnnotationIndex, readCliAnnotationText } from "../sdk/read-output-contracts.js";
 import {
   EXIT_CODE,
   PmCliError,
@@ -141,7 +142,7 @@ function resolveAnnotationTextAliases(
   aliases: readonly string[],
 ): string | undefined {
   const supplied = aliases.flatMap((alias) => {
-    const value = readOptionString(options, alias);
+    const value = readCliAnnotationText(options, alias);
     return value === undefined ? [] : [{ alias, value }];
   });
   const distinctValues = [...new Set(supplied.map(({ value }) => value))];
@@ -166,9 +167,8 @@ function resolveCommentSources(
   deleteIndex: number | undefined;
   isMutation: boolean;
 } {
-  const editIndex = typeof options.edit === "number" ? options.edit : undefined;
-  const deleteIndex =
-    typeof options.delete === "number" ? options.delete : undefined;
+  const editIndex = readCliAnnotationIndex(options, "edit");
+  const deleteIndex = readCliAnnotationIndex(options, "delete");
   const addFromOption = resolveAnnotationTextAliases("comment", options, [
     "add",
     "text",
@@ -177,7 +177,7 @@ function resolveCommentSources(
   ]);
   const addFromPositional = typeof text === "string" ? text : undefined;
   const readFromStdin = options.stdin === true;
-  const readFromFile = readOptionString(options, "file");
+  const readFromFile = readCliAnnotationText(options, "file");
   const sourceCount =
     Number(addFromOption !== undefined) +
     Number(addFromPositional !== undefined) +
@@ -245,12 +245,11 @@ function resolveSingleAnnotationSources(
   }
   const add = addFromOption ?? addFromPositional;
   const addJson =
-    label === "note" ? readOptionString(options, "addJson") : undefined;
+    label === "note" ? readCliAnnotationText(options, "addJson") : undefined;
   const readFromStdin = options.stdin === true;
-  const readFromFile = readOptionString(options, "file");
-  const editIndex = typeof options.edit === "number" ? options.edit : undefined;
-  const deleteIndex =
-    typeof options.delete === "number" ? options.delete : undefined;
+  const readFromFile = readCliAnnotationText(options, "file");
+  const editIndex = readCliAnnotationIndex(options, "edit");
+  const deleteIndex = readCliAnnotationIndex(options, "delete");
   return {
     add,
     addJson,
