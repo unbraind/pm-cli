@@ -22,6 +22,20 @@ export function resolveExtensionOutputCommand(command: string): RegisteredExtens
 }
 
 /**
+ * The extension registration that owns a custom CLI path, for attributing a
+ * refusal: the winning registration at that exact path, including one bound to
+ * a native SDK action (which can never declare `read_output`). A native path
+ * has no extension owner, and SDK dispatch of a native action is unaffected
+ * (Codex review round 26 of PR #1815).
+ */
+export function resolveExtensionCommandOwner(command: string): RegisteredExtensionCommandDefinition | undefined {
+  const normalized = command.trim().toLowerCase().replace(/^extension:/u, "");
+  if (isNativeExtensionOutputCommand(normalized)) return undefined;
+  const commands = getActiveExtensionRegistrations()?.commands ?? [];
+  return [...commands].reverse().find((entry) => entry.command === normalized) ?? resolveExtensionOutputCommand(command);
+}
+
+/**
  * Whether the command dispatch runs for a path is an active importer's or
  * exporter's. registerImporter and registerExporter accept no `read_output`, so
  * such a command can never become a read surface; a registerCommand that

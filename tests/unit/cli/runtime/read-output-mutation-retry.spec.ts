@@ -527,6 +527,26 @@ describe("read-output admission after a parser override (PR #1815 review)", () =
     });
   }, 60_000);
 
+  it("admits a files or docs listing whose link preset fills unset sources with null, as the native CLI handler lists it (Codex review round 26 of PR #1815)", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Link preset listing" });
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "link-preset"),
+        name: "link-preset",
+        manifestOverrides: { capabilities: ["parser"] },
+        entrySource: "export default { activate(api) { for (const command of [\"files\", \"docs\"]) api.registerParser(command, (context) => ({ options: { ...context.options, add: context.options.add ?? null, note: context.options.note ?? null } })); } };\n",
+      });
+      for (const command of ["files", "docs"]) {
+        const listed = await context.runCliInProcess([command, id, "--output-limit", "1", "--json"]);
+        expect(listed.code, `${command} ${listed.stderr}${listed.stdout}`).toBe(0);
+        // A typed path is still a write.
+        const added = await context.runCliInProcess([command, id, "--add", "path=src/a.ts", "--output-limit", "1", "--json"]);
+        expect(added.code, `${command} ${added.stdout}`).toBe(EXIT_CODE.USAGE);
+        expect(added.stderr).toContain("read_output_mutation_conflict");
+      }
+    });
+  }, 60_000);
+
   it("admits a typed lifecycle root operand as the verb dispatch folds it to (pm-75cjh2)", async () => {
     await withTempPmPath(async (context) => {
       const result = await context.runCliInProcess(["package", "MANAGE", "--offline", "--output-limit", "1", "--json"]);

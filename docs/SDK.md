@@ -3196,9 +3196,13 @@ alone do not) in any file under the tracker root other than the caches pm reads
 maintain themselves, matched by exact name (metadata caches and their context
 shards, the metadata query index, context signals and usage, the history drift
 cache, event index and stream summary, the graph query cache, and the package
-update observations an online `package manage` records) and installed
-`node_modules` and `.git` directories (a regular `.git` pointer file, as in a
-Git worktree, or a link by either name is fingerprinted). A directory counts by its presence and
+update observations an online `package manage` records). Installed
+`node_modules` and `.git` directories are not hashed file by file; every entry
+in them counts by its stat signature (path, kind, permission bits, size, inode
+and change time, read without following links), so a write inside one, a
+same-size rewrite included, counts at the file system's timestamp granularity,
+and an unchanged tree leaves the run eligible (a regular `.git` pointer file,
+as in a Git worktree, or a link by either name is fingerprinted by contents). A directory counts by its presence and
 permission bits (never its timestamps), the tracker root included, so creating
 an empty directory or changing a directory's mode counts. A symlinked tracker
 root also counts by its link target, read before following the link, so

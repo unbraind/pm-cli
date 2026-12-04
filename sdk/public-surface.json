@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2180,
+    "covered_symbols": 2181,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2181
+    "required_symbols": 2182
   },
   "breaking_acknowledgements": [
     {
@@ -17933,6 +17933,12 @@
           "signature": "(options: Readonly<Record<string, unknown>>, flag: keyof typeof CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS) => boolean | calls: (options: Readonly<Record<string, unknown>>, flag: keyof typeof CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS) => boolean"
         },
         {
+          "classification": "contract_data",
+          "kind": "function",
+          "name": "readCliLinkedArtifactList",
+          "signature": "(options: Readonly<Record<string, unknown>>, key: string) => string[] | undefined | calls: (options: Readonly<Record<string, unknown>>, key: string) => string[] | undefined"
+        },
+        {
           "classification": "advanced_export",
           "kind": "interface",
           "name": "ReadCompletenessControls",
@@ -28539,6 +28545,12 @@
           "kind": "function",
           "name": "readCliLifecycleWriteFlag",
           "signature": "(options: Readonly<Record<string, unknown>>, flag: keyof typeof CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS) => boolean | calls: (options: Readonly<Record<string, unknown>>, flag: keyof typeof CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS) => boolean"
+        },
+        {
+          "classification": "contract_data",
+          "kind": "function",
+          "name": "readCliLinkedArtifactList",
+          "signature": "(options: Readonly<Record<string, unknown>>, key: string) => string[] | undefined | calls: (options: Readonly<Record<string, unknown>>, key: string) => string[] | undefined"
         },
         {
           "classification": "contract_data",
@@ -41850,7 +41862,7 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1368,
+      "checked_functions": 1369,
       "checked_values": 409,
       "exempt_test_seams": 15,
       "referenced_types": 1065
@@ -41862,7 +41874,7 @@
       "referenced_types": 60
     },
     "./sdk/contracts": {
-      "checked_functions": 110,
+      "checked_functions": 111,
       "checked_values": 190,
       "exempt_test_seams": 1,
       "referenced_types": 72

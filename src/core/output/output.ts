@@ -812,9 +812,10 @@ function formatEffectiveOutput(
   const command = options.command ?? activeCommandContext?.command;
   const commandOptions: Record<string, unknown> = {
     // The invocation as its handler reads it, as CLI admission judges it: positional annotation text is an add
-    // (pm-bmov36), a lifecycle write flag counts in every spelling, and bare files runs its linked-file branch.
-    ...cliReadOutputOptions(command ?? "", activeCommandContext?.options ?? {}, activeCommandContext?.args ?? []),
-    ...options.commandOptions,
+    // (pm-bmov36), a lifecycle write flag counts in every spelling, and bare files runs its linked-file branch. The
+    // raw option sources merge first, so a raw value never overrides what that view derives (Codex review round 26
+    // of PR #1815).
+    ...cliReadOutputOptions(command ?? "", { ...activeCommandContext?.options, ...options.commandOptions }, activeCommandContext?.args ?? []),
     ...Object.fromEntries(
       [
         ["outputInclude", options.outputInclude],

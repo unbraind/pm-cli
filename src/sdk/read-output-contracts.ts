@@ -10,8 +10,9 @@ import {
   PM_READ_OUTPUT_SURFACES,
 } from "./read-output/options.js";
 import { resolvePmHistoryOperation } from "./cli-contracts/command-aliases.js";
+import { isNativeExtensionOutputCommand } from "../core/extensions/read-output-contract.js";
 import { resolveFilesActionRoute } from "./runtime/files-route.js";
-import { isActiveImportExportCommand, nativeHandlerRuns, resolveExtensionOutputCommand } from "./read-output/extension.js";
+import { isActiveImportExportCommand, nativeHandlerRuns, resolveExtensionCommandOwner, resolveExtensionOutputCommand } from "./read-output/extension.js";
 import {
   BEHAVIOR_PRESERVING_MIGRATION_HINTS,
   LEGACY_FLAGS_BY_COMMAND,
@@ -592,6 +593,40 @@ export function readOutputMutationOptions(surface: string, options: Record<strin
   return HYBRID_READ_MUTATION_KEYS[surface as HybridReadOutputSurface].filter((key) => requestsMutation(options[key]));
 }
 
+/** The linked-artifact surfaces whose native CLI handler reads its path lists through {@link readCliLinkedArtifactList}. */
+const LINKED_ARTIFACT_SURFACES: ReadonlySet<string> = new Set(["files", "docs"]);
+
+/** The linked-artifact options the CLI `files` and `docs` handlers read as path lists. */
+const CLI_LINKED_ARTIFACT_LIST_KEYS = ["add", "addGlob", "remove", "migrate"] as const;
+
+/**
+ * A path list (`--add`, `--add-glob`, `--remove`, `--migrate`) as the CLI
+ * `files` and `docs` handlers read it: a list as given, a single string as a
+ * one-entry list, anything else as nothing. Those handlers and CLI read-output
+ * admission and finalization call this, so a parser preset's `add: null` never
+ * counts as a write (Codex review round 26 of PR #1815).
+ */
+export function readCliLinkedArtifactList(options: Readonly<Record<string, unknown>>, key: string): string[] | undefined {
+  const value = options[key];
+  if (Array.isArray(value)) return value as string[];
+  return typeof value === "string" ? [value] : undefined;
+}
+
+/**
+ * Linked-artifact sources as the native CLI `files` and `docs` handlers read
+ * them: path lists through {@link readCliLinkedArtifactList} and `--note` only
+ * as a string (their `readOptionString`). Applied only when the native handler
+ * runs; an extension handler keeps presence semantics, and SDK callers keep the
+ * SDK's own rules (Codex review round 26 of PR #1815).
+ */
+function cliNativeLinkedArtifactSources(received: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const note = received.note;
+  return {
+    ...Object.fromEntries(CLI_LINKED_ARTIFACT_LIST_KEYS.map((key) => [key, readCliLinkedArtifactList(received, key)])),
+    note: typeof note === "string" ? note : undefined,
+  };
+}
+
 /** The annotation options the CLI handlers read as text: the `--add` aliases, `--add-json` and `--file`. */
 const CLI_ANNOTATION_TEXT_KEYS = ["add", "text", "body", "comment", "note", "addJson", "file"] as const;
 
@@ -899,6 +934,7 @@ export function cliReadOutputOptions(commandPath: string, options: Readonly<Reco
     // discover and apply its own way, so they stay (Codex review round 22 of PR #1815).
     ...(operation === "files" && nativeHandler ? { discover: undefined, lookupPath: undefined } : {}),
     ...(ANNOTATION_SURFACES.has(operation) && nativeHandler ? cliNativeAnnotationSources(received) : {}),
+    ...(LINKED_ARTIFACT_SURFACES.has(operation) && nativeHandler ? cliNativeLinkedArtifactSources(received) : {}),
     ...annotationPositionalMutationOptions(commandPath, positionalArgs),
   };
 }
@@ -918,11 +954,12 @@ const READ_OUTPUT_DECLARATION_DOC = "https://github.com/unbraind/pm-cli/blob/mai
  * round 21 of PR #1815).
  */
 function undeclaredExtensionReadSurface(
-  extension: { command: string; name: string; source_package?: string },
+  extension: { command: string; name: string; source_package?: string; action?: string },
   present: readonly string[],
 ): PmCliError {
   const owner = extension.source_package ?? extension.name;
   const importExport = isActiveImportExportCommand(extension.command);
+  const nativeAction = !importExport && extension.action !== undefined && isNativeExtensionOutputCommand(extension.action) ? extension.action : undefined;
   return new PmCliError(
     `Universal output controls apply only to read commands; extension command ${extension.command} (${owner}) declares no read_output.`,
     EXIT_CODE.USAGE,
@@ -935,9 +972,12 @@ function undeclaredExtensionReadSurface(
         extension_package: extension.source_package ?? null,
         declared_read_output: false,
         ...(importExport ? { import_export_command: true } : {}),
+        ...(nativeAction === undefined ? {} : { native_action: nativeAction }),
         author_recovery: importExport
           ? `${extension.command} is an importer or exporter command, and registerImporter and registerExporter accept no read_output. To offer its rows to universal output controls, expose them through a separate registerCommand command that declares read_output. See ${READ_OUTPUT_DECLARATION_DOC}.`
-          : `If ${extension.command} only reads, declare read_output on its command registration, for example read_output: { row_keys: ["items"] } naming its row collections (an empty row_keys list declares a singleton result). See ${READ_OUTPUT_DECLARATION_DOC}.`,
+          : nativeAction === undefined
+            ? `If ${extension.command} only reads, declare read_output on its command registration, for example read_output: { row_keys: ["items"] } naming its row collections (an empty row_keys list declares a singleton result). See ${READ_OUTPUT_DECLARATION_DOC}.`
+            : `${extension.command} is bound to the native action ${nativeAction}, and a registration bound to a native action cannot declare read_output. If it only reads, bind it to an action of its own and declare read_output there. See ${READ_OUTPUT_DECLARATION_DOC}.`,
       },
       required: importExport
         ? "Drop the universal output controls: an importer or exporter command cannot declare read_output."
@@ -963,7 +1003,7 @@ export function validateReadOutputOptions(
   const normalizedCommand = resolveReadOutputSurface(command, options);
   if (!normalizedCommand) {
     const present = CANONICAL_OPTION_KEYS.filter((key) => options[key] !== undefined);
-    const extension = resolveExtensionOutputCommand(resolvePmHistoryOperation(command.trim().toLowerCase()));
+    const extension = resolveExtensionCommandOwner(resolvePmHistoryOperation(command.trim().toLowerCase()));
     if (extension !== undefined) throw undeclaredExtensionReadSurface(extension, present);
     throw new PmCliError(
       `Universal output controls apply only to read commands; ${command || "this command"} is not a read surface.`,

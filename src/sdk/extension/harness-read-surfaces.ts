@@ -98,8 +98,12 @@ const READ_MAINTAINED_PATHS: readonly RegExp[] = [
   /^runtime\/extension-update-observations\.json$/u,
 ];
 
-/** Installed dependency trees, which only package installs change, and those also change manifests and managed state. */
-const SKIPPED_DIRECTORY_NAMES: ReadonlySet<string> = new Set(["node_modules", ".git"]);
+/**
+ * Installed dependency trees, whose files are not hashed (that would read every
+ * installed file) but whose entries are fingerprinted by stat signature, so a
+ * write inside one still counts (CodeRabbit review of PR #1815).
+ */
+const INSTALLED_DIRECTORY_NAMES: ReadonlySet<string> = new Set(["node_modules", ".git"]);
 
 /** The tracker-relative directory reads create for the caches they maintain; creating it is not a write, its mode and contents are judged. */
 const READ_SCRATCH_DIRECTORY = "runtime";
@@ -154,8 +158,9 @@ async function fingerprintDirectory(pmRoot: string, relative: string): Promise<s
   const nested = await Promise.all(entries.map(async (entry): Promise<string[]> => {
     const child = relative.length > 0 ? `${relative}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
-      // Only an installed directory is skipped: a regular .git pointer file or a link by that name is fingerprinted.
-      if (SKIPPED_DIRECTORY_NAMES.has(entry.name)) return [];
+      // Only an installed directory is walked by stat signature: a regular .git pointer file or a link by that name is
+      // fingerprinted by contents.
+      if (INSTALLED_DIRECTORY_NAMES.has(entry.name)) return fingerprintInstalledTree(path.join(pmRoot, child), child);
       // runtime/ counts like any directory; trackerStateChanged exempts only its creation by a read.
       return [await fingerprintDirectoryEntry(path.join(pmRoot, child), child), ...(await fingerprintDirectory(pmRoot, child))];
     }
@@ -164,6 +169,41 @@ async function fingerprintDirectory(pmRoot: string, relative: string): Promise<s
     return [await fingerprintEntry(path.join(pmRoot, child), child, entry)];
   }));
   return nested.flat();
+}
+
+/**
+ * An installed dependency tree (`node_modules`, `.git`), entry by entry, by
+ * stat signature: path, kind and permission bits, size, inode and change time,
+ * without reading any file or following any link. A write inside the tree
+ * changes its file's size, inode or change time (a write always advances the
+ * change time, which no caller can set back), so the harness never reports
+ * the writing command as a reader; an unchanged tree keeps the run eligible
+ * (CodeRabbit review of PR #1815). An entry that cannot be read is unobserved.
+ */
+async function fingerprintInstalledTree(absolute: string, child: string): Promise<string[]> {
+  const own = await installedEntrySignature(absolute, child);
+  let entries: Dirent[];
+  try {
+    entries = await readdir(absolute, { withFileTypes: true });
+  } catch {
+    return [own, `${child}/:unobserved:${randomUUID()}`];
+  }
+  const nested = await Promise.all(entries.map(async (entry): Promise<string[]> => {
+    const nestedAbsolute = path.join(absolute, entry.name);
+    const nestedChild = `${child}/${entry.name}`;
+    return entry.isDirectory() ? fingerprintInstalledTree(nestedAbsolute, nestedChild) : [await installedEntrySignature(nestedAbsolute, nestedChild)];
+  }));
+  return [own, ...nested.flat()];
+}
+
+/** One installed-tree entry's stat signature, read without following a link. */
+async function installedEntrySignature(absolute: string, child: string): Promise<string> {
+  try {
+    const info = await lstat(absolute, { bigint: true });
+    return `${child}:installed:${info.mode.toString(8)}:${info.size}:${info.ino}:${info.ctimeNs}`;
+  } catch {
+    return `${child}:unobserved:${randomUUID()}`;
+  }
 }
 
 /** Whether a path is an existing directory (a missing root fingerprints as the empty string). */

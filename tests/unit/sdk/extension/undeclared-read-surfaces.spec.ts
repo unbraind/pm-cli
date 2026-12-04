@@ -7,7 +7,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { appendFile, chmod, mkdir, mkdtemp, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -167,6 +167,51 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
         context: expect.objectContaining({ details: expect.not.objectContaining({ import_export_command: true }), required: expect.stringContaining("its package must declare read_output") }),
       }),
     );
+  });
+
+  it("attributes a refusal on a custom path bound to a native action to its extension owner (Codex review round 26 of PR #1815)", async () => {
+    const activation = await activateExtensionForTest(
+      {
+        activate: (api: ExtensionApi) => {
+          api.registerExporter("ledger", () => ({ format: "csv", rows: 0 }), { action: "list" });
+          api.registerCommand({ name: "ledger rows", action: "get", run: () => ({ rows: [] }) });
+          api.registerCommand({ name: "ledger peek", action: "ledger-peek", run: () => ({ rows: [] }) });
+        },
+      },
+      { name: "ledger-bound", capabilities: ["commands", "importers"] },
+    );
+    expect(activation.failed).toEqual([]);
+    setActiveExtensionRegistrations(activation.registrations);
+    setActiveExtensionCommands(activation.commands);
+    const refusal = (command: string): unknown => {
+      try {
+        validateReadOutputOptions(command, { outputLimit: "1" });
+      } catch (error) {
+        return error;
+      }
+      return undefined;
+    };
+    // The exporter keeps its import/export remedy and names its owner.
+    expect(refusal("ledger export")).toMatchObject({
+      message: expect.stringContaining("(ledger-bound) declares no read_output"),
+      context: expect.objectContaining({ details: expect.objectContaining({ extension: "ledger-bound", import_export_command: true }) }),
+    });
+    // A command bound to a native action cannot declare read_output, so its remedy is an action of its own.
+    expect(refusal("ledger rows")).toMatchObject({
+      message: expect.stringContaining("(ledger-bound) declares no read_output"),
+      context: expect.objectContaining({
+        details: expect.objectContaining({ extension: "ledger-bound", native_action: "get", author_recovery: expect.stringContaining("bind it to an action of its own") }),
+      }),
+    });
+    // An SDK caller naming a command by its own action reaches the same owner.
+    expect(refusal("ledger-peek")).toMatchObject({ message: expect.stringContaining("extension command ledger peek (ledger-bound) declares no read_output") });
+    // Without active registrations the path has no owner.
+    setActiveExtensionRegistrations(null);
+    expect(refusal("ledger rows")).toMatchObject({ message: expect.stringContaining("ledger rows is not a read surface") });
+    setActiveExtensionRegistrations(activation.registrations);
+    // The native actions themselves keep their native refusal and surfaces.
+    expect(refusal("list")).toBeUndefined();
+    expect(refusal("close")).toMatchObject({ context: expect.objectContaining({ details: expect.not.objectContaining({ extension: expect.anything() }) }) });
   });
 
   it("judges a registerCommand that replaces an exporter's path as itself (Codex review round 22 of PR #1815)", async () => {
@@ -390,11 +435,24 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
       "runtime/context-signals.json",
       "runtime/extension-update-observations.json",
     ];
-    for (const scratch of [...readMaintained, "extensions/glossary/node_modules/dep/index.js", ".git/HEAD"]) {
+    for (const scratch of readMaintained) {
       await write(scratch);
       expect(await fingerprintTrackerState(pmRoot), scratch).toBe(before);
     }
-    // Only installed directories are skipped: a regular .git pointer file or a node_modules link counts (PR #1815 review).
+    // An installed dependency tree is walked by stat signature: an unchanged tree keeps the fingerprint, and a write
+    // inside one counts, so a command writing history/node_modules/records.json is never a reader (CodeRabbit review of
+    // PR #1815).
+    for (const installed of ["extensions/glossary/node_modules/dep/index.js", ".git/HEAD", "history/node_modules/records.json"]) {
+      await write(installed);
+      const settled = await fingerprintTrackerState(pmRoot);
+      expect(await fingerprintTrackerState(pmRoot), installed).toBe(settled);
+      // A same-size rewrite still counts: the change time advances (past the file system's timestamp granularity,
+      // which coarse kernel clocks keep at a few milliseconds).
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      await writeFile(path.join(pmRoot, installed), "y".repeat((await readFile(path.join(pmRoot, installed), "utf8")).length));
+      expect(await fingerprintTrackerState(pmRoot), installed).not.toBe(settled);
+    }
+    // Only installed directories are walked by signature: a regular .git pointer file or a node_modules link counts (PR #1815 review).
     await rm(path.join(pmRoot, ".git"), { recursive: true, force: true });
     for (const named of [".git", "node_modules"]) {
       const previous = await fingerprintTrackerState(pmRoot);
@@ -549,6 +607,21 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
       expect(listed).toMatch(/history\/nested\/:unobserved:/u);
     } finally {
       await chmod(locked, 0o700);
+    }
+    // An installed tree it cannot list, or whose entries it cannot stat, is unobserved the same way.
+    const installed = path.join(pmRoot, "node_modules");
+    await mkdir(path.join(installed, "dep"), { recursive: true });
+    await chmod(installed, 0o300);
+    try {
+      expect(await fingerprintTrackerState(pmRoot)).toMatch(/node_modules\/:unobserved:/u);
+    } finally {
+      await chmod(installed, 0o700);
+    }
+    await chmod(installed, 0o600);
+    try {
+      expect(await fingerprintTrackerState(pmRoot)).toMatch(/node_modules\/dep:unobserved:/u);
+    } finally {
+      await chmod(installed, 0o700);
     }
   });
 

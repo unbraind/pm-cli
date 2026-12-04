@@ -65,7 +65,7 @@ import { registerAnnotationCommands } from "./register-annotations.js";
 import { registerFilesLookupCommand } from "./register-files-lookup.js";
 import { isPureSnakeCaseAlias } from "./schema-registration-helpers.js";
 import { registerSchemaCommand } from "./schema/registration.js";
-import { stringArrayOption } from "./option-values.js";
+import { readCliLinkedArtifactList } from "../sdk/read-output-contracts.js";
 
 export {
   looksLikeSchemaSubcommandTypo,
@@ -1429,7 +1429,7 @@ function readStringArrayOption(
   options: Record<string, unknown>,
   key: string,
 ): string[] {
-  return stringArrayOption(options[key]) ?? [];
+  return readCliLinkedArtifactList(options, key) ?? [];
 }
 
 async function runFilesAction(
