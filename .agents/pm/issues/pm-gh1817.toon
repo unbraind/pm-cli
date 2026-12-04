@@ -1,0 +1,22 @@
+id: pm-gh1817
+title: "GH-1817: apply npm_auth_token_assignment to short values under JSON member keys in text and structured payloads"
+description: "From GH-1817 (filed for pm-memory, unbraind/pm-memory#58). The npm_auth_token_assignment rule (src/core/shared/secret-rules.ts) matches only the flat _authToken=value spelling. Verified on this branch's build: scanMutationSecrets({ body: '_authToken=x' }) reports npm_auth_token_assignment, but the JSON text '{\"_authToken\":\"x\"}' and the structured { npm: { _authToken: 'x' } } report nothing; a long npm_ token under the nested member is caught only by the npm_token value rule."
+type: Issue
+status: open
+priority: 2
+tags[4]: defect,"gh:1817",mutation-guard,secret-guard
+created_at: "2026-12-04T21:49:45.394Z"
+updated_at: "2026-12-04T21:49:45.394Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "npm_auth_token_assignment reports a nonempty literal under an _authToken member in JSON text (quoted member) and in structured payloads (nested member), with paired controls: an empty value and an explicit reference (${NPM_TOKEN}) report nothing, a one-character literal reports the rule; the flat assignment form and existing rule ids are unchanged"
+parent: pm-doxj
+risk: low
+confidence: high
+severity: medium
+expected_result: "The npm auth assignment rule classifies the same member consistently in flat text, JSON text and structured payloads."
+actual_result: Only the flat _authToken=value form is classified; the JSON text and nested member forms of a short literal produce no finding.
+component: core/secret-rules
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-f89x9c,related,"2026-12-04T21:49:45.394Z","harness:claude-code","cli:create:dep",detected
+body: ""
