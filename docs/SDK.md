@@ -2656,10 +2656,11 @@ the same page as ordinary JSON. The collections are identified on the result
 that is delivered (the structured result of an `output_format` service that
 replaces the command's), before any projection, so an `--output-include` that
 drops the facts naming them (a lifecycle result's `action`) keeps them too. An
-extension command's `read_output` decides over a native declaration at the
-same path, and a dashed lifecycle alias binds the rows of the surface it reads
-(`package-doctor` with `manage: true` binds package-manage's), as finalization
-decides. Only the CLI's own
+extension command's `read_output` decides first, then a valid row contract the
+result already carries (an `output_format` service's declaration), then the
+native declaration, where a dashed lifecycle alias binds the rows of the
+surface it reads (`package-doctor` with `manage: true` binds package-manage's),
+as finalization decides. Only the CLI's own
 lifecycle-root read declares its row fields unsupported; a result an SDK
 caller prints keeps the field support it declares. SDK query functions continue returning their full typed
 results; lean projection belongs to the CLI presentation boundary.

@@ -154,8 +154,9 @@ alias-index entries. `pm package manage` participates in the universal read
 output contract, so `--output-include`, `--output-limit`, `--output-budget`, and
 `--output-format` behave like the same controls on other SDK-backed reads. Its
 row collection is `details.extensions`: `--output-limit 1` returns one installed
-extension, with `has_more: true` only when more remain (with a single installed
-extension it is false), while `details.total` still counts every one,
+extension, with `has_more: true` only when more remain; a page the limit cut
+nothing from omits `has_more`, so its absence is not a continuation signal,
+while `details.total` still counts every one,
 and `--output-row-contract` declares that path. Every spelling of the read is
 the same surface: `pm package manage`, `pm extension manage` (including the
 `--fields` form, which keeps that path), the `--manage` flag on `pm package`,

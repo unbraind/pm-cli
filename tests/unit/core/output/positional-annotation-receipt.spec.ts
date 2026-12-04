@@ -126,6 +126,27 @@ describe("positional annotation receipts (pm-bmov36)", () => {
     } finally {
       setActiveExtensionServices(null);
     }
+    // A valid row contract the result carries (an output_format service's declaration) is the one finalization keeps,
+    // so lean keeps positions at its paths over the native declaration (Codex review round 33 of PR #1815).
+    const carried = { command: "validate", row_kind: "collection", row_keys: ["diagnostics"], fields: "supported", jq_selector: ".diagnostics[]", toon_encoding: "tabular_when_uniform" };
+    setActiveExtensionServices({ overrides: [{ layer: "project", name: "diag", service: "output_format", run: () => ({ handled: true, result: { ok: true, diagnostics: [{ details: null }, { status: "failed" }, { status: "blocked" }], row_contract: carried } }) }] });
+    try {
+      const diag = JSON.parse(formatOutput({ ok: true, checks: [] }, { command: "validate", json: true, lean: true, outputLimit: "2", outputRowContract: true })) as { diagnostics: unknown[]; row_contract: { row_keys: string[] } };
+      expect(diag.diagnostics).toEqual([{}, { status: "failed" }]);
+      expect(diag.row_contract.row_keys).toEqual(["diagnostics"]);
+    } finally {
+      setActiveExtensionServices(null);
+    }
+    // A carried contract that is not valid is dropped by finalization, which falls back to the native declaration.
+    expect((JSON.parse(formatOutput({ items: [{ title: null }, { id: "pm-b" }], row_contract: { row_keys: ["bogus"] } }, { command: "list", json: true, lean: true })) as { items: unknown[] }).items).toEqual([{}, { id: "pm-b" }]);
+    // An extension's read_output replaces any contract its result carries, as attachExtensionReadOutputRows does.
+    setActiveExtensionRegistrations({ commands: [{ layer: "project", name: "ledger", command: "ledger rows", action: "ledger-rows", read_output: { row_keys: ["rows"] } }] } as never);
+    try {
+      const own = JSON.parse(formatOutput({ rows: [{ a: null }, { b: 1 }], other: [{ x: 1 }], row_contract: { ...carried, command: "ledger rows", row_keys: ["other"], jq_selector: ".other[]" } }, { command: "ledger rows", json: true, lean: true })) as { rows: unknown[] };
+      expect(own.rows).toEqual([{}, { b: 1 }]);
+    } finally {
+      setActiveExtensionRegistrations(null);
+    }
     // An extension at a native path keeps the rows it declares, which finalization pages, over the native files rows
     // (Codex review round 29 of PR #1815).
     setActiveExtensionRegistrations({ commands: [{ layer: "project", name: "links", command: "files audit-links", action: "files-audit-links", read_output: { row_keys: ["entries"] } }] } as never);

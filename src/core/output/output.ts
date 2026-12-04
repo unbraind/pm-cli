@@ -25,8 +25,7 @@ import {
   resolveReadOutputSurface,
 } from "../../sdk/read-output-contracts.js";
 import { readOutputPositionalRowPaths } from "../../sdk/read-output/positional-rows.js";
-import { resolveExtensionReadOutput } from "../../sdk/read-output/extension.js";
-import { resolveReadRowCommand } from "../../sdk/read-output/row-command.js";
+import { resolveFinalizedRowKeys } from "../../sdk/read-output/row-command.js";
 import { resolvePmHistoryOperation } from "../../sdk/cli-contracts/command-aliases.js";
 import { GET_FACET_ROOTS } from "../../sdk/query/get-facet-roots.js";
 import { withDeliveredOutputRenderer } from "../../sdk/read-output-budget.js";
@@ -844,17 +843,12 @@ function resolveOutputService(
 }
 
 /**
- * The row collections a result declares, resolved in the order finalization
- * resolves them: the `read_output` of the winning extension command, which
- * finalization attaches as the row contract (`attachExtensionReadOutputRows`),
- * else the native declaration of the command finalization binds
- * (`resolveReadRowCommand`: a dashed lifecycle alias by the surface it reads).
- * An extension at a native path (`files audit-links`) therefore keeps its own
- * rows (Codex review rounds 29 and 30 of PR #1815).
+ * The row collections the contracted result declares, as finalization
+ * resolves them (`resolveFinalizedRowKeys`).
  */
 function declaredRowPaths(command: string | undefined, options: Record<string, unknown>, value: unknown): readonly string[] {
   if (!isPlainObject(value) || command === undefined) return [];
-  return resolveExtensionReadOutput(command)?.read_output?.row_keys ?? resolveReadRowContract(resolveReadRowCommand(command, options), value)?.row_keys ?? [];
+  return resolveFinalizedRowKeys(command, options, value);
 }
 
 /**
