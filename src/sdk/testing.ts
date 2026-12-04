@@ -291,7 +291,7 @@ function readActivatedServices(commands: ExtensionCommandRegistry): ExtensionSer
 }
 
 /** The activation registrations the harness reads: declared flags, and command declarations such as `read_output`. */
-type ActivatedCommandRegistrations = Pick<ExtensionActivationResult["registrations"], "flags" | "commands" | "importers" | "exporters">;
+type ActivatedCommandRegistrations = Pick<ExtensionActivationResult["registrations"], "flags" | "commands">;
 
 /**
  * Admit a handled read-output result through the native output pipeline
@@ -1206,17 +1206,12 @@ export async function runRegisteredCommandForTest(
   // Native dispatch admits host output controls before it normalizes extension flags (pm-gh1769), and the same
   // canonical controls shape the delivered output, however the caller spelled them.
   const admissionOptions = foldOptionSpellings(handlerOptions, registrations === undefined ? [] : collectExtensionFlagDefinitionsForCommand(registrations, command));
-  await admitRegisteredOutputControls(registrations, command, args, admissionOptions, global);
+  await admitRegisteredOutputControls(registrations, commands, command, args, admissionOptions, global);
   // Controls passed through options reach the handler's context.global as native host flags do; a defined global
   // value still wins, and an undefined one never erases an admitted control. The SDK is built afterwards, so a
   // factory sees the same controls and never runs for a refused invocation.
   Object.assign(global, toGlobalOutputControls(pickOutputControls(admissionOptions)), pickOutputControls(global));
-  const sdk =
-    options.sdk ??
-    options.sdkFactory?.({ pmRoot, global }) ??
-    (pmRoot.length > 0
-      ? createExtensionCommandSdk(pmRoot, new PmClient({ pmRoot }), undefined, command)
-      : undefined);
+  const sdk = options.sdk ?? options.sdkFactory?.({ pmRoot, global }) ?? buildHarnessCommandSdk(pmRoot, command);
   const context: CommandHandlerContext = {
     command,
     args,
@@ -1238,6 +1233,19 @@ export async function runRegisteredCommandForTest(
   };
   const outcome = await runCommandHandlerRecordingReads(commands, registrations !== undefined, context, options);
   return await admitRegisteredReadOutputResult(registrations, commands, context, outcome);
+}
+
+/**
+ * The command SDK native dispatch hands a handler, built on the resolved
+ * tracker root (a workspace root redirects into its `.agents/pm`), the root the
+ * harness observes, so SDK helpers such as `writeSettingsSection` write the
+ * tracker the run is judged on (CodeRabbit review of PR #1815). A blank root
+ * selects no tracker and gets no SDK.
+ */
+function buildHarnessCommandSdk(pmRoot: string, command: string): ReturnType<typeof createExtensionCommandSdk> | undefined {
+  if (pmRoot.length === 0) return undefined;
+  const trackerRoot = resolvePmRoot(process.cwd(), pmRoot);
+  return createExtensionCommandSdk(trackerRoot, new PmClient({ pmRoot: trackerRoot }), undefined, command);
 }
 
 /**
@@ -1327,7 +1335,7 @@ export function findUndeclaredReadSurfaces(
   options: UndeclaredReadSurfaceOptions = {},
 ): UndeclaredReadSurfaceFinding[] {
   const activated = readActivatedFlagRegistrations(commands);
-  return activated === undefined ? [] : collectUndeclaredReadSurfaces(commands, activated, options);
+  return activated === undefined ? [] : collectUndeclaredReadSurfaces(commands, activated.commands, options);
 }
 
 /**
@@ -1383,7 +1391,9 @@ const GLOBAL_OUTPUT_CONTROL_KEYS = [
  * Refuse universal output controls before the handler runs, as native CLI
  * dispatch and `PmClient.run` do (pm-gh1769): the shared
  * `validateReadOutputOptions` admission runs inside an isolated extension
- * runtime that holds the activation's registrations, so a command without
+ * runtime that holds the activation's registrations and command handlers (so
+ * an importer's or exporter's command gets its own remedy, judged by the
+ * handler dispatch runs), so a command without
  * `read_output` given any control fails with the native "is not a read surface"
  * refusal (exit 2), a malformed control value is refused, and a hybrid native
  * surface an extension extends refuses a mutation combined with read controls,
@@ -1395,6 +1405,7 @@ const GLOBAL_OUTPUT_CONTROL_KEYS = [
  */
 async function admitRegisteredOutputControls(
   registrations: ActivatedCommandRegistrations | undefined,
+  commands: ExtensionCommandRegistry,
   command: string,
   args: readonly string[],
   options: Record<string, unknown>,
@@ -1404,6 +1415,7 @@ async function admitRegisteredOutputControls(
   await runWithIsolatedExtensionRuntime(async () => {
     // The attached object is the activation's full registration registry.
     setActiveExtensionRegistrations(registrations as ExtensionActivationResult["registrations"]);
+    setActiveExtensionCommands(commands);
     validateReadOutputOptions(command, { ...options, ...annotationPositionalMutationOptions(command, args), ...pickOutputControls(global) });
   });
 }

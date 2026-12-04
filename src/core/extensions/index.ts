@@ -9,6 +9,7 @@ import path from "node:path";
 import { ownedTransactionCompensation } from "../store/item-mutation-precondition.js";
 import {
   findCommandHandler,
+  isImportExportCommand,
   runCommandHandler,
   runBeforeMutationHooks,
   runCommandOverride,
@@ -721,6 +722,16 @@ export function hasActiveCommandHandler(command: string): boolean {
   const state = runtimeState();
   const commands = state ? state.commands : activeExtensionCommands;
   return commands ? findCommandHandler(commands, command) !== undefined : false;
+}
+
+/**
+ * Whether the active handler for a command path is an importer's or exporter's,
+ * judged by the registration dispatch runs (the last one for the path).
+ */
+export function isActiveImportExportCommand(command: string): boolean {
+  const state = runtimeState();
+  const commands = state ? state.commands : activeExtensionCommands;
+  return commands ? isImportExportCommand(commands, command) : false;
 }
 
 /** Implements run active command handler for the public runtime surface of this module. */

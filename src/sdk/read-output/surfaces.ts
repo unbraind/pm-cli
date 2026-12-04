@@ -228,10 +228,11 @@ export function dispatchedLifecycleOptions(normalizedCommand: string, options: R
  * positional operand; nothing here reads the value). Both stages read this, so
  * they judge one call alike.
  */
-export function dispatchedReadOptions(normalizedCommand: string, options: Record<string, unknown>): Record<string, unknown> {
-  if (normalizedCommand === "files discover") return { ...options, lookupPath: undefined, discover: true, apply: Boolean(options.apply) };
+export function dispatchedReadOptions(normalizedCommand: string, options: Record<string, unknown>, nativeHandler = true): Record<string, unknown> {
+  // The forced branches are the native subcommands'; an extension handler on the path reads its options its own way.
+  if (nativeHandler && normalizedCommand === "files discover") return { ...options, lookupPath: undefined, discover: true, apply: Boolean(options.apply) };
   // Lookup takes precedence over discovery in resolveFilesActionRoute, so a non-empty lookupPath alone selects it.
-  if (normalizedCommand === "files lookup") return { ...options, lookupPath: ["<operand>"] };
+  if (nativeHandler && normalizedCommand === "files lookup") return { ...options, lookupPath: ["<operand>"] };
   return dispatchedLifecycleOptions(normalizedCommand, options);
 }
 

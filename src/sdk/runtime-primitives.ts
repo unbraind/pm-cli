@@ -10,7 +10,6 @@ export { assertSchemaPreviewSupported } from "./runtime/schema-preview.js";
 export { resolveLinkedResourcePositionalRecovery, type LinkedResourcePositionalRecovery } from "./agent/linked-resource-recovery.js";
 /** Shared long-flag spelling contract for SDK adapters and package discovery. */
 export { parseExtensionLongFlagToken, resolveExtensionLongFlagName, type ExtensionLongFlagSpelling } from "../core/extensions/flag-definition-validation.js";
-export { isImporterOrExporterCommandPath, type ImportExportRegistrations } from "../core/extensions/extension-runtime-helpers.js";
 export {
   type MutationCheckpointItem,
   createCheckpointId,

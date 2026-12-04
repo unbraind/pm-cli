@@ -2,12 +2,11 @@
  * @module sdk/read-output/extension
  * Resolves request-local package declarations and validates their structured results.
  */
-import { getActiveExtensionRegistrations } from "../../core/extensions/index.js";
+import { getActiveExtensionRegistrations, hasActiveCommandHandler, isActiveImportExportCommand as isActiveImportExportHandler } from "../../core/extensions/index.js";
 import type { ExtensionCommandReadOutput, RegisteredExtensionCommandDefinition } from "../../core/extensions/extension-types.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { isNativeExtensionOutputCommand } from "../../core/extensions/read-output-contract.js";
-import { isImporterOrExporterCommandPath } from "../../core/extensions/extension-runtime-helpers.js";
 import { PM_READ_ROW_JQ_SELECTOR } from "../output-projection.js";
 
 /** Find the winning command declaration by CLI path, SDK action or receipt identity. */
@@ -22,12 +21,24 @@ export function resolveExtensionOutputCommand(command: string): RegisteredExtens
 }
 
 /**
- * Whether a command path is an active importer's or exporter's generated
- * command. registerImporter and registerExporter accept no `read_output`, so
- * such a command can never become a read surface.
+ * Whether the command dispatch runs for a path is an active importer's or
+ * exporter's. registerImporter and registerExporter accept no `read_output`, so
+ * such a command can never become a read surface; a registerCommand that
+ * replaces the path is judged as itself (Codex review round 22 of PR #1815).
  */
 export function isActiveImportExportCommand(command: string): boolean {
-  return isImporterOrExporterCommandPath(getActiveExtensionRegistrations(), command);
+  return isActiveImportExportHandler(command.trim().toLowerCase().replace(/^extension:/u, ""));
+}
+
+/**
+ * Whether the native handler runs for a CLI command path: no active extension
+ * handler takes it. The native branch rules (bare `files` runs its linked-file
+ * branch, `files lookup` and `files discover` their own) describe only the
+ * native handler; an extension handler reads its options its own way (Codex
+ * review round 22 of PR #1815).
+ */
+export function nativeHandlerRuns(command: string): boolean {
+  return !hasActiveCommandHandler(command);
 }
 
 /** Resolve read permission only from the winning command registration. */

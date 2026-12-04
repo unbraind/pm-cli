@@ -6,6 +6,7 @@
  * changing the tracker yet never declared `read_output`.
  */
 import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { appendFile, chmod, mkdir, mkdtemp, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -19,7 +20,7 @@ import {
 import { fingerprintTrackerState, recordReadSurfaceRun, trackerStateChanged } from "../../../../src/sdk/extension/harness-read-surfaces.js";
 import { validateReadOutputOptions } from "../../../../src/sdk/read-output-contracts.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
-import { setActiveExtensionRegistrations } from "../../../../src/core/extensions/index.js";
+import { setActiveExtensionCommands, setActiveExtensionRegistrations } from "../../../../src/core/extensions/index.js";
 import { resolvePmRoot } from "../../../../src/core/store/paths.js";
 import type { ExtensionApi, ExtensionCommandRegistry } from "../../../../src/core/extensions/extension-types.js";
 
@@ -27,6 +28,7 @@ const roots: string[] = [];
 
 afterEach(async () => {
   setActiveExtensionRegistrations(null);
+  setActiveExtensionCommands(null);
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
@@ -133,7 +135,12 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     }
     // Only the registerCommand reader can declare read_output, so only it is reported.
     expect(findUndeclaredReadSurfaces(activation.commands).map((finding) => finding.command)).toEqual(["ledger peek"]);
+    // The harness's own pre-run refusal gives the same import/export remedy.
+    await expect(runRegisteredCommandForTest(activation.commands, { command: "ledger export", pmRoot, global: { outputLimit: "1" } })).rejects.toMatchObject({
+      context: expect.objectContaining({ code: "read_output_surface_unsupported", details: expect.objectContaining({ import_export_command: true }) }),
+    });
     setActiveExtensionRegistrations(activation.registrations);
+    setActiveExtensionCommands(activation.commands);
     for (const command of ["ledger export", "Ledger  Import"]) {
       let caught: unknown;
       try {
@@ -158,6 +165,33 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
     expect(() => validateReadOutputOptions("ledger peek", { outputLimit: "1" })).toThrow(
       expect.objectContaining({
         context: expect.objectContaining({ details: expect.not.objectContaining({ import_export_command: true }), required: expect.stringContaining("its package must declare read_output") }),
+      }),
+    );
+  });
+
+  it("judges a registerCommand that replaces an exporter's path as itself (Codex review round 22 of PR #1815)", async () => {
+    const pmRoot = await scratchTracker();
+    const activation = await activateExtensionForTest(
+      {
+        activate: (api: ExtensionApi) => {
+          api.registerExporter("ledger", () => ({ format: "csv" }));
+          // The structured reader registered last wins dispatch, so it can declare read_output and is reported.
+          api.registerCommand({ name: "ledger export", run: () => ({ rows: [] }) });
+        },
+      },
+      { name: "ledger-probe", capabilities: ["commands", "importers"] },
+    );
+    expect(activation.failed).toEqual([]);
+    await runRegisteredCommandForTest(activation.commands, { command: "ledger export", pmRoot });
+    expect(findUndeclaredReadSurfaces(activation.commands).map((finding) => finding.command)).toEqual(["ledger export"]);
+    setActiveExtensionRegistrations(activation.registrations);
+    setActiveExtensionCommands(activation.commands);
+    expect(() => validateReadOutputOptions("ledger export", { outputLimit: "1" })).toThrow(
+      expect.objectContaining({
+        context: expect.objectContaining({
+          details: expect.not.objectContaining({ import_export_command: true }),
+          required: expect.stringContaining("its package must declare read_output"),
+        }),
       }),
     );
   });
@@ -373,6 +407,27 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
       await write(durable);
       expect(await fingerprintTrackerState(pmRoot), durable).not.toBe(previous);
     }
+  });
+
+  it("builds the command SDK on the resolved tracker, so a workspace pmRoot's settings write lands in the observed tracker (PR #1815 review)", async () => {
+    await withTempPmPath(async (temp) => {
+      // The workspace root redirects into its .agents/pm, as native dispatch resolves it before building the SDK.
+      expect(resolvePmRoot(process.cwd(), temp.tempRoot)).toBe(temp.pmPath);
+      const activation = await activate((api) => {
+        api.registerCommand({
+          name: "glossary pin",
+          run: async (context) => {
+            await context.sdk!.writeSettingsSection("glossary", { pinned: true });
+            return { pinned: true };
+          },
+        });
+      });
+      await runRegisteredCommandForTest(activation.commands, { command: "glossary pin", pmRoot: temp.tempRoot });
+      expect(existsSync(path.join(temp.tempRoot, "settings.json"))).toBe(false);
+      expect(readFileSync(path.join(temp.pmPath, "settings.json"), "utf8")).toContain("pinned");
+      // The write landed in the tracker the harness observes, so the command is never reported as a reader.
+      expect(findUndeclaredReadSurfaces(activation.commands)).toEqual([]);
+    });
   });
 
   it("keeps a command whose SDK reads only touch runtime caches as a reader, and counts a real workspace snapshot or saved graph audit baseline as a write", async () => {

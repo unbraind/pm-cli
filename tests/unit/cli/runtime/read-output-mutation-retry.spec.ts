@@ -445,6 +445,27 @@ describe("read-output admission after a parser override (PR #1815 review)", () =
     });
   }, 60_000);
 
+  it("admits a write whose parser override supplies its own output-control default, which the user never typed", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Short answers" });
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "short-answers"),
+        name: "short-answers",
+        manifestOverrides: { capabilities: ["parser"] },
+        entrySource: "export default { activate(api) { api.registerParser(\"comments\", (context) => ({ options: { ...context.options, outputLimit: \"10\", output_limit: \"10\" } })); } };\n",
+      });
+      // Every override pass, the final-dispatch one included, judges only the controls the user typed (Codex review round 22).
+      const written = await context.runCliInProcess(["comments", id, "--add", "Override default only", "--json"]);
+      expect(written.code, written.stderr).toBe(0);
+      const listed = await context.runCliInProcess(["comments", id, "--json", "--no-extensions"]);
+      expect(listed.stdout).toContain("Override default only");
+      // A control the user typed beside the same write is still refused.
+      const typed = await context.runCliInProcess(["comments", id, "--add", "Typed control", "--output-limit", "1", "--json"]);
+      expect(typed.code, typed.stdout).toBe(EXIT_CODE.USAGE);
+      expect(typed.stderr).toContain("read_output_mutation_conflict");
+    });
+  }, 60_000);
+
   it("refuses an overridden write before a preflight extension migration can write", async () => {
     await withTempPmPath(async (context) => {
       const marker = path.join(context.pmPath, "migration-ran.txt");

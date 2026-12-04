@@ -19,10 +19,12 @@ import {
   PmCliError,
   createEmptyExtensionRegistrationRegistry,
   hasActiveCommandHandler,
-  isImporterOrExporterCommandPath,
 } from "../../sdk/runtime-primitives.js";
 import { extractProvidedOptionFlags } from "../argv-utils.js";
-import { type ExtensionCommandHelpDescriptor } from "../extension-command-help.js";
+import {
+  type ExtensionCommandHelpDescriptor,
+  normalizeExtensionCommandPath
+} from "../extension-command-help.js";
 import {
   type ArgvCommandOption,
   type ArgvOptionScope,
@@ -340,6 +342,25 @@ function formatDynamicCommandUsage(descriptor: ExtensionCommandHelpDescriptor): 
     })
     .join(" ");
   return `pm ${descriptor.command}${argumentSuffix ? ` ${argumentSuffix}` : ""}`;
+}
+
+/**
+ * Reports whether {@link commandPath} is the generated command path of a
+ * registered importer (`<name> import`) or exporter (`<name> export`). Importers
+ * and exporters read/write a source/destination via flags and take no positional
+ * operand, so an unexpected positional is a usage error; free-form
+ * `registerCommand` commands intentionally accept positionals via `context.args`
+ * and are excluded.
+ */
+function isImporterOrExporterCommandPath(registrations: ReturnType<typeof createEmptyExtensionRegistrationRegistry> | null, commandPath: string): boolean {
+  if (!registrations) {
+    return false;
+  }
+  const normalized = normalizeExtensionCommandPath(commandPath);
+  return (
+    registrations.importers.some((entry) => normalizeExtensionCommandPath(`${entry.importer} import`) === normalized) ||
+    registrations.exporters.some((entry) => normalizeExtensionCommandPath(`${entry.exporter} export`) === normalized)
+  );
 }
 
 const COMMAND_OPTION_TOKENS = Symbol("pm.commandOptionTokens");

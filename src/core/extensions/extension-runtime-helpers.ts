@@ -5,28 +5,22 @@
  */
 import type { GlobalOptions } from "../shared/command-types.js";
 
-/** The importer and exporter names an extension registration registry records. */
-export interface ImportExportRegistrations {
-  /** Registered importers; each owns the `<importer> import` command. */
-  readonly importers?: readonly { readonly importer: string }[];
-  /** Registered exporters; each owns the `<exporter> export` command. */
-  readonly exporters?: readonly { readonly exporter: string }[];
+const IMPORT_EXPORT_COMMAND_HANDLERS = new WeakSet<object>();
+
+/** Mark a command handler entry registerImporter or registerExporter created. Returns the entry. */
+export function markImportExportCommandHandler<T extends object>(handler: T): T {
+  IMPORT_EXPORT_COMMAND_HANDLERS.add(handler);
+  return handler;
 }
 
 /**
- * Whether a command path is the generated command of a registered importer
- * (`<name> import`) or exporter (`<name> export`). registerImporter and
- * registerExporter take no positional operand and accept no `read_output`, so
- * the CLI's arity check, the read-output refusal and the test harness's
- * undeclared-read check all ask this one question.
+ * Whether a command handler entry was created by registerImporter or
+ * registerExporter, which accept no `read_output`. Callers pass the handler
+ * dispatch runs, so a registerCommand that later replaces the path is judged
+ * as itself.
  */
-export function isImporterOrExporterCommandPath(registrations: ImportExportRegistrations | null | undefined, commandPath: string): boolean {
-  if (!registrations) return false;
-  const normalized = normalizeCommandName(commandPath);
-  return (
-    (registrations.importers ?? []).some((entry) => normalizeCommandName(`${entry.importer} import`) === normalized) ||
-    (registrations.exporters ?? []).some((entry) => normalizeCommandName(`${entry.exporter} export`) === normalized)
-  );
+export function isImportExportCommandHandler(handler: object | undefined): boolean {
+  return handler !== undefined && IMPORT_EXPORT_COMMAND_HANDLERS.has(handler);
 }
 
 /** Implements normalize command name for the public runtime surface of this module. */

@@ -15,7 +15,14 @@ import {
 import { registerSetupCommands } from "../../../../src/cli/register-setup.js";
 import { setActiveExtensionCommands } from "../../../../src/core/extensions/index.js";
 import { syncCommanderActionOptions } from "../../../../src/sdk/cli-contracts/registration-helpers.js";
-import { CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS, cliReadOutputOptions, hybridReadMutationOptions, readCliLifecycleWriteFlag, validateReadOutputOptions } from "../../../../src/sdk/read-output-contracts.js";
+import {
+  CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS,
+  cliReadOutputAdmissionOptions,
+  cliReadOutputOptions,
+  hybridReadMutationOptions,
+  readCliLifecycleWriteFlag,
+  validateReadOutputOptions,
+} from "../../../../src/sdk/read-output-contracts.js";
 
 afterEach(() => {
   setActiveExtensionCommands(null);
@@ -139,5 +146,34 @@ describe("cliReadOutputOptions", () => {
     const options: Record<string, unknown> = { offline: true, fixManagedState: false };
     recordCliHandlerReadOptions(options, cliDispatchHandlerOptions(manage, "package manage"));
     expect(() => validateReadOutputOptions("package manage", { ...cliReadOutputOptions("package manage", options, []), outputLimit: 1 })).toThrow(conflict);
+  });
+
+  it("applies the native files branch rules only when the native handler runs (Codex review round 22 of PR #1815)", () => {
+    // Native bare files runs its linked-file branch, which never reads discover, so apply is not a write there.
+    expect(() => validateReadOutputOptions("files", { ...cliReadOutputOptions("files", { discover: true, apply: true }, ["pm-a"]), outputLimit: 1 })).not.toThrow();
+    expect(() => validateReadOutputOptions("files lookup", { add: ["src/a.ts"], outputLimit: 1 })).not.toThrow();
+    // An extension handler on the path (a worktree-autolink translating --auto-link) reads discover and apply.
+    setActiveExtensionCommands({
+      handlers: ["files", "files lookup", "files discover"].map((command) => ({ layer: "project", name: "autolink", command, run: () => ({}) })),
+      definitions: [],
+    } as never);
+    const view = cliReadOutputOptions("files", { discover: true, apply: true }, ["pm-a"]);
+    expect(view).toMatchObject({ discover: true, apply: true });
+    expect(() => validateReadOutputOptions("files", { ...view, outputLimit: 1 })).toThrow(conflict);
+    expect(() => validateReadOutputOptions("files lookup", { add: ["src/a.ts"], outputLimit: 1 })).toThrow(conflict);
+    expect(() => validateReadOutputOptions("files discover", { note: "n", outputLimit: 1 })).toThrow(conflict);
+  });
+
+  it("admits only the output controls the user typed, never one an override put in the command options", () => {
+    // A short-answers parser defaults comments to a 10-row limit; the user's --add write carries no read control.
+    const overridden = { add: "note", outputLimit: "10", output_limit: "10", output_budget: 50 };
+    const admitted = cliReadOutputAdmissionOptions("comments", overridden, ["pm-a"], {});
+    expect(admitted).toMatchObject({ add: "note", outputLimit: undefined });
+    expect(admitted).not.toHaveProperty("output_limit");
+    expect(admitted).not.toHaveProperty("output_budget");
+    expect(() => validateReadOutputOptions("comments", admitted)).not.toThrow();
+    // A control the user typed is still judged against the write.
+    expect(() => validateReadOutputOptions("comments", cliReadOutputAdmissionOptions("comments", overridden, ["pm-a"], { outputLimit: "1" }))).toThrow(conflict);
+    expect(() => validateReadOutputOptions("comments", cliReadOutputAdmissionOptions("comments", { add: "note" }, ["pm-a"], { outputRowContract: true }))).toThrow(conflict);
   });
 });

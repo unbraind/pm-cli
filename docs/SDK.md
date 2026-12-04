@@ -3236,8 +3236,9 @@ never saw. A run that changed the tracker clears the command whoever built the
 SDK, even when the handler then failed or threw; an observed failed run that
 wrote nothing proves nothing. Native command paths, commands bound to a native
 action, and importer or exporter commands (`registerImporter` and
-`registerExporter` accept no `read_output`) cannot declare `read_output` and
-are never reported. Writes outside
+`registerExporter` accept no `read_output`; judged by the handler dispatch
+runs, so a `registerCommand` that replaces the path is reported as itself)
+cannot declare `read_output` and are never reported. Writes outside
 the tracker root are not observed. The evidence assumes runs on one tracker do
 not overlap: an overlapping run can undo another's write (one creates a file
 the other removes) and leave both looking like reads, so concurrently running

@@ -11,7 +11,7 @@ import {
 } from "./read-output/options.js";
 import { resolvePmHistoryOperation } from "./cli-contracts/command-aliases.js";
 import { resolveFilesActionRoute } from "./runtime/files-route.js";
-import { isActiveImportExportCommand, resolveExtensionOutputCommand } from "./read-output/extension.js";
+import { isActiveImportExportCommand, nativeHandlerRuns, resolveExtensionOutputCommand } from "./read-output/extension.js";
 import {
   BEHAVIOR_PRESERVING_MIGRATION_HINTS,
   LEGACY_FLAGS_BY_COMMAND,
@@ -766,6 +766,37 @@ export function readCliLifecycleWriteFlag(options: Readonly<Record<string, unkno
   return CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS[flag].some((key) => options[key] === true);
 }
 
+/** The universal output controls a CLI invocation types, by the option key Commander delivers them under. */
+const CLI_TYPED_OUTPUT_CONTROL_KEYS = [
+  "outputInclude",
+  "outputLimit",
+  "outputBudget",
+  "outputFormat",
+  "outputSession",
+  "outputCursor",
+  "outputRowContract",
+] as const;
+
+/**
+ * The options CLI admission judges: the invocation as its handler reads it
+ * ({@link cliReadOutputOptions}), paired with only the output controls the user
+ * typed, taken from a snapshot of the parsed global options before any
+ * extension override ran. A control an override placed in the command options,
+ * in either spelling, is the override's own default, not a read control the
+ * caller asked for, so it never turns the caller's write into a refusal (Codex
+ * review round 22 of PR #1815).
+ */
+export function cliReadOutputAdmissionOptions(
+  commandPath: string,
+  options: Readonly<Record<string, unknown>>,
+  positionalArgs: readonly unknown[],
+  typedGlobalOptions: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const view = cliReadOutputOptions(commandPath, options, positionalArgs);
+  for (const key of CANONICAL_OPTION_KEYS) delete view[key];
+  return { ...view, ...Object.fromEntries(CLI_TYPED_OUTPUT_CONTROL_KEYS.map((key) => [key, typedGlobalOptions[key]])) };
+}
+
 /**
  * The options a CLI invocation is judged by for read output, as its handler
  * reads them: positional annotation text as `add`
@@ -791,7 +822,9 @@ export function cliReadOutputOptions(commandPath: string, options: Readonly<Reco
     ...(CLI_LIFECYCLE_ROOTS.has(operation.split(" ")[0]!)
       ? { fixManagedState: readCliLifecycleWriteFlag(received, "fixManagedState"), install: readCliLifecycleWriteFlag(received, "install") }
       : {}),
-    ...(operation === "files" ? { discover: undefined, lookupPath: undefined } : {}),
+    // Bare files runs its linked-file branch only in the native handler; an extension handler on the path reads
+    // discover and apply its own way, so they stay (Codex review round 22 of PR #1815).
+    ...(operation === "files" && nativeHandlerRuns(operation) ? { discover: undefined, lookupPath: undefined } : {}),
     ...annotationPositionalMutationOptions(commandPath, positionalArgs),
   };
 }
@@ -872,7 +905,11 @@ export function validateReadOutputOptions(
   // A dashed lifecycle alias is guarded with its verb applied, as the dispatched call is.
   const mutationOptions = hybridReadMutationOptions(
     normalizedCommand,
-    dispatchedReadOptions(resolvePmHistoryOperation(command.trim().toLowerCase()), options),
+    dispatchedReadOptions(
+      resolvePmHistoryOperation(command.trim().toLowerCase()),
+      options,
+      nativeHandlerRuns(resolvePmHistoryOperation(command.trim().toLowerCase())),
+    ),
   );
   if (mutationOptions.length > 0) {
     throw readOutputMutationConflict(normalizedCommand as HybridReadOutputSurface, options, mutationOptions);

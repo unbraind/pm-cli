@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2176,
+    "covered_symbols": 2177,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2177
+    "required_symbols": 2178
   },
   "breaking_acknowledgements": [
     {
@@ -3644,6 +3644,14 @@
       ],
       "package_version": "2026.12.3",
       "reason": "pm-bmov36: PmClient.packageManage and the standalone packageManage accept ReadOptions<PackageCommandOptions> and return ReadPromise like packageCatalog (a plain call keeps Promise<PackageCommandResult>; a call with output controls types the budget-omission union), and PmReadOutputContinuationFingerprintPolicy gains the optional ignored_row_field_names for the new package-manage policy; no member is removed and existing callers compile unchanged"
+    },
+    {
+      "changes": [
+        "symbol ./sdk:ImportExportRegistrations removed",
+        "symbol ./sdk:isImporterOrExporterCommandPath removed"
+      ],
+      "package_version": "2026.12.3",
+      "reason": "pm-bmov36: isImporterOrExporterCommandPath and ImportExportRegistrations were added to ./sdk earlier on this unreleased branch (PR #1815) and are withdrawn before any release; the read-output refusal and the test harness now identify importer and exporter commands by the handler dispatch runs, so a registerCommand that replaces the path is judged as itself, and cliReadOutputAdmissionOptions is added for CLI admission of typed output controls."
     }
   ],
   "entrypoints": {
@@ -6115,6 +6123,12 @@
           "kind": "interface",
           "name": "CliFlagInvocationParityReport",
           "signature": "export interface CliFlagInvocationParityReport { ok: boolean; declared_count: number; observed_count: number; findings: CliFlagInvocationParityFinding[]; }"
+        },
+        {
+          "classification": "contract_data",
+          "kind": "function",
+          "name": "cliReadOutputAdmissionOptions",
+          "signature": "(commandPath: string, options: Readonly<Record<string, unknown>>, positionalArgs: readonly unknown[], typedGlobalOptions: Readonly<Record<string, unknown>>) => Record<string, unknown> | calls: (commandPath: string, options: Readonly<Record<string, unknown>>, positionalArgs: readonly unknown[], typedGlobalOptions: Readonly<Record<string, unknown>>) => Record<string, unknown>"
         },
         {
           "classification": "contract_data",
@@ -11476,12 +11490,6 @@
         },
         {
           "classification": "advanced_export",
-          "kind": "interface",
-          "name": "ImportExportRegistrations",
-          "signature": "export interface ImportExportRegistrations { readonly importers?: readonly { readonly importer: string; }[]; readonly exporters?: readonly { readonly exporter: string; }[]; }"
-        },
-        {
-          "classification": "advanced_export",
           "kind": "type",
           "name": "ImportLinkedScope",
           "signature": "export type ImportLinkedScope = \"project\" | \"global\";"
@@ -11857,12 +11865,6 @@
           "kind": "function",
           "name": "isHostOutputSuppressed",
           "signature": "(value: unknown) => value is SuppressedHostOutput | calls: (value: unknown) => value is SuppressedHostOutput"
-        },
-        {
-          "classification": "advanced_export",
-          "kind": "function",
-          "name": "isImporterOrExporterCommandPath",
-          "signature": "(registrations: ImportExportRegistrations | null | undefined, commandPath: string) => boolean | calls: (registrations: ImportExportRegistrations | null | undefined, commandPath: string) => boolean"
         },
         {
           "classification": "supported",
@@ -26563,6 +26565,12 @@
           "kind": "interface",
           "name": "CliFlagInvocationParityReport",
           "signature": "export interface CliFlagInvocationParityReport { ok: boolean; declared_count: number; observed_count: number; findings: CliFlagInvocationParityFinding[]; }"
+        },
+        {
+          "classification": "contract_data",
+          "kind": "function",
+          "name": "cliReadOutputAdmissionOptions",
+          "signature": "(commandPath: string, options: Readonly<Record<string, unknown>>, positionalArgs: readonly unknown[], typedGlobalOptions: Readonly<Record<string, unknown>>) => Record<string, unknown> | calls: (commandPath: string, options: Readonly<Record<string, unknown>>, positionalArgs: readonly unknown[], typedGlobalOptions: Readonly<Record<string, unknown>>) => Record<string, unknown>"
         },
         {
           "classification": "contract_data",
@@ -41809,7 +41817,7 @@
       "checked_functions": 1365,
       "checked_values": 409,
       "exempt_test_seams": 15,
-      "referenced_types": 1066
+      "referenced_types": 1065
     },
     "./sdk/authoring": {
       "checked_functions": 54,
@@ -41818,7 +41826,7 @@
       "referenced_types": 60
     },
     "./sdk/contracts": {
-      "checked_functions": 106,
+      "checked_functions": 107,
       "checked_values": 190,
       "exempt_test_seams": 1,
       "referenced_types": 72

@@ -9,6 +9,7 @@ import {
   cloneCommandOptionsSnapshot,
   cloneContextSnapshot,
   cloneGlobalOptionsSnapshot,
+  isImportExportCommandHandler,
   normalizeCommandName,
 } from "./extension-runtime-helpers.js";
 import type {
@@ -336,6 +337,15 @@ function readHandlerResultExitCode(result: unknown): number | undefined {
 export function findCommandHandler(commands: ExtensionCommandRegistry, command: string): ExtensionCommandRegistry["handlers"][number] | undefined {
   const name = normalizeCommandName(command);
   return name.length === 0 ? undefined : [...commands.handlers].reverse().find((entry) => entry.command === name);
+}
+
+/**
+ * Whether the handler dispatch runs for a command path is an importer's or
+ * exporter's (registerImporter and registerExporter accept no `read_output`).
+ * A registerCommand that later replaces the path wins and is judged as itself.
+ */
+export function isImportExportCommand(commands: ExtensionCommandRegistry, command: string): boolean {
+  return isImportExportCommandHandler(findCommandHandler(commands, command));
 }
 
 /** Implements run command handler for the public runtime surface of this module. */

@@ -17,7 +17,7 @@ import path from "node:path";
 import { isFileAbsentError } from "../../core/fs/fs-utils.js";
 import type { ExtensionCommandRegistry, RegisteredExtensionCommandDefinition } from "../../core/extensions/extension-types.js";
 import { isNativeExtensionOutputCommand } from "../../core/extensions/read-output-contract.js";
-import { isImporterOrExporterCommandPath, type ImportExportRegistrations } from "../../core/extensions/extension-runtime-helpers.js";
+import { isImportExportCommand } from "../../core/extensions/extension-hook-runtime.js";
 
 /** One extension command the harness ran that reads like a read surface yet declares no `read_output`. */
 export interface UndeclaredReadSurfaceFinding {
@@ -277,16 +277,16 @@ function canDeclareMissingReadOutput(definition: RegisteredExtensionCommandDefin
  */
 export function collectUndeclaredReadSurfaces(
   commands: ExtensionCommandRegistry,
-  registrations: { readonly commands: readonly RegisteredExtensionCommandDefinition[] } & ImportExportRegistrations,
+  definitions: readonly RegisteredExtensionCommandDefinition[],
   options: UndeclaredReadSurfaceOptions = {},
 ): UndeclaredReadSurfaceFinding[] {
-  const definitions = registrations.commands;
   const allowed = new Set((options.allow ?? []).map((entry) => entry.trim().toLowerCase().replace(/\s+/gu, " ")));
   const findings: UndeclaredReadSurfaceFinding[] = [];
   for (const [command, evidence] of runLedger(commands)) {
     if (evidence.mutatingRuns > 0 || evidence.unobservedRuns > 0 || evidence.observedRuns === 0 || allowed.has(command) || isNativeExtensionOutputCommand(command)) continue;
-    // registerImporter and registerExporter accept no read_output, so their commands have nothing to declare.
-    if (isImporterOrExporterCommandPath(registrations, command)) continue;
+    // registerImporter and registerExporter accept no read_output, so the commands they own have nothing to
+    // declare; a registerCommand that replaces the path is the winner and is judged as itself.
+    if (isImportExportCommand(commands, command)) continue;
     // The last registration of a command path wins, as dispatch resolves it.
     const definition = [...definitions].reverse().find((entry) => entry.command === command);
     if (!canDeclareMissingReadOutput(definition)) continue;

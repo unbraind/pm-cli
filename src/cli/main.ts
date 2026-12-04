@@ -26,7 +26,7 @@ import { resolvePmCommandScopeArgs } from "../sdk/command-line.js";
 import { applyInvocationAuthorOverride } from "../sdk/invocation-author.js";
 import { attachOutputTokenAccounting } from "../sdk/output-token-accounting.js";
 import {
-  cliReadOutputOptions,
+  cliReadOutputAdmissionOptions,
   validateReadOutputOptions
 } from "../sdk/read-output-contracts.js";
 import { runWithReproducibleProcessEnvironment } from "../sdk/reproducibility/process.js";
@@ -196,7 +196,7 @@ import {
 } from "./registration-helpers.js";
 import type { RuntimeExtensionActivationProbe } from "./runtime/activation.js";
 import { activationCommandMatchesProbe,buildBootstrapActivationProbe,buildRuntimeExtensionActivationScope,buildRuntimeExtensionFilterForProbe,collectActivationCommandCandidates,collectLeadingCommandArgs,collectParsedActivationCommandArgs,commandPathNeedsSearchExtensions,commandPathNeedsTemplateExtensions,discoveryNeedsActivationForProbe,extensionActivationCommands,extensionCapabilities,extensionNeedsActivationForProbe,extensionProvidesTemplatesRuntime,hasAnyCapability,hasGlobalExtensionContributions,matchesStaticExtensionCommand,probeUsesAnyFlag,resolveStaticExtensionActivationDecision } from "./runtime/activation.js";
-import { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation } from "./runtime/invocation-options.js";
+import { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,readCliHandlerOptions,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation } from "./runtime/invocation-options.js";
 import type { CoreCommandRegistrationSelection } from "./runtime/selection.js";
 import { LIST_QUERY_COMMAND_NAMES,enforceExplicitRetryForFlagTypos,invocationRequestsVersion,isStaticExtensionInventoryInvocation,resolveStructuredMutationPreviewInvocation,resolveCoreCommandRegistrationSelection,shouldAttachRichHelpTextForInvocation,shouldRegisterDynamicExtensionPaths,shouldRegisterRuntimeSchemaFlags } from "./runtime/selection.js";
 import { currentInvocationLegacyActionPath, recordInvocationLegacyAction, recordInvocationPromotions } from "./runtime/invocation-rewrites.js";
@@ -1211,18 +1211,9 @@ function admitCliReadOutputOptions(
   commandPath: string,
   commandOptions: Record<string, unknown>,
   positionalArgs: readonly unknown[],
-  rawGlobalOptions: Record<string, unknown>,
+  typedGlobalOptions: Record<string, unknown>,
 ): void {
-  validateReadOutputOptions(commandPath, {
-    ...cliReadOutputOptions(commandPath, commandOptions, positionalArgs),
-    outputInclude: rawGlobalOptions.outputInclude,
-    outputLimit: rawGlobalOptions.outputLimit,
-    outputBudget: rawGlobalOptions.outputBudget,
-    outputFormat: rawGlobalOptions.outputFormat,
-    outputSession: rawGlobalOptions.outputSession,
-    outputCursor: rawGlobalOptions.outputCursor,
-    outputRowContract: rawGlobalOptions.outputRowContract,
-  });
+  validateReadOutputOptions(commandPath, cliReadOutputAdmissionOptions(commandPath, commandOptions, positionalArgs, typedGlobalOptions));
 }
 
 /** Wrap each action once so validated parser overrides and extension handlers precede the original core action. */
@@ -1262,6 +1253,11 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
           refuseUndeclaredRootOnlyOptions(commandOptions, extensionFlagDefinitions, commandPath);
         }
         const dispatchInput = { args: [...commandArgs], path: globalOptions.path };
+        // The output controls the user typed: the root command's parsed options, which no override synchronizes
+        // (an earlier pass may already have put an override's control on this leaf, which optsWithGlobals keeps).
+        let rootCommand: Command = actionCommand;
+        while (rootCommand.parent) rootCommand = rootCommand.parent;
+        const typedGlobalOptions = { ...rootCommand.opts() } as Record<string, unknown>;
         const parserOverride = await runActiveParserOverride({
           command: commandPath,
           args: commandArgs,
@@ -1295,7 +1291,7 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
         // view (a lifecycle handler reads an ancestor's value over the leaf's). Admission and finalization judge that
         // view, before anything is written (PR #1815 review).
         recordCliHandlerReadOptions(commandOptions, cliDispatchHandlerOptions(actionCommand, commandPath));
-        admitCliReadOutputOptions(commandPath, commandOptions, commandArgs, actionCommand.optsWithGlobals() as Record<string, unknown>);
+        admitCliReadOutputOptions(commandPath, commandOptions, commandArgs, typedGlobalOptions);
         setActiveCommandResult(undefined);
         setActiveCommandContext({
           command: commandPath,
@@ -1329,6 +1325,17 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
           return;
         }
 
+        // No extension handler took the call, or one failed with an ordinary error and declined it: the native
+        // action runs and reads its own declared view, which finalization judges (CodeRabbit review of PR #1815).
+        // Admission already judged that view's argv-supplied values on the typed pass.
+        recordCliHandlerReadOptions(commandOptions, readCliHandlerOptions(actionCommand));
+        setActiveCommandContext({
+          command: commandPath,
+          args: commandArgs,
+          options: { ...commandOptions },
+          global: { ...globalOptions },
+          pm_root: pmRoot,
+        });
         return await originalAction.apply(this, actionArgs);
       };
       actionEntry[WRAPPED_ACTION_HANDLER] = true;
