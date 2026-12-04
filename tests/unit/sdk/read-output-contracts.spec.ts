@@ -689,9 +689,10 @@ describe("read output contracts", () => {
         row_contract: { command: "list", row_keys: ["items"] },
       },
     );
+    // The contract describes the delivered envelope: the projection dropped items, so it declares no rows (pm-obaoqg).
     expect(rootOnly).toMatchObject({
       count: 1,
-      row_contract: { row_keys: ["items"] },
+      row_contract: { row_keys: [] },
       read_output: { within_budget: true },
     });
     expect(rootOnly).not.toHaveProperty("items");

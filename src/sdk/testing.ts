@@ -3,6 +3,7 @@
  *
  * Defines public SDK APIs and package-author helpers for Testing.
  */
+import { resolvePmRoot } from "../core/store/paths.js";
 import type {
   AfterCommandHookContext,
   BeforeCommandHookContext,
@@ -152,6 +153,7 @@ import {
 import { resolveDirectExtensionOptionPolicy } from "./extension/native-command-options.js";
 import { formatOutput, projectPrintedResult } from "../core/output/output.js";
 import { annotationPositionalMutationOptions, validateReadOutputOptions } from "./read-output-contracts.js";
+import { DISPATCH_NATIVE_HANDLER_RUNS } from "./read-output/provenance.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import {
@@ -164,6 +166,16 @@ import {
   setActiveExtensionServices,
 } from "../core/extensions/index.js";
 import { PmClient } from "./runtime.js";
+import {
+  attachReadSurfaceRunLedger,
+  collectUndeclaredReadSurfaces,
+  fingerprintTrackerState,
+  trackerStateChanged,
+  recordReadSurfaceRun,
+  type UndeclaredReadSurfaceFinding,
+  type UndeclaredReadSurfaceOptions,
+} from "./extension/harness-read-surfaces.js";
+export type { UndeclaredReadSurfaceFinding, UndeclaredReadSurfaceOptions } from "./extension/harness-read-surfaces.js";
 
 /** Host-pinned TOON codecs for semantic package-output assertions without deep imports. */
 export { decode as decodeToon, encode as encodeToon } from "@toon-format/toon";
@@ -1076,6 +1088,8 @@ export async function activateExtensionForTest(
     value: activation.renderers,
     enumerable: false,
   });
+  // Attached now, so a caller that freezes the registry can still run its commands and read the findings.
+  attachReadSurfaceRunLedger(activation.commands);
   return activation;
 }
 
@@ -1183,25 +1197,19 @@ export async function runRegisteredCommandForTest(
   if (options.sdk !== undefined && options.sdkFactory !== undefined) {
     throw new TypeError("runRegisteredCommandForTest accepts sdk or sdkFactory, not both");
   }
-  const pmRoot = options.pmRoot ?? "";
-  const global = { json: true, quiet: true, noPager: true, ...options.global };
+  const { pmRoot, global } = harnessTrackerSelection(options);
   const registrations = readActivatedFlagRegistrations(commands);
   const handlerOptions = options.options ? { ...options.options } : {};
   const args = options.args ? [...options.args] : [];
   // Native dispatch admits host output controls before it normalizes extension flags (pm-gh1769), and the same
   // canonical controls shape the delivered output, however the caller spelled them.
   const admissionOptions = foldOptionSpellings(handlerOptions, registrations === undefined ? [] : collectExtensionFlagDefinitionsForCommand(registrations, command));
-  await admitRegisteredOutputControls(registrations, command, args, admissionOptions, global);
+  await admitRegisteredOutputControls(registrations, commands, command, args, admissionOptions, global);
   // Controls passed through options reach the handler's context.global as native host flags do; a defined global
   // value still wins, and an undefined one never erases an admitted control. The SDK is built afterwards, so a
   // factory sees the same controls and never runs for a refused invocation.
   Object.assign(global, toGlobalOutputControls(pickOutputControls(admissionOptions)), pickOutputControls(global));
-  const sdk =
-    options.sdk ??
-    options.sdkFactory?.({ pmRoot, global }) ??
-    (pmRoot.length > 0
-      ? createExtensionCommandSdk(pmRoot, new PmClient({ pmRoot }), undefined, command)
-      : undefined);
+  const sdk = options.sdk ?? options.sdkFactory?.({ pmRoot, global }) ?? buildHarnessCommandSdk(pmRoot, command);
   const context: CommandHandlerContext = {
     command,
     args,
@@ -1221,8 +1229,145 @@ export async function runRegisteredCommandForTest(
     ...resolvePortableWorkspaceContext(pmRoot.length > 0 ? pmRoot : undefined),
     ...(sdk === undefined ? {} : { sdk }),
   };
-  const outcome = await runCommandHandler(commands, context);
+  const outcome = await runCommandHandlerRecordingReads(commands, registrations !== undefined, context, options);
   return await admitRegisteredReadOutputResult(registrations, commands, context, outcome);
+}
+
+/**
+ * The tracker a harness run selects and the global options its handler
+ * receives. `pmRoot` is trimmed as the SDK trims an explicit root and resolved
+ * once as native dispatch resolves it (a workspace root redirects into its
+ * `.agents/pm`), so the SDK, the handler's `context.pm_root` and the
+ * observation name the tracker the run writes; a blank root selects none.
+ * Natively a handler's `context.global` and its `pm_root` always name one
+ * tracker, so a root without a global path runs as `pm --path <root>` does: a
+ * writer the handler hands `context.global` writes the observed tracker,
+ * whatever `PM_PATH` names (CodeRabbit review of PR #1815).
+ */
+function harnessTrackerSelection(options: RunRegisteredCommandForTestOptions): { pmRoot: string; global: GlobalOptions } {
+  const requestedRoot = (options.pmRoot ?? "").trim();
+  const global: GlobalOptions = { json: true, quiet: true, noPager: true, ...options.global };
+  if (requestedRoot.length === 0) return { pmRoot: "", global };
+  if (typeof global.path !== "string" || global.path.trim().length === 0) global.path = requestedRoot;
+  return { pmRoot: resolvePmRoot(process.cwd(), requestedRoot), global };
+}
+
+/**
+ * The command SDK native dispatch hands a handler, built on the resolved
+ * tracker root the harness observes, so SDK helpers such as
+ * `writeSettingsSection` write the tracker the run is judged on (CodeRabbit
+ * review of PR #1815). A blank root selects no tracker and gets no SDK.
+ */
+function buildHarnessCommandSdk(trackerRoot: string, command: string): ReturnType<typeof createExtensionCommandSdk> | undefined {
+  if (trackerRoot.length === 0) return undefined;
+  return createExtensionCommandSdk(trackerRoot, new PmClient({ pmRoot: trackerRoot }), undefined, command);
+}
+
+/**
+ * The tracker a run can write: the tracker `pmRoot` selects, or else the one an
+ * explicit `global.path` or a non-blank `PM_PATH` selects, as the SDK resolves them, so
+ * a handler that forwards `context.global` to an SDK writer is observed on
+ * the tracker it changes. With none of them, no tracker is observed; the
+ * workspace's own tracker is never fingerprinted by discovery.
+ */
+function observedTrackerRoot(context: CommandHandlerContext): string {
+  // An explicit root resolves as the SDK resolves it: a workspace root redirects into its `.agents/pm`, which may
+  // be a symbolic link to a shared tracker the fingerprint must walk.
+  if (context.pm_root.length > 0) return resolvePmRoot(process.cwd(), context.pm_root);
+  const selected = [context.global.path, process.env.PM_PATH].find((value) => typeof value === "string" && value.trim().length > 0);
+  return selected === undefined ? "" : resolvePmRoot(process.cwd(), selected);
+}
+
+/**
+ * Whether the run's explicit tracker selectors name one tracker: with both
+ * `pmRoot` and a non-blank `global.path`, they must resolve alike, since a
+ * handler that forwards `context.global` to an SDK writer changes the
+ * `global.path` tracker while the harness fingerprints `pmRoot`. A run whose
+ * selectors disagree is unobserved.
+ */
+function trackerSelectorsAgree(context: CommandHandlerContext): boolean {
+  const selected = context.global.path;
+  if (context.pm_root.length === 0 || typeof selected !== "string" || selected.trim().length === 0) return true;
+  return resolvePmRoot(process.cwd(), selected) === resolvePmRoot(process.cwd(), context.pm_root);
+}
+
+/**
+ * Run the handler and, for an activation registry, record whether the run
+ * changed the tracker state, so {@link findUndeclaredReadSurfaces} can flag
+ * a read command that never declared `read_output` (GH-1814). The comparison
+ * runs even when the handler fails or throws, so a write is never lost; an
+ * observed run that neither succeeded nor wrote is not recorded, while an
+ * unobserved run always is. A hand-built registry has
+ * no declarations to judge and is not recorded either.
+ */
+async function runCommandHandlerRecordingReads(
+  commands: ExtensionCommandRegistry,
+  activated: boolean,
+  context: CommandHandlerContext,
+  options: Pick<RunRegisteredCommandForTestOptions, "sdk" | "sdkFactory">,
+): Promise<CommandHandlerResult> {
+  if (!activated) return runCommandHandler(commands, context);
+  const trackerRoot = observedTrackerRoot(context);
+  // Selectors must agree before and after dispatch: a handler can change how they resolve (deleting the other
+  // tracker's settings.json), which would hide a write to the tracker it named (CodeRabbit review of PR #1815).
+  const selectorsAgreedBefore = trackerSelectorsAgree(context);
+  const before = await fingerprintTrackerState(trackerRoot);
+  let outcome: CommandHandlerResult | undefined;
+  try {
+    outcome = await runCommandHandler(commands, context);
+    return outcome;
+  } finally {
+    // A write counts even when the run then failed; only a successful run that left the tracker unchanged is read evidence.
+    const mutated = trackerStateChanged(before, await fingerprintTrackerState(trackerRoot));
+    const succeeded = outcome?.handled === true && (outcome.exitCode ?? 0) === 0;
+    // The harness sees every tracker write only when it observed a tracker and built the SDK, or no SDK was
+    // available. Any other run is recorded as unobserved, failed or not, since its handler may have written to a
+    // tracker the harness never saw; one such run withholds the command's finding.
+    const observed = trackerRoot.length > 0 && selectorsAgreedBefore && trackerSelectorsAgree(context) && options.sdk === undefined && options.sdkFactory === undefined;
+    if (mutated || succeeded || !observed) recordReadSurfaceRun(commands, context.command, { observed, mutated });
+  }
+}
+
+/**
+ * Extension commands that probably read but declare no `read_output`
+ * (GH-1814): every command {@link runRegisteredCommandForTest} ran successfully
+ * at least once with its tracker effect observed, all of whose recorded runs
+ * were observed, whose runs never changed the
+ * contents of a tracker file other than the caches reads maintain, that is neither a native pm
+ * command path nor bound to a native action, and that is not in
+ * `options.allow`. A run is observed when the harness observes a tracker
+ * (`pmRoot`, an explicit `global.path`, or a non-blank `PM_PATH`) and no
+ * `sdk` or `sdkFactory` was given; any
+ * other run, failed or not, withholds the finding, since it may have written
+ * unseen. A run that changed the tracker counts as a write whoever built
+ * the SDK and whether or not it succeeded. Such a command refuses `--output-limit`, `--output-budget` and the
+ * other universal output controls with `read_output_surface_unsupported`, so
+ * each finding carries the declaration that fixes it. Only an activation
+ * registry is judged; a hand-built registry returns no findings.
+ */
+export function findUndeclaredReadSurfaces(
+  commands: ExtensionCommandRegistry,
+  options: UndeclaredReadSurfaceOptions = {},
+): UndeclaredReadSurfaceFinding[] {
+  const activated = readActivatedFlagRegistrations(commands);
+  return activated === undefined ? [] : collectUndeclaredReadSurfaces(commands, activated.commands, options);
+}
+
+/**
+ * Throw when {@link findUndeclaredReadSurfaces} reports a command, naming each
+ * command, its package and the `read_output` declaration that fixes it. Call it
+ * after the command tests run (for example in `afterAll`), so a read command
+ * that would refuse universal output controls fails the package's own suite.
+ * Returns the empty finding list on success.
+ */
+export function assertNoUndeclaredReadSurfaces(
+  commands: ExtensionCommandRegistry,
+  options: UndeclaredReadSurfaceOptions = {},
+): UndeclaredReadSurfaceFinding[] {
+  const findings = findUndeclaredReadSurfaces(commands, options);
+  if (findings.length === 0) return findings;
+  const lines = findings.map((finding) => `- ${finding.command}${finding.extension_package === null ? "" : ` (${finding.extension_package})`}: ran ${finding.runs} time(s) without changing the tracker. ${finding.recovery}`);
+  throw new Error(`Expected every extension command that only reads to declare read_output, but ${findings.length === 1 ? "one command does" : `${findings.length} commands do`} not:\n${lines.join("\n")}`);
 }
 
 /**
@@ -1261,7 +1406,9 @@ const GLOBAL_OUTPUT_CONTROL_KEYS = [
  * Refuse universal output controls before the handler runs, as native CLI
  * dispatch and `PmClient.run` do (pm-gh1769): the shared
  * `validateReadOutputOptions` admission runs inside an isolated extension
- * runtime that holds the activation's registrations, so a command without
+ * runtime that holds the activation's registrations and command handlers (so
+ * an importer's or exporter's command gets its own remedy, judged by the
+ * handler dispatch runs), so a command without
  * `read_output` given any control fails with the native "is not a read surface"
  * refusal (exit 2), a malformed control value is refused, and a hybrid native
  * surface an extension extends refuses a mutation combined with read controls,
@@ -1273,6 +1420,7 @@ const GLOBAL_OUTPUT_CONTROL_KEYS = [
  */
 async function admitRegisteredOutputControls(
   registrations: ActivatedCommandRegistrations | undefined,
+  commands: ExtensionCommandRegistry,
   command: string,
   args: readonly string[],
   options: Record<string, unknown>,
@@ -1282,7 +1430,13 @@ async function admitRegisteredOutputControls(
   await runWithIsolatedExtensionRuntime(async () => {
     // The attached object is the activation's full registration registry.
     setActiveExtensionRegistrations(registrations as ExtensionActivationResult["registrations"]);
-    validateReadOutputOptions(command, { ...options, ...annotationPositionalMutationOptions(command, args), ...pickOutputControls(global) });
+    setActiveExtensionCommands(commands);
+    // The harness runs the handler registered at the exact path, never a native one, so admission judges it as SDK
+    // dispatch judges an extension dispatch, whatever native surface the path resolves to (`item notes` is notes)
+    // (Codex review round 32 of PR #1815).
+    const admitted = { ...options, ...annotationPositionalMutationOptions(command, args), ...pickOutputControls(global) };
+    Reflect.set(admitted, DISPATCH_NATIVE_HANDLER_RUNS, false);
+    validateReadOutputOptions(command, admitted);
   });
 }
 

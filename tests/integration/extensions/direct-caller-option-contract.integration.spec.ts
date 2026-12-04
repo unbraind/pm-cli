@@ -75,6 +75,8 @@ interface Refusal {
   required?: string;
   examples?: string[];
   recovery?: { missing?: string[] };
+  detail?: string;
+  details?: { extension?: string; [key: string]: unknown };
 }
 
 /** Run argv in-process and parse the refusal envelope the CLI prints. */
@@ -247,7 +249,8 @@ describe("direct-caller extension option contract", () => {
   it("pm-gh1769: the harness refuses universal output controls on a non-read command before dispatch, exactly as the native CLI does", async () => {
     await withTempPmPath(async (context) => {
       const entry = await installProbeExtension(context);
-      const harness = await createExtensionTestHarness((await import(entry)).default, { capabilities: CAPABILITIES });
+      // The harness activates under the installed extension's name, so both refusals name the same owner (GH-1814).
+      const harness = await createExtensionTestHarness((await import(entry)).default, { capabilities: CAPABILITIES, name: "probe-contract-ext" });
       const base = { fromTracker: "x", tags: ["a"] };
       try {
         for (const [flag, value, key] of [
@@ -261,7 +264,11 @@ describe("direct-caller extension option contract", () => {
           for (const invocation of [{ global: { [key]: value } }, { options: { ...base, [key]: value } }]) {
             const direct = await directRefusal(() => harness.runCommand({ command: "probe option", options: base, ...invocation }));
             expect(direct, flag).toMatchObject({ code: native.code, exitCode: 2 });
-            expect(direct.message).toBe("Universal output controls apply only to read commands; probe option is not a read surface.");
+            // GH-1814: the refusal names the extension command and its missing read_output declaration, natively and in the harness.
+            expect(direct.message).toBe(native.detail);
+            expect(direct.message).toBe("Universal output controls apply only to read commands; extension command probe option (probe-contract-ext) declares no read_output.");
+            expect(direct.details).toMatchObject({ command: "probe option", declared_read_output: false, extension: "probe-contract-ext" });
+            expect(native.details).toMatchObject({ command: "probe option", declared_read_output: false, extension: "probe-contract-ext" });
           }
         }
         // The refusal runs before the handler: the first handled run after the refusals is the handler's first run.

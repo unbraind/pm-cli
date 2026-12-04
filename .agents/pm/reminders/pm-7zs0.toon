@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[3]: "area:release",living-map,reliability
 created_at: "2026-06-07T10:24:45.889Z"
-updated_at: "2026-12-02T05:16:49.675Z"
+updated_at: "2026-12-03T02:20:08.758Z"
 reminders[1]{at,text}:
   "2026-11-16T07:00:00.000Z",Independently verify the current UTC-day automatic release or guarded skip and the latest merged delivery. Require at most one automatic daily identity while allowing explicit manual triggers. Check npm latest and GitHub advertisement plus npm/npx/Bun/bunx and fresh Sentry/telemetry. Inspect and preserve any active publication child before recovery; older successful recoveries do not prove today's release. Retain original reliability failures and schedule the following daily check even when this occurrence cannot complete.
 events[1]{start_at,end_at,title,recurrence{freq}}:
@@ -98,7 +98,7 @@ dependencies[15]:
     author: "harness:claude-code"
     source_kind: "cli:update:dep"
     author_source: detected
-comments[279]:
+comments[280]:
   - created_at: "2026-06-10T14:44:30.277Z"
     author: maintainer-agent
     text: "2026-06-10 daily auto-release (scheduled run 27258655654, 06:50Z) FAILED at sentry-telemetry-gate: PM-CLI-1J 'CommandError: {' — a CommandError whose message was the raw guided-error JSON envelope (code tracker_not_initialized) thrown by an ephemeral temp-dir script (readPmItemsForUpsert, source no longer on disk; 2 events 2026-06-09T21:34Z). Gate classifier fix already landed in PR #197 (fba75fb0, merged 11:34Z, adds 'tracker_not_initialized' to KNOWN_EXPECTED_HANDLED_CLI_ISSUE_PATTERNS) but AFTER the scheduled run. Recovery: resolved PM-CLI-1J in Sentry + re-dispatched auto-release.yml with push=true (run 27284359777). Will verify v2026.6.10 npm publish before closing."
@@ -942,6 +942,9 @@ comments[279]:
   - created_at: "2026-12-02T05:16:49.674Z"
     author: "harness:claude-code"
     text: "Release health 2026-12-02: healthy, one release, one tag. The 03:45Z morning_dispatcher run 46804884387 cut v2026.12.2 (cut commit 5562be5be, carrying PR #1809's tar 8.0.4 and minimatch fixes, so the four 2026-12-01 advisories no longer block); tag Release run 46809856423 succeeded and GitHub Latest went live at 05:12:58Z. npm latest 2026.12.2; npx and bunx from a clean directory both resolve 2026.12.2. Sentry: 0 unresolved issues over 14 days, and a usage-error probe from npx @unbrained/pm-cli@2026.12.2 landed in the logs dataset at 05:16:04Z tagged pm-cli@2026.12.2, two seconds after it ran. Telemetry stack: all nine services up, API last sync 05:14:23Z, queue drained, 74,006 events in 24 h, Prometheus 6/6 targets fresh. PR #1813 was held unmerged through the window."
+  - created_at: "2026-12-03T02:20:08.758Z"
+    author: "harness:claude-code"
+    text: "Release health 2026-12-03: PR #1813 merged b2e90ef20 at 00:51Z, outside the release window; main CI green, Release Reliability red as the standing rolling-window state (scheduled_failure_rate 4/29, dispatch_window, dispatcher_failure_rate 0.37 over 2026-11-03..12-03, mostly sentry-telemetry-gate and static-quality-gate stages). The 00:58Z scheduled Auto Release run 47007589880 cut v2026.12.3 (Release run 47011557590 succeeded); npm latest 2026.12.3, GitHub Latest v2026.12.3 at 02:18Z, npx and bunx 2026.12.3 verified. One release today, so the same-day guard holds the 03:45Z dispatcher. Also the 12-02 release (cross-spawn 7.1.2, GH-1806) was verified earlier as 2026.12.2."
 notes[12]:
   - created_at: "2026-07-02T06:41:55.766Z"
     author: claude-code-agent

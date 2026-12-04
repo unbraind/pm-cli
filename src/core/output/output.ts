@@ -15,15 +15,18 @@ import { isHostOutputSuppressed } from "./output-control.js";
 import { projectMutationResult } from "./mutation-projection.js";
 import { projectLinkedTestReply } from "./linked-test-projection.js";
 import { attachReadOutputContracts } from "../../sdk/context-intent-contracts.js";
-import { resolveReadRowContract } from "../../sdk/output-projection.js";
+import { isReadRowContract, resolveReadRowContract } from "../../sdk/output-projection.js";
 import { attachOutputTokenAccounting } from "../../sdk/output-token-accounting.js";
 import { propagateContextUsageServingReceipt } from "../../sdk/context-usage.js";
 import {
+  cliReadOutputOptions,
   isReadResultOmittedForBudget,
   resolveReadOutputEncoding,
   resolveReadOutputSurface,
 } from "../../sdk/read-output-contracts.js";
 import { readOutputPositionalRowPaths } from "../../sdk/read-output/positional-rows.js";
+import { resolveFinalizedRowPaths } from "../../sdk/read-output/row-command.js";
+import { resolvePmHistoryOperation } from "../../sdk/cli-contracts/command-aliases.js";
 import { GET_FACET_ROOTS } from "../../sdk/query/get-facet-roots.js";
 import { withDeliveredOutputRenderer } from "../../sdk/read-output-budget.js";
 import { encode as encodeToon, type JsonValue } from "@toon-format/toon";
@@ -256,6 +259,21 @@ function isNestedTableCandidateBounded(
   return rows.length * columns.size <= presentCells * 2;
 }
 
+/** A key the TOON grammar reads bare; the canonical encoder's own rule, written without the `i` flag. */
+const BARE_TOON_KEY = /^[A-Za-z_][\w.]*$/u;
+const TOON_NULL_ENTRY_SUFFIX = ": null";
+
+/**
+ * Spell an object key as the canonical TOON encoder does (pm-pxa8vw): a key
+ * the grammar reads bare stays bare, and every other key (a colon, bracket,
+ * space, quote or leading dash) takes the encoder's own quoted, escaped form,
+ * so the strict decoder reads the same key back.
+ */
+function renderToonKey(key: string): string {
+  if (BARE_TOON_KEY.test(key)) return key;
+  return encodeToon({ [key]: null }).slice(0, -TOON_NULL_ENTRY_SUFFIX.length);
+}
+
 /** Render one object field while preserving nested and tabular TOON structure. */
 function renderToonObjectEntry(
   key: string,
@@ -264,13 +282,14 @@ function renderToonObjectEntry(
   allowNestedTable: boolean,
 ): string {
   const indent = "  ".repeat(depth);
+  const spelledKey = renderToonKey(key);
   if (!isPlainObject(entry) && !Array.isArray(entry)) {
-    return `${indent}${key}: ${renderScalar(entry)}`;
+    return `${indent}${spelledKey}: ${renderScalar(entry)}`;
   }
   const receipt = key === "omission_receipt" ? renderToonOmissionReceipt(entry, depth) : undefined;
   if (receipt !== undefined) return receipt;
   if (Array.isArray(entry)) {
-    if (entry.length === 0) return `${indent}${key}: []`;
+    if (entry.length === 0) return `${indent}${spelledKey}: []`;
     const expanded = indentToon(encodeToon({ [key]: entry }), depth);
     if (
       allowNestedTable &&
@@ -294,10 +313,12 @@ function renderToonObjectEntry(
     }
     return expanded;
   }
+  // An empty object is a bare `key:`, as the TOON encoder writes it: `key: {}` decodes as the string "{}" (Codex
+  // review round 37 of PR #1815).
   if (isPlainObject(entry) && Object.keys(entry).length === 0) {
-    return `${indent}${key}: {}`;
+    return `${indent}${spelledKey}:`;
   }
-  return `${indent}${key}:\n${renderToonValue(entry, depth + 1)}`;
+  return `${indent}${spelledKey}:\n${renderToonValue(entry, depth + 1)}`;
 }
 
 /**
@@ -357,21 +378,76 @@ interface OutputCompactionPolicy {
   readonly preserveRowFacts: boolean;
 }
 
+/**
+ * The declared row collections a compaction walks toward, addressed in
+ * pagination's path grammar (`valueAtPath` in read-output-rows): an array index
+ * is a numeric segment and an object-map entry its key, so `groups.0.rows`
+ * names the rows of the first group (Codex review round 36 of PR #1815).
+ */
+interface CompactionRowScope {
+  readonly paths: readonly string[];
+  /** The path reached so far; undefined at the root. */
+  readonly path: string | undefined;
+}
+
+/** The scope at a result's root, or none when it declares no row collection. */
+function rootRowScope(paths: readonly string[]): CompactionRowScope | undefined {
+  return paths.length === 0 ? undefined : { paths, path: undefined };
+}
+
+/** The scope one segment down, or none once no declared row path continues there. */
+function rowScopeBelow(scope: CompactionRowScope | undefined, segment: string): CompactionRowScope | undefined {
+  if (scope === undefined) return undefined;
+  const path = scope.path === undefined ? segment : `${scope.path}.${segment}`;
+  return scope.paths.some((declared) => declared === path || declared.startsWith(`${path}.`)) ? { paths: scope.paths, path } : undefined;
+}
+
+/** Whether the value a scope reached is a declared row collection. */
+function isDeclaredRowCollection(scope: CompactionRowScope | undefined): boolean {
+  return scope?.path !== undefined && scope.paths.includes(scope.path);
+}
+
+/**
+ * Compact one entry of a collection. An entry that is a row of a declared
+ * collection (an object-map entry as much as an array element), or any element
+ * of an array a declared path runs through (its index is an address), never
+ * vanishes: when everything in it
+ * compacts away it stays in place as its empty shape (`{}`, `[]`, or `null`),
+ * so the renderer delivers the page finalization selected, row for row, at the
+ * positions and keys pagination addresses (Codex review rounds 27 and 36 of PR
+ * #1815).
+ */
+function compactCollectionEntry(
+  entry: unknown,
+  policy: OutputCompactionPolicy,
+  preserveEmpty: boolean,
+  scope: CompactionRowScope | undefined,
+  keepInPlace: boolean,
+): unknown | undefined {
+  const compacted = compactToonValue(entry, policy, preserveEmpty, scope);
+  if (compacted !== undefined || !keepInPlace) return compacted;
+  return Array.isArray(entry) ? [] : isPlainObject(entry) ? {} : null;
+}
+
 /** Preserve row cells recursively while retaining explicit lean-JSON compaction. */
 function compactToonArray(
   values: unknown[],
   policy: OutputCompactionPolicy,
   preserveEmpty: boolean,
+  scope?: CompactionRowScope,
 ): unknown[] | undefined {
-  const compactedEntries = values
-    .map((entry) =>
-      compactToonValue(
+  // An array has a scope only when it is a declared collection or a declared path continues through one of its
+  // indexes; either way every element keeps its position.
+  // Array.from visits every index, an unassigned slot included, so a declared row keeps its position.
+  const compactedEntries = Array.from(values, (entry, index) =>
+      compactCollectionEntry(
         entry,
         policy,
         preserveEmpty || (policy.preserveRowFacts && isPlainObject(entry)),
+        rowScopeBelow(scope, String(index)),
+        scope !== undefined,
       ),
-    )
-    .filter((entry): entry is unknown => entry !== undefined);
+    ).filter((entry): entry is unknown => entry !== undefined);
   return compactedEntries.length > 0 || preserveEmpty
     ? compactedEntries
     : undefined;
@@ -385,15 +461,17 @@ function compactToonValue(
     preserveRowFacts: true,
   },
   preserveEmpty = false,
+  scope?: CompactionRowScope,
 ): unknown | undefined {
   if (value === null) return preserveEmpty ? null : undefined;
 
   if (Array.isArray(value)) {
-    return compactToonArray(value, policy, preserveEmpty);
+    return compactToonArray(value, policy, preserveEmpty, scope);
   }
 
   if (isPlainObject(value)) {
     const compacted: Array<[string, unknown]> = [];
+    const rows = isDeclaredRowCollection(scope);
     const entries = Object.entries(value).filter(([key, entry]) => {
       const canonicalCount = COLLECTION_COUNT_ALIASES.get(key);
       return (
@@ -412,10 +490,13 @@ function compactToonValue(
         compacted.push([key, []]);
         continue;
       }
-      const compactedEntry = compactToonValue(
+      // A declared keyed collection's entry is a row, kept in place as an array element is.
+      const compactedEntry = compactCollectionEntry(
         entry,
         policy,
         preserveEmpty,
+        rowScopeBelow(scope, key),
+        rows,
       );
       if (compactedEntry !== undefined) {
         compacted.push([key, compactedEntry]);
@@ -504,18 +585,48 @@ const LEAN_READ_ENVELOPE_ECHO_KEYS = new Set([
   "sorting",
 ]);
 
-/** Remove sparse values and list echoes while preserving legacy JSON count aliases. */
-function projectLeanJsonValue(value: unknown): unknown {
-  const compacted = compactToonValue(value, {
-    omitDuplicateCountAliases: false,
-    preserveRowFacts: false,
-  });
+/** Row-contract path arrays the contract requires even when empty (`row_keys: []` on a read without rows). */
+const ROW_CONTRACT_PATH_KEYS = ["row_keys", "continuation_row_keys"] as const;
+
+/**
+ * Put back the row contract's declared path arrays that the sparse policy
+ * dropped for being empty, in their declared order, so lean JSON and TOON
+ * deliver the documented `row_keys: []` of a read without rows, and an empty
+ * explicit continuation set, instead of an absent key (pm-obaoqg).
+ */
+function restoreRowContractPathKeys(source: unknown, compacted: unknown): unknown {
+  if (!isPlainObject(source) || !isPlainObject(compacted)) return compacted;
+  const declared = source.row_contract;
+  const kept = compacted.row_contract;
+  if (!isPlainObject(declared) || !isPlainObject(kept)) return compacted;
+  const dropped = ROW_CONTRACT_PATH_KEYS.filter((key) => Array.isArray(declared[key]) && !Object.hasOwn(kept, key));
+  if (dropped.length === 0) return compacted;
+  const restored = Object.fromEntries(
+    Object.keys(declared).flatMap((key) =>
+      Object.hasOwn(kept, key) ? [[key, kept[key]]] : (dropped as readonly string[]).includes(key) ? [[key, declared[key]]] : [],
+    ),
+  );
+  return { ...compacted, row_contract: restored };
+}
+
+/** The sparse lean JSON policy: legacy count aliases stay, and row facts compact like any other value. */
+const LEAN_JSON_COMPACTION_POLICY: OutputCompactionPolicy = {
+  omitDuplicateCountAliases: false,
+  preserveRowFacts: false,
+};
+
+/** Remove sparse values and list echoes while preserving legacy JSON count aliases and declared row positions. */
+function projectLeanJsonValue(value: unknown, rowPaths: readonly string[] = []): unknown {
+  const compacted = restoreRowContractPathKeys(value, compactToonValue(value, LEAN_JSON_COMPACTION_POLICY, false, rootRowScope(rowPaths)));
   if (!isPlainObject(compacted) || !Array.isArray(compacted.items)) {
     return compacted ?? null;
   }
+  // A key the result declares as a row collection (an extension's filters rows) is never a request echo (Codex
+  // review round 31 of PR #1815).
+  const ownsRows = (key: string): boolean => rowPaths.some((rowPath) => rowPath === key || rowPath.startsWith(`${key}.`));
   const projected = Object.fromEntries(
     Object.entries(compacted).filter(
-      ([key]) => !LEAN_READ_ENVELOPE_ECHO_KEYS.has(key),
+      ([key]) => !LEAN_READ_ENVELOPE_ECHO_KEYS.has(key) || ownsRows(key),
     ),
   );
   if (projected.has_more !== true) {
@@ -561,7 +672,7 @@ export function formatBuiltInOutput(
 ): string {
   result = prepareWellFormedOutputText(result);
   if (format === "json") {
-    const value = lean ? projectLeanJsonValue(result) : result;
+    const value = lean ? projectLeanJsonValue(result, toon.rowPaths ?? []) : result;
     const briefList = isPlainObject(result) && isPlainObject(result.projection) &&
       result.projection.mode === "brief" && Array.isArray(result.items);
     return `${JSON.stringify(value, null, briefList ? undefined : 2)}\n`;
@@ -570,11 +681,16 @@ export function formatBuiltInOutput(
     result,
     restoreRequestedEmptyCollections(
       result,
-      compactToonValue(
-        projectEmptyCheckDetails(
-          projectPmBriefSearchEnvelope(projectPmBriefListEnvelope(result)),
+      restoreRowContractPathKeys(
+        result,
+        compactToonValue(
+          projectEmptyCheckDetails(
+            projectPmBriefSearchEnvelope(projectPmBriefListEnvelope(result)),
+          ),
+          TOON_COMPACTION_POLICY,
+          false,
+          rootRowScope(toon.rowPaths ?? []),
         ),
-        TOON_COMPACTION_POLICY,
       ),
       toon.preserveEmptyItemCollections === true,
     ),
@@ -600,6 +716,14 @@ export interface BuiltInToonOptions {
    * count and each row's position matches its address (pm-e3hfv8).
    */
   positionalRowPaths?: readonly string[];
+  /**
+   * The result's declared row collections, in pagination's path grammar (an
+   * array index is a numeric segment). Lean JSON and TOON keep every row there,
+   * an object-map entry under its key as much as an array element, although its
+   * fields all compact away, so they deliver the page finalization selected
+   * (Codex review rounds 27 and 36 of PR #1815).
+   */
+  rowPaths?: readonly string[];
 }
 
 /** The sparse TOON presentation policy every built-in rendering compacts with. */
@@ -622,13 +746,14 @@ function restoreEmptyCollections(source: unknown, compacted: unknown, preserveEm
     const kept = Array.isArray(compacted) ? compacted : [];
     const aligned = kept.length === source.length;
     let next = 0;
-    const rows = source.flatMap((row) => {
+    // Walk every index, an unassigned slot included, as compaction does (compactToonArray), so a declared row kept
+    // as null at a slot pairs with that slot and the rows after it stay aligned (Greptile review of PR #1815).
+    const rows = Array.from(source, (row) => {
       const rowPreservesEmpty = preserveEmpty || isPlainObject(row);
       const dropped =
         !aligned && compactToonValue(row, TOON_COMPACTION_POLICY, rowPreservesEmpty) === undefined;
-      const restored = restoreEmptyCollections(row, dropped ? undefined : kept[next++], rowPreservesEmpty);
-      return restored === undefined ? [] : [restored];
-    });
+      return restoreEmptyCollections(row, dropped ? undefined : kept[next++], rowPreservesEmpty);
+    }).filter((row) => row !== undefined);
     return rows.length > 0 ? rows : compacted;
   }
   if (!isPlainObject(source)) return compacted;
@@ -773,6 +898,30 @@ function resolveOutputService(
   };
 }
 
+/**
+ * The row collections the contracted result declares, as finalization
+ * resolves them (`resolveFinalizedRowPaths`).
+ */
+function declaredRowPaths(command: string | undefined, options: Record<string, unknown>, value: unknown): readonly string[] {
+  if (!isPlainObject(value) || command === undefined) return [];
+  return resolveFinalizedRowPaths(command, options, value);
+}
+
+/**
+ * The active CLI invocation a result belongs to: the one in progress, unless
+ * the caller names another command (an extension printing a catalog page from
+ * inside `ledger export`), whose result is that caller's, not the invocation's
+ * (Codex review round 28 of PR #1815).
+ */
+function activeCliInvocation(
+  context: ReturnType<typeof getActiveCommandContext>,
+  command: string | undefined,
+): NonNullable<ReturnType<typeof getActiveCommandContext>> | null {
+  if (context === null) return null;
+  const path = (value: string): string => resolvePmHistoryOperation(value.trim().toLowerCase().replace(/\s+/gu, " "));
+  return command === undefined || path(command) === path(context.command) ? context : null;
+}
+
 /** Formats a command result after command-level output ownership is resolved. */
 function formatEffectiveOutput(
   effectiveResult: unknown,
@@ -782,9 +931,16 @@ function formatEffectiveOutput(
 ): string {
   const activeCommandContext = getActiveCommandContext();
   const command = options.command ?? activeCommandContext?.command;
-  const commandOptions = {
-    ...activeCommandContext?.options,
-    ...options.commandOptions,
+  const cliInvocation = activeCliInvocation(activeCommandContext, options.command);
+  const commandOptions: Record<string, unknown> = {
+    // A CLI invocation as its handler reads it, as CLI admission judges it: positional annotation text is an add
+    // (pm-bmov36), a lifecycle write flag counts in every spelling, and bare files runs its linked-file branch. The
+    // raw option sources merge first, so a raw value never overrides what that view derives (Codex review round 26
+    // of PR #1815). A result that is not the active CLI invocation's (a standalone SDK printResult, or one an
+    // extension prints for another command) keeps the caller's dispatch options as given (rounds 27 and 28).
+    ...(cliInvocation === null
+      ? options.commandOptions
+      : cliReadOutputOptions(cliInvocation.command, { ...cliInvocation.options, ...options.commandOptions }, cliInvocation.args)),
     ...Object.fromEntries(
       [
         ["outputInclude", options.outputInclude],
@@ -816,12 +972,20 @@ function formatEffectiveOutput(
     effectiveOptions,
     format,
   );
-  const renderNative = nativeRenderer(format, command, resolvedCommandOptions, options.lean === true);
+  // Only the CLI's own lifecycle-root read declares its fields unsupported; an SDK caller's result keeps its own
+  // declaration (Codex review round 28 of PR #1815).
+  const lifecycleFields = <T>(result: T): T => (cliInvocation === null ? result : withCliLifecycleRootFields(cliInvocation.command, result));
+  // Lean JSON keeps the positions of the collections the contracted result declares: the structured result an
+  // output_format service returns in place of the command's (Greptile review), or the command's own, as the
+  // lifecycle-root rewrite hands it to finalization (round 34), read before any projection, which can drop the facts
+  // (a lifecycle result's action) that identify them (Codex review round 28). A service's rendered text declares
+  // none; that branch renders natively only a budget omission, which has no rows.
+  const renderNative = nativeRenderer(format, command, resolvedCommandOptions, options.lean === true, declaredRowPaths(command, resolvedCommandOptions, lifecycleFields(service.result)));
   if (service.rendered !== null) {
     return deliverServiceRendering(service.rendered, {
       format,
       renderNative,
-      contract: () => attachReadOutputContracts(command, resolvedCommandOptions, withCliCatalogRootFields(command, effectiveResult)),
+      contract: () => attachReadOutputContracts(command, resolvedCommandOptions, lifecycleFields(effectiveResult)),
       effectiveResult,
       quiet: options.quiet === true,
     });
@@ -860,7 +1024,7 @@ function formatEffectiveOutput(
   };
   return deliverContractedRead({
     format,
-    contract: () => attachReadOutputContracts(command, resolvedCommandOptions, withCliCatalogRootFields(command, projectedOutputResult)),
+    contract: () => attachReadOutputContracts(command, resolvedCommandOptions, lifecycleFields(projectedOutputResult)),
     renderDelivered,
     renderNative,
     useNativeRendering: () => {
@@ -879,15 +1043,16 @@ function nativeRenderer(
   command: string | undefined,
   commandOptions: Record<string, unknown>,
   lean: boolean,
+  rowPaths: readonly string[],
 ): (value: unknown) => string {
-  if (format === "json") return (value) => formatBuiltInOutput(value, "json", lean);
+  if (format === "json") return (value) => formatBuiltInOutput(value, "json", lean, lean ? { rowPaths } : {});
   const selectedFields = commandOptions.fields;
   const preserveEmptyItemCollections =
     command === "get" && typeof selectedFields === "string" && selectedFields.trim().length > 0;
   const positionalRowPaths = readOutputPositionalRowPaths(
     command === undefined ? undefined : resolveReadOutputSurface(command, commandOptions),
   );
-  return (value) => formatBuiltInOutput(value, "toon", false, { preserveEmptyItemCollections, positionalRowPaths });
+  return (value) => formatBuiltInOutput(value, "toon", false, { preserveEmptyItemCollections, positionalRowPaths, rowPaths });
 }
 
 /**
@@ -1039,21 +1204,25 @@ export function projectPrintedResult(
     : projectMutationResult(result, { compactEnvelope: true });
 }
 
-/** Lifecycle roots whose legacy `--catalog` flag form reads the package catalog. */
-const CATALOG_LIFECYCLE_ROOTS: ReadonlySet<string> = new Set(["package", "packages", "extension"]);
+/** Lifecycle roots whose legacy `--catalog` and `--manage` flag forms read the package catalog or manager. */
+const LIFECYCLE_READ_ROOTS: ReadonlySet<string> = new Set(["package", "packages", "extension"]);
 
 /**
- * The legacy `pm package --catalog` flag form binds the catalog row declaration,
- * but the lifecycle root registers no `--fields` (its subcommands do), so the
- * CLI declares field projection unsupported there; `pm package catalog` and SDK
- * callers, which can pass fields, keep `supported` (pm-pe2llr; Codex review
+ * The legacy `pm package --catalog` and `pm package --manage` flag forms bind
+ * the catalog or manage row declaration, but the lifecycle root registers no
+ * `--fields` (its subcommands do), so the CLI declares field projection
+ * unsupported there; `pm package catalog`, `pm package manage` and SDK callers,
+ * which can pass fields, keep `supported` (pm-pe2llr, pm-bmov36; Codex review
  * round 12 of PR #1813). The contract is declared on the result before the
  * read-output contracts attach, which keep a declared contract, so every budget
  * and session measurement sees the delivered value (round 13).
  */
-function withCliCatalogRootFields<T>(command: string | undefined, result: T): T {
-  if (typeof command !== "string" || !CATALOG_LIFECYCLE_ROOTS.has(command.trim().toLowerCase()) || !isPlainObject(result)) return result;
-  const contract = resolveReadRowContract("package-catalog", result);
+function withCliLifecycleRootFields<T>(command: string, result: T): T {
+  const root = command.trim().toLowerCase();
+  if (!LIFECYCLE_READ_ROOTS.has(root) || !isPlainObject(result)) return result;
+  // Only field support differs on the root form: the rows stay those finalization takes for every spelling, a valid
+  // contract the result carries (an output_format service's declaration) first (Codex review round 35 of PR #1815).
+  const contract = isReadRowContract(result.row_contract) ? result.row_contract : resolveReadRowContract(root, result);
   return contract === undefined ? result : ({ ...result, row_contract: { ...contract, fields: "unsupported" } } as T);
 }
 

@@ -26,7 +26,7 @@ import { resolvePmCommandScopeArgs } from "../sdk/command-line.js";
 import { applyInvocationAuthorOverride } from "../sdk/invocation-author.js";
 import { attachOutputTokenAccounting } from "../sdk/output-token-accounting.js";
 import {
-  annotationPositionalMutationOptions,
+  cliReadOutputAdmissionOptions,
   validateReadOutputOptions
 } from "../sdk/read-output-contracts.js";
 import { runWithReproducibleProcessEnvironment } from "../sdk/reproducibility/process.js";
@@ -196,7 +196,7 @@ import {
 } from "./registration-helpers.js";
 import type { RuntimeExtensionActivationProbe } from "./runtime/activation.js";
 import { activationCommandMatchesProbe,buildBootstrapActivationProbe,buildRuntimeExtensionActivationScope,buildRuntimeExtensionFilterForProbe,collectActivationCommandCandidates,collectLeadingCommandArgs,collectParsedActivationCommandArgs,commandPathNeedsSearchExtensions,commandPathNeedsTemplateExtensions,discoveryNeedsActivationForProbe,extensionActivationCommands,extensionCapabilities,extensionNeedsActivationForProbe,extensionProvidesTemplatesRuntime,hasAnyCapability,hasGlobalExtensionContributions,matchesStaticExtensionCommand,probeUsesAnyFlag,resolveStaticExtensionActivationDecision } from "./runtime/activation.js";
-import { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation } from "./runtime/invocation-options.js";
+import { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,readCliHandlerOptions,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation } from "./runtime/invocation-options.js";
 import type { CoreCommandRegistrationSelection } from "./runtime/selection.js";
 import { LIST_QUERY_COMMAND_NAMES,enforceExplicitRetryForFlagTypos,invocationRequestsVersion,isStaticExtensionInventoryInvocation,resolveStructuredMutationPreviewInvocation,resolveCoreCommandRegistrationSelection,shouldAttachRichHelpTextForInvocation,shouldRegisterDynamicExtensionPaths,shouldRegisterRuntimeSchemaFlags } from "./runtime/selection.js";
 import { currentInvocationLegacyActionPath, recordInvocationLegacyAction, recordInvocationPromotions } from "./runtime/invocation-rewrites.js";
@@ -1198,6 +1198,24 @@ function resolveCommandRefusalListing(
   return resolveExtensionCommandRefusalListing(definitions, readOutput);
 }
 
+/**
+ * Read-output admission for one CLI invocation: the command's options beside
+ * the output controls the user typed (read from the raw globals) and any
+ * positional annotation write. It runs on the typed options and positionals,
+ * and again after each extension override (the preparation parser pass, the
+ * preflight override before the mutation-only write gates, and the
+ * final-dispatch parser pass), so a write an override adds, as an option or as
+ * positional text, is refused as a typed one is, before anything is written.
+ */
+function admitCliReadOutputOptions(
+  commandPath: string,
+  commandOptions: Record<string, unknown>,
+  positionalArgs: readonly unknown[],
+  typedGlobalOptions: Record<string, unknown>,
+): void {
+  validateReadOutputOptions(commandPath, cliReadOutputAdmissionOptions(commandPath, commandOptions, positionalArgs, typedGlobalOptions));
+}
+
 /** Wrap each action once so validated parser overrides and extension handlers precede the original core action. */
 function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
   /** Traverse nested command registrations and wrap each action at most once. */
@@ -1235,6 +1253,11 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
           refuseUndeclaredRootOnlyOptions(commandOptions, extensionFlagDefinitions, commandPath);
         }
         const dispatchInput = { args: [...commandArgs], path: globalOptions.path };
+        // The output controls the user typed: the root command's parsed options, which no override synchronizes
+        // (an earlier pass may already have put an override's control on this leaf, which optsWithGlobals keeps).
+        let rootCommand: Command = actionCommand;
+        while (rootCommand.parent) rootCommand = rootCommand.parent;
+        const typedGlobalOptions = { ...rootCommand.opts() } as Record<string, unknown>;
         const parserOverride = await runActiveParserOverride({
           command: commandPath,
           args: commandArgs,
@@ -1263,6 +1286,12 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
         setResolvedGlobalOptions(actionCommand, globalOptions);
         syncCommanderActionArgs(actionCommand, actionArgs, commandArgs);
         syncCommanderActionOptions(actionCommand, commandOptions);
+        // The final-dispatch pass may add a write the first pass did not, and the handler reads Commander's options
+        // after synchronization, which keep a key the override omitted (a preflight write flag), through its declared
+        // view (a lifecycle handler reads an ancestor's value over the leaf's). Admission and finalization judge that
+        // view, before anything is written (PR #1815 review).
+        recordCliHandlerReadOptions(commandOptions, cliDispatchHandlerOptions(actionCommand, commandPath, commandOptions));
+        admitCliReadOutputOptions(commandPath, commandOptions, commandArgs, typedGlobalOptions);
         setActiveCommandResult(undefined);
         setActiveCommandContext({
           command: commandPath,
@@ -1296,6 +1325,20 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
           return;
         }
 
+        // No extension handler took the call, or one failed with an ordinary error and declined it: the native
+        // action runs and reads its own declared view (CodeRabbit review of PR #1815). The invocation records that
+        // the native handler runs, so its branch rules apply (a files discover override's apply becomes a
+        // discovery write), and admission judges it again before the native action writes; finalization reads the
+        // same identity (Codex review round 23).
+        recordCliHandlerReadOptions(commandOptions, readCliHandlerOptions(actionCommand), true);
+        admitCliReadOutputOptions(commandPath, commandOptions, commandArgs, typedGlobalOptions);
+        setActiveCommandContext({
+          command: commandPath,
+          args: commandArgs,
+          options: { ...commandOptions },
+          global: { ...globalOptions },
+          pm_root: pmRoot,
+        });
         return await originalAction.apply(this, actionArgs);
       };
       actionEntry[WRAPPED_ACTION_HANDLER] = true;
@@ -1549,6 +1592,9 @@ async function finishActiveSentryCommandSpan(ok: boolean, error?: string, metada
 async function loadRuntimeReadDeclarations(actionCommand: Command): Promise<Awaited<ReturnType<typeof maybeLoadRuntimeExtensions>>> {
   const snapshot = await maybeLoadRuntimeExtensions(actionCommand);
   setActiveExtensionRegistrations(snapshot?.registrations ?? null);
+  // The winning command handlers too, so the first (typed) admission judges a path by the handler dispatch runs,
+  // as every later pass does: an importer's or exporter's command gets its own recovery (Codex review round 23).
+  setActiveExtensionCommands(snapshot?.commands ?? null);
   return snapshot;
 }
 
@@ -1571,16 +1617,7 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     let globalOptions = { ...bootstrapGlobalOptions };
     const fallbackPmRoot = resolvePmRoot(process.cwd(), bootstrapGlobalOptions.path);
     const runtimeExtensions = await loadRuntimeReadDeclarations(actionCommand);
-    validateReadOutputOptions(commandPath, {
-      ...commandOptions,
-      ...annotationPositionalMutationOptions(commandPath, actionCommand.processedArgs),
-      outputInclude: rawGlobalOptions.outputInclude,
-      outputLimit: rawGlobalOptions.outputLimit,
-      outputBudget: rawGlobalOptions.outputBudget,
-      outputFormat: rawGlobalOptions.outputFormat,
-      outputSession: rawGlobalOptions.outputSession,
-      outputCursor: rawGlobalOptions.outputCursor,
-    });
+    admitCliReadOutputOptions(commandPath, commandOptions, actionCommand.processedArgs, rawGlobalOptions);
     forwardReadOutputIncludeModes(actionCommand, commandPath, globalOptions, commandOptions);
     // Refuse an unusable guard before the first-use consent prompt can persist its answer (Codex review round 4 of PR #1813).
     // A legacy action rewrite (extension manage --offline -> extension --manage) is judged by the typed verb (round 14).
@@ -1634,6 +1671,9 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     }
     commandArgs = parserOverride.context.args;
     commandOptions = parserOverride.context.options;
+    // An override may add a write (fixManagedState on package manage) after admission judged the typed options, so
+    // the options the handler receives are judged again (CodeRabbit review of PR #1815).
+    admitCliReadOutputOptions(commandPath, commandOptions, commandArgs, rawGlobalOptions);
     copyReadOutputInvocationProvenance(actionCommand, commandOptions);
     globalOptions = parserOverride.context.global;
     const parserStage = { args: [...commandArgs], path: globalOptions.path };
@@ -1656,6 +1696,10 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     copyReadOutputInvocationProvenance(actionCommand, commandOptions);
     globalOptions = preflightOverride.context.global;
     syncCommanderActionOptions(actionCommand, commandOptions);
+    // A preflight override may add a write the mutation-only gates below act on (the item_format pin), so the
+    // synchronized view is judged before them (Codex review round 19 of PR #1815).
+    recordCliHandlerReadOptions(commandOptions, cliDispatchHandlerOptions(actionCommand, commandPath, commandOptions));
+    admitCliReadOutputOptions(commandPath, commandOptions, commandArgs, rawGlobalOptions);
     const preflightDecision = preflightOverride.decision;
 
     await enforceItemFormatWriteGateAndPreflightMigration(commandPath, commandOptions, runtimeExtensions.pmRoot, preflightDecision);

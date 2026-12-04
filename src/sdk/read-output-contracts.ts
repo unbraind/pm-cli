@@ -10,11 +10,14 @@ import {
   PM_READ_OUTPUT_SURFACES,
 } from "./read-output/options.js";
 import { resolvePmHistoryOperation } from "./cli-contracts/command-aliases.js";
-import { resolveExtensionOutputCommand } from "./read-output/extension.js";
+import { isNativeExtensionOutputCommand } from "../core/extensions/read-output-contract.js";
+import { resolveFilesActionRoute } from "./runtime/files-route.js";
+import { isActiveImportExportCommand, nativeHandlerRuns, resolveExtensionCommandOwner, resolveExtensionOutputCommand } from "./read-output/extension.js";
 import {
   BEHAVIOR_PRESERVING_MIGRATION_HINTS,
   LEGACY_FLAGS_BY_COMMAND,
   VALUE_BEARING_INCLUDE_ALIASES,
+  dispatchedReadOptions,
   flagSelector,
   optionKey,
   readOutputIncludeModeOptionsForSurface,
@@ -48,6 +51,7 @@ import {
   readOutputContinuationRowCollections,
   readOutputRowPaths,
   readOutputRowCollections,
+  reconcileReadRowContract,
   refreshReadOutputDeliveredCounts,
 } from "./read-output-rows.js";
 import {
@@ -92,6 +96,7 @@ import type { OutputOmissionReceipt } from "./output-projection.js";
 export type { PmReadOutputSessionResult } from "./read-output/session-result.js";
 export type { PmReadOutputProducerContinuation } from "./context-intent-contracts.js";
 import {
+  CLI_HANDLER_READ_OPTIONS,
   READ_OUTPUT_INVOCATION_PROVENANCE,
   type PmReadOutputInvocationProvenance,
 } from "./read-output/provenance.js";
@@ -523,7 +528,7 @@ const CANONICAL_OPTION_KEYS = [
 ] as const;
 
 /** Read surfaces whose command also mutates when given one of its mutation options. */
-type HybridReadOutputSurface = "comments" | "notes" | "learnings" | "files" | "docs" | "package-catalog";
+type HybridReadOutputSurface = "comments" | "notes" | "learnings" | "files" | "docs" | "package-catalog" | "package-manage";
 
 const HYBRID_READ_MUTATION_KEYS: Readonly<
   Record<HybridReadOutputSurface, readonly string[]>
@@ -549,7 +554,219 @@ const HYBRID_READ_MUTATION_KEYS: Readonly<
     "scaffold",
     "uninstall",
   ],
+  // Adoption writes managed state before the result exists to shape (pm-bmov36).
+  "package-manage": ["fixManagedState"],
 };
+
+/**
+ * The mutation options a call to a hybrid read surface carries, which make the
+ * call write instead of read. Admission refuses universal output controls
+ * beside any of them, and finalization never pages such a call as a read (a
+ * cursor from it could only be replayed with the option admission refuses), so
+ * both read this one predicate (pm-bmov36). Empty for a plain read and for
+ * every surface that never writes; an empty list value is a read, as the
+ * linked-artifact handlers treat it, and a lifecycle flag writes only when it
+ * is literally `true`, as the package handler selects it.
+ */
+export function hybridReadMutationOptions(surface: string, options: Record<string, unknown>): string[] {
+  if (!Object.hasOwn(HYBRID_READ_MUTATION_KEYS, surface)) return [];
+  if (surface === "files") return filesMutationOptions(options);
+  if (ANNOTATION_SURFACES.has(surface)) {
+    return NATIVE_ANNOTATION_MUTATION_KEYS[surface as keyof typeof NATIVE_ANNOTATION_MUTATION_KEYS].filter((key) => (ANNOTATION_TYPED_SOURCES[key] ?? requestsMutation)(options[key]));
+  }
+  // The package handler selects a lifecycle flag only when it is literally true; docs is a linked-artifact handler.
+  const requests = LIFECYCLE_FLAG_SURFACES.has(surface) ? (value: unknown) => value === true : requestsLinkedArtifactMutation;
+  return HYBRID_READ_MUTATION_KEYS[surface as HybridReadOutputSurface].filter((key) => requests(options[key]));
+}
+
+/**
+ * The mutation options the native annotation handlers read, after their own
+ * source resolution: the SDK handlers read `add` (input normalization folds
+ * `text` into it), `stdin`, `file`, `edit` and `delete`, and notes also
+ * `addJson`; the CLI handlers resolve their text aliases into the same `add`,
+ * which the CLI read view does too ({@link CLI_ANNOTATION_TEXT_ALIASES}). An
+ * alias neither reads (`learning`, or `body` on an SDK call) never counts for
+ * a native handler; an extension handler is still judged by every alias it
+ * receives (Codex review round 28 of PR #1815).
+ */
+const NATIVE_ANNOTATION_MUTATION_KEYS: Readonly<Record<"comments" | "notes" | "learnings", readonly string[]>> = {
+  comments: ["add", "text", "stdin", "file", "edit", "delete"],
+  notes: ["add", "text", "addJson", "stdin", "file", "edit", "delete"],
+  learnings: ["add", "text", "stdin", "file", "edit", "delete"],
+};
+
+/**
+ * The mutation options a call carries as the handler that runs it reads them.
+ * The branch and type rules {@link hybridReadMutationOptions} applies (a lookup
+ * writes nothing, only discovery consumes `apply`, `stdin` counts only when
+ * literally true, a lifecycle flag only when literally `true`) describe the
+ * native handlers. An extension handler that inherits a native read surface
+ * reads its options its own way, so every mutation option it receives that asks
+ * for a write counts (Codex review round 24 of PR #1815). Admission and
+ * finalization both call this, so they judge one call alike.
+ */
+export function readOutputMutationOptions(surface: string, options: Record<string, unknown>, nativeHandler: boolean): string[] {
+  if (nativeHandler) return hybridReadMutationOptions(surface, options);
+  if (!Object.hasOwn(HYBRID_READ_MUTATION_KEYS, surface)) return [];
+  return HYBRID_READ_MUTATION_KEYS[surface as HybridReadOutputSurface].filter((key) => requestsMutation(options[key]));
+}
+
+/** The linked-artifact surfaces whose native CLI handler reads its path lists through {@link readCliLinkedArtifactList}. */
+const LINKED_ARTIFACT_SURFACES: ReadonlySet<string> = new Set(["files", "docs"]);
+
+/** The linked-artifact options the CLI `files` and `docs` handlers read as path lists. */
+const CLI_LINKED_ARTIFACT_LIST_KEYS = ["add", "addGlob", "remove", "migrate"] as const;
+
+/**
+ * A path list (`--add`, `--add-glob`, `--remove`, `--migrate`) as the CLI
+ * `files` and `docs` handlers read it: a list as given, a single string as a
+ * one-entry list, anything else as nothing. Those handlers and CLI read-output
+ * admission and finalization call this, so a parser preset's `add: null` never
+ * counts as a write (Codex review round 26 of PR #1815).
+ */
+export function readCliLinkedArtifactList(options: Readonly<Record<string, unknown>>, key: string): string[] | undefined {
+  const value = options[key];
+  if (Array.isArray(value)) return value as string[];
+  return typeof value === "string" ? [value] : undefined;
+}
+
+/**
+ * Linked-artifact sources as the native CLI `files` and `docs` handlers read
+ * them: path lists through {@link readCliLinkedArtifactList} and `--note` only
+ * as a string (their `readOptionString`). Applied only when the native handler
+ * runs; an extension handler keeps presence semantics, and SDK callers keep the
+ * SDK's own rules (Codex review round 26 of PR #1815).
+ */
+function cliNativeLinkedArtifactSources(received: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const note = received.note;
+  return {
+    ...Object.fromEntries(CLI_LINKED_ARTIFACT_LIST_KEYS.map((key) => [key, readCliLinkedArtifactList(received, key)])),
+    note: typeof note === "string" ? note : undefined,
+  };
+}
+
+/** The annotation text options CLI admission types: every text mutation option of the annotation surfaces. */
+const CLI_ANNOTATION_TEXT_KEYS = ["add", "text", "body", "comment", "note", "learning", "addJson", "file"] as const;
+
+/**
+ * The text option aliases each native CLI annotation handler reads as its
+ * `--add` text, in the order its source resolver passes them to its alias
+ * check. The CLI `comments`, `notes` and `learnings` resolvers and CLI
+ * read-output admission and finalization read this one table, so an alias a
+ * handler never reads (a preset's `learning: null` on `learnings`) never
+ * counts as a write (Codex review round 27 of PR #1815).
+ */
+export const CLI_ANNOTATION_TEXT_ALIASES: Readonly<Record<"comments" | "notes" | "learnings", readonly string[]>> = Object.freeze({
+  comments: Object.freeze(["add", "text", "body", "comment"]),
+  notes: Object.freeze(["add", "text", "note"]),
+  learnings: Object.freeze(["add", "text"]),
+});
+
+/** Every text option one native CLI annotation handler reads: its aliases, `--file`, and for notes `--add-json`. */
+function cliAnnotationTextSources(surface: keyof typeof CLI_ANNOTATION_TEXT_ALIASES): ReadonlySet<string> {
+  return new Set([...CLI_ANNOTATION_TEXT_ALIASES[surface], "file", ...(surface === "notes" ? ["addJson"] : [])]);
+}
+
+/** The annotation options the CLI handlers read as one-based entry indexes. */
+const CLI_ANNOTATION_INDEX_KEYS = ["edit", "delete"] as const;
+
+/**
+ * A text source (`--add` and its aliases, `--add-json`, `--file`) as the CLI
+ * `comments`, `notes` and `learnings` handlers read it: a string, or nothing.
+ * Their source resolvers and CLI read-output admission and finalization call
+ * this, so a value the handler ignores never counts as a write.
+ */
+export function readCliAnnotationText(options: Readonly<Record<string, unknown>>, key: string): string | undefined {
+  const value = options[key];
+  return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * A one-based entry index (`--edit`, `--delete`) as the CLI `comments`,
+ * `notes` and `learnings` handlers read it: a number, or nothing. Their source
+ * resolvers and CLI read-output admission and finalization call this, so a
+ * parser preset's `edit: null` never counts as a write.
+ */
+export function readCliAnnotationIndex(options: Readonly<Record<string, unknown>>, key: string): number | undefined {
+  const value = options[key];
+  return typeof value === "number" ? value : undefined;
+}
+
+/**
+ * Annotation sources as the native CLI comments, notes and learnings handlers
+ * read them, through the same readers their source resolvers call: text
+ * sources only as strings and entry indexes only as numbers, so a value the
+ * handler ignores (a parser preset's `edit: null`) never counts as a write
+ * (Codex review round 25 of PR #1815). An SDK caller's options keep the SDK's
+ * own rules. A list value (only an extension-declared list flag produces one)
+ * is a value those readers ignore, so it is absent like any other (CodeRabbit
+ * review of PR #1815); a text option the surface's handler never reads is
+ * absent too (round 27).
+ */
+function cliNativeAnnotationSources(surface: keyof typeof CLI_ANNOTATION_TEXT_ALIASES, received: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const sources = cliAnnotationTextSources(surface);
+  // The handler resolves its text aliases into one add, as its alias check does.
+  const aliases = CLI_ANNOTATION_TEXT_ALIASES[surface];
+  const add = aliases.map((key) => readCliAnnotationText(received, key)).find((value) => value !== undefined);
+  const text = CLI_ANNOTATION_TEXT_KEYS.map((key): [string, unknown] => [key, !sources.has(key) || aliases.includes(key) ? undefined : readCliAnnotationText(received, key)]);
+  const index = CLI_ANNOTATION_INDEX_KEYS.map((key): [string, unknown] => [key, readCliAnnotationIndex(received, key)]);
+  return { ...Object.fromEntries([...text, ...index]), add };
+}
+
+/** Hybrid surfaces whose handlers select a text source by the annotation input rules below. */
+const ANNOTATION_SURFACES: ReadonlySet<string> = new Set(["comments", "notes", "learnings"]);
+
+/**
+ * Annotation text sources the native comments, notes and learnings handlers
+ * select by type, not presence: `stdin` only when literally true and `file`
+ * only as a path string. Any other value, a list included, leaves the call a
+ * listing, so admission and finalization judge it a read (Codex review round 21
+ * of PR #1815). A list comes only from an extension that declared the flag as
+ * one, and only an extension handler can read it: that handler is judged by
+ * presence (readOutputMutationOptions), never by these rules (CodeRabbit review
+ * of PR #1815).
+ */
+const ANNOTATION_TYPED_SOURCES: Readonly<Record<string, (value: unknown) => boolean>> = {
+  stdin: (value) => value === true,
+  file: (value) => typeof value === "string",
+};
+
+/**
+ * The mutation options a `files` call runs, by the branch the handler takes: a
+ * lookup writes nothing, discovery writes only for a literal `apply: true`, and
+ * the linked-file branch is judged by its keys. The CLI's `files discover`
+ * subcommand reaches this with `discover: true` from dispatchedReadOptions.
+ */
+function filesMutationOptions(options: Record<string, unknown>): string[] {
+  const route = resolveFilesActionRoute(options);
+  if (route === "lookup") return [];
+  if (route === "discover") return options.apply === true ? ["apply"] : [];
+  // Only discovery consumes apply; the linked-file branch ignores it.
+  return HYBRID_READ_MUTATION_KEYS.files.filter((key) => key !== "apply" && requestsLinkedArtifactMutation(options[key]));
+}
+
+/** Hybrid surfaces whose mutation options are lifecycle flags (`fixManagedState`, `install`), read as booleans. */
+const LIFECYCLE_FLAG_SURFACES: ReadonlySet<string> = new Set(["package-catalog", "package-manage"]);
+
+/**
+ * Whether a mutation option's value asks for a write: anything but unset or
+ * `false`. A handler that is not known to ignore a value, an extension handler
+ * or a native annotation handler (which reads a defined `add` as its text), is
+ * judged by presence, so admission refuses before it runs (Codex review round
+ * 39 of PR #1815).
+ */
+function requestsMutation(value: unknown): boolean {
+  return value !== undefined && value !== false;
+}
+
+/**
+ * Whether a native linked-artifact list option asks for a write. The files and
+ * docs handlers (`runLinkedArtifacts`) write only when a parsed list is
+ * non-empty, so an empty list (`files --add` with nothing to add) lists.
+ */
+function requestsLinkedArtifactMutation(value: unknown): boolean {
+  return requestsMutation(value) && !(Array.isArray(value) && value.length === 0);
+}
 
 /** Detect shaping controls separately from a renderer-only format selection. */
 function hasCanonicalReadOutputOptions(
@@ -660,6 +877,7 @@ const READ_OUTPUT_MUTATION_RETRY_EXAMPLES: Readonly<Record<HybridReadOutputSurfa
   files: ["pm files <id> --add path=<path>", "pm files <id> --output-limit 5"],
   docs: ["pm docs <id> --add path=<path>", "pm docs <id> --output-limit 5"],
   "package-catalog": ["pm package install <source> --project", "pm package catalog --output-limit 5"],
+  "package-manage": ["pm package manage --fix-managed-state --project", "pm package manage --project --output-limit 5"],
 };
 
 /** Annotation commands whose second declared positional is the entry text. */
@@ -684,6 +902,175 @@ export function annotationPositionalMutationOptions(
     : {};
 }
 
+/** The CLI command roots whose handlers read {@link CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS}. */
+const CLI_LIFECYCLE_ROOTS: ReadonlySet<string> = new Set(["package", "packages", "extension"]);
+
+/**
+ * The option spellings the CLI `package` and `extension` handlers read each
+ * lifecycle write flag under; a literal `true` in any of them selects the
+ * write. The handlers and {@link cliReadOutputOptions} read this one table.
+ */
+export const CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS: Readonly<{ fixManagedState: readonly string[]; install: readonly string[] }> = Object.freeze({
+  fixManagedState: Object.freeze(["fixManagedState", "fix_managed_state", "fix-managed-state"]),
+  install: Object.freeze(["install"]),
+});
+
+/** Whether a CLI lifecycle handler selects a write flag: any accepted spelling holding a literal `true`. */
+export function readCliLifecycleWriteFlag(options: Readonly<Record<string, unknown>>, flag: keyof typeof CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS): boolean {
+  return CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS[flag].some((key) => options[key] === true);
+}
+
+/**
+ * The option spellings the CLI `package` and `extension` handlers read each
+ * aliased lifecycle selector under (`--list` selects explore; `adopt_all` and
+ * `adopt-all` select adopt-all); a literal `true` in any of them selects the
+ * action. The handlers and {@link cliReadOutputOptions} read this one table, so
+ * a lifecycle call is classified by the action its handler runs (Codex review
+ * round 31 of PR #1815).
+ */
+export const CLI_LIFECYCLE_SELECTOR_SPELLINGS: Readonly<{ explore: readonly string[]; adoptAll: readonly string[] }> = Object.freeze({
+  explore: Object.freeze(["explore", "list"]),
+  adoptAll: Object.freeze(["adoptAll", "adopt_all", "adopt-all"]),
+});
+
+/** Whether a CLI lifecycle handler selects an aliased action: any accepted spelling holding a literal `true`. */
+export function readCliLifecycleSelector(options: Readonly<Record<string, unknown>>, selector: keyof typeof CLI_LIFECYCLE_SELECTOR_SPELLINGS): boolean {
+  return CLI_LIFECYCLE_SELECTOR_SPELLINGS[selector].some((key) => options[key] === true);
+}
+
+/**
+ * A CLI lifecycle invocation's write flags under their camelCase names. The
+ * native handlers select a flag only when one of its spellings holds a literal
+ * `true`; an extension handler on the path reads its options its own way, so
+ * any spelling that asks for a write counts (Codex review round 24 of PR #1815).
+ */
+function cliLifecycleWriteFlags(received: Readonly<Record<string, unknown>>, nativeHandler: boolean): { fixManagedState: boolean; install: boolean } {
+  const requested = (flag: keyof typeof CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS): boolean =>
+    nativeHandler ? readCliLifecycleWriteFlag(received, flag) : CLI_LIFECYCLE_WRITE_FLAG_SPELLINGS[flag].some((key) => requestsMutation(received[key]));
+  return { fixManagedState: requested("fixManagedState"), install: requested("install") };
+}
+
+/** The universal output controls a CLI invocation types, by the option key Commander delivers them under. */
+const CLI_TYPED_OUTPUT_CONTROL_KEYS = [
+  "outputInclude",
+  "outputLimit",
+  "outputBudget",
+  "outputFormat",
+  "outputSession",
+  "outputCursor",
+  "outputRowContract",
+] as const;
+
+/**
+ * The options CLI admission judges: the invocation as its handler reads it
+ * ({@link cliReadOutputOptions}), paired with only the output controls the user
+ * typed, taken from a snapshot of the parsed global options before any
+ * extension override ran. A control an override placed in the command options,
+ * in either spelling, is the override's own default, not a read control the
+ * caller asked for, so it never turns the caller's write into a refusal (Codex
+ * review round 22 of PR #1815).
+ */
+export function cliReadOutputAdmissionOptions(
+  commandPath: string,
+  options: Readonly<Record<string, unknown>>,
+  positionalArgs: readonly unknown[],
+  typedGlobalOptions: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const view = cliReadOutputOptions(commandPath, options, positionalArgs);
+  for (const key of CANONICAL_OPTION_KEYS) delete view[key];
+  return { ...view, ...Object.fromEntries(CLI_TYPED_OUTPUT_CONTROL_KEYS.map((key) => [key, typedGlobalOptions[key]])) };
+}
+
+/**
+ * The options a CLI invocation is judged by for read output, as its handler
+ * reads them: positional annotation text as `add`
+ * ({@link annotationPositionalMutationOptions}), a lifecycle write flag in
+ * every spelling the `package`/`extension` handlers accept, and the bare
+ * `files` command's linked-file branch, since its handler never reads
+ * `discover` or `lookupPath`. The options the CLI recorded as the handler's
+ * post-synchronization view replace the caller's own: they keep a key an
+ * override omitted (it stays in Commander), and a lifecycle handler reads an
+ * ancestor command's value of a flag over the leaf's, as Commander's
+ * `optsWithGlobals()` merges them. CLI admission (on the typed invocation and
+ * after each parser-override pass) and CLI output finalization both call
+ * this, so they judge one invocation alike, including options an extension
+ * override supplied.
+ */
+export function cliReadOutputOptions(commandPath: string, options: Readonly<Record<string, unknown>>, positionalArgs: readonly unknown[]): Record<string, unknown> {
+  const operation = resolvePmHistoryOperation(commandPath.trim().toLowerCase());
+  // The options the handler reads after Commander synchronization, which is what dispatch runs with (Rule 1).
+  const handler: unknown = Reflect.get(options, CLI_HANDLER_READ_OPTIONS);
+  const received = { ...options, ...(isRecord(handler) ? handler : {}) };
+  const nativeHandler = nativeHandlerRuns(operation, options);
+  return {
+    ...received,
+    ...(CLI_LIFECYCLE_ROOTS.has(operation.split(" ")[0]!) ? cliLifecycleWriteFlags(received, nativeHandler) : {}),
+    // The native lifecycle handlers fold their selector aliases (--list is explore) before choosing the action.
+    ...(CLI_LIFECYCLE_ROOTS.has(operation.split(" ")[0]!) && nativeHandler
+      ? { explore: readCliLifecycleSelector(received, "explore"), adoptAll: readCliLifecycleSelector(received, "adoptAll") }
+      : {}),
+    // The native lifecycle root handler takes its verb from the positional operand, never from an options.target an
+    // override supplies, so the root is classified by that operand, absent included (Codex review round 24 of PR #1815).
+    ...(CLI_LIFECYCLE_ROOTS.has(operation) && nativeHandler ? { target: typeof positionalArgs[0] === "string" ? positionalArgs[0] : undefined } : {}),
+    // Bare files runs its linked-file branch only in the native handler; an extension handler on the path reads
+    // discover and apply its own way, so they stay (Codex review round 22 of PR #1815).
+    ...(operation === "files" && nativeHandler ? { discover: undefined, lookupPath: undefined } : {}),
+    ...(ANNOTATION_SURFACES.has(operation) && nativeHandler ? cliNativeAnnotationSources(operation as keyof typeof CLI_ANNOTATION_TEXT_ALIASES, received) : {}),
+    ...(LINKED_ARTIFACT_SURFACES.has(operation) && nativeHandler ? cliNativeLinkedArtifactSources(received) : {}),
+    ...annotationPositionalMutationOptions(commandPath, positionalArgs),
+  };
+}
+
+/** Where package authors find the `read_output` declaration, as a canonical URL because docs ship in the npm package. */
+const READ_OUTPUT_DECLARATION_DOC = "https://github.com/unbraind/pm-cli/blob/main/docs/READ_OUTPUT_CONTRACTS.md";
+
+/**
+ * The refusal for universal output controls given to an extension command that
+ * declares no `read_output` (GH-1814). The message stays as short as the core
+ * refusal; `details` tells the agent the command belongs to a package and tells
+ * the package author the one-line remedy, so neither has to guess whether the
+ * command really mutates or only lacks its read declaration. An importer's or
+ * exporter's command cannot declare `read_output` (registerImporter and
+ * registerExporter accept none), so its remedy is to drop the controls or to
+ * expose the rows through a separate registerCommand read command (Codex review
+ * round 21 of PR #1815).
+ */
+function undeclaredExtensionReadSurface(
+  extension: { command: string; name: string; source_package?: string; action?: string },
+  present: readonly string[],
+): PmCliError {
+  const owner = extension.source_package ?? extension.name;
+  const importExport = isActiveImportExportCommand(extension.command);
+  const nativeAction = !importExport && extension.action !== undefined && isNativeExtensionOutputCommand(extension.action) ? extension.action : undefined;
+  return new PmCliError(
+    `Universal output controls apply only to read commands; extension command ${extension.command} (${owner}) declares no read_output.`,
+    EXIT_CODE.USAGE,
+    {
+      code: "read_output_surface_unsupported",
+      details: {
+        command: extension.command,
+        output_option_keys: [...present],
+        extension: extension.name,
+        extension_package: extension.source_package ?? null,
+        declared_read_output: false,
+        ...(importExport ? { import_export_command: true } : {}),
+        ...(nativeAction === undefined ? {} : { native_action: nativeAction }),
+        author_recovery: importExport
+          ? `${extension.command} is an importer or exporter command, and registerImporter and registerExporter accept no read_output. To offer its rows to universal output controls, expose them through a separate registerCommand command that declares read_output. See ${READ_OUTPUT_DECLARATION_DOC}.`
+          : nativeAction === undefined
+            ? `If ${extension.command} only reads, declare read_output on its command registration, for example read_output: { row_keys: ["items"] } naming its row collections (an empty row_keys list declares a singleton result). See ${READ_OUTPUT_DECLARATION_DOC}.`
+            : `${extension.command} is bound to the native action ${nativeAction}, and a registration bound to a native action cannot declare read_output. If it only reads, bind it to an action of its own and declare read_output there. See ${READ_OUTPUT_DECLARATION_DOC}.`,
+      },
+      required: importExport
+        ? "Drop the universal output controls: an importer or exporter command cannot declare read_output."
+        : nativeAction === undefined
+          ? "Drop the universal output controls. If the command only reads, its package must declare read_output on the command registration."
+          : "Drop the universal output controls: a command bound to a native action cannot declare read_output. If it only reads, its package must bind it to an action of its own before declaring read_output.",
+      why: "Universal output controls shape a read's rows; an extension command becomes a read surface only by declaring read_output, so pm cannot tell a read from a write without it.",
+    },
+  );
+}
+
 /** Reject malformed or mutation-scoped universal output controls before command execution. */
 export function validateReadOutputOptions(
   command: string,
@@ -700,6 +1087,8 @@ export function validateReadOutputOptions(
   const normalizedCommand = resolveReadOutputSurface(command, options);
   if (!normalizedCommand) {
     const present = CANONICAL_OPTION_KEYS.filter((key) => options[key] !== undefined);
+    const extension = resolveExtensionCommandOwner(resolvePmHistoryOperation(command.trim().toLowerCase()));
+    if (extension !== undefined) throw undeclaredExtensionReadSurface(extension, present);
     throw new PmCliError(
       `Universal output controls apply only to read commands; ${command || "this command"} is not a read surface.`,
       EXIT_CODE.USAGE,
@@ -711,14 +1100,12 @@ export function validateReadOutputOptions(
       },
     );
   }
-  if (Object.hasOwn(HYBRID_READ_MUTATION_KEYS, normalizedCommand)) {
-    const surface = normalizedCommand as HybridReadOutputSurface;
-    const mutationOptions = HYBRID_READ_MUTATION_KEYS[surface].filter(
-      (key) => options[key] !== undefined && options[key] !== false,
-    );
-    if (mutationOptions.length > 0) {
-      throw readOutputMutationConflict(surface, options, mutationOptions);
-    }
+  // A dashed lifecycle alias is guarded with its verb applied, as the dispatched call is.
+  const operation = resolvePmHistoryOperation(command.trim().toLowerCase());
+  const nativeHandler = nativeHandlerRuns(operation, options);
+  const mutationOptions = readOutputMutationOptions(normalizedCommand, dispatchedReadOptions(operation, options, nativeHandler), nativeHandler);
+  if (mutationOptions.length > 0) {
+    throw readOutputMutationConflict(normalizedCommand as HybridReadOutputSurface, options, mutationOptions);
   }
   for (const validator of READ_OUTPUT_VALUE_VALIDATORS) {
     const value = validator.keys
@@ -1296,7 +1683,8 @@ function applyGetIncludeProjection(
     omitted_field_group_count: combinedOmittedFieldGroups.length,
     omitted_field_groups: combinedOmittedFieldGroups,
   };
-  return projected;
+  // An unselected children section leaves; the row contract then stops declaring it (pm-obaoqg).
+  return reconcileReadRowContract(projected);
 }
 
 /** Count row objects that still carry at least one field. */
@@ -1367,13 +1755,18 @@ function applyIncludeProjection(
       isRecord(entry) ? projectRecordFields(entry, rowSelectors) : entry,
     );
     rejectEmptyIncludeProjection(command, result, shaped, rowSelectors);
-    return shaped;
+    // Row-field shaping can drop the owners of nested continuation paths (checks.0.details.rows).
+    return reconcileReadRowContract(shaped);
   }
-  return Object.fromEntries(
-    Object.entries(result).filter(
-      ([key]) =>
-        selectors.some((selector) => selector.split(".")[0] === key) ||
-        ENVELOPE_KEYS.has(key),
+  // A root selection can drop declared row collections; the row contract then
+  // declares only what the delivered envelope still carries (pm-obaoqg).
+  return reconcileReadRowContract(
+    Object.fromEntries(
+      Object.entries(result).filter(
+        ([key]) =>
+          selectors.some((selector) => selector.split(".")[0] === key) ||
+          ENVELOPE_KEYS.has(key),
+      ),
     ),
   );
 }
@@ -1422,7 +1815,9 @@ function applyAmountBound(
     source: "explicit",
     value: amount,
   };
-  return bounded;
+  // The bound can remove a row that owns a declared continuation path (checks.1.details.* when one check stays), so
+  // the paths it removed leave the contract (CodeRabbit review of PR #1815).
+  return reconcileReadRowContract(bounded, result);
 }
 
 /** List caller-selected dimensions without presenting implicit defaults as requests. */

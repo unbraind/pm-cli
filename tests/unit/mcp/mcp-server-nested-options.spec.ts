@@ -276,6 +276,54 @@ describe("mcp nested option-key validation (pm-upi0)", () => {
     const flagged = detect("pm_deps", "deps", { options: { dep: "id=x" } });
     expect(flagged).toHaveLength(1);
     expect(flagged[0]).toContain("has no effect");
+    // pm-yjjo4l: a lifecycle alias honours the snake_case spelling of each published key, so it is not called ineffective.
+    expect(detect("pm_run", "package-manage", { options: { fix_managed_state: false, runtime_probe: true } })).toEqual([]);
+    expect(detect("pm_run", "package-manage", { options: { fix_manged_state: false } })).toHaveLength(1);
+    // An alias overridden to another verb honours that verb's keys and its family's selectors, as dispatch runs it.
+    expect(detect("pm_run", "extension-doctor", { options: { doctor: false, manage: true, offline: true, outputLimit: 1, outputRowContract: true } })).toEqual([]);
+    expect(detect("pm_run", "extension-doctor", { options: { outputLimit: 1 } })).toHaveLength(1);
+    expect(detect("pm_run", "extension-doctor", { options: { doctor: false, manage: true, ofline: true } })).toHaveLength(1);
+    // A root lifecycle call honours the keys of the verb it dispatches; one that dispatches explore is still warned.
+    expect(detect("pm_run", "package", { options: { manage: true, outputLimit: 1 } })).toEqual([]);
+    expect(detect("pm_run", "package", { target: "catalog", options: { outputLimit: 1 } })).toEqual([]);
+    expect(detect("pm_run", "package", { options: { outputLimit: 1 } })).toEqual([expect.stringContaining('"outputLimit"')]);
+    expect(detect("pm_run", "list", { options: { manage: true } })).toHaveLength(1);
+    // Only the selector flags join from the family root: keys the dispatched verb ignores are still warned.
+    expect(detect("pm_run", "package-catalog", { options: { github: "example/extension", ref: "dev", outputLimit: 1 } })).toEqual([
+      expect.stringContaining('"github"'),
+      expect.stringContaining('"ref"'),
+    ]);
+    expect(detect("pm_run", "package-catalog", { options: { catalog: true, migrate: false, outputLimit: 1 } })).toEqual([]);
+    // Only the invoked alias's snake_case spellings are renamed by dispatch, so another verb's are still warned.
+    expect(detect("pm_run", "package-explore", { options: { explore: false, manage: true, fix_managed_state: true } })).toEqual([expect.stringContaining('"fix_managed_state"')]);
+    expect(detect("pm_run", "package-explore", { options: { explore: false, manage: true, fixManagedState: true } })).toEqual([]);
+    // A verb with no alias contract (migrate) honours the family root's keys, such as its dryRun preview guard.
+    expect(detect("pm_run", "package-explore", { options: { explore: false, migrate: true, dryRun: true } })).toEqual([]);
+    // A key the dispatched verb's alias publishes but the SDK handler never reads is not inherited, so a describe
+    // call through another alias is still told its file flags have no effect (Codex review round 41 of PR #1815).
+    expect(detect("pm_run", "package-explore", { options: { explore: false, describe: true, target: "pkg", markdown: true, output: "d.md" } })).toEqual([
+      expect.stringContaining('"markdown"'),
+      expect.stringContaining('"output"'),
+    ]);
+    expect(detect("pm_run", "package-explore", { options: { explore: false, doctor: true, strictExit: true, failOnWarn: true, detail: true } })).toEqual([
+      expect.stringContaining('"strictExit"'),
+      expect.stringContaining('"failOnWarn"'),
+    ]);
+    // ...but not a root key migration never reads (Greptile review of PR #1815).
+    expect(detect("pm_run", "package-explore", { options: { explore: false, migrate: true, ref: "dev" } })).toEqual([expect.stringContaining('Unknown option "ref"')]);
+    // The handler reads gh as github wherever github is honoured.
+    expect(detect("pm_run", "package-install", { options: { gh: "owner/repo" } })).toEqual([]);
+    expect(detect("pm_run", "package-catalog", { options: { gh: "owner/repo" } })).toEqual([expect.stringContaining('"gh"')]);
+    // Dispatch reads a nested target as the operand, so it is never called ineffective.
+    expect(detect("pm_run", "package-explore", { options: { explore: false, target: "manage", offline: true, outputRowContract: true } })).toEqual([]);
+    // A blank top-level target falls back to the nested one, as dispatch reads it.
+    expect(detect("pm_run", "package", { target: " ", options: { target: "manage", outputRowContract: true } })).toEqual([]);
+    // A positional target selects the verb when no selector does, as dispatch resolves it.
+    expect(detect("pm_run", "extension-doctor", { target: "manage", options: { doctor: false, outputLimit: 1 } })).toEqual([]);
+    // An ambiguous selection dispatches no verb, and a verb with no alias contract adds no keys.
+    expect(detect("pm_run", "extension-doctor", { options: { doctor: true, manage: true, outputLimit: 1 } })).toEqual([expect.stringContaining('"outputLimit"')]);
+    expect(detect("pm_run", "extension-doctor", { options: { doctor: false, migrate: true, outputLimit: 1 } })).toContainEqual(expect.stringContaining('"outputLimit"'));
+    expect(detect("pm_run", "deps", { options: { max_depth: 2 } })).toHaveLength(1);
     // Mutation projection keys stay legal inside options for mutation actions.
     expect(
       detect("pm_update", "update", {

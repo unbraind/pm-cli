@@ -59,6 +59,7 @@ export {
   recordAfterCommandAffectedItem,
   resetActiveExtensionRuntimeState,
   runActiveCommandHandler,
+  hasActiveCommandHandler,
   runActiveBeforeMutationHooks,
   runActiveOnIndexHooks,
   runActiveOnReadHooks,

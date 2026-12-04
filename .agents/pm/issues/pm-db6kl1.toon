@@ -1,0 +1,20 @@
+id: pm-db6kl1
+title: "An extension command bound to a native action inherits a native read surface by its first path word: a files export exporter bound to list admits --output-limit it never applies"
+description: "A custom extension path bound to a native SDK action resolves to a native read surface by its first path word (files export -> files), so universal output controls are admitted on a command whose extension handler never applies them."
+type: Issue
+status: open
+priority: 2
+tags[4]: correctness,extensions,read-output,sdk
+created_at: "2026-12-04T07:19:26.776Z"
+updated_at: "2026-12-04T07:30:37.038Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "resolveReadOutputSurface never resolves a custom extension path to a native surface by path prefix, whatever action it is bound to; A spec registers registerExporter('files', h, { action: 'list' }) and asserts the CLI and validateReadOutputOptions refuse --output-limit on files export with the owner named; Native SDK runAction list dispatch is unchanged"
+parent: pm-doxj
+risk: medium
+confidence: high
+expected_result: "pm files export --output-limit 1, for an exporter bound to the list action, is refused with read_output_surface_unsupported and names the owning extension, as a custom path bound to its own action is"
+actual_result: "The path resolves to the native files read surface by its first word, so the output limit is admitted and never applied to the exporter's output"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1814,discovered_from,"2026-12-04T07:19:26.776Z","harness:claude-code","cli:create:dep",detected
+body: "Found by Codex review round 27 of PR #1815 (pm-gh1814) and confirmed in the code; it predates that PR.\n\nAn extension command whose path starts with a native read surface's name, and which is bound to a native SDK action, inherits that surface. Example: registerExporter(\"files\", handler, { action: \"list\" }) creates the custom path `files export`. resolveExtensionOutputCommand drops the registration because its action is native (a guard added in #1454). resolveNativeReadOutputSurface then takes the first path word, `files`, and resolves the read surface `files`. So `pm files export --output-limit 1` is admitted as a read of the native files surface, although the exporter handler runs, and the limit is never applied to the exporter's output.\n\nA custom path bound to an action of its own is not affected: its registration is found, it declares no read_output, and it is refused with read_output_surface_unsupported.\n\nThe fix belongs in surface resolution. A custom extension path that dispatch hands to an extension handler must never resolve to a native surface by its first word. Judge it as the extension command it is: refuse it, or use its own read_output when it declares one, whatever action it is bound to. Native SDK dispatch of the bound action (runAction list) is unchanged."

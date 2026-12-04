@@ -17,7 +17,8 @@ import {
   type GlobalOptions,
   EXIT_CODE,
   PmCliError,
-  createEmptyExtensionRegistrationRegistry
+  createEmptyExtensionRegistrationRegistry,
+  hasActiveCommandHandler,
 } from "../../sdk/runtime-primitives.js";
 import { extractProvidedOptionFlags } from "../argv-utils.js";
 import {
@@ -44,6 +45,10 @@ import {
 } from "../registration-helpers.js";
 
 const READ_OUTPUT_INVOCATION_PROVENANCE = Symbol.for("pm.readOutputInvocationProvenance");
+/** The key cliReadOutputOptions reads the handler's post-synchronization options under (sdk/read-output/provenance). */
+const CLI_HANDLER_READ_OPTIONS = Symbol.for("pm.cliHandlerReadOptions");
+/** The key nativeHandlerRuns reads the handler identity dispatch settled under (sdk/read-output/provenance). */
+const DISPATCH_NATIVE_HANDLER_RUNS = Symbol.for("pm.dispatchNativeHandlerRuns");
 
 /** Root-only host flags by the option key Commander delivers them under; extension commands never inherit them. */
 const ROOT_ONLY_FLAG_BY_OPTION_KEY: ReadonlyMap<string, string> = new Map(
@@ -58,6 +63,68 @@ function copyReadOutputInvocationProvenance(source: object, target: object): voi
   if (provenance !== undefined) {
     Reflect.set(target, READ_OUTPUT_INVOCATION_PROVENANCE, provenance);
   }
+}
+
+/**
+ * How a native handler reads its options when it does not read Commander's
+ * leaf `opts()` alone. `ancestors-win` is Commander's `optsWithGlobals()`, where
+ * an ancestor's value replaces the leaf's (the package and extension lifecycle
+ * handlers, whose parent command consumes a flag both declare). `leaf-wins` lets
+ * the leaf's own values replace the ancestors' (`files discover`, whose flags the
+ * parent `files` command may consume).
+ */
+type CliHandlerOptionView = "ancestors-win" | "leaf-wins";
+
+const CLI_HANDLER_OPTION_VIEWS = new WeakMap<Command, CliHandlerOptionView>();
+
+/** Declare, where a native command is registered, how its handler reads its options. Returns the command. */
+function declareCliHandlerOptionView<T extends Command>(command: T, view: CliHandlerOptionView): T {
+  CLI_HANDLER_OPTION_VIEWS.set(command, view);
+  return command;
+}
+
+/** Declare one view for a command and every subcommand registered under it so far. */
+function declareCliHandlerOptionViewTree(command: Command, view: CliHandlerOptionView): void {
+  declareCliHandlerOptionView(command, view);
+  for (const child of command.commands) declareCliHandlerOptionViewTree(child, view);
+}
+
+/**
+ * The options a native handler reads, by its declared view (leaf `opts()` when
+ * none is declared). Native handlers call this, and the CLI records it as the
+ * view read-output admission and finalization judge, so both read one function
+ * (Codex review round 21 of PR #1815).
+ */
+function readCliHandlerOptions(command: Command): Record<string, unknown> {
+  const view = CLI_HANDLER_OPTION_VIEWS.get(command);
+  if (view === undefined) return command.opts();
+  const merged = command.optsWithGlobals() as Record<string, unknown>;
+  return view === "ancestors-win" ? merged : { ...merged, ...command.opts() };
+}
+
+/**
+ * The options the handler dispatch runs reads: an active extension handler
+ * receives a copy of the command options the last override returned
+ * (runActiveCommandHandler clones them), without a key the override removed
+ * that Commander still keeps, and a native handler reads its declared view
+ * (CodeRabbit review of PR #1815).
+ */
+function cliDispatchHandlerOptions(actionCommand: Command, commandPath: string, commandOptions: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  return hasActiveCommandHandler(commandPath) ? Object.fromEntries(Object.entries(commandOptions)) : readCliHandlerOptions(actionCommand);
+}
+
+/**
+ * Record the options the handler reads after Commander synchronization on the
+ * command options, hidden from extensions, so read-output admission and output
+ * finalization judge a key an override omitted that Commander still hands the
+ * handler, and an ancestor's value a lifecycle handler reads over the leaf's.
+ * When dispatch has settled which handler runs (the native action after an
+ * extension handler declined), `nativeHandler` records it, and admission and
+ * finalization judge that handler's branch rules.
+ */
+function recordCliHandlerReadOptions(commandOptions: Record<string, unknown>, handlerOptions: Record<string, unknown>, nativeHandler?: boolean): void {
+  Reflect.set(commandOptions, CLI_HANDLER_READ_OPTIONS, { ...handlerOptions });
+  if (nativeHandler !== undefined) Reflect.set(commandOptions, DISPATCH_NATIVE_HANDLER_RUNS, nativeHandler);
 }
 
 /** Record the exact compatibility flags present in the raw CLI invocation. */
@@ -496,4 +563,4 @@ function validateDynamicExtensionCommandInvocation(
   validateDynamicExtensionCommandOptions(descriptor, options, extensionFlagDefinitions);
 }
 
-export { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation };
+export { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,declareCliHandlerOptionView,declareCliHandlerOptionViewTree,readCliHandlerOptions,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation };

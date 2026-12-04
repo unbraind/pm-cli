@@ -44,6 +44,20 @@ describe("extension --after operands (GH-1798)", () => {
   });
 });
 
+describe("extension commands under a native root", () => {
+  it("finalizes a declared extension read by its admitted surface, never as the native mutation it shadows", async () => {
+    const activation = await activateSyntheticExtensions([{ name: "digest", capabilities: ["commands"], activate(api) {
+      api.registerCommand({ name: "comments summarize", read_output: { row_keys: ["rows"] }, run: () => ({}) });
+    } }]);
+    setActiveExtensionRegistrations(activation.registrations);
+    const options = { file: "notes.md", outputLimit: 1, outputRowContract: true };
+    expect(() => validateReadOutputOptions("comments summarize", options)).not.toThrow();
+    const delivered = attachReadOutputContracts("comments summarize", options, { rows: [{ id: "a" }, { id: "b" }], count: 2 }) as Record<string, unknown>;
+    expect(delivered).toMatchObject({ rows: [{ id: "a" }], row_contract: { command: "extension:comments summarize" } });
+    expect(delivered.read_output).not.toMatchObject({ mutation: true });
+  });
+});
+
 describe("extension read-output declarations", () => {
   it("retains absent metadata and allows an explicitly declared singleton", () => {
     expect(normalizeExtensionReadOutput(undefined)).toBeUndefined();

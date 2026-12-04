@@ -6,6 +6,7 @@ import {
   PM_READ_OUTPUT_SURFACE_CONTRACTS,
   PM_READ_OUTPUT_TAIL_RETENTION_POLICIES,
   applyReadOutputDimensions,
+  cliReadOutputOptions,
   decodeReadOutputContinuationCursor,
   encodeReadOutputContinuationCursor,
   isReadOutputBudgetExceeded,
@@ -140,16 +141,24 @@ describe("newest-tail retention for annotation reads (pm-8s53lj)", () => {
   });
 
   it("refuses universal output controls on a learnings mutation before it can write", () => {
-    for (const key of ["add", "learning", "text", "stdin", "file", "edit", "delete"]) {
-      expect(() => validateReadOutputOptions("learnings", { [key]: key === "stdin" ? true : 1, outputCursor: "cursor" })).toThrow(
+    // A text source counts as the handler selects one: stdin when literally true, file as a path string.
+    const sources: Record<string, unknown> = { stdin: true, file: "learning.md" };
+    for (const key of ["add", "text", "stdin", "file", "edit", "delete"]) {
+      expect(() => validateReadOutputOptions("learnings", { [key]: sources[key] ?? 1, outputCursor: "cursor" })).toThrow(
         "Universal output controls (--output-cursor) cannot be combined with a learnings mutation; nothing was written.",
       );
     }
-    // Uncanonicalized text aliases are refused on every annotation surface.
-    for (const [command, alias] of [["comments", "comment"], ["comments", "text"], ["notes", "note"], ["notes", "text"]] as const) {
-      expect(() => validateReadOutputOptions(command, { [alias]: "x", outputBudget: 1 })).toThrow(
+    // A CLI text alias is refused on every annotation surface, since the CLI handler resolves it into its add; SDK
+    // input normalization folds text into add too.
+    for (const [command, alias] of [["comments", "comment"], ["comments", "body"], ["comments", "text"], ["notes", "note"], ["notes", "text"], ["learnings", "text"]] as const) {
+      expect(() => validateReadOutputOptions(command, cliReadOutputOptions(command, { [alias]: "x", outputBudget: 1 }, ["pm-a"]))).toThrow(
         `Universal output controls (--output-budget) cannot be combined with a ${command} mutation; nothing was written.`,
       );
+    }
+    // An alias the native SDK handler never reads leaves an SDK call a listing, as that handler lists it (Codex review
+    // round 28 of PR #1815).
+    for (const [command, alias] of [["comments", "comment"], ["comments", "body"], ["notes", "note"], ["learnings", "learning"]] as const) {
+      expect(() => validateReadOutputOptions(command, { [alias]: "x", outputBudget: 1 }), `${command} ${alias}`).not.toThrow();
     }
     expect(() => validateReadOutputOptions("learnings", { limit: "5", outputBudget: 500 })).not.toThrow();
   });

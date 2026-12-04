@@ -57,6 +57,7 @@ import {
 import { commitItemMutations } from "../sdk/item-transaction.js";
 import {
   isRuntimeRecord,
+  lifecycleAliasHonouredOptionKeys,
   markMcpMutationTransportInput,
 } from "../sdk/runtime-input.js";
 import { attachOutputTokenAccounting } from "../sdk/output-token-accounting.js";
@@ -527,7 +528,9 @@ function detectUnexpectedOptionKeys(
   if (declared === undefined) {
     return [];
   }
-  const declaredSet = new Set(declared);
+  // A lifecycle alias also honours snake_case spellings, its family's selectors and the keys of the verb it
+  // dispatches after caller overrides (pm-yjjo4l).
+  const declaredSet = new Set([...declared, ...lifecycleAliasHonouredOptionKeys(action, args, options as Record<string, unknown>)]);
   const workspaceFields = schema && (action === "create" || action === "update")
     ? resolveRuntimeFieldRegistry(schema).command_to_fields.get(action) ?? [] : [];
   const warnings: string[] = [];

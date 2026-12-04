@@ -9,6 +9,25 @@ export const READ_OUTPUT_INVOCATION_PROVENANCE = Symbol.for(
   "pm.readOutputInvocationProvenance",
 );
 
+/**
+ * Private: the options a CLI handler receives after Commander synchronization,
+ * which keep a key an extension override omitted (a preflight write flag). The
+ * CLI records them on the command options so read-output admission and output
+ * finalization judge what the handler runs (PR #1815 review).
+ */
+export const CLI_HANDLER_READ_OPTIONS = Symbol.for("pm.cliHandlerReadOptions");
+
+/**
+ * Private: whether the native handler runs the call, recorded by the dispatcher
+ * that knows it, which admission and finalization read over the CLI registry
+ * lookup. The CLI records it before a native fallback: an extension handler
+ * that fails with an ordinary error declines the call and the native action
+ * runs although the handler is still registered (Codex review round 23 of PR
+ * #1815). SDK dispatch records it for every action: it runs its own handler for
+ * a native action whatever CLI extension commands are active (round 25).
+ */
+export const DISPATCH_NATIVE_HANDLER_RUNS = Symbol.for("pm.dispatchNativeHandlerRuns");
+
 /** Internal evidence that distinguishes caller aliases from forwarded command options. */
 export interface PmReadOutputInvocationProvenance {
   /** Canonical include modes forwarded through command-local option keys. */

@@ -1,0 +1,23 @@
+id: pm-39943v
+title: Sparse renderings omit an empty row collection the delivered row contract names
+description: "Decide once whether lean JSON and TOON keep a declared empty row collection, and apply the rule on every surface and in budget measurement."
+type: Issue
+status: open
+priority: 3
+tags[3]: output,read-output,row-contract
+created_at: "2026-12-03T08:33:16.745Z"
+updated_at: "2026-12-04T20:11:10.896Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "pm list with no matching rows and pm package manage on an empty tracker render the declared collection the same way in JSON, lean JSON and TOON, and OUTPUT_PROJECTION_CONTRACTS.md states the rule; files discover binds its read-output row contract to the collection it returns, so --output-limit bounds discovery candidates rather than the existing files links"
+parent: pm-doxj
+risk: low
+confidence: high
+expected_result: "A declared empty row collection is either delivered as [] or documented as absent-when-empty, consistently on every surface"
+actual_result: Lean JSON and TOON drop the empty collection while the row contract still declares it
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-obaoqg,discovered_from,"2026-12-03T08:33:16.745Z","harness:claude-code","cli:create:dep",detected
+comments[2]{created_at,author,text}:
+  "2026-12-03T13:26:12.211Z","harness:claude-code","From Codex review round 8 on PR #1815 (reported as pre-existing): files discover with --output-limit 1 caps the item's existing files links rather than the discovery candidates, so the read's row contract binds the wrong collection. This is the same fidelity question as this item: the delivered row contract must describe the collection the command actually returns.\n"
+  "2026-12-04T20:11:10.892Z","harness:claude-code","Codex review round 40 of PR #1815 reproduced the package-manage half of this item's acceptance criteria. On a tracker with no project packages, pm package manage --project --offline --output-limit 1 --output-row-contract --output-budget unbounded --output-format toon advertises details.extensions as a collection, but the decoded TOON has no such key, because sparse rendering drops the empty array. The merge base omitted the array too but advertised no package-manage row contract. PR #1815 added that contract (pm-bmov36), so the gap now shows on this surface as well. It stays here and is not fixed in that PR: the rule (keep a declared empty collection, or document it as absent) changes pm list and every other declared surface at once, with budget measurement, and needs its own change. Implementation hint: compaction already walks declared row paths (CompactionRowScope in src/core/output/output.ts); keeping an empty array or map at a path that is itself declared would be the one-place rule."
+body: "Found by the Codex review of PR #1815 (pm-obaoqg), rounds 1 and 2.\n\nLean JSON and default TOON drop empty arrays under the sparse policy, including a row collection the delivered row contract names: pm list --status blocked --output-row-contract --lean --json on a tracker with no blocked items declares row_keys [\"items\"] but carries no items key, and pm package manage --offline --output-include details --output-row-contract does the same for details.extensions on an empty tracker. This predates PR #1815, which only restored the contract's own row_keys: [] and continuation_row_keys: [] arrays. The canonical jq selector tolerates the absence (getpath on a missing path yields nothing), but OUTPUT_PROJECTION_CONTRACTS.md says an absent collection is distinguishable from a legitimate empty one. Decide the rule once for every surface: either keep declared empty collections in sparse renderings and budget measurement (as get --fields already does with restoreRequestedEmptyCollections), or document that a declared path may be absent when empty and that consumers read it through the selector."

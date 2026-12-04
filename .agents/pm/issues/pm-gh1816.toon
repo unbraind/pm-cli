@@ -1,0 +1,22 @@
+id: pm-gh1816
+title: "GH-1816: expose value-free nested locations for mutation secret findings, and structured findings on the blocked mutation error"
+description: "From GH-1816 (filed for pm-memory, unbraind/pm-memory#58). scanMutationSecrets returns SecretGuardFinding.path, which by contract repeats ordinary property names as written (only a flagged name becomes the positional placeholder [key <n>], pm-x07qz2). A property name can therefore equal a value another rule flags, so path is unsafe in a user-facing refusal. A scan of JSON text reports only the containing field, not the nested member. In block mode, evaluateMutationGuard throws mutation_secret_guard_blocked whose context carries only the rule summary in the message (src/sdk/mutation-guard.ts), with no structured findings, so extension command adapters must parse the message."
+type: Issue
+status: open
+priority: 2
+tags[5]: extensions,"gh:1816",mutation-guard,sdk,secret-guard
+created_at: "2026-12-04T21:49:42.108Z"
+updated_at: "2026-12-04T21:49:42.108Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "Each SecretGuardFinding gains a value-free location (member ordinals and array indices only, never a property name or value), nested for assignments found in JSON text and decoded JSON strings when the structure parses, falling back to the containing field for mixed text; rule ids and the existing path contract are unchanged; the mutation_secret_guard_blocked error carries the same safe projection (rule id plus value-free location per finding) as typed context fields; a spec proves no projected field contains any property name or flagged value from the payload"
+parent: pm-doxj
+risk: medium
+confidence: medium
+severity: medium
+expected_result: "A refusal can name each finding's rule and nested location without repeating any payload text, from both scanMutationSecrets and the blocked mutation error."
+actual_result: "finding.path may contain arbitrary property names, JSON text findings stop at the containing field, and the blocked error exposes rule ids only inside its message."
+component: sdk/mutation-guard
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-x07qz2,related,"2026-12-04T21:49:42.108Z","harness:claude-code","cli:create:dep",detected
+body: ""

@@ -105,6 +105,11 @@ import { buildBundledInstallReceipt } from "./extension/install-receipts.js";
 import { buildExtensionInstallPlan, type ExtensionInstallPlan, type ExtensionCopyPlanOptions } from "./extension/install-plan.js";
 import { inspectExtensionAuthorManifestAtPmRoot } from "./extension/author-manifest.js";
 import {
+  IMPLICIT_EXTENSION_ACTIONS,
+  resolveImplicitLifecycleAction,
+  selectedLifecycleActions,
+} from "./extension/lifecycle-action.js";
+import {
   resolveExtensionInstallSourceIdentity,
   type ExtensionInstallSourceResolution,
 } from "./extension/source-resolution.js";
@@ -882,69 +887,17 @@ const buildUnknownLifecycleActionError = (
   });
 };
 
-// Maps each boolean action flag to the lifecycle action it selects. `scaffold`
-// aliases `init` and `adoptAll` selects `adopt-all`; every other flag maps to its
-// like-named action. Dispatching through the table keeps `resolveAction` flat.
-const EXTENSION_ACTION_FLAG_SELECTORS = [
-  ["install", "install"],
-  ["uninstall", "uninstall"],
-  ["explore", "explore"],
-  ["manage", "manage"],
-  ["describe", "describe"],
-  ["reload", "reload"],
-  ["doctor", "doctor"],
-  ["catalog", "catalog"],
-  ["init", "init"],
-  ["scaffold", "init"],
-  ["adopt", "adopt"],
-  ["adoptAll", "adopt-all"],
-  ["activate", "activate"],
-  ["deactivate", "deactivate"],
-  ["migrate", "migrate"],
-] as const satisfies readonly (readonly [
-  keyof ExtensionCommandOptions,
-  ExtensionCommandAction,
-])[];
-
-/** Positional lifecycle shorthand mapped to the canonical extension action. */
-const IMPLICIT_EXTENSION_ACTIONS: Readonly<
-  Record<string, ExtensionCommandAction>
-> = {
-  doctor: "doctor",
-  reload: "reload",
-  catalog: "catalog",
-  init: "init",
-  scaffold: "init",
-  explore: "explore",
-  manage: "manage",
-  migrate: "migrate",
-  list: "explore",
-  "": "explore",
-};
-
-/** Map a bare positional token (already trimmed and lower-cased) to the lifecycle action it implies for `pm extension <token>` / `pm package <token>`: the `doctor`/`reload`/`catalog`/`init`/`scaffold`/`explore`/`manage` keywords, with `list` and the empty string both meaning `explore`. Returns `null` for anything else so the caller can raise a did-you-mean error. */
-const resolveImplicitActionFromTarget = (
-  normalizedTarget: string,
-): ExtensionCommandAction | null =>
-  IMPLICIT_EXTENSION_ACTIONS[normalizedTarget] ?? null;
-
-/** Resolve mutually exclusive lifecycle flags and positional shorthand into one extension action. */
+/** Resolve mutually exclusive lifecycle flags and positional shorthand into one extension action, by the shared dispatch precedence. */
 const resolveAction = (
   target: string | undefined,
   options: ExtensionCommandOptions,
 ): ExtensionCommandAction => {
-  const selected = [
-    ...new Set(
-      EXTENSION_ACTION_FLAG_SELECTORS.filter(
-        ([flag]) => options[flag] === true,
-      ).map(([, mappedAction]) => mappedAction),
-    ),
-  ];
+  const selected = selectedLifecycleActions(options as Readonly<Record<string, unknown>>);
   if (selected.length === 0) {
     if (target === undefined) {
       return "explore";
     }
-    const implicitAction = resolveImplicitActionFromTarget(
+    const implicitAction = resolveImplicitLifecycleAction(
       target.trim().toLowerCase(),
     );
     if (implicitAction) {
@@ -958,7 +911,7 @@ const resolveAction = (
       EXIT_CODE.USAGE,
     );
   }
-  return selected[0];
+  return selected[0]!;
 };
 
 /** Resolve project or global extension scope while rejecting conflicting scope flags. */

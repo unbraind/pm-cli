@@ -135,6 +135,29 @@ round-trip through the strict decoder.
 Commands without a row collection, including a dependency tree or leaf `get`,
 declare `row_kind: "none"`, an empty `row_keys` array, and omit `jq_selector`.
 The absence is therefore distinguishable from a legitimate empty collection.
+The contract describes the delivered envelope, so an `--output-include`
+selection that drops collections drops them from the contract too:
+`pm list --output-include count --output-row-contract` declares
+`row_kind: "none"` and no selector, `pm context --output-include
+summary,low_level` keeps only `low_level`, and a nested path such as
+`details.packages` leaves with its parent. A row-field selection such as
+`pm validate --output-include checks.name` keeps the rows but drops nested
+continuation paths whose owners it removed, and so does an `--output-limit`
+that cuts the rows owning a continuation path (`checks.1.details.*` when one
+check stays), while a declared path the envelope never carried stays declared. A declared continuation set stays
+declared when nothing survives (`continuation_row_keys: []`), because an absent
+set falls back to `row_keys`. When the primary paths change, `jq_selector`
+becomes the canonical selector, so a custom selector never reads a removed
+collection; when a kept path has a numeric segment (an array index such as
+`checks.0.details.rows`), it becomes a selector that walks each path as
+pagination does instead, indexing arrays by number and objects by key. Lean JSON and TOON keep `row_keys: []` and an empty continuation
+set instead of dropping them as sparse values. Budget receipts measure the
+reconciled contract
+([pm-obaoqg](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-obaoqg.toon),
+tracker record excluded from npm).
+Package reads declare their own collections: the catalog `details.packages`,
+the package manager `details.extensions`; each binds only to a result its own
+lifecycle action produced.
 Validation declares both `checks` and `warnings`; contracts declares both
 `command_summaries` and `commands`, allowing either projection to stay
 machine-iterable without a command-specific selector. `fields` is always explicit, so an agent can distinguish a supported
@@ -153,9 +176,13 @@ canonical matrix to SDK and package consumers.
 
 SDK and package authors can import `PM_READ_ROW_CONTRACTS`,
 `PM_READ_ROW_JQ_SELECTOR`, and `resolveReadRowContract` from
-`@unbrained/pm-cli/sdk`. Existing package declarations are preserved only
-when `command`, `row_kind`, `row_keys`, optional unique non-empty
-`continuation_row_keys`, `fields`, the conditional
+`@unbrained/pm-cli/sdk`. `reconcileReadRowContract(envelope)` applies the
+delivered-envelope rule above to a result a package projected itself: declared
+paths that no longer hold a collection leave the contract, which then declares
+`row_kind: "none"` without a selector when nothing remains. Existing package declarations are preserved only
+when `command`, `row_kind`, `row_keys`, an optional `continuation_row_keys`
+list of unique non-empty paths (the list itself may be empty, which disables
+the fallback to `row_keys`), `fields`, the conditional
 `jq_selector`, and any supplied `toon_encoding` form a structurally valid row contract; malformed declarations
 are replaced by the canonical built-in contract when one applies.
 

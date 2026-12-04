@@ -57,6 +57,8 @@ export interface PmReadOutputContinuationFingerprintPolicy {
   ignored_detail_field_names_by_row: Readonly<
     Record<string, readonly string[]>
   >;
+  /** Exact top-level fields excluded from every row: observation timestamps a repeated read refreshes. */
+  ignored_row_field_names?: readonly string[];
   /** Promise that verdicts, stable configuration, and nonvolatile evidence remain bound. */
   guarantee: "nonvolatile_snapshot_and_stable_configuration";
 }
@@ -73,6 +75,15 @@ export const PM_READ_OUTPUT_CONTINUATION_FINGERPRINT_POLICIES: Readonly<
     ignored_detail_field_names_by_row: Object.freeze({
       telemetry: HEALTH_TELEMETRY_VOLATILE_DETAIL_FIELDS,
     }),
+    guarantee: "nonvolatile_snapshot_and_stable_configuration",
+  }),
+  // An online manage read refreshes each package's update-check timestamp even when nothing changed;
+  // versions, commits and update verdicts stay bound (pm-bmov36).
+  "package-manage": Object.freeze({
+    version: 3,
+    paths: Object.freeze(["details.extensions"]),
+    ignored_detail_field_names_by_row: Object.freeze({}),
+    ignored_row_field_names: Object.freeze(["last_update_check_at"]),
     guarantee: "nonvolatile_snapshot_and_stable_configuration",
   }),
 });
@@ -136,8 +147,11 @@ function normalizeReadOutputFingerprintRow(
     Object.hasOwn(policy.ignored_detail_field_names_by_row, rowName)
       ? policy.ignored_detail_field_names_by_row[rowName]
       : undefined;
+  const ignoredRowFields = policy.ignored_row_field_names ?? [];
+  // A policy never empties a row: when a projection delivers only ignored fields, the row is fingerprinted whole.
+  const kept = Object.entries(value).filter(([key]) => !ignoredRowFields.includes(key));
   return Object.fromEntries(
-    Object.entries(value)
+    (kept.length > 0 ? kept : Object.entries(value))
       .map(([key, entry]) => {
         if (key !== "details" || !ignoredDetailFields || !isRecord(entry)) {
           return [key, normalizeReadOutputFingerprintValue(entry)];
@@ -158,12 +172,16 @@ function normalizeReadOutputFingerprintRow(
 }
 
 function normalizeReadOutputFingerprintSnapshot(
-  value: unknown,
+  value: unknown[] | Record<string, unknown>,
   policy: PmReadOutputContinuationFingerprintPolicy,
-): unknown {
+): unknown[] | Record<string, unknown> {
+  // A keyed collection (an object map an output_format service returns) holds one row per key, as an array holds
+  // one per element, so the policy normalizes each entry under its key (Codex review round 35 of PR #1815).
   return Array.isArray(value)
     ? value.map((row) => normalizeReadOutputFingerprintRow(row, policy))
-    : normalizeReadOutputFingerprintRow(value, policy);
+    : Object.fromEntries(
+        Object.entries(value).map(([key, row]) => [key, normalizeReadOutputFingerprintRow(row, policy)]),
+      );
 }
 
 /** Fingerprint the policy-normalized row snapshot so stable evidence changes fail closed. */
@@ -176,13 +194,15 @@ export function readOutputCollectionFingerprint(
     ? PM_READ_OUTPUT_CONTINUATION_FINGERPRINT_POLICIES[command]
     : undefined;
   const policyApplies = policy?.paths.includes(path) === true;
+  const rows = policyApplies ? normalizeReadOutputFingerprintSnapshot(value, policy) : value;
   return createHash("sha256")
     .update(
       stableStringify({
         path,
-        value: policyApplies
-          ? normalizeReadOutputFingerprintSnapshot(value, policy)
-          : value,
+        // stableStringify sorts object keys, but pagination slices a keyed collection in its entry order, so the
+        // fingerprint binds that order as [key, row] pairs (Codex review round 36 of PR #1815), tagged so a keyed
+        // collection never matches an array that holds the same pairs (round 37). Array hashes are unchanged.
+        value: Array.isArray(rows) ? rows : { keyed_entries: Object.entries(rows) },
         ...(policyApplies
           ? { fingerprint_policy_version: policy.version }
           : {}),

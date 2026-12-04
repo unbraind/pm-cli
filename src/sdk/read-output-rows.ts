@@ -4,6 +4,7 @@
  * Resolves and transforms the row collections declared by universal read
  * envelopes, including dot-delimited nested paths used by graph projections.
  */
+import { PM_READ_ROW_JQ_SELECTOR } from "./output-projection.js";
 
 /** One declared array or object-map row collection in a read envelope. */
 export interface PmReadOutputRowCollection {
@@ -50,6 +51,88 @@ function valueAtPath(
     }
   }
   return value;
+}
+
+/**
+ * Reconcile an envelope's row contract with the collections the envelope still
+ * carries after a projection (pm-obaoqg). A declared path that no longer
+ * resolves to an array or object map leaves `row_keys` and
+ * `continuation_row_keys`; a contract left with no collection declares
+ * `row_kind: "none"`, an empty `row_keys` and no `jq_selector`, as a read
+ * without rows does. A declared continuation set stays declared even when
+ * empty, because an absent one falls back to `row_keys`. When the primary
+ * paths change, the selector becomes the canonical one that reads
+ * `row_keys`, so a custom selector never dereferences a removed collection.
+ * Key order is kept, and a contract whose every declared path still resolves
+ * is returned untouched with its envelope. Given the envelope `before` a step
+ * that only removes rows (an amount bound), only the paths that step removed
+ * leave (a continuation path whose owning row was cut); a declared path the
+ * envelope never carried stays declared as it was (CodeRabbit review of PR
+ * #1815).
+ */
+export function reconcileReadRowContract(result: Record<string, unknown>, before?: Record<string, unknown>): Record<string, unknown> {
+  const contract = result.row_contract;
+  if (!isRecord(contract) || !Array.isArray(contract.row_keys)) return result;
+  const present = (key: unknown): key is string =>
+    isDeliveredRowCollection(result, key) || (before !== undefined && typeof key === "string" && !isDeliveredRowCollection(before, key));
+  const rowKeys = contract.row_keys.filter(present);
+  const declaredContinuation = Array.isArray(contract.continuation_row_keys) ? contract.continuation_row_keys : [];
+  const continuation = declaredContinuation.filter(present);
+  const rowsChanged = rowKeys.length !== contract.row_keys.length;
+  if (!rowsChanged && continuation.length === declaredContinuation.length) return result;
+  const reconciled: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(contract)) {
+    const entry = reconciledRowContractEntry(key, value, rowKeys, continuation, rowsChanged);
+    if (entry !== undefined) reconciled[key] = entry;
+  }
+  return { ...result, row_contract: reconciled };
+}
+
+/** Whether a declared row path still resolves to an array or object-map collection in the envelope. */
+function isDeliveredRowCollection(result: Record<string, unknown>, key: unknown): key is string {
+  if (typeof key !== "string") return false;
+  const value = valueAtPath(result, key);
+  return Array.isArray(value) || isRecord(value);
+}
+
+/**
+ * The selector a reconciled contract gets in place of its own. The canonical
+ * selector reads each path with `getpath` over string segments, which every
+ * native declaration satisfies. A kept path with a numeric segment (an array
+ * index a carried contract may declare, `checks.0.details.rows`) instead gets
+ * a selector that walks it as {@link valueAtPath} does: a numeric segment
+ * indexes an array, any segment keys an object (a numeric map key included),
+ * and a path that reaches no collection selects nothing (CodeRabbit review of
+ * PR #1815).
+ */
+const PATH_WALKING_ROW_JQ_SELECTOR =
+  '.row_contract.row_keys[] as $key | reduce ($key | split("."))[] as $segment (.; if type == "array" and ($segment | test("^[0-9]+$")) then .[$segment | tonumber] elif type == "object" then .[$segment] else null end) | if type == "array" then .[] else if type == "object" then to_entries[] else empty end end';
+
+/** The selector for the kept primary paths of a reconciled contract. */
+function reconciledRowSelector(rowKeys: readonly string[]): string {
+  return rowKeys.some((key) => key.split(".").some((segment) => /^\d+$/u.test(segment))) ? PATH_WALKING_ROW_JQ_SELECTOR : PM_READ_ROW_JQ_SELECTOR;
+}
+
+/** One row-contract entry after reconciliation; `undefined` drops it (a selector without rows). */
+function reconciledRowContractEntry(
+  key: string,
+  value: unknown,
+  rowKeys: readonly string[],
+  continuation: readonly string[],
+  rowsChanged: boolean,
+): unknown {
+  switch (key) {
+    case "row_kind":
+      return rowKeys.length > 0 ? "collection" : "none";
+    case "row_keys":
+      return rowKeys;
+    case "continuation_row_keys":
+      return continuation;
+    case "jq_selector":
+      return rowKeys.length === 0 ? undefined : rowsChanged ? reconciledRowSelector(rowKeys) : value;
+    default:
+      return value;
+  }
 }
 
 /** Clone the owners along one row path and replace only its terminal value. */

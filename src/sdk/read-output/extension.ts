@@ -2,12 +2,13 @@
  * @module sdk/read-output/extension
  * Resolves request-local package declarations and validates their structured results.
  */
-import { getActiveExtensionRegistrations } from "../../core/extensions/index.js";
+import { getActiveExtensionRegistrations, hasActiveCommandHandler, isActiveImportExportCommand as isActiveImportExportHandler } from "../../core/extensions/index.js";
 import type { ExtensionCommandReadOutput, RegisteredExtensionCommandDefinition } from "../../core/extensions/extension-types.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { isNativeExtensionOutputCommand } from "../../core/extensions/read-output-contract.js";
 import { PM_READ_ROW_JQ_SELECTOR } from "../output-projection.js";
+import { DISPATCH_NATIVE_HANDLER_RUNS } from "./provenance.js";
 
 /** Find the winning command declaration by CLI path, SDK action or receipt identity. */
 export function resolveExtensionOutputCommand(command: string): RegisteredExtensionCommandDefinition | undefined {
@@ -18,6 +19,45 @@ export function resolveExtensionOutputCommand(command: string): RegisteredExtens
   const commandPath = [...commands].reverse().find((entry) => entry.command === normalized)?.command ?? (canonicalPath ? undefined : commands.find((entry) => entry.action === normalized)?.command);
   const registration = [...commands].reverse().find((entry) => entry.command === commandPath);
   return registration === undefined || isNativeExtensionOutputCommand(registration.command) || isNativeExtensionOutputCommand(registration.action) ? undefined : registration;
+}
+
+/**
+ * The extension registration that owns a custom CLI path, for attributing a
+ * refusal: the winning registration at that exact path, including one bound to
+ * a native SDK action (which can never declare `read_output`). A native path
+ * has no extension owner, and SDK dispatch of a native action is unaffected
+ * (Codex review round 26 of PR #1815).
+ */
+export function resolveExtensionCommandOwner(command: string): RegisteredExtensionCommandDefinition | undefined {
+  const normalized = command.trim().toLowerCase().replace(/^extension:/u, "");
+  if (isNativeExtensionOutputCommand(normalized)) return undefined;
+  const commands = getActiveExtensionRegistrations()?.commands ?? [];
+  return [...commands].reverse().find((entry) => entry.command === normalized) ?? resolveExtensionOutputCommand(command);
+}
+
+/**
+ * Whether the command dispatch runs for a path is an active importer's or
+ * exporter's. registerImporter and registerExporter accept no `read_output`, so
+ * such a command can never become a read surface; a registerCommand that
+ * replaces the path is judged as itself (Codex review round 22 of PR #1815).
+ */
+export function isActiveImportExportCommand(command: string): boolean {
+  return isActiveImportExportHandler(command.trim().toLowerCase().replace(/^extension:/u, ""));
+}
+
+/**
+ * Whether the native handler runs for a CLI command path: no active extension
+ * handler takes it. The native branch rules (bare `files` runs its linked-file
+ * branch, `files lookup` and `files discover` their own) describe only the
+ * native handler; an extension handler reads its options its own way (Codex
+ * review round 22 of PR #1815). The identity the dispatcher recorded on the
+ * call's options wins: a declined extension handler leaves the native action to
+ * run although it is still registered (round 23), and SDK dispatch runs its own
+ * handler for a native action whatever CLI extension commands are active (round 25).
+ */
+export function nativeHandlerRuns(command: string, options: Readonly<Record<string, unknown>>): boolean {
+  const recorded: unknown = Reflect.get(options, DISPATCH_NATIVE_HANDLER_RUNS);
+  return typeof recorded === "boolean" ? recorded : !hasActiveCommandHandler(command);
 }
 
 /** Resolve read permission only from the winning command registration. */

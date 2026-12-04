@@ -2646,9 +2646,34 @@ and any omission receipt all prevent certification.
 
 CLI JSON consumers can add `--lean` to compact null and empty values. On
 item-list envelopes, lean output also removes request echoes (`filters`, `now`,
-`projection`, and `sorting`) and removes `next_cursor` when `has_more` is not
-true. The normal JSON envelope remains unchanged, and an actionable cursor is
-always retained. SDK query functions continue returning their full typed
+`projection`, and `sorting`), never a key the result declares as a row
+collection, and removes `next_cursor` when `has_more` is not true. The normal JSON envelope remains unchanged, and an actionable cursor is
+always retained. A row in a declared row collection (`items`,
+`details.extensions`, an extension's `read_output` rows) keeps its position
+even when all its fields compact away: it stays as `{}` (a null row as `null`,
+a list row as `[]`; an object-map collection keeps the entry under its key), so
+lean JSON delivers the same page as ordinary JSON (an unassigned array slot as
+`null`, as ordinary JSON writes it). TOON keeps the entries of a declared
+object-map collection the same way, in the budget it measures and in the page
+it renders, writing an empty row as a bare `healthy:` that decodes as an empty
+object. Every TOON key is spelled as the canonical encoder spells it: a key the
+grammar cannot read bare (a URL, `events[2]`, a leading dash) is quoted and
+escaped, so the strict decoder reads the same key back. The paths are every collection pagination pages, `row_keys` and
+`continuation_row_keys` alike, in pagination's grammar: a numeric segment
+indexes an array (`groups.0.rows`), and every element of an array such a path
+runs through keeps its position, so the index still addresses the same element. The collections are identified on the result
+that is delivered (the structured result of an `output_format` service that
+replaces the command's), before any projection, so an `--output-include` that
+drops the facts naming them (a lifecycle result's `action`) keeps them too. An
+extension command's `read_output` decides first, then a valid row contract the
+result already carries (an `output_format` service's declaration), then the
+native declaration, where a dashed lifecycle alias binds the rows of the
+surface it reads (`package-doctor` with `doctor: false, manage: true` binds
+package-manage's), as finalization decides. Only the CLI's own
+lifecycle-root read (`pm package --manage`) declares its row fields
+unsupported, and it changes nothing else in the contract that precedence
+selects, so it pages the same rows as `pm package manage`; a result an SDK
+caller prints keeps the field support it declares. SDK query functions continue returning their full typed
 results; lean projection belongs to the CLI presentation boundary.
 
 Custom agent hosts can import `projectPmBriefListEnvelope` from
@@ -3174,10 +3199,99 @@ message) while a renderer-only `outputFormat` stays accepted, a malformed
 value such as `outputFormat: "yaml"` is refused, and a
 native hybrid surface an extension extends refuses a mutation combined with
 them as `read_output_mutation_conflict`, positional annotation text
-(`args: ["pm-x", "text"]` on `comments`, `notes` or `learnings`) included. A registry built by hand instead of
+(`args: ["pm-x", "text"]` on `comments`, `notes` or `learnings`) included. The
+harness runs the handler registered at the exact path, so it judges the call
+as SDK dispatch judges an extension dispatch, by presence, whatever native
+surface the path resolves to: an `item notes` handler given `stdin:
+"markdown"` is refused like one registered at `notes`. A registry built by hand instead of
 through `activateExtensionForTest` carries no declarations and is not checked
 ([pm-gh1769](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1769.toon),
-tracker record excluded from npm). Avoid
+tracker record excluded from npm). For an extension command the refusal names
+the command and its owner ("Universal output controls apply only to read
+commands; extension command glossary resolve (pm-glossary) declares no
+read_output.") and carries `details.extension`, `details.extension_package`,
+`details.declared_read_output: false` and `details.author_recovery`, the
+declaration that fixes a command that only reads; a core command's refusal is
+unchanged
+([pm-gh1814](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1814.toon),
+tracker record excluded from npm). To catch a missing declaration in the
+package's own suite, call `assertNoUndeclaredReadSurfaces(activation.commands)`
+after the command tests, for example in `afterAll`. It throws for every command
+`runRegisteredCommandForTest` ran successfully whose runs never changed the
+tracker and that declares no `read_output`, naming the declaration to add. A
+change means changed contents, permission bits or owning user and group
+(on a shared tracker a repair that only regroups `settings.json` changes who
+can edit it; contents are compared by
+SHA-256, so a same-length rewrite that keeps its timestamp counts; timestamps
+alone do not) in any file under the tracker root other than the caches pm reads
+maintain themselves, matched by exact name (metadata caches and their context
+shards, the metadata query index, context signals and usage, the history drift
+cache, event index and stream summary, the graph query cache, and the package
+update observations an online `package manage` records). Installed
+`node_modules` and `.git` directories are not hashed file by file; every entry
+in them counts by its stat signature (path, kind, permission bits, size, inode
+and change time, read without following links), so a write inside one, a
+same-size rewrite included, counts at the file system's timestamp granularity,
+and an unchanged tree leaves the run eligible (a regular `.git` pointer file,
+as in a Git worktree, or a link by either name is fingerprinted by contents). A tracker root that exists but cannot be
+reached (under an unsearchable parent, or a link to such a target) is
+unobserved, never an absent tracker. A directory counts by its presence,
+permission bits and owner (never its timestamps), the tracker root included,
+so creating an empty directory or changing a directory's mode or ownership
+counts. A symlinked tracker
+root also counts by its link target and the link's own owner, read before
+following the link, so retargeting it to another tracker with identical
+contents, or between two unavailable targets, or regrouping only the link,
+counts; a root link that cannot be read is unobserved. Only creating the
+`runtime/` directory is exempt, because reads create it for their caches;
+changing an existing `runtime/` directory's mode, removing it, or creating
+one the harness cannot read counts. A symbolic link is
+identified by its target and its own owner as well as by what it reaches, so
+retargeting it or regrouping only the link (`lchown`) counts, even at a cache
+path: only a regular file there is exempt. The run
+evidence is attached to the registry at activation, so a test may freeze
+`activation.commands` and still run commands and read findings. A tracker file
+or directory the harness cannot read, and any entry that is neither a file nor
+a directory (a FIFO, socket or device, which it never reads because a read
+could block), counts as changed in every run, so no command run while one
+exists is reported as a reader. Everything else counts, including
+the rest of `runtime/` (workspace snapshots, a saved graph audit baseline,
+session state), so a cache missing from that list can only hide a reader,
+never report a writer; `findUndeclaredReadSurfaces`
+returns the same findings as data. `pmRoot` is trimmed as the SDK trims an
+explicit root, so a blank one selects no tracker, and resolved once as native
+dispatch resolves it (a workspace root redirects into its `.agents/pm`, which
+may link to a shared tracker): the handler's `context.pm_root`, the command
+SDK and the fingerprint all use that tracker. A `pmRoot` without a
+`global.path` runs as `pm --path <pmRoot>` does, so the handler's
+`context.global.path` names it and a writer the handler hands `context.global`
+writes the observed tracker, whatever `PM_PATH` names. A run whose `pmRoot` and
+explicit `global.path` resolve to different trackers, before or after the
+handler runs, is unobserved. The harness observes `pmRoot`, or, when a
+test passes none, the tracker an explicit `global.path` or a non-blank
+`PM_PATH` selects, as the SDK resolves them (a handler that forwards
+`context.global` to an SDK writer changes that one); with none of them, it
+observes no tracker and never discovers the workspace's own. A run is
+observed when the harness observes a tracker and the test passed no `sdk` or
+`sdkFactory`; a successful observed run that left the tracker unchanged is
+read evidence. Any unobserved run, successful or failed, withholds the
+command's finding, since its handler may have written to a tracker the harness
+never saw. A run that changed the tracker clears the command whoever built the
+SDK, even when the handler then failed or threw; an observed failed run that
+wrote nothing proves nothing. Native command paths (an alias path such as
+`item comments` resolves to its native operation, whose read controls it
+inherits), commands bound to a native action, and importer or exporter commands (`registerImporter` and
+`registerExporter` accept no `read_output`; judged by the handler dispatch
+runs, so a `registerCommand` that replaces the path is reported as itself,
+and marked on that handler entry under a registry-wide symbol, so every SDK
+copy loaded in the process recognizes it)
+cannot declare `read_output` and are never reported. Writes outside
+the tracker root are not observed. The evidence assumes runs on one tracker do
+not overlap: an overlapping run can undo another's write (one creates a file
+the other removes) and leave both looking like reads, so concurrently running
+tests each need their own tracker. Pass
+`{ allow: ["<command>"] }` for a command that writes outside the tracker, such
+as a file export or a network call. Avoid
 reserved metadata and prototype property names. The declaration promises a
 read-only handler; writers and undeclared commands keep refusing read controls,
 and native commands/actions retain their existing contracts. A declaration
@@ -3558,8 +3672,10 @@ tracker record excluded from npm):
 `inherited_options`, and text help prints an "Inherited host flags" section.
 Core commands publish the same split when the request names one command, with
 `--no-extensions` included (a core command survives it), the read-output
-controls only on read surfaces (on the `package`, `packages` and `extension`
-roots only with `--catalog`),
+controls only on read surfaces (help lists them on the `package`, `packages`
+and `extension` roots by command path, each described as applying only with
+`--catalog`, or with `--manage` without `--fix-managed-state`; runtime
+admission refuses them in any other mode),
 and `--expect-hash` where the runtime admits it (not on reads, the static
 inventory, read-only subcommands, or native writers that write no existing
 item, such as `create`, `copy`, `config` and `gc`; pm-oehf5s). `schema`

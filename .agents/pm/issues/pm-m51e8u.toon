@@ -1,0 +1,22 @@
+id: pm-m51e8u
+title: "The TOON renderer writes string values with JSON escapes, so a value holding a backspace or form feed is rejected by the strict decoder"
+description: "renderScalar in src/core/output/output.ts quotes a string with JSON.stringify. JSON spells U+0008 as \\b and U+000C as \\f, but TOON accepts only \\\\, \\\", \\n, \\r, \\t and \\uXXXX: @toon-format/toon decode fails with 'Invalid escape sequence: \\b' for the whole document. A title, comment or extension field containing either character therefore makes default TOON output undecodable. The canonical escapeString writes \\u0008 and \\u000c. Pre-existing since the bootstrap renderer; found while fixing pm-pxa8vw (key spelling) during Codex review round 38 of PR #1815."
+type: Issue
+status: open
+priority: 3
+tags[3]: defect,output,toon
+created_at: "2026-12-04T19:12:09.839Z"
+updated_at: "2026-12-04T19:12:09.839Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: "A round-trip spec decodes built-in TOON output for string values holding every C0 control character, a backslash, a quote and a lone surrogate, and gets the source value back; strings without those characters render byte-identically to today"
+parent: pm-doxj
+risk: low
+confidence: high
+severity: low
+expected_result: Every string value the built-in TOON renderer writes decodes back to the same string under the strict decoder.
+actual_result: "A string value containing U+0008 or U+000C is written as \\b or \\f and the strict decoder rejects the document."
+component: core/output
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-pxa8vw,discovered_from,"2026-12-04T19:12:09.839Z","harness:claude-code","cli:create:dep",detected
+body: ""

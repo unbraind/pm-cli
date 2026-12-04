@@ -178,7 +178,7 @@ describe("extension test harness parity with native dispatch", () => {
     for (const invocation of [{ global: { outputLimit: "1" } }, { options: { output_budget: "5" } }, { options: { "--output-limit": "5" } }, { global: { outputRowContract: true } }]) {
       await expect(runRegisteredCommandForTest(activation.commands, { command: "probe-plain", ...invocation })).rejects.toMatchObject({
         exitCode: 2,
-        message: "Universal output controls apply only to read commands; probe-plain is not a read surface.",
+        message: "Universal output controls apply only to read commands; extension command probe-plain (harness-parity) declares no read_output.",
         context: expect.objectContaining({ code: "read_output_surface_unsupported" }),
       });
     }
@@ -356,5 +356,18 @@ describe("extension test harness parity with native dispatch", () => {
         context: expect.objectContaining({ code: "read_output_mutation_conflict" }),
       });
     }
+  });
+
+  it("judges a namespaced annotation path by the extension handler the harness runs (Codex review round 32 of PR #1815)", async () => {
+    const activation = await activate((api) => {
+      // An importer that reads a string --stdin mode: native notes selects stdin only when literally true.
+      api.registerFlags("item notes", [{ long: "--stdin", value_type: "string" }]);
+      api.registerCommand({ name: "item notes", run: () => ({ notes: [] }) });
+    });
+    await expect(runRegisteredCommandForTest(activation.commands, { command: "item notes", args: ["pm-x"], options: { stdin: "markdown" }, global: { outputLimit: "1" } })).rejects.toMatchObject({
+      context: expect.objectContaining({ code: "read_output_mutation_conflict" }),
+    });
+    // Without a mutation option the same handler lists, so controls stay admitted.
+    await expect(runRegisteredCommandForTest(activation.commands, { command: "item notes", args: ["pm-x"], global: { outputLimit: "1" } })).resolves.toBeDefined();
   });
 });

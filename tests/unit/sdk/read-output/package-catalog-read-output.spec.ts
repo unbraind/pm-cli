@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { setActiveCommandContext } from "../../../../src/core/extensions/index.js";
 import { formatOutput } from "../../../../src/core/output/output.js";
 import { attachReadOutputContracts } from "../../../../src/sdk/context-intent-contracts.js";
 import { resolveReadRowContract } from "../../../../src/sdk/output-projection.js";
@@ -46,19 +47,30 @@ describe("package catalog read output (pm-pe2llr)", () => {
   });
 
   it("resolves every catalog spelling in the public row helper, bound only to a catalog result (Codex review round 9)", () => {
-    for (const command of ["package catalog", "packages  catalog", "Extension Catalog", "extension-catalog", "package-catalog"]) {
+    for (const command of ["package catalog", "packages  catalog", "Extension Catalog", "extension-catalog", "package-catalog", "package_catalog", "Extension_Catalog"]) {
       expect(resolveReadRowContract(command, catalogResult())?.row_keys, command).toEqual(["details.packages"]);
       expect(resolveReadRowContract(command, { ...catalogResult(), action: "explore" }), command).toBeUndefined();
     }
   });
 
   it("reports field projection unsupported on the CLI root flag form, which registers no --fields (Codex review round 12)", () => {
+    // The CLI prints inside the invocation it runs (Codex review round 28 of PR #1815).
+    const asCli = <T>(command: string, commandOptions: Record<string, unknown>, print: () => T): T => {
+      setActiveCommandContext({ command, args: [], options: commandOptions, pm_root: "/nonexistent-pm-root" });
+      try {
+        return print();
+      } finally {
+        setActiveCommandContext(null);
+      }
+    };
     const contractFields = (command: string, commandOptions: Record<string, unknown>) =>
-      (JSON.parse(formatOutput(catalogResult(), { command, commandOptions, outputRowContract: true, json: true })) as { row_contract?: { fields?: string } })
-        .row_contract?.fields;
+      asCli(command, commandOptions, () => (JSON.parse(formatOutput(catalogResult(), { command, commandOptions, outputRowContract: true, json: true })) as { row_contract?: { fields?: string } })
+        .row_contract?.fields);
     for (const root of ["package", "packages", "extension"]) expect(contractFields(root, { catalog: true }), root).toBe("unsupported");
+    // An SDK caller printing its own root read, outside a CLI invocation, keeps the support its result declares.
+    expect((JSON.parse(formatOutput(catalogResult(), { command: "package", commandOptions: { catalog: true }, outputRowContract: true, json: true })) as { row_contract: { fields: string } }).row_contract.fields).toBe("supported");
     // The receipt measures the delivered envelope, unsupported included (complete-envelope rule; Codex review round 13).
-    const rendered = formatOutput(catalogResult(), { command: "package", commandOptions: { catalog: true }, outputRowContract: true, outputBudget: "100000", json: true });
+    const rendered = asCli("package", { catalog: true }, () => formatOutput(catalogResult(), { command: "package", commandOptions: { catalog: true }, outputRowContract: true, outputBudget: "100000", json: true }));
     const delivered = JSON.parse(rendered) as { read_output: { estimated_tokens: number }; row_contract: { fields: string } };
     expect(delivered.row_contract.fields).toBe("unsupported");
     expect(delivered.read_output.estimated_tokens).toBe(Math.ceil(Buffer.byteLength(rendered, "utf8") / 4));

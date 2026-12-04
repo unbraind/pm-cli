@@ -1,0 +1,20 @@
+id: pm-42fpk3
+title: MCP pm_run on a lifecycle root warns that read-output keys have no effect while the call applies them
+description: "Advertise read-output keys on the package, packages and extension actions whose dispatch can read, and stop warning that they have no effect."
+type: Issue
+status: open
+priority: 3
+tags[4]: contracts,mcp,packages,read-output
+created_at: "2026-12-03T07:41:31.979Z"
+updated_at: "2026-12-03T08:10:51.694Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: tools/list and pm contracts list the read-output keys for lifecycle roots; pm_run package target manage with outputLimit returns no unknown-option warning; a write verb still refuses the controls
+parent: pm-doxj
+risk: low
+confidence: high
+expected_result: pm_run package with target manage or catalog lists outputLimit in its schema and applies it without a no-effect warning
+actual_result: "The limit applies but the server warns it has no effect, and the strict schema omits the key"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-bmov36,discovered_from,"2026-12-03T07:41:31.979Z","harness:claude-code","cli:create:dep",detected
+body: "Found by the Codex review of PR #1815 (pm-bmov36).\n\nA pm_run call such as { action: \"package\", target: \"manage\", options: { outputLimit: 1 } } (or target catalog) now applies the limit, but the MCP server still warns that outputLimit has no effect, and the strict tool schema does not list the read-output keys for the package, packages and extension actions: pmToolActionParameterKeys and pmToolActionNestedOptionKeys judge only the bare action name (src/sdk/cli-contracts/tool-schema.ts, detectUnexpectedOptionKeys in src/mcp/server.ts). Declare the controls for the lifecycle roots whose dispatch can run a read, and let the invocation-aware admission refuse them on the verbs that write. The catalog half predates PR #1815."

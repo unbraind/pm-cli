@@ -20,6 +20,7 @@ import {
   applyContextIntentProjection
 } from "../context-intent-contracts.js";
 import { runDeps } from "../dependencies.js";
+import { resolveFilesActionRoute } from "./files-route.js";
 import { runDocs } from "../docs.js";
 import {
   runDuplicates
@@ -110,6 +111,7 @@ import {
   isMcpMutationTransportInput,
   parseRuntimeInteger as parseMcpInteger,
   readRuntimeString as readString,
+  readRuntimeTarget,
   readRuntimeStringArray as readStringArray,
   resolveRuntimeLimit,
   updateManyOptionsFromFlat,
@@ -132,7 +134,7 @@ import { defaultConfigScope } from "../../core/config/positional-value.js";
 
 /** Resolve a target argument with top-level transport arguments taking precedence over normalized options. */
 function readMcpTarget(ctx: McpActionDispatchContext): string | undefined {
-  return readString(ctx.args, "target") ?? readString(ctx.options, "target");
+  return readRuntimeTarget(ctx.args, ctx.options);
 }
 
 /** Return the dispatch context item ID or require an ID from the selected mutation option record. */
@@ -301,12 +303,12 @@ function runMcpFilesLookupAction(
 
 /** Route file requests to path lookup, item discovery or linked-file mutation according to the normalized options. */
 function runMcpFilesAction(ctx: McpActionDispatchContext): Promise<unknown> {
-  const lookupPaths = readStringArray(ctx.options.lookupPath);
-  if (lookupPaths && lookupPaths.length > 0) {
-    return runMcpFilesLookupAction(ctx, lookupPaths);
+  const route = resolveFilesActionRoute(ctx.options);
+  if (route === "lookup") {
+    return runMcpFilesLookupAction(ctx, readStringArray(ctx.options.lookupPath));
   }
   const fileId = requireMcpItemId(ctx);
-  return ctx.options.discover === true
+  return route === "discover"
     ? runFilesDiscover(
         fileId,
         withFilesDiscoveryOptions(ctx.options),

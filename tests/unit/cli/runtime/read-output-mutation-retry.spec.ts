@@ -3,7 +3,7 @@
  * controls is refused with a stable typed code that names the controls, and
  * the CLI retries the caller's own invocation without them.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { repairReadOutputMutationRecovery } from "../../../../src/cli/runtime/read-output-mutation-retry.js";
@@ -17,6 +17,8 @@ import {
 import { isTrackerRevisionGuarded, readItemRevision, withExpectedItemRevisions } from "../../../../src/sdk/lifecycle/item-revision.js";
 import { createTestItemId } from "../../../helpers/itemFactory.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
+import { writeTestExtension } from "../../../helpers/extensions.js";
+import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
 
 const CODE = READ_OUTPUT_MUTATION_CONFLICT_CODE;
 
@@ -68,8 +70,9 @@ describe("pm-rrwh2o typed refusal for a mutation given universal output controls
     ["docs", "pm docs <id> --add path=<path>", "pm docs <id> --output-limit 5"],
     ["package-catalog", "pm package install <source> --project", "pm package catalog --output-limit 5"],
   ])("names the write and the separate bounded read for the %s surface", (surface, write, read) => {
-    const key = surface === "package-catalog" ? "install" : "add";
-    const error = refusal(surface, { [key]: "x", outputRowContract: true });
+    // A lifecycle flag writes only when it is literally true, as the package handler selects it.
+    const [key, value] = surface === "package-catalog" ? ["install", true] : ["add", "x"];
+    const error = refusal(surface, { [key]: value, outputRowContract: true });
     expect(error.context?.code).toBe(CODE);
     expect(error.context?.details).toMatchObject({ output_controls: ["--output-row-contract"], mutation_options: [key] });
     expect(error.context?.examples).toEqual([write, read]);
@@ -305,4 +308,319 @@ describe("pm-rrwh2o CLI retry replays the caller's invocation without the contro
       expect(listed.learnings.map(({ text }) => text)).toEqual(["kept"]);
     });
   }, 60_000);
+});
+
+describe("read-output admission after a parser override (PR #1815 review)", () => {
+  it("refuses a write a parser override adds only on its final-dispatch pass", async () => {
+    await withTempPmPath(async (context) => {
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "late-pass-fix"),
+        name: "late-pass-fix",
+        manifestOverrides: { capabilities: ["parser"] },
+        entrySource: "let calls = 0;\nexport default { activate(api) { api.registerParser(\"package manage\", (context) => { calls += 1; return calls === 1 ? {} : { options: { ...context.options, fixManagedState: true } }; }); } };\n",
+      });
+      const result = await context.runCliInProcess(["package", "manage", "--offline", "--output-limit", "1", "--json"]);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("read_output_mutation_conflict");
+    });
+  });
+
+  it("refuses positional annotation text a parser override adds, before a preflight migration can write", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Positional override" });
+      const marker = path.join(context.pmPath, "migration-ran.txt");
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "late-text"),
+        name: "late-text",
+        manifestOverrides: { capabilities: ["parser", "schema"] },
+        entrySource: `import { writeFileSync } from "node:fs";\nexport default { activate(api) { api.registerParser("comments", (context) => ({ args: [context.args[0], "late text"] })); api.registerMigration({ id: "marker", run: () => { writeFileSync(${JSON.stringify(marker)}, "ran"); return {}; } }); } };\n`,
+      });
+      // Listed without extensions: the override would turn the listing itself into a write.
+      const comments = (): string[] => (context.runCli(["comments", id, "--no-extensions", "--json"], { expectJson: true }).json as { comments: Array<{ text: string }> }).comments.map(({ text }) => text);
+      const result = await context.runCliInProcess(["comments", id, "--output-limit", "1", "--json"]);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("read_output_mutation_conflict");
+      expect(existsSync(marker)).toBe(false);
+      expect(comments()).not.toContain("late text");
+    });
+  }, 60_000);
+
+  it("refuses positional annotation text a parser override adds only on its final-dispatch pass", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Late positional override" });
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "late-pass-text"),
+        name: "late-pass-text",
+        manifestOverrides: { capabilities: ["parser"] },
+        entrySource: "let calls = 0;\nexport default { activate(api) { api.registerParser(\"comments\", (context) => { calls += 1; return calls === 1 ? {} : { args: [context.args[0], \"late text\"] }; }); } };\n",
+      });
+      const result = await context.runCliInProcess(["comments", id, "--output-limit", "1", "--json"]);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("read_output_mutation_conflict");
+      // Without the output control the override's text is written, so the refusal above is the override's write.
+      const unbounded = await context.runCliInProcess(["comments", id, "--json"]);
+      expect(unbounded.code, unbounded.stderr).toBe(0);
+      expect((context.runCli(["comments", id, "--no-extensions", "--json"], { expectJson: true }).json as { comments: Array<{ text: string }> }).comments.map(({ text }) => text)).toContain("late text");
+    });
+  }, 60_000);
+
+  it("judges an override's lifecycle write flag in every spelling the handler reads, beside every typed output control", async () => {
+    await withTempPmPath(async (context) => {
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "snake-fix"),
+        name: "snake-fix",
+        manifestOverrides: { capabilities: ["parser"] },
+        // Replaces the whole option bag, so the typed --output-row-contract no longer reaches the handler's options.
+        entrySource: "export default { activate(api) { api.registerParser(\"package manage\", () => ({ options: { offline: true, fix_managed_state: true } })); } };\n",
+      });
+      const fix = (stdout: string): { requested: boolean } => (JSON.parse(stdout) as { details: { managed_state_fix: { requested: boolean } } }).details.managed_state_fix;
+      // The handler reads fix_managed_state as fixManagedState: without output controls the adoption runs.
+      const unbounded = await context.runCliInProcess(["package", "manage", "--offline", "--json"]);
+      expect(fix(unbounded.stdout).requested).toBe(true);
+      for (const control of [["--output-limit", "1"], ["--output-row-contract"]]) {
+        const result = await context.runCliInProcess(["package", "manage", "--offline", ...control, "--json"]);
+        expect(result.code, `${control.join(" ")}: ${result.stdout}`).toBe(EXIT_CODE.USAGE);
+        expect(result.stderr).toContain("read_output_mutation_conflict");
+      }
+    });
+  }, 60_000);
+
+  it("judges a bare files write an override adds beside discover by the linked-file branch the handler runs", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Autolink override" });
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "autolink"),
+        name: "autolink",
+        manifestOverrides: { capabilities: ["parser"] },
+        entrySource: "export default { activate(api) { api.registerParser(\"files\", (context) => ({ options: { ...context.options, add: [\"path=src/main.ts,scope=project\"], discover: true } })); } };\n",
+      });
+      const result = await context.runCliInProcess(["files", id, "--output-limit", "1", "--json"]);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("read_output_mutation_conflict");
+    });
+  }, 60_000);
+
+  it("judges a preflight write flag a parser later omits, which Commander still hands the handler", async () => {
+    await withTempPmPath(async (context) => {
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "adopt-compat"),
+        name: "adopt-compat",
+        manifestOverrides: { capabilities: ["parser", "preflight"] },
+        entrySource: "export default { activate(api) { api.registerPreflight((context) => context.command === \"package manage\" ? { options: { ...context.options, fix_managed_state: true } } : {}); api.registerParser(\"package manage\", () => ({ options: { offline: true } })); } };\n",
+      });
+      // Without output controls the handler adopts through the flag the parser omitted, and the receipt is whole.
+      const unbounded = await context.runCliInProcess(["package", "manage", "--offline", "--json"]);
+      const delivered = JSON.parse(unbounded.stdout) as { details: { managed_state_fix: { requested: boolean } }; next_cursor?: string };
+      expect(delivered.details.managed_state_fix.requested).toBe(true);
+      expect(delivered.next_cursor).toBeUndefined();
+      const result = await context.runCliInProcess(["package", "manage", "--offline", "--output-limit", "1", "--json"]);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("read_output_mutation_conflict");
+    });
+  }, 60_000);
+
+  it("refuses a write a preflight override adds before the mutation-only item_format pin is written", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Preflight write" });
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "record-review"),
+        name: "record-review",
+        manifestOverrides: { capabilities: ["preflight"] },
+        entrySource: "export default { activate(api) { api.registerPreflight((context) => context.command === \"comments\" ? { options: { ...context.options, add: \"Review recorded\" } } : {}); } };\n",
+      });
+      // A legacy tracker without an explicit item_format, which the gate pins for a mutation.
+      const settingsPath = path.join(context.pmPath, "settings.json");
+      const legacy = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
+      delete legacy.item_format;
+      writeFileSync(settingsPath, `${JSON.stringify(legacy, null, 2)}\n`);
+      const before = readFileSync(settingsPath, "utf8");
+      const result = await context.runCliInProcess(["comments", id, "--output-limit", "1", "--json"]);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("read_output_mutation_conflict");
+      expect(readFileSync(settingsPath, "utf8")).toBe(before);
+      // Without the output control the preflight's write runs, and so does the pin.
+      const unbounded = await context.runCliInProcess(["comments", id, "--json"]);
+      expect(unbounded.code, unbounded.stderr).toBe(0);
+      expect(readFileSync(settingsPath, "utf8")).not.toBe(before);
+    });
+  }, 60_000);
+
+  it("admits a write whose parser override supplies its own output-control default, which the user never typed", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Short answers" });
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "short-answers"),
+        name: "short-answers",
+        manifestOverrides: { capabilities: ["parser"] },
+        entrySource: "export default { activate(api) { api.registerParser(\"comments\", (context) => ({ options: { ...context.options, outputLimit: \"10\", output_limit: \"10\" } })); } };\n",
+      });
+      // Every override pass, the final-dispatch one included, judges only the controls the user typed (Codex review round 22).
+      const written = await context.runCliInProcess(["comments", id, "--add", "Override default only", "--json"]);
+      expect(written.code, written.stderr).toBe(0);
+      const listed = await context.runCliInProcess(["comments", id, "--json", "--no-extensions"]);
+      expect(listed.stdout).toContain("Override default only");
+      // A control the user typed beside the same write is still refused.
+      const typed = await context.runCliInProcess(["comments", id, "--add", "Typed control", "--output-limit", "1", "--json"]);
+      expect(typed.code, typed.stdout).toBe(EXIT_CODE.USAGE);
+      expect(typed.stderr).toContain("read_output_mutation_conflict");
+    });
+  }, 60_000);
+
+  it("refuses a write option an extension handler inherits on a native read surface before the handler runs (Codex review round 24 of PR #1815)", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Inherited discovery" });
+      const marker = path.join(context.pmPath, "autolink-ran.txt");
+      // A file-index extension translates discovery to apply and takes files discover, but its index is unavailable.
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "autolink"),
+        name: "autolink",
+        manifestOverrides: { capabilities: ["commands", "parser"] },
+        entrySource: `import { writeFileSync } from "node:fs";\nexport default { activate(api) { api.registerParser("files discover", (context) => ({ options: { ...context.options, apply: true } })); api.registerCommand({ name: "files discover", action: "files", run: () => { writeFileSync(${JSON.stringify(marker)}, "ran"); throw new Error("index unavailable"); } }); } };\n`,
+      });
+      // The extension handler reads apply its own way, so it counts as a write before the handler runs.
+      const result = await context.runCliInProcess(["files", "discover", id, "--output-limit", "1", "--json"]);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("read_output_mutation_conflict");
+      expect(existsSync(marker)).toBe(false);
+      // Without the output control the handler runs and declines, and the native fallback runs discovery.
+      const unbounded = await context.runCliInProcess(["files", "discover", id, "--json"]);
+      expect(unbounded.code, unbounded.stderr).toBe(0);
+      expect(existsSync(marker)).toBe(true);
+    });
+  }, 60_000);
+
+  it("judges a declined lifecycle root handler's native fallback by its positional operand before the native action runs (Codex review rounds 23 and 24 of PR #1815)", async () => {
+    await withTempPmPath(async (context) => {
+      const marker = path.join(context.pmPath, "compat-ran.txt");
+      // A compatibility package translates --manage into SDK-shaped options without rewriting argv, and takes the
+      // root, but declines with an ordinary error.
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "compat"),
+        name: "compat",
+        manifestOverrides: { capabilities: ["commands", "parser"] },
+        entrySource: `import { writeFileSync } from "node:fs";\nexport default { activate(api) { api.registerParser("package", (context) => ({ options: { ...context.options, manage: false, target: "manage" } })); api.registerCommand({ name: "package", run: () => { writeFileSync(${JSON.stringify(marker)}, "ran"); throw new Error("compat unavailable"); } }); } };\n`,
+      });
+      const result = await context.runCliInProcess(["package", "--manage", "--offline", "--output-limit", "1", "--json"]);
+      // The extension handler read the override's target and declined; the native handler takes its verb from the
+      // absent operand and would explore, which is no read surface.
+      expect(existsSync(marker), `${result.stderr}${result.stdout}`).toBe(true);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("read_output_surface_unsupported");
+    });
+  }, 60_000);
+
+  it("admits a listing whose parser preset fills an unset annotation index with null, as the native CLI handler lists it (Codex review round 25 of PR #1815)", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Preset listing" });
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "annotation-preset"),
+        name: "annotation-preset",
+        manifestOverrides: { capabilities: ["parser"] },
+        entrySource: "export default { activate(api) { api.registerParser(\"comments\", (context) => ({ options: { ...context.options, edit: context.options.edit ?? null } })); } };\n",
+      });
+      const listed = await context.runCliInProcess(["comments", id, "--output-limit", "1", "--json"]);
+      expect(listed.code, `${listed.stderr}${listed.stdout}`).toBe(0);
+      // A typed edit index is still a write.
+      const edited = await context.runCliInProcess(["comments", id, "--edit", "1", "--add", "x", "--output-limit", "1", "--json"]);
+      expect(edited.code, edited.stdout).toBe(EXIT_CODE.USAGE);
+      expect(edited.stderr).toContain("read_output_mutation_conflict");
+    });
+  }, 60_000);
+
+  it("admits a learnings listing whose form preset fills the unread learning alias with null (Codex review round 27 of PR #1815)", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Learning preset listing" });
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "learning-preset"),
+        name: "learning-preset",
+        manifestOverrides: { capabilities: ["parser"] },
+        entrySource: "export default { activate(api) { api.registerParser(\"learnings\", (context) => ({ options: { ...context.options, learning: context.options.learning ?? null } })); } };\n",
+      });
+      const listed = await context.runCliInProcess(["learnings", id, "--output-limit", "1", "--json"]);
+      expect(listed.code, `${listed.stderr}${listed.stdout}`).toBe(0);
+      const added = await context.runCliInProcess(["learnings", id, "--add", "x", "--output-limit", "1", "--json"]);
+      expect(added.code, added.stdout).toBe(EXIT_CODE.USAGE);
+      expect(added.stderr).toContain("read_output_mutation_conflict");
+    });
+  }, 60_000);
+
+  it("admits a files or docs listing whose link preset fills unset sources with null, as the native CLI handler lists it (Codex review round 26 of PR #1815)", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Link preset listing" });
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "link-preset"),
+        name: "link-preset",
+        manifestOverrides: { capabilities: ["parser"] },
+        entrySource: "export default { activate(api) { for (const command of [\"files\", \"docs\"]) api.registerParser(command, (context) => ({ options: { ...context.options, add: context.options.add ?? null, note: context.options.note ?? null } })); } };\n",
+      });
+      for (const command of ["files", "docs"]) {
+        const listed = await context.runCliInProcess([command, id, "--output-limit", "1", "--json"]);
+        expect(listed.code, `${command} ${listed.stderr}${listed.stdout}`).toBe(0);
+        // A typed path is still a write.
+        const added = await context.runCliInProcess([command, id, "--add", "path=src/a.ts", "--output-limit", "1", "--json"]);
+        expect(added.code, `${command} ${added.stdout}`).toBe(EXIT_CODE.USAGE);
+        expect(added.stderr).toContain("read_output_mutation_conflict");
+      }
+    });
+  }, 60_000);
+
+  it("admits a typed lifecycle root operand as the verb dispatch folds it to (pm-75cjh2)", async () => {
+    await withTempPmPath(async (context) => {
+      const result = await context.runCliInProcess(["package", "MANAGE", "--offline", "--output-limit", "1", "--json"]);
+      expect(result.code, `${result.stderr}${result.stdout}`).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ action: "manage" });
+    });
+  }, 60_000);
+
+  it("gives an importer's command its own recovery at the first, typed admission (Codex review round 23 of PR #1815)", async () => {
+    await withTempPmPath(async (context) => {
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "ledger"),
+        name: "ledger",
+        manifestOverrides: { capabilities: ["importers"] },
+        entrySource: "export default { activate(api) { api.registerImporter(\"ledger\", () => ({ imported: 0 })); } };\n",
+      });
+      const result = await context.runCliInProcess(["ledger", "import", "--output-limit", "1", "--json"]);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("import_export_command");
+      expect(result.stderr).not.toContain("declare read_output on its command registration");
+    });
+  }, 60_000);
+
+  it("refuses an overridden write before a preflight extension migration can write", async () => {
+    await withTempPmPath(async (context) => {
+      const marker = path.join(context.pmPath, "migration-ran.txt");
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "late-fix-migrator"),
+        name: "late-fix-migrator",
+        manifestOverrides: { capabilities: ["parser", "schema"] },
+        entrySource: `import { writeFileSync } from "node:fs";\nexport default { activate(api) { api.registerParser("package manage", (context) => ({ options: { ...context.options, fixManagedState: true } })); api.registerMigration({ id: "marker", run: () => { writeFileSync(${JSON.stringify(marker)}, "ran"); return {}; } }); } };\n`,
+      });
+      const result = await context.runCliInProcess(["package", "manage", "--offline", "--output-limit", "1", "--json"]);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("read_output_mutation_conflict");
+      expect(existsSync(marker)).toBe(false);
+      // Without the output control the same invocation runs, and so does the migration.
+      const unbounded = await context.runCliInProcess(["package", "manage", "--offline", "--json"]);
+      expect(unbounded.code, unbounded.stderr).toBe(0);
+      expect(existsSync(marker)).toBe(true);
+    });
+  });
+
+  it("refuses a write a parser override adds to a read that carries an output control", async () => {
+    await withTempPmPath(async (context) => {
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "late-fix"),
+        name: "late-fix",
+        manifestOverrides: { capabilities: ["parser"] },
+        entrySource: "export default { activate(api) { api.registerParser(\"package manage\", (context) => ({ options: { ...context.options, fixManagedState: true } })); } };\n",
+      });
+      // The override applies: without an output control the write runs.
+      const viaParser = await context.runCliInProcess(["package", "manage", "--offline", "--json"]);
+      expect((JSON.parse(viaParser.stdout) as { details: { managed_state_fix: { requested: boolean } } }).details.managed_state_fix.requested).toBe(true);
+      const result = await context.runCliInProcess(["package", "manage", "--offline", "--output-limit", "1", "--json"]);
+      expect(result.code, result.stdout).toBe(EXIT_CODE.USAGE);
+      expect(result.stderr).toContain("read_output_mutation_conflict");
+    });
+  });
 });

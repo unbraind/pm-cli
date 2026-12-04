@@ -149,7 +149,7 @@ describe("pm-fkhdy8 TOON get --fields keeps nested empty collections", () => {
     expect(toon).toMatch(/matrix\[3\]:\n {4}- \[0\]:\n {4}- \[1\]: x\n {4}- \[1\]:\n {6}- \[0\]:/u);
     // A selected facet whose only member is empty, and a facet that is entirely empty, still render.
     expect(formatBuiltInOutput({ item: { id: "pm-a" }, linked: { tests: [] }, claim_state: {} }, "toon", false, preserve)).toBe(
-      'item:\n  id: "pm-a"\nlinked:\n  tests: []\nclaim_state: {}\n',
+      'item:\n  id: "pm-a"\nlinked:\n  tests: []\nclaim_state:\n',
     );
     // A facet holding only nulls stays dropped, and non-facet envelope keys keep the sparse policy.
     expect(formatBuiltInOutput({ item: { id: "pm-a" }, claim_state: { assignee: null }, receipts: { rows: [] } }, "toon", false, preserve)).toBe(

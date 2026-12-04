@@ -62,7 +62,7 @@ import {
   createEmptyExtensionRendererRegistry,
   createEmptyExtensionServiceRegistry,
 } from "./extension-registries.js";
-import { normalizeCommandName } from "./extension-runtime-helpers.js";
+import { markImportExportCommandHandler, normalizeCommandName } from "./extension-runtime-helpers.js";
 import {
   KNOWN_EXTENSION_CAPABILITIES,
   KNOWN_EXTENSION_SERVICE_NAMES,
@@ -195,7 +195,7 @@ export {
 
 export {
   runAfterCommandHooks,runBeforeCommandHooks,
-  runBeforeMutationHooks,runCommandHandler,runCommandOverride,runOnIndexHooks,runOnReadHooks,runOnWriteHooks,runParserOverride,
+  findCommandHandler,isImportExportCommand,runBeforeMutationHooks,runCommandHandler,runCommandOverride,runOnIndexHooks,runOnReadHooks,runOnWriteHooks,runParserOverride,
   runPreflightOverride,runRendererOverride,runServiceOverride,runServiceOverrideSync
 } from "./extension-hook-runtime.js";
 
@@ -2099,13 +2099,13 @@ class ExtensionApiRegistrar implements ExtensionApi {
       name: this.#loadedExtension.name,
       importer: normalizedName,
     });
-    this.#commandRegistry.handlers.push({
+    this.#commandRegistry.handlers.push(markImportExportCommandHandler({
       layer: this.#loadedExtension.layer,
       name: this.#loadedExtension.name,
       command: commandPath,
       run: async (context) =>
         importer(buildImportExportContext(context, normalizedName, "import")),
-    });
+    }));
   }
 
   public registerExporter(
@@ -2145,7 +2145,7 @@ class ExtensionApiRegistrar implements ExtensionApi {
       exporter: normalizedName,
       ...(output === undefined ? {} : { output }),
     });
-    this.#commandRegistry.handlers.push({
+    this.#commandRegistry.handlers.push(markImportExportCommandHandler({
       layer: this.#loadedExtension.layer,
       name: this.#loadedExtension.name,
       command: commandPath,
@@ -2158,7 +2158,7 @@ class ExtensionApiRegistrar implements ExtensionApi {
           ? suppressHostOutput(result)
           : result;
       },
-    });
+    }));
   }
 
   public registerSearchProvider(provider: SearchProviderDefinition): void {

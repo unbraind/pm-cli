@@ -144,6 +144,8 @@ describe("SDK package and extension lifecycle primitives", () => {
         action: "manage",
         scope: "project",
       });
+      // The standalone helper's options default to none, so a plain call is the ordinary manage read.
+      await expect(packageManage(undefined, undefined, { pmRoot: pmPath, noExtensions: true })).resolves.toMatchObject({ ok: true, action: "manage" });
       const targetedManaged = await client.packageManage("missing-package", {
         project: true,
       });

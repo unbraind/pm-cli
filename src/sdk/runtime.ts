@@ -35,7 +35,7 @@ import type { GlobalOptions } from "../core/shared/command-types.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { asRecordClone } from "../core/shared/primitives.js";
-import { HOISTED_ACTION_OPTION_KEYS, readDispatchSubcommand } from "./runtime-input.js";
+import { HOISTED_ACTION_OPTION_KEYS, lifecycleAliasOptions, readDispatchSubcommand } from "./runtime-input.js";
 import { assertMutationOptionBag } from "./runtime/mutation-value-validation.js";
 export { withCliMutationInput, withLiteralMutationInput } from "./lifecycle/cli-input.js";
 import { createAsyncReadWriteGate } from "../core/shared/serial-queue.js";
@@ -227,6 +227,7 @@ import type {
   SchemaResult,
   StartTaskResult,
 } from "./runtime-public-contracts.js";
+import { DISPATCH_NATIVE_HANDLER_RUNS } from "./read-output/provenance.js";
 import { SDK_ACTION_HANDLERS } from "./runtime/actions.js";
 import type { ActiveExtensionRuntime,ExtensionActivationResult,McpActionDispatchContext } from "./runtime/context.js";
 import { getOwnHandler,readRequiredString } from "./runtime/context.js";
@@ -1761,11 +1762,11 @@ export class PmClient {
     return this.runTyped("package-doctor", { options });
   }
 
-  /** Inspect managed package state using the same action as `pm package manage`. */
-  packageManage(
+  /** Inspect managed package state using the same action as `pm package manage`; read-output controls bound `details.extensions` (pm-bmov36). */
+  packageManage<Options extends ReadOptions<PackageCommandOptions> = PackageCommandOptions>(
     target?: string,
-    options: PackageCommandOptions = {},
-  ): Promise<PackageCommandResult> {
+    options: Options = {} as Options,
+  ): ReadPromise<PackageCommandResult, Options> {
     return this.runTyped("package-manage", {
       ...(target === undefined ? {} : { target }),
       options,
@@ -2591,12 +2592,12 @@ export function packageDoctor(
   return new PmClient(clientOptions).packageDoctor(options);
 }
 
-/** Inspect managed package state without constructing a reusable client. */
-export function packageManage(
+/** Inspect managed package state without constructing a reusable client; read-output controls bound `details.extensions`. */
+export function packageManage<Options extends ReadOptions<PackageCommandOptions> = PackageCommandOptions>(
   target?: string,
-  options: PackageCommandOptions = {},
+  options: Options = {} as Options,
   clientOptions: PmClientOptions = {},
-): Promise<PackageCommandResult> {
+): ReadPromise<PackageCommandResult, Options> {
   return new PmClient(clientOptions).packageManage(target, options);
 }
 
@@ -3100,7 +3101,7 @@ function resolveSdkActionInput(args: PmActionInput): {
   const action = alias?.action ?? normalizedAction;
   const resolvedArgs: Record<string, unknown> = { ...args, action };
   if (alias?.options !== undefined) {
-    resolvedArgs.options = { ...alias.options, ...asRecordClone(args.options) };
+    resolvedArgs.options = { ...alias.options, ...lifecycleAliasOptions(normalizedAction, action, args, asRecordClone(args.options)) };
   }
   if (action === "package") {
     resolvedArgs.options = {
@@ -3252,6 +3253,18 @@ export function analyzeSdkActionCoverage(
   });
 }
 
+/**
+ * The options read-output admission and finalization classify a lifecycle
+ * action by. The package handler reads a top-level `target` before
+ * `options.target`, so a positional lifecycle verb (`target: "manage"`) selects
+ * the same read surface for admission as it does for dispatch (pm-bmov36).
+ * Every other action classifies by its options unchanged.
+ */
+function lifecycleReadOutputOptions(action: string, args: Record<string, unknown>, options: Record<string, unknown>): Record<string, unknown> {
+  const target = readString(args, "target");
+  return (action === "package" || action === "extension") && target !== undefined ? { ...options, target } : options;
+}
+
 /** Normalize transport options, dispatch the SDK or extension action, and finalize read projections. Detached attestations return complete proof data without lossy projection. */
 /** Admit native mutations lazily, then dispatch through the core or extension handler. */
 async function dispatchAction(
@@ -3262,6 +3275,9 @@ async function dispatchAction(
 ): Promise<unknown> {
   const handler = getOwnHandler(SDK_ACTION_HANDLERS, action);
   const options = optionsWithAuthor(args, action, { nativeAction: handler !== undefined });
+  // SDK dispatch runs its own handler for a native action whatever CLI extension commands are active, so read-output
+  // admission and finalization judge that handler, not the CLI registry (Codex review round 25 of PR #1815).
+  Reflect.set(options, DISPATCH_NATIVE_HANDLER_RUNS, handler !== undefined);
   if (action === "create" || action === "update") {
     const { assertNativeMutationOptions } = await import("./runtime/mutation-admission.js");
     await assertNativeMutationOptions(action, args, options, global.path, HOISTED_ACTION_OPTION_KEYS[action]!);
@@ -3272,8 +3288,10 @@ async function dispatchAction(
   }
   const extensionCommand = handler ? undefined : resolveActiveExtensionActionCommand(action, activeExtensions);
   const readCommand = extensionCommand === undefined ? action : `extension:${extensionCommand}`;
-  validateReadOutputOptions(readCommand, options);
+  validateReadOutputOptions(readCommand, lifecycleReadOutputOptions(action, args, options));
   normalizeReadOutputIncludeModeOptions(readCommand, options);
+  // Finalization reads the options the handler receives, after include-mode normalization.
+  const readOptions = lifecycleReadOutputOptions(action, args, options);
   const ctx: McpActionDispatchContext = {
     action,
     args,
@@ -3295,7 +3313,7 @@ async function dispatchAction(
   if (action === "history-attest") {
     return result;
   } else {
-    const projected = attachReadOutputContracts(readCommand, options, result);
+    const projected = attachReadOutputContracts(readCommand, readOptions, result);
     await finalizeContextUsageEgress(resolvePmRoot(process.cwd(), global.path), projected);
     return projected;
   }

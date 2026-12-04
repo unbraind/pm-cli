@@ -118,6 +118,19 @@ describe("validate read-output continuation", () => {
     });
   });
 
+  it("drops a continuation path whose owning row the output limit removed (CodeRabbit review of PR #1815)", () => {
+    const twoChecks = diagnosticResult("missing_resolution_rows");
+    const [check] = twoChecks.checks as Array<Record<string, unknown>>;
+    twoChecks.checks = [check, { ...check, name: "diagnostics-2" }];
+    const bounded = applyReadOutputDimensions("validate", { outputLimit: 1, outputBudget: "unbounded" }, twoChecks);
+    expect((bounded.checks as unknown[]).length).toBe(1);
+    const contract = bounded.row_contract as { row_keys: string[]; continuation_row_keys?: string[] };
+    for (const key of [...contract.row_keys, ...(contract.continuation_row_keys ?? [])]) {
+      expect(key, key).not.toMatch(/^checks\.1\./u);
+    }
+    expect(contract.continuation_row_keys).toEqual(["checks.0.details.missing_resolution_rows"]);
+  });
+
   it("leaves absent and already-declared diagnostic collections unchanged", () => {
     const withoutDiagnostics = {
       status: "valid",
@@ -226,12 +239,10 @@ describe("validate read-output continuation", () => {
       has_more: true,
       truncated: true,
       row_contract: {
+        // A declared collection the envelope never carried stays declared; the continuation paths whose owning
+        // checks the limit removed leave (CodeRabbit review of PR #1815).
         row_keys: ["checks", "warnings"],
-        continuation_row_keys: [
-          "checks.0.details.missing_resolution_rows",
-          "checks.1.details.missing_resolution_rows",
-          "checks.2.details.missing_resolution_rows",
-        ],
+        continuation_row_keys: ["checks.0.details.missing_resolution_rows"],
       },
     });
   });
