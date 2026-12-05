@@ -3844,17 +3844,16 @@ separate credential URL is kept
 ([pm-gh1799](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1799.toon);
 tracker record excluded from npm). A token that is one whole JSON object or
 array, alone or after an inline option's `=`, is judged one string at a time,
-keys included: each string is read as decoded and exactly as when it is the
-whole token, so the colon between a key and its value never pairs with an
-`@` in a later string
+keys included: each string is read as decoded, by the rule for a whole token
+and by the authority reading described below, so the colon between a key and
+its value never pairs with an `@` in a later string
 ([pm-3f6rre](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-3f6rre.toon);
 tracker record excluded from npm). `{"note":"see @scope/pkg"}` is returned unchanged, and
 `{"url":"https://user:pass@host"}` becomes
 `{"url":"https://[redacted]@host"}`, still valid JSON. A string that is
 itself a JSON document is read the same way, up to four documents deep. A
-text with a member name of 1,024 or more characters is not read as a
-document and keeps the whole-token rule, because parsing many such names of
-one length is quadratic. A
+document is told from other text in linear time, however many long member
+names of one length it holds. A
 nested string that opens like a document but is not read as one (it does not
 parse, or it lies deeper) keeps one span from its start to its last at sign,
 so no credential the whole-token rule removed can reappear, and a second
@@ -3867,9 +3866,14 @@ then everything before the last at sign of that authority. Text such as
 `// @ts-expect-error` and `//registry.example/@scope/pkg` are kept. A URL
 with a scheme is redacted as when it is given alone, and its authority is
 read the same way for the registry (after `http`, `https`, `ws`, `wss` and
-`ftp` behind any number of slashes, as a parser reads it), so a bare token
-before a host port (`https://token@host:8443/path@tag`) is still removed
-from an echo, as the whole-document reading removed it. The rule is applied
+`ftp` behind any number of slashes, the scheme read through the tabs and
+line breaks a parser drops), so a bare token before a host port
+(`https://token@host:8443/path@tag`) is still removed from an echo, as the
+whole-document reading removed it. The authority is read twice, to the next
+slash and to the first `?` or `#` where a parser ends it, so a token before
+a query that holds a colon and an at sign (`https://token@host?next=a:b@c`)
+is registered as well. A seeded property in the spec composes these
+spellings at random and checks each against the platform's URL parser. The rule is applied
 until the token no longer changes, so one call returns a fixed point even
 when a replaced span took the end of an authority with it: a
 scheme-relative host with a port before a path that holds an at sign

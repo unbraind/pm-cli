@@ -848,10 +848,11 @@ function readBlockedFinding(value: unknown): SecretGuardBlockedFinding | undefin
  */
 function listEntries(value: unknown, limit: number): unknown[] | undefined {
   if (!Array.isArray(value)) return undefined;
+  // The length is read once as the list's own plain value, so nothing can answer it differently at the next
+  // comparison, and a list longer than any published one is refused before a single entry is read.
+  const length: unknown = Object.getOwnPropertyDescriptor(value, "length")!.value;
+  if (typeof length !== "number" || !Number.isSafeInteger(length) || length < 0 || length > limit) return undefined;
   const entries: unknown[] = [];
-  const { length } = value;
-  // A list longer than any published one is refused before a single entry is read.
-  if (length > limit) return undefined;
   for (let index = 0; index < length; index += 1) {
     const entry = Object.getOwnPropertyDescriptor(value, index);
     if (entry === undefined || !("value" in entry)) return undefined;
@@ -895,26 +896,29 @@ function memberOf(value: unknown, key: string): unknown {
 }
 
 /**
- * The code and details of the one error context a value carries, each read
- * exactly once, chosen by the value's own shape before anything else is
- * read. A thrown error holds the context as `context`. An MCP result is
- * read only when it is an error, and then only through its structured
- * content. MCP structured content holds the context under `details` beside a
- * numeric exit `code`. The CLI's refusal is the context itself and is told by
- * its string `code`, which is then authoritative: producer details that
- * repeat the blocked code under another refusal are never read as a context.
+ * The one error context a value carries and its code, read exactly once,
+ * chosen by the value's own shape before anything else is read. A thrown
+ * error holds the context as `context`. A value that says whether it is an
+ * error (`isError`) is an MCP result: it is read only when it is one, and
+ * then only through its structured content. MCP structured content holds the
+ * context under `details` beside a numeric exit `code`. The CLI's refusal is
+ * the context itself and is told by its string `code`, which is then
+ * authoritative: producer details that repeat the blocked code under another
+ * refusal are never read as a context. The context's details are left
+ * unread, so a value with another code is never asked for them.
  */
-function blockedErrorContext(error: unknown): { code: unknown; details: unknown } | undefined {
+function blockedErrorContext(error: unknown): { code: unknown; context: unknown } | undefined {
   const thrown = memberOf(error, "context");
-  if (thrown !== undefined) return { code: memberOf(thrown, "code"), details: memberOf(thrown, "details") };
-  const result = memberOf(error, "isError") === true;
-  const content = result ? memberOf(error, "structuredContent") : error;
+  if (thrown !== undefined) return { code: memberOf(thrown, "code"), context: thrown };
+  const isError = memberOf(error, "isError");
+  if (isError !== undefined && isError !== true) return undefined;
+  const content = isError === true ? memberOf(error, "structuredContent") : error;
   const code = memberOf(content, "code");
   if (typeof code === "number") {
     const context = memberOf(content, "details");
-    return { code: memberOf(context, "code"), details: memberOf(context, "details") };
+    return { code: memberOf(context, "code"), context };
   }
-  return typeof code === "string" && !result ? { code, details: memberOf(content, "details") } : undefined;
+  return typeof code === "string" && isError !== true ? { code, context: content } : undefined;
 }
 
 /**
@@ -926,14 +930,20 @@ function blockedErrorContext(error: unknown): { code: unknown; details: unknown 
  * and an MCP error result or its `structuredContent`, which holds that
  * context under `details`. The findings are rebuilt from their published
  * fields ({@link readSecretGuardBlockedDetails}), so nothing else a decoded
- * error carries is returned. Undefined for any other error, and when the
+ * error carries is returned. Undefined for any other error, when the
  * diagnostics are absent (an error from an older host) or not of the
- * published shape.
+ * published shape, and when the value throws while it is read. Never throws.
  */
 export function readSecretGuardBlockedFindings(error: unknown): SecretGuardBlockedDetails | undefined {
-  const context = blockedErrorContext(error);
-  if (context?.code !== SECRET_GUARD_BLOCKED_CODE) return undefined;
-  return readSecretGuardBlockedDetails(memberOf(context.details, "secret_guard"));
+  try {
+    const found = blockedErrorContext(error);
+    if (found?.code !== SECRET_GUARD_BLOCKED_CODE) return undefined;
+    return readSecretGuardBlockedDetails(memberOf(memberOf(found.context, "details"), "secret_guard"));
+  } catch {
+    // The reader runs where an error is being handled: a value that throws while it is inspected is no
+    // diagnostic, and must not replace the error the caller is handling.
+    return undefined;
+  }
 }
 
 /** One segment of a location after its root: a positional member, an array index or a JSON document. */

@@ -842,11 +842,14 @@ and from an MCP error result or its `structuredContent` (the same object
 under `details`, beside the numeric exit code). It chooses the envelope by
 its shape before it reads anything: a refusal's own string `code` is
 authoritative, so producer details that repeat the blocked code under
-another refusal are never read, and an MCP result is read only when it is an
-error. It rebuilds each finding from the published fields alone: a known
+another refusal are never read, and a value that says whether it is an error
+(`isError`) is read only when it is one, and then only through structured
+content with a numeric code. An error with another code is never asked for
+its details. It rebuilds each finding from the published fields alone: a known
 rule id, a location that parses, flags from their closed sets and counts
-that add up, each discriminator and list entry read exactly once, and a
-list of more than 256 findings refused before an entry is read. Anything else a decoded
+that add up, each discriminator and list entry read exactly once. A list
+whose own length is not a plain number of at most 256 is refused before an
+entry is read. Anything else a decoded
 error carries is left behind, and a value that is not of this shape reads as
 `undefined`, as does any other error. When the CLI redacts producer details
 it keeps the field names of these diagnostics, so a URL credential in the

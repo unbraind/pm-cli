@@ -155,59 +155,80 @@ const INLINE_OPTION_PREFIX = /^-{1,2}[A-Za-z0-9][A-Za-z0-9_-]*=/u;
 const JSON_CONTROL_ESCAPES: Readonly<Record<string, string>> = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
 
 /**
- * A member name of this many code units or more is not read. JSON.parse
- * interns the names it builds and V8 hashes a long string by its length
- * alone, so many long names of one length would each be compared with every
- * earlier one.
+ * A string literal longer than this is checked alone before the text around
+ * it is parsed ({@link parsesAsJsonDocument}), far below the 16,384 code
+ * units from which V8 hashes a string by its length alone.
  */
-const LONG_JSON_NAME = 1_024;
+const LONG_JSON_STRING = 1_024;
 
 /**
- * Whether a text holds a double-quoted run of LONG_JSON_NAME code units or
- * more that a colon follows, which in a JSON document is a member name. Runs
- * are read as a JSON tokenizer reads a valid text: a quote opens or closes
- * one, and a backslash escapes the next code unit. One read of the text,
- * whether or not it is JSON.
+ * The index of the quote that closes the double-quoted run opened at `open`,
+ * or the text's length when none does. A quote behind an odd number of
+ * backslashes is escaped, which is how a JSON tokenizer reads it. The quotes
+ * are found by a native search, so a long run costs one search and not one
+ * step for each code unit.
  */
-function holdsLongJsonName(text: string, from: number): boolean {
+function closingQuote(text: string, open: number): number {
+  for (let close = text.indexOf("\"", open + 1); close >= 0; close = text.indexOf("\"", close + 1)) {
+    let backslashes = 0;
+    while (text[close - 1 - backslashes] === "\\") backslashes += 1;
+    if (backslashes % 2 === 0) return close;
+  }
+  return text.length;
+}
+
+/** Whether JSON.parse accepts a text as it stands. */
+function parsesWhole(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether JSON.parse accepts a text, in linear time. JSON.parse interns the
+ * member names it builds, and V8 hashes a long string by its length alone,
+ * so many long names of one length would each be compared with every earlier
+ * one. Each long double-quoted run is therefore parsed alone, as a value,
+ * which is never interned, and the text is parsed with `""` in its place: one
+ * string token in place of another leaves validity unchanged. Runs are read
+ * as a JSON tokenizer reads a valid text: a quote opens or closes one, and a
+ * backslash escapes the next code unit.
+ */
+function parsesAsJsonDocument(text: string, from: number): boolean {
+  let outline = "";
+  let copied = 0;
   let open = text.indexOf("\"", from);
   while (open >= 0) {
-    let close = open + 1;
-    while (close < text.length && text[close] !== "\"") close += text[close] === "\\" ? 2 : 1;
-    let next = close + 1;
-    if (close - open > LONG_JSON_NAME) {
-      while (text[next] === " " || text[next] === "\t" || text[next] === "\n" || text[next] === "\r") next += 1;
-      if (text[next] === ":") return true;
+    const close = closingQuote(text, open);
+    if (close - open > LONG_JSON_STRING) {
+      if (!parsesWhole(text.slice(open, close + 1))) return false;
+      outline += `${text.slice(copied, open)}""`;
+      copied = close + 1;
     }
-    open = text.indexOf("\"", next);
+    open = text.indexOf("\"", close + 1);
   }
-  return false;
+  return parsesWhole(copied === 0 ? text : outline + text.slice(copied));
 }
 
 /**
  * Where each string literal of a JSON document starts and ends (exclusive of
  * its quotes), keys included, or undefined when the text is not one whole JSON
  * object or array. A parse that fails for any reason, a nesting too deep to
- * parse included, reads as not a document, and so does a text with a member
- * name too long to parse in linear time ({@link LONG_JSON_NAME}): the token
- * then keeps its one conservative span.
+ * parse included, reads as not a document, so the token keeps its one
+ * conservative span.
  */
 function jsonStringLiterals(text: string): Span[] | undefined {
   const opener = /^[ \t\n\r]*[[{]/u.exec(text);
-  if (opener === null || holdsLongJsonName(text, opener[0].length)) return undefined;
-  try {
-    JSON.parse(text);
-  } catch {
-    return undefined;
-  }
+  if (opener === null || !parsesAsJsonDocument(text, opener[0].length)) return undefined;
   const literals: Span[] = [];
   // The text is valid JSON, so every quote outside a literal opens one and every literal closes.
-  for (let index = text.indexOf("\"", opener[0].length); index >= 0; index = text.indexOf("\"", index)) {
-    const start = index + 1;
-    index = start;
-    while (text[index] !== "\"") index += text[index] === "\\" ? 2 : 1;
-    literals.push([start, index]);
-    index += 1;
+  for (let open = text.indexOf("\"", opener[0].length); open >= 0; ) {
+    const close = closingQuote(text, open);
+    literals.push([open + 1, close]);
+    open = text.indexOf("\"", close + 1);
   }
   return literals;
 }
@@ -253,12 +274,19 @@ const JSON_DOCUMENT_DEPTH = 4;
 /** Text that opens a JSON object or array, whether or not it then parses as one. */
 const JSON_DOCUMENT_OPENER = /^[ \t\n\r]*[[{]/u;
 
+/** The tabs and line breaks a URL parser drops wherever they stand, a scheme's letters included. */
+const DROPPED_BY_URL_PARSERS = String.raw`[\t\n\r]*`;
+
 /**
  * The colon of a special scheme (`http`, `https`, `ws`, `wss`, `ftp`). A URL
  * parser reads an authority after it whether two slashes follow, one, or none
- * (`https:/token@host`, `https:token@host`).
+ * (`https:/token@host`, `https:token@host`), and reads the scheme through any
+ * tab or line break (`ht<tab>tps:`).
  */
-const SPECIAL_SCHEME_COLON = /(?<![A-Za-z0-9+.-])(?:https?|wss?|ftp):/giu;
+const SPECIAL_SCHEME_COLON = new RegExp(
+  `(?<![A-Za-z0-9+.-])(?:${["https", "http", "wss", "ws", "ftp"].map((scheme) => [...scheme].join(DROPPED_BY_URL_PARSERS)).join("|")})${DROPPED_BY_URL_PARSERS}:`,
+  "giu",
+);
 
 /** A slash as a URL parser reads one before an authority: `/`, or `\` in a special scheme. */
 function isAuthoritySlash(character: string | undefined): boolean {
@@ -300,20 +328,23 @@ function authoritySpan(text: string, start: number, end: number): CredentialSpan
  * userinfo. A parser reads an authority after two or more slashes or
  * backslashes, drops tabs and line breaks wherever they stand, and skips any
  * further slashes, so `//<tab>token@host`, `///token@host` and a run after
- * leading blanks are all read here. The authority ends at the next slash;
- * `?` and `#` do not end it, as some parsers read userinfo across them.
+ * leading blanks are all read here. The authority is read twice: to the
+ * next slash, since some parsers read userinfo across `?` and `#`, and to
+ * the first of a slash, `?` and `#`, where a URL parser ends it, so a token
+ * before a query that holds a colon and an at sign is still the secret
+ * (`https://token@host?next=a:b@c`).
  * The authority of a URL with a scheme is read the same way, and after a
  * special scheme behind any number of slashes: there the token rule already
  * removes the text, and this reading adds the secret a parser takes from the
  * authority, which the token rule misses for a bare token before a host port
  * (`https://token@host:8443/path@tag`). The whole-document reading
- * registered that token, so an echo of it must stay removed. Two reads of
- * the text, whatever it holds.
+ * registered that token, so an echo of it must stay removed. A fixed number
+ * of reads of the text, whatever it holds.
  */
 function authoritySpans(text: string): CredentialSpan[] {
-  const starts = new Set<number>();
+  const found = new Set<number>();
   // After a special scheme a parser reads an authority behind any number of slashes, none included.
-  for (const scheme of text.matchAll(SPECIAL_SCHEME_COLON)) starts.add(afterAuthoritySlashes(text, scheme.index + scheme[0].length));
+  for (const scheme of text.matchAll(SPECIAL_SCHEME_COLON)) found.add(afterAuthoritySlashes(text, scheme.index + scheme[0].length));
   let index = 0;
   while (index < text.length) {
     let slashes = 0;
@@ -321,22 +352,37 @@ function authoritySpans(text: string): CredentialSpan[] {
       if (isAuthoritySlash(text[index])) slashes += 1;
       index += 1;
     }
-    if (slashes >= 2) starts.add(index);
-    index = authorityEnd(text, index);
+    if (slashes >= 2) found.add(index);
+    while (index < text.length && !isAuthoritySlash(text[index])) index += 1;
   }
+  const starts = [...found].sort((left, right) => left - right);
+  return [...segmentSpans(text, starts, isAuthoritySlash), ...segmentSpans(text, starts, endsParsedAuthority)];
+}
+
+/** Whether a character ends an authority as a URL parser reads one: a slash, or the start of a query or fragment. */
+function endsParsedAuthority(character: string | undefined): boolean {
+  return isAuthoritySlash(character) || character === "?" || character === "#";
+}
+
+/**
+ * The possible userinfo of the authority at each start, where an authority
+ * runs to the next character `ends` accepts. Starts inside an authority that
+ * was already read are skipped: their userinfo ends at the same at sign and
+ * is a suffix of the one read, so its span and its secret lie inside it.
+ * Each stretch of the text is therefore read once, however many starts it
+ * holds.
+ */
+function segmentSpans(text: string, starts: readonly number[], ends: (character: string | undefined) => boolean): CredentialSpan[] {
   const spans: CredentialSpan[] = [];
+  let end = -1;
   for (const start of starts) {
-    const span = authoritySpan(text, start, authorityEnd(text, start));
+    if (start < end) continue;
+    end = start;
+    while (end < text.length && !ends(text[end])) end += 1;
+    const span = authoritySpan(text, start, end);
     if (span) spans.push(span);
   }
   return spans;
-}
-
-/** Where an authority that starts at `start` ends: at the next slash, or at the end of the text. */
-function authorityEnd(text: string, start: number): number {
-  let end = start;
-  while (end < text.length && !isAuthoritySlash(text[end])) end += 1;
-  return end;
 }
 
 /** The first position at or after `index` that is no slash and no tab or line break a parser drops. */

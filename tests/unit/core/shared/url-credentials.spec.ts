@@ -818,11 +818,15 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
         if (whole !== token) counts.publicChangedWhole += 1;
         continue;
       }
-      for (const secret of token.match(/SE(?:%40)?CRET[0-9A-Z]/gu) ?? []) {
+      // Markers are read from the document as it decodes, so one written with an escape is checked too.
+      const decodedBody = (text: string) => JSON.stringify(JSON.parse(text.replace(/^--gate-evidence=/u, "")));
+      const written = token.match(/SE(?:%40)?CRET[0-9A-Z]/gu) ?? [];
+      for (const secret of decodedBody(token).match(/SE(?:%40)?CRET[0-9A-Z]/gu) ?? []) {
         counts.secrets += 1;
-        if (!whole.includes(secret)) counts.hiddenWhole += 1;
+        if (written.includes(secret) && !whole.includes(secret)) counts.hiddenWhole += 1;
         // Each secret precedes an at sign inside its own string, so it is hidden whatever the document around it.
         expect(redacted, token).not.toContain(secret);
+        expect(decodedBody(redacted), token).not.toContain(secret);
       }
     }
     // The whole-value rule rewrote public documents and still missed secrets that only an escape separates.
@@ -894,6 +898,91 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     }
   });
 
+  it("removes from an echo every token a URL parser reads as a bare username or a password, in seeded documents", () => {
+    // The oracle is the platform's own URL parser. Each review round found one more spelling it reads
+    // (a single slash, a scheme through a tab, a query that holds a colon and an at sign), so the spellings are
+    // composed at random here instead of listed.
+    let seed = 1819;
+    const random = () => {
+      seed = (seed + 0x6d_2b_79_f5) >>> 0;
+      let mixed = Math.imul(seed ^ (seed >>> 15), seed | 1);
+      mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+      return ((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296;
+    };
+    const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)]!;
+    const secret = "FixtureToken";
+    const scheme = () => {
+      const name = pick(["https", "http", "ws", "wss", "ftp", "HTTPS", "Http", "git", "ssh", "git+https", ""]);
+      return name === "" ? "" : `${[...name].map((letter) => letter + (random() < 0.15 ? pick(["\t", "\n", "\r"]) : "")).join("")}:`;
+    };
+    const slashes = ["//", "//", "/", "", "///", "\\\\", "/\\", "/\t/", "//\n", "////"];
+    const userinfo = [`${secret}@`, `user:${secret}@`, `${secret}:@`, `a@${secret}@`, `u:p:${secret}@`, `${secret.slice(0, 6)}\t${secret.slice(6)}@`];
+    const hosts = ["demo.invalid", "demo.invalid:8443", "localhost", "localhost:80", "[::1]:8443"];
+    const tails = ["", "/", "/path@tag", "?next=abc:def@tag", "#abc:def@tag", "/p?x:y@z", "?a#b:c@d", "/a:b@c", "\\p@q", ":z@w", "/@scope/pkg", "?u=https://o@p.invalid/"];
+    const documents = [
+      (value: string) => JSON.stringify({ url: value }),
+      (value: string) => JSON.stringify(["a @scope/pkg b", value]),
+      (value: string) => `--gate-evidence=${JSON.stringify({ a: { b: [value] } })}`,
+      (value: string) => JSON.stringify({ n: JSON.stringify({ v: value }) }),
+      (value: string) => JSON.stringify({ [value]: "note: plain words" }),
+    ];
+    let read = 0;
+    for (let index = 0; index < 4_000; index += 1) {
+      const value = `${scheme()}${pick(slashes)}${pick(userinfo)}${pick(hosts)}${pick(tails)}`;
+      let parsed: URL;
+      try {
+        parsed = new URL(value, "https://base.invalid/dir/");
+      } catch {
+        continue;
+      }
+      const username = decodeURIComponent(parsed.username);
+      const password = decodeURIComponent(parsed.password);
+      if (password !== secret && !(username === secret && password === "")) continue;
+      read += 1;
+      const token = pick(documents)(value);
+      const echoed = echo([token], `echo ${secret} now`);
+      expect(echoed.includes(secret.slice(0, 6)) || echoed.includes(secret.slice(6)), token).toBe(false);
+      const redacted = redactUrlCredentialsInToken(token);
+      expect(redacted, token).not.toContain(secret);
+      expect(redactUrlCredentialsInToken(redacted), token).toBe(redacted);
+    }
+    // The property is not vacuous: a large share of the compositions are URLs with this userinfo.
+    expect(read).toBeGreaterThan(1_000);
+  });
+
+  it("registers the userinfo a parser reads before a query or a fragment", () => {
+    // The conservative reading runs on to the last at sign and takes the query's colon for a password's.
+    for (const tail of ["?next=abc:def@tag", "#abc:def@tag", "?a#b:c@d"]) {
+      const token = JSON.stringify({ url: `https://FixtureToken@demo.invalid${tail}` });
+      expect(echo([token], "echo FixtureToken now"), tail).toBe("echo [redacted] now");
+      expect(redactUrlCredentialsInToken(token), tail).not.toContain("FixtureToken");
+    }
+    const relative = JSON.stringify({ url: "//FixtureToken@demo.invalid?next=abc:def@tag" });
+    expect(echo([relative], "echo FixtureToken now")).toBe("echo [redacted] now");
+    // A password that holds a question mark is still read to the last at sign.
+    const password = JSON.stringify({ url: "https://user:Fixture?Pass@demo.invalid/x" });
+    expect(echo([password], "echo Fixture?Pass now")).toBe("echo [redacted] now");
+  });
+
+  it("reads a special scheme through the tabs and line breaks a parser drops", () => {
+    for (const scheme of ["ht\ttps:", "h\nt\rt\tp\ts\t:", "W\tS\tS:", "ft\np:"]) {
+      const url = `${scheme}/FixtureToken@demo.invalid:8443/path@tag`;
+      expect(new URL(url).username, scheme).toBe("FixtureToken");
+      const token = JSON.stringify({ url });
+      expect(echo([token], "echo FixtureToken now"), scheme).toBe("echo [redacted] now");
+    }
+  });
+
+  it("reads each stretch of a string once, however many authorities start in it", () => {
+    const token = JSON.stringify([`${"http:".repeat(20_000)}example@localhost`]);
+    const started = performance.now();
+    const redacted = redactUrlCredentialsInToken(token);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(redacted).toBe('["http:[redacted]@localhost"]');
+    // The widest authority's secret holds every narrower one, so the innermost token is still removed.
+    expect(echo([JSON.stringify(["http:http:http:FixtureToken@localhost:8443/p@x"])], "echo FixtureToken now")).toBe("echo [redacted] now");
+  });
+
   it("settles in one call when a replaced span takes the end of an authority with it", () => {
     // The token rule removes the port and path, which holds the slash that ended the authority.
     const token = '{"v":"//example.invalid:443/path@tag"}';
@@ -908,33 +997,39 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     expect(redactUrlCredentialsInToken(scoped)).toBe(scoped);
   });
 
-  it("keeps the conservative span for a document with a member name too long to parse in linear time", () => {
-    // JSON.parse interns names and V8 hashes a long string by its length, so these names would each be
-    // compared with every earlier one over their shared prefix.
-    const prefix = "k".repeat(8_000);
+  it("reads a document with many long member names of one length in linear time", () => {
+    // JSON.parse interns names and V8 hashes a string of 16,384 code units or more by its length, so these
+    // names would each be compared with every earlier one over their shared prefix.
+    const prefix = "k".repeat(17_000);
     const members = Array.from({ length: 1_200 }, (_unused, index) => `${JSON.stringify(`${prefix}${String(index).padStart(5, "0")}`)}:1`);
     const token = `{${members.join(",")},"v":"https://user:fixturepass@host.invalid/x"}`;
     const started = performance.now();
     const redacted = redactUrlCredentialsInToken(token);
     expect(performance.now() - started).toBeLessThan(2_000);
-    expect(redacted).toBe(`{${JSON.stringify(`${prefix}00000`)}:[redacted]@host.invalid/x"}`);
+    // The document is read as one all the same: only the userinfo of its one URL is replaced.
+    expect(redacted).toBe(`{${members.join(",")},"v":"https://[redacted]@host.invalid/x"}`);
 
-    // Read as a document, this token is unchanged; read as one token, its first colon opens a span.
-    const withName = (name: string) => `{${name}:"note: plain words","v":"@scope/pkg"}`;
+    // A long name changes nothing about the reading: strings are still judged one at a time, as decoded.
+    const withName = (name: string, url = "@scope/pkg") => `{${name}:"note: plain words","v":${JSON.stringify(url)}}`;
     const quoted = (length: number) => JSON.stringify("k".repeat(length));
-    expect(redactUrlCredentialsInToken(withName(quoted(1_023)))).toBe(withName(quoted(1_023)));
-    expect(redactUrlCredentialsInToken(withName(quoted(1_024)))).toBe(`{${quoted(1_024)}:[redacted]@scope/pkg"}`);
-    // Blanks before the colon and an escaped quote inside the name change nothing.
-    expect(redactUrlCredentialsInToken(withName(`${quoted(1_024)} \t\n\r`))).toContain("[redacted]");
-    const escaped = `"${"k".repeat(600)}${String.raw`\"`}${"k".repeat(600)}"`;
-    expect(redactUrlCredentialsInToken(withName(escaped))).toContain("[redacted]");
-    // A long value is no name, and neither are two shorter names side by side.
-    const longValue = `{"n":${quoted(5_000)},"note":"note: plain words","v":"@scope/pkg"}`;
-    expect(redactUrlCredentialsInToken(longValue)).toBe(longValue);
-    const shortNames = `{${quoted(600)}:1,${quoted(601)}:"note: plain words","v":"@scope/pkg"}`;
-    expect(redactUrlCredentialsInToken(shortNames)).toBe(shortNames);
-    // A long run that never closes is no document either.
+    for (const length of [1_023, 1_024, 1_025, 20_000]) {
+      expect(redactUrlCredentialsInToken(withName(quoted(length))), String(length)).toBe(withName(quoted(length)));
+      const escaped = withName(quoted(length)).replace('"@scope/pkg"', `"https://u:fixturepass${AT}host.invalid/x"`);
+      expect(redactUrlCredentialsInToken(escaped), String(length)).toBe(withName(quoted(length)).replace('"@scope/pkg"', `"https://[redacted]${AT}host.invalid/x"`));
+      expect(echo([escaped], "echo fixturepass now"), String(length)).toBe("echo [redacted] now");
+    }
+    // A name that redaction lengthened past the bound is read as before, so the document stays valid JSON.
+    const grown = JSON.stringify({ [`https://x@${"a".repeat(1_007)}`]: "see @scope/pkg" });
+    const once = redactUrlCredentialsInToken(grown);
+    expect(JSON.parse(once)).toEqual({ [`https://[redacted]@${"a".repeat(1_007)}`]: "see @scope/pkg" });
+    expect(redactUrlCredentialsInToken(once)).toBe(once);
+    // A long run that is no string literal, or that never closes, is no document: one conservative span.
+    const broken = `{"${"k".repeat(2_000)}${String.raw`\u00zz`}":"https://user:fixturepass@host.invalid/x"}`;
+    expect(redactUrlCredentialsInToken(broken)).toBe(`{"${"k".repeat(2_000)}${String.raw`\u00zz`}":[redacted]@host.invalid/x"}`);
     expect(redactUrlCredentialsInToken(`{"${"k".repeat(2_000)}: https://user:fixturepass@host.invalid/x`)).not.toContain("fixturepass");
+    // Valid long literals around a structural error are no document either.
+    const structural = `{${quoted(2_000)} ${quoted(2_000)}:"https://user:fixturepass@host.invalid/x"}`;
+    expect(redactUrlCredentialsInToken(structural)).toBe(`{${quoted(2_000)} ${quoted(2_000)}:[redacted]@host.invalid/x"}`);
   });
 
   it("joins one wide span with many authorities in linear time", () => {

@@ -464,8 +464,8 @@ tracker record excluded from npm). The rule is conservative so that it is comple
 host, `host:port`, a backslash authority or a password with any characters is
 covered. A scoped package name after a colon is hidden too. An argument that
 is one whole JSON object or array, alone or after an inline option's `=`, is
-judged one string at a time, keys included, each string as decoded and
-exactly as when it is the whole argument
+judged one string at a time, keys included, each string as decoded, by the
+rule for a whole argument and by the authority reading below
 ([pm-3f6rre](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-3f6rre.toon);
 tracker record excluded from npm). The colon between a key and its value is JSON structure,
 so `{"note":"see @scope/pkg"}` is kept and registers nothing, while a
@@ -475,12 +475,11 @@ read the same way, up to four documents deep. Inside a document the
 userinfo of a scheme-relative authority (`//token@host/path`) is removed
 too, although it has no scheme of its own, in every form a URL parser reads
 as one: after a tab or line break, further slashes, backslashes or other
-text. The cost is that text between two slashes and a later at sign reads as
+text, and before a query or a fragment. The cost is that text between two slashes and a later at sign reads as
 possible userinfo (`// see docs @bob`). A nested string that opens like a
 document but is not read as one, because it does not parse or lies deeper
 than four, keeps one span from its start to its last at sign. Any other
-argument, a document with a member name of 1,024 or more characters, and an
-identity value always, keeps the one conservative span. The rule is applied
+argument, and an identity value always, keeps the one conservative span. The rule is applied
 until the argument no longer changes, which can hide a scheme-relative host
 too when it has a port and its path holds an at sign
 (`//host:8443/path@tag` becomes `//[redacted]@tag`). The
