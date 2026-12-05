@@ -1374,9 +1374,16 @@ export function redactUrlCredentialsInText(text: string): string {
   return invocation.carried ? redactUrlUserinfoInText(removeRegisteredFragments(urlRedacted, invocation)) : urlRedacted;
 }
 
+/**
+ * An at sign as free text can hold one: written, percent-encoded, or spelled
+ * as the JSON escape that a word which is a document carries. The token rule
+ * reads that escape, so text whose only at sign is one must reach it.
+ */
+const AT_IN_TEXT = /@|%\^?40|\\u[0]040/iu;
+
 /** Apply the URL userinfo rules (spaced userinfo, then each word's token rule) to free text. */
 function redactUrlUserinfoInText(text: string): string {
-  return AT_OR_ENCODED_AT.test(text) ? redactSpacedUserinfo(text).replaceAll(/\S+/gu, redactUrlCredentialsInToken) : text;
+  return AT_IN_TEXT.test(text) ? redactSpacedUserinfo(text).replaceAll(/\S+/gu, redactUrlCredentialsInToken) : text;
 }
 
 /** Test-only access to the position-keeping escape neutralization (GH-1774). */

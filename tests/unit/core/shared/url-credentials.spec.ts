@@ -979,8 +979,15 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
       const token = pick(documents)(value);
       const redacted = redactUrlCredentialsInToken(token);
       expect(redactUrlCredentialsInToken(redacted), token).toBe(redacted);
-      const held = stringsOf(redacted.replace(/^--gate-evidence=/u, "")).join("\n");
+      // The redacted document itself must parse: only a string inside it may be plain text.
+      const body = redacted.replace(/^--gate-evidence=/u, "");
+      expect(() => JSON.parse(body) as unknown, token).not.toThrow();
+      const strings = stringsOf(body);
+      const held = strings.join("\n");
+      // What the parser still reads from any string of the redacted document, in whatever spelling it is left.
+      const stillRead = new Set(strings.flatMap((text) => [...secretsOf(text)]));
       for (const expected of secretsOf(value)) {
+        expect(stillRead.has(expected), `${token} ${expected}`).toBe(false);
         read += 1;
         const echoed = echo([token], `echo ${expected} now`);
         // No six-character run of the secret survives, wherever in it the run lies.
@@ -1164,6 +1171,17 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     expect(performance.now() - started).toBeLessThan(2_000);
     expect(redacted).toBe('{"v":"prefix:[redacted]@host.invalid/p"}');
     expect(echo([token], "echo fixture19999 now")).toBe("echo [redacted] now");
+  });
+
+  it("reads a document word of free text whose only at sign is spelled as a JSON escape", () => {
+    // No invocation is registered here: the text rule alone must hand the word to the token rule.
+    const word = `["https://u:FixtureToken${AT}h.invalid"]`;
+    expect(word).not.toContain("@");
+    expect(redactUrlCredentialsInText(`see ${word} now`)).toBe(`see ["https://[redacted]${AT}h.invalid"] now`);
+    expect(redactUrlCredentialsInText(`see ${word} now`)).toBe(`see ${redactUrlCredentialsInToken(word)} now`);
+    // A percent-encoded at sign still reaches it, and text without any at sign is returned as it is.
+    expect(redactUrlCredentialsInText('see ["https://u:FixtureToken%40h.invalid"] now')).not.toContain("FixtureToken");
+    expect(redactUrlCredentialsInText(`see ${word.replace(AT, "")} now`)).toBe(`see ${word.replace(AT, "")} now`);
   });
 
   it("ends the span of a document it does not read at an at sign spelled as a JSON escape", () => {
