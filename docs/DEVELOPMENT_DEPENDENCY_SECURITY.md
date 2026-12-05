@@ -336,10 +336,10 @@ hours of publication, before any daily release could carry it.
 matcher cache) affects `minimatch` 11.0.6 through 11.0.9. Its maintainer
 published it on November 30 at 19:39Z together with the fix release 11.0.10,
 NVD listed it on December 1 at 21:17Z, and GitHub added it to the Advisory
-Database on December 4 at 21:52Z. The gate reads that database, so it refused
-the resolved 11.0.9 on its next run after the listing, before the following
-daily release. The override floor rises from 11.0.8 to 11.0.10, which fixes
-it. The December 1 change had set the floor to 11.0.8 and its lockfile
+Database on December 4 at 21:52Z. The gate reads the npm registry audit feed
+and OSV rather than that database, and it was observed refusing the resolved
+11.0.9 through the registry feed on December 5, before that day's release.
+The override floor rises from 11.0.8 to 11.0.10, which fixes it. The December 1 change had set the floor to 11.0.8 and its lockfile
 resolved 11.0.9, which none of that day's three advisories affected. The
 ESLint and Stryker paths that load `minimatch` remain development-only, so
 no published package installed the affected version.
