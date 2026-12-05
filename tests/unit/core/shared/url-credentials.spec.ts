@@ -336,7 +336,7 @@ describe("conservative URL credential redaction (pm-nhauur, pm-5htunt)", () => {
     ["a tab before the username", "https://\tu:pass words@host/x", "https://[redacted]@host/x"],
     ["a line break before a spaced username", "https://\nservice account:pass@host/x", "https://[redacted]@host/x"],
     // Codex review round 3.
-    ["a compact JSON field before the URL", '{"url":"https://ci:demo pass@example.invalid"}', '{"url":[redacted]@example.invalid"}'],
+    ["a compact JSON field before the URL", '{"url":"https://ci:demo pass@example.invalid"}', '{"url":"https://[redacted]@example.invalid"}'],
     ["an apostrophe inside the password", "https://ci:O'Brian Pass@example.invalid", "https://[redacted]@example.invalid"],
     ["an apostrophe in a later password word", "https://ci:old pass'word@example.invalid", "https://[redacted]@example.invalid"],
     ["a percent escape in the first username word", "https://build%2Dteam\taccount:demo pass@example.invalid", "https://[redacted]@example.invalid"],
@@ -366,7 +366,7 @@ describe("conservative URL credential redaction (pm-nhauur, pm-5htunt)", () => {
     ["a token username after a tab before a path", "https://\tfixtureToken:x@example.invalid/repo", "https://[redacted]@example.invalid/repo"],
     ["a token username after a tab in an SSH URL", "ssh://\tfixtureToken:x@host/repo", "ssh://[redacted]@host/repo"],
     // CodeRabbit review round 10: an escaped JSON quote inside a password, and authority slashes split by a tab.
-    ["an escaped JSON quote inside a spaced password", String.raw`{"url":"ssh://ci:pa\"ss words@host"}`, '{"url":[redacted]@host"}'],
+    ["an escaped JSON quote inside a spaced password", String.raw`{"url":"ssh://ci:pa\"ss words@host"}`, '{"url":"ssh://[redacted]@host"}'],
     ["authority slashes split by a tab", '"https:/\t/u:pass words@host"', '"https:/[redacted]@host"'],
     // CodeRabbit review round 9: a username-only userinfo after a tab.
     ["a token-only username after a tab", "https://\tfixtureToken@example.invalid/repo", "https://[redacted]@example.invalid/repo"],
@@ -636,5 +636,197 @@ describe("conservative URL credential redaction (pm-nhauur, pm-5htunt)", () => {
       expect(redactUrlCredentialsInText("tok3n")).toBe("tok3n");
     });
     runWithUrlCredentialInvocation(["list", "--limit", "2"], () => expect(invocationCarriesUrlCredentials()).toBe(false));
+  });
+});
+
+describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
+  // Spelled by concatenation so no tool or editor decodes the escape before the rule reads it.
+  const escapeOf = (character: string) => `${"\\"}u${character.charCodeAt(0).toString(16).padStart(4, "0")}`;
+  const AT = escapeOf("@");
+  const COLON = escapeOf(":");
+  const echo = (argv: string[], text: string) => runWithUrlCredentialInvocation(argv, () => redactUrlCredentialsInText(text));
+
+  it.each([
+    ["spaced text before a scoped package", '{"x":"a @scope/pkg b"}'],
+    ["a long control naming a scoped package", JSON.stringify({ negative_control: "Spell the key through the strict @toon-format/toon decoder, then re-run the Gate" })],
+    ["a clock time in an earlier string", '{"ran_at":"2026-12-04T10:00:00Z","note":"uses @toon-format/toon"}'],
+    ["a string that starts with a scoped package", '{"package":"@scope/pkg","note":"two words"}'],
+    ["a mail address under a later key", '{"note":"two words","owner":"ops@example.org"}'],
+    ["an at sign inside a key", '{"@scope/pkg":"1.0.0","time":"09:30"}'],
+    ["an array of strings", '["status:404","a @scope/pkg b"]'],
+    ["a nested document", '{"a":{"b":[{"c":"x:y"},"@scope/pkg"]}}'],
+    ["a pretty-printed document", '{\n\t"when": "09:30",\n\t"pkg": "@scope/pkg"\n}'],
+    ["an inline option value", '--gate-evidence={"x":"a @scope/pkg b","t":"09:30"}'],
+    ["a public scoped-package URL", '{"when":"09:30","url":"https://example.org/package/@scope/name"}'],
+    ["an escaped quote and line break", String.raw`{"x":"say \"hi\"\n","pkg":"@scope/pkg"}`],
+    ["a unicode escape without any separator", `{"x":"caf${escapeOf("\u00e9")}","y":1}`],
+  ])("keeps %s byte for byte and registers nothing", (_case, token) => {
+    expect(redactUrlCredentialsInToken(token)).toBe(token);
+    const argv = ["close", "pm-x", "went through the encoder", "--gate-evidence", token];
+    runWithUrlCredentialInvocation(argv, () => expect(invocationCarriesUrlCredentials()).toBe(false));
+    expect(echo(argv, "went through the encoder, spell the Gate")).toBe("went through the encoder, spell the Gate");
+  });
+
+  it.each([
+    ["a credential URL under a key", '{"url":"https://user:fake-secret@host.invalid/x"}', '{"url":"https://[redacted]@host.invalid/x"}'],
+    ["a spaced password", '{"note":"see @scope/pkg","url":"https://ci:demo pass@host.invalid"}', '{"note":"see @scope/pkg","url":"https://[redacted]@host.invalid"}'],
+    ["a credential URL as a key", '{"https://tok3n@localhost/x":1}', '{"https://[redacted]@localhost/x":1}'],
+    ["a nested array", '{"a":[1,{"b":["ssh://ci:AbCd ef/gh==@repo.invalid/x"]}]}', '{"a":[1,{"b":["ssh://[redacted]@repo.invalid/x"]}]}'],
+    ["an inline option value", '--evidence={"t":"09:30","u":"https://u:fake@h"}', '--evidence={"t":"09:30","u":"https://[redacted]@h"}'],
+    ["a pretty-printed document", '[\n  "https://u:fake@h",\n  "@scope/pkg"\n]', '[\n  "https://[redacted]@h",\n  "@scope/pkg"\n]'],
+    ["two credential strings", '["https://u:one@h","x","https://two@h/x"]', '["https://[redacted]@h","x","https://[redacted]@h/x"]'],
+    ["a public URL before a credential URL in one string", '{"x":"see https://docs.invalid/x and https://u:fake@h"}', '{"x":"see https://docs.invalid/x and https://[redacted]@h"}'],
+    ["prose with a colon before an at sign", '{"note":"Reminder: ping @bob"}', '{"note":"Reminder:[redacted]@bob"}'],
+    ["an escaped quote inside the password", String.raw`{"url":"ssh://ci:pa\"ss words@host"}`, '{"url":"ssh://[redacted]@host"}'],
+    ["escaped slashes", String.raw`["https:\/\/user:fake@host\/x"]`, String.raw`["https:\/\/[redacted]@host\/x"]`],
+    ["a line break right after the colon", String.raw`{"x":"x:\n@h"}`, '{"x":"x:[redacted]@h"}'],
+    ["an at sign spelled as an escape", `{"u":"https://user:fake${AT}host/x","n":"@scope/pkg"}`, `{"u":"https://[redacted]${AT}host/x","n":"@scope/pkg"}`],
+    ["an escaped at sign as the only separator", `["https://user:fake${AT}host/x"]`, `["https://[redacted]${AT}host/x"]`],
+    ["colons spelled as escapes", `{"u":"https${COLON}//user${COLON}fake@host/x"}`, `{"u":"https${COLON}//[redacted]@host/x"}`],
+    ["an upper-case escape", `["https${COLON.toUpperCase().replace("U", "u")}//fake@host/x"]`, `["https${COLON.toUpperCase().replace("U", "u")}//[redacted]@host/x"]`],
+    ["an encoded at sign spelled with escapes", `["https://u:fake%${escapeOf("4")}${escapeOf("0")}host/x"]`, `["https://[redacted]%${escapeOf("4")}${escapeOf("0")}host/x"]`],
+    ["an astral character before the URL", '["\u{1F600} https://docs.invalid/x https://u:fake@h"]', '["\u{1F600} https://docs.invalid/x https://[redacted]@h"]'],
+    ["an escaped surrogate pair before the URL", `["${escapeOf("\uD83D")}${escapeOf("\uDE00")}:x@h"]`, `["${escapeOf("\uD83D")}${escapeOf("\uDE00")}:[redacted]@h"]`],
+  ])("removes the userinfo of %s and nothing else", (_case, token, expected) => {
+    expect(redactUrlCredentialsInToken(token)).toBe(expected);
+    expect(redactUrlCredentialsInToken(expected)).toBe(expected);
+    // The redacted document is still the same JSON structure.
+    expect(() => JSON.parse(expected.replace(/^--evidence=/u, ""))).not.toThrow();
+    runWithUrlCredentialInvocation([token], () => expect(invocationCarriesUrlCredentials()).toBe(true));
+  });
+
+  it.each([
+    ["a JSON string, which is no document", '"x: a @b"', '"x:[redacted]@b"'],
+    ["text after the document", '{"x":"a @b"} trailing', '{"x":[redacted]@b"} trailing'],
+    ["a truncated document", '{"x":"a @b"', '{"x":[redacted]@b"'],
+    ["single-quoted members", "{'x':'a @b'}", "{'x':[redacted]@b'}"],
+    ["a field assignment before the document", 'meta={"x":"a @b"}', 'meta={"x":[redacted]@b"}'],
+    ["an option name that holds a colon", '--a:b={"x":"@c"}', '--a:[redacted]@c"}'],
+    ["a bare word in an array", "[a:b@c]", "[a:[redacted]@c]"],
+  ])("keeps the one conservative span of %s", (_case, token, expected) => {
+    expect(redactUrlCredentialsInToken(token)).toBe(expected);
+    expect(redactUrlCredentialsInToken(expected)).toBe(expected);
+  });
+
+  it("reads an escaped separator only in a document", () => {
+    // Outside JSON a backslash and a letter are plain characters, so no separator is read into them.
+    for (const token of [`C:\\users\\name`, `https://user:fake${AT}host`, `--x=https://user:fake${AT}host`, `{"u":"https://user:fake${AT}host"`]) {
+      expect(redactUrlCredentialsInToken(token)).toBe(token);
+      runWithUrlCredentialInvocation([token], () => expect(invocationCarriesUrlCredentials()).toBe(false));
+    }
+  });
+
+  it("still judges an identity as one whole value", () => {
+    const identity = '{"name":"bob","at":"pw@host"}';
+    expect(redactUrlCredentialsInToken(identity)).toBe(identity);
+    expect(redactIdentityCredentials(identity)).toBe('{"name":[redacted]@host"}');
+    expect(redactIdentityFields({ author: identity })).toEqual({ author: '{"name":[redacted]@host"}' });
+    expect(() => assertIdentityWithoutUrlCredentials(identity, "--author")).toThrow("must not carry URL credentials");
+    expect(() => assertIdentityWithoutUrlCredentials('{"name":"bob"}', "--author")).not.toThrow();
+  });
+
+  it("registers a string's secret exactly as that string given alone", () => {
+    // The registry's contract is per string, as it is per URL after a public prefix: what the wider
+    // span of a whole document happened to cover beyond that secret is not part of it.
+    const urls = [
+      "https://u:SECRET1@two.invalid", "https://SECRET2@h/x", "https://user:SECRET3 more@host", "https://service account:SECRET6 words@host/x",
+      "see https://docs.invalid/x and https://a:SECRET9@c/x", "https://SECRET4@host.test:8443/path@tag", "https://SECRET5:@host.test/path@tag",
+    ];
+    const documents = [
+      (url: string) => JSON.stringify({ url }),
+      (url: string) => JSON.stringify({ note: "two words", when: "09:30", url, pkg: "@scope/pkg" }),
+      (url: string) => `--gate-evidence=${JSON.stringify({ a: { b: ["a @scope/pkg b", url] } }, null, 2)}`,
+    ];
+    for (const url of urls) {
+      const secret = /SECRET\d/u.exec(url)![0];
+      for (const document of documents) {
+        for (const text of [`echo ${secret}`, `echo ${secret.toLowerCase()}`, `x${secret.slice(0, 6)}y`, "two words at 09:30", `echo ${url.slice(0, url.lastIndexOf("@"))}`]) {
+          expect(echo([document(url)], text), `${document(url)} :: ${text}`).toBe(echo([url], text));
+        }
+      }
+    }
+    // Text beside the credential string is never registered.
+    expect(echo([JSON.stringify({ note: "ordinary words here", url: "https://u:SECRET1@two.invalid" })], "ordinary words here")).toBe("ordinary words here");
+    // The written spelling of an escaped secret is what an echo of the argument carries.
+    expect(echo([`["https://u:long${COLON}secret${AT}host"]`], `echo long${COLON}secret`)).toBe("echo [redacted]");
+  });
+
+  it("hides every secret the whole-value rule hides in seeded documents, keeps public documents, and is a fixed point", () => {
+    // The identity rule still judges a value whole, exactly as the token rule did before this change.
+    const wholeValueRule = redactIdentityCredentials;
+    const publicStrings = [
+      "a @scope/pkg b", "uses @toon-format/toon", "@scope/pkg", "2026-12-04T10:00:00Z", "https://example.org/package/@scope/name",
+      "ops@example.org", "09:30", "status:404", "two words", "Reminder: ping", "x", "C:/Temp", "https://host.invalid:443/", "https://docs.invalid/x", "",
+    ];
+    const credentialStrings = [
+      "https://u:SECRET1@two.invalid", "https://SECRET2@h/x", "https://user:SECRET3 more@host", "https://u:SE%40CRET5@h",
+      "https://service account:SECRET6 words@host/x", "ssh://ci:SECRET8 ef/gh@repo/x", "see https://docs.invalid/x and https://a:SECRET9@c/x",
+      "https://u:SECRETA/part value://t@h", "git+https://SECRETB@host/x.git", "https://SECRETC@host.test:8443/path@tag", 'say "https://ci:SECRETD pass@host" now',
+    ];
+    const styles: ((text: string) => string)[] = [
+      (text) => JSON.stringify(text),
+      (text) => JSON.stringify(text).replaceAll("/", String.raw`\/`),
+      (text) => JSON.stringify(text).replaceAll("@", AT),
+      (text) => JSON.stringify(text).replaceAll(":", COLON),
+      (text) => JSON.stringify(text).replaceAll("@", AT).replaceAll(":", COLON).replaceAll("/", escapeOf("/")),
+      (text) => JSON.stringify(text).replaceAll("%40", `%${escapeOf("4")}${escapeOf("0")}`),
+    ];
+    const separators = [[":", ","], [": ", ", "], [" : ", " ,\n\t"], [":\n  ", ",\n  "]] as const;
+    let seed = 3;
+    const next = (bound: number) => {
+      seed = (seed + 0x6d_2b_79_f5) >>> 0;
+      let mixed = Math.imul(seed ^ (seed >>> 15), seed | 1);
+      mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+      return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296) * bound);
+    };
+    const drawDocument = (publicOnly: boolean) => {
+      const [colon, comma] = separators[next(separators.length)]!;
+      const array = next(4) === 0;
+      const members: string[] = [];
+      for (let index = 1 + next(4); index > 0; index -= 1) {
+        const text = !publicOnly && next(3) === 0 ? credentialStrings[next(credentialStrings.length)]! : publicStrings[next(publicStrings.length)]!;
+        const written = styles[publicOnly ? 0 : next(styles.length)]!(text);
+        const value = next(5) === 0 ? `{"inner"${colon}[1,true,null,${written}]}` : written;
+        members.push(array ? value : next(6) === 0 ? `${written}${colon}${index}` : `"k${index}"${colon}${value}`);
+      }
+      const body = array ? `[${members.join(comma)}]` : `{${members.join(comma)}}`;
+      return `${next(5) === 0 ? "--gate-evidence=" : ""}${body}`;
+    };
+    const counts = { publicChangedWhole: 0, secrets: 0, hiddenWhole: 0 };
+    for (let index = 0; index < 6_000; index += 1) {
+      const publicOnly = index % 3 === 0;
+      const token = drawDocument(publicOnly);
+      const redacted = redactUrlCredentialsInToken(token);
+      expect(redactUrlCredentialsInToken(redacted), token).toBe(redacted);
+      expect(() => JSON.parse(redacted.replace(/^--gate-evidence=/u, "")), token).not.toThrow();
+      const whole = wholeValueRule(token);
+      if (publicOnly) {
+        expect(redacted, token).toBe(token);
+        if (whole !== token) counts.publicChangedWhole += 1;
+        continue;
+      }
+      for (const secret of token.match(/SE(?:%40)?CRET[0-9A-Z]/gu) ?? []) {
+        counts.secrets += 1;
+        if (!whole.includes(secret)) counts.hiddenWhole += 1;
+        // Each secret precedes an at sign inside its own string, so it is hidden whatever the document around it.
+        expect(redacted, token).not.toContain(secret);
+      }
+    }
+    // The whole-value rule rewrote public documents and still missed secrets that only an escape separates.
+    expect(counts.publicChangedWhole).toBeGreaterThan(500);
+    expect(counts.secrets).toBeGreaterThan(2_000);
+    expect(counts.hiddenWhole).toBeLessThan(counts.secrets);
+  });
+
+  it("stays linear over many strings and falls back when a document cannot be parsed", () => {
+    const many = `[${Array.from({ length: 20_000 }, (_unused, index) => `"n${index} @scope/pkg ${String.raw`\n`} https://u:fake@h"`).join(",")}]`;
+    const started = performance.now();
+    const redacted = redactUrlCredentialsInToken(many);
+    expect(redacted).not.toContain("fake");
+    expect(redacted.match(/\[redacted\]/gu)).toHaveLength(20_000);
+    // Whether the parser accepts this depth or refuses it, the credential is removed.
+    const deep = `${"[".repeat(200_000)}"a:fake@c"${"]".repeat(200_000)}`;
+    expect(redactUrlCredentialsInToken(deep)).not.toContain("fake");
+    expect(performance.now() - started).toBeLessThan(3_000);
   });
 });

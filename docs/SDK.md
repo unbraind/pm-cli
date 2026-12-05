@@ -3842,8 +3842,18 @@ whose host, with at most a numeric port, a `/` ends inside the word, no tab or
 line break, and no possible userinfo of its own. So a public URL before a
 separate credential URL is kept
 ([pm-gh1799](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1799.toon);
-tracker record excluded from npm). The text rule judges whitespace-delimited
-words. It first joins a URL whose authority opens with a `user:` prefix, or
+tracker record excluded from npm). A token that is one whole JSON object or
+array, alone or after an inline option's `=`, is judged one string at a time,
+keys included: each string is read as decoded and exactly as when it is the
+whole token, so the colon between a key and its value never pairs with an
+`@` in a later string
+([pm-3f6rre](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-3f6rre.toon);
+tracker record excluded from npm). `{"note":"see @scope/pkg"}` is returned unchanged, and
+`{"url":"https://user:pass@host"}` becomes
+`{"url":"https://[redacted]@host"}`, still valid JSON. Identity values keep
+the whole-value rule. The text rule judges whitespace-delimited
+words, so a JSON value inside a rendered command line is still read word by
+word. It first joins a URL whose authority opens with a `user:` prefix, or
 with a single-label username, across whitespace through the word that holds
 its last `@` or `%40`
 ([pm-gh1773](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1773.toon);

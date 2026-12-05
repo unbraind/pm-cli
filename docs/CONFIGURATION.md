@@ -462,7 +462,16 @@ loses its whole userinfo
 ([pm-gh1799](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1799.toon);
 tracker record excluded from npm). The rule is conservative so that it is complete: a single-label
 host, `host:port`, a backslash authority or a password with any characters is
-covered. A scoped package name after a colon is hidden too. The CLI also
+covered. A scoped package name after a colon is hidden too. An argument that
+is one whole JSON object or array, alone or after an inline option's `=`, is
+judged one string at a time, keys included, each string as decoded and
+exactly as when it is the whole argument
+([pm-3f6rre](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-3f6rre.toon);
+tracker record excluded from npm). The colon between a key and its value is JSON structure,
+so `{"note":"see @scope/pkg"}` is kept and registers nothing, while a
+credential URL inside any one string still loses its userinfo, also when an
+escape spells its `:` or `@`. Any other argument, and an identity value
+always, keeps the one conservative span. The CLI also
 registers each secret of the running invocation, including its shell and
 JSON escaping. Any echoed run that shares a six-character fragment with one
 of them is removed, so a split, truncated or re-cased echo exposes at most

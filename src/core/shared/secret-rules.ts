@@ -18,6 +18,34 @@ export interface SecretRuleMatch {
   normalization_incomplete?: true;
 }
 
+/** The text an escaped JSON string literal decodes to, and a match found inside that text. */
+export interface SecretMatchDecodedSource {
+  /** The decoded text the rule matched in: what the string literal says once its escapes are read. */
+  readonly text: string;
+  /** The rule's match inside that decoded text, with offsets counted in the decoded text. */
+  readonly match: SecretRuleMatch;
+}
+
+// Kept beside each match, never on it: the decoded text is scanned content, and a match must stay safe to print or copy.
+const decodedSources = new WeakMap<SecretRuleMatch, SecretMatchDecodedSource>();
+
+/**
+ * For a match found in the text an escaped JSON string literal decodes to
+ * (its `index` points to the literal's opening quote): that text and the match
+ * inside it, which locate the match inside the decoded text. Undefined for a
+ * match found in the text as written.
+ */
+export function secretMatchDecodedSource(match: SecretRuleMatch): SecretMatchDecodedSource | undefined {
+  return decodedSources.get(match);
+}
+
+/** Give a copy of a match the decoded source of the match it was copied from, and return the copy. */
+export function keepSecretMatchDecodedSource<T extends SecretRuleMatch>(copy: T, original: SecretRuleMatch): T {
+  const source = decodedSources.get(original);
+  if (source !== undefined) decodedSources.set(copy, source);
+  return copy;
+}
+
 const COMPONENT = "[^\\s/\\\\<>\"'\\x60()\\[\\]{},;?=:#*]+";
 const SEPARATOR = "[/\\\\]+";
 const ACCOUNT = "[\\p{L}\\p{N}._@-]+";
@@ -139,6 +167,21 @@ export interface SecretStructuredSpelling {
   element?: true;
   /** Judge element content with the value grammar and entropy predicate instead of length alone. */
   elementValue?: true;
+  /**
+   * Judge only the quoted string directly under the key: a container or a
+   * number under the key is never walked, and no member below inherits the
+   * key. For a rule whose value has no shape of its own (any nonempty literal),
+   * where every string nested under the key would otherwise be a finding.
+   */
+  scalar?: true;
+  /**
+   * Minimum length of the literal a structured value spells once run-time
+   * references expand (see {@link literalAfterReferences}), for a rule whose
+   * flat reading declares no literal minimum: the flat reading keeps judging
+   * the captured text as written, while a structured value that is only a
+   * reference (`"${NAME}"`) spells nothing.
+   */
+  minimumLiteralLength?: number;
 }
 
 /**
@@ -367,6 +410,17 @@ const CREDENTIAL_VALUE = new RegExp(
     + `|${credentialUnquoted(credentialReferenced)}|${CREDENTIAL_PLAIN})`,
 );
 const HIGH_ENTROPY_VALUE = /["']?([A-Za-z0-9+/=_-]{24,})/;
+// GH-1817: the npm configuration key as a quoted member (the key, a colon and
+// a quoted string, also under a registry prefix as npm writes it) and as a
+// payload property. The flat rule reads only the assignment with an equals
+// sign, so the member form is a structured spelling: the quoted string
+// directly under the key, judged by the literal it spells. An npm token has no
+// shape to recognize, so any literal counts, even one character; an empty
+// string and a value that is only a reference (`${NPM_TOKEN}`) spell nothing.
+const NPM_AUTH_KEYS = "_authToken";
+// The quote is read outside the capture, so the body is data and only its
+// references expand; the body ends at its closing quote or the line's end.
+const NPM_AUTH_MEMBER_VALUE = String.raw`["']((?<=")[^"\r\n]+|(?<=')[^'\r\n]+)`;
 
 /** The JWT-like token pattern; its linear scan (findJwtLikeTokenMatches) applies only while a rule keeps this exact pattern. */
 const JWT_LIKE_TOKEN = /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g;
@@ -387,7 +441,11 @@ export const SECRET_RULES = [
   // Dot included for GitLab's newer routable PAT format (glpat-<base64>.<len>.<crc>).
   { name: "gitlab-token", mutationRule: "gitlab_token", category: "credential", regex: /\bglpat-[A-Za-z0-9_.-]{20,}\b/g },
   { name: "jwt-like-token", mutationRule: "jwt_like_token", category: "credential", regex: JWT_LIKE_TOKEN },
-  { name: "npm-auth-token-assignment", mutationRule: "npm_auth_token_assignment", category: "credential", regex: /_authToken\s*=\s*\S+/g },
+  {
+    name: "npm-auth-token-assignment", mutationRule: "npm_auth_token_assignment", category: "credential",
+    regex: /_authToken\s*=\s*\S+/g,
+    structured: { keys: NPM_AUTH_KEYS, value: NPM_AUTH_MEMBER_VALUE, scalar: true, minimumLiteralLength: 1 },
+  },
   { name: "sentry-user-token", mutationRule: "sentry_user_token", category: "credential", regex: /\bsntryu_[A-Za-z0-9]{20,}\b/g },
   { name: "sentry-org-token", mutationRule: "sentry_org_token", category: "credential", regex: /\bsntrys_[A-Za-z0-9_-]{20,}\b/g },
   {
@@ -598,6 +656,7 @@ function* decodedStringMatches(rule: SecretRule, node: SecretDecodedText, depth:
         index: span.start,
         normalizations: [...new Set<SecretNormalizationKind>(["json_unescape", ...(inner.normalizations ?? [])])],
       };
+      decodedSources.set(match, { text: span.decoded.text, match: inner });
       if (inner.normalization_incomplete) match.normalization_incomplete = true;
       yield match;
     }
@@ -693,6 +752,25 @@ function* escapedStringSpans(content: string): Generator<{ start: number; end: n
       escaped = false;
     }
   }
+}
+
+/** Structured-value readings derived once per rule. */
+const structuredValueRules = new WeakMap<SecretRule, SecretRule>();
+
+/**
+ * The rule a spelling's values are judged by: the rule itself, or the rule
+ * with the literal minimum its spelling declares for structured values only
+ * (see {@link SecretStructuredSpelling.minimumLiteralLength}).
+ */
+function structuredValueRule(rule: SecretRule): SecretRule {
+  const minimum = rule.structured?.minimumLiteralLength;
+  if (minimum === undefined) return rule;
+  let judged = structuredValueRules.get(rule);
+  if (judged === undefined) {
+    judged = { ...rule, minimumLiteralLength: minimum };
+    structuredValueRules.set(rule, judged);
+  }
+  return judged;
 }
 
 /** Baseline readings derived once per rule. */
@@ -2556,7 +2634,7 @@ export function acceptsStructuredValue(rule: SecretRule, value: string | number 
   // decoded data, never by the source-text rules for values the grammar cuts.
   // Either reading of the rule reports it, as in text.
   return ruleReadings(rule).some((reading) =>
-    createValueJudge(reading, compileSpelling(reading.structured!).value, content, true).accepts(compact)(0));
+    createValueJudge(structuredValueRule(reading), compileSpelling(reading.structured!).value, content, true).accepts(compact)(0));
 }
 
 /**
@@ -2779,7 +2857,7 @@ function* findStructuredSpellingMatches(
   content: string,
 ): Generator<SecretRuleMatch> {
   const compiled = compileSpelling(spelling);
-  const judge = createValueJudge(rule, compiled.value, content);
+  const judge = createValueJudge(structuredValueRule(rule), compiled.value, content);
   // The key cursor survives each yield, so every scan owns its own copy; the
   // value pattern is used synchronously between yields and stays shared.
   const key = new RegExp(compiled.key);
@@ -2802,7 +2880,8 @@ function* findStructuredSpellingMatches(
     const valueStart = match.index + match[0].length;
     const opener = content[valueStart];
     if (opener === "[" || opener === "{") {
-      const finds = walkedContainerFinds(content, valueStart, compact, { judge, accepts, walkedEnd, numberRanges, probedRanges, strings, bodies });
+      // A scalar spelling names only the string directly under its key, so its containers are never walked.
+      const finds = !spelling.scalar && walkedContainerFinds(content, valueStart, compact, { judge, accepts, walkedEnd, numberRanges, probedRanges, strings, bodies });
       if (finds) yield finds === "incomplete" ? { index: match.index, normalization_incomplete: true } : { index: match.index };
     } else if (scalarFinds(judge, accepts, quote, valueStart)) {
       yield { index: match.index };

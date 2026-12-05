@@ -245,6 +245,21 @@ stays linear
 ([pm-8oetjo](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-8oetjo.toon);
 tracker record excluded from npm).
 
+An npm authentication assignment is read in both of its spellings
+([pm-gh1817](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1817.toon);
+tracker record excluded from npm). The flat form (the key, `=`, a value, as an `.npmrc`
+line writes it) reports any non-empty value, as it always has. The member
+form is the same key in quotes with a quoted string under it, as JSON text,
+an escaped JSON string or a payload object writes it, with or without a
+registry prefix on the key. It reports a literal of any length and stays
+silent for an empty string and for a value made only of references (a
+`${NAME}`, `$NAME`, `$(command)`, `%NAME%` or `<placeholder>` spelling, with
+or without an empty default). A literal beside a reference, or as a
+reference's default, is reported. Only the string directly under the key is
+judged: an array, an object, a number or a boolean there is not, and keys
+below it are judged by their own names. The repository scanner reads the
+member form as written, with the same three outcomes.
+
 Two repository fixture exemptions apply only to `tests/` and `examples/`:
 absolute home paths and user-at-private-host matches. They never exempt
 mutation content. The inventory explicitly records two mutation-only
@@ -783,6 +798,35 @@ Paths for other names are unchanged, and array indices are positions, never
 judged as names. Each distinct name is judged once per scan. Only a name that
 a rule flags on its own is replaced: a name that is not credential-shaped by
 itself stays in the path even when it equals a value that another rule flags.
+
+A finding can also say where it is without showing anything it found
+([pm-gh1816](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1816.toon);
+tracker record excluded from npm). `scanMutationSecrets(payload, { locations: true })` and
+`evaluateMutationGuard({ ..., locations: true })` add a `location` to every
+finding. Without the option a finding is exactly `rule`, `path` and its
+provenance flags, as before. A location starts at `$` and writes every step
+by position, never by name or value: `[key <n>]` is the n-th own entry of an
+object (counted from 0, in `Object.entries` order), `[<n>]` is an array
+index, and `<json>` enters the JSON document that a string holds. So a
+finding in the string under the second key of the first array element reads
+`$[0][key 1]`, and a finding inside a JSON document stored in that string
+continues as `$[0][key 1]<json>[key 0]`. Only a string that is one whole JSON
+object or array is entered; prose around a snippet, a scalar or malformed
+JSON keeps the location of the string that contains it. A match inside a JSON
+string that itself holds an escaped document is followed through each level,
+with one `<json>` per level. `parseSecretGuardLocation(location)` returns the
+steps as typed data (`member`, `element`, `json`) or `undefined` for text
+that is no location.
+
+A blocking refusal carries the same data. The `mutation_secret_guard_blocked`
+error keeps its message and adds `details.secret_guard` with `finding_count`,
+at most 16 `findings` (each `rule`, `location` and provenance flags, never a
+path, a name or a value) within a fixed byte budget, and `findings_omitted`
+for the rest. `--json`, text and MCP refusals print it, and
+`readSecretGuardBlockedFindings(error)` reads it back from a caught error or
+a parsed envelope, returning `undefined` for any other error. For a CLI
+mutation the payload is the invocation (`command`, `args`, `options`), so a
+location names a position among the options given, not a flag.
 
 A value too large for a rule's pattern to judge (one of millions of
 characters that exhausts the regex stack) fails closed for itself: the guard

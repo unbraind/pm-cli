@@ -2,11 +2,13 @@ id: pm-3f6rre
 title: Refusal recovery redacts ordinary words across the whole attempted command when a JSON option value mentions a scoped npm package after spaced text
 description: "A JSON-object option value whose string holds spaced text followed by a scoped package name is classified as a URL credential. The text from the opening quote up to the @ is treated as userinfo and registered for the invocation, so every later occurrence of its fragments is redacted elsewhere in the echoed command. Example: pm close <id> \"went through the encoder\" --escape-class x --gate-evidence '{\"x\":\"through the strict @toon-format/toon decoder\"}' --dry-run --json refuses with unknown_option (expected), but recovery.attempted_command reads 'went [redacted]encoder' and '{\"x\":[redacted]@toon-format/toon decoder\"}'. A minimal case is '{\"x\":\"a @scope/pkg b\"}'; the same text outside a JSON object ('a @scope/pkg b', or as the close reason) is not redacted. With a long value the echo loses words such as 'spell', 'through the' and 'Gate', so the retry command no longer reproduces what the caller typed. The stored item fields are unaffected. Found 2026-12-04 while closing pm-pxa8vw. Related registry gap: pm-2eyrc8 (under-registration, the opposite direction)."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags[5]: cli,defect,redaction,secret-guard,ux
 created_at: "2026-12-04T19:32:19.220Z"
-updated_at: "2026-12-04T19:32:19.220Z"
+updated_at: "2026-12-05T03:07:35.493Z"
+closed_at: "2026-12-05T03:07:33.151Z"
+completed_at: "2026-12-05T03:07:33.151Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "A spec drives pm close with --gate-evidence '{\"x\":\"a @scope/pkg b\"}' and a long negative_control naming @toon-format/toon, and recovery.attempted_command reproduces every argument byte for byte; a real userinfo credential (https://user:secret@host, and its spaced forms already covered) is still redacted, with the differential against the published bundle showing no credential newly kept"
@@ -14,10 +16,32 @@ parent: pm-doxj
 risk: medium
 confidence: high
 severity: low
+resolution: "The URL credential token rule reads a token that is one whole JSON object or array one string literal at a time, as each string decodes, with offsets mapped back to the written text; identities keep the whole-value rule and each string registers exactly as when given alone. A credential inside a JSON string is still removed, including when its separators are written as JSON escapes."
 expected_result: "An npm scoped package name inside a JSON string is never treated as URL userinfo, so the recovery command echoes the caller's arguments unredacted."
-actual_result: "The text before @scope/pkg inside a JSON object string is registered as a credential and its fragments are redacted throughout attempted_command (went through the encoder becomes went [redacted]encoder)."
+actual_result: "The reproduction echoes every argument byte for byte in the bare and inline option spellings with nothing registered; against the published 2026.12.3 bundle over 60,000 seeded documents the count of public documents changed fell from 10,523 to 0 and no secret became visible. The free-text rule still reads a JSON value word by word in a rendered line when a string starts with a scoped name; that remainder is recorded on pm-9arkag."
 component: cli/runtime
-dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-2eyrc8,related,"2026-12-04T19:32:19.220Z","harness:claude-code","cli:create:dep",detected
   pm-pxa8vw,discovered_from,"2026-12-04T19:32:19.220Z","harness:claude-code","cli:create:dep",detected
+  pm-9arkag,related,"2026-12-05T03:06:25.817Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-05T03:06:26.881Z","harness:claude-code","Implementation record (2026-12-05).\n\nCause: the token rule judged a whole argument as one value, so in a JSON document the text between the first colon and the last at-sign was taken for userinfo. That span was registered for the invocation, and its fragments were then removed everywhere in the echoed command.\n\nFix (src/core/shared/url-credentials.ts): a token that is one whole JSON object or array, bare or after an inline option prefix, is judged one string literal at a time, as the string decodes, with offsets mapped back to the written text, so a redacted literal is still valid JSON and decodes to the redacted string. A separator written as a JSON escape is read too, and only in a document. A token that does not parse as a document keeps the whole-value rule, and identities always keep it. Registration follows the same reading: each string registers exactly what it registers when given alone.\n\nResult: this item's reproduction echoes every argument byte for byte, in the bare and the inline option spelling, with nothing registered. A credential inside a JSON string is still removed, including when its separators are spelled as JSON escapes.\n\nDifferential against the published 2026.12.3 bundle over 60,000 seeded documents: public documents changed, 10,523 before and 0 now; secret occurrences hidden, 23,536 before and 31,659 of 31,659 now; newly visible 0; not idempotent 0; invalid JSON after redaction 0. The identity rule is identical to the published token rule.\n\nRegistry differential: every credential string registers as when given alone. For the two shapes pm-2eyrc8 owns (a bare token before a host and port, and a username before an empty password) the published bundle hid a detached echo in 12 of 16 JSON-wrapped cases, only because it over-read the document; the new code matches the same URL given alone (0 of 16). That is the existing gap, unchanged for a URL given alone, and it stays with that item.\n\nRemaining cost, recorded on pm-9arkag, which owns the free-text rule: in a rendered command line and in the second pass over token fields the text rule still reads a JSON value word by word, so a string that starts with a scoped package name, or a mail address under a later key, in a document with a blank elsewhere, is still redacted there.\n\nProof: tests/unit/core/shared/url-credentials.spec.ts (226 tests; the document suite holds a 6,000-document seeded differential against the whole-value rule and a linear-time case) and tests/unit/cli/runtime/refusal-json-option-echo.spec.ts, which drives pm close with JSON option values. Negative control: with the document reading disabled, 33 tests fail across the two specs. Docs: docs/CONFIGURATION.md and docs/SDK.md.\n"
+files[3]{path,scope,note}:
+  src/core/shared/url-credentials.ts,project,a JSON document token is judged one decoded string at a time; identities keep the whole-value rule
+  tests/unit/cli/runtime/refusal-json-option-echo.spec.ts,project,drives pm close with JSON option values and reads the refusal
+  tests/unit/core/shared/url-credentials.spec.ts,project,JSON document suite with a seeded differential against the whole-value rule
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/core/shared/url-credentials.spec.ts tests/unit/cli/runtime/refusal-json-option-echo.spec.ts,project,"harness:claude-code","2026-12-05T02:10:42.295Z",local_mutation,fix/secret-guard-member-locations
+docs[2]{path,scope,note}:
+  docs/CONFIGURATION.md,project,JSON arguments in the URL credential rule
+  docs/SDK.md,project,JSON tokens in redactUrlCredentialsInToken
+close_reason: "A JSON option value is judged one string at a time, so a refusal echoes it whole"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-3f6rre
+  gate_id: url-credential-json-document-reading
+  negative_control: "tests/unit/cli/runtime/refusal-json-option-echo.spec.ts drives pm close with a JSON option value naming a scoped package and expects every argument echoed whole, and tests/unit/core/shared/url-credentials.spec.ts runs a 6,000-document seeded differential against the whole-value rule; disabling the document reading in src/core/shared/url-credentials.ts fails 33 tests across the two specs, and the published 2026.12.3 bundle changes 10,523 of 60,000 public documents"
+  local_checks[1]: node scripts/run-tests.mjs test tests/unit/core/shared/url-credentials.spec.ts tests/unit/cli/runtime/refusal-json-option-echo.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""

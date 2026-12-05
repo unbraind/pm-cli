@@ -2,11 +2,13 @@ id: pm-gh1817
 title: "GH-1817: apply npm_auth_token_assignment to short values under JSON member keys in text and structured payloads"
 description: "From GH-1817 (filed for pm-memory, unbraind/pm-memory#58). The npm_auth_token_assignment rule (src/core/shared/secret-rules.ts) is a text regex for the flat npm config spelling only: the _authToken key, an equals sign, then the value. Verified on this branch's build: a body holding that flat spelling with the one-character value x reports npm_auth_token_assignment, but the JSON text {\"_authToken\":\"x\"} and the structured { npm: { _authToken: 'x' } } report nothing; a long npm_ token under the nested member is caught only by the npm_token value rule."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: defect,"gh:1817",mutation-guard,secret-guard
 created_at: "2026-12-04T21:49:45.394Z"
-updated_at: "2026-12-04T22:10:18.174Z"
+updated_at: "2026-12-05T03:07:33.943Z"
+closed_at: "2026-12-05T03:07:31.086Z"
+completed_at: "2026-12-05T03:07:31.086Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "npm_auth_token_assignment reports a nonempty literal under an _authToken member in JSON text (quoted member) and in structured payloads (nested member), with paired controls: an empty value and an explicit reference (${NPM_TOKEN}) report nothing, a one-character literal reports the rule; the flat assignment form and existing rule ids are unchanged"
@@ -14,9 +16,34 @@ parent: pm-doxj
 risk: low
 confidence: high
 severity: medium
+resolution: "npm_auth_token_assignment gained a structured member spelling declared as data on the rule (scalar, minimumLiteralLength 1): a nonempty quoted literal directly under the npm auth-token member is reported in JSON text, in a JSON document inside a string and in a structured payload at any depth. An empty value and a run-time reference report nothing; the flat form and all rule ids are unchanged."
 expected_result: "The npm auth assignment rule classifies the same member consistently in flat text, JSON text and structured payloads."
-actual_result: "Only the flat _authToken assignment (key, equals sign, value) is classified; the JSON text and nested member forms of a short literal produce no finding."
+actual_result: A one-character literal under the member reports npm_auth_token_assignment in all three places and blocks in block mode; an empty value and a run-time reference report nothing; verified by 28 tests and in a sandbox tracker through pm create.
 component: core/secret-rules
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-f89x9c,related,"2026-12-04T21:49:45.394Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-05T03:06:24.236Z","harness:claude-code","Implementation record (2026-12-05).\n\nWhat changed: npm_auth_token_assignment reads a second spelling beside the flat npm config line: a member whose key is the npm auth-token key and whose value is a quoted string. The member form is declared as data on the rule's structured spelling in src/core/shared/secret-rules.ts, with two new properties: scalar (the key names the one string directly under it, so members nested below the key are not judged by this rule) and minimumLiteralLength 1 (the member form reports any nonempty literal, while the flat form keeps the pattern it always had). The payload walk in src/sdk/mutation-guard.ts honours scalar.\n\nWhere it reports: JSON text with a quoted member; a JSON document carried inside a string, with its decoding provenance; a structured payload member at any depth, at its own path; a registry-scoped key as npm writes it. One finding per location is reported beside other rules, and block mode refuses the mutation. The repository scan reads the same member form.\n\nControls: an empty value and an explicit run-time reference report nothing; a one-character literal reports the rule; the key must sit at a word boundary with a separator after it; the flat assignment reads exactly as before and no rule id changed.\n\nProof: tests/unit/sdk/security/secret-guard-npm-auth-members.spec.ts, 28 tests, including a linear-time case over repeated members. Negative control: with the structured spelling removed from the rule, 17 of the 28 fail. Docs: docs/MUTATION_INTEGRITY.md describes both spellings.\n"
+files[3]{path,scope,note}:
+  src/core/shared/secret-rules.ts,project,npm auth rule gains a scalar structured spelling with its own literal minimum
+  src/sdk/mutation-guard.ts,project,a scalar key-named rule is not inherited by members below its key
+  tests/unit/sdk/security/secret-guard-npm-auth-members.spec.ts,project,"paired literal, empty and reference controls in text, decoded strings and payloads"
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/sdk/security/secret-guard-npm-auth-members.spec.ts,project,"harness:claude-code","2026-12-05T02:10:40.522Z",local_mutation,fix/secret-guard-member-locations
+docs[1]{path,scope,note}:
+  docs/MUTATION_INTEGRITY.md,project,the two spellings of an npm authentication assignment
+close_reason: "The npm auth rule reads the member form in JSON text, decoded JSON strings and structured payloads"
+contract_change:
+  api: scanMutationSecrets and evaluateMutationGuard (rule npm_auth_token_assignment); SecretStructuredSpelling
+  before: "The rule read only the flat npm config line, so a literal under the npm auth-token member in JSON text, in a JSON document inside a string or in a structured payload produced no finding unless its value matched another rule"
+  after: The rule also reports a nonempty quoted literal directly under that member key in all three places; SecretStructuredSpelling gains the optional scalar and minimumLiteralLength properties that declare this
+  migrate: "A mutation that stores a literal under that member is now reported, and refused when secret_guard is block: store a run-time reference instead, or retry with force after review. An empty value and a run-time reference are not reported. Rule ids and the flat form are unchanged"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1817
+  gate_id: secret-guard-npm-auth-members
+  negative_control: "tests/unit/sdk/security/secret-guard-npm-auth-members.spec.ts scans the member form in JSON text, in a decoded JSON string and in a structured payload with paired controls (one-character literal reports, empty value and run-time reference do not); removing the structured spelling from the npm rule in src/core/shared/secret-rules.ts fails 17 of its 28 tests, and the published 2026.12.3 SDK reports nothing for the same member"
+  local_checks[1]: node scripts/run-tests.mjs test tests/unit/sdk/security/secret-guard-npm-auth-members.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""

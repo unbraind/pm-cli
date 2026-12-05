@@ -1,0 +1,343 @@
+/**
+ * Regression coverage for pm-gh1816: a finding's value-free location (member
+ * positions and array indices, nested inside JSON text), and the same
+ * projection on the blocked mutation error.
+ */
+import { describe, expect, it } from "vitest";
+import {
+  evaluateMutationGuard,
+  parseSecretGuardLocation,
+  readSecretGuardBlockedFindings,
+  scanMutationSecrets,
+  type SecretGuardFinding,
+} from "../../../../src/sdk/mutation-guard.js";
+import { PM_CLI_ERROR_DETAILS_LIMITS, isPmCliErrorDetails } from "../../../../src/core/shared/error-details.js";
+import {
+  SECRET_RULES,
+  findSecretRuleMatches,
+  keepSecretMatchDecodedSource,
+  secretMatchDecodedSource,
+} from "../../../../src/core/shared/secret-rules.js";
+import { PmCliError } from "../../../../src/core/shared/errors.js";
+
+// Built at runtime so this file stays clean under the repository scan.
+const KEY = ["pass", "word"].join("");
+const SECRET = ["Synthetic", "Only123!"].join("");
+const TOKEN = `ghp_${"a".repeat(24)}`;
+const blockSettings = { require_attributed_author: false, secret_guard: "block", stale_in_progress_hours: 72 } as const;
+const adviseSettings = { ...blockSettings, secret_guard: "advise" } as const;
+
+const located = (payload: unknown) => scanMutationSecrets(payload, { locations: true });
+const locations = (payload: unknown) => located(payload).map(({ location }) => location);
+const blocked = (payload: unknown): PmCliError => {
+  try {
+    evaluateMutationGuard({ author: "agent", payload, settings: blockSettings });
+  } catch (error) {
+    return error as PmCliError;
+  }
+  throw new Error("expected the mutation to be blocked");
+};
+
+/** Every property name and string value of a payload, and of each JSON document a string in it holds. */
+function payloadTexts(value: unknown, texts = new Set<string>()): Set<string> {
+  if (typeof value === "string") {
+    texts.add(value);
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (typeof parsed === "object" && parsed !== null) payloadTexts(parsed, texts);
+    } catch {
+      // Prose is one text.
+    }
+  } else if (typeof value === "object" && value !== null) {
+    for (const [name, entry] of Object.entries(value)) {
+      if (!Array.isArray(value)) texts.add(name);
+      payloadTexts(entry, texts);
+    }
+  }
+  return texts;
+}
+
+describe("value-free finding locations (pm-gh1816)", () => {
+  it("leaves a scan without locations exactly as it was", () => {
+    const payloads: unknown[] = [
+      { a: [{ x: 1 }, { [KEY]: SECRET }] },
+      { body: JSON.stringify({ db: { [KEY]: SECRET } }) },
+      { [TOKEN]: "v", note: `${KEY}=${SECRET}` },
+      JSON.stringify([{ [KEY]: SECRET }]),
+    ];
+    for (const payload of payloads) {
+      const plain = scanMutationSecrets(payload);
+      expect(plain.length).toBeGreaterThan(0);
+      for (const finding of plain) expect(Object.hasOwn(finding, "location")).toBe(false);
+      expect(scanMutationSecrets(payload, {})).toEqual(plain);
+      expect(scanMutationSecrets(payload, { locations: false })).toEqual(plain);
+      // Asking for locations adds one field and changes nothing else.
+      expect(located(payload).map(({ location: _location, ...finding }) => finding)).toEqual(plain);
+    }
+  });
+
+  it("locates a payload value by entry positions and array indices, never by name", () => {
+    expect(located({ first: 1, list: [{ x: 1 }, { other: 0, [KEY]: SECRET }] })).toEqual([
+      { rule: "password_assignment", path: `$.list[1].${KEY}`, location: "$[key 1][1][key 1]" },
+    ]);
+    // The position is the entry's index in Object.entries, which lists integer-like names first.
+    const reordered = { zeta: 0, 7: { [KEY]: SECRET } };
+    expect(Object.keys(reordered)).toEqual(["7", "zeta"]);
+    expect(locations(reordered)).toEqual(["$[key 0][key 0]"]);
+    // An array element keeps its own index even when earlier slots are holes.
+    const sparse: unknown[] = [];
+    sparse[3] = TOKEN;
+    expect(located({ sparse })).toEqual([{ rule: "github_token", path: "$.sparse[3]", location: "$[key 0][3]" }]);
+    expect(locations(`${KEY}=${SECRET}`)).toEqual(["$"]);
+  });
+
+  it("locates a flagged property name at its member, like any other name", () => {
+    // A name is judged where its object is entered, before the values under it.
+    expect(located({ ok: { [TOKEN]: 1 }, [TOKEN]: "v" })).toEqual([
+      { rule: "github_token", path: "$[key 1]", property_name: true, location: "$[key 1]" },
+      { rule: "github_token", path: "$.ok[key 0]", property_name: true, location: "$[key 0][key 0]" },
+    ]);
+  });
+
+  it("locates a number judged under a credential-named member", () => {
+    const [finding] = located({ settings: [{ pin: 0 }, { [KEY]: 12_345_678 }] });
+    expect(finding).toMatchObject({ rule: "password_assignment", location: "$[key 0][1][key 0]" });
+  });
+
+  it.each([
+    ["an object member", { db: { host: "h", [KEY]: SECRET } }, "<json>[key 0][key 1]"],
+    ["an array element", { list: ["ok", TOKEN] }, "<json>[key 0][1]"],
+    ["a value after strings that hold structure", { note: 'a "quoted" {brace}, [bracket]', [KEY]: SECRET }, "<json>[key 1]"],
+    ["a nested array of objects", { a: 1, b: { c: [0, { [KEY]: SECRET }] } }, "<json>[key 1][key 0][1][key 0]"],
+    ["a top-level array", [[], {}, { [KEY]: SECRET }], "<json>[2][key 0]"],
+  ])("locates a match in JSON text at %s", (_label, document, inside) => {
+    for (const text of [JSON.stringify(document), JSON.stringify(document, null, 2), ` \t\r\n${JSON.stringify(document)}\n`]) {
+      expect(locations({ meta: 0, body: text })).toEqual([`$[key 1]${inside}`]);
+    }
+  });
+
+  it("counts members as the JSON text writes them, repeated names included", () => {
+    const text = `{"${KEY}":"","${KEY}":"${SECRET}"}`;
+    expect(locations({ body: text })).toEqual(["$[key 0]<json>[key 1]"]);
+    // A token used as a member name is located at that member.
+    expect(locations({ body: `{"x":1,"${TOKEN}":2}` })).toEqual(["$[key 0]<json>[key 1]"]);
+  });
+
+  it("locates a match inside an escaped JSON string one document deeper", () => {
+    const inner = JSON.stringify({ x: 0, [KEY]: SECRET });
+    expect(located({ body: JSON.stringify({ first: 1, config: inner }) })).toEqual([
+      { rule: "password_assignment", path: "$.body", normalizations: ["json_unescape"], location: "$[key 0]<json>[key 1]<json>[key 1]" },
+    ]);
+    const three = JSON.stringify({ a: JSON.stringify({ skip: [], b: JSON.stringify([{ [KEY]: SECRET }]) }) });
+    expect(locations({ body: three })).toEqual(["$[key 0]<json>[key 0]<json>[key 1]<json>[0][key 0]"]);
+    // An escaped string that holds prose is located at the member that holds it.
+    expect(locations({ body: JSON.stringify({ a: 0, note: `see "${KEY}=${SECRET}" here` }) })).toEqual(["$[key 0]<json>[key 1]"]);
+  });
+
+  it.each([
+    ["prose around a snippet", `Config: ${JSON.stringify({ [KEY]: SECRET })} done`],
+    ["a document followed by text", `${JSON.stringify({ [KEY]: SECRET })} trailing`],
+    ["an escaped document inside prose", `note ${JSON.stringify(JSON.stringify({ [KEY]: SECRET }))}`],
+    ["a JSON scalar", JSON.stringify(`${KEY}=${SECRET}`)],
+    ["malformed JSON", `{"${KEY}":"${SECRET}",}`],
+    ["a single-quoted document", `{'${KEY}': '${SECRET}'}`],
+  ])("falls back to the containing field for %s", (_label, text) => {
+    expect(locations({ meta: 0, body: text })).toEqual(["$[key 1]"]);
+  });
+
+  it("locates every rule that matches one string, parsing its text once per scan", () => {
+    const text = JSON.stringify({ a: TOKEN, b: { [KEY]: SECRET }, c: [`npm_${"a".repeat(24)}`] });
+    expect(located({ body: text }).map(({ rule, location }) => [rule, location])).toEqual([
+      ["github_token", "$[key 0]<json>[key 0]"],
+      ["npm_token", "$[key 0]<json>[key 2][0]"],
+      ["password_assignment", "$[key 0]<json>[key 1][key 0]"],
+    ]);
+  });
+
+  it("never fails a scan on a document too deep or too large to locate in", () => {
+    const deep = `${"[".repeat(200_000)}"${KEY}=${SECRET}"${"]".repeat(200_000)}`;
+    const [finding] = located({ body: deep });
+    expect(finding!.rule).toBe("password_assignment");
+    expect(finding!.location!.startsWith("$[key 0]")).toBe(true);
+    const wide = JSON.stringify([...Array.from({ length: 20_000 }, (_, index) => `value ${index}`), { [KEY]: SECRET }]);
+    const started = performance.now();
+    expect(locations({ body: wide })).toEqual(["$[key 0]<json>[20000][key 0]"]);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it("writes no property name and no value into any location", () => {
+    // A name that equals a value another rule flags is repeated by `path`, and by no location.
+    const payload = {
+      [SECRET]: { serviceToken: TOKEN, moreNames: [{ innerName: `${KEY}=${SECRET}` }] },
+      [KEY]: SECRET,
+      [TOKEN]: "flaggedName",
+      document: JSON.stringify({ outerMember: { [KEY]: SECRET, quotedMember: JSON.stringify({ deepMember: TOKEN }) } }),
+    };
+    const findings = located(payload);
+    expect(findings.some(({ path }) => path.includes(SECRET))).toBe(true);
+    const texts = [...payloadTexts(payload)];
+    expect(texts).toEqual(expect.arrayContaining([SECRET, TOKEN, "serviceToken", "innerName", "outerMember", "deepMember", "flaggedName"]));
+    for (const { location } of findings) {
+      expect(location).toMatch(/^\$(?:\[key \d+\]|\[\d+\]|<json>)*$/u);
+      for (const text of texts) expect(location!.includes(text), `${location} repeats ${text}`).toBe(false);
+    }
+    // A rule id is fixed vocabulary (`password_assignment` names its key word), so every other projected field is read.
+    const details = JSON.stringify(blocked(payload).context.details, (name, value: unknown) => (name === "rule" ? undefined : value));
+    expect(details).toContain("location");
+    for (const text of texts) expect(details.includes(text), `details repeat ${text}`).toBe(false);
+  });
+});
+
+describe("blocked mutation diagnostics (pm-gh1816)", () => {
+  it("carries each finding's rule and location as bounded details, with the message unchanged", () => {
+    const error = blocked({ serviceName: { [KEY]: SECRET }, token: TOKEN });
+    expect(error.code).toBe("mutation_secret_guard_blocked");
+    expect(error.message).toBe("Mutation blocked by secret guard (github_token,password_assignment). No detected value was logged.");
+    const details = readSecretGuardBlockedFindings(error)!;
+    expect(error.context.details).toEqual({ secret_guard: details });
+    expect(details.finding_count).toBe(details.findings.length);
+    expect(details.findings_omitted).toBe(0);
+    expect(details.findings).toEqual(expect.arrayContaining([
+      { rule: "github_token", location: "$[key 1]" },
+      { rule: "password_assignment", location: "$[key 0][key 0]" },
+    ]));
+    for (const finding of details.findings) expect(Object.hasOwn(finding, "path")).toBe(false);
+    expect(isPmCliErrorDetails(error.context.details)).toBe(true);
+  });
+
+  it("keeps the value-free flags of a finding", () => {
+    const inner = JSON.stringify({ [KEY]: SECRET });
+    const details = readSecretGuardBlockedFindings(blocked({ [TOKEN]: 1, body: JSON.stringify({ config: inner }) }))!;
+    expect(details.findings).toEqual([
+      { rule: "github_token", property_name: true, location: "$[key 0]" },
+      { rule: "password_assignment", normalizations: ["json_unescape"], location: "$[key 1]<json>[key 0]<json>[key 0]" },
+    ]);
+  });
+
+  it("names a bounded number of findings and counts the rest", () => {
+    const many = Object.fromEntries(Array.from({ length: 40 }, (_, index) => [`field${index}`, TOKEN]));
+    const error = blocked(many);
+    const details = readSecretGuardBlockedFindings(error)!;
+    expect(details.finding_count).toBe(40);
+    expect(details.findings).toHaveLength(16);
+    expect(details.findings_omitted).toBe(24);
+    expect(details.findings.map(({ location }) => location)).toEqual(Array.from({ length: 16 }, (_, index) => `$[key ${index}]`));
+    expect(isPmCliErrorDetails(error.context.details)).toBe(true);
+  });
+
+  it("bounds the details by bytes when locations are long", () => {
+    const nest = (depth: number, leaf: unknown): unknown => (depth === 0 ? leaf : [nest(depth - 1, leaf)]);
+    // Each location is about 300 bytes, so fewer than the count limit fit.
+    const medium = blocked(Array.from({ length: 12 }, () => nest(100, TOKEN)));
+    const fitted = readSecretGuardBlockedFindings(medium)!;
+    expect(fitted.finding_count).toBe(12);
+    expect(fitted.findings.length).toBeGreaterThan(0);
+    expect(fitted.findings.length).toBeLessThan(12);
+    expect(fitted.findings_omitted).toBe(12 - fitted.findings.length);
+    expect(isPmCliErrorDetails(medium.context.details)).toBe(true);
+    // One location longer than the whole bound is counted, never named.
+    const huge = blocked({ deep: nest(2_000, TOKEN) });
+    expect(readSecretGuardBlockedFindings(huge)).toEqual({ finding_count: 1, findings: [], findings_omitted: 1 });
+    expect(Buffer.byteLength(JSON.stringify(huge.context.details))).toBeLessThan(PM_CLI_ERROR_DETAILS_LIMITS.max_bytes);
+  });
+
+  it("returns findings with locations only when asked, in advisory and override modes", () => {
+    const payload = { body: JSON.stringify({ [KEY]: SECRET }) };
+    const plain: SecretGuardFinding[] = [{ rule: "password_assignment", path: "$.body" }];
+    const withLocation = [{ ...plain[0], location: "$[key 0]<json>[key 0]" }];
+    expect(evaluateMutationGuard({ author: "agent", payload, settings: adviseSettings }).findings).toEqual(plain);
+    expect(evaluateMutationGuard({ author: "agent", payload, settings: adviseSettings, locations: true }).findings).toEqual(withLocation);
+    expect(evaluateMutationGuard({ author: "agent", payload, settings: blockSettings, force: true }).findings).toEqual(plain);
+    expect(evaluateMutationGuard({ author: "agent", payload, settings: blockSettings, force: true, locations: true })).toMatchObject({
+      findings: withLocation,
+      override_applied: true,
+    });
+    expect(evaluateMutationGuard({ author: "agent", payload: { ok: true }, settings: blockSettings, locations: true }).findings).toEqual([]);
+  });
+
+  it("reads the diagnostics from a thrown error and from one decoded from JSON", () => {
+    const error = blocked({ token: TOKEN });
+    const expected = { finding_count: 1, findings: [{ rule: "github_token", location: "$[key 0]" }], findings_omitted: 0 };
+    expect(readSecretGuardBlockedFindings(error)).toEqual(expected);
+    const decoded: unknown = JSON.parse(JSON.stringify({ code: error.code, context: error.context }));
+    expect(readSecretGuardBlockedFindings(decoded)).toEqual(expected);
+  });
+
+  it.each([
+    ["a non-object", "mutation_secret_guard_blocked"],
+    ["null", null],
+    ["an error without context", new Error("x")],
+    ["a null context", { context: null }],
+    ["another refusal", new PmCliError("x", 2, { code: "mutation_author_required", details: { secret_guard: { finding_count: 0, findings: [], findings_omitted: 0 } } })],
+    ["a blocked error from an older host", new PmCliError("x", 4, { code: "mutation_secret_guard_blocked" })],
+    ["details without the guard entry", new PmCliError("x", 4, { code: "mutation_secret_guard_blocked", details: { other: 1 } })],
+    ["a guard entry that is not an object", { context: { code: "mutation_secret_guard_blocked", details: { secret_guard: "x" } } }],
+    ["a null guard entry", { context: { code: "mutation_secret_guard_blocked", details: { secret_guard: null } } }],
+    ["a negative count", { context: { code: "mutation_secret_guard_blocked", details: { secret_guard: { finding_count: -1, findings: [], findings_omitted: 0 } } } }],
+    ["a fractional count", { context: { code: "mutation_secret_guard_blocked", details: { secret_guard: { finding_count: 1.5, findings: [], findings_omitted: 0 } } } }],
+    ["a missing omitted count", { context: { code: "mutation_secret_guard_blocked", details: { secret_guard: { finding_count: 0, findings: [] } } } }],
+    ["findings that are not a list", { context: { code: "mutation_secret_guard_blocked", details: { secret_guard: { finding_count: 0, findings: {}, findings_omitted: 0 } } } }],
+    ["a null finding", { context: { code: "mutation_secret_guard_blocked", details: { secret_guard: { finding_count: 1, findings: [null], findings_omitted: 0 } } } }],
+    ["a scalar finding", { context: { code: "mutation_secret_guard_blocked", details: { secret_guard: { finding_count: 1, findings: ["x"], findings_omitted: 0 } } } }],
+    ["a finding without a rule", { context: { code: "mutation_secret_guard_blocked", details: { secret_guard: { finding_count: 1, findings: [{ location: "$" }], findings_omitted: 0 } } } }],
+    ["a finding without a location", { context: { code: "mutation_secret_guard_blocked", details: { secret_guard: { finding_count: 1, findings: [{ rule: "x" }], findings_omitted: 0 } } } }],
+  ])("reads nothing from %s", (_label, value) => {
+    expect(readSecretGuardBlockedFindings(value)).toBeUndefined();
+  });
+});
+
+describe("parseSecretGuardLocation (pm-gh1816)", () => {
+  it("reads the steps of a location", () => {
+    expect(parseSecretGuardLocation("$")).toEqual([]);
+    expect(parseSecretGuardLocation("$[key 0]<json>[key 12][3]<json>[0]")).toEqual([
+      { kind: "member", position: 0 },
+      { kind: "json" },
+      { kind: "member", position: 12 },
+      { kind: "element", index: 3 },
+      { kind: "json" },
+      { kind: "element", index: 0 },
+    ]);
+  });
+
+  it("round-trips every location a scan writes", () => {
+    const payload = { a: [0, { [KEY]: SECRET }], [TOKEN]: 1, body: JSON.stringify({ x: [JSON.stringify({ [KEY]: SECRET })] }) };
+    for (const location of locations(payload)) {
+      const steps = parseSecretGuardLocation(location!)!;
+      const written = steps.map((step) => (step.kind === "member" ? `[key ${step.position}]` : step.kind === "element" ? `[${step.index}]` : "<json>"));
+      expect(`$${written.join("")}`).toBe(location);
+    }
+  });
+
+  it.each([
+    ["a path with a property name", "$.body"],
+    ["text without the root", "[key 0]"],
+    ["an empty text", ""],
+    ["a padded index", "$[01]"],
+    ["a padded position", "$[key 01]"],
+    ["a negative index", "$[-1]"],
+    ["trailing text", "$[key 0]x"],
+    ["an unknown marker", "$<yaml>"],
+    ["a non-string", 5 as unknown as string],
+  ])("reads nothing from %s", (_label, location) => {
+    expect(parseSecretGuardLocation(location)).toBeUndefined();
+  });
+});
+
+describe("the decoded source of a match (pm-gh1816)", () => {
+  it("stays beside the match, so a match never carries the text it was found in", () => {
+    const rule = SECRET_RULES.find(({ mutationRule }) => mutationRule === "password_assignment")!;
+    const text = JSON.stringify({ config: JSON.stringify({ [KEY]: SECRET }) });
+    const matches = [...findSecretRuleMatches(rule, text, { decodeStrings: true })];
+    const decoded = matches.find((match) => secretMatchDecodedSource(match) !== undefined)!;
+    expect(secretMatchDecodedSource(decoded)!.text).toContain(SECRET);
+    // The match itself is index and provenance only, whatever serializes or copies it.
+    expect(Object.keys(decoded).sort()).toEqual(["index", "normalizations"]);
+    expect(JSON.stringify(decoded)).not.toContain(SECRET);
+    expect(secretMatchDecodedSource({ ...decoded })).toBeUndefined();
+    // A copy made to merge provenance keeps the source it locates with.
+    const copy = keepSecretMatchDecodedSource({ ...decoded, normalization_incomplete: true as const }, decoded);
+    expect(secretMatchDecodedSource(copy)).toBe(secretMatchDecodedSource(decoded));
+    const written = { index: 0 };
+    expect(secretMatchDecodedSource(keepSecretMatchDecodedSource({ ...written }, written))).toBeUndefined();
+  });
+});

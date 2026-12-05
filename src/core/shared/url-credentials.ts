@@ -130,17 +130,116 @@ function urlStarts(token: string): number[] {
   return starts;
 }
 
-/** Start and end (exclusive, at that part's last `@`) of the possible userinfo span of each part of a token; only the last part can hold one. */
-function userinfoSpans(token: string): (readonly [start: number, end: number])[] {
-  // Userinfo always ends at a literal or encoded at sign, so a token without one has no span to look for.
-  if (!AT_OR_ENCODED_AT.test(token)) return [];
+type Span = readonly [start: number, end: number];
+
+/** The possible userinfo span of each part of text judged as one token; only the last part can hold one. */
+function partSpans(token: string): Span[] {
   const starts = urlStarts(token);
-  const spans: (readonly [start: number, end: number])[] = [];
+  const spans: Span[] = [];
   starts.forEach((start, index) => {
     const bounds = userinfoBounds(token.slice(start, starts[index + 1]));
     if (bounds) spans.push([start + bounds[0], start + bounds[1]]);
   });
   return spans;
+}
+
+/** Start and end (exclusive, at that part's last `@`) of the possible userinfo span of each part of a value judged whole, as an identity always is. */
+function wholeValueSpans(token: string): Span[] {
+  // Userinfo always ends at a literal or encoded at sign, so a token without one has no span to look for.
+  return AT_OR_ENCODED_AT.test(token) ? partSpans(token) : [];
+}
+
+/** An inline option's name and `=` before its value (`--gate-evidence=`); a name holds no `:`, `@` or `%`. */
+const INLINE_OPTION_PREFIX = /^-{1,2}[A-Za-z0-9][A-Za-z0-9_-]*=/u;
+/** The control character each single-letter JSON escape spells; any other escaped character spells itself. */
+const JSON_CONTROL_ESCAPES: Readonly<Record<string, string>> = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
+
+/**
+ * Where each string literal of a JSON document starts and ends (exclusive of
+ * its quotes), keys included, or undefined when the text is not one whole JSON
+ * object or array. A parse that fails for any reason, a nesting too deep to
+ * parse included, reads as not a document, so the token keeps its one
+ * conservative span.
+ */
+function jsonStringLiterals(text: string): Span[] | undefined {
+  const opener = /^[ \t\n\r]*[[{]/u.exec(text);
+  if (opener === null) return undefined;
+  try {
+    JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  const literals: Span[] = [];
+  // The text is valid JSON, so every quote outside a literal opens one and every literal closes.
+  for (let index = text.indexOf("\"", opener[0].length); index >= 0; index = text.indexOf("\"", index)) {
+    const start = index + 1;
+    index = start;
+    while (text[index] !== "\"") index += text[index] === "\\" ? 2 : 1;
+    literals.push([start, index]);
+    index += 1;
+  }
+  return literals;
+}
+
+/** A valid JSON string literal's text as decoded, with the written index of each decoded code unit and, last, of the literal's end. */
+function decodeJsonLiteral(written: string): { decoded: string; offsets: number[] } {
+  let decoded = "";
+  const offsets: number[] = [];
+  let index = 0;
+  while (index < written.length) {
+    offsets.push(index);
+    const escape = written[index] === "\\" ? written[index + 1]! : undefined;
+    if (escape === undefined) {
+      decoded += written[index];
+      index += 1;
+    } else if (escape === "u") {
+      decoded += String.fromCharCode(Number.parseInt(written.slice(index + 2, index + 6), 16));
+      index += 6;
+    } else {
+      decoded += JSON_CONTROL_ESCAPES[escape] ?? escape;
+      index += 2;
+    }
+  }
+  offsets.push(written.length);
+  return { decoded, offsets };
+}
+
+/**
+ * The possible userinfo spans of one JSON string literal, in its written
+ * text. The literal is judged as decoded, which is what a consumer of the
+ * document reads, exactly as when that string is the whole token, so a
+ * separator or scheme colon spelled as a JSON unicode escape still ends or
+ * starts a span. A span starts and ends between escapes, so the redacted
+ * literal stays valid JSON and decodes to the redacted string, which keeps
+ * the rule idempotent.
+ */
+function jsonLiteralSpans(written: string): Span[] {
+  if (!written.includes("\\")) return wholeValueSpans(written);
+  const { decoded, offsets } = decodeJsonLiteral(written);
+  return wholeValueSpans(decoded).map(([start, end]): Span => [offsets[start]!, offsets[end]!]);
+}
+
+/**
+ * Start and end (exclusive, at that part's last `@`) of each possible userinfo
+ * span of a token. A token that is one whole JSON object or array (an option
+ * value such as `--gate-evidence '{"note":"see @scope/pkg"}'`, bare or after
+ * an inline option's `=`) is judged one string literal at a time, keys
+ * included ({@link jsonLiteralSpans}): the colon that separates a member's
+ * key from its value is JSON structure, never a scheme separator, so it no
+ * longer pairs with an `@` in some later string (pm-3f6rre). A credential
+ * inside any one string keeps its span. Any other token keeps its one
+ * conservative reading.
+ */
+function userinfoSpans(token: string): Span[] {
+  // A JSON string can also spell the separator as a `\u` escape, which only the decoded reading sees.
+  const separatorWritten = AT_OR_ENCODED_AT.test(token);
+  if (!separatorWritten && !token.includes("\\u")) return [];
+  const valueStart = INLINE_OPTION_PREFIX.exec(token)?.[0].length ?? 0;
+  const value = valueStart === 0 ? token : token.slice(valueStart);
+  const literals = jsonStringLiterals(value);
+  if (literals === undefined) return separatorWritten ? partSpans(token) : [];
+  return literals.flatMap(([start, end]) =>
+    jsonLiteralSpans(value.slice(start, end)).map(([from, to]): Span => [valueStart + start + from, valueStart + start + to]));
 }
 
 /**
@@ -154,19 +253,25 @@ function userinfoSpans(token: string): (readonly [start: number, end: number])[]
  * the span starts after its longest provably public prefix ({@link urlStarts}),
  * so a public URL before a separate credential URL survives (pm-gh1799). Only a URL that
  * provably holds no userinfo is left alone, such as a scoped-package or blob
- * URL. The remaining cost is deliberate: prose such as `Reminder: ping @bob`
+ * URL, and a JSON document is judged one string at a time (see
+ * {@link userinfoSpans}). The remaining cost is deliberate: prose such as `Reminder: ping @bob`
  * or `alias@npm:@scope/pkg@1.0.0` is treated as possible userinfo. Such a
  * token is redacted in refusal output, and its invocation's refusals withhold
  * executable retries. The rule is idempotent.
  */
 export function redactUrlCredentialsInToken(token: string): string {
+  return replaceSpans(token, userinfoSpans(token));
+}
+
+/** The text with each of its ascending spans replaced by the placeholder. */
+function replaceSpans(text: string, spans: readonly Span[]): string {
   const parts: string[] = [];
   let cursor = 0;
-  for (const [start, end] of userinfoSpans(token)) {
-    parts.push(token.slice(cursor, start), URL_CREDENTIAL_PLACEHOLDER);
+  for (const [start, end] of spans) {
+    parts.push(text.slice(cursor, start), URL_CREDENTIAL_PLACEHOLDER);
     cursor = end;
   }
-  return cursor === 0 ? token : `${parts.join("")}${token.slice(cursor)}`;
+  return cursor === 0 ? text : `${parts.join("")}${text.slice(cursor)}`;
 }
 
 /**
@@ -176,7 +281,7 @@ export function redactUrlCredentialsInToken(token: string): string {
  * (GH-1707).
  */
 export function redactIdentityCredentials(identity: string): string {
-  return redactUrlCredentialsInToken(identity);
+  return replaceSpans(identity, wholeValueSpans(identity));
 }
 
 /** Identity fields a write may set from runtime or registered field values. */
@@ -198,7 +303,7 @@ export function redactIdentityFields<T extends object>(values: T): T {
  * principal. The refusal names the source but never echoes the value.
  */
 export function assertIdentityWithoutUrlCredentials(identity: unknown, source: string): void {
-  if (typeof identity !== "string" || userinfoSpans(identity.trim()).length === 0) return;
+  if (typeof identity !== "string" || wholeValueSpans(identity.trim()).length === 0) return;
   throw new PmCliError(
     `${source} must not carry URL credentials: an identity is a name, never a credential.`,
     EXIT_CODE.USAGE,

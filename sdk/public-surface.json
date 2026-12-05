@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2184,
+    "covered_symbols": 2191,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2185
+    "required_symbols": 2192
   },
   "breaking_acknowledgements": [
     {
@@ -3659,6 +3659,18 @@
       ],
       "package_version": "2026.12.3",
       "reason": "reconcileReadRowContract is unreleased: it was added on this branch (PR #1815) and is on neither main nor npm; the change only adds an optional before parameter, so no published consumer can depend on the old signature"
+    },
+    {
+      "changes": [
+        "signature ./sdk:EvaluateMutationGuardOptions",
+        "signature ./sdk:scanMutationSecrets",
+        "signature ./sdk:SecretGuardFinding",
+        "signature ./sdk/governance:EvaluateMutationGuardOptions",
+        "signature ./sdk/governance:scanMutationSecrets",
+        "signature ./sdk/governance:SecretGuardFinding"
+      ],
+      "package_version": "2026.12.3",
+      "reason": "pm-gh1816 adds an optional location to SecretGuardFinding, an optional options parameter to scanMutationSecrets and an optional locations flag to EvaluateMutationGuardOptions. Before: a finding is rule, path and provenance flags. After: the same by default, plus a value-free location when a caller asks for locations. Migrate: nothing; existing callers and results stay structurally compatible. The snapshot classifier labels any exported signature change breaking."
     }
   ],
   "entrypoints": {
@@ -8913,7 +8925,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "EvaluateMutationGuardOptions",
-          "signature": "export interface EvaluateMutationGuardOptions { author: string; payload: unknown; settings: MutationGuardSettings; force?: boolean; }"
+          "signature": "export interface EvaluateMutationGuardOptions { author: string; payload: unknown; settings: MutationGuardSettings; force?: boolean; locations?: boolean; }"
         },
         {
           "classification": "advanced_export",
@@ -14654,6 +14666,12 @@
         {
           "classification": "supported",
           "kind": "function",
+          "name": "parseSecretGuardLocation",
+          "signature": "(location: SecretGuardLocation) => SecretGuardLocationStep[] | undefined | calls: (location: SecretGuardLocation) => SecretGuardLocationStep[] | undefined"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
           "name": "parseSourceLineRange",
           "signature": "(value: string) => SourceLineRange | calls: (value: string) => SourceLineRange"
         },
@@ -18186,6 +18204,12 @@
           "signature": "(options: Record<string, unknown>, definition: RuntimeFieldDefinitionResolved) => unknown | calls: (options: Record<string, unknown>, definition: RuntimeFieldDefinitionResolved) => unknown"
         },
         {
+          "classification": "supported",
+          "kind": "function",
+          "name": "readSecretGuardBlockedFindings",
+          "signature": "(error: unknown) => SecretGuardBlockedDetails | undefined | calls: (error: unknown) => SecretGuardBlockedDetails | undefined"
+        },
+        {
           "classification": "advanced_export",
           "kind": "function",
           "name": "readSettings",
@@ -21501,7 +21525,13 @@
           "classification": "supported",
           "kind": "function",
           "name": "scanMutationSecrets",
-          "signature": "(payload: unknown) => SecretGuardFinding[] | calls: (payload: unknown) => SecretGuardFinding[]"
+          "signature": "(payload: unknown, options?: ScanMutationSecretsOptions) => SecretGuardFinding[] | calls: (payload: unknown, options?: ScanMutationSecretsOptions) => SecretGuardFinding[]"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ScanMutationSecretsOptions",
+          "signature": "export interface ScanMutationSecretsOptions { locations?: boolean; }"
         },
         {
           "classification": "supported",
@@ -22160,8 +22190,32 @@
         {
           "classification": "supported",
           "kind": "interface",
+          "name": "SecretGuardBlockedDetails",
+          "signature": "export interface SecretGuardBlockedDetails { finding_count: number; findings: SecretGuardBlockedFinding[]; findings_omitted: number; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "SecretGuardBlockedFinding",
+          "signature": "export type SecretGuardBlockedFinding = Omit<SecretGuardFinding, \"path\" | \"location\"> & { location: SecretGuardLocation; };"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
           "name": "SecretGuardFinding",
-          "signature": "export interface SecretGuardFinding { rule: (typeof SECRET_RULES)[number][\"mutationRule\"]; path: string; property_name?: true; normalizations?: SecretNormalizationKind[]; normalization_incomplete?: true; }"
+          "signature": "export interface SecretGuardFinding { rule: (typeof SECRET_RULES)[number][\"mutationRule\"]; path: string; property_name?: true; normalizations?: SecretNormalizationKind[]; normalization_incomplete?: true; location?: SecretGuardLocation; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "SecretGuardLocation",
+          "signature": "export type SecretGuardLocation = string;"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "SecretGuardLocationStep",
+          "signature": "export type SecretGuardLocationStep = { kind: \"member\"; position: number; } | { kind: \"element\"; index: number; } | { kind: \"json\"; };"
         },
         {
           "classification": "supported",
@@ -31575,7 +31629,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "EvaluateMutationGuardOptions",
-          "signature": "export interface EvaluateMutationGuardOptions { author: string; payload: unknown; settings: MutationGuardSettings; force?: boolean; }"
+          "signature": "export interface EvaluateMutationGuardOptions { author: string; payload: unknown; settings: MutationGuardSettings; force?: boolean; locations?: boolean; }"
         },
         {
           "classification": "supported",
@@ -32120,6 +32174,12 @@
         {
           "classification": "supported",
           "kind": "function",
+          "name": "parseSecretGuardLocation",
+          "signature": "(location: SecretGuardLocation) => SecretGuardLocationStep[] | undefined | calls: (location: SecretGuardLocation) => SecretGuardLocationStep[] | undefined"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
           "name": "parseUnknownAuthorHistoryEventCoordinates",
           "signature": "(values: readonly string[]) => UnknownAuthorHistoryEvent[] | calls: (values: readonly string[]) => UnknownAuthorHistoryEvent[]"
         },
@@ -32230,6 +32290,12 @@
           "kind": "function",
           "name": "readLatestHistoryActivity",
           "signature": "(pmRoot: string, itemId: string) => Promise<string | undefined> | calls: (pmRoot: string, itemId: string) => Promise<string | undefined>"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
+          "name": "readSecretGuardBlockedFindings",
+          "signature": "(error: unknown) => SecretGuardBlockedDetails | undefined | calls: (error: unknown) => SecretGuardBlockedDetails | undefined"
         },
         {
           "classification": "supported",
@@ -32439,7 +32505,13 @@
           "classification": "supported",
           "kind": "function",
           "name": "scanMutationSecrets",
-          "signature": "(payload: unknown) => SecretGuardFinding[] | calls: (payload: unknown) => SecretGuardFinding[]"
+          "signature": "(payload: unknown, options?: ScanMutationSecretsOptions) => SecretGuardFinding[] | calls: (payload: unknown, options?: ScanMutationSecretsOptions) => SecretGuardFinding[]"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ScanMutationSecretsOptions",
+          "signature": "export interface ScanMutationSecretsOptions { locations?: boolean; }"
         },
         {
           "classification": "supported",
@@ -32480,8 +32552,32 @@
         {
           "classification": "supported",
           "kind": "interface",
+          "name": "SecretGuardBlockedDetails",
+          "signature": "export interface SecretGuardBlockedDetails { finding_count: number; findings: SecretGuardBlockedFinding[]; findings_omitted: number; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "SecretGuardBlockedFinding",
+          "signature": "export type SecretGuardBlockedFinding = Omit<SecretGuardFinding, \"path\" | \"location\"> & { location: SecretGuardLocation; };"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
           "name": "SecretGuardFinding",
-          "signature": "export interface SecretGuardFinding { rule: (typeof SECRET_RULES)[number][\"mutationRule\"]; path: string; property_name?: true; normalizations?: SecretNormalizationKind[]; normalization_incomplete?: true; }"
+          "signature": "export interface SecretGuardFinding { rule: (typeof SECRET_RULES)[number][\"mutationRule\"]; path: string; property_name?: true; normalizations?: SecretNormalizationKind[]; normalization_incomplete?: true; location?: SecretGuardLocation; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "SecretGuardLocation",
+          "signature": "export type SecretGuardLocation = string;"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "SecretGuardLocationStep",
+          "signature": "export type SecretGuardLocationStep = { kind: \"member\"; position: number; } | { kind: \"element\"; index: number; } | { kind: \"json\"; };"
         },
         {
           "classification": "supported",
@@ -41905,10 +42001,10 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1370,
+      "checked_functions": 1372,
       "checked_values": 411,
       "exempt_test_seams": 15,
-      "referenced_types": 1065
+      "referenced_types": 1069
     },
     "./sdk/authoring": {
       "checked_functions": 54,
@@ -41929,10 +42025,10 @@
       "referenced_types": 103
     },
     "./sdk/governance": {
-      "checked_functions": 117,
+      "checked_functions": 119,
       "checked_values": 28,
       "exempt_test_seams": 4,
-      "referenced_types": 123
+      "referenced_types": 127
     },
     "./sdk/graph": {
       "checked_functions": 76,

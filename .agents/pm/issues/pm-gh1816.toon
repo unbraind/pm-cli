@@ -2,11 +2,13 @@ id: pm-gh1816
 title: "GH-1816: expose value-free nested locations for mutation secret findings, and structured findings on the blocked mutation error"
 description: "From GH-1816 (filed for pm-memory, unbraind/pm-memory#58). scanMutationSecrets returns SecretGuardFinding.path, which by contract repeats ordinary property names as written (only a flagged name becomes the positional placeholder [key <n>], pm-x07qz2). A property name can therefore equal a value another rule flags, so path is unsafe in a user-facing refusal. A scan of JSON text reports only the containing field, not the nested member. In block mode, evaluateMutationGuard throws mutation_secret_guard_blocked whose context carries only the rule summary in the message (src/sdk/mutation-guard.ts), with no structured findings, so extension command adapters must parse the message."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[5]: extensions,"gh:1816",mutation-guard,sdk,secret-guard
 created_at: "2026-12-04T21:49:42.108Z"
-updated_at: "2026-12-04T21:49:42.108Z"
+updated_at: "2026-12-05T03:07:34.746Z"
+closed_at: "2026-12-05T03:07:31.960Z"
+completed_at: "2026-12-05T03:07:31.960Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "Each SecretGuardFinding gains a value-free location (member ordinals and array indices only, never a property name or value), nested for assignments found in JSON text and decoded JSON strings when the structure parses, falling back to the containing field for mixed text; rule ids and the existing path contract are unchanged; the mutation_secret_guard_blocked error carries the same safe projection (rule id plus value-free location per finding) as typed context fields; a spec proves no projected field contains any property name or flagged value from the payload"
@@ -14,9 +16,37 @@ parent: pm-doxj
 risk: medium
 confidence: medium
 severity: medium
+resolution: "scanMutationSecrets takes an options argument; with locations set each finding carries a location built from member positions, array indices and a JSON marker, nested into JSON text and decoded JSON strings when they parse and left at the containing field otherwise. mutation_secret_guard_blocked carries details.secret_guard (finding_count, bounded findings with rule and location, findings_omitted), read with readSecretGuardBlockedFindings; parseSecretGuardLocation returns typed steps. Rule ids, the path contract and a scan without the option are unchanged."
 expected_result: "A refusal can name each finding's rule and nested location without repeating any payload text, from both scanMutationSecrets and the blocked mutation error."
-actual_result: "finding.path may contain arbitrary property names, JSON text findings stop at the containing field, and the blocked error exposes rule ids only inside its message."
+actual_result: A located scan and the blocked error name each finding by rule and by positions only; a spec proves no property name or string value of the payload appears in any location or projected field; the CLI refusal prints the same details in JSON and in text.
 component: sdk/mutation-guard
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-x07qz2,related,"2026-12-04T21:49:42.108Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-05T03:06:24.911Z","harness:claude-code","Implementation record (2026-12-05).\n\nWhat changed: scanMutationSecrets takes an options argument; with locations set, each SecretGuardFinding carries a location beside its unchanged path. A location is written from structure alone: the position of a member among its object's entries, the index of an array element, and a marker for stepping into a JSON document carried in a string. No property name and no value is written into it. For a payload value it follows the payload; for a match in JSON text or in a decoded JSON string it continues inside the document down to the member, counting members as the text writes them, repeated names included; for mixed text that is not one document it stays at the containing field. A document too deep or too large to locate in never fails the scan: the location stays at the field.\n\nBlocked error: mutation_secret_guard_blocked keeps its message and now carries details.secret_guard with finding_count, a bounded list of findings (rule, location and the value-free flags of each finding, never path) and findings_omitted. The list is bounded by count and by bytes inside the error-details limits. readSecretGuardBlockedFindings reads the details from a thrown error or from one decoded from JSON; parseSecretGuardLocation turns a location into typed steps (member, element, json) and returns undefined for text the SDK did not write. evaluateMutationGuard takes a locations flag for advisory and override results.\n\nCompatibility: a scan without the option returns exactly what it returned before, pinned by a test; rule ids and the path contract are unchanged. The decoded text a match was found in is kept in a side table beside the match, never on it, so a match stays safe to print or copy.\n\nProof: tests/unit/sdk/security/secret-guard-finding-locations.spec.ts, 55 tests, including a check that no location and no projected field contains any property name or string value of the payload, and a round trip of every location a scan writes through the parser. Negative control: writing the property name into the location fails 25 of the 55. SDK surface: sdk/public-surface.json refreshed with a recorded acknowledgement; every change is an optional addition, and the snapshot classifier labels any exported signature change breaking. Docs: docs/MUTATION_INTEGRITY.md.\n"
+files[6]{path,scope,note}:
+  sdk/public-surface.json,project,acknowledged optional signature growth and seven new symbols per entrypoint
+  src/core/shared/secret-rules.ts,project,decoded source of a match kept in a side table
+  src/sdk/index.ts,project,"exports the location types, reader and parser"
+  src/sdk/mutation-guard.ts,project,"value-free locations, blocked-error projection, reader and parser"
+  src/sdk/runtime-primitives.ts,project,"exports the location types, reader and parser"
+  tests/unit/sdk/security/secret-guard-finding-locations.spec.ts,project,"locations, value-free proof, blocked details bounds, reader and parser"
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/sdk/security/secret-guard-finding-locations.spec.ts,project,"harness:claude-code","2026-12-05T02:10:41.367Z",local_mutation,fix/secret-guard-member-locations
+docs[1]{path,scope,note}:
+  docs/MUTATION_INTEGRITY.md,project,locating a finding without its value
+close_reason: Findings carry a value-free location and the blocked error carries the same projection as typed details
+contract_change:
+  api: "scanMutationSecrets, SecretGuardFinding, EvaluateMutationGuardOptions, the mutation_secret_guard_blocked error; new readSecretGuardBlockedFindings, parseSecretGuardLocation, SecretGuardLocation, SecretGuardLocationStep, SecretGuardBlockedFinding, SecretGuardBlockedDetails and ScanMutationSecretsOptions (package root and the runtime-primitives entrypoint)"
+  before: "scanMutationSecrets(payload) returned rule and path only, and path may repeat property names; a scan of JSON text stopped at the containing field; the blocked error named its rules only inside the message"
+  after: "scanMutationSecrets(payload, { locations: true }) adds a value-free location to each finding (member positions, array indices and a JSON marker, nested into JSON text when it parses); evaluateMutationGuard accepts locations for its advisory and override results; the blocked error carries details.secret_guard with finding_count, bounded findings (rule and location) and findings_omitted, read with readSecretGuardBlockedFindings; parseSecretGuardLocation returns typed steps"
+  migrate: "No change is needed: without the option a scan returns exactly what it returned before, and the blocked error keeps its code and message. Callers that enumerate the keys of SecretGuardFinding, EvaluateMutationGuardOptions or the blocked error context (exhaustive key lists, strict fixtures) add the optional location, locations and details members"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1816
+  gate_id: secret-guard-value-free-locations
+  negative_control: "tests/unit/sdk/security/secret-guard-finding-locations.spec.ts collects every property name and string value of each payload, including those of JSON documents inside strings, and expects none of them in any location or blocked-error field; writing the property name into the location in src/sdk/mutation-guard.ts fails 25 of its 55 tests"
+  local_checks[1]: node scripts/run-tests.mjs test tests/unit/sdk/security/secret-guard-finding-locations.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""
