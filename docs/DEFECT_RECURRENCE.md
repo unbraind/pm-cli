@@ -215,7 +215,7 @@ the evidence scope as the `observability_joins` check:
 | --- | --- |
 | `missing_disposition` | A completed item joins an issue and records no disposition for it. |
 | `canceled_join` | A canceled item still joins an issue without a disposition. Dropped work answers for no issue: remove the join or move it to the item that owns the issue. |
-| `missing_join` | An item created or completed from the epoch names an issue id in its title and does not join it. A canceled item is exempt. |
+| `missing_join` | An item created or completed from the epoch names an issue id in its title and does not join it. A canceled item is exempt. An item in a terminal status that records no completion time is placed by its creation alone. |
 | `invalid_join` | A stored entry is not the declared shape, or lists one issue twice. |
 | `unknown_system` | An entry names a system the policy does not declare. |
 | `invalid_issue_id` | An id is not the system prefix followed by upper-case letters and digits. |
@@ -255,8 +255,13 @@ left untouched. Each join is handled on its own, one failure does not stop the
 others, and any failure exits 1. When Sentry changed and the item write failed,
 the failure says so, and a second run records the issue as `already_resolved`.
 
-The command never dispositions a canceled item: nothing was fixed, so its issue
-stays open. It passes `--force` to `pm update` only when it is given `--force`
+The command does not disposition a canceled item: nothing was fixed, so its
+issue stays open. The status is the one read in step 2. An item that is
+canceled or reopened while the request to Sentry is under way is not seen: the
+issue is then resolved, the guarded write refuses, and the run fails and says
+that Sentry changed. Nothing is reverted. The evidence check then reports the
+join of a canceled item as `canceled_join`, and a resolved issue that fires in
+a newer release reopens by itself. It passes `--force` to `pm update` only when it is given `--force`
 itself, so item ownership is not overridden by default. A completed item whose
 join field cannot be read is listed as unreadable and fails the run, in the
 listing as well. A tracker or policy that cannot be read at all is reported as
@@ -275,7 +280,9 @@ The join never waives anything. The Sentry gate reports `blocking_claims` beside
 its blocking issues (`unjoined`, `owned_open` or `claimed_fixed`, with the item
 ids) and its verdict does not read them. A canceled item claims nothing, so an
 issue that only canceled items join reads as `unjoined`. An item whose field
-reports any read error claims nothing either. A disposition recorded before an
+reports any read error claims nothing either. Claims are read from this
+tracker for the system and id prefix its join policy declares; they say nothing
+about an issue of the same short id in another organization. A disposition recorded before an
 item was canceled stays on the item: it is the record of what was done in the
 observability system, and `canceled_join` reports only a join without one. Other SDK entry points
 for a project that wires its own system: `readObservabilityIssueJoins`,

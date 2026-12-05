@@ -394,7 +394,9 @@ function compareText(left: string, right: string): number {
 /**
  * Say who answers for each issue of one system. An item whose field reports
  * any read error claims nothing, so a damaged field can never read as a claim,
- * and neither does a canceled item: dropped work claims no fix.
+ * and neither does a canceled item: dropped work claims no fix. The canceled
+ * statuses are the caller's to name: left out, no status means dropped work
+ * and every terminal item reads as completed.
  */
 export function classifyObservabilityIssueClaims(
   items: readonly AssuranceItemRecord[],

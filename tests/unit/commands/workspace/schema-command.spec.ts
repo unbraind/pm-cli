@@ -2290,6 +2290,30 @@ describe("schema custom field commands (GH-vhbf)", () => {
     });
   }, 60_000);
 
+  it("refuses to register a field while an item file cannot be read, because its stored value was not checked (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      expect(
+        context.runCli(["create", "--title", "readable", "--type", "Task", "--description", "probe"]).code,
+      ).toBe(0);
+      // The listing skips a file it cannot read and only warns.
+      const broken = path.join(context.pmPath, "tasks", "pm-broken.toon");
+      await writeFile(broken, "id: pm-broken\ntitle: [unterminated\n", "utf8");
+
+      const refusal = schema.runSchemaAddField("reviews", { type: "array" }, { path: context.pmPath });
+      await expect(refusal).rejects.toMatchObject({ exitCode: 4 });
+      await expect(refusal).rejects.toThrow(
+        'Field "reviews" was not registered: 1 item file(s) could not be read, so their stored values were not checked: tasks/pm-broken.toon. Repair or remove them first, then register the field.',
+      );
+      const listed = await schema.runSchemaListFields({ path: context.pmPath });
+      expect(listed.counts.total).toBe(0);
+
+      await rm(broken);
+      const registered = await schema.runSchemaAddField("reviews", { type: "array" }, { path: context.pmPath });
+      expect(registered.replaced).toBe(false);
+    });
+  }, 60_000);
+
   it("refuses a type change that the stored value schema no longer fits (pm-23lmm5)", async () => {
     await withTempPmPath(async (context) => {
       const schema = await import("../../../../src/cli/commands/workspace/schema.js");

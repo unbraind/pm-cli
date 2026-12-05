@@ -1718,6 +1718,14 @@ function resolveAddFieldValueSchema(
 }
 
 const MAX_REPORTED_STORED_VIOLATIONS = 5;
+const ITEM_READ_FAILED_WARNING = "item_list_item_read_failed:";
+
+/** Name the first few of a list and count the rest. */
+function namedWithRest(entries: readonly string[]): string {
+  const shown = entries.slice(0, MAX_REPORTED_STORED_VIOLATIONS).join(", ");
+  const omitted = entries.length - MAX_REPORTED_STORED_VIOLATIONS;
+  return omitted > 0 ? `${shown} and ${omitted} more` : shown;
+}
 
 /** The parts of a definition that decide how a stored value is read. */
 function readShapeOf(definition: RuntimeFieldDefinition | undefined): string {
@@ -1750,13 +1758,25 @@ async function assertStoredValuesReadable(
     settings,
     getActiveExtensionRegistrations(),
   );
+  const scanWarnings: string[] = [];
   const items = await listAllItemMetadataLight(
     pmRoot,
     settings.item_format,
     registry.type_to_folder,
-    [],
+    scanWarnings,
     schema,
   );
+  // The listing skips an item file it cannot read. Its stored value was then
+  // not judged, so the registration cannot be called safe for it.
+  const unread = scanWarnings
+    .filter((warning) => warning.startsWith(ITEM_READ_FAILED_WARNING))
+    .map((warning) => warning.slice(ITEM_READ_FAILED_WARNING.length));
+  if (unread.length > 0) {
+    throw new PmCliError(
+      `Field "${proposed.key}" was not registered: ${unread.length} item file(s) could not be read, so their stored values were not checked: ${namedWithRest(unread)}. Repair or remove them first, then register the field.`,
+      EXIT_CODE.CONFLICT,
+    );
+  }
   const violations = items.flatMap((item) => {
     const value = (item as unknown as Record<string, unknown>)[
       proposed.metadata_key
@@ -1774,11 +1794,8 @@ async function assertStoredValuesReadable(
     }
   });
   if (violations.length === 0) return;
-  const shown = violations.slice(0, MAX_REPORTED_STORED_VIOLATIONS).join(", ");
-  const omitted = violations.length - MAX_REPORTED_STORED_VIOLATIONS;
-  const more = omitted > 0 ? ` and ${omitted} more` : "";
   throw new PmCliError(
-    `Field "${proposed.key}" as defined is not satisfied by ${violations.length} stored value(s): ${shown}${more}. Registering it would make those items unreadable. Change or unset the values first, then register the field.`,
+    `Field "${proposed.key}" as defined is not satisfied by ${violations.length} stored value(s): ${namedWithRest(violations)}. Registering it would make those items unreadable. Change or unset the values first, then register the field.`,
     EXIT_CODE.CONFLICT,
   );
 }

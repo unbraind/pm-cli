@@ -274,6 +274,19 @@ function evidenceReportForScope(scope, evidenceItems, recurrencePolicy, terminal
  * scope. The seeded negative-control item is terminal and joins an issue
  * without a disposition, so the control must fail this check too.
  */
+/**
+ * The statuses that mean dropped work. A context that names neither status
+ * list is judged by the built-in ones, and their canceled status goes with
+ * them. A context that names its own terminal statuses names its canceled
+ * ones too, or has none.
+ */
+function canceledStatusesOf(context) {
+  if (context.terminal_canceled_statuses !== undefined) {
+    return context.terminal_canceled_statuses;
+  }
+  return context.terminal_statuses === undefined ? ["canceled"] : [];
+}
+
 async function joinReportForScope(scope, evidenceItems, repositoryRoot, providedPolicy, statuses) {
   if (scope.boundaryOnly || scope.policyOnly || scope.waiverNotice) {
     return {
@@ -476,13 +489,12 @@ export async function main(argv = process.argv.slice(2), options = {}) {
     terminalStatuses,
     now,
   );
-  // A context that names no canceled statuses judges every terminal item as completed.
   const joinReport = await joinReportForScope(
     scope,
     evidenceItems,
     repositoryRoot,
     options.observabilityJoinPolicy,
-    { terminal: terminalStatuses, canceled: context.terminal_canceled_statuses },
+    { terminal: terminalStatuses, canceled: canceledStatusesOf(context) },
   );
   const recurrenceReport = recurrenceReportForScope(scope, corpus.recurrencePolicy, context);
   const advisoryReport = await advisoryWaiverReport(repositoryRoot, scope, context, terminalStatuses, now);

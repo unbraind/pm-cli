@@ -260,10 +260,17 @@ describe("defect evidence repository gate", () => {
     ]);
     expect(named.joins.pending_disposition_count).toBe(0);
 
-    // A context that names no canceled statuses judges the item as completed work.
+    // A context that names its terminal statuses and no canceled ones has none:
+    // the item is judged as completed work.
     const unnamed = await run({ items, terminal_statuses: ["closed", "canceled"] });
     expect(unnamed.joins.findings).toMatchObject([
       { item_id: "pm-sentry-dropped", kind: "missing_disposition" },
+    ]);
+    // A context that names neither list is judged by the built-in statuses,
+    // and the built-in canceled status goes with them.
+    const builtIn = await run({ items });
+    expect(builtIn.joins.findings).toMatchObject([
+      { item_id: "pm-sentry-dropped", kind: "canceled_join" },
     ]);
   });
 

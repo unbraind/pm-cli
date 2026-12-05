@@ -481,8 +481,10 @@ The claims are bounded, so a missing claim is not a statement about ownership:
   the true count of claimants and `items_open_total` the true count of those
   still being worked.
 - The cause line of the blocker issue names at most 8 blocking issues and at
-  most 3 items for each, and counts the rest. For an `owned_open` issue it names
-  only the items still being worked.
+  most 3 items for each, and counts the rest. The count is of the blocking ids
+  the verdict reports, and the verdict reports at most 25: `sentry.high` and
+  `sentry.critical` carry the true totals. For an `owned_open` issue the line
+  names only the items still being worked.
 
 The failure record keeps this summary before it clips the gate output, so a
 verdict longer than the capture bound still names its blockers.
