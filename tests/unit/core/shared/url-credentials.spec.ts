@@ -1184,6 +1184,26 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     expect(redactUrlCredentialsInText(`see ${word.replace(AT, "")} now`)).toBe(`see ${word.replace(AT, "")} now`);
   });
 
+  it("reads a document word of free text whose at sign is escaped once for each document it lies in", () => {
+    // In a document inside a document the escape's own backslash can be an escape, so the text holds
+    // no at sign in any spelling of one: only the start of an escape says a separator may be there.
+    const wrap = (text: string, times: number) =>
+      Array.from({ length: times }).reduce<string>((inner) => JSON.stringify([inner]).replaceAll("\\\\", escapeOf("\\")), text);
+    const unwrap = (text: string, times: number) => Array.from({ length: times }).reduce<string>((outer) => (JSON.parse(outer) as string[])[0]!, text);
+    const inner = `https://u:FixtureToken${AT}h.invalid`;
+    for (const times of [1, 2, 3]) {
+      const word = wrap(`["${inner}"]`, times);
+      expect(word, word).not.toMatch(/@|%40|\\u0040/iu);
+      // The platform's own parser reads the password from the word, and no longer from what is printed.
+      const read = (text: string) => new URL((JSON.parse(unwrap(text, times)) as string[])[0]!).password;
+      expect(read(word), word).toBe("FixtureToken");
+      const printed = redactUrlCredentialsInText(`see ${word} now`);
+      expect(printed, word).toBe(`see ${redactUrlCredentialsInToken(word)} now`);
+      expect(printed, word).not.toContain("FixtureToken");
+      expect(read(printed.slice(4, -4)), word).toBe("");
+    }
+  });
+
   it("ends the span of a document it does not read at an at sign spelled as a JSON escape", () => {
     // The document at the depth bound is not decoded, so its escape is the only spelling of the separator in its text.
     const escaped = `{"url":"https://u:FixtureToken${AT}h.invalid/x"}`;

@@ -255,7 +255,10 @@ registry prefix on the key. The prefix may be a private registry's whole host
 and path: up to 256 characters (UTF-16 code units) may precede the key word inside the quoted
 key, and a key with such a prefix is judged exactly as the bare key is, so a
 literal with a blank in it counts under either. In text the key is matched
-as written, so a key spelled with a JSON escape is not read. It reports a
+as written, so a key spelled with a JSON escape is not read. A quoted key is
+read before either separator, so an `.npmrc` line that quotes its key and
+its value, which npm reads as the same assignment, reports as a member does;
+a quoted key before an unquoted value is not read. It reports a
 literal of any length and stays
 silent for an empty string and for a value made only of references (a
 `${NAME}`, `$NAME`, `$(command)` or `<placeholder>` spelling, with or

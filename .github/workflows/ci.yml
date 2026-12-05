@@ -816,7 +816,10 @@ jobs:
       #     must not depend on Windows unlinking an open SQLite file (GH-1190),
       # (9) static extension inventory classification of unreadable paths, and
       # (10) rendered recovery arguments executed through real cmd.exe and pwsh
-      #      (pm-kjoudp, GH-1774).
+      #      (pm-kjoudp, GH-1774), and
+      # (11) the package test harness, which hands a handler the tracker root
+      #      resolved as native dispatch resolves it, and row selectors read
+      #      through the platform's own jq and its line endings (pm-p06vwx).
       # The non-script guards (cli-main-errors, runtime-schema-path-win32,
       # static-extension-inventory) and the harness contract test stay pinned;
       # the full tests/unit/scripts/
@@ -902,6 +905,15 @@ jobs:
         env:
           PM_RUN_TESTS_SKIP_BUILD: "1"
         run: node scripts/run-tests.mjs test -- tests/unit/core/store/settings-store.spec.ts tests/unit/sdk/transactions/settings-preview.spec.ts tests/unit/sdk/transactions/preview-snapshot.spec.ts tests/unit/sdk/pagination.spec.ts tests/unit/commands/query/search-command.spec.ts tests/unit/packages/beads-command.spec.ts tests/unit/regressions/actionable-get-receipts.spec.ts
+
+      # pm-p06vwx: a spec that expects the POSIX spelling of a root the harness
+      # resolves natively, or splits jq output on a line feed alone, passes
+      # everywhere but here.
+      - name: Verify the package test harness and row selectors on Windows
+        if: matrix.cohort == 'native'
+        env:
+          PM_RUN_TESTS_SKIP_BUILD: "1"
+        run: node scripts/run-tests.mjs test -- tests/unit/sdk/sdk-index.spec.ts tests/unit/sdk/extension/harness-parity.spec.ts tests/integration/read-row-selector.integration.spec.ts
 
       # The packed-npm-extension install path exercises the Windows `.cmd` npm
       # spawn + tar extraction + hosted-SDK junction class that only the Node 24

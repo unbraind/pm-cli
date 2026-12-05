@@ -2091,7 +2091,9 @@ console.log(JSON.stringify(payload));`,
 
     // A clean run forwards args/options/pmRoot and merges agent-safe global
     // defaults (json+quiet+noPager) with the caller's override. A root without a
-    // global path runs as `pm --path <root>` does, so context.global names it.
+    // global path runs as `pm --path <root>` does, so context.global names it
+    // as given, and the handler's root is that path resolved as native dispatch
+    // resolves it: the same spelling on POSIX, a drive-qualified one on Windows.
     const result = await runRegisteredCommandForTest(activation.commands, {
       command: "greet hello",
       args: ["alice"],
@@ -2105,7 +2107,7 @@ console.log(JSON.stringify(payload));`,
         args: ["alice"],
         options: { loud: true },
         global: { json: true, quiet: false, noPager: true, path: "/tmp/example-root" },
-        pmRoot: "/tmp/example-root",
+        pmRoot: path.resolve("/tmp/example-root"),
       },
     ]);
 
@@ -2173,7 +2175,8 @@ console.log(JSON.stringify(payload));`,
 
     // The importer name is resolved case-insensitively, the `"<name> import"`
     // command path is derived internally, and args/options/pmRoot are forwarded
-    // while agent-safe global defaults merge with the caller override.
+    // (the root resolved as native dispatch resolves it) while agent-safe
+    // global defaults merge with the caller override.
     const result = await runRegisteredImporterForTest(activation, {
       importer: "CSV",
       args: ["source.csv"],
@@ -2183,7 +2186,7 @@ console.log(JSON.stringify(payload));`,
     });
     expect(result).toEqual({
       handled: true,
-      result: { registration: "csv", action: "import", rows: 3, first: "source.csv", quiet: false, pmRoot: "/tmp/import-root" },
+      result: { registration: "csv", action: "import", rows: 3, first: "source.csv", quiet: false, pmRoot: path.resolve("/tmp/import-root") },
       warnings: [],
     });
 

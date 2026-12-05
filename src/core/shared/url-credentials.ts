@@ -589,10 +589,17 @@ function jsonLiteralSpans(written: string, depth: number, registering: boolean):
  * conservative reading, exactly as before, and so does a string nested more
  * than {@link JSON_DOCUMENT_DEPTH} documents deep, from its own start.
  */
+/**
+ * How a JSON string starts an escape that can spell the separator, which only
+ * the decoded reading sees. A document inside a document can spell the
+ * escape's own backslash this way too, so the start of any such escape is the
+ * one sign every depth shares.
+ */
+const JSON_UNICODE_ESCAPE = "\\u";
+
 function tokenSpans(token: string, depth = 0, registering = false): CredentialSpan[] {
-  // A JSON string can also spell the separator as a `\u` escape, which only the decoded reading sees.
   const separatorWritten = AT_OR_ENCODED_AT.test(token);
-  if (!separatorWritten && !token.includes("\\u")) return [];
+  if (!separatorWritten && !token.includes(JSON_UNICODE_ESCAPE)) return [];
   const valueStart = INLINE_OPTION_PREFIX.exec(token)?.[0].length ?? 0;
   const value = valueStart === 0 ? token : token.slice(valueStart);
   const literals = depth < JSON_DOCUMENT_DEPTH ? jsonStringLiterals(value) : undefined;
@@ -1374,16 +1381,12 @@ export function redactUrlCredentialsInText(text: string): string {
   return invocation.carried ? redactUrlUserinfoInText(removeRegisteredFragments(urlRedacted, invocation)) : urlRedacted;
 }
 
-/**
- * An at sign as free text can hold one: written, percent-encoded, or spelled
- * as the JSON escape that a word which is a document carries. The token rule
- * reads that escape, so text whose only at sign is one must reach it.
- */
-const AT_IN_TEXT = /@|%\^?40|\\u[0]040/iu;
-
 /** Apply the URL userinfo rules (spaced userinfo, then each word's token rule) to free text. */
 function redactUrlUserinfoInText(text: string): string {
-  return AT_IN_TEXT.test(text) ? redactSpacedUserinfo(text).replaceAll(/\S+/gu, redactUrlCredentialsInToken) : text;
+  // The sign the token rule itself asks for, so every word it would read reaches it: a word that is a
+  // document can spell its separator through escapes, at any depth.
+  const mayHoldSeparator = AT_OR_ENCODED_AT.test(text) || text.includes(JSON_UNICODE_ESCAPE);
+  return mayHoldSeparator ? redactSpacedUserinfo(text).replaceAll(/\S+/gu, redactUrlCredentialsInToken) : text;
 }
 
 /** Test-only access to the position-keeping escape neutralization (GH-1774). */
