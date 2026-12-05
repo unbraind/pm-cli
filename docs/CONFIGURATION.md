@@ -470,8 +470,12 @@ exactly as when it is the whole argument
 tracker record excluded from npm). The colon between a key and its value is JSON structure,
 so `{"note":"see @scope/pkg"}` is kept and registers nothing, while a
 credential URL inside any one string still loses its userinfo, also when an
-escape spells its `:` or `@`. Any other argument, and an identity value
-always, keeps the one conservative span. The CLI also
+escape spells its `:` or `@`. A string that is itself a JSON document is
+read the same way, up to four documents deep, and a string that starts a
+scheme-relative URL (`//token@host/path`) is judged as an `https:` URL, so
+its userinfo is removed although it has no scheme of its own. Any other
+argument, and an identity value always, keeps the one conservative span. The
+CLI also
 registers each secret of the running invocation, including its shell and
 JSON escaping. Any echoed run that shares a six-character fragment with one
 of them is removed, so a split, truncated or re-cased echo exposes at most

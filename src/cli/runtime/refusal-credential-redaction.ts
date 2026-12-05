@@ -14,6 +14,7 @@ import {
   redactUrlCredentialsInText,
   redactUrlCredentialsInToken,
 } from "../../sdk/command-line.js";
+import { readFixedErrorDetail } from "../../sdk/errors.js";
 
 /** Context and envelope fields holding one argv token per entry. */
 const ARGV_TOKEN_FIELDS: ReadonlySet<string> = new Set([
@@ -66,6 +67,30 @@ interface RedactionPass {
   changed: boolean;
   /** This module's own credential steps for the guidance being redacted, left intact and never repeated. */
   ownSteps: ReadonlySet<string>;
+  /** Producer diagnostics that hold fixed contract data only, each mapped to the validated copy printed in its place. */
+  fixed: ReadonlyMap<unknown, unknown>;
+}
+
+/**
+ * The producer diagnostics of one refusal that are fixed contract data, each
+ * mapped to the copy its registered reader rebuilt from published fields
+ * alone (for the secret guard's blocked-mutation findings: rule ids,
+ * positional locations, flags and counts). Like `code`, such data never
+ * echoes caller input, and a secret's fragments must not rewrite it: a
+ * registered secret that spells `location`, or part of the key
+ * `secret_guard`, would otherwise rename the field a client reads (GH-1816).
+ * Anything else under `details` stays arbitrary producer data.
+ */
+function fixedDiagnostics(guidance: object): Map<unknown, unknown> {
+  const fixed = new Map<unknown, unknown>();
+  const { code, details } = guidance as { code?: unknown; details?: unknown };
+  if (typeof details !== "object" || details === null) return fixed;
+  for (const [key, entry] of Object.entries(details)) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const rebuilt = readFixedErrorDetail(key, code, entry);
+    if (rebuilt !== undefined) fixed.set(entry, rebuilt);
+  }
+  return fixed;
 }
 
 /**
@@ -131,6 +156,12 @@ function redactValue(value: unknown, pass: RedactionPass, tokenField: boolean, p
       copy[key] = entry;
       continue;
     }
+    const fixed = pass.fixed.get(entry);
+    if (fixed !== undefined) {
+      // Fixed contract data keeps its own key and its validated fields.
+      copy[key] = fixed;
+      continue;
+    }
     const safeKey = position === "producer" ? redactKey(key, copy, pass) : key;
     copy[safeKey] = redactValue(entry, pass, tokenField || ARGV_TOKEN_FIELDS.has(key), childPosition(position, key));
   }
@@ -154,7 +185,7 @@ export function redactGuidanceCredentials<
   const rejected = guidance.urlCredentialsRejected;
   const leadingStep = rejected === undefined ? RESTORE_CREDENTIALS_STEP : rejectedCredentialsStep(rejected.source);
   const ownSteps = new Set([RESTORE_CREDENTIALS_STEP, leadingStep]);
-  const pass: RedactionPass = { copies: new Map(), changed: false, ownSteps };
+  const pass: RedactionPass = { copies: new Map(), changed: false, ownSteps, fixed: fixedDiagnostics(guidance) };
   const safe = redactValue(guidance, pass, false, "schema") as T;
   if (!pass.changed && !invocationCarriesUrlCredentials()) return guidance;
   if (safe.recovery) safe.recovery = { ...safe.recovery, suggested_retry: undefined, suggested_retry_args: undefined };

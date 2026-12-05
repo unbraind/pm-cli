@@ -818,6 +818,66 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     expect(counts.hiddenWhole).toBeLessThan(counts.secrets);
   });
 
+  it.each([
+    ["under a key", '{"url":"//fixtureToken@host.invalid/repo"}', '{"url":"//[redacted]@host.invalid/repo"}'],
+    ["in an array", '["//fixtureToken@host.invalid/repo"]', '["//[redacted]@host.invalid/repo"]'],
+    ["with a password", '["//user:fixtureToken@host.invalid/x"]', '["//[redacted]@host.invalid/x"]'],
+    ["with escaped slashes", String.raw`["\/\/fixtureToken@host.invalid"]`, String.raw`["\/\/[redacted]@host.invalid"]`],
+  ])("removes the userinfo of a scheme-relative URL %s", (_case, token, expected) => {
+    // Such a string has no scheme colon of its own; before, the member's colon paired with its at sign.
+    expect(redactUrlCredentialsInToken(token)).toBe(expected);
+    expect(redactUrlCredentialsInToken(expected)).toBe(expected);
+    expect(() => JSON.parse(expected)).not.toThrow();
+    expect(echo([token], "echo fixtureToken")).toBe("echo [redacted]");
+  });
+
+  it.each([
+    ["a comment", '{"x":"// see docs @bob"}'],
+    ["a comment naming a directive", '["// @ts-expect-error next line"]'],
+    ["a public scoped-package path", '{"u":"//registry.invalid/package/@scope/name"}'],
+    ["an empty authority", '["//@scope/pkg"]'],
+  ])("keeps %s, which only starts with two slashes", (_case, token) => {
+    expect(redactUrlCredentialsInToken(token)).toBe(token);
+    runWithUrlCredentialInvocation([token], () => expect(invocationCarriesUrlCredentials()).toBe(false));
+  });
+
+  it("reads a string that is itself a JSON document one string at a time", () => {
+    const inner = JSON.stringify({ note: "see @scope/pkg", when: "09:30" });
+    const publicToken = JSON.stringify([inner, { deeper: JSON.stringify([inner]) }]);
+    expect(redactUrlCredentialsInToken(publicToken)).toBe(publicToken);
+    runWithUrlCredentialInvocation([publicToken], () => expect(invocationCarriesUrlCredentials()).toBe(false));
+    // A credential two documents deep loses its userinfo, and every level is still valid JSON.
+    const url = "https://u:SECRET1@h.invalid/x";
+    const secretToken = JSON.stringify({ outer: JSON.stringify({ note: "see @scope/pkg", url }) });
+    const redacted = redactUrlCredentialsInToken(secretToken);
+    expect(JSON.parse((JSON.parse(redacted) as { outer: string }).outer)).toEqual({ note: "see @scope/pkg", url: "https://[redacted]@h.invalid/x" });
+    expect(redactUrlCredentialsInToken(redacted)).toBe(redacted);
+    for (const text of ["echo SECRET1", "echo secret1", "see @scope/pkg at 09:30"]) expect(echo([secretToken], text)).toBe(echo([url], text));
+    // Past the depth bound a string keeps its one conservative span, so nesting cannot hide a credential.
+    let deep = JSON.stringify({ note: "see", url });
+    for (let level = 0; level < 8; level += 1) deep = JSON.stringify([deep]);
+    expect(redactUrlCredentialsInToken(deep)).not.toContain("SECRET1");
+    expect(() => JSON.parse(redactUrlCredentialsInToken(deep))).not.toThrow();
+  });
+
+  it("registers an escaped secret as it decodes and as it is written", () => {
+    const token = `["https://u:abc${escapeOf("d")}ef@h"]`;
+    expect(echo([token], "echo abcdef")).toBe("echo [redacted]");
+    expect(echo([token], "echo abcdef")).toBe(echo(["https://u:abcdef@h"], "echo abcdef"));
+    expect(echo([token], `raw abc${escapeOf("d")}ef`)).toBe("raw [redacted]");
+  });
+
+  it("matches many short secrets in one read of an echo", () => {
+    // Each password holds a blank and is shorter than a fragment, so it is matched whole.
+    const urls = Array.from({ length: 4_000 }, (_unused, index) => `https://u: ${String(index).padStart(4, "0")}@h.invalid`);
+    const text = `${"plain words here. ".repeat(12_000)}pin 0042 end`;
+    const started = performance.now();
+    const redacted = echo([JSON.stringify(urls)], text);
+    expect(performance.now() - started).toBeLessThan(3_000);
+    expect(redacted.endsWith("pin[redacted] end")).toBe(true);
+    expect(redacted.startsWith("plain words here. plain words here. ")).toBe(true);
+  });
+
   it("stays linear over many strings and falls back when a document cannot be parsed", () => {
     const many = `[${Array.from({ length: 20_000 }, (_unused, index) => `"n${index} @scope/pkg ${String.raw`\n`} https://u:fake@h"`).join(",")}]`;
     const started = performance.now();

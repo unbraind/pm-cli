@@ -22,7 +22,8 @@ import {
 } from "../core/shared/secret-rules.js";
 export type { SecretNormalizationKind } from "../core/shared/secret-rules.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
-import { PmCliError, type PmCliErrorContext, type PmCliErrorDetailValue } from "../core/shared/errors.js";
+import { PmCliError, type PmCliErrorDetailValue } from "../core/shared/errors.js";
+import { registerFixedErrorDetail } from "../core/shared/error-details.js";
 
 /** Configurable handling mode for credential-shaped mutation content. */
 export type SecretGuardMode = "off" | "advise" | "block";
@@ -548,8 +549,12 @@ function createTextLocator(leaf: string): (match: SecretRuleMatch) => string {
       documents.set(text, document);
     }
     if (!document) return "";
-    const here = `<json>${jsonLocationAt(text, match.index)}`;
     const decoded = secretMatchDecodedSource(match);
+    // A match revealed only by normalization (an encoded home path) knows its line, not its offset, so it
+    // could name a neighbouring member: it keeps the location of the string that holds it. A match that
+    // merged such provenance into an exact one is kept there too, which is coarser and never wrong.
+    if (decoded === undefined && (match.normalizations?.length ?? 0) > 0) return "";
+    const here = `<json>${jsonLocationAt(text, match.index)}`;
     return decoded === undefined ? here : `${here}${locateIn(decoded.text, decoded.match)}`;
   };
   return (match) => locateIn(leaf, match);
@@ -800,33 +805,100 @@ function blockedDetails(located: readonly SecretGuardFinding[]): SecretGuardBloc
 
 /** Whether a value is a non-negative integer, as a count is. */
 function isCount(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-/** Whether a decoded value has the shape of {@link SecretGuardBlockedDetails}: counts, and findings that each name a rule and a location. */
-function isBlockedDetails(value: unknown): value is SecretGuardBlockedDetails {
-  if (typeof value !== "object" || value === null) return false;
-  const { finding_count: count, findings, findings_omitted: omitted } = value as Partial<SecretGuardBlockedDetails>;
-  return isCount(count) && isCount(omitted) && Array.isArray(findings) && findings.every((finding: unknown) =>
-    typeof finding === "object" && finding !== null
-    && typeof (finding as SecretGuardBlockedFinding).rule === "string"
-    && typeof (finding as SecretGuardBlockedFinding).location === "string");
+/** Every rule id a finding may name. */
+const SECRET_GUARD_RULE_IDS: ReadonlySet<string> = new Set(SECRET_RULES.map((rule) => rule.mutationRule));
+/** Every transformation a finding's provenance may name. */
+const NORMALIZATION_KINDS: ReadonlySet<string> = new Set<SecretNormalizationKind>(["percent_decode", "json_unescape", "unicode_fold"]);
+
+/** Whether a decoded flag is absent or the one value it may take. */
+function isFlag(value: unknown): value is true | undefined {
+  return value === undefined || value === true;
+}
+
+/**
+ * One decoded finding rebuilt from its published fields alone, or undefined
+ * when any of them is not of the published shape: a known rule id, a location
+ * this SDK writes, and provenance flags from their closed sets. Any other
+ * field the decoded object carries (a path, a name, a value) is left behind.
+ */
+function readBlockedFinding(value: unknown): SecretGuardBlockedFinding | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { rule, location, property_name: propertyName, normalizations, normalization_incomplete: incomplete } = value as Record<string, unknown>;
+  if (typeof rule !== "string" || !SECRET_GUARD_RULE_IDS.has(rule)) return undefined;
+  if (typeof location !== "string" || parseSecretGuardLocation(location) === undefined) return undefined;
+  if (!isFlag(propertyName) || !isFlag(incomplete)) return undefined;
+  const kinds = normalizations === undefined ? undefined : readNormalizationKinds(normalizations);
+  if (kinds === null) return undefined;
+  return {
+    rule: rule as SecretGuardRule,
+    ...(propertyName ? { property_name: true as const } : {}),
+    ...(kinds ? { normalizations: kinds } : {}),
+    ...(incomplete ? { normalization_incomplete: true as const } : {}),
+    location,
+  };
+}
+
+/** A decoded provenance list copied when every entry is a known transformation, else null. */
+function readNormalizationKinds(value: unknown): SecretNormalizationKind[] | null {
+  if (!Array.isArray(value) || !value.every((kind: unknown) => typeof kind === "string" && NORMALIZATION_KINDS.has(kind))) return null;
+  return [...(value as SecretNormalizationKind[])];
+}
+
+/**
+ * Rebuild {@link SecretGuardBlockedDetails} from a decoded value, keeping only
+ * what the published shape allows: counts that add up, and findings that each
+ * pass {@link readBlockedFinding}. Undefined for any other value. The result
+ * holds rule ids, positional locations, flags and counts only, so it is safe
+ * to print wherever the value came from.
+ */
+function readSecretGuardBlockedDetails(value: unknown): SecretGuardBlockedDetails | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { finding_count: count, findings: listed, findings_omitted: omitted } = value as Record<string, unknown>;
+  if (!isCount(count) || !isCount(omitted) || !Array.isArray(listed) || listed.length + omitted !== count) return undefined;
+  const findings: SecretGuardBlockedFinding[] = [];
+  for (const entry of listed as unknown[]) {
+    const finding = readBlockedFinding(entry);
+    if (finding === undefined) return undefined;
+    findings.push(finding);
+  }
+  return { finding_count: count, findings, findings_omitted: omitted };
+}
+
+// The blocked diagnostics are fixed contract data, so a host that redacts producer details prints the rebuilt
+// copy: a secret's fragments can then never rename `location` or rewrite a rule id.
+registerFixedErrorDetail("secret_guard", (code, value) =>
+  (code === SECRET_GUARD_BLOCKED_CODE ? (readSecretGuardBlockedDetails(value) as unknown as PmCliErrorDetailValue | undefined) : undefined));
+
+/** A decoded value's own property, read only from an object. */
+function memberOf(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
 }
 
 /**
  * Read the value-free findings a `mutation_secret_guard_blocked` error
  * carries, so a command adapter can report each finding's rule and location
  * without parsing the message or repeating a property name (GH-1816). Accepts
- * the thrown error, or one decoded from JSON with its `context`. Undefined for
- * any other error, and when the diagnostics are absent (an error from an
- * older host) or not of the published shape.
+ * the thrown error (or one decoded from JSON with its `context`), the CLI's
+ * parsed `--json` refusal, which holds `code` and `details` at its top level,
+ * and an MCP error result or its `structuredContent`, which holds that
+ * context under `details`. The findings are rebuilt from their published
+ * fields ({@link readSecretGuardBlockedDetails}), so nothing else a decoded
+ * error carries is returned. Undefined for any other error, and when the
+ * diagnostics are absent (an error from an older host) or not of the
+ * published shape.
  */
 export function readSecretGuardBlockedFindings(error: unknown): SecretGuardBlockedDetails | undefined {
-  if (typeof error !== "object" || error === null) return undefined;
-  const context = (error as { context?: PmCliErrorContext | null }).context;
-  if (typeof context !== "object" || context === null || context.code !== SECRET_GUARD_BLOCKED_CODE) return undefined;
-  const blocked: unknown = context.details?.secret_guard;
-  return isBlockedDetails(blocked) ? blocked : undefined;
+  const structured = memberOf(error, "structuredContent");
+  // The thrown error, the CLI envelope, MCP structured content and an MCP result, in that order.
+  for (const context of [memberOf(error, "context"), error, memberOf(error, "details"), memberOf(structured, "details")]) {
+    if (memberOf(context, "code") !== SECRET_GUARD_BLOCKED_CODE) continue;
+    const blocked = readSecretGuardBlockedDetails(memberOf(memberOf(context, "details"), "secret_guard"));
+    if (blocked !== undefined) return blocked;
+  }
+  return undefined;
 }
 
 /** One segment of a location after its root: a positional member, an array index or a JSON document. */
@@ -846,6 +918,9 @@ export function parseSecretGuardLocation(location: SecretGuardLocation): SecretG
     segment.lastIndex = index;
     const match = segment.exec(location);
     if (match === null) return undefined;
+    const written = match[1] ?? match[2];
+    // A position a number cannot hold exactly would name another member.
+    if (written !== undefined && !Number.isSafeInteger(Number(written))) return undefined;
     if (match[1] !== undefined) steps.push({ kind: "member", position: Number(match[1]) });
     else if (match[2] !== undefined) steps.push({ kind: "element", index: Number(match[2]) });
     else steps.push({ kind: "json" });

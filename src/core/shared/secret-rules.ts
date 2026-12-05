@@ -182,6 +182,12 @@ export interface SecretStructuredSpelling {
    * reference (`"${NAME}"`) spells nothing.
    */
   minimumLiteralLength?: number;
+  /**
+   * Longest text that may precede the key word inside one quoted key, for a
+   * key that is normally written after a long prefix (npm writes its
+   * auth-token key after the registry URL). The default is 64 characters.
+   */
+  keyPrefixBound?: number;
 }
 
 /**
@@ -418,6 +424,8 @@ const HIGH_ENTROPY_VALUE = /["']?([A-Za-z0-9+/=_-]{24,})/;
 // shape to recognize, so any literal counts, even one character; an empty
 // string and a value that is only a reference (`${NPM_TOKEN}`) spell nothing.
 const NPM_AUTH_KEYS = "_authToken";
+// npm writes the key after the registry it belongs to, host and path included, so the key may sit far into its quoted name.
+const NPM_AUTH_KEY_PREFIX_BOUND = 256;
 // The quote is read outside the capture, so the body is data and only its
 // references expand; the body ends at its closing quote or the line's end.
 const NPM_AUTH_MEMBER_VALUE = String.raw`["']((?<=")[^"\r\n]+|(?<=')[^'\r\n]+)`;
@@ -444,7 +452,7 @@ export const SECRET_RULES = [
   {
     name: "npm-auth-token-assignment", mutationRule: "npm_auth_token_assignment", category: "credential",
     regex: /_authToken\s*=\s*\S+/g,
-    structured: { keys: NPM_AUTH_KEYS, value: NPM_AUTH_MEMBER_VALUE, scalar: true, minimumLiteralLength: 1 },
+    structured: { keys: NPM_AUTH_KEYS, value: NPM_AUTH_MEMBER_VALUE, scalar: true, minimumLiteralLength: 1, keyPrefixBound: NPM_AUTH_KEY_PREFIX_BOUND },
   },
   { name: "sentry-user-token", mutationRule: "sentry_user_token", category: "credential", regex: /\bsntryu_[A-Za-z0-9]{20,}\b/g },
   { name: "sentry-org-token", mutationRule: "sentry_org_token", category: "credential", regex: /\bsntrys_[A-Za-z0-9_-]{20,}\b/g },
@@ -1740,7 +1748,7 @@ interface DecodedLiteral {
   /** Offset after the last data character, before the closing delimiter when there is one. */
   bodyEnd: number;
 }
-/** Longest prefix scanned back to the opening quote of a prefixed quoted key. */
+/** Longest prefix scanned back to the opening quote of a prefixed quoted key, unless the spelling declares its own bound. */
 const MAX_KEY_PREFIX = 64;
 
 /**
@@ -1749,11 +1757,11 @@ const MAX_KEY_PREFIX = 64;
  * `"reset-password"`), and `malformed` for a closing quote with no opening
  * quote on the same line within a bounded prefix.
  */
-function keyShape(content: string, index: number, quote: string): "exact" | "prefixed" | "malformed" {
+function keyShape(content: string, index: number, quote: string, prefixBound = MAX_KEY_PREFIX): "exact" | "prefixed" | "malformed" {
   const previous = content[index - 1];
   if (!quote) return previous !== undefined && /[\p{L}\p{N}_.-]/u.test(previous) ? "prefixed" : "exact";
   if (previous === quote) return "exact";
-  const floor = Math.max(0, index - MAX_KEY_PREFIX);
+  const floor = Math.max(0, index - prefixBound);
   for (let cursor = index - 1; cursor >= floor; cursor -= 1) {
     const character = content[cursor];
     if (character === quote) return "prefixed";
@@ -2588,7 +2596,7 @@ export function structuredKeyShape(rule: SecretRule, name: string): "exact" | "p
   key.lastIndex = 0;
   for (let match = key.exec(content); match; match = key.exec(content)) {
     if (match.index + match[0].length !== content.length) continue;
-    const shape = keyShape(content, match.index, match[1]);
+    const shape = keyShape(content, match.index, match[1], rule.structured.keyPrefixBound);
     if (shape !== "malformed") return shape;
   }
   return undefined;
@@ -2628,6 +2636,8 @@ function structuredSpelling(value: string | number | bigint): string | undefined
  */
 export function acceptsStructuredValue(rule: SecretRule, value: string | number | bigint, compact: boolean): boolean {
   if (!rule.structured) return false;
+  // A scalar spelling names a quoted string, so a number under its key is never serialized or judged.
+  if (rule.structured.scalar && typeof value !== "string") return false;
   const content = structuredSpelling(value);
   if (content === undefined) return false;
   // A serialized payload string is complete data, so it is always judged as
@@ -2873,7 +2883,7 @@ function* findStructuredSpellingMatches(
   const bodies = new Map<number, EnclosingStrings>();
   for (let match = key.exec(content); match; match = key.exec(content)) {
     const quote = match[1];
-    const shape = keyShape(content, match.index, quote);
+    const shape = keyShape(content, match.index, quote, spelling.keyPrefixBound);
     if (shape === "malformed") continue;
     const compact = shape === "prefixed";
     const accepts = judge.accepts(compact);

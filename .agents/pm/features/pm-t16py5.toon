@@ -1,0 +1,20 @@
+id: pm-t16py5
+title: Secret guard locations inside JSON text stop at the member for a credential-named container and at the field for a match found only after decoding
+description: "Found in the review of PR #1819, on the branch that closes pm-gh1816. A finding's location is value-free and exact for a payload object, but two cases inside JSON text stop at a coarser place. First, when JSON text holds a credential-named member whose value is an object or array, the text rule matches at the key that names the container, so the location ends at that member (the field, the JSON marker, then the member), while the same structure given as a payload object is located at the leaf under it. Second, a match that only a decoding step reveals (a percent-encoded home path, for example) is known by its line and not by its offset inside the document, so it keeps the location of the string that holds it and names no member of the document at all. Both are documented in the mutation integrity guide and are never wrong, only coarse: a client that marks the finding in an editor highlights the whole container or the whole field. Closing the gap means carrying an exact decoded offset for normalized matches, and letting the text locator step from a container match to the leaf that the payload walk would report."
+type: Feature
+status: open
+priority: 3
+tags[4]: mutation-guard,sdk,secret-guard,ux
+created_at: "2026-12-05T03:53:03.496Z"
+updated_at: "2026-12-05T03:53:03.496Z"
+author: "harness:claude-code"
+estimated_minutes: 150
+acceptance_criteria: "JSON text with a credential-named member whose value is an object or array locates each finding at the same leaf that the parsed payload reports; A match found only after a decoding step inside a JSON document is located at the member that holds it, proven for a percent-encoded home path in a multi-line and in a single-line document; No location names a property or a value, and a document too deep or too large to parse still keeps the containing field; Scan time for a 20,000-element document stays within the existing spec bound"
+parent: pm-doxj
+risk: low
+confidence: medium
+expected_result: A finding inside JSON text has the same location as the same finding in the parsed payload
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1816,discovered_from,"2026-12-05T03:53:03.496Z","harness:claude-code","cli:create:dep",detected
+  pm-jmwwuj,related,"2026-12-05T03:53:03.496Z","harness:claude-code","cli:create:dep",detected
+body: ""

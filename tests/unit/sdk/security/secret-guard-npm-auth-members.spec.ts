@@ -99,6 +99,26 @@ describe("npm_auth_token_assignment under a JSON member key (pm-gh1817)", () => 
     expect(reports({ [SCOPED_KEY]: "not a token" })).toBe(false);
   });
 
+  it("reads the key after a long registry prefix, in text and in a payload", () => {
+    // A private registry's key carries its host and path, which is longer than other rules allow before a key word.
+    const registryKey = `//packages.example.invalid/artifactory/api/npm/my-private-npm-registry/:${KEY}`;
+    expect(registryKey.length - KEY.length).toBeGreaterThan(64);
+    expect(reports(member('"x"', registryKey))).toBe(true);
+    expect(reports({ [registryKey]: "x" })).toBe(true);
+    expect(reports(member('""', registryKey))).toBe(false);
+    expect(reports({ [registryKey]: REFERENCE })).toBe(false);
+    // The bound is on the text before the key word inside one quoted key.
+    const beyond = `${"x".repeat(300)}/:${KEY}`;
+    expect(reports(member('"x"', beyond))).toBe(false);
+    expect(reports({ [beyond]: "x" })).toBe(false);
+  });
+
+  it("never judges a number under the key", () => {
+    for (const value of [10n ** 4096n, 12_345_678_901_234_567_890n, 123_456_789, Number.NaN]) {
+      expect(scanMutationSecrets({ [KEY]: value })).toEqual([]);
+    }
+  });
+
   it("needs the key at a word boundary and a separator after it", () => {
     expect(reports(member('"x"', `npm${KEY}`))).toBe(false);
     expect(reports({ [`npm${KEY}`]: "x" })).toBe(false);

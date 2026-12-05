@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[5]: extensions,"gh:1816",mutation-guard,sdk,secret-guard
 created_at: "2026-12-04T21:49:42.108Z"
-updated_at: "2026-12-05T03:07:34.746Z"
+updated_at: "2026-12-05T03:53:53.427Z"
 closed_at: "2026-12-05T03:07:31.960Z"
 completed_at: "2026-12-05T03:07:31.960Z"
 author: "harness:claude-code"
@@ -20,26 +20,48 @@ resolution: "scanMutationSecrets takes an options argument; with locations set e
 expected_result: "A refusal can name each finding's rule and nested location without repeating any payload text, from both scanMutationSecrets and the blocked mutation error."
 actual_result: A located scan and the blocked error name each finding by rule and by positions only; a spec proves no property name or string value of the payload appears in any location or projected field; the CLI refusal prints the same details in JSON and in text.
 component: sdk/mutation-guard
-dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-x07qz2,related,"2026-12-04T21:49:42.108Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+  pm-jmwwuj,related,"2026-12-05T03:53:13.694Z","harness:claude-code","cli:update:dep",detected
+  pm-t16py5,related,"2026-12-05T03:53:13.694Z","harness:claude-code","cli:update:dep",detected
+comments[2]{created_at,author,text}:
   "2026-12-05T03:06:24.911Z","harness:claude-code","Implementation record (2026-12-05).\n\nWhat changed: scanMutationSecrets takes an options argument; with locations set, each SecretGuardFinding carries a location beside its unchanged path. A location is written from structure alone: the position of a member among its object's entries, the index of an array element, and a marker for stepping into a JSON document carried in a string. No property name and no value is written into it. For a payload value it follows the payload; for a match in JSON text or in a decoded JSON string it continues inside the document down to the member, counting members as the text writes them, repeated names included; for mixed text that is not one document it stays at the containing field. A document too deep or too large to locate in never fails the scan: the location stays at the field.\n\nBlocked error: mutation_secret_guard_blocked keeps its message and now carries details.secret_guard with finding_count, a bounded list of findings (rule, location and the value-free flags of each finding, never path) and findings_omitted. The list is bounded by count and by bytes inside the error-details limits. readSecretGuardBlockedFindings reads the details from a thrown error or from one decoded from JSON; parseSecretGuardLocation turns a location into typed steps (member, element, json) and returns undefined for text the SDK did not write. evaluateMutationGuard takes a locations flag for advisory and override results.\n\nCompatibility: a scan without the option returns exactly what it returned before, pinned by a test; rule ids and the path contract are unchanged. The decoded text a match was found in is kept in a side table beside the match, never on it, so a match stays safe to print or copy.\n\nProof: tests/unit/sdk/security/secret-guard-finding-locations.spec.ts, 55 tests, including a check that no location and no projected field contains any property name or string value of the payload, and a round trip of every location a scan writes through the parser. Negative control: writing the property name into the location fails 25 of the 55. SDK surface: sdk/public-surface.json refreshed with a recorded acknowledgement; every change is an optional addition, and the snapshot classifier labels any exported signature change breaking. Docs: docs/MUTATION_INTEGRITY.md.\n"
-files[6]{path,scope,note}:
+  "2026-12-05T03:53:15.027Z","harness:claude-code","Review of PR #1819 (Codex, Greptile, Sourcery and CodeRabbit read the first head) changed five things before merge.\n\n1. readSecretGuardBlockedFindings reads the three shapes a client really holds: the thrown error, the CLI's parsed JSON refusal (code and details at its top level), and an MCP error result or its structuredContent (the same object under details). Before, it read only the thrown error, so a CLI or MCP client got undefined from the documented reader.\n2. The reader rebuilds each finding from published fields alone: a rule id from the SDK's closed rule set, a location that parses, flags from their closed sets, and counts that are safe integers and add up. Extra members of a decoded finding are left behind and any other shape reads as undefined.\n3. parseSecretGuardLocation returns undefined for a position a number cannot hold exactly.\n4. A match that only a decoding step reveals keeps the location of the string that holds it. Its offset inside the document is unknown, and the earlier code could name a neighbouring member.\n5. The CLI printed the diagnostics through the producer-details redaction, so a URL password in the same invocation that spelled one of the diagnostics' field names renamed that key in the output. The guard now declares its diagnostics as fixed contract data in a small registry in the dependency-free error-details module, and the refusal redaction prints the copy the reader rebuilt. Every other member of details is still redacted. The registry keeps the guard off the CLI's version path: startup measured the same as the published build.\n\nEvidence: tests/unit/cli/runtime/secret-guard-blocked-refusal.spec.ts drives the real CLI in block mode (JSON and text) and the MCP error content, and tests/unit/cli/runtime/refusal-credential-redaction.spec.ts covers the fixed-data rule and its limits. Not changed, documented, and tracked in pm-t16py5: inside JSON text a finding under a credential-named container is located at that member.\n"
+files[11]{path,scope,note}:
   sdk/public-surface.json,project,acknowledged optional signature growth and seven new symbols per entrypoint
+  src/cli/runtime/refusal-credential-redaction.ts,project,Blocked diagnostics read from CLI and MCP envelopes and printed as fixed contract data
+  src/core/shared/error-details.ts,project,Blocked diagnostics read from CLI and MCP envelopes and printed as fixed contract data
   src/core/shared/secret-rules.ts,project,decoded source of a match kept in a side table
+  src/sdk/errors.ts,project,Blocked diagnostics read from CLI and MCP envelopes and printed as fixed contract data
   src/sdk/index.ts,project,"exports the location types, reader and parser"
   src/sdk/mutation-guard.ts,project,"value-free locations, blocked-error projection, reader and parser"
   src/sdk/runtime-primitives.ts,project,"exports the location types, reader and parser"
+  tests/unit/cli/runtime/refusal-credential-redaction.spec.ts,project,Blocked diagnostics read from CLI and MCP envelopes and printed as fixed contract data
+  tests/unit/cli/runtime/secret-guard-blocked-refusal.spec.ts,project,Blocked diagnostics read from CLI and MCP envelopes and printed as fixed contract data
   tests/unit/sdk/security/secret-guard-finding-locations.spec.ts,project,"locations, value-free proof, blocked details bounds, reader and parser"
-tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
-  node scripts/run-tests.mjs test tests/unit/sdk/security/secret-guard-finding-locations.spec.ts,project,"harness:claude-code","2026-12-05T02:10:41.367Z",local_mutation,fix/secret-guard-member-locations
+tests[2]:
+  - command: node scripts/run-tests.mjs test tests/unit/sdk/security/secret-guard-finding-locations.spec.ts
+    scope: project
+    provenance:
+      author: "harness:claude-code"
+      created_at: "2026-12-05T02:10:41.367Z"
+      source_kind: local_mutation
+      source_ref: fix/secret-guard-member-locations
+  - command: node scripts/run-tests.mjs test -- tests/unit/cli/runtime/secret-guard-blocked-refusal.spec.ts tests/unit/cli/runtime/refusal-credential-redaction.spec.ts
+    scope: project
+    timeout_seconds: 1200
+    provenance:
+      author: "harness:claude-code"
+      created_at: "2026-12-05T03:53:25.169Z"
+      source_kind: local_mutation
+      source_ref: fix/secret-guard-member-locations
 docs[1]{path,scope,note}:
   docs/MUTATION_INTEGRITY.md,project,locating a finding without its value
 close_reason: Findings carry a value-free location and the blocked error carries the same projection as typed details
 contract_change:
   api: "scanMutationSecrets, SecretGuardFinding, EvaluateMutationGuardOptions, the mutation_secret_guard_blocked error; new readSecretGuardBlockedFindings, parseSecretGuardLocation, SecretGuardLocation, SecretGuardLocationStep, SecretGuardBlockedFinding, SecretGuardBlockedDetails and ScanMutationSecretsOptions (package root and the runtime-primitives entrypoint)"
   before: "scanMutationSecrets(payload) returned rule and path only, and path may repeat property names; a scan of JSON text stopped at the containing field; the blocked error named its rules only inside the message"
-  after: "scanMutationSecrets(payload, { locations: true }) adds a value-free location to each finding (member positions, array indices and a JSON marker, nested into JSON text when it parses); evaluateMutationGuard accepts locations for its advisory and override results; the blocked error carries details.secret_guard with finding_count, bounded findings (rule and location) and findings_omitted, read with readSecretGuardBlockedFindings; parseSecretGuardLocation returns typed steps"
+  after: "scanMutationSecrets(payload, { locations: true }) adds a value-free location to each finding (member positions, array indices and a JSON marker, nested into JSON text when it parses); evaluateMutationGuard accepts locations for its advisory and override results; the blocked error carries details.secret_guard with finding_count, bounded findings (rule and location) and findings_omitted, read with readSecretGuardBlockedFindings from a thrown error, the CLI's parsed JSON refusal or an MCP error result, which returns only validated published fields; parseSecretGuardLocation returns typed steps, or undefined for a position a number cannot hold exactly; the CLI prints these diagnostics as fixed contract data that a URL credential in the invocation cannot rewrite"
   migrate: "No change is needed: without the option a scan returns exactly what it returned before, and the blocked error keeps its code and message. Callers that enumerate the keys of SecretGuardFinding, EvaluateMutationGuardOptions or the blocked error context (exhaustive key lists, strict fixtures) add the optional location, locations and details members"
 escape_class: production_defect
 gate_evidence:

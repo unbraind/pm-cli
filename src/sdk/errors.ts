@@ -21,6 +21,7 @@ export {
   projectPmCliErrorContextDetails,
   projectPmCliErrorContextDetailsSlot,
   projectPmCliErrorDetails,
+  readFixedErrorDetail,
   snapshotPmCliErrorContext,
   type PmCliErrorDetailsOmission,
   type PmCliErrorDetailsRejection,

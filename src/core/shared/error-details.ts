@@ -14,6 +14,7 @@
  * instead of being expanded first.
  */
 import type {
+  PmCliErrorDetailValue,
   PmCliErrorDetails,
   PmCliErrorDetailsOmission,
   PmCliErrorDetailsRejection,
@@ -178,6 +179,33 @@ function classifyAdmissionFault(error: unknown): DetailsShapeError {
     // instanceof itself throws on a revoked proxy.
   }
   return new DetailsShapeError("unsupported_value", "details");
+}
+
+/** Rebuilds one member of an error's `details` from its published fields, or returns undefined when the value is not of that shape. */
+export type FixedErrorDetailReader = (code: unknown, value: unknown) => PmCliErrorDetailValue | undefined;
+
+// Filled by the module that produces each diagnostic, when it loads, so a host pays nothing for a
+// diagnostic that no loaded module can have produced.
+const fixedErrorDetailReaders = new Map<string, FixedErrorDetailReader>();
+
+/**
+ * Declare one member of an error's `details` as fixed contract data: values
+ * from a closed vocabulary that never echo caller input, which a host that
+ * redacts producer diagnostics may print as its reader rebuilds them. The
+ * reader must return only fields it validated, and undefined for anything
+ * else, since its result is printed without further redaction.
+ */
+export function registerFixedErrorDetail(key: string, read: FixedErrorDetailReader): void {
+  fixedErrorDetailReaders.set(key, read);
+}
+
+/**
+ * The fixed contract data under `key` in the details of an error with `code`,
+ * rebuilt by the reader registered for that key. Undefined when no loaded
+ * module registered one, or the value is not of its published shape.
+ */
+export function readFixedErrorDetail(key: string, code: unknown, value: unknown): PmCliErrorDetailValue | undefined {
+  return fixedErrorDetailReaders.get(key)?.(code, value);
 }
 
 /**

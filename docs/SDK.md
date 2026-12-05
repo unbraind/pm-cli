@@ -3850,8 +3850,14 @@ whole token, so the colon between a key and its value never pairs with an
 ([pm-3f6rre](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-3f6rre.toon);
 tracker record excluded from npm). `{"note":"see @scope/pkg"}` is returned unchanged, and
 `{"url":"https://user:pass@host"}` becomes
-`{"url":"https://[redacted]@host"}`, still valid JSON. Identity values keep
-the whole-value rule. The text rule judges whitespace-delimited
+`{"url":"https://[redacted]@host"}`, still valid JSON. A string that is
+itself a JSON document is read the same way, up to four documents deep;
+deeper, it keeps its one conservative span. Inside a document a string that
+starts a scheme-relative URL (`//token@host/path`) is judged as an `https:`
+URL, since it has no scheme colon of its own; given as a token by itself it
+is unchanged, as before. A secret written with a JSON escape is registered
+as it decodes and as it is written. Identity values keep the whole-value
+rule. The text rule judges whitespace-delimited
 words, so a JSON value inside a rendered command line is still read word by
 word. It first joins a URL whose authority opens with a `user:` prefix, or
 with a single-label username, across whitespace through the word that holds

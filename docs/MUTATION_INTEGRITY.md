@@ -251,7 +251,10 @@ tracker record excluded from npm). The flat form (the key, `=`, a value, as an `
 line writes it) reports any non-empty value, as it always has. The member
 form is the same key in quotes with a quoted string under it, as JSON text,
 an escaped JSON string or a payload object writes it, with or without a
-registry prefix on the key. It reports a literal of any length and stays
+registry prefix on the key. The prefix may be a private registry's whole host
+and path: up to 256 characters may precede the key word inside the quoted
+key. In text the key is matched as written, so a key spelled with a JSON
+escape is not read. It reports a literal of any length and stays
 silent for an empty string and for a value made only of references (a
 `${NAME}`, `$NAME`, `$(command)`, `%NAME%` or `<placeholder>` spelling, with
 or without an empty default). A literal beside a reference, or as a
@@ -805,26 +808,42 @@ tracker record excluded from npm). `scanMutationSecrets(payload, { locations: tr
 `evaluateMutationGuard({ ..., locations: true })` add a `location` to every
 finding. Without the option a finding is exactly `rule`, `path` and its
 provenance flags, as before. A location starts at `$` and writes every step
-by position, never by name or value: `[key <n>]` is the n-th own entry of an
-object (counted from 0, in `Object.entries` order), `[<n>]` is an array
-index, and `<json>` enters the JSON document that a string holds. So a
+by position, never by name or value: `[key <n>]` is the n-th member of an
+object, counted from 0 (the own entries of a payload object in
+`Object.entries` order; inside JSON text, the members in the order the text
+writes them, a repeated name counted each time), `[<n>]` is an array index,
+and `<json>` enters the JSON document that a string holds. So a
 finding in the string under the second key of the first array element reads
 `$[0][key 1]`, and a finding inside a JSON document stored in that string
 continues as `$[0][key 1]<json>[key 0]`. Only a string that is one whole JSON
 object or array is entered; prose around a snippet, a scalar or malformed
 JSON keeps the location of the string that contains it. A match inside a JSON
 string that itself holds an escaped document is followed through each level,
-with one `<json>` per level. `parseSecretGuardLocation(location)` returns the
-steps as typed data (`member`, `element`, `json`) or `undefined` for text
-that is no location.
+with one `<json>` per level. Two findings stop at a coarser place, and never
+at a wrong one. A match that only a decoding step reveals, such as a
+percent-encoded home path, is known by its line and not by its offset, so it
+keeps the location of the string that holds it. A finding under a
+credential-named member of JSON text whose value is an object or array is
+located at that member; the same structure given as a payload object is
+located at the leaf. `parseSecretGuardLocation(location)` returns the steps
+as typed data (`member`, `element`, `json`), or `undefined` for text that is
+no location or names a position a number cannot hold exactly.
 
 A blocking refusal carries the same data. The `mutation_secret_guard_blocked`
 error keeps its message and adds `details.secret_guard` with `finding_count`,
 at most 16 `findings` (each `rule`, `location` and provenance flags, never a
 path, a name or a value) within a fixed byte budget, and `findings_omitted`
 for the rest. `--json`, text and MCP refusals print it, and
-`readSecretGuardBlockedFindings(error)` reads it back from a caught error or
-a parsed envelope, returning `undefined` for any other error. For a CLI
+`readSecretGuardBlockedFindings(error)` reads it back from a caught error,
+from the CLI's parsed `--json` refusal (code and details at its top level)
+and from an MCP error result or its `structuredContent` (the same object
+under `details`). It rebuilds each finding from the published fields alone:
+a known rule id, a location that parses, flags from their closed sets and
+counts that add up. Anything else a decoded error carries is left behind,
+and a value that is not of this shape reads as `undefined`, as does any
+other error. The CLI prints the diagnostics as fixed contract data, so a URL
+credential in the same invocation cannot rename `location` or rewrite a rule
+id, while every other member of `details` is still redacted. For a CLI
 mutation the payload is the invocation (`command`, `args`, `options`), so a
 location names a position among the options given, not a flag.
 

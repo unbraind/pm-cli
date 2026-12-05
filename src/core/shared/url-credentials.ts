@@ -205,41 +205,99 @@ function decodeJsonLiteral(written: string): { decoded: string; offsets: number[
 }
 
 /**
- * The possible userinfo spans of one JSON string literal, in its written
- * text. The literal is judged as decoded, which is what a consumer of the
- * document reads, exactly as when that string is the whole token, so a
- * separator or scheme colon spelled as a JSON unicode escape still ends or
- * starts a span. A span starts and ends between escapes, so the redacted
- * literal stays valid JSON and decodes to the redacted string, which keeps
- * the rule idempotent.
+ * One possible userinfo span of a token, with where its secret starts (after
+ * the first colon when a password follows, else at the span's start) and
+ * every spelling of that secret the invocation registers: the secret as a
+ * consumer of the value reads it, and each written spelling that differs.
  */
-function jsonLiteralSpans(written: string): Span[] {
-  if (!written.includes("\\")) return wholeValueSpans(written);
-  const { decoded, offsets } = decodeJsonLiteral(written);
-  return wholeValueSpans(decoded).map(([start, end]): Span => [offsets[start]!, offsets[end]!]);
+interface CredentialSpan {
+  readonly start: number;
+  readonly secretStart: number;
+  readonly end: number;
+  readonly secrets: readonly string[];
+}
+
+/** How many JSON documents deep a string is still read as a document of its own; a deeper string keeps its one conservative span. */
+const JSON_DOCUMENT_DEPTH = 4;
+/** The scheme a string that starts a scheme-relative URL is judged under: what such a URL resolves against on the web. */
+const SCHEME_RELATIVE_BASE = "https:";
+/** A scheme-relative URL: two slashes, then the authority at once (a comment's `// text` has a blank there). */
+const SCHEME_RELATIVE_URL = /^\/\/[^\s/\\]/u;
+
+/** The spans of text judged as one value, each with the secret it spells in that text. */
+function wholeTokenSpans(token: string): CredentialSpan[] {
+  return partSpans(token).map(([start, end]): CredentialSpan => {
+    const secretStart = start + userinfoSecretStart(token.slice(start, end));
+    return { start, secretStart, end, secrets: [token.slice(secretStart, end)] };
+  });
 }
 
 /**
- * Start and end (exclusive, at that part's last `@`) of each possible userinfo
- * span of a token. A token that is one whole JSON object or array (an option
+ * The spans of one string a JSON document holds, as decoded, which is what a
+ * consumer of the document reads: exactly the spans of that string given as a
+ * token of its own, so a string that is itself a JSON document is read one
+ * string at a time too. A string that starts a scheme-relative URL
+ * (`//token@host/path`) has no scheme colon of its own, and the token rule
+ * needs one, so inside a document it is judged under the scheme it would
+ * resolve against; outside a document the member's colon used to pair with
+ * its `@`, and the credential must stay removed.
+ */
+function decodedStringSpans(decoded: string, depth: number): CredentialSpan[] {
+  if (!SCHEME_RELATIVE_URL.test(decoded)) return tokenSpans(decoded, depth);
+  const shift = SCHEME_RELATIVE_BASE.length;
+  // A span starts after the scheme colon, so every offset lies at or after the string's own start.
+  return wholeTokenSpans(`${SCHEME_RELATIVE_BASE}${decoded}`).map(({ start, secretStart, end, secrets }): CredentialSpan =>
+    ({ start: start - shift, secretStart: secretStart - shift, end: end - shift, secrets }));
+}
+
+/**
+ * The possible userinfo spans of one JSON string literal, in its written
+ * text. The literal is judged as decoded ({@link decodedStringSpans}), so a
+ * separator or scheme colon spelled as a JSON unicode escape still ends or
+ * starts a span. A span starts and ends between escapes, so the redacted
+ * literal stays valid JSON and decodes to the redacted string, which keeps
+ * the rule idempotent. A secret written with an escape is registered as
+ * decoded and as written, so an echo of either spelling is removed.
+ */
+function jsonLiteralSpans(written: string, depth: number): CredentialSpan[] {
+  if (!written.includes("\\")) return decodedStringSpans(written, depth);
+  const { decoded, offsets } = decodeJsonLiteral(written);
+  return decodedStringSpans(decoded, depth).map(({ start, secretStart, end, secrets }): CredentialSpan => {
+    const writtenSecret = written.slice(offsets[secretStart]!, offsets[end]!);
+    return {
+      start: offsets[start]!,
+      secretStart: offsets[secretStart]!,
+      end: offsets[end]!,
+      secrets: secrets.includes(writtenSecret) ? secrets : [...secrets, writtenSecret],
+    };
+  });
+}
+
+/**
+ * Each possible userinfo span of a token (start, and end exclusive at that
+ * part's last `@`). A token that is one whole JSON object or array (an option
  * value such as `--gate-evidence '{"note":"see @scope/pkg"}'`, bare or after
  * an inline option's `=`) is judged one string literal at a time, keys
  * included ({@link jsonLiteralSpans}): the colon that separates a member's
  * key from its value is JSON structure, never a scheme separator, so it no
  * longer pairs with an `@` in some later string (pm-3f6rre). A credential
- * inside any one string keeps its span. Any other token keeps its one
+ * inside any one string keeps its span. Any other token, and a string nested
+ * more than {@link JSON_DOCUMENT_DEPTH} documents deep, keeps its one
  * conservative reading.
  */
-function userinfoSpans(token: string): Span[] {
+function tokenSpans(token: string, depth = 0): CredentialSpan[] {
   // A JSON string can also spell the separator as a `\u` escape, which only the decoded reading sees.
   const separatorWritten = AT_OR_ENCODED_AT.test(token);
   if (!separatorWritten && !token.includes("\\u")) return [];
   const valueStart = INLINE_OPTION_PREFIX.exec(token)?.[0].length ?? 0;
   const value = valueStart === 0 ? token : token.slice(valueStart);
-  const literals = jsonStringLiterals(value);
-  if (literals === undefined) return separatorWritten ? partSpans(token) : [];
-  return literals.flatMap(([start, end]) =>
-    jsonLiteralSpans(value.slice(start, end)).map(([from, to]): Span => [valueStart + start + from, valueStart + start + to]));
+  const literals = depth < JSON_DOCUMENT_DEPTH ? jsonStringLiterals(value) : undefined;
+  if (literals === undefined) return separatorWritten ? wholeTokenSpans(token) : [];
+  return literals.flatMap(([literalStart, literalEnd]) => {
+    const at = valueStart + literalStart;
+    return jsonLiteralSpans(value.slice(literalStart, literalEnd), depth + 1).map(({ start, secretStart, end, secrets }): CredentialSpan =>
+      ({ start: at + start, secretStart: at + secretStart, end: at + end, secrets }));
+  });
 }
 
 /**
@@ -254,13 +312,13 @@ function userinfoSpans(token: string): Span[] {
  * so a public URL before a separate credential URL survives (pm-gh1799). Only a URL that
  * provably holds no userinfo is left alone, such as a scoped-package or blob
  * URL, and a JSON document is judged one string at a time (see
- * {@link userinfoSpans}). The remaining cost is deliberate: prose such as `Reminder: ping @bob`
+ * {@link tokenSpans}). The remaining cost is deliberate: prose such as `Reminder: ping @bob`
  * or `alias@npm:@scope/pkg@1.0.0` is treated as possible userinfo. Such a
  * token is redacted in refusal output, and its invocation's refusals withhold
  * executable retries. The rule is idempotent.
  */
 export function redactUrlCredentialsInToken(token: string): string {
-  return replaceSpans(token, userinfoSpans(token));
+  return replaceSpans(token, tokenSpans(token).map(({ start, end }): Span => [start, end]));
 }
 
 /** The text with each of its ascending spans replaced by the placeholder. */
@@ -408,11 +466,15 @@ interface InvocationCredentials {
   fragments: ReadonlySet<string>;
   /** Width of every registered fragment and of the matching window. */
   fragmentLength: number;
-  /** Secrets shorter than one fragment that the word rule cannot reach because they contain whitespace. */
-  shortSpellings: readonly string[];
+  /**
+   * Secrets shorter than one fragment that the word rule cannot reach because
+   * they contain whitespace, by length, so a text is read once per length
+   * however many secrets the invocation registered.
+   */
+  shortSpellings: ReadonlyMap<number, ReadonlySet<string>>;
 }
 
-const NO_INVOCATION: InvocationCredentials = { carried: false, fragments: new Set(), fragmentLength: MIN_FRAGMENT_LENGTH, shortSpellings: [] };
+const NO_INVOCATION: InvocationCredentials = { carried: false, fragments: new Set(), fragmentLength: MIN_FRAGMENT_LENGTH, shortSpellings: new Map() };
 // Overlapping in-process invocations each keep their own registration.
 const invocations = new AsyncLocalStorage<InvocationCredentials>();
 
@@ -453,25 +515,25 @@ function userinfoSecretStart(userinfo: string): number {
 }
 
 /**
- * The secret one token registers for the span the token rule found (pm-gh1799):
- * the password, or a bare token's whole userinfo, of that span alone. A token
- * without a split registers byte for byte what main does. After a public
- * prefix is split off, the later URL registers exactly what it registers when
- * given alone, so its folding, fragment grid and exact-match entries are the
- * same, and the prefix is never registered.
+ * The lower-cased spellings of every secret the invocation's tokens may
+ * carry, and whether any carried one. Each span registers its own secret
+ * (pm-gh1799): the password, or a bare token's whole userinfo, of that span
+ * alone. A token without a split registers byte for byte what main does.
+ * After a public prefix is split off, the later URL registers exactly what
+ * it registers when given alone, so its folding, fragment grid and
+ * exact-match entries are the same, and the prefix is never registered. A
+ * string inside a JSON document registers what it registers as a token of
+ * its own, as the string decodes (pm-3f6rre).
  */
-function registeredSecret(token: string, span: readonly [start: number, end: number]): string {
-  return token.slice(span[0] + userinfoSecretStart(token.slice(span[0], span[1])), span[1]);
-}
-
-/** The lower-cased spellings of every secret the invocation's tokens may carry, and whether any carried one. */
 function invocationSecretSpellings(argv: readonly string[]): { carried: boolean; spellings: string[] } {
   const unique = new Set<string>();
   let carried = false;
   for (const token of argv) {
-    for (const [start, end] of userinfoSpans(token)) {
+    for (const { secrets } of tokenSpans(token)) {
       carried = true;
-      for (const spelling of spanSpellings(registeredSecret(token, [start, end]))) unique.add(lowerPreservingLength(spelling));
+      for (const secret of secrets) {
+        for (const spelling of spanSpellings(secret)) unique.add(lowerPreservingLength(spelling));
+      }
     }
   }
   return { carried, spellings: [...unique] };
@@ -487,13 +549,15 @@ function describeInvocation(argv: readonly string[]): InvocationCredentials {
   const stride = Math.max(1, Math.ceil(positions / MAX_REGISTERED_FRAGMENTS));
   const fragmentLength = Math.max(MIN_FRAGMENT_LENGTH, stride);
   const fragments = new Set<string>();
-  const shortSpellings = new Set<string>();
+  const shortSpellings = new Map<number, Set<string>>();
   for (const spelling of spellings) {
     if (spelling.length < fragmentLength) {
       // A secret shorter than MIN_FRAGMENT_LENGTH without whitespace is whole inside
       // one word, where the word rule removes it; anything longer, or containing
       // whitespace, is matched whole even after the stride widened the fragments.
-      if (spelling.length >= MIN_FRAGMENT_LENGTH || /\s/u.test(spelling)) shortSpellings.add(spelling);
+      if (spelling.length >= MIN_FRAGMENT_LENGTH || /\s/u.test(spelling)) {
+        shortSpellings.set(spelling.length, (shortSpellings.get(spelling.length) ?? new Set<string>()).add(spelling));
+      }
       continue;
     }
     for (let index = 0; index + fragmentLength <= spelling.length; index += stride) {
@@ -501,7 +565,7 @@ function describeInvocation(argv: readonly string[]): InvocationCredentials {
     }
     fragments.add(spelling.slice(-fragmentLength));
   }
-  return { carried, fragments, fragmentLength, shortSpellings: [...shortSpellings] };
+  return { carried, fragments, fragmentLength, shortSpellings };
 }
 
 /** Replace every maximal run covered by a registered fragment or short spelling with the placeholder. */
@@ -516,10 +580,13 @@ function removeRegisteredFragments(text: string, invocation: InvocationCredentia
       found = true;
     }
   }
-  for (const spelling of invocation.shortSpellings) {
-    for (let index = lowered.indexOf(spelling); index >= 0; index = lowered.indexOf(spelling, index + 1)) {
-      covered.fill(1, index, index + spelling.length);
-      found = true;
+  // Every short spelling of one length is looked up in one read of the text, so the cost does not grow with their number.
+  for (const [length, spellings] of invocation.shortSpellings) {
+    for (let index = 0; index + length <= lowered.length; index += 1) {
+      if (spellings.has(lowered.slice(index, index + length))) {
+        covered.fill(1, index, index + length);
+        found = true;
+      }
     }
   }
   if (!found) return text;

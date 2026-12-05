@@ -158,11 +158,33 @@ describe("value-free finding locations (pm-gh1816)", () => {
     const deep = `${"[".repeat(200_000)}"${KEY}=${SECRET}"${"]".repeat(200_000)}`;
     const [finding] = located({ body: deep });
     expect(finding!.rule).toBe("password_assignment");
-    expect(finding!.location!.startsWith("$[key 0]")).toBe(true);
+    // Whether the parser accepts this depth or refuses it, the location is the containing field alone or
+    // the whole way down (the field, the document and one step per level), never part of the way.
+    const steps = parseSecretGuardLocation(finding!.location!)!;
+    expect([1, 200_002]).toContain(steps.length);
+    expect(steps[0]).toEqual({ kind: "member", position: 0 });
+    // A text that only looks like a document keeps exactly the field.
+    expect(locations({ body: `[[["${KEY}=${SECRET}"]]` })).toEqual(["$[key 0]"]);
     const wide = JSON.stringify([...Array.from({ length: 20_000 }, (_, index) => `value ${index}`), { [KEY]: SECRET }]);
     const started = performance.now();
     expect(locations({ body: wide })).toEqual(["$[key 0]<json>[20000][key 0]"]);
     expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it("keeps a match that only normalization reveals at the string that holds it", () => {
+    // An encoded home path is found in a decoded view of its line, so its offset inside the document is unknown.
+    const encoded = ["%2Fhome", "%2Falice"].join("");
+    expect(locations({ body: `{\n "first":0,"later":"${encoded}"\n}` })).toEqual(["$[key 0]"]);
+    expect(locations({ body: `{"first":0,"later":"${encoded}"}` })).toEqual(["$[key 0]"]);
+    // The same path written plainly has an exact offset and is located at its member.
+    const plain = ["", "home", "alice", "x"].join("/");
+    expect(locations({ body: JSON.stringify({ first: 0, later: plain }) })).toEqual(["$[key 0]<json>[key 1]"]);
+  });
+
+  it("locates a finding under a credential-named container of JSON text at that member", () => {
+    // The text rule matches at the key that names the container; the payload walk reaches the leaf itself.
+    expect(locations({ body: JSON.stringify({ [KEY]: { a: SECRET } }) })).toEqual(["$[key 0]<json>[key 0]"]);
+    expect(locations({ [KEY]: { a: SECRET } })).toEqual(["$[key 0][key 0]"]);
   });
 
   it("writes no property name and no value into any location", () => {
@@ -263,6 +285,56 @@ describe("blocked mutation diagnostics (pm-gh1816)", () => {
     expect(readSecretGuardBlockedFindings(decoded)).toEqual(expected);
   });
 
+  const envelope = (findings: unknown[], omitted = 0, count = findings.length + omitted) =>
+    ({ code: "mutation_secret_guard_blocked", details: { secret_guard: { finding_count: count, findings, findings_omitted: omitted } } });
+
+  it("reads an envelope that holds the code and the details at its top level", () => {
+    const error = blocked({ [KEY]: SECRET, nested: [{ [KEY]: SECRET }] });
+    const expected = readSecretGuardBlockedFindings(error)!;
+    expect(expected.finding_count).toBe(2);
+    // The CLI's JSON refusal has this shape; an MCP result holds the same object under `details`.
+    const cli: unknown = JSON.parse(JSON.stringify({ code: error.context.code, exit_code: 4, details: error.context.details }));
+    expect(readSecretGuardBlockedFindings(cli)).toEqual(expected);
+    expect(readSecretGuardBlockedFindings({ result: null, error: "x", code: 4, details: cli })).toEqual(expected);
+    expect(readSecretGuardBlockedFindings({ isError: true, structuredContent: { result: null, code: 4, details: cli } })).toEqual(expected);
+  });
+
+  it("returns only the published fields of a decoded finding", () => {
+    const read = readSecretGuardBlockedFindings(envelope([
+      { rule: "github_token", location: "$[key 1]", path: "$.privateName", value: SECRET, extra: { nested: true } },
+      { rule: "password_assignment", location: "$", property_name: true, normalizations: ["json_unescape"], normalization_incomplete: true },
+    ], 3))!;
+    expect(read).toEqual({
+      finding_count: 5,
+      findings: [
+        { rule: "github_token", location: "$[key 1]" },
+        { rule: "password_assignment", location: "$", property_name: true, normalizations: ["json_unescape"], normalization_incomplete: true },
+      ],
+      findings_omitted: 3,
+    });
+    expect(JSON.stringify(read)).not.toContain("privateName");
+    expect(JSON.stringify(read)).not.toContain(SECRET);
+  });
+
+  it.each([
+    ["a location that names a property", { rule: "github_token", location: "$.privateName" }],
+    ["a rule this SDK does not publish", { rule: "not_a_rule", location: "$" }],
+    ["a flag that is not true", { rule: "github_token", location: "$", property_name: "yes" }],
+    ["a false review flag", { rule: "github_token", location: "$", normalization_incomplete: false }],
+    ["an unknown transformation", { rule: "github_token", location: "$", normalizations: ["rot13"] }],
+    ["transformations that are not a list", { rule: "github_token", location: "$", normalizations: "json_unescape" }],
+  ])("reads nothing when a finding carries %s", (_label, finding) => {
+    expect(readSecretGuardBlockedFindings(envelope([{ rule: "github_token", location: "$" }, finding]))).toBeUndefined();
+  });
+
+  it("reads nothing when the counts do not add up", () => {
+    const finding = { rule: "github_token", location: "$" };
+    expect(readSecretGuardBlockedFindings(envelope([finding], 0, 1))).toEqual({ finding_count: 1, findings: [finding], findings_omitted: 0 });
+    expect(readSecretGuardBlockedFindings(envelope([finding], 0, 2))).toBeUndefined();
+    expect(readSecretGuardBlockedFindings(envelope([finding], 2, 1))).toBeUndefined();
+    expect(readSecretGuardBlockedFindings(envelope([finding], 0, Number.MAX_SAFE_INTEGER + 1))).toBeUndefined();
+  });
+
   it.each([
     ["a non-object", "mutation_secret_guard_blocked"],
     ["null", null],
@@ -315,6 +387,8 @@ describe("parseSecretGuardLocation (pm-gh1816)", () => {
     ["a padded index", "$[01]"],
     ["a padded position", "$[key 01]"],
     ["a negative index", "$[-1]"],
+    ["an index a number cannot hold exactly", "$[9007199254740993]"],
+    ["a position far past any number", `$[key ${"9".repeat(400)}]`],
     ["trailing text", "$[key 0]x"],
     ["an unknown marker", "$<yaml>"],
     ["a non-string", 5 as unknown as string],
@@ -331,7 +405,7 @@ describe("the decoded source of a match (pm-gh1816)", () => {
     const decoded = matches.find((match) => secretMatchDecodedSource(match) !== undefined)!;
     expect(secretMatchDecodedSource(decoded)!.text).toContain(SECRET);
     // The match itself is index and provenance only, whatever serializes or copies it.
-    expect(Object.keys(decoded).sort()).toEqual(["index", "normalizations"]);
+    expect(Reflect.ownKeys(decoded).sort()).toEqual(["index", "normalizations"]);
     expect(JSON.stringify(decoded)).not.toContain(SECRET);
     expect(secretMatchDecodedSource({ ...decoded })).toBeUndefined();
     // A copy made to merge provenance keeps the source it locates with.

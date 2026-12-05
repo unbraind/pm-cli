@@ -156,6 +156,34 @@ describe("refusal credential redaction (pm-nhauur)", () => {
     });
   });
 
+  it("prints the secret guard's diagnostics as fixed contract data, and only when they are of the published shape", async () => {
+    // The guard registers the reader of its own diagnostics when it loads.
+    await import("../../../../src/sdk/mutation-guard.js");
+    const blockedCode = ["mutation_secret_guard", "blocked"].join("_");
+    const guard = { finding_count: 1, findings: [{ rule: "npm_auth_token_assignment", location: "$[key 2][key 3]" }], findings_omitted: 0 };
+    // Each password spells part of the diagnostics: a field name, the key and a rule id.
+    for (const password of ["location", "secret_guard", "npm_auth_token_assignment"]) {
+      runWithUrlCredentialInvocation([`https://u:${password}@localhost/x`], () => {
+        const safe = redactGuidanceCredentials({ code: blockedCode, details: { secret_guard: guard, note: `see ${password}`, count: 1 } });
+        expect(safe.details.secret_guard).toEqual(guard);
+        expect(Object.keys(safe.details)).toContain("secret_guard");
+        // Every other member of the details is still arbitrary producer data.
+        expect(safe.details.note).toBe("see [redacted]");
+        // The same object under another refusal, or one that is not of the published shape, is producer data too.
+        const other = redactGuidanceCredentials({ code: "invalid_argument_value", details: { secret_guard: guard } });
+        expect(JSON.stringify(other.details)).toContain("[redacted]");
+        const malformed = redactGuidanceCredentials({ code: blockedCode, details: { secret_guard: { ...guard, findings: [{ rule: `x_${password}`, location: "$" }] } } });
+        expect(JSON.stringify(malformed.details)).not.toContain(password);
+      });
+    }
+    // A rebuilt copy carries only published fields, so nothing a producer added beside them is printed.
+    runWithUrlCredentialInvocation(["https://u:fragment-value@localhost/x"], () => {
+      const extra = { ...guard, findings: [{ ...guard.findings[0], path: "$.fragment-value" }] };
+      const safe = redactGuidanceCredentials({ code: blockedCode, details: { secret_guard: extra, text: "plain" } });
+      expect(safe.details.secret_guard).toEqual(guard);
+    });
+  });
+
   it("keeps keys of typed recovery descendants while redacting their values", () => {
     const safe = runWithUrlCredentialInvocation(["--ref", "https://u:commandCenter2026@localhost/x"], () => redactGuidanceCredentials({
       recovery: { fallback_candidates: [{ source: "catalog", command: "pm package install --ref https://u:commandCenter2026@localhost/x", reason: "nearest" }] },
