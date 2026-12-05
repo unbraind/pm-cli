@@ -57,13 +57,13 @@ describe("scripts/release/observability-claims", () => {
         {
           short_id: "PM-CLI-1",
           claim: "owned_open",
-          items: [{ id: "pm-open", status: "open", dispositioned: false }],
+          items: [{ id: "pm-open", status: "open", terminal: false, dispositioned: false }],
           items_total: 1,
         },
         {
           short_id: "PM-CLI-2",
           claim: "claimed_fixed",
-          items: [{ id: "pm-fixed", status: "closed", dispositioned: true }],
+          items: [{ id: "pm-fixed", status: "closed", terminal: true, dispositioned: true }],
           items_total: 1,
         },
         { short_id: "PM-CLI-3", claim: "unjoined", items: [], items_total: 0 },
@@ -91,10 +91,45 @@ describe("scripts/release/observability-claims", () => {
     expect(claims.rows[0]?.items_total).toBe(claimants);
   });
 
-  it("reads the item population and terminal statuses of the resolved tracker", async () => {
-    await withTempPmPath(async () => {
+  it("keeps the open owner of an issue when closed claimants would fill the row, and ignores canceled items", async () => {
+    const closedClaimants = Array.from({ length: MAX_CLAIM_ITEMS + 1 }, (_, index) =>
+      item(`pm-a${index}`, "closed", [{ system: "sentry", id: "PM-CLI-1", disposition }]),
+    );
+    const readTracker = async () => ({
+      items: [
+        ...closedClaimants,
+        // Sorts after every closed claimant by id, and must still be named.
+        item("pm-z-owner", "open", [{ system: "sentry", id: "PM-CLI-1" }]),
+        item("pm-dropped", "canceled", [{ system: "sentry", id: "PM-CLI-2" }]),
+      ],
+      terminal_statuses: TERMINAL,
+      canceled_statuses: ["canceled"],
+    });
+    const claims = await readObservabilityClaims("sentry", ["PM-CLI-1", "PM-CLI-2"], {
+      readTracker,
+    });
+    expect(claims.rows[0]).toMatchObject({ claim: "owned_open", items_total: MAX_CLAIM_ITEMS + 2 });
+    expect(claims.rows[0]?.items[0]).toEqual({
+      id: "pm-z-owner",
+      status: "open",
+      terminal: false,
+      dispositioned: false,
+    });
+    // Dropped work claims no fix: the issue reads as nobody's.
+    expect(claims.rows[1]).toEqual({
+      short_id: "PM-CLI-2",
+      claim: "unjoined",
+      items: [],
+      items_total: 0,
+    });
+  });
+
+  it("reads the item population, both status lists and the tracker root of the resolved tracker", async () => {
+    await withTempPmPath(async (context) => {
       const tracker = await readTrackerItems(process.cwd());
       expect(tracker.items).toEqual([]);
+      expect(tracker.pm_root).toBe(context.pmPath);
+      expect(tracker.canceled_statuses).toEqual(["canceled"]);
       expect(tracker.terminal_statuses).toEqual(
         expect.arrayContaining(["closed", "canceled"]),
       );
@@ -129,5 +164,30 @@ describe("scripts/release/observability-claims", () => {
       },
     });
     expect(nonError.warning).toBe("Tracker claims unavailable: offline");
+  });
+
+  it("never throws: ids that are no list, options that are null and a failure without a readable message all report", async () => {
+    const noIds = await readObservabilityClaims("sentry", undefined as never);
+    expect(noIds.checked).toBe(false);
+    expect(noIds.rows).toEqual([]);
+    expect(noIds.warning).toMatch(/^Tracker claims unavailable: /);
+
+    await withTempPmPath(async () => {
+      // Null options fall back to the default reader and the resolved tracker.
+      const defaulted = await readObservabilityClaims("sentry", ["PM-CLI-1"], null as never);
+      expect(defaulted.checked).toBe(true);
+    });
+
+    const unreadable = await readObservabilityClaims("sentry", ["PM-CLI-1"], {
+      readTracker: async () => {
+        // No prototype, so it has no toString to read a message from.
+        throw Object.create(null);
+      },
+    });
+    expect(unreadable).toEqual({
+      checked: false,
+      warning: "Tracker claims unavailable: the failure has no readable message",
+      rows: [],
+    });
   });
 });

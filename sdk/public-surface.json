@@ -3674,11 +3674,13 @@
     },
     {
       "changes": [
+        "signature ./sdk:AssuranceEvaluationContext",
         "signature ./sdk:SchemaAddFieldCommandOptions",
+        "signature ./sdk/governance:AssuranceEvaluationContext",
         "signature ./sdk/runtime:SchemaAddFieldCommandOptions"
       ],
       "package_version": "2026.12.5",
-      "reason": "pm-23lmm5 adds an optional definition member to SchemaAddFieldCommandOptions. Before: schema add-field read no value schema, so a field's value_schema could only be written by editing the fields file. After: an optional definition (JSON value or JSON text) is stored as the field's value_schema, and a schema the field registry would not read in full is refused before anything is written. Migrate: nothing; existing callers omit the member and behave as before. The snapshot classifier labels any exported signature change breaking."
+      "reason": "pm-23lmm5 adds an optional definition member to SchemaAddFieldCommandOptions and an optional terminal_canceled_statuses member to the assurance workspace context that AssuranceEvaluationContext carries. Before: schema add-field read no value schema, so a field's value_schema could only be written by editing the fields file, and an assurance provider could not tell dropped work from completed work. After: an optional definition (JSON value or JSON text) is stored as the field's value_schema, refused before anything is written when the field registry would not read it in full or stored values do not satisfy it; the context names the terminal statuses that mean canceled. Migrate: nothing; existing callers omit both members and behave as before. The snapshot classifier labels any exported signature change breaking."
     }
   ],
   "entrypoints": {
@@ -4985,7 +4987,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "AssuranceEvaluationContext",
-          "signature": "export interface AssuranceEvaluationContext { tree_id: string; items: AssuranceItemRecord[]; history: AssuranceHistoryRecord[]; terminal_statuses?: string[]; provider_capabilities?: Readonly<Record<string, { cost_class: AssuranceProviderCostClass; network: boolean; }>>; external: (source: AssuranceGraphSource | AssuranceValidateSource | AssuranceHealthSource | AssuranceProviderSource) => Promise<AssuranceExternalMeasurementResult>; }"
+          "signature": "export interface AssuranceEvaluationContext { tree_id: string; items: AssuranceItemRecord[]; history: AssuranceHistoryRecord[]; terminal_statuses?: string[]; terminal_canceled_statuses?: string[]; provider_capabilities?: Readonly<Record<string, { cost_class: AssuranceProviderCostClass; network: boolean; }>>; external: (source: AssuranceGraphSource | AssuranceValidateSource | AssuranceHealthSource | AssuranceProviderSource) => Promise<AssuranceExternalMeasurementResult>; }"
         },
         {
           "classification": "supported",
@@ -6089,7 +6091,7 @@
           "classification": "supported",
           "kind": "function",
           "name": "classifyObservabilityIssueClaims",
-          "signature": "(items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], system: string, issueIds: readonly string[]) => ObservabilityIssueClaimRow[] | calls: (items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], system: string, issueIds: readonly string[]) => ObservabilityIssueClaimRow[]"
+          "signature": "(items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], system: string, issueIds: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityIssueClaimRow[] | calls: (items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], system: string, issueIds: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityIssueClaimRow[]"
         },
         {
           "classification": "advanced_export",
@@ -8945,7 +8947,7 @@
           "classification": "supported",
           "kind": "function",
           "name": "evaluateObservabilityJoinEvidence",
-          "signature": "(items: readonly AssuranceItemRecord[], policy: ObservabilityJoinPolicy, terminalStatuses: readonly string[]) => ObservabilityJoinReport | calls: (items: readonly AssuranceItemRecord[], policy: ObservabilityJoinPolicy, terminalStatuses: readonly string[]) => ObservabilityJoinReport"
+          "signature": "(items: readonly AssuranceItemRecord[], policy: ObservabilityJoinPolicy, terminalStatuses: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityJoinReport | calls: (items: readonly AssuranceItemRecord[], policy: ObservabilityJoinPolicy, terminalStatuses: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityJoinReport"
         },
         {
           "classification": "advanced_export",
@@ -14027,7 +14029,7 @@
           "classification": "supported",
           "kind": "type",
           "name": "ObservabilityJoinFindingKind",
-          "signature": "export type ObservabilityJoinFindingKind = \"invalid_join\" | \"unknown_system\" | \"invalid_issue_id\" | \"missing_join\" | \"missing_disposition\";"
+          "signature": "export type ObservabilityJoinFindingKind = \"invalid_join\" | \"unknown_system\" | \"invalid_issue_id\" | \"missing_join\" | \"missing_disposition\" | \"canceled_join\";"
         },
         {
           "classification": "supported",
@@ -15029,7 +15031,7 @@
           "classification": "supported",
           "kind": "function",
           "name": "planObservabilityDispositions",
-          "signature": "(items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[]) => ObservabilityDispositionPlanRow[] | calls: (items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[]) => ObservabilityDispositionPlanRow[]"
+          "signature": "(items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityDispositionPlanRow[] | calls: (items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityDispositionPlanRow[]"
         },
         {
           "classification": "advanced_export",
@@ -31163,7 +31165,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "AssuranceEvaluationContext",
-          "signature": "export interface AssuranceEvaluationContext { tree_id: string; items: AssuranceItemRecord[]; history: AssuranceHistoryRecord[]; terminal_statuses?: string[]; provider_capabilities?: Readonly<Record<string, { cost_class: AssuranceProviderCostClass; network: boolean; }>>; external: (source: AssuranceGraphSource | AssuranceValidateSource | AssuranceHealthSource | AssuranceProviderSource) => Promise<AssuranceExternalMeasurementResult>; }"
+          "signature": "export interface AssuranceEvaluationContext { tree_id: string; items: AssuranceItemRecord[]; history: AssuranceHistoryRecord[]; terminal_statuses?: string[]; terminal_canceled_statuses?: string[]; provider_capabilities?: Readonly<Record<string, { cost_class: AssuranceProviderCostClass; network: boolean; }>>; external: (source: AssuranceGraphSource | AssuranceValidateSource | AssuranceHealthSource | AssuranceProviderSource) => Promise<AssuranceExternalMeasurementResult>; }"
         },
         {
           "classification": "supported",
@@ -31493,7 +31495,7 @@
           "classification": "supported",
           "kind": "function",
           "name": "classifyObservabilityIssueClaims",
-          "signature": "(items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], system: string, issueIds: readonly string[]) => ObservabilityIssueClaimRow[] | calls: (items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], system: string, issueIds: readonly string[]) => ObservabilityIssueClaimRow[]"
+          "signature": "(items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], system: string, issueIds: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityIssueClaimRow[] | calls: (items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], system: string, issueIds: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityIssueClaimRow[]"
         },
         {
           "classification": "supported",
@@ -31793,7 +31795,7 @@
           "classification": "supported",
           "kind": "function",
           "name": "evaluateObservabilityJoinEvidence",
-          "signature": "(items: readonly AssuranceItemRecord[], policy: ObservabilityJoinPolicy, terminalStatuses: readonly string[]) => ObservabilityJoinReport | calls: (items: readonly AssuranceItemRecord[], policy: ObservabilityJoinPolicy, terminalStatuses: readonly string[]) => ObservabilityJoinReport"
+          "signature": "(items: readonly AssuranceItemRecord[], policy: ObservabilityJoinPolicy, terminalStatuses: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityJoinReport | calls: (items: readonly AssuranceItemRecord[], policy: ObservabilityJoinPolicy, terminalStatuses: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityJoinReport"
         },
         {
           "classification": "supported",
@@ -32381,7 +32383,7 @@
           "classification": "supported",
           "kind": "type",
           "name": "ObservabilityJoinFindingKind",
-          "signature": "export type ObservabilityJoinFindingKind = \"invalid_join\" | \"unknown_system\" | \"invalid_issue_id\" | \"missing_join\" | \"missing_disposition\";"
+          "signature": "export type ObservabilityJoinFindingKind = \"invalid_join\" | \"unknown_system\" | \"invalid_issue_id\" | \"missing_join\" | \"missing_disposition\" | \"canceled_join\";"
         },
         {
           "classification": "supported",
@@ -32477,7 +32479,7 @@
           "classification": "supported",
           "kind": "function",
           "name": "planObservabilityDispositions",
-          "signature": "(items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[]) => ObservabilityDispositionPlanRow[] | calls: (items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[]) => ObservabilityDispositionPlanRow[]"
+          "signature": "(items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityDispositionPlanRow[] | calls: (items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityDispositionPlanRow[]"
         },
         {
           "classification": "supported",

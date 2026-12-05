@@ -95,6 +95,8 @@ describe("assurance workspace runtime", () => {
       expect(context.terminal_statuses).toEqual(
         expect.arrayContaining(["closed", "canceled"]),
       );
+      // Dropped work is named apart from completed work (pm-23lmm5).
+      expect(context.terminal_canceled_statuses).toEqual(["canceled"]);
 
       const itemOnly = await createAssuranceWorkspaceContext(pmPath, {
         include_history: false,

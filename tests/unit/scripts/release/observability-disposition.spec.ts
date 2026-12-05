@@ -38,39 +38,60 @@ const FIELD_SCHEMA = {
     },
   },
 };
+const TOKEN_ENV = { SENTRY_AUTH_TOKEN: "write-token" };
 
 interface SentryIssue {
   status?: string;
   id?: string;
   projectSlug?: string;
+  /** The short id Sentry answers with; null leaves it out of the answer. */
+  answeredShortId?: string | null;
   lookupStatus?: number;
   updateStatus?: number;
+  /** The status the issue holds after an accepted update. */
   updatedStatus?: string;
+  /** The resolution details the issue holds after an accepted update. */
+  updatedDetails?: Record<string, unknown>;
+  statusDetails?: Record<string, unknown>;
+  /** Answer the lookup without the issue itself. */
+  noGroup?: boolean;
+  /** Answer the lookup without resolution details. */
+  omitDetails?: boolean;
 }
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status });
 
-/** Answer the short-id lookup for one issue, or refuse it. */
-function answerLookup(issue: SentryIssue | undefined): Response {
+/** Answer the short-id lookup for one issue as it is now, or refuse it. */
+function answerLookup(shortId: string, issue: SentryIssue | undefined): Response {
   if (!issue || issue.lookupStatus) {
     return json(issue?.lookupStatus ?? 404, { detail: "not found" });
   }
+  const answered =
+    issue.answeredShortId === undefined ? shortId : issue.answeredShortId;
+  const group = {
+    id: issue.id,
+    status: issue.status ?? "unresolved",
+    ...(issue.omitDetails ? {} : { statusDetails: issue.statusDetails ?? {} }),
+  };
   return json(200, {
     projectSlug: issue.projectSlug ?? "pm-cli",
-    group: { id: issue.id, status: issue.status ?? "unresolved" },
+    ...(answered === null ? {} : { shortId: answered }),
+    ...(issue.noGroup ? {} : { group }),
   });
 }
 
-/** Answer the issue update, or refuse it. */
+/** Accept the issue update and change the issue, or refuse it. */
 function answerUpdate(issue: SentryIssue | undefined): Response {
   if (!issue || issue.updateStatus) {
     return json(issue?.updateStatus ?? 404, { detail: "refused" });
   }
-  return json(200, { status: issue.updatedStatus ?? "resolved" });
+  issue.status = issue.updatedStatus ?? "resolved";
+  issue.statusDetails = issue.updatedDetails ?? { inNextRelease: true };
+  return json(200, { status: issue.status });
 }
 
-/** A Sentry stand-in that answers the short-id lookup and the issue update. */
+/** A Sentry stand-in that keeps each issue's state across the lookup, the update and the read-back. */
 function sentry(issues: Record<string, SentryIssue>) {
   const calls: Array<{ method: string; url: string; body?: unknown; headers: Record<string, string> }> = [];
   const fetchImpl = vi.fn(async (input: string | URL, init: RequestInit = {}) => {
@@ -83,7 +104,8 @@ function sentry(issues: Record<string, SentryIssue>) {
     });
     const lookup = /\/shortids\/([^/]+)\/$/u.exec(url);
     if (lookup) {
-      return answerLookup(issues[decodeURIComponent(lookup[1] ?? "")]);
+      const shortId = decodeURIComponent(lookup[1] ?? "");
+      return answerLookup(shortId, issues[shortId]);
     }
     const groupId = /\/issues\/(\d+)\/$/u.exec(url)?.[1] ?? "";
     return answerUpdate(
@@ -93,12 +115,57 @@ function sentry(issues: Record<string, SentryIssue>) {
   return { fetchImpl: fetchImpl as unknown as typeof fetch, calls };
 }
 
-const closed = (id: string, issues: unknown) => ({
+interface TrackerItem {
+  id: string;
+  status: string;
+  type: string;
+  observability_issues?: unknown;
+}
+
+const closed = (id: string, issues: unknown): TrackerItem => ({
   id,
   status: "closed",
   type: "Issue",
   observability_issues: issues,
 });
+
+const tracker = (items: TrackerItem[], pmRoot?: string) => async () => ({
+  pm_root: pmRoot,
+  items,
+  terminal_statuses: ["closed", "canceled"],
+  canceled_statuses: ["canceled"],
+});
+
+type PmResult = { status: number; stdout: string; stderr: string };
+
+/**
+ * A pm stand-in over the same items the plan read: `get` answers the item with
+ * a revision, `update` stores the new field and moves the revision on.
+ */
+function pmWriter(
+  items: TrackerItem[],
+  overrides: Record<string, (args: string[]) => PmResult | undefined> = {},
+) {
+  const revisions = new Map(items.map((item) => [item.id, 1]));
+  const runPm = vi.fn((args: string[], _pmRoot?: string): PmResult => {
+    const [verb, id] = args as [string, string];
+    const overridden = overrides[`${verb}:${id}`]?.(args);
+    if (overridden) return overridden;
+    const item = items.find((candidate) => candidate.id === id);
+    if (!item) return { status: 3, stdout: "", stderr: `Item ${id} not found` };
+    if (verb === "get") {
+      return {
+        status: 0,
+        stdout: JSON.stringify({ item, item_hash: `${id}@${revisions.get(id)}` }),
+        stderr: "",
+      };
+    }
+    item.observability_issues = JSON.parse(args[3] as string);
+    revisions.set(id, (revisions.get(id) ?? 0) + 1);
+    return { status: 0, stdout: "", stderr: "" };
+  });
+  return runPm;
+}
 
 async function run(argv: string[], options: Record<string, unknown>) {
   const stdout: string[] = [];
@@ -113,10 +180,29 @@ async function run(argv: string[], options: Record<string, unknown>) {
   return { code, stdout: stdout.join(""), stderr: stderr.join("") };
 }
 
-const tracker = (items: unknown[]) => async () => ({
-  items,
-  terminal_statuses: ["closed", "canceled"],
-});
+/** Run --apply over items with a pm stand-in built from the same items. */
+async function apply(
+  items: TrackerItem[],
+  issues: Record<string, SentryIssue>,
+  options: Record<string, unknown> = {},
+  argv: string[] = ["--apply", "--json"],
+) {
+  const { fetchImpl, calls } = sentry(issues);
+  const runPm = (options.runPm as ReturnType<typeof pmWriter>) ?? pmWriter(items);
+  const result = await run(argv, {
+    env: TOKEN_ENV,
+    readTracker: tracker(items, "/tracker/.agents/pm"),
+    fetchImpl,
+    ...options,
+    runPm,
+  });
+  return { ...result, calls, runPm, fetchImpl };
+}
+
+const reasons = (stdout: string) =>
+  (JSON.parse(stdout).failures as Array<{ item_id: string; reason: string }>).map(
+    (row) => [row.item_id, row.reason],
+  );
 
 describe("scripts/release/observability-disposition", () => {
   it("prints usage for --help and refuses arguments it does not understand", async () => {
@@ -162,33 +248,32 @@ describe("scripts/release/observability-disposition", () => {
       ],
       applied: [],
       failures: [],
+      unreadable: [],
     });
     const one = await run(["--item", "pm-b"], { readTracker, fetchImpl, runPm });
     expect(one.stdout).toBe(
       "Pending: pm-b sentry issue PM-CLI-2\n" +
-        "Observability dispositions (plan): 1 pending, 0 recorded, 0 failed\n",
+        "Observability dispositions (plan): 1 pending, 0 recorded, 0 failed, 0 unreadable\n",
     );
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(runPm).not.toHaveBeenCalled();
   });
 
-  it("resolves each issue for the next release and records it on the item through pm update", async () => {
-    const { fetchImpl, calls } = sentry({
-      "PM-CLI-1": { id: "101" },
-      "PM-CLI-2": { id: "102", status: "resolved" },
-    });
-    const runPm = vi.fn(() => ({ status: 0, stdout: "", stderr: "" }));
-    const result = await run(["--apply", "--json"], {
-      env: { SENTRY_PERSONAL_ADMIN_TOKEN: "write-token", SENTRY_URL: "https://de.sentry.io/" },
-      readTracker: tracker([
-        closed("pm-a", [
-          { system: "sentry", id: "PM-CLI-1" },
-          { system: "sentry", id: "PM-CLI-2" },
-        ]),
+  it("resolves each issue for the next release, confirms it by reading back, and records it through a guarded pm update", async () => {
+    const items = [
+      closed("pm-a", [
+        { system: "sentry", id: "PM-CLI-1" },
+        { system: "sentry", id: "PM-CLI-2" },
       ]),
-      fetchImpl,
-      runPm,
-    });
+    ];
+    const result = await apply(
+      items,
+      {
+        "PM-CLI-1": { id: "101" },
+        "PM-CLI-2": { id: "102", status: "resolved" },
+      },
+      { env: { SENTRY_PERSONAL_ADMIN_TOKEN: "write-token", SENTRY_URL: "https://de.sentry.io/" } },
+    );
     expect(result.code).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({
       ok: true,
@@ -198,21 +283,31 @@ describe("scripts/release/observability-disposition", () => {
         { item_id: "pm-a", system: "sentry", issue_id: "PM-CLI-2", resolution: "already_resolved" },
       ],
       failures: [],
+      unreadable: [],
     });
-    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+    expect(result.calls.map((call) => `${call.method} ${call.url}`)).toEqual([
       "GET https://de.sentry.io/api/0/organizations/unbrained/shortids/PM-CLI-1/",
       "PUT https://de.sentry.io/api/0/organizations/unbrained/issues/101/",
+      "GET https://de.sentry.io/api/0/organizations/unbrained/shortids/PM-CLI-1/",
       "GET https://de.sentry.io/api/0/organizations/unbrained/shortids/PM-CLI-2/",
     ]);
-    expect(calls[1]?.body).toEqual({ status: "resolvedInNextRelease" });
-    expect(calls[1]?.headers).toMatchObject({
+    expect(result.calls[1]?.body).toEqual({ status: "resolvedInNextRelease" });
+    expect(result.calls[1]?.headers).toMatchObject({
       Authorization: "Bearer write-token",
       "Content-Type": "application/json",
     });
-    expect(calls[0]?.headers).not.toHaveProperty("Content-Type");
+    expect(result.calls[0]?.headers).not.toHaveProperty("Content-Type");
 
     const first = { status: "resolved", resolution: "in_next_release", recorded_at: NOW.toISOString() };
-    expect(runPm).toHaveBeenNthCalledWith(1, [
+    // Every pm call names the tracker the plan was read from.
+    expect(result.runPm.mock.calls.map((call) => [call[0][0], call[1]])).toEqual([
+      ["get", "/tracker/.agents/pm"],
+      ["update", "/tracker/.agents/pm"],
+      ["get", "/tracker/.agents/pm"],
+      ["update", "/tracker/.agents/pm"],
+    ]);
+    // The write is guarded by the revision read just before it, and never forces ownership.
+    expect(result.runPm.mock.calls[1]?.[0]).toEqual([
       "update",
       "pm-a",
       "--observability-issues",
@@ -220,12 +315,14 @@ describe("scripts/release/observability-disposition", () => {
         { system: "sentry", id: "PM-CLI-1", disposition: first },
         { system: "sentry", id: "PM-CLI-2" },
       ]),
-      "--force",
+      "--expect-hash",
+      "pm-a@1",
       "--message",
       "Record observability disposition: sentry issue PM-CLI-1 resolved (in_next_release)",
     ]);
-    // The second write of one item starts from the first write, so neither disposition is lost.
-    expect(JSON.parse(runPm.mock.calls[1]?.[0]?.[3] as string)).toEqual([
+    // The second write starts from the item as the first write left it.
+    expect(result.runPm.mock.calls[3]?.[0].slice(4, 6)).toEqual(["--expect-hash", "pm-a@2"]);
+    expect(items[0]?.observability_issues).toEqual([
       { system: "sentry", id: "PM-CLI-1", disposition: first },
       {
         system: "sentry",
@@ -235,38 +332,54 @@ describe("scripts/release/observability-disposition", () => {
     ]);
   });
 
-  it("reports every failure by item and issue, keeps going, and exits 1", async () => {
-    const { fetchImpl, calls } = sentry({
+  it("passes --force to pm update only when asked", async () => {
+    const forced = await apply(
+      [closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }])],
+      { "PM-CLI-1": { id: "101" } },
+      {},
+      ["--apply", "--force", "--json"],
+    );
+    expect(forced.code).toBe(0);
+    expect(forced.runPm.mock.calls[1]?.[0].slice(4, 8)).toEqual([
+      "--expect-hash",
+      "pm-a@1",
+      "--force",
+      "--message",
+    ]);
+  });
+
+  it("refuses what Sentry answers wrongly, reports each failure by item, keeps going, and exits 1", async () => {
+    const items = [
+      closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }]),
+      closed("pm-b", [{ system: "sentry", id: "PM-CLI-2" }]),
+      closed("pm-c", [{ system: "sentry", id: "PM-CLI-3" }]),
+      closed("pm-d", [{ system: "sentry", id: "PM-CLI-4" }]),
+      closed("pm-e", [{ system: "sentry", id: "PM-CLI-5" }]),
+      closed("pm-f", [{ system: "sentry", id: "PM-CLI-6" }]),
+      closed("pm-g", [{ system: "datadog", id: "DD-1" }]),
+      closed("pm-h", [{ system: "sentry", id: "../../projects" }]),
+      closed("pm-i", [{ system: "sentry", id: "PM-CLI-7" }]),
+      closed("pm-j", [{ system: "sentry", id: "PM-CLI-8" }]),
+      closed("pm-k", [{ system: "sentry", id: "PM-CLI-9" }]),
+      closed("pm-l", [{ system: "sentry", id: "PM-CLI-10" }]),
+      closed("pm-m", [{ system: "sentry", id: "PM-CLI-11" }]),
+      closed("pm-n", [{ system: "sentry", id: "PM-CLI-12" }]),
+    ];
+    const result = await apply(items, {
       "PM-CLI-1": { id: "101", projectSlug: "other" },
       "PM-CLI-2": { id: "not-a-number" },
       "PM-CLI-3": { id: "103", updateStatus: 403 },
       "PM-CLI-4": { id: "104", updatedStatus: "unresolved" },
-      "PM-CLI-5": { id: "105" },
+      // Sentry resolves it, but against no release: a newer release would not reopen it.
+      "PM-CLI-5": { id: "105", updatedDetails: {} },
       "PM-CLI-6": { lookupStatus: 500 },
-      "PM-CLI-7": { id: "107" },
-      "PM-CLI-8": {},
-    });
-    const runPm = vi.fn((args: string[]) =>
-      args[1] === "pm-e"
-        ? { status: 2, stdout: "", stderr: "refused: locked\nmore" }
-        : { status: 0, stdout: "", stderr: "" },
-    );
-    const result = await run(["--apply", "--json"], {
-      env: { SENTRY_AUTH_TOKEN: "write-token" },
-      readTracker: tracker([
-        closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }]),
-        closed("pm-b", [{ system: "sentry", id: "PM-CLI-2" }]),
-        closed("pm-c", [{ system: "sentry", id: "PM-CLI-3" }]),
-        closed("pm-d", [{ system: "sentry", id: "PM-CLI-4" }]),
-        closed("pm-e", [{ system: "sentry", id: "PM-CLI-5" }]),
-        closed("pm-f", [{ system: "sentry", id: "PM-CLI-6" }]),
-        closed("pm-g", [{ system: "datadog", id: "DD-1" }]),
-        closed("pm-h", [{ system: "sentry", id: "../../projects" }]),
-        closed("pm-i", [{ system: "sentry", id: "PM-CLI-7" }]),
-        closed("pm-j", [{ system: "sentry", id: "PM-CLI-8" }]),
-      ]),
-      fetchImpl,
-      runPm,
+      "PM-CLI-7": { id: "107", updatedDetails: { inRelease: "pm-cli@2026.12.5" } },
+      // The issue was merged: Sentry answers with the surviving issue's short id.
+      "PM-CLI-8": { id: "108", answeredShortId: "PM-CLI-99" },
+      "PM-CLI-9": { id: "109", answeredShortId: null },
+      "PM-CLI-10": {},
+      "PM-CLI-11": { id: "111", noGroup: true },
+      "PM-CLI-12": { id: "112", omitDetails: true },
     });
     expect(result.code).toBe(1);
     const report = JSON.parse(result.stdout);
@@ -274,59 +387,253 @@ describe("scripts/release/observability-disposition", () => {
     expect(report.applied).toEqual([
       { item_id: "pm-i", system: "sentry", issue_id: "PM-CLI-7", resolution: "in_next_release" },
     ]);
-    expect(
-      report.failures.map((row: { item_id: string; reason: string }) => [row.item_id, row.reason]),
-    ).toEqual([
+    expect(reasons(result.stdout)).toEqual([
       ["pm-a", "PM-CLI-1 belongs to project other, not pm-cli"],
       ["pm-b", "Sentry gave no numeric issue id for PM-CLI-2"],
       ["pm-c", "Sentry answered 403 to PUT /api/0/organizations/unbrained/issues/103/"],
       ["pm-d", "Sentry left PM-CLI-4 in status unresolved"],
       [
         "pm-e",
-        "the issue is resolved in sentry but pm update pm-e failed with status 2: refused: locked",
+        "Sentry resolved PM-CLI-5 without binding it to a release, so a newer release would not reopen it; run again to record it as already resolved",
       ],
       ["pm-f", "Sentry answered 500 to GET /api/0/organizations/unbrained/shortids/PM-CLI-6/"],
       ["pm-g", "observability system datadog has no disposition adapter"],
       ["pm-h", "../../projects is not a sentry issue id"],
-      ["pm-j", "Sentry gave no numeric issue id for PM-CLI-8"],
+      [
+        "pm-j",
+        "Sentry answered PM-CLI-8 with issue PM-CLI-99: the issue was merged or renamed, so the join must be reconciled first",
+      ],
+      [
+        "pm-k",
+        "Sentry answered PM-CLI-9 with issue undefined: the issue was merged or renamed, so the join must be reconciled first",
+      ],
+      ["pm-l", "Sentry gave no numeric issue id for PM-CLI-10"],
+      ["pm-m", "Sentry gave no numeric issue id for PM-CLI-11"],
+      [
+        "pm-n",
+        "Sentry resolved PM-CLI-12 without binding it to a release, so a newer release would not reopen it; run again to record it as already resolved",
+      ],
     ]);
-    // An id of the wrong shape and an unknown system never reach the network.
-    expect(calls.some((call) => call.url.includes("projects") || call.url.includes("DD-1"))).toBe(false);
-    expect(calls[0]?.url).toBe("https://sentry.io/api/0/organizations/unbrained/shortids/PM-CLI-1/");
+    // A merged issue is never updated, and an id of the wrong shape or an unknown system never reaches the network.
+    const urls = result.calls.map((call) => `${call.method} ${call.url}`);
+    expect(urls.some((url) => url.includes("issues/108") || url.includes("projects") || url.includes("DD-1"))).toBe(false);
+    expect(urls[0]).toBe("GET https://sentry.io/api/0/organizations/unbrained/shortids/PM-CLI-1/");
+    // Only the one success wrote to the tracker.
+    expect(result.runPm.mock.calls.filter((call) => call[0][0] === "update")).toHaveLength(1);
   });
 
-  it("refuses to apply without a token, without a declared system, and renders failures as text", async () => {
-    const { fetchImpl } = sentry({ "PM-CLI-1": { id: "101" } });
-    const runPm = vi.fn();
-    const readTracker = tracker([closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }])]);
-    const tokenless = await run(["--apply"], { env: {}, readTracker, fetchImpl, runPm });
+  it("never changes Sentry for an item it cannot read now, and says when Sentry changed but the item did not", async () => {
+    const items = [
+      closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }]),
+      closed("pm-b", [{ system: "sentry", id: "PM-CLI-2" }]),
+      closed("pm-c", [{ system: "sentry", id: "PM-CLI-3" }]),
+      closed("pm-d", [{ system: "sentry", id: "PM-CLI-4" }]),
+      closed("pm-e", [{ system: "sentry", id: "PM-CLI-5" }]),
+      closed("pm-f", [{ system: "sentry", id: "PM-CLI-6" }]),
+    ];
+    const runPm = pmWriter(items, {
+      "get:pm-a": () => ({ status: 1, stdout: "", stderr: "Cannot read pm-a\nmore" }),
+      "get:pm-b": () => ({ status: 0, stdout: "not json", stderr: "" }),
+      "get:pm-c": () => ({ status: 0, stdout: JSON.stringify({ item: items[2] }), stderr: "" }),
+      // Another writer removed the join after the plan was read.
+      "get:pm-d": () => ({
+        status: 0,
+        stdout: JSON.stringify({ item: { id: "pm-d" }, item_hash: "pm-d@7" }),
+        stderr: "",
+      }),
+      // Another run recorded the disposition after the plan was read.
+      "get:pm-e": () => ({
+        status: 0,
+        stdout: JSON.stringify({
+          item_hash: "pm-e@7",
+          item: {
+            observability_issues: [
+              {
+                system: "sentry",
+                id: "PM-CLI-5",
+                disposition: {
+                  status: "resolved",
+                  resolution: "already_resolved",
+                  recorded_at: NOW.toISOString(),
+                },
+              },
+            ],
+          },
+        }),
+        stderr: "",
+      }),
+      // The item changed between the read and the guarded write.
+      "update:pm-f": () => ({
+        status: 4,
+        stdout: "",
+        stderr: "item_revision_conflict: pm-f changed since write-token was read\nmore",
+      }),
+    });
+    const result = await apply(
+      items,
+      {
+        "PM-CLI-1": { id: "101" },
+        "PM-CLI-2": { id: "102" },
+        "PM-CLI-3": { id: "103" },
+        "PM-CLI-4": { id: "104" },
+        "PM-CLI-5": { id: "105" },
+        "PM-CLI-6": { id: "106" },
+      },
+      { runPm },
+    );
+    expect(result.code).toBe(1);
+    expect(reasons(result.stdout)).toEqual([
+      ["pm-a", "pm get pm-a failed with status 1: Cannot read pm-a"],
+      ["pm-b", "pm get pm-b did not print JSON"],
+      ["pm-c", "pm get pm-c reported no item_hash to guard the write with"],
+      ["pm-d", "observability_issues does not join sentry issue PM-CLI-4"],
+      ["pm-e", "observability_issues already records a disposition for sentry issue PM-CLI-5"],
+      [
+        "pm-f",
+        // The token is removed from any text that could carry it.
+        "the issue is resolved in sentry but pm update pm-f failed with status 4: item_revision_conflict: pm-f changed since [token] was read. Run again to record it",
+      ],
+    ]);
+    // Only the last item reached Sentry: the others failed at the fresh read.
+    expect(result.calls.map((call) => `${call.method} ${new URL(call.url).pathname.split("/").slice(-3, -1).join("/")}`)).toEqual([
+      "GET shortids/PM-CLI-6",
+      "PUT issues/106",
+      "GET shortids/PM-CLI-6",
+    ]);
+  });
+
+  it("never prints the token: a token no header can carry is refused unsent, and a failed request is named by kind only", async () => {
+    const items = [closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }])];
+    const tokenless = await apply(items, {}, { env: {} }, ["--apply"]);
     expect(tokenless.code).toBe(1);
     expect(tokenless.stdout).toBe(
       "Failed: pm-a sentry issue PM-CLI-1: no Sentry token: set SENTRY_PERSONAL_ADMIN_TOKEN or SENTRY_AUTH_TOKEN\n" +
-        "Observability dispositions (apply): 1 pending, 0 recorded, 1 failed\n",
+        "Observability dispositions (apply): 1 pending, 0 recorded, 1 failed, 0 unreadable\n",
     );
-    const undeclared = await run(["--apply", "--json"], {
-      env: { SENTRY_AUTH_TOKEN: "write-token", SENTRY_BASE_URL: "https://sentry.example" },
-      policy: { ...POLICY, systems: [{ id: "other", issue_id_prefix: "OPS-" }] },
-      readTracker,
-      fetchImpl,
-      runPm,
-    });
-    expect(JSON.parse(undeclared.stdout).failures[0].reason).toBe(
-      "observability system sentry has no disposition adapter",
-    );
-    expect(fetchImpl).not.toHaveBeenCalled();
-    expect(runPm).not.toHaveBeenCalled();
 
-    const thrown = await run(["--apply"], {
-      env: { SENTRY_AUTH_TOKEN: "write-token" },
-      readTracker,
-      fetchImpl: (async () => {
-        throw "offline";
-      }) as unknown as typeof fetch,
-      runPm,
+    const secret = "first-half\nsecond-half";
+    const broken = await apply(items, {}, { env: { SENTRY_AUTH_TOKEN: secret } });
+    expect(reasons(broken.stdout)).toEqual([
+      [
+        "pm-a",
+        "the Sentry token holds a character a request header cannot carry, such as white space",
+      ],
+    ]);
+    expect(broken.stdout).not.toContain("first-half");
+    expect(broken.fetchImpl).not.toHaveBeenCalled();
+    expect(broken.runPm).not.toHaveBeenCalled();
+
+    // The platform's own error for a rejected header quotes its value.
+    const quoting = await apply(
+      items,
+      {},
+      {
+        fetchImpl: (async () => {
+          throw new TypeError('Headers.append: "Bearer write-token" is an invalid header value.');
+        }) as unknown as typeof fetch,
+      },
+    );
+    expect(reasons(quoting.stdout)).toEqual([
+      [
+        "pm-a",
+        "Sentry could not be reached for GET /api/0/organizations/unbrained/shortids/PM-CLI-1/ (TypeError)",
+      ],
+    ]);
+    expect(quoting.stdout).not.toContain("write-token");
+
+    // A fetch that throws before it returns a promise is read the same way.
+    const synchronous = await apply(
+      items,
+      {},
+      {
+        fetchImpl: (() => {
+          throw new RangeError("Bearer write-token");
+        }) as unknown as typeof fetch,
+      },
+    );
+    expect(reasons(synchronous.stdout)[0]?.[1]).toBe(
+      "Sentry could not be reached for GET /api/0/organizations/unbrained/shortids/PM-CLI-1/ (RangeError)",
+    );
+    expect(synchronous.stdout).not.toContain("write-token");
+
+    for (const thrown of ["offline", { name: "write-token leaked" }, { name: 7 }]) {
+      const unnamed = await apply(
+        items,
+        {},
+        {
+          fetchImpl: (async () => {
+            throw thrown;
+          }) as unknown as typeof fetch,
+        },
+      );
+      expect(reasons(unnamed.stdout)[0]?.[1]).toBe(
+        "Sentry could not be reached for GET /api/0/organizations/unbrained/shortids/PM-CLI-1/ (Error)",
+      );
+    }
+  });
+
+  it("refuses a system the policy does not declare and a failure that is not an Error", async () => {
+    const items = [closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }])];
+    const undeclared = await apply(
+      items,
+      { "PM-CLI-1": { id: "101" } },
+      {
+        env: { SENTRY_AUTH_TOKEN: "write-token", SENTRY_BASE_URL: "https://sentry.example" },
+        policy: { ...POLICY, systems: [{ id: "other", issue_id_prefix: "OPS-" }] },
+      },
+    );
+    expect(reasons(undeclared.stdout)).toEqual([
+      ["pm-a", "observability system sentry has no disposition adapter"],
+    ]);
+    expect(undeclared.fetchImpl).not.toHaveBeenCalled();
+
+    const runPm = vi.fn(() => {
+      throw "the writer is gone";
     });
-    expect(thrown.stdout).toContain("Failed: pm-a sentry issue PM-CLI-1: offline\n");
+    const thrown = await apply(items, { "PM-CLI-1": { id: "101" } }, { runPm }, ["--apply"]);
+    expect(thrown.stdout).toContain("Failed: pm-a sentry issue PM-CLI-1: the writer is gone\n");
+  });
+
+  it("never dispositions a canceled item: nothing was fixed, so its issue stays open", async () => {
+    const items = [
+      { ...closed("pm-dropped", [{ system: "sentry", id: "PM-CLI-1" }]), status: "canceled" },
+    ];
+    const result = await apply(items, { "PM-CLI-1": { id: "101" } });
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ pending: [], applied: [], failures: [], unreadable: [] });
+    expect(result.fetchImpl).not.toHaveBeenCalled();
+    expect(result.runPm).not.toHaveBeenCalled();
+  });
+
+  it("reports a completed item whose join field cannot be read instead of a clean run", async () => {
+    const twice = [
+      { system: "sentry", id: "PM-CLI-1" },
+      { system: "sentry", id: "PM-CLI-1" },
+    ];
+    const items = [
+      closed("pm-twice", twice),
+      closed("pm-other", "not a list"),
+      { ...closed("pm-dropped", twice), status: "canceled" },
+      { ...closed("pm-open", twice), status: "open" },
+    ];
+    const one = await apply(items, { "PM-CLI-1": { id: "101" } }, {}, ["--apply", "--item", "pm-twice"]);
+    expect(one.code).toBe(1);
+    expect(one.stdout).toBe(
+      "Unreadable: pm-twice: observability_issues[1] repeats sentry issue PM-CLI-1\n" +
+        "Observability dispositions (apply): 0 pending, 0 recorded, 0 failed, 1 unreadable\n",
+    );
+    expect(one.fetchImpl).not.toHaveBeenCalled();
+
+    const plan = await run(["--json"], { readTracker: tracker(items) });
+    expect(plan.code).toBe(1);
+    expect(JSON.parse(plan.stdout)).toMatchObject({
+      ok: false,
+      pending: [],
+      unreadable: [
+        { item_id: "pm-other", reason: "observability_issues must be an array" },
+        { item_id: "pm-twice", reason: "observability_issues[1] repeats sentry issue PM-CLI-1" },
+      ],
+    });
   });
 
   it("writes to the process streams and reads the process environment when a host injects nothing", async () => {
@@ -342,7 +649,7 @@ describe("scripts/release/observability-disposition", () => {
         main(["--apply"], { policy: POLICY, readTracker: tracker([]) }),
       ).resolves.toBe(0);
       expect(String(stdout.mock.calls.at(-1)?.[0])).toBe(
-        "Observability dispositions (apply): 0 pending, 0 recorded, 0 failed\n",
+        "Observability dispositions (apply): 0 pending, 0 recorded, 0 failed, 0 unreadable\n",
       );
     } finally {
       stdout.mockRestore();
@@ -350,23 +657,29 @@ describe("scripts/release/observability-disposition", () => {
     }
   });
 
-  it("renders recorded dispositions as text and has nothing to do on a clean tracker", async () => {
+  it("refuses to write when the tracker that was read named no path, and renders a recorded disposition as text", async () => {
+    const items = [closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }])];
     const { fetchImpl } = sentry({ "PM-CLI-1": { id: "101" } });
-    const recorded = await run(["--apply", "--sentry-project", "unbrained/pm-cli"], {
-      env: { SENTRY_AUTH_TOKEN: "write-token" },
-      readTracker: tracker([closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }])]),
+    // The default writer, with a tracker reader that names no path.
+    const unbound = await run(["--apply", "--json"], {
+      env: TOKEN_ENV,
+      readTracker: tracker(items),
       fetchImpl,
-      runPm: () => ({ status: 0, stdout: "", stderr: "" }),
     });
+    expect(reasons(unbound.stdout)).toEqual([
+      ["pm-a", "pm get pm-a failed with status 1: the tracker that was read named no path to write to"],
+    ]);
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    const recorded = await apply(items, { "PM-CLI-1": { id: "101" } }, {}, [
+      "--apply",
+      "--sentry-project",
+      "unbrained/pm-cli",
+    ]);
     expect(recorded.code).toBe(0);
     expect(recorded.stdout).toBe(
       "Recorded: pm-a sentry issue PM-CLI-1 resolved (in_next_release)\n" +
-        "Observability dispositions (apply): 1 pending, 1 recorded, 0 failed\n",
-    );
-    const clean = await run(["--apply"], { env: {}, readTracker: tracker([]) });
-    expect(clean.code).toBe(0);
-    expect(clean.stdout).toBe(
-      "Observability dispositions (apply): 0 pending, 0 recorded, 0 failed\n",
+        "Observability dispositions (apply): 1 pending, 1 recorded, 0 failed, 0 unreadable\n",
     );
   });
 
@@ -410,17 +723,17 @@ describe("scripts/release/observability-disposition", () => {
         id,
         "--observability-issues",
         JSON.stringify([{ system: "sentry" }]),
-        "--force",
       ]);
       expect(malformed.code).not.toBe(0);
 
       const { fetchImpl } = sentry({ "PM-CLI-42": { id: "4242" } });
-      // No injected policy or clock: the repository's stored policy and the real clock are used.
+      // No injected policy, tracker reader, writer or clock: the repository's stored policy,
+      // the tracker PM_PATH names, the built CLI and the real clock are used.
       const startedAt = Date.now();
       const applied = await run(["--apply", "--json"], {
         policy: undefined,
         now: undefined,
-        env: { SENTRY_AUTH_TOKEN: "write-token" },
+        env: TOKEN_ENV,
         repositoryRoot: process.cwd(),
         fetchImpl,
       });
@@ -465,7 +778,7 @@ describe("scripts/release/observability-disposition", () => {
 
       // Nothing is pending afterwards, so a second run changes nothing.
       const again = await run(["--apply", "--json"], {
-        env: { SENTRY_AUTH_TOKEN: "write-token" },
+        env: TOKEN_ENV,
         repositoryRoot: process.cwd(),
         fetchImpl,
       });

@@ -361,7 +361,10 @@ function runtimeFieldObjectSchemaError(
     if (!Object.hasOwn(record, key)) return `${path}.${key} is required`;
   }
   for (const [key, entry] of Object.entries(record)) {
-    const propertySchema = schema.properties?.[key];
+    // Own members only: an inherited name such as toString declares nothing.
+    const propertySchema = Object.hasOwn(schema.properties ?? {}, key)
+      ? schema.properties?.[key]
+      : undefined;
     if (!propertySchema) {
       if (schema.additional_properties === false)
         return `${path}.${key} is not allowed`;
@@ -406,6 +409,19 @@ function runtimeFieldSchemaError(
   return matches === 1
     ? undefined
     : `${path} must match exactly one configured schema variant`;
+}
+
+/**
+ * Say why a value does not satisfy a field value schema, or undefined when it
+ * does. The same reading create and update apply, for callers that judge
+ * stored values against a schema before it is registered.
+ */
+export function runtimeFieldValueSchemaError(
+  value: unknown,
+  schema: RuntimeFieldValueSchema,
+  label: string,
+): string | undefined {
+  return runtimeFieldSchemaError(value, schema, label);
 }
 
 function validateRuntimeFieldValue(

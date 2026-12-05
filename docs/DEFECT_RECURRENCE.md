@@ -199,7 +199,7 @@ carries a `system` and an `id`, and a `disposition` once the issue was handled:
 ```bash
 pm schema add-field observability_issues \
   --type array \
-  --commands create,update,list,search,context \
+  --commands create,update \
   --description "Observability issues this item owns" \
   --definition '{"type":"array","min_items":1,"items":{"type":"object","required":["system","id"],"additional_properties":false,"properties":{"system":{"type":"string","min_length":1},"id":{"type":"string","min_length":1},"disposition":{"type":"object","required":["status","resolution","recorded_at"],"additional_properties":false,"properties":{"status":{"type":"string","enum":["resolved"]},"resolution":{"type":"string","enum":["in_next_release","already_resolved"]},"recorded_at":{"type":"string","format":"date-time"}}}}}}'
 pm update <id> --observability-issues '[{"system":"sentry","id":"PM-CLI-42"}]'
@@ -213,8 +213,9 @@ the evidence scope as the `observability_joins` check:
 
 | Finding | Meaning |
 | --- | --- |
-| `missing_disposition` | A terminal item joins an issue and records no disposition for it. |
-| `missing_join` | An item created or completed from the epoch names an issue id in its title and does not join it. |
+| `missing_disposition` | A completed item joins an issue and records no disposition for it. |
+| `canceled_join` | A canceled item still joins an issue without a disposition. Dropped work answers for no issue: remove the join or move it to the item that owns the issue. |
+| `missing_join` | An item created or completed from the epoch names an issue id in its title and does not join it. A canceled item is exempt. |
 | `invalid_join` | A stored entry is not the declared shape, or lists one issue twice. |
 | `unknown_system` | An entry names a system the policy does not declare. |
 | `invalid_issue_id` | An id is not the system prefix followed by upper-case letters and digits. |
@@ -228,11 +229,34 @@ node scripts/release/observability-disposition.mjs --apply    # resolve and reco
 
 `--apply` needs `SENTRY_PERSONAL_ADMIN_TOKEN` or `SENTRY_AUTH_TOKEN` with
 `event:write`, and `SENTRY_URL` when the organization is not on `sentry.io`. For
-each pending join it looks the short id up, refuses an issue of another project,
-resolves the issue for the next release, and writes the disposition onto the
-item with `pm update`, so the mutation is in the item history. An issue Sentry
-already holds as resolved is recorded as `already_resolved` and left untouched.
-Each join is handled on its own, and one failure does not stop the others.
+each pending join it works in this order:
+
+1. It reads the item as it is now through `pm get`, with its revision. An item
+   that cannot be read, or whose join is gone or already handled, never reaches
+   Sentry.
+2. It looks the short id up. An issue of another project is refused. So is an
+   answer that carries a different short id: Sentry answers a merged issue with
+   the surviving one, and that issue must not be resolved for the id the item
+   joins.
+3. It resolves the issue for the next release and reads it back. A resolution
+   Sentry did not bind to a release is a failure, because an event from a newer
+   release would then not reopen the issue.
+4. It writes the disposition with `pm update --expect-hash`, to the tracker the
+   plan was read from. A concurrent edit of the item refuses the write instead
+   of being overwritten.
+
+An issue Sentry already holds as resolved is recorded as `already_resolved` and
+left untouched. Each join is handled on its own, one failure does not stop the
+others, and any failure exits 1. When Sentry changed and the item write failed,
+the failure says so, and a second run records the issue as `already_resolved`.
+
+The command never dispositions a canceled item: nothing was fixed, so its issue
+stays open. It passes `--force` to `pm update` only when it is given `--force`
+itself, so item ownership is not overridden by default. A completed item whose
+join field cannot be read is listed as unreadable and fails the run, in the
+listing as well. The token is never printed: a token that a request header
+cannot carry is refused before any request, and a failed request is reported by
+its kind and route only.
 
 Resolving for the next release matters for a tool people keep installed: an
 event from an older release does not reopen the issue, and an event from a newer
@@ -241,10 +265,14 @@ the fix.
 
 The join never waives anything. The Sentry gate reports `blocking_claims` beside
 its blocking issues (`unjoined`, `owned_open` or `claimed_fixed`, with the item
-ids) and its verdict does not read them. Other SDK entry points for a project
-that wires its own system: `readObservabilityIssueJoins`,
+ids) and its verdict does not read them. A canceled item claims nothing, so an
+issue that only canceled items join reads as `unjoined`. Other SDK entry points
+for a project that wires its own system: `readObservabilityIssueJoins`,
 `classifyObservabilityIssueClaims`, `planObservabilityDispositions`,
-`recordObservabilityDisposition` and `parseObservabilityJoinPolicy`.
+`recordObservabilityDisposition` and `parseObservabilityJoinPolicy`. The three
+that judge items take the terminal statuses and, as an optional last argument,
+the terminal statuses that mean dropped work. The assurance workspace context
+reports them as `terminal_canceled_statuses`.
 
 ## Captured Boundary Fixtures
 

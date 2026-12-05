@@ -131,12 +131,9 @@
       "type": "array",
       "commands": [
         "create",
-        "update",
-        "list",
-        "search",
-        "context"
+        "update"
       ],
-      "description": "Observability issues this item owns: each entry joins one external issue (system and id) and records its disposition once handled.",
+      "description": "Observability issues this item owns, each with its disposition once handled",
       "value_schema": {
         "type": "array",
         "min_items": 1,

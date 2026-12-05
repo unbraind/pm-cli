@@ -467,10 +467,24 @@ outside what the gate can check.
 For every blocking issue the gate also reports who answers for it in the
 tracker, under `blocking_claims`: `unjoined` when no item joins the issue,
 `owned_open` when an item still being worked owns it, and `claimed_fixed` when
-only closed items join it, which means a recorded fix and the gate disagree. The
-blocker issue names the same items in its cause line. The verdict never reads a
-claim, so joining an issue cannot make the gate pass. An unreadable tracker sets
+only completed items join it, which means a recorded fix and the gate disagree.
+A canceled item claims nothing. The verdict never reads a claim, so joining an
+issue cannot make the gate pass. An unreadable tracker sets
 `blocking_claims_checked` to `false` with the reason and changes nothing else.
+
+The claims are bounded, so a missing claim is not a statement about ownership:
+
+- `blocking_claims` is part of the JSON result only (`--json`). The text output
+  does not print it.
+- It carries at most 25 rows, in the order of the blocking issues. Each row
+  names at most 5 items, those still being worked first, and `items_total`
+  keeps the true count.
+- The cause line of the blocker issue names at most 8 blocking issues and at
+  most 3 items for each, and counts the rest. For an `owned_open` issue it names
+  only the items still being worked.
+
+The failure record keeps this summary before it clips the gate output, so a
+verdict longer than the capture bound still names its blockers.
 [Observability Issue Joins](DEFECT_RECURRENCE.md#observability-issue-joins)
 describes the field, the evidence check and the disposition command.
 

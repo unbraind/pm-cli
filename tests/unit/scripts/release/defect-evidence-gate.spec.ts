@@ -223,6 +223,50 @@ describe("defect evidence repository gate", () => {
     );
   });
 
+  it("fails a canceled item that still joins an observability issue when the context names the canceled statuses (pm-23lmm5)", async () => {
+    const dropped = {
+      id: "pm-sentry-dropped",
+      status: "canceled",
+      type: "Task",
+      title: "Dropped work",
+      created_at: "2026-12-05T09:00:00.000Z",
+      closed_at: "2026-12-05T10:00:00.000Z",
+      observability_issues: [{ system: "sentry", id: "PM-CLI-44" }],
+    };
+    const run = async (context: unknown) => {
+      const stdout: string[] = [];
+      const code = await main(["--evidence-only", "--json"], {
+        repositoryRoot,
+        context,
+        observabilityJoinPolicy,
+        writeStdout: (value: string) => stdout.push(value),
+      });
+      return { code, joins: JSON.parse(stdout.join("")).observability_joins };
+    };
+    const items = [...completeContext.items, dropped];
+    const named = await run({
+      items,
+      terminal_statuses: ["closed", "canceled"],
+      terminal_canceled_statuses: ["canceled"],
+    });
+    expect(named.code).toBe(1);
+    expect(named.joins.findings).toEqual([
+      {
+        item_id: "pm-sentry-dropped",
+        kind: "canceled_join",
+        detail:
+          "pm-sentry-dropped is canceled and still joins sentry issue PM-CLI-44. Dropped work answers for no issue: remove the join or move it to the item that owns the issue.",
+      },
+    ]);
+    expect(named.joins.pending_disposition_count).toBe(0);
+
+    // A context that names no canceled statuses judges the item as completed work.
+    const unnamed = await run({ items, terminal_statuses: ["closed", "canceled"] });
+    expect(unnamed.joins.findings).toMatchObject([
+      { item_id: "pm-sentry-dropped", kind: "missing_disposition" },
+    ]);
+  });
+
   it("rejects an unregistered recurrence pair even when registered families pass", async () => {
     const stdout: string[] = [];
     await expect(main(["--policy-only", "--negative-control", "--json"], {

@@ -7,6 +7,7 @@
  * recorded disposition. Nothing here waives an issue: an unjoined or a joined
  * issue blocks exactly as before, the join only says who answers for it.
  */
+import { isRfc3339DateTime } from "../../core/shared/time.js";
 import type { AssuranceItemRecord } from "./assurance.js";
 
 /** Item field that carries the joins. Declared as a runtime field by the workspace. */
@@ -88,7 +89,8 @@ export interface ObservabilityIssueClaimant {
 
 /**
  * Who answers for an issue: nobody (`unjoined`), an item still being worked
- * (`owned_open`), or only terminal items, which claim the fix (`claimed_fixed`).
+ * (`owned_open`), or only completed items, which claim the fix
+ * (`claimed_fixed`). A canceled item answers for nothing.
  */
 export type ObservabilityIssueClaim =
   | "unjoined"
@@ -101,13 +103,13 @@ export interface ObservabilityIssueClaimRow {
   issue_id: string;
   /** The claim class. */
   claim: ObservabilityIssueClaim;
-  /** Claiming items, sorted by id. */
+  /** Claiming items: those still being worked first, then by id. */
   items: ObservabilityIssueClaimant[];
 }
 
-/** One joined issue of a terminal item that still lacks a disposition. */
+/** One joined issue of a completed item that still lacks a disposition. */
 export interface ObservabilityDispositionPlanRow {
-  /** Terminal item that owns the issue. */
+  /** Completed item that owns the issue. */
   item_id: string;
   /** Observability system id. */
   system: string;
@@ -121,7 +123,8 @@ export type ObservabilityJoinFindingKind =
   | "unknown_system"
   | "invalid_issue_id"
   | "missing_join"
-  | "missing_disposition";
+  | "missing_disposition"
+  | "canceled_join";
 
 /** One join-evidence finding. */
 export interface ObservabilityJoinFinding {
@@ -151,9 +154,6 @@ export interface ObservabilityJoinReport {
 
 const JOIN_KEYS = new Set(["system", "id", "disposition"]);
 const DISPOSITION_KEYS = new Set(["status", "resolution", "recorded_at"]);
-const RFC3339 =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u;
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -162,12 +162,9 @@ function isNonEmptyText(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value === value.trim();
 }
 
+/** The reading the field validator applies to a date-time, so both agree on every stored value. */
 function isTimestamp(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    RFC3339.test(value) &&
-    Number.isFinite(Date.parse(value))
-  );
+  return typeof value === "string" && isRfc3339DateTime(value);
 }
 
 function unknownKey(
@@ -355,6 +352,7 @@ export function isObservabilityIssueId(
 ): boolean {
   const prefix = system.issue_id_prefix;
   return (
+    prefix.length > 0 &&
     id.startsWith(prefix) &&
     id.length > prefix.length &&
     suffixEnd(id, prefix.length) === id.length
@@ -364,7 +362,7 @@ export function isObservabilityIssueId(
 /**
  * List the issue ids of one system that a text names, in order and without
  * repeats. An id starts at a word boundary, so a longer word that merely
- * contains the prefix is not an id.
+ * contains the prefix is not an id. A system without a prefix names no ids.
  */
 export function findObservabilityIssueIds(
   system: ObservabilityJoinSystem,
@@ -372,6 +370,7 @@ export function findObservabilityIssueIds(
 ): string[] {
   const prefix = system.issue_id_prefix;
   const ids = new Set<string>();
+  if (prefix.length === 0) return [];
   let from = 0;
   for (;;) {
     const at = text.indexOf(prefix, from);
@@ -394,17 +393,21 @@ function compareText(left: string, right: string): number {
 
 /**
  * Say who answers for each issue of one system. Malformed joins are ignored
- * here, so a damaged field can never read as a claim.
+ * here, so a damaged field can never read as a claim, and so are the joins of
+ * canceled items: dropped work claims no fix.
  */
 export function classifyObservabilityIssueClaims(
   items: readonly AssuranceItemRecord[],
   terminalStatuses: readonly string[],
   system: string,
   issueIds: readonly string[],
+  canceledStatuses: readonly string[] = [],
 ): ObservabilityIssueClaimRow[] {
   const terminal = new Set(terminalStatuses);
+  const canceled = new Set(canceledStatuses);
   const claimants = new Map<string, ObservabilityIssueClaimant[]>();
   for (const item of items) {
+    if (canceled.has(item.status)) continue;
     for (const join of readObservabilityIssueJoins(
       item[OBSERVABILITY_ISSUES_FIELD],
     ).joins) {
@@ -420,8 +423,10 @@ export function classifyObservabilityIssueClaims(
     }
   }
   return [...new Set(issueIds)].map((issueId) => {
-    const rows = [...(claimants.get(issueId) ?? [])].sort((left, right) =>
-      compareText(left.item_id, right.item_id),
+    const rows = [...(claimants.get(issueId) ?? [])].sort(
+      (left, right) =>
+        Number(left.terminal) - Number(right.terminal) ||
+        compareText(left.item_id, right.item_id),
     );
     let claim: ObservabilityIssueClaim = "claimed_fixed";
     if (rows.length === 0) claim = "unjoined";
@@ -431,17 +436,21 @@ export function classifyObservabilityIssueClaims(
 }
 
 /**
- * List the joined issues of terminal items that still lack a disposition, in
- * item then stored order. Items whose field is malformed are skipped: their
- * finding comes from {@link evaluateObservabilityJoinEvidence}.
+ * List the joined issues of completed items that still lack a disposition, in
+ * item then stored order. A canceled item is never planned: nothing was fixed,
+ * so its issue must not be resolved on its account. Items whose field is
+ * malformed are skipped: their finding comes from
+ * {@link evaluateObservabilityJoinEvidence}.
  */
 export function planObservabilityDispositions(
   items: readonly AssuranceItemRecord[],
   terminalStatuses: readonly string[],
+  canceledStatuses: readonly string[] = [],
 ): ObservabilityDispositionPlanRow[] {
   const terminal = new Set(terminalStatuses);
+  const canceled = new Set(canceledStatuses);
   return [...items]
-    .filter((item) => terminal.has(item.status))
+    .filter((item) => terminal.has(item.status) && !canceled.has(item.status))
     .sort((left, right) => compareText(left.id, right.id))
     .flatMap((item) => {
       const read = readObservabilityIssueJoins(item[OBSERVABILITY_ISSUES_FIELD]);
@@ -523,11 +532,39 @@ function isGovernedByTitleRule(
   return !Number.isFinite(placedAt) || placedAt >= epochMs;
 }
 
+/** Where an item stands for the join rules. */
+type JoinLifecycle = "active" | "completed" | "canceled";
+
+/** A join without a disposition on an item that ended, or nothing for a live or handled join. */
+function undispositionedFinding(
+  item: AssuranceItemRecord,
+  join: ObservabilityIssueJoin,
+  lifecycle: JoinLifecycle,
+): ObservabilityJoinFinding[] {
+  if (lifecycle === "active" || join.disposition !== undefined) return [];
+  if (lifecycle === "canceled") {
+    return [
+      {
+        item_id: item.id,
+        kind: "canceled_join",
+        detail: `${item.id} is ${item.status} and still joins ${join.system} issue ${join.id}. Dropped work answers for no issue: remove the join or move it to the item that owns the issue.`,
+      },
+    ];
+  }
+  return [
+    {
+      item_id: item.id,
+      kind: "missing_disposition",
+      detail: `${item.id} is ${item.status} and joins ${join.system} issue ${join.id} without a recorded disposition.`,
+    },
+  ];
+}
+
 function joinFindings(
   item: AssuranceItemRecord,
   joins: readonly ObservabilityIssueJoin[],
   systems: ReadonlyMap<string, ObservabilityJoinSystem>,
-  isTerminal: boolean,
+  lifecycle: JoinLifecycle,
 ): ObservabilityJoinFinding[] {
   const findings: ObservabilityJoinFinding[] = [];
   for (const join of joins) {
@@ -548,15 +585,18 @@ function joinFindings(
       });
       continue;
     }
-    if (isTerminal && join.disposition === undefined) {
-      findings.push({
-        item_id: item.id,
-        kind: "missing_disposition",
-        detail: `${item.id} is ${item.status} and joins ${join.system} issue ${join.id} without a recorded disposition.`,
-      });
-    }
+    findings.push(...undispositionedFinding(item, join, lifecycle));
   }
   return findings;
+}
+
+function lifecycleOf(
+  status: string,
+  isTerminal: boolean,
+  canceled: ReadonlySet<string>,
+): JoinLifecycle {
+  if (canceled.has(status)) return "canceled";
+  return isTerminal ? "completed" : "active";
 }
 
 function titleFindings(
@@ -582,14 +622,16 @@ function titleFindings(
 
 /**
  * Judge the join evidence of a complete item population: every stored join is
- * well formed and names a declared system, a terminal item has dispositioned
- * every issue it joins, and an item governed by the epoch joins each issue its
- * title names.
+ * well formed and names a declared system, a completed item has dispositioned
+ * every issue it joins, a canceled item holds no join without a disposition,
+ * and an item governed by the epoch joins each issue its title names. The
+ * title rule does not apply to a canceled item, which must not hold the join.
  */
 export function evaluateObservabilityJoinEvidence(
   items: readonly AssuranceItemRecord[],
   policy: ObservabilityJoinPolicy,
   terminalStatuses: readonly string[],
+  canceledStatuses: readonly string[] = [],
 ): ObservabilityJoinReport {
   const validated = parseObservabilityJoinPolicy(policy);
   const epochMs = Date.parse(validated.evidence_epoch);
@@ -597,12 +639,14 @@ export function evaluateObservabilityJoinEvidence(
     validated.systems.map((system) => [system.id, system]),
   );
   const terminal = new Set(terminalStatuses);
+  const canceled = new Set(canceledStatuses);
   const findings: ObservabilityJoinFinding[] = [];
   let joinedItemCount = 0;
   let joinCount = 0;
   let dispositionedJoinCount = 0;
   for (const item of items) {
     const isTerminal = terminal.has(item.status);
+    const lifecycle = lifecycleOf(item.status, isTerminal, canceled);
     const read = readObservabilityIssueJoins(item[OBSERVABILITY_ISSUES_FIELD]);
     for (const error of read.errors) {
       findings.push({
@@ -616,8 +660,11 @@ export function evaluateObservabilityJoinEvidence(
     dispositionedJoinCount += read.joins.filter(
       (join) => join.disposition !== undefined,
     ).length;
-    findings.push(...joinFindings(item, read.joins, systems, isTerminal));
-    if (isGovernedByTitleRule(item, isTerminal, epochMs)) {
+    findings.push(...joinFindings(item, read.joins, systems, lifecycle));
+    if (
+      lifecycle !== "canceled" &&
+      isGovernedByTitleRule(item, isTerminal, epochMs)
+    ) {
       findings.push(...titleFindings(item, read.joins, systems));
     }
   }

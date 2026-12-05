@@ -583,3 +583,125 @@ describe("evaluateObservabilityJoinEvidence", () => {
     ).toThrow(ObservabilityJoinPolicyParseError);
   });
 });
+
+describe("canceled items (pm-23lmm5)", () => {
+  const CANCELED = ["canceled"];
+  const dropped = item({
+    id: "pm-dropped",
+    status: "canceled",
+    title: "PM-CLI-7 import fault",
+    [OBSERVABILITY_ISSUES_FIELD]: [{ system: "sentry", id: "PM-CLI-7" }],
+  });
+
+  it("claim no fix: an issue only dropped work joins is nobody's", () => {
+    expect(
+      classifyObservabilityIssueClaims([dropped], TERMINAL, "sentry", ["PM-CLI-7"], CANCELED),
+    ).toEqual([{ issue_id: "PM-CLI-7", claim: "unjoined", items: [] }]);
+    // Without the canceled statuses a terminal item reads as a claimant, as before.
+    expect(
+      classifyObservabilityIssueClaims([dropped], TERMINAL, "sentry", ["PM-CLI-7"])[0]?.claim,
+    ).toBe("claimed_fixed");
+  });
+
+  it("are never planned for a disposition", () => {
+    const done = item({
+      id: "pm-done",
+      status: "closed",
+      [OBSERVABILITY_ISSUES_FIELD]: [{ system: "sentry", id: "PM-CLI-8" }],
+    });
+    expect(planObservabilityDispositions([dropped, done], TERMINAL, CANCELED)).toEqual([
+      { item_id: "pm-done", system: "sentry", issue_id: "PM-CLI-8" },
+    ]);
+  });
+
+  it("must give the join up, and are not asked to join what their title names", () => {
+    const report = evaluateObservabilityJoinEvidence(
+      [
+        dropped,
+        // Names an issue in its title and joins nothing: dropped work must not hold the join.
+        item({ id: "pm-dropped-unjoined", status: "canceled", title: "PM-CLI-9 keeps firing" }),
+        // A disposition recorded before the item was canceled stays a valid record.
+        item({
+          id: "pm-dropped-recorded",
+          status: "canceled",
+          [OBSERVABILITY_ISSUES_FIELD]: [
+            { system: "sentry", id: "PM-CLI-10", disposition: disposition() },
+          ],
+        }),
+      ],
+      policy(),
+      TERMINAL,
+      CANCELED,
+    );
+    expect(report.findings).toEqual([
+      {
+        item_id: "pm-dropped",
+        kind: "canceled_join",
+        detail:
+          "pm-dropped is canceled and still joins sentry issue PM-CLI-7. Dropped work answers for no issue: remove the join or move it to the item that owns the issue.",
+      },
+    ]);
+    expect(report.pending_disposition_count).toBe(0);
+    expect(report.join_count).toBe(2);
+  });
+});
+
+describe("review fixes (pm-23lmm5)", () => {
+  it("names the items still being worked before the completed ones", () => {
+    const rows = classifyObservabilityIssueClaims(
+      [
+        item({
+          id: "pm-a-closed",
+          status: "closed",
+          [OBSERVABILITY_ISSUES_FIELD]: [
+            { system: "sentry", id: "PM-CLI-1", disposition: disposition() },
+          ],
+        }),
+        item({
+          id: "pm-z-open",
+          [OBSERVABILITY_ISSUES_FIELD]: [{ system: "sentry", id: "PM-CLI-1" }],
+        }),
+        item({
+          id: "pm-b-open",
+          [OBSERVABILITY_ISSUES_FIELD]: [{ system: "sentry", id: "PM-CLI-1" }],
+        }),
+      ],
+      TERMINAL,
+      "sentry",
+      ["PM-CLI-1"],
+    );
+    expect(rows[0]?.claim).toBe("owned_open");
+    expect(rows[0]?.items.map((row) => row.item_id)).toEqual([
+      "pm-b-open",
+      "pm-z-open",
+      "pm-a-closed",
+    ]);
+  });
+
+  it("reads a system without a prefix as naming no ids, and returns", () => {
+    const unprefixed = { id: "sentry", issue_id_prefix: "" };
+    expect(findObservabilityIssueIds(unprefixed, "Fix crash PM-CLI-1")).toEqual([]);
+    expect(isObservabilityIssueId(unprefixed, "ABC")).toBe(false);
+  });
+
+  it("reads a disposition time as the field validator reads a date-time", () => {
+    const joined = (recordedAt: string) =>
+      readObservabilityIssueJoins([
+        {
+          system: "sentry",
+          id: "PM-CLI-1",
+          disposition: disposition({ recorded_at: recordedAt }),
+        },
+      ]);
+    // The field validator accepts lower-case separators, so the join reader does too.
+    expect(joined("2026-12-05t00:00:00z").errors).toEqual([]);
+    // A day the calendar does not hold is refused, although Date.parse rolls it over.
+    expect(Number.isFinite(Date.parse("2026-02-31T00:00:00Z"))).toBe(true);
+    expect(joined("2026-02-31T00:00:00Z").errors).toEqual([
+      "observability_issues[0].disposition.recorded_at must be an RFC 3339 time",
+    ]);
+    expect(() =>
+      parseObservabilityJoinPolicy(policy({ evidence_epoch: "2026-02-31T00:00:00Z" })),
+    ).toThrow("observability join policy evidence_epoch must be an RFC 3339 time");
+  });
+});

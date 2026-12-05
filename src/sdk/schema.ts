@@ -61,6 +61,7 @@ import {
   resolveRuntimeFieldRegistry,
   resolveRuntimeStatusRegistry,
 } from "../core/schema/runtime-schema.js";
+import { runtimeFieldValueSchemaError } from "../core/schema/runtime-field-values.js";
 import { stableStringify } from "../core/shared/serialization.js";
 import {
   normalizeItemTypeFolder,
@@ -1683,6 +1684,83 @@ function resolveAddFieldValueSchema(
   return normalized;
 }
 
+const MAX_REPORTED_STORED_VIOLATIONS = 5;
+
+/**
+ * Refuse a value schema that values already stored would not satisfy. An item
+ * holding such a value could no longer be read, and so could not be repaired
+ * through update either.
+ */
+async function assertStoredValuesSatisfySchema(
+  pmRoot: string,
+  settings: PmSettings,
+  schema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
+  definition: RuntimeFieldDefinition,
+  valueSchema: RuntimeFieldValueSchema,
+): Promise<void> {
+  const metadataKey = normalizeFieldKey(
+    definition.metadata_key ?? definition.front_matter_key ?? definition.key,
+  );
+  const registry = resolveItemTypeRegistry(
+    settings,
+    getActiveExtensionRegistrations(),
+  );
+  const items = await listAllItemMetadataLight(
+    pmRoot,
+    settings.item_format,
+    registry.type_to_folder,
+    [],
+    schema,
+  );
+  const violations = items.flatMap((item) => {
+    const value = (item as unknown as Record<string, unknown>)[metadataKey];
+    if (value === undefined || value === null) return [];
+    const error = runtimeFieldValueSchemaError(value, valueSchema, metadataKey);
+    return error === undefined ? [] : [`${item.id} (${error})`];
+  });
+  if (violations.length === 0) return;
+  const shown = violations.slice(0, MAX_REPORTED_STORED_VIOLATIONS).join(", ");
+  const omitted = violations.length - MAX_REPORTED_STORED_VIOLATIONS;
+  const more = omitted > 0 ? ` and ${omitted} more` : "";
+  throw new PmCliError(
+    `Field value schema --definition is not satisfied by ${violations.length} stored value(s): ${shown}${more}. Registering it would make those items unreadable. Change or unset the values first, then register the schema.`,
+    EXIT_CODE.CONFLICT,
+  );
+}
+
+/**
+ * Merge the definition into the registry document and judge the result before
+ * anything is written: the merged type against its schema, and a supplied
+ * schema against the values items already store.
+ */
+async function prepareFieldUpsert(
+  pmRoot: string,
+  settings: PmSettings,
+  schema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
+  parsed: Parameters<typeof upsertField>[0],
+  normalized: Parameters<typeof upsertField>[1],
+): Promise<ReturnType<typeof upsertField>> {
+  let upsert;
+  try {
+    upsert = upsertField(parsed, normalized);
+  } catch (error) {
+    throw new PmCliError(
+      error instanceof Error ? error.message : String(error),
+      EXIT_CODE.USAGE,
+    );
+  }
+  if (normalized.valueSchema !== undefined) {
+    await assertStoredValuesSatisfySchema(
+      pmRoot,
+      settings,
+      schema,
+      upsert.definition,
+      normalized.valueSchema,
+    );
+  }
+  return upsert;
+}
+
 /** Implements run schema add field for the public runtime surface of this module. */
 export async function runSchemaAddField(
   key: string | undefined,
@@ -1751,7 +1829,7 @@ export async function runSchemaAddField(
         EXIT_CODE.GENERIC_FAILURE,
       );
     }
-    upsert = upsertField(parsed, normalized);
+    upsert = await prepareFieldUpsert(pmRoot, settings, schema, parsed, normalized);
     await writeAuditedSchemaFile({
       pmRoot,
       filePath: fieldsPath,

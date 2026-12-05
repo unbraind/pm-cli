@@ -32,6 +32,8 @@ export const MAX_CAPTURE_CHARS = 4000;
 export const MAX_RENDERED_BLOCKERS = 8;
 /** Most claiming items named for one blocker; the rest are counted. */
 export const MAX_RENDERED_CLAIM_ITEMS = 3;
+/** Longest single blocker summary a record keeps. */
+export const MAX_BLOCKER_SUMMARY_CHARS = 240;
 
 function boundedText(value) {
   const text = typeof value === "string" ? value.trim() : "";
@@ -56,10 +58,18 @@ export function recordGateFailure(failure, recordPath) {
   if (target === "") {
     return null;
   }
+  // Read from the whole verdict before the capture is clipped: a verdict
+  // longer than the capture bound no longer parses, and the cause would then
+  // lose every blocker it names.
+  const blockers = collectBlockingSummaries(parseGateVerdict(failure?.stdout));
   const document = {
     schema: RECORD_SCHEMA,
     stage: trimmedString(failure?.gate),
     status: Number.isInteger(failure?.status) ? failure.status : null,
+    blocking: blockers
+      .slice(0, MAX_RENDERED_BLOCKERS)
+      .map((blocker) => blocker.slice(0, MAX_BLOCKER_SUMMARY_CHARS)),
+    blocking_total: blockers.length,
     stdout: boundedText(failure?.stdout),
     stderr: boundedText(failure?.stderr),
   };
@@ -206,13 +216,22 @@ function reasonsById(section) {
   return reasons;
 }
 
-function claimingItemIds(row) {
+/**
+ * Name the claiming items of a row. With `openOnly`, a row that marks which
+ * claimants are still being worked names those alone, so a closed claimant is
+ * never called the owner. The row's total counts every claimant, so it stands
+ * for the named ones only when all of them are named.
+ */
+function claimingItemIds(row, openOnly) {
   const items = Array.isArray(row?.items) ? row.items : [];
-  const ids = items
+  const open = items.filter((item) => item?.terminal === false);
+  const marked = openOnly && open.length > 0;
+  const ids = (marked ? open : items)
     .map((item) => trimmedString(item?.id))
     .filter((id) => id !== "");
   const shown = ids.slice(0, MAX_RENDERED_CLAIM_ITEMS).join(", ");
-  const total = Number.isInteger(row?.items_total) ? row.items_total : ids.length;
+  const total =
+    !marked && Number.isInteger(row?.items_total) ? row.items_total : ids.length;
   const omitted = total - Math.min(ids.length, MAX_RENDERED_CLAIM_ITEMS);
   return omitted > 0 ? `${shown} and ${omitted} more` : shown;
 }
@@ -223,7 +242,7 @@ function describeClaim(row) {
   if (claim === "unjoined") {
     return "no tracked item joins it";
   }
-  const ids = claimingItemIds(row);
+  const ids = claimingItemIds(row, claim === "owned_open");
   if (ids === "") {
     return "";
   }
@@ -305,6 +324,29 @@ function describeWorkflowFailureRecord(document, stage, exit) {
 }
 
 /**
+ * The blockers a record names. A record written with its summary is read from
+ * that summary; an older record, or one whose summary is not a list of text
+ * with a matching count, is read from its captured verdict instead.
+ */
+function recordedBlockers(document) {
+  const recorded = document?.blocking;
+  const total = document?.blocking_total;
+  if (
+    Array.isArray(recorded) &&
+    recorded.every((entry) => trimmedString(entry) !== "") &&
+    Number.isInteger(total) &&
+    total >= recorded.length
+  ) {
+    return {
+      shown: recorded.slice(0, MAX_RENDERED_BLOCKERS).map((entry) => entry.trim()),
+      total,
+    };
+  }
+  const parsed = collectBlockingSummaries(parseGateVerdict(document?.stdout));
+  return { shown: parsed.slice(0, MAX_RENDERED_BLOCKERS), total: parsed.length };
+}
+
+/**
  * Describe a failure document as a stage plus a single-line cause.
  *
  * Returns null when the document names no stage, so the caller falls back to
@@ -326,9 +368,8 @@ export function describeFailureRecord(document) {
   if (document?.kind === "default_branch_advanced") {
     return describeDefaultBranchAdvanced(document, stage);
   }
-  const blockers = collectBlockingSummaries(parseGateVerdict(document?.stdout));
-  const shown = blockers.slice(0, MAX_RENDERED_BLOCKERS);
-  const omitted = blockers.length - shown.length;
+  const { shown, total } = recordedBlockers(document);
+  const omitted = total - shown.length;
   const overflow = omitted > 0 ? ` and ${omitted} more` : "";
   const blocking =
     shown.length === 0 ? "" : ` Blocking: ${shown.join(", ")}${overflow}.`;

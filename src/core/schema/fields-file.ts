@@ -219,17 +219,19 @@ function normalizeFieldCommands(
 /**
  * A value schema that names a root type must name the one the field stores,
  * otherwise no value could ever satisfy both and the field would be unwritable.
+ * A repeatable field stores a list whatever its declared type.
  */
 function assertValueSchemaMatchesFieldType(
-  type: RuntimeFieldType,
-  valueSchema: RuntimeFieldValueSchema | undefined,
+  definition: Pick<RuntimeFieldDefinition, "type" | "repeatable" | "value_schema">,
 ): void {
-  const schemaType = valueSchema?.type;
+  const schemaType = definition.value_schema?.type;
   if (schemaType === undefined) return;
-  const storedType = type === "string_array" ? "array" : type;
+  const storesList =
+    definition.type === "string_array" || definition.repeatable === true;
+  const storedType = storesList ? "array" : definition.type;
   if (schemaType !== storedType) {
     throw new Error(
-      `Field value schema type "${schemaType}" does not match field type "${type}", which stores ${storedType} values.`,
+      `Field value schema type "${schemaType}" does not match field type "${definition.type}", which stores ${storedType} values.`,
     );
   }
 }
@@ -265,7 +267,6 @@ export function normalizeAddFieldInput(
   const type = typeCandidate as RuntimeFieldType;
 
   const commands = normalizeFieldCommands(raw.commands);
-  assertValueSchemaMatchesFieldType(type, raw.valueSchema);
 
   const cliFlagToken = normalizeCliToken(raw.cliFlag);
   const cliFlag =
@@ -398,6 +399,8 @@ export function upsertField(
   if (input.valueSchema !== undefined) {
     next.value_schema = input.valueSchema;
   }
+  // Judged on the merged definition: a kept schema must still fit a changed type.
+  assertValueSchemaMatchesFieldType(next);
 
   fields.push(next);
   fields.sort((left, right) =>

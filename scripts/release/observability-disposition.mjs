@@ -2,13 +2,14 @@
 /**
  * @module scripts/release/observability-disposition
  *
- * Dispositions the observability issues that terminal items join, as one
+ * Dispositions the observability issues that completed items join, as one
  * recorded step: the issue is resolved for the next release in its system and
  * the outcome is written onto the owning item through `pm update`, so the two
  * records cannot diverge silently (pm-23lmm5). Without `--apply` it only lists
  * what is pending. An issue resolved for the next release reopens by itself
  * when a newer release reports it again, and the release gate then names the
- * item that claimed the fix.
+ * item that claimed the fix. A canceled item is never dispositioned: nothing
+ * was fixed, so its issue stays open.
  */
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -18,6 +19,7 @@ import {
   isObservabilityIssueId,
   parseObservabilityJoinPolicy,
   planObservabilityDispositions,
+  readObservabilityIssueJoins,
   recordObservabilityDisposition,
 } from "../../dist/sdk/index.js";
 import { readTrackerItems } from "./observability-claims.mjs";
@@ -28,19 +30,22 @@ export const DISPOSITION_SYSTEM = "sentry";
 const DEFAULT_PROJECT = "unbrained/pm-cli";
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_REASON_LENGTH = 300;
+/** A token a request header can carry: visible ASCII without white space. */
+const HEADER_SAFE_TOKEN = /^[\x21-\x7e]+$/u;
 const VALUE_FLAGS = new Map([
   ["--item", "item"],
   ["--sentry-project", "project"],
 ]);
 const SWITCH_FLAGS = new Map([
   ["--apply", "apply"],
+  ["--force", "force"],
   ["--json", "json"],
   ["--help", "help"],
 ]);
 
 const USAGE = `Usage: node scripts/release/observability-disposition.mjs [options]
 
-Lists the observability issues that closed items join and that still lack a
+Lists the observability issues that completed items join and that still lack a
 recorded disposition. With --apply, resolves each one in Sentry for the next
 release and records the outcome on the owning item through pm update.
 
@@ -48,6 +53,7 @@ Options:
   --apply                  Resolve and record. Default: list only.
   --item <id>              Only the joins of this item.
   --sentry-project <slug>  org/project (default: ${DEFAULT_PROJECT}).
+  --force                  Pass --force to pm update, overriding item ownership.
   --json                   Print the result as JSON.
   --help                   Show this text.
 
@@ -57,7 +63,14 @@ event:write, and SENTRY_URL when the organization is not on sentry.io.
 
 /** Read the arguments, or name the first one that is not understood. */
 function readArgs(argv) {
-  const args = { apply: false, json: false, help: false, item: undefined, project: DEFAULT_PROJECT };
+  const args = {
+    apply: false,
+    force: false,
+    json: false,
+    help: false,
+    item: undefined,
+    project: DEFAULT_PROJECT,
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
     const switchKey = SWITCH_FLAGS.get(flag);
@@ -90,147 +103,273 @@ function sentryTarget(project, env) {
   };
 }
 
-async function sentryRequest(fetchImpl, url, token, method, body) {
-  const response = await fetchImpl(url, {
-    method,
-    headers: {
-      Accept: "application/json",
-      Authorization: `Bearer ${token}`,
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    redirect: "error",
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
+/** A fixed word for a failed request. The thrown message is never used: it can quote a header. */
+function requestFailureKind(error) {
+  const name = typeof error?.name === "string" ? error.name : "";
+  return /^[A-Za-z]{1,40}$/u.test(name) ? name : "Error";
+}
+
+async function sentryRequest(sentry, url, method, body) {
+  const route = `${method} ${new URL(url).pathname}`;
+  // An async wrapper turns a synchronous throw into a rejection, so one handler reads both.
+  const send = async () =>
+    sentry.fetchImpl(url, {
+      method,
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${sentry.token}`,
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      redirect: "error",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  // Only the kind of the failure is kept. The thrown error is dropped on purpose,
+  // not chained as a cause: its message can quote the Authorization header.
+  const { response, failureKind } = await send().then(
+    (answer) => ({ response: answer }),
+    (error) => ({ failureKind: requestFailureKind(error) }),
+  );
+  if (failureKind) {
+    throw new Error(`Sentry could not be reached for ${route} (${failureKind})`);
+  }
   if (!response.ok) {
-    throw new Error(
-      `Sentry answered ${response.status} to ${method} ${new URL(url).pathname}`,
-    );
+    throw new Error(`Sentry answered ${response.status} to ${route}`);
   }
   return response.json();
 }
 
 /**
- * Resolve one issue for the next release. An issue Sentry already holds as
- * resolved is left as it is and reported as such. The issue must belong to the
- * expected project, so a short id of another project is never touched.
+ * Look one short id up and return its issue. The issue must belong to the
+ * expected project and still carry the short id that was asked for: Sentry
+ * answers a merged issue with the surviving one, which must never be resolved
+ * on behalf of the id the item joins.
  */
-async function dispositionIssue(target, shortId, token, fetchImpl) {
-  const organization = `${target.baseUrl}/api/0/organizations/${encodeURIComponent(target.org)}`;
+async function lookUpIssue(sentry, shortId) {
   const found = await sentryRequest(
-    fetchImpl,
-    `${organization}/shortids/${encodeURIComponent(shortId)}/`,
-    token,
+    sentry,
+    `${sentry.organizationUrl}/shortids/${encodeURIComponent(shortId)}/`,
     "GET",
   );
-  if (found?.projectSlug !== target.projectSlug) {
+  if (found?.projectSlug !== sentry.projectSlug) {
     throw new Error(
-      `${shortId} belongs to project ${String(found?.projectSlug)}, not ${target.projectSlug}`,
+      `${shortId} belongs to project ${String(found?.projectSlug)}, not ${sentry.projectSlug}`,
     );
   }
-  if (found.group?.status === "resolved") return "already_resolved";
-  const groupId = String(found.group?.id ?? "");
+  const answered = [found.shortId, found.group?.shortId].filter(
+    (id) => id !== undefined,
+  );
+  if (answered.length === 0 || answered.some((id) => id !== shortId)) {
+    throw new Error(
+      `Sentry answered ${shortId} with issue ${String(answered[0])}: the issue was merged or renamed, so the join must be reconciled first`,
+    );
+  }
+  return found.group ?? {};
+}
+
+/** True when Sentry holds the resolution against a release, pending or named. */
+function isReleaseBound(group) {
+  const details = group.statusDetails ?? {};
+  return (
+    details.inNextRelease === true ||
+    (typeof details.inRelease === "string" && details.inRelease !== "")
+  );
+}
+
+/**
+ * Resolve one issue for the next release and confirm it by reading it back.
+ * An issue Sentry already holds as resolved is left as it is and reported as
+ * such. A resolution Sentry did not bind to a release is a failure, because an
+ * event from the next release would then not reopen the issue.
+ */
+async function dispositionIssue(sentry, shortId) {
+  const group = await lookUpIssue(sentry, shortId);
+  if (group.status === "resolved") return "already_resolved";
+  const groupId = String(group.id ?? "");
   if (!/^\d+$/u.test(groupId)) {
     throw new Error(`Sentry gave no numeric issue id for ${shortId}`);
   }
-  const updated = await sentryRequest(
-    fetchImpl,
-    `${organization}/issues/${groupId}/`,
-    token,
-    "PUT",
-    { status: "resolvedInNextRelease" },
-  );
-  if (updated?.status !== "resolved") {
+  await sentryRequest(sentry, `${sentry.organizationUrl}/issues/${groupId}/`, "PUT", {
+    status: "resolvedInNextRelease",
+  });
+  const after = await lookUpIssue(sentry, shortId);
+  if (after.status !== "resolved") {
+    throw new Error(`Sentry left ${shortId} in status ${String(after.status)}`);
+  }
+  if (!isReleaseBound(after)) {
     throw new Error(
-      `Sentry left ${shortId} in status ${String(updated?.status)}`,
+      `Sentry resolved ${shortId} without binding it to a release, so a newer release would not reopen it; run again to record it as already resolved`,
     );
   }
   return "in_next_release";
 }
 
-/** Write the field with the new disposition through pm, so the mutation is in the item history. */
-function recordOnItem(runPm, row, value, resolution) {
-  const result = runPm([
-    "update",
-    row.item_id,
-    "--observability-issues",
-    JSON.stringify(value),
-    "--force",
-    "--message",
-    `Record observability disposition: ${row.system} issue ${row.issue_id} resolved (${resolution})`,
-  ]);
+function firstLine(text) {
+  return String(text).trim().split("\n")[0];
+}
+
+/**
+ * Read the item as it is now: its join field and the revision the write will
+ * be guarded with. Read through pm, from the tracker the plan was read from.
+ */
+function readCurrentItem(writer, itemId) {
+  const result = writer.runPm(["get", itemId, "--json"], writer.pmRoot);
   if (result.status !== 0) {
-    const detail = String(result.stderr).trim().split("\n")[0];
     throw new Error(
-      `the issue is resolved in ${row.system} but pm update ${row.item_id} failed with status ${result.status}: ${detail}`,
+      `pm get ${itemId} failed with status ${result.status}: ${firstLine(result.stderr)}`,
+    );
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(result.stdout);
+  } catch {
+    throw new Error(`pm get ${itemId} did not print JSON`);
+  }
+  const hash = parsed?.item_hash;
+  if (typeof hash !== "string" || hash === "") {
+    throw new Error(
+      `pm get ${itemId} reported no item_hash to guard the write with`,
+    );
+  }
+  return { value: parsed.item?.observability_issues, hash };
+}
+
+/**
+ * Write the field with the new disposition through pm, so the mutation is in
+ * the item history. The write is guarded with the revision that was read: a
+ * concurrent edit of the item refuses it instead of being overwritten.
+ */
+function recordOnItem(writer, row, value, hash, resolution) {
+  const result = writer.runPm(
+    [
+      "update",
+      row.item_id,
+      "--observability-issues",
+      JSON.stringify(value),
+      "--expect-hash",
+      hash,
+      ...(writer.force ? ["--force"] : []),
+      "--message",
+      `Record observability disposition: ${row.system} issue ${row.issue_id} resolved (${resolution})`,
+    ],
+    writer.pmRoot,
+  );
+  if (result.status !== 0) {
+    throw new Error(
+      `the issue is resolved in ${row.system} but pm update ${row.item_id} failed with status ${result.status}: ${firstLine(result.stderr)}. Run again to record it`,
     );
   }
 }
 
-/** The default writer: the built CLI against the resolved tracker. */
-function runBuiltPm(args) {
-  return runCommand(process.execPath, [path.join(repoRoot, "dist/cli.js"), ...args], {
-    capture: true,
-    allowFailure: true,
-  });
+/** The default writer: the built CLI, against the tracker the plan was read from. */
+function runBuiltPm(args, pmRoot) {
+  if (typeof pmRoot !== "string" || pmRoot === "") {
+    return {
+      status: 1,
+      stdout: "",
+      stderr: "the tracker that was read named no path to write to",
+    };
+  }
+  return runCommand(
+    process.execPath,
+    [path.join(repoRoot, "dist/cli.js"), ...args, "--pm-path", pmRoot],
+    { capture: true, allowFailure: true },
+  );
 }
 
-function reasonOf(error) {
+/** A failure as bounded text, with the token removed wherever a message could carry it. */
+function reasonOf(error, token) {
   const message = error instanceof Error ? error.message : String(error);
-  return message.slice(0, MAX_REASON_LENGTH);
+  const safe = token === "" ? message : message.split(token).join("[token]");
+  return safe.slice(0, MAX_REASON_LENGTH);
+}
+
+/** Why a join cannot be dispositioned by this command, or undefined when it can. */
+function refusalFor(row, context) {
+  if (context.sentry.token === "") {
+    return "no Sentry token: set SENTRY_PERSONAL_ADMIN_TOKEN or SENTRY_AUTH_TOKEN";
+  }
+  if (!HEADER_SAFE_TOKEN.test(context.sentry.token)) {
+    return "the Sentry token holds a character a request header cannot carry, such as white space";
+  }
+  if (row.system !== DISPOSITION_SYSTEM || context.system === undefined) {
+    return `observability system ${row.system} has no disposition adapter`;
+  }
+  if (!isObservabilityIssueId(context.system, row.issue_id)) {
+    return `${row.issue_id} is not a ${row.system} issue id`;
+  }
+  return undefined;
+}
+
+/**
+ * Disposition one join: read the item as it is now, change Sentry, then write
+ * the item guarded by the revision that was read. Reading first means an item
+ * that cannot be read, or a join that is gone or already handled, never
+ * reaches Sentry.
+ */
+async function dispositionRow(row, context) {
+  const refusal = refusalFor(row, context);
+  if (refusal !== undefined) throw new Error(refusal);
+  const current = readCurrentItem(context.writer, row.item_id);
+  const record = (resolution) =>
+    recordObservabilityDisposition(current.value, row.system, row.issue_id, {
+      status: "resolved",
+      resolution,
+      recorded_at: context.now().toISOString(),
+    });
+  // Throws before Sentry is touched when the join is gone or already handled.
+  record("already_resolved");
+  const resolution = await dispositionIssue(context.sentry, row.issue_id);
+  recordOnItem(context.writer, row, record(resolution), current.hash, resolution);
+  return resolution;
 }
 
 /** Disposition each pending join in turn. One failure never stops the others. */
 async function applyDispositions(pending, context) {
   const applied = [];
   const failures = [];
-  const values = new Map(
-    context.items.map((item) => [item.id, item.observability_issues]),
-  );
   for (const row of pending) {
     try {
-      if (context.token === "") {
-        throw new Error(
-          "no Sentry token: set SENTRY_PERSONAL_ADMIN_TOKEN or SENTRY_AUTH_TOKEN",
-        );
-      }
-      if (row.system !== DISPOSITION_SYSTEM || context.system === undefined) {
-        throw new Error(
-          `observability system ${row.system} has no disposition adapter`,
-        );
-      }
-      if (!isObservabilityIssueId(context.system, row.issue_id)) {
-        throw new Error(`${row.issue_id} is not a ${row.system} issue id`);
-      }
-      const resolution = await dispositionIssue(
-        context.target,
-        row.issue_id,
-        context.token,
-        context.fetchImpl,
-      );
-      const value = recordObservabilityDisposition(
-        values.get(row.item_id),
-        row.system,
-        row.issue_id,
-        {
-          status: "resolved",
-          resolution,
-          recorded_at: context.now().toISOString(),
-        },
-      );
-      recordOnItem(context.runPm, row, value, resolution);
-      values.set(row.item_id, value);
-      applied.push({ ...row, resolution });
+      applied.push({ ...row, resolution: await dispositionRow(row, context) });
     } catch (error) {
-      failures.push({ ...row, reason: reasonOf(error) });
+      failures.push({ ...row, reason: reasonOf(error, context.sentry.token) });
     }
   }
   return { applied, failures };
 }
 
+/**
+ * Completed items whose join field cannot be read. The planner skips them, so
+ * without this list a damaged field would read as nothing to do.
+ */
+function unreadableJoins(tracker, itemId) {
+  const terminal = new Set(tracker.terminal_statuses);
+  const canceled = new Set(tracker.canceled_statuses);
+  return tracker.items
+    .filter(
+      (item) =>
+        terminal.has(item.status) &&
+        !canceled.has(item.status) &&
+        (itemId === undefined || item.id === itemId),
+    )
+    .flatMap((item) => {
+      const { errors } = readObservabilityIssueJoins(item.observability_issues);
+      return errors.length === 0
+        ? []
+        : [{ item_id: item.id, reason: errors[0].slice(0, MAX_REASON_LENGTH) }];
+    })
+    .sort(
+      (left, right) =>
+        Number(left.item_id > right.item_id) - Number(left.item_id < right.item_id),
+    );
+}
+
 function renderResult(result, json) {
   if (json) return `${JSON.stringify(result, null, 2)}\n`;
   const lines = [
+    ...result.unreadable.map(
+      (row) => `Unreadable: ${row.item_id}: ${row.reason}`,
+    ),
     ...result.failures.map(
       (row) =>
         `Failed: ${row.item_id} ${row.system} issue ${row.issue_id}: ${row.reason}`,
@@ -245,7 +384,7 @@ function renderResult(result, json) {
             `Pending: ${row.item_id} ${row.system} issue ${row.issue_id}`,
         )
       : []),
-    `Observability dispositions (${result.mode}): ${result.pending.length} pending, ${result.applied.length} recorded, ${result.failures.length} failed`,
+    `Observability dispositions (${result.mode}): ${result.pending.length} pending, ${result.applied.length} recorded, ${result.failures.length} failed, ${result.unreadable.length} unreadable`,
   ];
   return `${lines.join("\n")}\n`;
 }
@@ -300,6 +439,26 @@ async function readJoinPolicy(provided, repositoryRoot) {
   );
 }
 
+/** Everything one apply run works with: the Sentry target, the tracker writer and the clock. */
+function applyContext(host, request, policy, tracker) {
+  const { target } = request;
+  return {
+    system: policy.systems.find((system) => system.id === DISPOSITION_SYSTEM),
+    sentry: {
+      organizationUrl: `${target.baseUrl}/api/0/organizations/${encodeURIComponent(target.org)}`,
+      projectSlug: target.projectSlug,
+      token: host.env.SENTRY_PERSONAL_ADMIN_TOKEN || host.env.SENTRY_AUTH_TOKEN || "",
+      fetchImpl: host.fetchImpl,
+    },
+    writer: {
+      runPm: host.runPm,
+      pmRoot: tracker.pm_root,
+      force: request.args.force,
+    },
+    now: host.now,
+  };
+}
+
 /** Run the command with injectable tracker, network, writer and clock for tests and hosts. */
 export async function main(argv = process.argv.slice(2), options = {}) {
   const host = resolveHost(options);
@@ -307,29 +466,24 @@ export async function main(argv = process.argv.slice(2), options = {}) {
   if (request.exit !== undefined) {
     return request.exit;
   }
-  const { args, target } = request;
+  const { args } = request;
   const policy = await readJoinPolicy(options.policy, host.repositoryRoot);
   const tracker = await host.readTracker(host.repositoryRoot);
   const pending = planObservabilityDispositions(
     tracker.items,
     tracker.terminal_statuses,
+    tracker.canceled_statuses,
   ).filter((row) => args.item === undefined || row.item_id === args.item);
+  const unreadable = unreadableJoins(tracker, args.item);
   const outcome = args.apply
-    ? await applyDispositions(pending, {
-        items: tracker.items,
-        system: policy.systems.find((system) => system.id === DISPOSITION_SYSTEM),
-        target,
-        token: host.env.SENTRY_PERSONAL_ADMIN_TOKEN || host.env.SENTRY_AUTH_TOKEN || "",
-        fetchImpl: host.fetchImpl,
-        runPm: host.runPm,
-        now: host.now,
-      })
+    ? await applyDispositions(pending, applyContext(host, request, policy, tracker))
     : { applied: [], failures: [] };
   const result = {
-    ok: outcome.failures.length === 0,
+    ok: outcome.failures.length === 0 && unreadable.length === 0,
     mode: args.apply ? "apply" : "plan",
     pending,
     ...outcome,
+    unreadable,
   };
   host.writeStdout(renderResult(result, args.json));
   return result.ok ? 0 : 1;

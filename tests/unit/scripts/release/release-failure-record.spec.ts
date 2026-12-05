@@ -14,6 +14,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_BRANCH_ADVANCED_STAGE,
+  MAX_BLOCKER_SUMMARY_CHARS,
   MAX_CAPTURE_CHARS,
   MAX_RENDERED_BLOCKERS,
   RECORD_SCHEMA,
@@ -199,6 +200,97 @@ describe("recordGateFailure", () => {
     expect(written.stage).toBe("sentry-telemetry-gate");
   });
 
+  it("keeps the blockers of a verdict longer than the capture bound (pm-23lmm5)", async () => {
+    const root = await fixtureRoot();
+    const target = path.join(root, "record.json");
+    const shortIds = Array.from({ length: MAX_RENDERED_BLOCKERS + 2 }, (_, index) => `PM-CLI-${index + 1}`);
+    // Tracker claims make the verdict several times longer than the capture bound.
+    const verdict = JSON.stringify(
+      {
+        ok: false,
+        sentry: {
+          blocking_short_ids: shortIds,
+          blocking_reasons: shortIds.map((shortId) => ({ short_id: shortId, reason: "unexpected_fault" })),
+          blocking_claims: shortIds.map((shortId) => ({
+            short_id: shortId,
+            claim: "claimed_fixed",
+            items: Array.from({ length: 5 }, (_, index) => ({
+              id: `pm-claimant-${index}`,
+              status: "closed",
+              terminal: true,
+              dispositioned: true,
+            })),
+            items_total: 5,
+          })),
+        },
+      },
+      null,
+      2,
+    );
+    expect(verdict.length).toBeGreaterThan(MAX_CAPTURE_CHARS);
+
+    const document = recordGateFailure(
+      { gate: "sentry-telemetry-gate", status: 1, stdout: verdict },
+      target,
+    );
+    // The clipped capture is no longer a verdict, so the cause must come from the summary.
+    expect(parseGateVerdict(document?.stdout)).toBeNull();
+    expect(document?.blocking_total).toBe(shortIds.length);
+    expect(document?.blocking).toHaveLength(MAX_RENDERED_BLOCKERS);
+    expect(document?.blocking[0]).toBe(
+      "PM-CLI-1 (unexpected_fault; claimed fixed by pm-claimant-0, pm-claimant-1, pm-claimant-2 and 2 more)",
+    );
+    expect(describeFailureRecord(JSON.parse(await readFile(target, "utf8")))?.cause).toBe(
+      `Gate sentry-telemetry-gate failed with status 1. Blocking: ${(document?.blocking ?? []).join(", ")} and 2 more.`,
+    );
+  });
+
+  it("bounds each recorded blocker and reads a record without a usable summary from its verdict", async () => {
+    const root = await fixtureRoot();
+    const longReason = "r".repeat(MAX_BLOCKER_SUMMARY_CHARS * 2);
+    const bounded = recordGateFailure(
+      {
+        gate: "sentry-telemetry-gate",
+        status: 1,
+        stdout: JSON.stringify({
+          sentry: {
+            blocking_short_ids: ["PM-CLI-1"],
+            blocking_reasons: [{ short_id: "PM-CLI-1", reason: longReason }],
+          },
+        }),
+      },
+      path.join(root, "record.json"),
+    );
+    expect(bounded?.blocking[0]).toHaveLength(MAX_BLOCKER_SUMMARY_CHARS);
+
+    const stdout = sentryVerdict(["PM-CLI-7"]);
+    const fromVerdict = "Gate g failed with status 1. Blocking: PM-CLI-7 (unexpected_fault).";
+    // An older record carries no summary; a damaged one is not trusted.
+    for (const summary of [
+      {},
+      { blocking: "PM-CLI-9", blocking_total: 1 },
+      { blocking: ["PM-CLI-9", ""], blocking_total: 2 },
+      { blocking: ["PM-CLI-9"], blocking_total: 0 },
+      { blocking: ["PM-CLI-9"], blocking_total: "1" },
+      { blocking: ["PM-CLI-9"] },
+    ]) {
+      expect(
+        describeFailureRecord({ schema: RECORD_SCHEMA, stage: "g", status: 1, stdout, ...summary })?.cause,
+      ).toBe(fromVerdict);
+    }
+    // A usable summary wins over the capture and is trimmed.
+    expect(
+      describeFailureRecord({
+        schema: RECORD_SCHEMA,
+        stage: "g",
+        status: 1,
+        stdout,
+        blocking: [" PM-CLI-9 (owned by pm-a) "],
+        blocking_total: 3,
+      })?.cause,
+    ).toBe("Gate g failed with status 1. Blocking: PM-CLI-9 (owned by pm-a) and 2 more.");
+  });
+
   it("falls back to the environment path and bounds oversized capture", async () => {
     const root = await fixtureRoot();
     const target = path.join(root, "record.json");
@@ -318,6 +410,42 @@ describe("collectBlockingSummaries", () => {
       "PM-CLI-3 (owned by pm-a, pm-b, pm-c and 3 more)",
       "PM-CLI-4 (owned by pm-e, pm-f)",
       "PM-CLI-5",
+    ]);
+  });
+
+  it("calls only the items still being worked the owners of an owned issue (pm-23lmm5)", () => {
+    expect(
+      collectBlockingSummaries({
+        sentry: {
+          blocking_short_ids: ["PM-CLI-1", "PM-CLI-2"],
+          blocking_claims: [
+            {
+              short_id: "PM-CLI-1",
+              claim: "owned_open",
+              // One open owner beside closed claimants: the closed ones are not owners,
+              // and the row's total counts all of them, so it is not rendered as "more".
+              items: [
+                { id: "pm-owner", status: "open", terminal: false },
+                { id: "pm-old-a", status: "closed", terminal: true },
+                { id: "pm-old-b", status: "closed", terminal: true },
+              ],
+              items_total: 9,
+            },
+            {
+              short_id: "PM-CLI-2",
+              claim: "claimed_fixed",
+              items: [
+                { id: "pm-old-a", status: "closed", terminal: true },
+                { id: "pm-old-b", status: "closed", terminal: true },
+              ],
+              items_total: 2,
+            },
+          ],
+        },
+      }),
+    ).toEqual([
+      "PM-CLI-1 (owned by pm-owner)",
+      "PM-CLI-2 (claimed fixed by pm-old-a, pm-old-b)",
     ]);
   });
 

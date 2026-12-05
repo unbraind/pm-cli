@@ -4,6 +4,7 @@ import {
   collectRuntimeCreateFieldValues,
   collectRuntimeUpdateFieldValues,
   readRuntimeFieldOptionValue,
+  runtimeFieldValueSchemaError,
 } from "../../../../src/core/schema/runtime-field-values.js";
 import type {
   RuntimeFieldCommand,
@@ -591,5 +592,49 @@ describe("collectRuntimeUpdateFieldValues", () => {
         "update_many",
       ]),
     ).toEqual({});
+  });
+});
+
+describe("value schema property lookup (pm-23lmm5)", () => {
+  const closedObject: RuntimeFieldValueSchema = {
+    type: "object",
+    required: ["id"],
+    additional_properties: false,
+    properties: { id: { type: "string", min_length: 1 } },
+  };
+
+  it("declares own properties only: a key that an object inherits is an extra key", () => {
+    const field = makeField({ key: "tracked", type: "object", value_schema: closedObject });
+    for (const inherited of ["toString", "constructor", "hasOwnProperty", "valueOf"]) {
+      expect(() =>
+        coerceRuntimeFieldValue(field, { id: "42", [inherited]: "extra" }),
+      ).toThrow(`--tracked.${inherited} is not allowed`);
+    }
+    expect(coerceRuntimeFieldValue(field, { id: "42" })).toEqual({ id: "42" });
+    // Without the closed-object rule an undeclared key, inherited name or not, is not judged.
+    const open = makeField({
+      key: "tracked",
+      type: "object",
+      value_schema: { ...closedObject, additional_properties: undefined },
+    });
+    expect(coerceRuntimeFieldValue(open, { id: "42", toString: 7 })).toEqual({
+      id: "42",
+      toString: 7,
+    });
+    // A schema that declares no properties at all still closes the object.
+    const bare = makeField({
+      key: "tracked",
+      type: "object",
+      value_schema: { type: "object", additional_properties: false },
+    });
+    expect(() => coerceRuntimeFieldValue(bare, { any: 1 })).toThrow("--tracked.any is not allowed");
+  });
+
+  it("judges a stored value against a schema as create and update would", () => {
+    expect(runtimeFieldValueSchemaError({ id: "42" }, closedObject, "tracked")).toBeUndefined();
+    expect(runtimeFieldValueSchemaError({}, closedObject, "tracked")).toBe("tracked.id is required");
+    expect(runtimeFieldValueSchemaError([], closedObject, "tracked")).toBe(
+      "tracked must match configured type object",
+    );
   });
 });

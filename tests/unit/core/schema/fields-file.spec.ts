@@ -127,23 +127,6 @@ describe("normalizeAddFieldInput", () => {
     ).toEqual({ type: "array" });
   });
 
-  it("refuses a value schema whose root type the field cannot store (pm-23lmm5)", () => {
-    expect(() =>
-      normalizeAddFieldInput({ key: "owners", type: "array", valueSchema: { type: "object" } }),
-    ).toThrow(
-      'Field value schema type "object" does not match field type "array", which stores array values.',
-    );
-    expect(() =>
-      normalizeAddFieldInput({
-        key: "labels",
-        type: "string_array",
-        valueSchema: { type: "string" },
-      }),
-    ).toThrow(
-      'Field value schema type "string" does not match field type "string_array", which stores array values.',
-    );
-  });
-
   it("trims a description to undefined when empty", () => {
     expect(normalizeAddFieldInput({ key: "owner", description: "   " }).description).toBeUndefined();
     expect(normalizeAddFieldInput({ key: "owner", description: " who owns it " }).description).toBe("who owns it");
@@ -261,6 +244,64 @@ describe("upsertField", () => {
       normalizeAddFieldInput({ key: "owners", type: "array", valueSchema: second }),
     );
     expect(replaced.definition.value_schema).toEqual(second);
+  });
+
+  it("refuses a value schema whose root type the merged field cannot store (pm-23lmm5)", () => {
+    expect(() =>
+      upsertField(
+        { fields: [] },
+        normalizeAddFieldInput({ key: "owners", type: "array", valueSchema: { type: "object" } }),
+      ),
+    ).toThrow(
+      'Field value schema type "object" does not match field type "array", which stores array values.',
+    );
+    expect(() =>
+      upsertField(
+        { fields: [] },
+        normalizeAddFieldInput({
+          key: "labels",
+          type: "string_array",
+          valueSchema: { type: "string" },
+        }),
+      ),
+    ).toThrow(
+      'Field value schema type "string" does not match field type "string_array", which stores array values.',
+    );
+
+    // A kept schema is judged against a changed type: the re-run names no schema of its own.
+    const stored = upsertField(
+      { fields: [] },
+      normalizeAddFieldInput({ key: "owners", type: "array", valueSchema: { type: "array" } }),
+    );
+    expect(() =>
+      upsertField(stored.file, normalizeAddFieldInput({ key: "owners", type: "string" })),
+    ).toThrow(
+      'Field value schema type "array" does not match field type "string", which stores string values.',
+    );
+
+    // A repeatable field stores a list whatever its declared type.
+    const repeatable = { fields: [{ key: "tags_extra", type: "string", repeatable: true }] };
+    expect(() =>
+      upsertField(
+        repeatable as never,
+        normalizeAddFieldInput({ key: "tags_extra", type: "string", valueSchema: { type: "string" } }),
+      ),
+    ).toThrow(
+      'Field value schema type "string" does not match field type "string", which stores array values.',
+    );
+    expect(
+      upsertField(
+        repeatable as never,
+        normalizeAddFieldInput({ key: "tags_extra", type: "string", valueSchema: { type: "array" } }),
+      ).definition.value_schema,
+    ).toEqual({ type: "array" });
+    // A schema that names no root type fits any field.
+    expect(
+      upsertField(
+        { fields: [] },
+        normalizeAddFieldInput({ key: "level", type: "string", valueSchema: { enum: ["a", "b"] } }),
+      ).definition.value_schema,
+    ).toEqual({ enum: ["a", "b"] });
   });
 
   it("preserves an unrelated stored key (e.g. metadata_key) across upsert", () => {

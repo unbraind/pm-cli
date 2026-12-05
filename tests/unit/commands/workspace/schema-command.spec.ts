@@ -2148,6 +2148,112 @@ describe("schema custom field commands (GH-vhbf)", () => {
     });
   });
 
+  it("refuses a value schema that stored values would not satisfy, names the items, and writes nothing (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      await schema.runSchemaAddField("reviews", { type: "array" }, { path: context.pmPath });
+      const ids: string[] = [];
+      for (const [title, reviews] of [
+        ["first", [{}]],
+        ["second", [{ id: "kept" }]],
+        ["third", [{ note: "x" }]],
+      ] as const) {
+        const created = context.runCli(
+          ["create", "--title", title, "--type", "Task", "--description", "probe", "--reviews", JSON.stringify(reviews), "--json"],
+          { expectJson: true },
+        );
+        expect(created.code).toBe(0);
+        ids.push((created.json as { item: { id: string } }).item.id);
+      }
+      const unset = context.runCli(
+        ["create", "--title", "without reviews", "--type", "Task", "--description", "probe", "--json"],
+        { expectJson: true },
+      );
+      expect(unset.code).toBe(0);
+
+      const definition = { type: "array", items: { type: "object", required: ["id"] } };
+      const refusal = schema.runSchemaAddField(
+        "reviews",
+        { type: "array", definition },
+        { path: context.pmPath },
+      );
+      await expect(refusal).rejects.toBeInstanceOf(PmCliError);
+      await expect(refusal).rejects.toMatchObject({ exitCode: 4 });
+      const message = await refusal.then(
+        () => "",
+        (error: Error) => error.message,
+      );
+      expect(message).toContain("is not satisfied by 2 stored value(s)");
+      expect(message).toContain(`${ids[0]} (reviews[0].id is required)`);
+      expect(message).toContain(`${ids[2]} (reviews[0].id is required)`);
+      expect(message).not.toContain(ids[1]);
+      expect(message).toContain("Registering it would make those items unreadable.");
+
+      // Nothing was written: the field has no schema and every item still reads.
+      const shown = await schema.runSchemaShowField("reviews", { path: context.pmPath });
+      expect(shown.field.value_schema).toBeUndefined();
+      for (const id of ids) {
+        expect(context.runCli(["get", id, "--json"], { expectJson: true }).code).toBe(0);
+      }
+
+      // Once the values satisfy it, the same schema registers.
+      for (const id of [ids[0], ids[2]]) {
+        expect(
+          context.runCli(["update", id as string, "--reviews", JSON.stringify([{ id: "fixed" }])]).code,
+        ).toBe(0);
+      }
+      const registered = await schema.runSchemaAddField(
+        "reviews",
+        { type: "array", definition },
+        { path: context.pmPath },
+      );
+      expect(registered.field.value_schema).toEqual(definition);
+      for (const id of ids) {
+        expect(context.runCli(["get", id, "--json"], { expectJson: true }).code).toBe(0);
+      }
+    });
+  }, 60_000);
+
+  it("names at most five stored values and counts the rest (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      await schema.runSchemaAddField("reviews", { type: "array" }, { path: context.pmPath });
+      for (let index = 0; index < 7; index += 1) {
+        expect(
+          context.runCli([
+            "create", "--title", `item ${index}`, "--type", "Task", "--description", "probe", "--reviews", "[{}]",
+          ]).code,
+        ).toBe(0);
+      }
+      await expect(
+        schema.runSchemaAddField(
+          "reviews",
+          { type: "array", definition: { type: "array", items: { type: "object", required: ["id"] } } },
+          { path: context.pmPath },
+        ),
+      ).rejects.toThrow(/is not satisfied by 7 stored value\(s\): (?:pm-\S+ \(reviews\[0\]\.id is required\), ){4}pm-\S+ \(reviews\[0\]\.id is required\) and 2 more\./);
+    });
+  }, 60_000);
+
+  it("refuses a type change that the stored value schema no longer fits (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      await schema.runSchemaAddField(
+        "owners",
+        { type: "array", definition: { type: "array" } },
+        { path: context.pmPath },
+      );
+      const refusal = schema.runSchemaAddField("owners", { type: "string" }, { path: context.pmPath });
+      await expect(refusal).rejects.toBeInstanceOf(PmCliError);
+      await expect(refusal).rejects.toMatchObject({ exitCode: 2 });
+      await expect(refusal).rejects.toThrow(
+        'Field value schema type "array" does not match field type "string", which stores string values.',
+      );
+      const shown = await schema.runSchemaShowField("owners", { path: context.pmPath });
+      expect(shown.field).toMatchObject({ type: "array", value_schema: { type: "array" } });
+    });
+  });
+
   it("rejects an invalid add-field key and an empty show-field key", async () => {
     await withTempPmPath(async (context) => {
       const schema = await import("../../../../src/cli/commands/workspace/schema.js");

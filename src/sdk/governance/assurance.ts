@@ -451,6 +451,8 @@ export interface AssuranceEvaluationContext {
   history: AssuranceHistoryRecord[];
   /** Status ids that make an assertion owner terminal. */
   terminal_statuses?: string[];
+  /** Terminal status ids that mean the work was dropped rather than completed. */
+  terminal_canceled_statuses?: string[];
   /** Host-declared capabilities for provider-policy enforcement. */
   provider_capabilities?: Readonly<
     Record<string, { cost_class: AssuranceProviderCostClass; network: boolean }>

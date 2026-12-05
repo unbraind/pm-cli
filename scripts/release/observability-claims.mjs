@@ -19,47 +19,72 @@ export const MAX_CLAIM_ITEMS = 5;
 
 const MAX_WARNING_LENGTH = 300;
 
-/** Read the complete item population and the terminal statuses of a repository's tracker. */
+/**
+ * Read the complete item population of a repository's tracker with its
+ * terminal statuses, the ones among them that mean dropped work, and the
+ * tracker root the items came from, so a later write can name the same tracker.
+ */
 export async function readTrackerItems(repositoryRoot = repoRoot) {
-  const context = await createAssuranceWorkspaceContext(
-    resolvePmRoot(repositoryRoot),
-    { strict_read: true, include_history: false, resolve_tree: false },
-  );
-  // The workspace context always resolves the terminal statuses from the status registry.
-  return { items: context.items, terminal_statuses: context.terminal_statuses };
+  const pmRoot = resolvePmRoot(repositoryRoot);
+  const context = await createAssuranceWorkspaceContext(pmRoot, {
+    strict_read: true,
+    include_history: false,
+    resolve_tree: false,
+  });
+  // The workspace context always resolves both status lists from the status registry.
+  return {
+    pm_root: pmRoot,
+    items: context.items,
+    terminal_statuses: context.terminal_statuses,
+    canceled_statuses: context.terminal_canceled_statuses,
+  };
 }
 
 function claimRow(row) {
   return {
     short_id: row.issue_id,
     claim: row.claim,
+    // Items still being worked come first, so the cut keeps the active owner.
     items: row.items.slice(0, MAX_CLAIM_ITEMS).map((item) => ({
       id: item.item_id,
       status: item.status,
+      terminal: item.terminal,
       dispositioned: item.dispositioned,
     })),
     items_total: row.items.length,
   };
 }
 
+/** A failure as text that is safe to read from any thrown value. */
+function failureReason(error) {
+  try {
+    return error instanceof Error ? error.message : String(error);
+  } catch {
+    return "the failure has no readable message";
+  }
+}
+
 /**
- * Say who answers for each issue id. Never throws: an unreadable tracker
- * yields `checked: false` and the reason, because the caller's verdict must
- * not depend on the tracker being readable.
+ * Say who answers for each issue id. Never throws: an unreadable tracker, or
+ * ids that are not a list, yield `checked: false` and the reason, because the
+ * caller's verdict must not depend on the tracker being readable. At most
+ * `MAX_CLAIM_ROWS` rows are returned, each naming at most `MAX_CLAIM_ITEMS`
+ * items.
  */
 export async function readObservabilityClaims(system, issueIds, options = {}) {
-  if (issueIds.length === 0) {
-    return { checked: true, warning: null, rows: [] };
-  }
   try {
-    const tracker = await (options.readTracker ?? readTrackerItems)(
-      options.repositoryRoot,
+    if (issueIds.length === 0) {
+      return { checked: true, warning: null, rows: [] };
+    }
+    const tracker = await (options?.readTracker ?? readTrackerItems)(
+      options?.repositoryRoot,
     );
     const rows = classifyObservabilityIssueClaims(
       tracker.items,
       tracker.terminal_statuses,
       system,
       issueIds,
+      tracker.canceled_statuses,
     );
     return {
       checked: true,
@@ -67,10 +92,9 @@ export async function readObservabilityClaims(system, issueIds, options = {}) {
       rows: rows.slice(0, MAX_CLAIM_ROWS).map((row) => claimRow(row)),
     };
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
     return {
       checked: false,
-      warning: `Tracker claims unavailable: ${reason}`.slice(
+      warning: `Tracker claims unavailable: ${failureReason(error)}`.slice(
         0,
         MAX_WARNING_LENGTH,
       ),

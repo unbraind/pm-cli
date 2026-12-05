@@ -274,7 +274,7 @@ function evidenceReportForScope(scope, evidenceItems, recurrencePolicy, terminal
  * scope. The seeded negative-control item is terminal and joins an issue
  * without a disposition, so the control must fail this check too.
  */
-async function joinReportForScope(scope, evidenceItems, repositoryRoot, providedPolicy, terminalStatuses) {
+async function joinReportForScope(scope, evidenceItems, repositoryRoot, providedPolicy, statuses) {
   if (scope.boundaryOnly || scope.policyOnly || scope.waiverNotice) {
     return {
       ok: true,
@@ -298,7 +298,12 @@ async function joinReportForScope(scope, evidenceItems, repositoryRoot, provided
       })
     : evidenceItems;
   return {
-    ...evaluateObservabilityJoinEvidence(items, joinPolicy, terminalStatuses),
+    ...evaluateObservabilityJoinEvidence(
+      items,
+      joinPolicy,
+      statuses.terminal,
+      statuses.canceled,
+    ),
     evaluated: true,
   };
 }
@@ -471,12 +476,13 @@ export async function main(argv = process.argv.slice(2), options = {}) {
     terminalStatuses,
     now,
   );
+  // A context that names no canceled statuses judges every terminal item as completed.
   const joinReport = await joinReportForScope(
     scope,
     evidenceItems,
     repositoryRoot,
     options.observabilityJoinPolicy,
-    terminalStatuses,
+    { terminal: terminalStatuses, canceled: context.terminal_canceled_statuses },
   );
   const recurrenceReport = recurrenceReportForScope(scope, corpus.recurrencePolicy, context);
   const advisoryReport = await advisoryWaiverReport(repositoryRoot, scope, context, terminalStatuses, now);
