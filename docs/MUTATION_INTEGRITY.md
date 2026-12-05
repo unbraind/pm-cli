@@ -258,8 +258,9 @@ literal with a blank in it counts under either. In text the key is matched
 as written, so a key spelled with a JSON escape is not read. It reports a
 literal of any length and stays
 silent for an empty string and for a value made only of references (a
-`${NAME}`, `$NAME`, `$(command)`, `%NAME%` or `<placeholder>` spelling, with
-or without an empty default). A literal beside a reference, or as a
+`${NAME}`, `$NAME`, `$(command)` or `<placeholder>` spelling, with or
+without an empty default, or one `%NAME%` as the whole value; two `%NAME%`
+side by side are reported). A literal beside a reference, or as a
 reference's default, is reported. Only the string directly under the key is
 judged: an array, an object, a number or a boolean there is not, and keys
 below it are judged by their own names. The repository scanner reads the
@@ -842,10 +843,12 @@ and from an MCP error result or its `structuredContent` (the same object
 under `details`, beside the numeric exit code). It chooses the envelope by
 its shape before it reads anything: a refusal's own string `code` is
 authoritative, so producer details that repeat the blocked code under
-another refusal are never read, and a value that says whether it is an error
-(`isError`) is read only when it is one, and then only through structured
-content with a numeric code. An error with another code is never asked for
-its details. It rebuilds each finding from the published fields alone: a known
+another refusal are never read, and a value that carries `isError`, whatever
+it says and whatever else it holds, is an MCP result: it is read only when
+it is an error, and then only through structured content with a numeric
+code whose context is another object. An error with another code is never
+asked for its details, and a value that throws while it is read gives
+`undefined`. It rebuilds each finding from the published fields alone: a known
 rule id, a location that parses, flags from their closed sets and counts
 that add up, each discriminator and list entry read exactly once. A list
 whose own length is not a plain number of at most 256 is refused before an

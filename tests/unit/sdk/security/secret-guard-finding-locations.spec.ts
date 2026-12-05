@@ -346,6 +346,20 @@ describe("blocked mutation diagnostics (pm-gh1816)", () => {
     for (const isError of [false, "true", 1, null]) {
       expect(readSecretGuardBlockedFindings({ isError, structuredContent: { result: "ok" }, code: 4, details: blockedEnvelope })).toBeUndefined();
     }
+    // The marker decides before anything else is read, also beside a thrown error's context or a refusal's code.
+    expect(readSecretGuardBlockedFindings({ isError: false, context: blockedEnvelope })).toBeUndefined();
+    expect(readSecretGuardBlockedFindings({ ...blockedEnvelope, isError: undefined })).toBeUndefined();
+    expect(readSecretGuardBlockedFindings({ isError: true, context: blockedEnvelope })).toBeUndefined();
+    // Structured content that is its own context is read as neither, however its code answers.
+    let codeReads = 0;
+    const aliased: Record<string, unknown> = { secret_guard: blockedEnvelope.details.secret_guard, get code() { return (codeReads += 1) === 1 ? 4 : blockedEnvelope.code; } };
+    aliased.details = aliased;
+    expect(readSecretGuardBlockedFindings({ isError: true, structuredContent: aliased })).toBeUndefined();
+    codeReads = 0;
+    expect(readSecretGuardBlockedFindings(aliased)).toBeUndefined();
+    expect(codeReads).toBe(1);
+    expect(readSecretGuardBlockedFindings(null)).toBeUndefined();
+    expect(readSecretGuardBlockedFindings("mutation_secret_guard_blocked")).toBeUndefined();
     // Another error is never asked for its details.
     const unavailable = { get details(): never { throw new Error("unavailable"); } };
     expect(readSecretGuardBlockedFindings({ code: "invalid_argument_value", ...Object.getOwnPropertyDescriptors(unavailable) })).toBeUndefined();

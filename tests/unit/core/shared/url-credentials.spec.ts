@@ -916,8 +916,12 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
       return name === "" ? "" : `${[...name].map((letter) => letter + (random() < 0.15 ? pick(["\t", "\n", "\r"]) : "")).join("")}:`;
     };
     const slashes = ["//", "//", "/", "", "///", "\\\\", "/\\", "/\t/", "//\n", "////"];
-    const userinfo = [`${secret}@`, `user:${secret}@`, `${secret}:@`, `a@${secret}@`, `u:p:${secret}@`, `${secret.slice(0, 6)}\t${secret.slice(6)}@`];
-    const hosts = ["demo.invalid", "demo.invalid:8443", "localhost", "localhost:80", "[::1]:8443"];
+    const userinfo = [
+      `${secret}@`, `user:${secret}@`, `${secret}:@`, `a@${secret}@`, `u:p:${secret}@`, `${secret.slice(0, 6)}\t${secret.slice(6)}@`,
+      // What a parser normalizes: tabs and line breaks anywhere in the userinfo, and a backslash after a scheme that is not special.
+      "Fix\ttur\teTo\tken@", `${secret}:\t@`, `user:Fix\ntur\reTo\tken@`, "Fixture\\Token@",
+    ];
+    const hosts = ["demo.invalid", "demo.invalid:8443", "localhost", "localhost:80", "[::1]:8443", "demo%40invalid"];
     const tails = ["", "/", "/path@tag", "?next=abc:def@tag", "#abc:def@tag", "/p?x:y@z", "?a#b:c@d", "/a:b@c", "\\p@q", ":z@w", "/@scope/pkg", "?u=https://o@p.invalid/"];
     const documents = [
       (value: string) => JSON.stringify({ url: value }),
@@ -936,13 +940,15 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
         continue;
       }
       const [first, second] = [parsed.username, parsed.password].map((part) => decodeURIComponent(part));
-      if (second !== secret && !(first === secret && second === "")) continue;
+      // The secret is the password, or a token without one. Only the planted fixture is followed.
+      const expected = second === "" ? first! : second!;
+      if (!/^Fixture.?Token$/u.test(expected)) continue;
       read += 1;
       const token = pick(documents)(value);
-      const echoed = echo([token], `echo ${secret} now`);
-      expect(echoed.includes(secret.slice(0, 6)) || echoed.includes(secret.slice(6)), token).toBe(false);
+      const echoed = echo([token], `echo ${expected} now`);
+      expect(echoed.includes(expected.slice(0, 6)) || echoed.includes(expected.slice(-6)), token).toBe(false);
       const redacted = redactUrlCredentialsInToken(token);
-      expect(redacted, token).not.toContain(secret);
+      expect(redacted, token).not.toContain(expected);
       expect(redactUrlCredentialsInToken(redacted), token).toBe(redacted);
     }
     // The property is not vacuous: a large share of the compositions are URLs with this userinfo.
@@ -961,6 +967,35 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     // A password that holds a question mark is still read to the last at sign.
     const questionMarked = JSON.stringify({ url: "https://user:Fixture?Pass@demo.invalid/x" });
     expect(echo([questionMarked], "echo Fixture?Pass now")).toBe("echo [redacted] now");
+  });
+
+  it("registers the userinfo a parser reads after its own normalization", () => {
+    const hides = (url: string, secret: string) => {
+      const token = JSON.stringify({ url });
+      expect(echo([token], `echo ${secret} now`), url).toBe("echo [redacted] now");
+      expect(redactUrlCredentialsInToken(redactUrlCredentialsInToken(token)), url).toBe(redactUrlCredentialsInToken(token));
+    };
+    // Tabs and line breaks are dropped before the userinfo is read, so no fragment of the written text is the token.
+    expect(new URL("https://Fix\ttur\teTo\tken@h.invalid").username).toBe("FixtureToken");
+    hides("https://Fix\ttur\teTo\tken@h.invalid", "FixtureToken");
+    // A tab alone is no password: the token stands before an empty one.
+    hides("https://FixtureToken:\t@h.invalid", "FixtureToken");
+    hides("//FixtureToken:\n@h.invalid/x", "FixtureToken");
+    // After a scheme that is not special a backslash is userinfo, and an encoded at sign in the host is host text.
+    expect(new URL("git://Fixture\\Token@h.invalid:8443/path@tag").username).toBe("Fixture%5CToken");
+    hides("git://Fixture\\Token@h.invalid:8443/path@tag", "Fixture\\Token");
+    hides("git://FixtureToken:@demo%40invalid/path", "FixtureToken");
+  });
+
+  it("joins the readings of many long credentials without comparing their text", () => {
+    // A set of long strings of one length compares each new one with every earlier one over their shared prefix.
+    const urls = Array.from({ length: 600 }, (_unused, index) => `https://u:${"q".repeat(17_000)}${String(index).padStart(5, "0")}@example.invalid/`);
+    const token = JSON.stringify([urls.join(" ")]);
+    const started = performance.now();
+    const redacted = redactUrlCredentialsInToken(token);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    // The string is one value to the token rule, which removes everything up to its last at sign.
+    expect(redacted).toBe('["https://[redacted]@example.invalid/"]');
   });
 
   it("reads a special scheme through the tabs and line breaks a parser drops", () => {

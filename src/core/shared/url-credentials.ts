@@ -308,16 +308,23 @@ function wholeTokenSpans(token: string): CredentialSpan[] {
 
 /**
  * The possible userinfo of one scheme-relative authority, `text` from `start`
- * to `end`: everything before its last literal or encoded at sign. Userinfo
- * of blanks alone is no secret, so a comment such as `// @ts-expect-error`
- * has none.
+ * to `end`: everything before its last at sign, literal or, when `encodedAt`
+ * says so, encoded. Userinfo of blanks alone is no secret, so a comment such
+ * as `// @ts-expect-error` has none. A URL parser drops tabs and line breaks
+ * before it reads the userinfo, so the secret is registered in that reading
+ * too: `token:<tab>` is a token before an empty password, not a password of
+ * one tab.
  */
-function authoritySpan(text: string, start: number, end: number): CredentialSpan | undefined {
+function authoritySpan(text: string, start: number, end: number, encodedAt: boolean): CredentialSpan | undefined {
   const authority = text.slice(start, end);
-  const at = Math.max(authority.lastIndexOf("@"), lastEncodedAtIndex(authority));
+  const at = encodedAt ? Math.max(authority.lastIndexOf("@"), lastEncodedAtIndex(authority)) : authority.lastIndexOf("@");
   if (at <= 0 || !/\S/u.test(authority.slice(0, at))) return undefined;
-  const secretStart = start + userinfoSecretStart(authority.slice(0, at));
-  return { start, secretStart, end: start + at, secrets: [text.slice(secretStart, start + at)] };
+  const userinfo = authority.slice(0, at);
+  const secretStart = start + userinfoSecretStart(userinfo);
+  const secrets = [text.slice(secretStart, start + at)];
+  const parsed = userinfo.replaceAll(/[\t\n\r]/gu, "");
+  if (parsed !== userinfo) secrets.push(parsed.slice(userinfoSecretStart(parsed)));
+  return { start, secretStart, end: start + at, secrets };
 }
 
 /**
@@ -328,11 +335,10 @@ function authoritySpan(text: string, start: number, end: number): CredentialSpan
  * userinfo. A parser reads an authority after two or more slashes or
  * backslashes, drops tabs and line breaks wherever they stand, and skips any
  * further slashes, so `//<tab>token@host`, `///token@host` and a run after
- * leading blanks are all read here. The authority is read twice: to the
- * next slash, since some parsers read userinfo across `?` and `#`, and to
- * the first of a slash, `?` and `#`, where a URL parser ends it, so a token
- * before a query that holds a colon and an at sign is still the secret
- * (`https://token@host?next=a:b@c`).
+ * leading blanks are all read here. The authority is read in every way
+ * {@link AUTHORITY_ENDS} lists, so a token before a query that holds a colon
+ * and an at sign is still the secret (`https://token@host?next=a:b@c`), and
+ * so is one that holds a backslash after a scheme that is not special.
  * The authority of a URL with a scheme is read the same way, and after a
  * special scheme behind any number of slashes: there the token rule already
  * removes the text, and this reading adds the secret a parser takes from the
@@ -353,33 +359,47 @@ function authoritySpans(text: string): CredentialSpan[] {
       index += 1;
     }
     if (slashes >= 2) found.add(index);
-    while (index < text.length && !isAuthoritySlash(text[index])) index += 1;
+    index = indexOfNext(AUTHORITY_SLASH, text, index);
   }
   const starts = [...found].sort((left, right) => left - right);
-  return [...segmentSpans(text, starts, isAuthoritySlash), ...segmentSpans(text, starts, endsParsedAuthority)];
+  return AUTHORITY_ENDS.flatMap((ends) => [true, false].flatMap((encodedAt) => segmentSpans(text, starts, ends, encodedAt)));
 }
 
-/** Whether a character ends an authority as a URL parser reads one: a slash, or the start of a query or fragment. */
-function endsParsedAuthority(character: string | undefined): boolean {
-  return isAuthoritySlash(character) || character === "?" || character === "#";
+/** A slash or backslash, as {@link isAuthoritySlash} reads one. */
+const AUTHORITY_SLASH = /[/\\]/gu;
+
+/**
+ * Every reading of where an authority ends: at the next slash or backslash
+ * alone (some parsers read userinfo across `?` and `#`); where a URL parser
+ * ends it after a special scheme, at a slash, a backslash, `?` or `#`; and
+ * where it ends it after any other scheme, for which a backslash is userinfo
+ * like any other character. Each is read with and without an encoded at sign
+ * as the end of the userinfo, since a parser takes `%40` in a host for host
+ * text (`token:@host%40name`).
+ */
+const AUTHORITY_ENDS = [AUTHORITY_SLASH, /[/\\?#]/gu, /[/?#]/gu] as const;
+
+/** Where `pattern` next matches at or after `from`, or the text's length: a native search, so a long stretch costs one search. */
+function indexOfNext(pattern: RegExp, text: string, from: number): number {
+  pattern.lastIndex = from;
+  return pattern.exec(text)?.index ?? text.length;
 }
 
 /**
  * The possible userinfo of the authority at each start, where an authority
- * runs to the next character `ends` accepts. Starts inside an authority that
+ * runs to the next character `ends` matches. Starts inside an authority that
  * was already read are skipped: their userinfo ends at the same at sign and
  * is a suffix of the one read, so its span and its secret lie inside it.
  * Each stretch of the text is therefore read once, however many starts it
  * holds.
  */
-function segmentSpans(text: string, starts: readonly number[], ends: (character: string | undefined) => boolean): CredentialSpan[] {
+function segmentSpans(text: string, starts: readonly number[], ends: RegExp, encodedAt: boolean): CredentialSpan[] {
   const spans: CredentialSpan[] = [];
   let end = -1;
   for (const start of starts) {
     if (start < end) continue;
-    end = start;
-    while (end < text.length && !ends(text[end])) end += 1;
-    const span = authoritySpan(text, start, end);
+    end = indexOfNext(ends, text, start);
+    const span = authoritySpan(text, start, end, encodedAt);
     if (span) spans.push(span);
   }
   return spans;
@@ -392,21 +412,30 @@ function afterAuthoritySlashes(text: string, index: number): number {
   return start;
 }
 
-/** Spans in ascending order, with spans that overlap joined into one that registers the secrets of each. */
+/**
+ * Spans in ascending order, with spans that overlap joined into one that
+ * registers the secrets of each. The span being joined collects its secrets
+ * in place, so one wide span over many others stays linear. A span read
+ * before, by another reading of the same userinfo, adds nothing: it is told
+ * by its offsets, which decide its secrets, and never by comparing the
+ * secrets themselves, which may be long and many.
+ */
 function joinSpans(spans: readonly CredentialSpan[]): CredentialSpan[] {
-  // The span being joined collects its secrets in place, so one wide span over many others stays linear.
-  const joined: Array<{ start: number; secretStart: number; end: number; secrets: string[] }> = [];
+  const joined: Array<{ start: number; secretStart: number; end: number; secrets: string[]; read: Set<string> }> = [];
   for (const span of [...spans].sort((left, right) => left.start - right.start)) {
+    const offsets = `${span.start}:${span.end}:${span.secrets.length}`;
     const last = joined.at(-1);
     if (last === undefined || span.start >= last.end) {
-      joined.push({ ...span, secrets: [...span.secrets] });
+      joined.push({ ...span, secrets: [...span.secrets], read: new Set([offsets]) });
       continue;
     }
     last.secretStart = Math.min(last.secretStart, span.secretStart);
     last.end = Math.max(last.end, span.end);
+    if (last.read.has(offsets)) continue;
+    last.read.add(offsets);
     last.secrets.push(...span.secrets);
   }
-  return joined.map((span): CredentialSpan => ({ ...span, secrets: [...new Set(span.secrets)] }));
+  return joined.map(({ start, secretStart, end, secrets }): CredentialSpan => ({ start, secretStart, end, secrets }));
 }
 
 /**

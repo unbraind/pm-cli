@@ -3869,11 +3869,17 @@ read the same way for the registry (after `http`, `https`, `ws`, `wss` and
 `ftp` behind any number of slashes, the scheme read through the tabs and
 line breaks a parser drops), so a bare token before a host port
 (`https://token@host:8443/path@tag`) is still removed from an echo, as the
-whole-document reading removed it. The authority is read twice, to the next
-slash and to the first `?` or `#` where a parser ends it, so a token before
+whole-document reading removed it. The authority is read in every way a
+parser ends it: at the next slash or backslash, at the first `?` or `#`, and,
+for a scheme that is not special, with a backslash as userinfo. Each reading
+is made with and without `%40` as the end of the userinfo, so a token before
 a query that holds a colon and an at sign (`https://token@host?next=a:b@c`)
-is registered as well. A seeded property in the spec composes these
-spellings at random and checks each against the platform's URL parser. The rule is applied
+and one before a host that holds `%40` are registered as well. The secret is
+also registered as a parser reads it after dropping tabs and line breaks, so
+`token:<tab>@host` is a token before an empty password. A seeded property in
+the spec composes these spellings at random and checks each against the
+platform's URL parser. An echo of a percent-decoded spelling is not
+registered, as before. The rule is applied
 until the token no longer changes, so one call returns a fixed point even
 when a replaced span took the end of an authority with it: a
 scheme-relative host with a port before a path that holds an at sign

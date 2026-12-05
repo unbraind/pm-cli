@@ -896,29 +896,40 @@ function memberOf(value: unknown, key: string): unknown {
 }
 
 /**
+ * The context MCP structured content holds under `details`, beside its own
+ * numeric exit `code`, with the context's code. The context is another
+ * object than the content, so no value is read as both.
+ */
+function structuredContext(content: unknown, code: unknown): { code: unknown; context: unknown } | undefined {
+  if (typeof code !== "number") return undefined;
+  const context = memberOf(content, "details");
+  return context === content ? undefined : { code: memberOf(context, "code"), context };
+}
+
+/**
  * The one error context a value carries and its code, read exactly once,
- * chosen by the value's own shape before anything else is read. A thrown
- * error holds the context as `context`. A value that says whether it is an
- * error (`isError`) is an MCP result: it is read only when it is one, and
- * then only through its structured content. MCP structured content holds the
- * context under `details` beside a numeric exit `code`. The CLI's refusal is
- * the context itself and is told by its string `code`, which is then
- * authoritative: producer details that repeat the blocked code under another
- * refusal are never read as a context. The context's details are left
- * unread, so a value with another code is never asked for them.
+ * chosen by the value's own shape before anything else is read. A value
+ * that carries `isError`, whatever it says, is an MCP result: it is read
+ * only when it is an error, and then only through its structured content,
+ * whatever else it holds. A thrown error holds the context as `context`.
+ * MCP structured content holds the context under `details` beside a numeric
+ * exit `code`. The CLI's refusal is the context itself and is told by its
+ * string `code`, which is then authoritative: producer details that repeat
+ * the blocked code under another refusal are never read as a context. The
+ * context's details are left unread, so a value with another code is never
+ * asked for them.
  */
 function blockedErrorContext(error: unknown): { code: unknown; context: unknown } | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  if ("isError" in error) {
+    if (error.isError !== true) return undefined;
+    const content = memberOf(error, "structuredContent");
+    return structuredContext(content, memberOf(content, "code"));
+  }
   const thrown = memberOf(error, "context");
   if (thrown !== undefined) return { code: memberOf(thrown, "code"), context: thrown };
-  const isError = memberOf(error, "isError");
-  if (isError !== undefined && isError !== true) return undefined;
-  const content = isError === true ? memberOf(error, "structuredContent") : error;
-  const code = memberOf(content, "code");
-  if (typeof code === "number") {
-    const context = memberOf(content, "details");
-    return { code: memberOf(context, "code"), context };
-  }
-  return typeof code === "string" && isError !== true ? { code, context: content } : undefined;
+  const code = memberOf(error, "code");
+  return typeof code === "string" ? { code, context: error } : structuredContext(error, code);
 }
 
 /**
