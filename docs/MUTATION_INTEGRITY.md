@@ -842,8 +842,8 @@ for the rest. `--json`, text and MCP refusals print it, and
 from the CLI's parsed `--json` refusal (code and details at its top level)
 and from an MCP error result or its `structuredContent` (the same object
 under `details`, beside the finite numeric exit code). It reads only a record's own
-properties, never inherited ones and never those of a list, so a value reads
-as its JSON text does. It chooses the envelope by
+enumerable properties, never inherited or hidden ones and never those of a
+list, so a value reads as its JSON text does. It chooses the envelope by
 its shape before it reads anything: a refusal's own string `code` is
 authoritative, so producer details that repeat the blocked code under
 another refusal are never read, and a value that carries `isError`, whatever

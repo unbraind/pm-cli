@@ -1007,6 +1007,9 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     hides("https://Fixture%54oken@h.invalid/", "FixtureToken");
     hides("https://Fixture%54oken@h.invalid/", "Fixture%54oken");
     hides("https://Fix%zzToken@h.invalid/", "Fix%zzToken");
+    // Decoding is forgiving, as a reader of credentials is: the escapes that are two hex digits decode beside one that is not.
+    hides("https://u:%46%69%78%74%75%72%65%zz@h.invalid/", "Fixture%zz");
+    hides("https://u:%46%69%78%74%75%72%65%zz@h.invalid/", "%46%69%78%74%75%72%65%zz");
     hides("x://Fixture^Token@h.invalid/", "Fixture%5EToken");
     // A special scheme equal to its base's is a relative reference there, and a URL with an authority elsewhere.
     hides("https:FixtureToken@h.invalid", "FixtureToken");

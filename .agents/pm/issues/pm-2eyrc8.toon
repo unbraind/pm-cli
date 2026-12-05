@@ -6,7 +6,7 @@ status: open
 priority: 3
 tags[4]: privacy,redaction,security,telemetry
 created_at: "2026-11-29T18:01:01.853Z"
-updated_at: "2026-12-05T04:53:53.537Z"
+updated_at: "2026-12-05T10:56:46.451Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "A bare token before a valid host port and a username before an empty password are registered for an unsplit token, as the corpus in the description lists; No text that cannot be a host and port reads as a bare token, and every corpus case that main handles keeps main's verdict, including final-sigma and uppercase-marker echoes and stable placeholders; A seeded differential against the published module shows no echo that main hides and the fix reveals"
@@ -19,6 +19,12 @@ dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-5htunt,related,"2026-11-29T18:01:01.853Z","harness:claude-code","cli:create:dep",detected
   pm-gh1799,discovered_from,"2026-11-29T18:01:01.853Z","harness:claude-code","cli:create:dep",detected
   pm-3f6rre,related,"2026-12-05T03:06:30.064Z","harness:claude-code","cli:update:dep",detected
-comments[1]{created_at,author,text,edited_at}:
-  "2026-12-05T03:06:31.096Z","harness:claude-code","Note from pm-3f6rre (2026-12-05, corrected after the review of PR #1819). The token rule now reads a JSON document one string at a time. For this item's two shapes (a bare token before a host port, and a username before an empty password) the first version of that change made a JSON-wrapped URL register like the bare URL, which lost the detached echo that the published 2026.12.3 bundle removed only because it over-read the whole document as userinfo. Review rated that a regression, so inside a document the authority a URL parser reads after two slashes is now registered as well: the url-credentials spec asserts that an echo of the bare token is removed for both shapes in three document forms, and that the bare URL still keeps it. The gap this item describes is therefore unchanged for a URL given alone and closed for the JSON-wrapped form. The same authority reading (authoritySpans in the url-credentials module) is a candidate fix for the bare form; add both forms of both shapes to the corpus.","2026-12-05T04:53:53.537Z"
+comments[2]:
+  - created_at: "2026-12-05T03:06:31.096Z"
+    author: "harness:claude-code"
+    text: "Note from pm-3f6rre (2026-12-05, corrected after the review of PR #1819). The token rule now reads a JSON document one string at a time. For this item's two shapes (a bare token before a host port, and a username before an empty password) the first version of that change made a JSON-wrapped URL register like the bare URL, which lost the detached echo that the published 2026.12.3 bundle removed only because it over-read the whole document as userinfo. Review rated that a regression, so inside a document the authority a URL parser reads after two slashes is now registered as well: the url-credentials spec asserts that an echo of the bare token is removed for both shapes in three document forms, and that the bare URL still keeps it. The gap this item describes is therefore unchanged for a URL given alone and closed for the JSON-wrapped form. The same authority reading (authoritySpans in the url-credentials module) is a candidate fix for the bare form; add both forms of both shapes to the corpus."
+    edited_at: "2026-12-05T04:53:53.537Z"
+  - created_at: "2026-12-05T10:56:46.450Z"
+    author: "harness:claude-code"
+    text: "From the review of pm-3f6rre: a secret shorter than the six-character fragment is not searched for in an echo unless it holds a blank, so an echo of a short userinfo together with its at sign and host is printed. Measured through the SDK module against the published 2026.12.3 bundle: for a URL given alone, and for the same URL as a string of a JSON document, both builds print the echo. The published bundle removed it only when a later at sign stood somewhere in the same document, because its span then ran from the first colon to that last at sign and its fragments covered the userinfo together with the at sign. pm-3f6rre removed that over-wide span, so the echo is printed in that case too. Direction: for a secret shorter than a fragment, register the spelling that joins it to its at sign and the first characters of the host, so the match is bounded by a delimiter and the fragment length stays as it is; apply it to a URL given alone as well, so both forms keep one rule.\n"
 body: ""

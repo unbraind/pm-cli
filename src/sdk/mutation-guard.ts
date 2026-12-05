@@ -898,15 +898,18 @@ function memberOf(value: unknown, key: string): unknown {
 }
 
 /**
- * One snapshot of a record's own property: whether it is there and what it
- * holds, from a single lookup, so no value can answer the two differently.
- * An accessor is called once; one without a getter holds nothing.
+ * One snapshot of a record's own enumerable property: whether it is there
+ * and what it holds, from a single lookup, so no value can answer the two
+ * differently. JSON text carries a record's enumerable properties only, so a
+ * hidden one is not there. An accessor's getter is invoked once, as the
+ * function it is; an accessor without a getter holds nothing.
  */
 function ownMember(value: unknown, key: string): { value: unknown } | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const descriptor = Object.getOwnPropertyDescriptor(value, key);
-  if (descriptor === undefined) return undefined;
-  return { value: "value" in descriptor ? (descriptor.value as unknown) : (descriptor.get?.call(value) as unknown) };
+  if (descriptor?.enumerable !== true) return undefined;
+  if ("value" in descriptor) return { value: descriptor.value as unknown };
+  return { value: descriptor.get === undefined ? undefined : (Reflect.apply(descriptor.get, value, []) as unknown) };
 }
 
 /** A decoded record's own properties of these names, each read once ({@link memberOf}). */

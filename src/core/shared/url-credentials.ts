@@ -5,6 +5,7 @@
  * pm-5htunt).
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { unescape as percentDecoded } from "node:querystring";
 import { escapeCmdMetacharacters, escapePowerShellSingleQuotes, quoteWindowsCommandArg } from "./command-line.js";
 import { EXIT_CODE } from "./constants.js";
 import { PmCliError } from "./errors.js";
@@ -496,15 +497,6 @@ function unreadDocumentSpans(text: string, valueStart: number): CredentialSpan[]
  * every special scheme its absolute reading (`https:token@host`).
  */
 const PARSER_BASES = ["https://base.invalid/", "git://base.invalid/"] as const;
-
-/** A secret percent-decoded, or as it stands when its escapes spell no text. */
-function percentDecoded(secret: string): string {
-  try {
-    return decodeURIComponent(secret);
-  } catch {
-    return secret;
-  }
-}
 
 /**
  * The secret the platform's own URL parser reads from a string that is one

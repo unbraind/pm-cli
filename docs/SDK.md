@@ -3886,7 +3886,8 @@ the userinfo in the text as written. A string with such a span is also given
 to the platform's own URL parser, as a URL and as a reference against a
 special and another scheme, and what that reads as the password, or as the
 username when there is none, is registered as it reports it and
-percent-decoded. So the secret a parser would send from a string that is one
+percent-decoded, forgivingly: each escape of two hex digits is decoded, also
+beside one that is not. So the secret a parser would send from a string that is one
 URL is registered by construction, however the string spells it. A seeded
 property in the spec composes secrets, slashes and dropped characters at
 random and checks each against that parser. For a URL inside prose only the

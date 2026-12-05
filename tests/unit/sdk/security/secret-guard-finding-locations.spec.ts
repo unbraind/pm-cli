@@ -396,7 +396,18 @@ describe("blocked mutation diagnostics (pm-gh1816)", () => {
     expect(readSecretGuardBlockedFindings(shifting)).toEqual(read);
     expect(lookups).toBe(1);
     // An accessor without a getter holds nothing.
-    expect(readSecretGuardBlockedFindings(Object.defineProperty({ code: blockedEnvelope.code }, "details", { set: () => undefined, enumerable: true }))).toBeUndefined();
+    expect(readSecretGuardBlockedFindings(Object.defineProperty({ code: blockedEnvelope.code }, "details", { set: () => { /* stores nothing */ }, enumerable: true }))).toBeUndefined();
+    // A getter is invoked as the function it is, whatever its own call property answers.
+    const getter = Object.assign(() => blockedEnvelope.details, { call: () => undefined });
+    expect(readSecretGuardBlockedFindings(Object.defineProperty({ code: blockedEnvelope.code }, "details", { get: getter, enumerable: true }))).toEqual(readSecretGuardBlockedFindings(blockedEnvelope));
+    // A hidden property is not in the record's JSON text, so it is not read: a finding's position, the details, and the marker alike.
+    const hiddenPosition = { ...blockedEnvelope, details: { secret_guard: { finding_count: 1, findings: [Object.defineProperty({ rule: "github_token" }, "location", { value: "$" })], findings_omitted: 0 } } };
+    const hiddenDetails = Object.defineProperty({ code: blockedEnvelope.code }, "details", { value: blockedEnvelope.details });
+    const hiddenMarker = Object.defineProperty({ structuredContent: structured }, "isError", { value: true });
+    for (const hidden of [hiddenPosition, hiddenDetails, hiddenMarker]) {
+      expect(readSecretGuardBlockedFindings(hidden)).toBeUndefined();
+      expect(readSecretGuardBlockedFindings(JSON.parse(JSON.stringify(hidden)))).toBeUndefined();
+    }
     // An inherited marker is no marker either: the record's own fields decide.
     for (const value of [inheriting(blockedEnvelope, { isError: false }), inheriting({ context: blockedEnvelope }, { code: "invalid_argument_value" })]) {
       expect(readSecretGuardBlockedFindings(value)).toEqual(read);
