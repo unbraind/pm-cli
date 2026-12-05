@@ -183,9 +183,12 @@ export interface SecretStructuredSpelling {
    */
   minimumLiteralLength?: number;
   /**
-   * Longest text that may precede the key word inside one quoted key, for a
-   * key that is normally written after a long prefix (npm writes its
-   * auth-token key after the registry URL). The default is 64 characters.
+   * Declares that the key is normally written after a prefix that belongs to
+   * the same key (npm writes its auth-token key after the registry URL), and
+   * how many characters that prefix may have inside one quoted key. A key
+   * with such a prefix is then judged as the bare key is: its value by the
+   * same reading, not by the compact reading other rules give a key that
+   * some other word precedes. Without it, the shared scan bound applies.
    */
   keyPrefixBound?: number;
 }
@@ -1748,8 +1751,22 @@ interface DecodedLiteral {
   /** Offset after the last data character, before the closing delimiter when there is one. */
   bodyEnd: number;
 }
-/** Longest prefix scanned back to the opening quote of a prefixed quoted key, unless the spelling declares its own bound. */
+/** How many characters are scanned back from a key word for the opening quote of a prefixed quoted key, unless the spelling declares its own prefix bound. */
 const MAX_KEY_PREFIX = 64;
+
+/** The scan bound of a spelling: the shared one, or the declared prefix and the opening quote before it. */
+function keyScanBound(spelling: SecretStructuredSpelling): number {
+  return spelling.keyPrefixBound === undefined ? MAX_KEY_PREFIX : spelling.keyPrefixBound + 1;
+}
+
+/**
+ * Whether a key's value is judged by the compact reading. A prefixed key's
+ * is, unless the spelling declares the prefix as part of its own key
+ * (`keyPrefixBound`): then the value is judged as the exact key's is.
+ */
+function judgedCompact(spelling: SecretStructuredSpelling, shape: "exact" | "prefixed"): boolean {
+  return shape === "prefixed" && spelling.keyPrefixBound === undefined;
+}
 
 /**
  * Classify the key that ends at `index`: `exact` when the key word is the
@@ -1757,11 +1774,11 @@ const MAX_KEY_PREFIX = 64;
  * `"reset-password"`), and `malformed` for a closing quote with no opening
  * quote on the same line within a bounded prefix.
  */
-function keyShape(content: string, index: number, quote: string, prefixBound = MAX_KEY_PREFIX): "exact" | "prefixed" | "malformed" {
+function keyShape(content: string, index: number, quote: string, scanBound: number): "exact" | "prefixed" | "malformed" {
   const previous = content[index - 1];
   if (!quote) return previous !== undefined && /[\p{L}\p{N}_.-]/u.test(previous) ? "prefixed" : "exact";
   if (previous === quote) return "exact";
-  const floor = Math.max(0, index - prefixBound);
+  const floor = Math.max(0, index - scanBound);
   for (let cursor = index - 1; cursor >= floor; cursor -= 1) {
     const character = content[cursor];
     if (character === quote) return "prefixed";
@@ -2596,7 +2613,7 @@ export function structuredKeyShape(rule: SecretRule, name: string): "exact" | "p
   key.lastIndex = 0;
   for (let match = key.exec(content); match; match = key.exec(content)) {
     if (match.index + match[0].length !== content.length) continue;
-    const shape = keyShape(content, match.index, match[1], rule.structured.keyPrefixBound);
+    const shape = keyShape(content, match.index, match[1], keyScanBound(rule.structured));
     if (shape !== "malformed") return shape;
   }
   return undefined;
@@ -2643,8 +2660,10 @@ export function acceptsStructuredValue(rule: SecretRule, value: string | number 
   // A serialized payload string is complete data, so it is always judged as
   // decoded data, never by the source-text rules for values the grammar cuts.
   // Either reading of the rule reports it, as in text.
+  // A prefix the spelling declares as part of its own key never makes the value's reading compact.
+  const judged = compact && rule.structured.keyPrefixBound === undefined;
   return ruleReadings(rule).some((reading) =>
-    createValueJudge(structuredValueRule(reading), compileSpelling(reading.structured!).value, content, true).accepts(compact)(0));
+    createValueJudge(structuredValueRule(reading), compileSpelling(reading.structured!).value, content, true).accepts(judged)(0));
 }
 
 /**
@@ -2883,9 +2902,9 @@ function* findStructuredSpellingMatches(
   const bodies = new Map<number, EnclosingStrings>();
   for (let match = key.exec(content); match; match = key.exec(content)) {
     const quote = match[1];
-    const shape = keyShape(content, match.index, quote, spelling.keyPrefixBound);
+    const shape = keyShape(content, match.index, quote, keyScanBound(spelling));
     if (shape === "malformed") continue;
-    const compact = shape === "prefixed";
+    const compact = judgedCompact(spelling, shape);
     const accepts = judge.accepts(compact);
     const valueStart = match.index + match[0].length;
     const opener = content[valueStart];

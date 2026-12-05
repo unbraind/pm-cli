@@ -90,13 +90,27 @@ describe("npm_auth_token_assignment under a JSON member key (pm-gh1817)", () => 
     expect(scanMutationSecrets({ [KEY]: { [KEY]: "x" } })).toEqual([{ rule: RULE, path: `$.${KEY}.${KEY}` }]);
   });
 
-  it("reads a registry-scoped key as npm writes it, for a whitespace-free value", () => {
+  it("reads a registry-scoped key as npm writes it, exactly as the bare key", () => {
     expect(reports(member('"x"', SCOPED_KEY))).toBe(true);
     expect(reports({ [SCOPED_KEY]: "x" })).toBe(true);
     expect(reports(member(`"${REFERENCE}"`, SCOPED_KEY))).toBe(false);
-    // A prefixed key labels prose as often as a value, so only a whitespace-free reading counts.
-    expect(reports(member('"not a token"', SCOPED_KEY))).toBe(false);
-    expect(reports({ [SCOPED_KEY]: "not a token" })).toBe(false);
+    expect(reports({ [SCOPED_KEY]: REFERENCE })).toBe(false);
+    expect(reports(member('""', SCOPED_KEY))).toBe(false);
+    // The registry prefix is part of the same key, so any literal counts under it, a blank inside included.
+    for (const value of ["a b", "not a token", " x "]) {
+      expect(reports(member(JSON.stringify(value), SCOPED_KEY)), value).toBe(reports(member(JSON.stringify(value))));
+      expect(reports({ [SCOPED_KEY]: value }), value).toBe(reports({ [KEY]: value }));
+      expect(reports({ [SCOPED_KEY]: value }), value).toBe(true);
+    }
+  });
+
+  it("allows exactly the declared number of characters before the key word", () => {
+    for (const [prefix, found] of [[255, true], [256, true], [257, false]] as const) {
+      const key = `${"x".repeat(prefix - 2)}/:${KEY}`;
+      expect(key.length - KEY.length).toBe(prefix);
+      expect(reports(member('"x"', key)), String(prefix)).toBe(found);
+      expect(reports({ [key]: "x" }), String(prefix)).toBe(found);
+    }
   });
 
   it("reads the key after a long registry prefix, in text and in a payload", () => {

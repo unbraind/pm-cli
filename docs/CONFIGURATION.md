@@ -471,9 +471,14 @@ tracker record excluded from npm). The colon between a key and its value is JSON
 so `{"note":"see @scope/pkg"}` is kept and registers nothing, while a
 credential URL inside any one string still loses its userinfo, also when an
 escape spells its `:` or `@`. A string that is itself a JSON document is
-read the same way, up to four documents deep, and a string that starts a
-scheme-relative URL (`//token@host/path`) is judged as an `https:` URL, so
-its userinfo is removed although it has no scheme of its own. Any other
+read the same way, up to four documents deep. Inside a document the
+userinfo of a scheme-relative authority (`//token@host/path`) is removed
+too, although it has no scheme of its own, in every form a URL parser reads
+as one: after a tab or line break, further slashes, backslashes or other
+text. The cost is that text between two slashes and a later at sign reads as
+possible userinfo (`// see docs @bob`). A nested string that opens like a
+document but is not read as one, because it does not parse or lies deeper
+than four, keeps one span from its start to its last at sign. Any other
 argument, and an identity value always, keeps the one conservative span. The
 CLI also
 registers each secret of the running invocation, including its shell and

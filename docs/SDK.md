@@ -3851,11 +3851,22 @@ whole token, so the colon between a key and its value never pairs with an
 tracker record excluded from npm). `{"note":"see @scope/pkg"}` is returned unchanged, and
 `{"url":"https://user:pass@host"}` becomes
 `{"url":"https://[redacted]@host"}`, still valid JSON. A string that is
-itself a JSON document is read the same way, up to four documents deep;
-deeper, it keeps its one conservative span. Inside a document a string that
-starts a scheme-relative URL (`//token@host/path`) is judged as an `https:`
-URL, since it has no scheme colon of its own; given as a token by itself it
-is unchanged, as before. A secret written with a JSON escape is registered
+itself a JSON document is read the same way, up to four documents deep. A
+nested string that opens like a document but is not read as one (it does not
+parse, or it lies deeper) keeps one span from its start to its last at sign,
+so no credential the whole-token rule removed can reappear, and a second
+pass finds nothing new. Inside a document the userinfo of every
+scheme-relative authority (`//token@host/path`) is removed as well, since
+such a URL has no scheme colon for the token rule to find: two or more
+slashes or backslashes, with the tabs and line breaks a URL parser drops,
+then everything before the last at sign of that authority. Text such as
+`// see docs @bob` therefore loses the words before the at sign, while
+`// @ts-expect-error` and `//registry.example/@scope/pkg` are kept. A URL
+with a scheme is redacted exactly as when it is given alone, and its
+authority is read the same way for the registry, so a bare token before a
+host port (`https://token@host:8443/path@tag`) is still removed from an echo,
+as the whole-document reading removed it. A scheme-relative token given by
+itself is unchanged, as before. A secret written with a JSON escape is registered
 as it decodes and as it is written. Identity values keep the whole-value
 rule. The text rule judges whitespace-delimited
 words, so a JSON value inside a rendered command line is still read word by

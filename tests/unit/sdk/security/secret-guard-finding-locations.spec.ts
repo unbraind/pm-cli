@@ -11,7 +11,7 @@ import {
   scanMutationSecrets,
   type SecretGuardFinding,
 } from "../../../../src/sdk/mutation-guard.js";
-import { PM_CLI_ERROR_DETAILS_LIMITS, isPmCliErrorDetails } from "../../../../src/core/shared/error-details.js";
+import { PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS, PM_CLI_ERROR_DETAILS_LIMITS, isPmCliErrorDetails } from "../../../../src/core/shared/error-details.js";
 import {
   SECRET_RULES,
   findSecretRuleMatches,
@@ -325,6 +325,53 @@ describe("blocked mutation diagnostics (pm-gh1816)", () => {
     ["transformations that are not a list", { rule: "github_token", location: "$", normalizations: "json_unescape" }],
   ])("reads nothing when a finding carries %s", (_label, finding) => {
     expect(readSecretGuardBlockedFindings(envelope([{ rule: "github_token", location: "$" }, finding]))).toBeUndefined();
+  });
+
+  it("chooses the envelope by its shape before reading any details", () => {
+    const finding = { rule: "github_token", location: "$" };
+    const blockedEnvelope = envelope([finding]);
+    // Under another refusal, producer details that repeat the blocked code are never read as a context.
+    expect(readSecretGuardBlockedFindings({ code: "invalid_argument_value", details: blockedEnvelope })).toBeUndefined();
+    // An MCP result holds a context only when it is an error, and structured content only beside a numeric exit code.
+    const structured = { result: null, error: "x", code: 4, details: blockedEnvelope };
+    expect(readSecretGuardBlockedFindings({ isError: true, structuredContent: structured })?.findings).toEqual([finding]);
+    expect(readSecretGuardBlockedFindings({ isError: false, structuredContent: structured })).toBeUndefined();
+    expect(readSecretGuardBlockedFindings({ structuredContent: structured })).toBeUndefined();
+    expect(readSecretGuardBlockedFindings({ result: null, details: blockedEnvelope })).toBeUndefined();
+    // A thrown error's context is the only context it has.
+    expect(readSecretGuardBlockedFindings({ context: { code: "invalid_argument_value" }, ...blockedEnvelope })).toBeUndefined();
+  });
+
+  it("returns exactly the list entries it validated", () => {
+    const finding = { rule: "github_token", location: "$" };
+    // A hole reads as undefined on a second look, so a list with one is no published list.
+    expect(readSecretGuardBlockedFindings(envelope([{ ...finding, normalizations: new Array<string>(1) }]))).toBeUndefined();
+    const holed: unknown[] = [finding];
+    holed.length = 2;
+    expect(readSecretGuardBlockedFindings(envelope(holed, 0, 2))).toBeUndefined();
+    // An accessor may answer differently each time it is read.
+    const flipping: unknown[] = [];
+    let reads = 0;
+    Object.defineProperty(flipping, 0, { enumerable: true, get: () => ((reads += 1) === 1 ? finding : { rule: "x", location: "$.name" }) });
+    expect(readSecretGuardBlockedFindings(envelope(flipping, 0, 1))).toBeUndefined();
+    expect(reads).toBe(0);
+    // A list whose iterator disagrees with its entries is read by its entries.
+    const kinds = ["json_unescape"];
+    kinds[Symbol.iterator] = function* iterate() { yield "rot13"; };
+    const listed = [{ ...finding, normalizations: kinds }];
+    listed[Symbol.iterator] = function* iterate() { yield* []; };
+    expect(readSecretGuardBlockedFindings(envelope(listed, 0, 1))).toEqual({ finding_count: 1, findings: [{ ...finding, normalizations: ["json_unescape"] }], findings_omitted: 0 });
+  });
+
+  it("names every field of the blocked diagnostics in the shared contract table", () => {
+    // The CLI keeps exactly these names when it redacts producer details, so the table and the shape move together.
+    const full = readSecretGuardBlockedFindings(envelope([
+      { rule: "password_assignment", location: "$", property_name: true, normalizations: ["json_unescape"], normalization_incomplete: true },
+    ]))!;
+    const names = new Set([...Object.keys(full), ...Object.keys(full.findings[0]!)]);
+    expect([...names].sort()).toEqual([...PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS.secret_guard!].sort());
+    expect(Object.isFrozen(PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS)).toBe(true);
+    expect(Object.isFrozen(PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS.secret_guard)).toBe(true);
   });
 
   it("reads nothing when the counts do not add up", () => {

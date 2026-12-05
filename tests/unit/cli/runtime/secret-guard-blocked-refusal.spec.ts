@@ -41,7 +41,6 @@ describe("blocked mutation diagnostics through the CLI and MCP (pm-gh1816)", () 
   it.each([
     ["a field name of the diagnostics", ["loca", "tion"].join("")],
     ["part of the diagnostics key", ["sec", "ret"].join("")],
-    ["a rule id", ["npm_auth_token", "_assignment"].join("")],
   ])("keeps the diagnostics whole when a URL password in the invocation spells %s", async (_label, password) => {
     await withTempPmPath(async (context) => {
       const url = `https://u:${password}@host.invalid/x`;
@@ -52,6 +51,21 @@ describe("blocked mutation diagnostics through the CLI and MCP (pm-gh1816)", () 
       // The credential is still withheld everywhere else, and the refusal says so.
       expect(refused.stderr).not.toContain(url);
       expect(envelope.next_steps[0]).toContain("URL credentials in this invocation were replaced");
+    });
+  });
+
+  it("redacts a diagnostics value that repeats a URL password, and keeps every field name", async () => {
+    await withTempPmPath(async (context) => {
+      // The URL's secret is a rule id, built at runtime so this file stays clean under the repository scan.
+      const ruleId = ["npm_auth_token", "assignment"].join("_");
+      const refused = refuseBlocked(context, ["create", "--title", "probe", "--type", "Task", "--description", `${MEMBER} https://u:${ruleId}@host.invalid/x`, "--json"]);
+      const envelope = JSON.parse(refused.stderr) as { details: { secret_guard: { findings: Array<Record<string, unknown>> } } };
+      const [finding] = envelope.details.secret_guard.findings;
+      // The rule id is the registered secret here, so it is removed like any echo of it; the names stay.
+      expect(finding).toEqual({ rule: "[redacted]", location: expect.stringMatching(/^\$\[key \d+\]/u) });
+      expect(refused.stderr).not.toContain(ruleId);
+      // A redacted rule is no rule id, so the reader returns nothing instead of a finding it cannot name.
+      expect(readSecretGuardBlockedFindings(envelope)).toBeUndefined();
     });
   });
 

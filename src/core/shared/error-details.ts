@@ -14,7 +14,6 @@
  * instead of being expanded first.
  */
 import type {
-  PmCliErrorDetailValue,
   PmCliErrorDetails,
   PmCliErrorDetailsOmission,
   PmCliErrorDetailsRejection,
@@ -181,32 +180,27 @@ function classifyAdmissionFault(error: unknown): DetailsShapeError {
   return new DetailsShapeError("unsupported_value", "details");
 }
 
-/** Rebuilds one member of an error's `details` from its published fields, or returns undefined when the value is not of that shape. */
-export type FixedErrorDetailReader = (code: unknown, value: unknown) => PmCliErrorDetailValue | undefined;
-
-// Filled by the module that produces each diagnostic, when it loads, so a host pays nothing for a
-// diagnostic that no loaded module can have produced.
-const fixedErrorDetailReaders = new Map<string, FixedErrorDetailReader>();
-
 /**
- * Declare one member of an error's `details` as fixed contract data: values
- * from a closed vocabulary that never echo caller input, which a host that
- * redacts producer diagnostics may print as its reader rebuilds them. The
- * reader must return only fields it validated, and undefined for anything
- * else, since its result is printed without further redaction.
+ * Members of an error's `details` whose own field names are part of the
+ * published contract, with those names. A host that redacts producer
+ * diagnostics keeps exactly these names under that member, because a client
+ * reads `details.secret_guard.findings[n].location` by name, and still
+ * redacts every value under them. The table is frozen data and no registry:
+ * a package cannot add to it, and a name listed here is a constant, so
+ * printing it says nothing about an invocation.
  */
-export function registerFixedErrorDetail(key: string, read: FixedErrorDetailReader): void {
-  fixedErrorDetailReaders.set(key, read);
-}
-
-/**
- * The fixed contract data under `key` in the details of an error with `code`,
- * rebuilt by the reader registered for that key. Undefined when no loaded
- * module registered one, or the value is not of its published shape.
- */
-export function readFixedErrorDetail(key: string, code: unknown, value: unknown): PmCliErrorDetailValue | undefined {
-  return fixedErrorDetailReaders.get(key)?.(code, value);
-}
+export const PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  secret_guard: Object.freeze([
+    "finding_count",
+    "findings",
+    "findings_omitted",
+    "rule",
+    "location",
+    "property_name",
+    "normalizations",
+    "normalization_incomplete",
+  ]),
+});
 
 /**
  * Admit a diagnostics value: a plain object whose leaves are null, booleans,

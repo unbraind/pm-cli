@@ -253,8 +253,10 @@ form is the same key in quotes with a quoted string under it, as JSON text,
 an escaped JSON string or a payload object writes it, with or without a
 registry prefix on the key. The prefix may be a private registry's whole host
 and path: up to 256 characters may precede the key word inside the quoted
-key. In text the key is matched as written, so a key spelled with a JSON
-escape is not read. It reports a literal of any length and stays
+key, and a key with such a prefix is judged exactly as the bare key is, so a
+literal with a blank in it counts under either. In text the key is matched
+as written, so a key spelled with a JSON escape is not read. It reports a
+literal of any length and stays
 silent for an empty string and for a value made only of references (a
 `${NAME}`, `$NAME`, `$(command)`, `%NAME%` or `<placeholder>` spelling, with
 or without an empty default). A literal beside a reference, or as a
@@ -837,13 +839,20 @@ for the rest. `--json`, text and MCP refusals print it, and
 `readSecretGuardBlockedFindings(error)` reads it back from a caught error,
 from the CLI's parsed `--json` refusal (code and details at its top level)
 and from an MCP error result or its `structuredContent` (the same object
-under `details`). It rebuilds each finding from the published fields alone:
-a known rule id, a location that parses, flags from their closed sets and
-counts that add up. Anything else a decoded error carries is left behind,
-and a value that is not of this shape reads as `undefined`, as does any
-other error. The CLI prints the diagnostics as fixed contract data, so a URL
-credential in the same invocation cannot rename `location` or rewrite a rule
-id, while every other member of `details` is still redacted. For a CLI
+under `details`, beside the numeric exit code). It chooses the envelope by
+its shape before it reads anything: a refusal's own string `code` is
+authoritative, so producer details that repeat the blocked code under
+another refusal are never read, and an MCP result is read only when it is an
+error. It rebuilds each finding from the published fields alone: a known
+rule id, a location that parses, flags from their closed sets and counts
+that add up, each list entry read exactly once. Anything else a decoded
+error carries is left behind, and a value that is not of this shape reads as
+`undefined`, as does any other error. When the CLI redacts producer details
+it keeps the field names of these diagnostics, so a URL credential in the
+same invocation cannot rename `location` or `secret_guard`. The values under
+those names are redacted like any other text: a rule id or a position that
+repeats a registered secret is removed, and the reader then returns
+`undefined` instead of a finding it cannot name. For a CLI
 mutation the payload is the invocation (`command`, `args`, `options`), so a
 location names a position among the options given, not a flag.
 

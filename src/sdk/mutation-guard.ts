@@ -23,7 +23,6 @@ import {
 export type { SecretNormalizationKind } from "../core/shared/secret-rules.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError, type PmCliErrorDetailValue } from "../core/shared/errors.js";
-import { registerFixedErrorDetail } from "../core/shared/error-details.js";
 
 /** Configurable handling mode for credential-shaped mutation content. */
 export type SecretGuardMode = "off" | "advise" | "block";
@@ -841,10 +840,29 @@ function readBlockedFinding(value: unknown): SecretGuardBlockedFinding | undefin
   };
 }
 
+/**
+ * The entries of a decoded list, each read exactly once into a fresh list, or
+ * undefined when the value is no list or one of its positions holds no plain
+ * value (a hole or an accessor). What is validated is then what is returned,
+ * whatever the list's own iterator or getters would answer on a second read.
+ */
+function listEntries(value: unknown): unknown[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const entries: unknown[] = [];
+  const { length } = value;
+  for (let index = 0; index < length; index += 1) {
+    const entry = Object.getOwnPropertyDescriptor(value, index);
+    if (entry === undefined || !("value" in entry)) return undefined;
+    entries.push(entry.value);
+  }
+  return entries;
+}
+
 /** A decoded provenance list copied when every entry is a known transformation, else null. */
 function readNormalizationKinds(value: unknown): SecretNormalizationKind[] | null {
-  if (!Array.isArray(value) || !value.every((kind: unknown) => typeof kind === "string" && NORMALIZATION_KINDS.has(kind))) return null;
-  return [...(value as SecretNormalizationKind[])];
+  const kinds = listEntries(value);
+  if (kinds === undefined || !kinds.every((kind) => typeof kind === "string" && NORMALIZATION_KINDS.has(kind))) return null;
+  return kinds as SecretNormalizationKind[];
 }
 
 /**
@@ -856,25 +874,40 @@ function readNormalizationKinds(value: unknown): SecretNormalizationKind[] | nul
  */
 function readSecretGuardBlockedDetails(value: unknown): SecretGuardBlockedDetails | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  const { finding_count: count, findings: listed, findings_omitted: omitted } = value as Record<string, unknown>;
-  if (!isCount(count) || !isCount(omitted) || !Array.isArray(listed) || listed.length + omitted !== count) return undefined;
+  const { finding_count: count, findings: decoded, findings_omitted: omitted } = value as Record<string, unknown>;
+  const listed = listEntries(decoded);
+  if (!isCount(count) || !isCount(omitted) || listed === undefined) return undefined;
   const findings: SecretGuardBlockedFinding[] = [];
-  for (const entry of listed as unknown[]) {
+  for (const entry of listed) {
     const finding = readBlockedFinding(entry);
     if (finding === undefined) return undefined;
     findings.push(finding);
   }
-  return { finding_count: count, findings, findings_omitted: omitted };
+  // The count is checked against the findings that were copied, not against a length read earlier.
+  return findings.length + omitted === count ? { finding_count: count, findings, findings_omitted: omitted } : undefined;
 }
-
-// The blocked diagnostics are fixed contract data, so a host that redacts producer details prints the rebuilt
-// copy: a secret's fragments can then never rename `location` or rewrite a rule id.
-registerFixedErrorDetail("secret_guard", (code, value) =>
-  (code === SECRET_GUARD_BLOCKED_CODE ? (readSecretGuardBlockedDetails(value) as unknown as PmCliErrorDetailValue | undefined) : undefined));
 
 /** A decoded value's own property, read only from an object. */
 function memberOf(value: unknown, key: string): unknown {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
+}
+
+/**
+ * The one error context a value carries, chosen by the value's own shape
+ * before anything is read from it. A thrown error holds it as `context`. The
+ * CLI's refusal is the context itself and is told by its string `code`, which
+ * is then authoritative: producer details that repeat the blocked code under
+ * another refusal are never read as a context. MCP structured content holds
+ * the context under `details` beside a numeric exit `code`, and an MCP result
+ * holds that content only when it is an error.
+ */
+function blockedErrorContext(error: unknown): unknown {
+  const context = memberOf(error, "context");
+  if (context !== undefined) return context;
+  const content = memberOf(error, "isError") === true ? memberOf(error, "structuredContent") : error;
+  const code = memberOf(content, "code");
+  if (typeof code === "string") return content;
+  return typeof code === "number" ? memberOf(content, "details") : undefined;
 }
 
 /**
@@ -891,14 +924,9 @@ function memberOf(value: unknown, key: string): unknown {
  * published shape.
  */
 export function readSecretGuardBlockedFindings(error: unknown): SecretGuardBlockedDetails | undefined {
-  const structured = memberOf(error, "structuredContent");
-  // The thrown error, the CLI envelope, MCP structured content and an MCP result, in that order.
-  for (const context of [memberOf(error, "context"), error, memberOf(error, "details"), memberOf(structured, "details")]) {
-    if (memberOf(context, "code") !== SECRET_GUARD_BLOCKED_CODE) continue;
-    const blocked = readSecretGuardBlockedDetails(memberOf(memberOf(context, "details"), "secret_guard"));
-    if (blocked !== undefined) return blocked;
-  }
-  return undefined;
+  const context = blockedErrorContext(error);
+  if (memberOf(context, "code") !== SECRET_GUARD_BLOCKED_CODE) return undefined;
+  return readSecretGuardBlockedDetails(memberOf(memberOf(context, "details"), "secret_guard"));
 }
 
 /** One segment of a location after its root: a positional member, an array index or a JSON document. */

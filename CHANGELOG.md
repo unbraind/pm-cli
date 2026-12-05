@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Changed (SDK contract)
+
+- GH-1816: expose value-free nested locations for mutation secret findings, and structured findings on the blocked mutation error: scanMutationSecrets(payload) returned rule and path only, and path may repeat property names; a scan of JSON text stopped at the containing field; the blocked error named its rules only inside the message → scanMutationSecrets(payload, { locations: true }) adds a value-free location to each finding (member positions, array indices and a JSON marker, nested into JSON text when it parses); evaluateMutationGuard accepts locations for its advisory and override results; the blocked error carries details.secret_guard with finding_count, bounded findings (rule and location) and findings_omitted, read with readSecretGuardBlockedFindings from a thrown error, the CLI's parsed JSON refusal or an MCP error result, which returns only validated published fields; parseSecretGuardLocation returns typed steps, or undefined for a position a number cannot hold exactly; the CLI keeps the field names of these diagnostics when it redacts producer details, so a URL credential in the invocation cannot rename them, and redacts their values like any other text. Migrate: No change is needed: without the option a scan returns exactly what it returned before, and the blocked error keeps its code and message. Callers that enumerate the keys of SecretGuardFinding, EvaluateMutationGuardOptions or the blocked error context (exhaustive key lists, strict fixtures) add the optional location, locations and details members ([pm-gh1816](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1816.toon))
+- GH-1817: apply npm_auth_token_assignment to short values under JSON member keys in text and structured payloads: The rule read only the flat npm config line, so a literal under the npm auth-token member in JSON text, in a JSON document inside a string or in a structured payload produced no finding unless its value matched another rule → The rule also reports a nonempty quoted literal directly under that member key in all three places; a registry prefix of up to 256 characters may precede the key word, and a key with such a prefix is judged exactly as the bare key is; SecretStructuredSpelling gains the optional scalar, minimumLiteralLength and keyPrefixBound properties that declare this. Migrate: A mutation that stores a literal under that member is now reported, and refused when secret_guard is block: store a run-time reference instead, or retry with force after review. An empty value and a run-time reference are not reported. Rule ids and the flat form are unchanged ([pm-gh1817](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1817.toon))
+
+### Fixed
+
+- Refusal recovery redacts ordinary words across the whole attempted command when a JSON option value mentions a scoped npm package after spaced text ([pm-3f6rre](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-3f6rre.toon))
+- TOON output writes an object key containing a colon unquoted, so the strict decoder rejects the document ([pm-pxa8vw](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-pxa8vw.toon))
+- A row contract keeps declaring a collection that --output-include projected away, so row_kind, row_keys and jq_selector describe rows the envelope does not contain ([pm-obaoqg](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-obaoqg.toon))
+- runAction, MCP and PmClient.packageManage refuse read-output controls on the package-manage alias that the CLI honors, because alias resolution reduces it to the package root first ([pm-bmov36](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-bmov36.toon))
+- GH-1814: extension read-surface refusals should name the read_output remedy for package authors ([pm-gh1814](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1814.toon))
+
+### Security
+
+- Adopt minimatch 11.0.10 for GHSA-3924-r96c-gp9w before it blocks the 2026-12-05 cut ([pm-tejw3p](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-tejw3p.toon))
+
 ## 2026.12.5 - 2026-12-05
 
 ### Changed (SDK contract)
