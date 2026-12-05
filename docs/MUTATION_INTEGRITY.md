@@ -245,6 +245,27 @@ stays linear
 ([pm-8oetjo](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-8oetjo.toon);
 tracker record excluded from npm).
 
+An npm authentication assignment is read in both of its spellings
+([pm-gh1817](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1817.toon);
+tracker record excluded from npm). The flat form (the key, `=`, a value, as an `.npmrc`
+line writes it) reports any non-empty value, as it always has. The member
+form is the same key in quotes with a quoted string under it, as JSON text,
+an escaped JSON string or a payload object writes it, with or without a
+registry prefix on the key. The prefix may be a private registry's whole host
+and path: up to 256 characters (UTF-16 code units) may precede the key word inside the quoted
+key, and a key with such a prefix is judged exactly as the bare key is, so a
+literal with a blank in it counts under either. In text the key is matched
+as written, so a key spelled with a JSON escape is not read. It reports a
+literal of any length and stays
+silent for an empty string and for a value made only of references (a
+`${NAME}`, `$NAME`, `$(command)` or `<placeholder>` spelling, with or
+without an empty default, or one `%NAME%` as the whole value; two `%NAME%`
+side by side are reported). A literal beside a reference, or as a
+reference's default, is reported. Only the string directly under the key is
+judged: an array, an object, a number or a boolean there is not, and keys
+below it are judged by their own names. The repository scanner reads the
+member form as written, with the same three outcomes.
+
 Two repository fixture exemptions apply only to `tests/` and `examples/`:
 absolute home paths and user-at-private-host matches. They never exempt
 mutation content. The inventory explicitly records two mutation-only
@@ -783,6 +804,77 @@ Paths for other names are unchanged, and array indices are positions, never
 judged as names. Each distinct name is judged once per scan. Only a name that
 a rule flags on its own is replaced: a name that is not credential-shaped by
 itself stays in the path even when it equals a value that another rule flags.
+
+A finding can also say where it is without showing anything it found
+([pm-gh1816](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1816.toon);
+tracker record excluded from npm). `scanMutationSecrets(payload, { locations: true })` and
+`evaluateMutationGuard({ ..., locations: true })` add a `location` to every
+finding. Without the option a finding is exactly `rule`, `path` and its
+provenance flags, as before. A location starts at `$` and writes every step
+by position, never by name or value: `[key <n>]` is the n-th member of an
+object, counted from 0 (the own entries of a payload object in
+`Object.entries` order; inside JSON text, the members in the order the text
+writes them, a repeated name counted each time), `[<n>]` is an array index,
+and `<json>` enters the JSON document that a string holds, which is an
+object or an array, so one `<json>` never follows another directly. An
+array index is at most the last a list can have (4,294,967,294). So a
+finding in the string under the second key of the first array element reads
+`$[0][key 1]`, and a finding inside a JSON document stored in that string
+continues as `$[0][key 1]<json>[key 0]`. Only a string that is one whole JSON
+object or array is entered; prose around a snippet, a scalar or malformed
+JSON keeps the location of the string that contains it. A match inside a JSON
+string that itself holds an escaped document is followed through each level,
+with one `<json>` per level; a member's name that holds an escaped document
+is not entered, so its finding stays at the member. Two findings stop at a coarser place, and never
+at a wrong one. A match that only a decoding step reveals, such as a
+percent-encoded home path, is known by its line and not by its offset, so it
+keeps the location of the string that holds it. A finding under a
+credential-named member of JSON text whose value is an object or array is
+located at that member; the same structure given as a payload object is
+located at the leaf. `parseSecretGuardLocation(location)` returns the steps
+as typed data (`member`, `element`, `json`), or `undefined` for text that is
+no location or names a position a number cannot hold exactly.
+
+A blocking refusal carries the same data. The `mutation_secret_guard_blocked`
+error keeps its message and adds `details.secret_guard` with `finding_count`,
+at most 16 `findings` (each `rule`, `location` and provenance flags, never a
+path, a name or a value) within a fixed byte budget, and `findings_omitted`
+for the rest. `--json` and MCP refusals print it. A text refusal prints it
+when the whole refusal fits its text budget and otherwise prints the
+omission notice alone, so read the findings with `--json`.
+`readSecretGuardBlockedFindings(error)` reads it back from a caught error,
+from the CLI's parsed `--json` refusal (code and details at its top level)
+and from an MCP error result or its `structuredContent` (the same object
+under `details`, beside the finite numeric exit code). It reads only a record's own
+enumerable properties, never inherited or hidden ones and never those of a
+list, so a value reads as its JSON text does when the properties that
+choose its envelope survive serialization (an own `isError` that holds
+`undefined` is a marker here and absent from JSON text). It chooses the envelope by
+its shape before it reads anything: a refusal's own string `code` is
+authoritative, so producer details that repeat the blocked code under
+another refusal are never read, and a value that carries `isError`, whatever
+it says and whatever else it holds, is an MCP result: it is read only when
+it is an error, and then only through structured content with a numeric
+code whose context is another object. An error with another code is never
+asked for its details, and a value that throws while it is read gives
+`undefined`. It rebuilds each finding from the published fields alone: a known
+rule id, a location that parses, flags from their closed sets and counts
+that add up, each discriminator and list entry read exactly once. A list
+whose own length is not a plain number of at most 256 is refused before an
+entry is read. Anything else a decoded
+error carries is left behind, and a value that is not of this shape reads as
+`undefined`, as does any other error. When the CLI redacts producer details
+it keeps the field names of these diagnostics, so a URL credential in the
+same invocation cannot rename `location` or `secret_guard`. The names are
+kept under `details.secret_guard` and under its published fields only: a key
+the contract does not list is a producer key, with everything under it, and
+an object that is also reachable under another key is copied for each place
+and redacted by that place's rules. The values under
+those names are redacted like any other text: a rule id or a position that
+repeats a registered secret is removed, and the reader then returns
+`undefined` instead of a finding it cannot name. For a CLI
+mutation the payload is the invocation (`command`, `args`, `options`), so a
+location names a position among the options given, not a flag.
 
 A value too large for a rule's pattern to judge (one of millions of
 characters that exhausts the regex stack) fails closed for itself: the guard

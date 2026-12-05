@@ -462,7 +462,37 @@ loses its whole userinfo
 ([pm-gh1799](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1799.toon);
 tracker record excluded from npm). The rule is conservative so that it is complete: a single-label
 host, `host:port`, a backslash authority or a password with any characters is
-covered. A scoped package name after a colon is hidden too. The CLI also
+covered. A scoped package name after a colon is hidden too. An argument that
+is one whole JSON object or array, alone or after an inline option's `=`, is
+judged one string at a time, keys included, each string as decoded, by the
+rule for a whole argument and by the authority reading below
+([pm-3f6rre](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-3f6rre.toon);
+tracker record excluded from npm). The colon between a key and its value is JSON structure,
+so `{"note":"see @scope/pkg"}` is kept and registers nothing, while a
+credential URL inside any one string still loses its userinfo, also when an
+escape spells its `:` or `@`. A string that is itself a JSON document is
+read the same way, up to four documents deep. Inside a document the
+userinfo of a scheme-relative authority (`//token@host/path`) is removed
+too, although it has no scheme of its own, in every form a URL parser reads
+as one: after a tab or line break, further slashes, backslashes or other
+text, and before a query or a fragment. A string that holds such a userinfo is also read by the platform's own
+URL parser, and the secret that reads is removed from an echo as it reports it and percent-decoded.
+A secret shorter than six characters that holds no blank is the exception:
+it is not searched for in an echo, here as for a URL given alone. In a
+sentence a URL also ends at white space, so a token before a host is found
+on its own when a colon and a later at sign follow it. Userinfo made only of
+white space holds no secret and is kept (`// @ts-expect-error`). In free
+text a word that is a JSON document is read the same way, also when its
+only at sign is spelled as a JSON escape. The cost is that text between two slashes and a later at sign reads as
+possible userinfo (`// see docs @bob`). A nested string that opens like a
+document but is not read as one, because it does not parse or lies deeper
+than four, keeps one span from its start to its last at sign, written or
+spelled as a JSON unicode escape. Any other
+argument, and an identity value always, keeps the one conservative span. The rule is applied
+until the argument no longer changes, which can hide a scheme-relative host
+too when it has a port and its path holds an at sign
+(`//host:8443/path@tag` becomes `//[redacted]@tag`). The
+CLI also
 registers each secret of the running invocation, including its shell and
 JSON escaping. Any echoed run that shares a six-character fragment with one
 of them is removed, so a split, truncated or re-cased echo exposes at most

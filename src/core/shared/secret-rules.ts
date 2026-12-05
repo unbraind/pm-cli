@@ -18,6 +18,34 @@ export interface SecretRuleMatch {
   normalization_incomplete?: true;
 }
 
+/** The text an escaped JSON string literal decodes to, and a match found inside that text. */
+export interface SecretMatchDecodedSource {
+  /** The decoded text the rule matched in: what the string literal says once its escapes are read. */
+  readonly text: string;
+  /** The rule's match inside that decoded text, with offsets counted in the decoded text. */
+  readonly match: SecretRuleMatch;
+}
+
+// Kept beside each match, never on it: the decoded text is scanned content, and a match must stay safe to print or copy.
+const decodedSources = new WeakMap<SecretRuleMatch, SecretMatchDecodedSource>();
+
+/**
+ * For a match found in the text an escaped JSON string literal decodes to
+ * (its `index` points to the literal's opening quote): that text and the match
+ * inside it, which locate the match inside the decoded text. Undefined for a
+ * match found in the text as written.
+ */
+export function secretMatchDecodedSource(match: SecretRuleMatch): SecretMatchDecodedSource | undefined {
+  return decodedSources.get(match);
+}
+
+/** Give a copy of a match the decoded source of the match it was copied from, and return the copy. */
+export function keepSecretMatchDecodedSource<T extends SecretRuleMatch>(copy: T, original: SecretRuleMatch): T {
+  const source = decodedSources.get(original);
+  if (source !== undefined) decodedSources.set(copy, source);
+  return copy;
+}
+
 const COMPONENT = "[^\\s/\\\\<>\"'\\x60()\\[\\]{},;?=:#*]+";
 const SEPARATOR = "[/\\\\]+";
 const ACCOUNT = "[\\p{L}\\p{N}._@-]+";
@@ -139,6 +167,30 @@ export interface SecretStructuredSpelling {
   element?: true;
   /** Judge element content with the value grammar and entropy predicate instead of length alone. */
   elementValue?: true;
+  /**
+   * Judge only the quoted string directly under the key: a container or a
+   * number under the key is never walked, and no member below inherits the
+   * key. For a rule whose value has no shape of its own (any nonempty literal),
+   * where every string nested under the key would otherwise be a finding.
+   */
+  scalar?: true;
+  /**
+   * Minimum length of the literal a structured value spells once run-time
+   * references expand (see {@link literalAfterReferences}), for a rule whose
+   * flat reading declares no literal minimum: the flat reading keeps judging
+   * the captured text as written, while a structured value that is only a
+   * reference (`"${NAME}"`) spells nothing.
+   */
+  minimumLiteralLength?: number;
+  /**
+   * Declares that the key is normally written after a prefix that belongs to
+   * the same key (npm writes its auth-token key after the registry URL), and
+   * how many characters that prefix may have inside one quoted key. A key
+   * with such a prefix is then judged as the bare key is: its value by the
+   * same reading, not by the compact reading other rules give a key that
+   * some other word precedes. Without it, the shared scan bound applies.
+   */
+  keyPrefixBound?: number;
 }
 
 /**
@@ -367,6 +419,19 @@ const CREDENTIAL_VALUE = new RegExp(
     + `|${credentialUnquoted(credentialReferenced)}|${CREDENTIAL_PLAIN})`,
 );
 const HIGH_ENTROPY_VALUE = /["']?([A-Za-z0-9+/=_-]{24,})/;
+// GH-1817: the npm configuration key as a quoted member (the key, a colon and
+// a quoted string, also under a registry prefix as npm writes it) and as a
+// payload property. The flat rule reads only the assignment with an equals
+// sign, so the member form is a structured spelling: the quoted string
+// directly under the key, judged by the literal it spells. An npm token has no
+// shape to recognize, so any literal counts, even one character; an empty
+// string and a value that is only a reference (`${NPM_TOKEN}`) spell nothing.
+const NPM_AUTH_KEYS = "_authToken";
+// npm writes the key after the registry it belongs to, host and path included, so the key may sit far into its quoted name.
+const NPM_AUTH_KEY_PREFIX_BOUND = 256;
+// The quote is read outside the capture, so the body is data and only its
+// references expand; the body ends at its closing quote or the line's end.
+const NPM_AUTH_MEMBER_VALUE = String.raw`["']((?<=")[^"\r\n]+|(?<=')[^'\r\n]+)`;
 
 /** The JWT-like token pattern; its linear scan (findJwtLikeTokenMatches) applies only while a rule keeps this exact pattern. */
 const JWT_LIKE_TOKEN = /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g;
@@ -387,7 +452,11 @@ export const SECRET_RULES = [
   // Dot included for GitLab's newer routable PAT format (glpat-<base64>.<len>.<crc>).
   { name: "gitlab-token", mutationRule: "gitlab_token", category: "credential", regex: /\bglpat-[A-Za-z0-9_.-]{20,}\b/g },
   { name: "jwt-like-token", mutationRule: "jwt_like_token", category: "credential", regex: JWT_LIKE_TOKEN },
-  { name: "npm-auth-token-assignment", mutationRule: "npm_auth_token_assignment", category: "credential", regex: /_authToken\s*=\s*\S+/g },
+  {
+    name: "npm-auth-token-assignment", mutationRule: "npm_auth_token_assignment", category: "credential",
+    regex: /_authToken\s*=\s*\S+/g,
+    structured: { keys: NPM_AUTH_KEYS, value: NPM_AUTH_MEMBER_VALUE, scalar: true, minimumLiteralLength: 1, keyPrefixBound: NPM_AUTH_KEY_PREFIX_BOUND },
+  },
   { name: "sentry-user-token", mutationRule: "sentry_user_token", category: "credential", regex: /\bsntryu_[A-Za-z0-9]{20,}\b/g },
   { name: "sentry-org-token", mutationRule: "sentry_org_token", category: "credential", regex: /\bsntrys_[A-Za-z0-9_-]{20,}\b/g },
   {
@@ -598,6 +667,7 @@ function* decodedStringMatches(rule: SecretRule, node: SecretDecodedText, depth:
         index: span.start,
         normalizations: [...new Set<SecretNormalizationKind>(["json_unescape", ...(inner.normalizations ?? [])])],
       };
+      decodedSources.set(match, { text: span.decoded.text, match: inner });
       if (inner.normalization_incomplete) match.normalization_incomplete = true;
       yield match;
     }
@@ -693,6 +763,25 @@ function* escapedStringSpans(content: string): Generator<{ start: number; end: n
       escaped = false;
     }
   }
+}
+
+/** Structured-value readings derived once per rule. */
+const structuredValueRules = new WeakMap<SecretRule, SecretRule>();
+
+/**
+ * The rule a spelling's values are judged by: the rule itself, or the rule
+ * with the literal minimum its spelling declares for structured values only
+ * (see {@link SecretStructuredSpelling.minimumLiteralLength}).
+ */
+function structuredValueRule(rule: SecretRule): SecretRule {
+  const minimum = rule.structured?.minimumLiteralLength;
+  if (minimum === undefined) return rule;
+  let judged = structuredValueRules.get(rule);
+  if (judged === undefined) {
+    judged = { ...rule, minimumLiteralLength: minimum };
+    structuredValueRules.set(rule, judged);
+  }
+  return judged;
 }
 
 /** Baseline readings derived once per rule. */
@@ -1330,7 +1419,7 @@ function* yamlNodes(yaml: YamlParser, root: unknown): Generator<unknown> {
  * string token in place of another leaves JSON validity unchanged, duplicate
  * names included.
  */
-function parsesAsJson(text: string): boolean {
+export function parsesAsJson(text: string): boolean {
   const shrunk = shrinkLongStrings(text);
   return shrunk !== undefined && parsesWhole(shrunk);
 }
@@ -1662,8 +1751,22 @@ interface DecodedLiteral {
   /** Offset after the last data character, before the closing delimiter when there is one. */
   bodyEnd: number;
 }
-/** Longest prefix scanned back to the opening quote of a prefixed quoted key. */
+/** How many characters are scanned back from a key word for the opening quote of a prefixed quoted key, unless the spelling declares its own prefix bound. */
 const MAX_KEY_PREFIX = 64;
+
+/** The scan bound of a spelling: the shared one, or the declared prefix and the opening quote before it. */
+function keyScanBound(spelling: SecretStructuredSpelling): number {
+  return spelling.keyPrefixBound === undefined ? MAX_KEY_PREFIX : spelling.keyPrefixBound + 1;
+}
+
+/**
+ * Whether a key's value is judged by the compact reading. A prefixed key's
+ * is, unless the spelling declares the prefix as part of its own key
+ * (`keyPrefixBound`): then the value is judged as the exact key's is.
+ */
+function judgedCompact(spelling: SecretStructuredSpelling, shape: "exact" | "prefixed"): boolean {
+  return shape === "prefixed" && spelling.keyPrefixBound === undefined;
+}
 
 /**
  * Classify the key that ends at `index`: `exact` when the key word is the
@@ -1671,11 +1774,11 @@ const MAX_KEY_PREFIX = 64;
  * `"reset-password"`), and `malformed` for a closing quote with no opening
  * quote on the same line within a bounded prefix.
  */
-function keyShape(content: string, index: number, quote: string): "exact" | "prefixed" | "malformed" {
+function keyShape(content: string, index: number, quote: string, scanBound: number): "exact" | "prefixed" | "malformed" {
   const previous = content[index - 1];
   if (!quote) return previous !== undefined && /[\p{L}\p{N}_.-]/u.test(previous) ? "prefixed" : "exact";
   if (previous === quote) return "exact";
-  const floor = Math.max(0, index - MAX_KEY_PREFIX);
+  const floor = Math.max(0, index - scanBound);
   for (let cursor = index - 1; cursor >= floor; cursor -= 1) {
     const character = content[cursor];
     if (character === quote) return "prefixed";
@@ -2510,7 +2613,7 @@ export function structuredKeyShape(rule: SecretRule, name: string): "exact" | "p
   key.lastIndex = 0;
   for (let match = key.exec(content); match; match = key.exec(content)) {
     if (match.index + match[0].length !== content.length) continue;
-    const shape = keyShape(content, match.index, match[1]);
+    const shape = keyShape(content, match.index, match[1], keyScanBound(rule.structured));
     if (shape !== "malformed") return shape;
   }
   return undefined;
@@ -2550,13 +2653,17 @@ function structuredSpelling(value: string | number | bigint): string | undefined
  */
 export function acceptsStructuredValue(rule: SecretRule, value: string | number | bigint, compact: boolean): boolean {
   if (!rule.structured) return false;
+  // A scalar spelling names a quoted string, so a number under its key is never serialized or judged.
+  if (rule.structured.scalar && typeof value !== "string") return false;
   const content = structuredSpelling(value);
   if (content === undefined) return false;
   // A serialized payload string is complete data, so it is always judged as
   // decoded data, never by the source-text rules for values the grammar cuts.
   // Either reading of the rule reports it, as in text.
+  // A prefix the spelling declares as part of its own key never makes the value's reading compact.
+  const judged = compact && rule.structured.keyPrefixBound === undefined;
   return ruleReadings(rule).some((reading) =>
-    createValueJudge(reading, compileSpelling(reading.structured!).value, content, true).accepts(compact)(0));
+    createValueJudge(structuredValueRule(reading), compileSpelling(reading.structured!).value, content, true).accepts(judged)(0));
 }
 
 /**
@@ -2779,7 +2886,7 @@ function* findStructuredSpellingMatches(
   content: string,
 ): Generator<SecretRuleMatch> {
   const compiled = compileSpelling(spelling);
-  const judge = createValueJudge(rule, compiled.value, content);
+  const judge = createValueJudge(structuredValueRule(rule), compiled.value, content);
   // The key cursor survives each yield, so every scan owns its own copy; the
   // value pattern is used synchronously between yields and stays shared.
   const key = new RegExp(compiled.key);
@@ -2795,14 +2902,15 @@ function* findStructuredSpellingMatches(
   const bodies = new Map<number, EnclosingStrings>();
   for (let match = key.exec(content); match; match = key.exec(content)) {
     const quote = match[1];
-    const shape = keyShape(content, match.index, quote);
+    const shape = keyShape(content, match.index, quote, keyScanBound(spelling));
     if (shape === "malformed") continue;
-    const compact = shape === "prefixed";
+    const compact = judgedCompact(spelling, shape);
     const accepts = judge.accepts(compact);
     const valueStart = match.index + match[0].length;
     const opener = content[valueStart];
     if (opener === "[" || opener === "{") {
-      const finds = walkedContainerFinds(content, valueStart, compact, { judge, accepts, walkedEnd, numberRanges, probedRanges, strings, bodies });
+      // A scalar spelling names only the string directly under its key, so its containers are never walked.
+      const finds = !spelling.scalar && walkedContainerFinds(content, valueStart, compact, { judge, accepts, walkedEnd, numberRanges, probedRanges, strings, bodies });
       if (finds) yield finds === "incomplete" ? { index: match.index, normalization_incomplete: true } : { index: match.index };
     } else if (scalarFinds(judge, accepts, quote, valueStart)) {
       yield { index: match.index };

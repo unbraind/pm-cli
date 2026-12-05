@@ -3842,8 +3842,73 @@ whose host, with at most a numeric port, a `/` ends inside the word, no tab or
 line break, and no possible userinfo of its own. So a public URL before a
 separate credential URL is kept
 ([pm-gh1799](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1799.toon);
-tracker record excluded from npm). The text rule judges whitespace-delimited
-words. It first joins a URL whose authority opens with a `user:` prefix, or
+tracker record excluded from npm). A token that is one whole JSON object or
+array, alone or after an inline option's `=`, is judged one string at a time,
+keys included: each string is read as decoded, by the rule for a whole token
+and by the authority reading described below, so the colon between a key and
+its value never pairs with an `@` in a later string
+([pm-3f6rre](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-3f6rre.toon);
+tracker record excluded from npm). `{"note":"see @scope/pkg"}` is returned unchanged, and
+`{"url":"https://user:pass@host"}` becomes
+`{"url":"https://[redacted]@host"}`, still valid JSON. A string that is
+itself a JSON document is read the same way, up to four documents deep. A
+document is told from other text in linear time, however many long member
+names of one length it holds. A
+nested string that opens like a document but is not read as one (it does not
+parse, or it lies deeper) keeps one span from its start to its last at sign
+(written, percent-encoded or spelled as a JSON unicode escape, which only a
+reader of that document would decode),
+so no credential the whole-token rule removed can reappear, and a second
+pass finds nothing new. Inside a document the userinfo of every
+scheme-relative authority (`//token@host/path`) is removed as well, since
+such a URL has no scheme colon for the token rule to find: two or more
+slashes or backslashes, with the tabs and line breaks a URL parser drops,
+then everything before the last at sign of that authority. Text such as
+`// see docs @bob` therefore loses the words before the at sign, while
+`// @ts-expect-error` and `//registry.example/@scope/pkg` are kept: userinfo
+made only of white space, of any kind, holds no secret, although a parser
+reports it as a username. A URL
+with a scheme is redacted as when it is given alone, and its authority is
+read the same way for the registry (after `http`, `https`, `ws`, `wss` and
+`ftp` behind any number of slashes, the scheme read through the tabs and
+line breaks a parser drops), so a bare token before a host port
+(`https://SECRET4@host:8443/path@tag`) is still removed from an echo, as the
+whole-document reading removed it. A secret shorter than six characters that
+holds no blank is the exception: it is below the fragment the registry
+searches for, so its echo is printed, as it is for the same URL given alone. The authority is read in every way a
+parser ends it: at the next slash or backslash, at the first `?` or `#`, and,
+for a scheme that is not special, with a backslash as userinfo, also where
+the backslash opens it behind the two slashes (`git://\token@host`). Each reading
+is made with and without `%40` as the end of the userinfo, so a token before
+a query that holds a colon and an at sign (`https://token@host?next=a:b@c`)
+and one before a host that holds `%40` are registered as well. The secret is
+also registered as a parser reads it after dropping tabs and line breaks, so
+`token:<tab>@host` is a token before an empty password. Those readings find
+the userinfo in the text as written. A string with such a span is also given
+to the platform's own URL parser, as a URL and as a reference against a
+special and another scheme, and what that reads as the password, or as the
+username when there is none, is registered as it reports it and
+percent-decoded, forgivingly: each escape of two hex digits is decoded, also
+beside one that is not. So the secret a parser would send from a string that is one
+URL is registered by construction, however the string spells it. A seeded
+property in the spec composes secrets, slashes and dropped characters at
+random and checks each against that parser. For a URL inside prose only the
+written spelling is registered, as before. There a URL also ends at white
+space, so the userinfo of a URL in a sentence is registered on its own when
+a colon and a later at sign follow it
+(`See https://SECRET4@host:8443 or mail team@example.org`). The rule is applied
+until the token no longer changes, so one call returns a fixed point even
+when a replaced span took the end of an authority with it: a
+scheme-relative host with a port before a path that holds an at sign
+(`//host:8443/path@tag`) becomes `//[redacted]@tag`, the host included,
+where a single pass left `//host:[redacted]@tag` and a second pass changed
+it. A scheme-relative
+token given by
+itself is unchanged, as before. A secret written with a JSON escape is registered
+as it decodes and as it is written. Identity values keep the whole-value
+rule. The text rule judges whitespace-delimited
+words, so a JSON value inside a rendered command line is still read word by
+word. It first joins a URL whose authority opens with a `user:` prefix, or
 with a single-label username, across whitespace through the word that holds
 its last `@` or `%40`
 ([pm-gh1773](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1773.toon);

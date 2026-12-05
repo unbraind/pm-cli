@@ -14,6 +14,7 @@ import {
   redactUrlCredentialsInText,
   redactUrlCredentialsInToken,
 } from "../../sdk/command-line.js";
+import { PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS } from "../../sdk/errors.js";
 
 /** Context and envelope fields holding one argv token per entry. */
 const ARGV_TOKEN_FIELDS: ReadonlySet<string> = new Set([
@@ -61,11 +62,64 @@ export function redactRefusalArgv(argv: readonly string[]): string[] {
 }
 
 interface RedactionPass {
-  /** Shared or cyclic references map to one redacted copy, so no alias keeps the raw value. */
-  copies: Map<object, unknown>;
+  /**
+   * Shared or cyclic references map to one redacted copy for each place they
+   * are read from, so no alias keeps the raw value and none is redacted by
+   * another place's rules: one object under `details.secret_guard` and under
+   * another key keeps its contract names in the first copy only.
+   */
+  copies: Map<object, RedactedCopy[]>;
   changed: boolean;
   /** This module's own credential steps for the guidance being redacted, left intact and never repeated. */
   ownSteps: ReadonlySet<string>;
+}
+
+/**
+ * The members of `details` whose own field names are published contract
+ * names (GH-1816), as sets. Under `details.secret_guard` a client reads
+ * `findings[n].location` by name, so a secret that spells `location`, or
+ * part of `secret_guard`, must not rename those fields. Only the names are
+ * kept: they are constants from a frozen table, while every value under them
+ * is redacted like any other producer text, whoever produced it.
+ */
+const DETAIL_CONTRACT_FIELDS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
+  Object.entries(PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS).map(([member, fields]) => [member, new Set(fields)]),
+);
+
+/**
+ * Which producer keys keep their names at one place: none, the contract
+ * members of a `details` dictionary itself (`root`), or the field names of
+ * the contract member the place lies under.
+ */
+type DetailContract = ReadonlySet<string> | "root" | undefined;
+
+/** The rules one place applies to what is read from it: the token reading, the position and the contract. */
+interface Place {
+  readonly tokenField: boolean;
+  readonly position: Position;
+  readonly contract: DetailContract;
+}
+
+/** One redacted copy of an object and the place whose rules made it. */
+interface RedactedCopy extends Place {
+  readonly copy: unknown;
+}
+
+/** Whether a producer key is a contract name where it stands. */
+function keepsContractName(contract: DetailContract, key: string): boolean {
+  return contract === "root" ? DETAIL_CONTRACT_FIELDS.has(key) : contract?.has(key) === true;
+}
+
+/**
+ * The contract of a child: a `details` dictionary opens one, a contract
+ * member names its fields, and those hold under each of its contract fields.
+ * A key the contract does not list is a producer key, and so is everything
+ * under it.
+ */
+function childContract(position: Position, contract: DetailContract, key: string): DetailContract {
+  if (position !== "producer") return key === "details" ? "root" : undefined;
+  if (contract === "root") return DETAIL_CONTRACT_FIELDS.get(key);
+  return keepsContractName(contract, key) ? contract : undefined;
 }
 
 /**
@@ -111,30 +165,40 @@ function isVerbatimSchemaEntry(position: Position, key: string, entry: unknown):
   return key === "urlCredentialsRejected" || (FIXED_CONTRACT_FIELDS.has(key) && typeof entry === "string");
 }
 
-function redactValue(value: unknown, pass: RedactionPass, tokenField: boolean, position: Position): unknown {
+function redactValue(value: unknown, pass: RedactionPass, tokenField: boolean, position: Position, contract?: DetailContract): unknown {
   // The credential steps are this module's own text; redacting them again would garble and duplicate them.
-  if (typeof value === "string" && pass.ownSteps.has(value)) return value;
-  if (typeof value === "string") return redactString(value, pass, tokenField);
+  if (typeof value === "string") return pass.ownSteps.has(value) ? value : redactString(value, pass, tokenField);
   if (typeof value !== "object" || value === null) return value;
-  const existing = pass.copies.get(value);
-  if (existing !== undefined) return existing;
-  if (Array.isArray(value)) {
-    const copy: unknown[] = [];
-    pass.copies.set(value, copy);
-    for (const entry of value) copy.push(redactValue(entry, pass, tokenField, position));
-    return copy;
+  return redactObject(value, pass, { tokenField, position, contract });
+}
+
+/** Redact a list or a dictionary by one place's rules, once for that place however often it is reached there. */
+function redactObject(value: object, pass: RedactionPass, place: Place): unknown {
+  const places = pass.copies.get(value) ?? [];
+  const existing = places.find((made) => made.tokenField === place.tokenField && made.position === place.position && made.contract === place.contract);
+  if (existing !== undefined) return existing.copy;
+  // Registered before descending, so a cycle closes on the copy being built.
+  const copy: unknown[] | Record<string, unknown> = Array.isArray(value) ? [] : {};
+  pass.copies.set(value, [...places, { ...place, copy }]);
+  if (Array.isArray(copy)) {
+    for (const entry of value as unknown[]) copy.push(redactValue(entry, pass, place.tokenField, place.position, place.contract));
+  } else {
+    redactMembers(value, copy, pass, place);
   }
-  const copy: Record<string, unknown> = {};
-  pass.copies.set(value, copy);
+  return copy;
+}
+
+/** Fill a dictionary's copy: each key by the rules of its place, each value by the rules of the place its key opens. */
+function redactMembers(value: object, copy: Record<string, unknown>, pass: RedactionPass, { tokenField, position, contract }: Place): void {
   for (const [key, entry] of Object.entries(value)) {
     if (isVerbatimSchemaEntry(position, key, entry)) {
       copy[key] = entry;
       continue;
     }
-    const safeKey = position === "producer" ? redactKey(key, copy, pass) : key;
-    copy[safeKey] = redactValue(entry, pass, tokenField || ARGV_TOKEN_FIELDS.has(key), childPosition(position, key));
+    const safeKey = position === "producer" && !keepsContractName(contract, key) ? redactKey(key, copy, pass) : key;
+    const tokens = tokenField || ARGV_TOKEN_FIELDS.has(key);
+    copy[safeKey] = redactValue(entry, pass, tokens, childPosition(position, key), childContract(position, contract, key));
   }
-  return copy;
 }
 
 type RecoveryShape = { suggested_retry?: string; suggested_retry_args?: string[] };

@@ -1,0 +1,24 @@
+id: pm-jmwwuj
+title: "A blocked mutation's CLI refusal locates the finding by payload position only, so the caller cannot tell which option held it"
+description: "Verified 2026-12-05 on the branch that closes pm-gh1816, in a sandbox tracker with mutation_guard.secret_guard set to block: pm create with a credential-shaped member in the acceptance-criteria option refuses with mutation_secret_guard_blocked, and the finding's location under details.secret_guard reads as member positions of the internal mutation payload, then the JSON marker, then the positions inside the document. The location is value-free and right for an SDK adapter that built the payload itself, but a CLI caller never saw that payload: nothing in the refusal says which option or item field held the content, and recovery.attempted_command is withheld entirely, so with several long text options the caller has to bisect. The same content in the description option gives a different leading position and no name either. The CLI owns the mapping from the leading members of its payload to its own option and field names, which are schema names and never caller data, so naming them is safe. Proposal: the CLI refusal adds, for each finding, the option or field its leading location steps resolve to, and leaves the remaining steps as the location inside that value; the SDK details stay as they are. Duplicate check: searched secret guard blocked refusal field, option name location, and blocked mutation which flag; pm-gh1816 (the location itself) and pm-x07qz2 (payload property names) do not cover the CLI mapping."
+type: Feature
+status: open
+priority: 2
+tags[4]: cli,mutation-guard,secret-guard,ux
+created_at: "2026-12-05T03:07:13.003Z"
+updated_at: "2026-12-05T12:34:25.479Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "A blocked pm create and a blocked pm update that carry credential-shaped content in one of several text options name that option or field for each finding, in JSON and in text output; the name comes from the command's own option and field registry, never from the payload, proven by a spec in which no payload property name and no value appears in the refusal; a workspace-declared custom field is named by its key only when the key itself is not a finding; SDK callers of evaluateMutationGuard receive unchanged details"
+why_now: "pm-gh1816 ships the location to CLI callers in this release, and the positions it prints refer to a payload they never see"
+parent: pm-doxj
+risk: low
+confidence: medium
+expected_result: "The refusal for a blocked CLI mutation tells the caller which option or field to fix, without echoing any value or payload property name"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1816,discovered_from,"2026-12-05T03:07:13.003Z","harness:claude-code","cli:create:dep",detected
+  pm-x07qz2,related,"2026-12-05T03:07:13.003Z","harness:claude-code","cli:create:dep",detected
+comments[2]{created_at,author,text}:
+  "2026-12-05T10:21:31.530Z","harness:claude-code","From the review of pm-gh1816: the producer bounds the named findings by their compact JSON size (16 findings, 1,536 bytes), while the default text refusal renders the same details indented inside a budget of about 3,072 bytes and drops the details whole when they do not fit, printing only the omission notice. A blocked mutation with many findings at deep locations can therefore show no finding in text where a shallow one shows them; the JSON refusal and the SDK reader keep them, and the recovery guidance stays. Direction: measure the bound on the rendering the text refusal prints, or let the text refusal keep as many findings as fit and count the rest, as the producer already does.\n"
+  "2026-12-05T12:34:25.478Z","harness:claude-code","From the review of pm-gh1816: when redaction changes a published value of one finding (a rule id or a position that repeats a registered secret), the SDK reader returns nothing for the whole list, although the other findings are intact. Direction: omit only the findings that redaction changed, keep the count and raise the omitted count, so the reader still validates. Worth adding with the next change to the producer: compare the contract field table with the raw details of a real blocked error, beside the reader's projection.\n"
+body: ""

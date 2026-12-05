@@ -10,16 +10,20 @@ import {
   createSecretDecodedText,
   findSecretRuleMatches,
   isNumericMetadataKey,
+  keepSecretMatchDecodedSource,
+  parsesAsJson,
+  secretMatchDecodedSource,
   structuredKeyShape,
   type SecretNormalizationKind,
   type SecretRule,
   type SecretRuleCategory,
   type SecretRuleMatch,
   type SecretDecodedText,
+  type SecretStructuredSpelling,
 } from "../core/shared/secret-rules.js";
 export type { SecretNormalizationKind } from "../core/shared/secret-rules.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
-import { PmCliError } from "../core/shared/errors.js";
+import { PmCliError, type PmCliErrorDetailValue } from "../core/shared/errors.js";
 
 /** Configurable handling mode for credential-shaped mutation content. */
 export type SecretGuardMode = "off" | "advise" | "block";
@@ -78,6 +82,53 @@ export interface SecretGuardFinding {
    * value was too large for the rule's pattern to judge.
    */
   normalization_incomplete?: true;
+  /**
+   * Value-free location of the match, present when the scan was asked for
+   * locations ({@link ScanMutationSecretsOptions.locations}); see
+   * {@link SecretGuardLocation}. Unlike `path`, it never repeats a property
+   * name, so it is safe in a refusal shown to a user (GH-1816).
+   */
+  location?: SecretGuardLocation;
+}
+
+/**
+ * A value-free location: `$` for the scanned payload, then one segment per
+ * step. `[key <n>]` enters an object by the position of one of its entries,
+ * never by its name: for a payload object the entry's index in
+ * `Object.entries(object)`, for a JSON document the member's position as
+ * written. `[<n>]` enters an array by index. `<json>` enters the JSON
+ * document the string reached so far holds, so the segments after it address
+ * that document: a match inside JSON text is located at its member or
+ * element, and inside an escaped JSON string that itself holds a document, one
+ * `<json>` level deeper. Text that is not one whole JSON object or array
+ * (prose around a snippet) is located at the string that contains it. Read
+ * the steps with {@link parseSecretGuardLocation}.
+ */
+export type SecretGuardLocation = string;
+
+/** One step of a {@link SecretGuardLocation}. */
+export type SecretGuardLocationStep =
+  | {
+    /** The step enters an object by the position of one of its entries. */
+    kind: "member";
+    /** Index of the entry in `Object.entries(object)`, or the member's position as written in a JSON document. */
+    position: number;
+  }
+  | {
+    /** The step enters an array by index. */
+    kind: "element";
+    /** Array index. */
+    index: number;
+  }
+  | {
+    /** The step enters the JSON document that the string reached so far holds. */
+    kind: "json";
+  };
+
+/** How {@link scanMutationSecrets} reports. */
+export interface ScanMutationSecretsOptions {
+  /** Also report each finding's value-free {@link SecretGuardFinding.location}. */
+  locations?: boolean;
 }
 
 /** Result of a non-blocking or bypassed mutation guard evaluation. */
@@ -107,6 +158,31 @@ export interface EvaluateMutationGuardOptions {
   settings: MutationGuardSettings;
   /** Explicit, caller-visible override for a blocking secret finding. */
   force?: boolean;
+  /** Also report each returned finding's value-free {@link SecretGuardFinding.location}. */
+  locations?: boolean;
+}
+
+/**
+ * Value-free projection of one finding, as a blocked mutation carries it: the
+ * finding without its `path`, so no field repeats a property name or a value.
+ */
+export type SecretGuardBlockedFinding = Omit<SecretGuardFinding, "path" | "location"> & {
+  /** Value-free location of the match. */
+  location: SecretGuardLocation;
+};
+
+/**
+ * Diagnostics a `mutation_secret_guard_blocked` error carries under
+ * `context.details.secret_guard` (GH-1816); read them with
+ * {@link readSecretGuardBlockedFindings}.
+ */
+export interface SecretGuardBlockedDetails {
+  /** Number of findings that blocked the mutation. */
+  finding_count: number;
+  /** Findings in scan order, bounded so the host renders the diagnostics whole. */
+  findings: SecretGuardBlockedFinding[];
+  /** Findings counted in `finding_count` but left out of `findings`. */
+  findings_omitted: number;
 }
 
 /** Audit stream a native mutation must append when it changes durable state. */
@@ -187,6 +263,8 @@ interface PayloadStep {
   value: unknown;
   /** Payload path of the value. */
   path: string;
+  /** Value-free location of the value: its path with every property name written positionally. */
+  location: string;
   /**
    * Structural identity of the value's location, interned per scan from its
    * parent's identity and its entry position, so two locations that render
@@ -227,6 +305,8 @@ interface PayloadEntry {
    * matches, so a finding path never repeats credential text (pm-x07qz2).
    */
   readonly segment: string;
+  /** Value-free location segment: `[<index>]` for an array element, `[key <n>]` for every property, flagged or not. */
+  readonly locator: string;
   /** Rules that match the property name itself; always empty for an array element. */
   readonly nameMatches: readonly RuleMatch[];
   /** Position among the object's own entries, which with the parent's identity locates the entry. */
@@ -239,6 +319,8 @@ interface ScanCache {
   readonly names: Map<string, readonly RuleMatch[]>;
   /** Interned location identities, keyed by parent identity and entry position; the root is 0. */
   readonly locations: Map<string, number>;
+  /** Whether findings report locations, so a text match is also located inside the JSON document its string holds. */
+  readonly locate: boolean;
 }
 
 /** Every rule that matches `value` on its own text, in inventory order. */
@@ -277,10 +359,11 @@ function ownEntries(value: object, cache: ScanCache): readonly PayloadEntry[] {
   if (entries === undefined) {
     entries = Array.isArray(value)
       ? Object.getOwnPropertyNames(value).filter(isArrayIndex)
-        .map((name, position) => ({ name, value: (value as unknown[])[Number(name)], segment: `[${name}]`, nameMatches: [], position }))
+        .map((name, position) => ({ name, value: (value as unknown[])[Number(name)], segment: `[${name}]`, locator: `[${name}]`, nameMatches: [], position }))
       : Object.entries(value).map(([name, entry], position) => {
         const matches = nameMatches(name, cache);
-        return { name, value: entry, segment: matches.length > 0 ? `[key ${position}]` : `.${name}`, nameMatches: matches, position };
+        const locator = `[key ${position}]`;
+        return { name, value: entry, segment: matches.length > 0 ? locator : `.${name}`, locator, nameMatches: matches, position };
       });
     cache.entries.set(value, entries);
   }
@@ -334,11 +417,12 @@ function firstRuleMatch(rule: SecretRule, value: string, decoded: SecretDecodedT
   if (!first || first.normalization_incomplete) return first;
   for (const later of matches) {
     if (later.normalization_incomplete) {
-      return {
+      const merged: SecretRuleMatch = {
         ...first,
         normalizations: [...new Set([first.normalizations, later.normalizations].flatMap((kinds) => kinds ?? []))],
         normalization_incomplete: true,
       };
+      return keepSecretMatchDecodedSource(merged, first);
     }
   }
   return first;
@@ -354,29 +438,129 @@ function firstRuleMatch(rule: SecretRule, value: string, decoded: SecretDecodedT
 function scanStringLeaves(payload: unknown, cache: ScanCache): LocatedFinding[] {
   const findings: LocatedFinding[] = [];
   const seen = new WeakSet<object>();
-  const pending: PayloadStep[] = [{ value: payload, path: "$", identity: ROOT_LOCATION }];
+  const pending: PayloadStep[] = [{ value: payload, path: "$", location: "$", identity: ROOT_LOCATION }];
   for (let step = pending.pop(); step !== undefined; step = pending.pop()) {
-    const { value, path, identity } = step;
+    const { value, path, location, identity } = step;
     if (typeof value === "string") {
-      for (const match of ruleMatches(value)) findings.push({ finding: findingFor(match, path, false), identity });
+      findings.push(...leafFindings(value, step, cache));
     } else if (typeof value === "object" && value !== null && !seen.has(value)) {
       seen.add(value);
-      const entries = ownEntries(value, cache);
-      for (const entry of entries) {
+      const children = ownEntries(value, cache).map((entry) => ({
+        entry,
+        step: { value: entry.value, path: `${path}${entry.segment}`, location: `${location}${entry.locator}`, identity: locate(cache, identity, entry) },
+      }));
+      for (const { entry, step: child } of children) {
         for (const match of entry.nameMatches) {
-          findings.push({ finding: findingFor(match, `${path}${entry.segment}`, true), identity: locate(cache, identity, entry) });
+          findings.push({ finding: findingFor(match, child.path, true), identity: child.identity, location: child.location });
         }
       }
-      pushReversed(pending, entries.map((entry) => ({ value: entry.value, path: `${path}${entry.segment}`, identity: locate(cache, identity, entry) })));
+      pushReversed(pending, children.map((child) => child.step));
     }
   }
   return findings;
 }
 
-/** A finding with the structural identity of the value it was made at, which deduplication reads. */
+/** Every rule's finding in one string leaf, each located inside the leaf's own text when locations are asked for. */
+function leafFindings(value: string, step: PayloadStep, cache: ScanCache): LocatedFinding[] {
+  const inside = cache.locate ? createTextLocator(value) : undefined;
+  return ruleMatches(value).map((match) => ({
+    finding: findingFor(match, step.path, false),
+    identity: step.identity,
+    location: `${step.location}${inside?.(match.match) ?? ""}`,
+  }));
+}
+
+/** A finding with the structural identity of the value it was made at, which deduplication reads, and its value-free location. */
 interface LocatedFinding {
   readonly finding: SecretGuardFinding;
   readonly identity: number;
+  readonly location: string;
+}
+
+/** JSON insignificant whitespace: space, tab, line feed and carriage return. */
+function isJsonBlank(code: number): boolean {
+  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
+}
+
+/**
+ * Whether a text is one whole JSON object or array. Only such a text has a
+ * structure every reader agrees on; prose around a snippet, a scalar and
+ * malformed JSON keep the location of the string that contains them. A parse
+ * that fails for any reason, a nesting too deep to parse included, reads as
+ * not a document, so locating a match never fails a scan.
+ */
+function holdsJsonDocument(text: string): boolean {
+  let start = 0;
+  while (start < text.length && isJsonBlank(text.charCodeAt(start))) start += 1;
+  // Validity alone is needed, and the shared check stays linear over many long keys of one length.
+  return (text[start] === "{" || text[start] === "[") && parsesAsJson(text);
+}
+
+/** The index after the JSON string literal that opens at `start`; the text is valid JSON, so the literal closes. */
+function jsonStringEnd(text: string, start: number): number {
+  let index = start + 1;
+  while (text[index] !== "\"") index += text[index] === "\\" ? 2 : 1;
+  return index + 1;
+}
+
+/**
+ * The location segments of the member or element of a JSON document that
+ * holds `offset`: one forward read up to the offset, counting the entries of
+ * each open container. A match starts inside a key or a value, so the open
+ * containers and their current entries locate it; a match in a member's key
+ * and one in its value share the member's location.
+ */
+function jsonLocationAt(text: string, offset: number): string {
+  const open: Array<{ array: boolean; position: number }> = [];
+  for (let index = 0; index < offset; ) {
+    const character = text[index];
+    if (character === "\"") {
+      index = jsonStringEnd(text, index);
+      continue;
+    }
+    if (character === "{" || character === "[") open.push({ array: character === "[", position: 0 });
+    else if (character === "}" || character === "]") open.pop();
+    else if (character === ",") open[open.length - 1]!.position += 1;
+    index += 1;
+  }
+  return open.map(({ array, position }) => (array ? `[${position}]` : `[key ${position}]`)).join("");
+}
+
+/** Whether the JSON string literal that opens at `start` is a member's name: a colon follows it. */
+function isJsonMemberName(text: string, start: number): boolean {
+  let after = jsonStringEnd(text, start);
+  while (isJsonBlank(text.charCodeAt(after))) after += 1;
+  return text[after] === ":";
+}
+
+/**
+ * A locator for the matches of one string leaf: the location segments of a
+ * match inside the JSON document the string holds, entered with `<json>`, and
+ * nothing when the string is not one. A match found in the text an escaped
+ * JSON string literal decodes to (see secretMatchDecodedSource) is located at
+ * that literal and then, when the decoded text is a document too, inside it.
+ * Each text is parsed once, however many rules match it, and only for a leaf
+ * that has a finding.
+ */
+function createTextLocator(leaf: string): (match: SecretRuleMatch) => string {
+  const documents = new Map<string, boolean>();
+  const locateIn = (text: string, match: SecretRuleMatch): string => {
+    let document = documents.get(text);
+    if (document === undefined) {
+      document = holdsJsonDocument(text);
+      documents.set(text, document);
+    }
+    if (!document) return "";
+    const decoded = secretMatchDecodedSource(match);
+    // A match revealed only by normalization (an encoded home path) knows its line, not its offset, so it
+    // could name a neighbouring member: it keeps the location of the string that holds it. A match that
+    // merged such provenance into an exact one is kept there too, which is coarser and never wrong.
+    if (decoded === undefined && (match.normalizations?.length ?? 0) > 0) return "";
+    const here = `<json>${jsonLocationAt(text, match.index)}`;
+    // A member's name that decodes to a document is no value to enter: the finding stays at the member.
+    return decoded === undefined || isJsonMemberName(text, match.index) ? here : `${here}${locateIn(decoded.text, decoded.match)}`;
+  };
+  return (match) => locateIn(leaf, match);
 }
 
 /** The identity of the payload root. */
@@ -395,7 +579,7 @@ function locate(cache: ScanCache, parent: number, entry: PayloadEntry): number {
 
 /**
  * Key-named rules (password_assignment, high_entropy_assignment,
- * credential_key_assignment) need the key and its value together. A text
+ * credential_key_assignment, npm_auth_token_assignment) need the key and its value together. A text
  * field carries both in its own text, but a structured SDK or MCP payload
  * carries the key only as a property name, so these rules also judge string
  * and number leaves under a property whose name ends with one of their keys.
@@ -416,6 +600,13 @@ interface KeyContext {
 type LeafJudgment = "lenient" | "compact" | undefined;
 
 const NO_KEY_CONTEXT: readonly KeyContext[] = KEY_NAMED_RULES.map(() => ({ named: false, exact: false }));
+
+/**
+ * Per key-named rule, whether its key names only the string directly under it
+ * (see SecretStructuredSpelling.scalar): no array element or member below
+ * inherits such a key, as its text spelling never walks a container.
+ */
+const SCALAR_KEY_RULES: readonly boolean[] = KEY_NAMED_RULES.map((rule) => (rule.structured as SecretStructuredSpelling).scalar === true);
 
 /** Word boundaries inside a camelCase or PascalCase name, including the end of an acronym (`HTTP|Token`). */
 const CAMEL_BOUNDARY = /(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/gu;
@@ -473,12 +664,12 @@ interface MemberStep extends PayloadStep {
 const NO_JUDGMENTS: readonly LeafJudgment[] = KEY_NAMED_RULES.map(() => undefined);
 
 /** The child steps of an array or object, with the key context each child inherits. */
-function memberChildSteps(value: object, { path, identity, contexts }: MemberStep, cache: ScanCache): MemberStep[] {
+function memberChildSteps(value: object, { path, location, identity, contexts }: MemberStep, cache: ScanCache): MemberStep[] {
   const entries = ownEntries(value, cache);
   if (Array.isArray(value)) {
     const judgments = contexts.map(({ named, exact }): LeafJudgment => (exact ? "lenient" : named ? "compact" : undefined));
     return entries.map((entry) => ({
-      value: entry.value, path: `${path}${entry.segment}`, identity: locate(cache, identity, entry), contexts, judgments, bound: false,
+      value: entry.value, path: `${path}${entry.segment}`, location: `${location}${entry.locator}`, identity: locate(cache, identity, entry), contexts, judgments, bound: false,
     }));
   }
   return entries.map((entry) => {
@@ -487,11 +678,12 @@ function memberChildSteps(value: object, { path, identity, contexts }: MemberSte
     return {
       value: child,
       path: `${path}${segment}`,
+      location: `${location}${entry.locator}`,
       identity: locate(cache, identity, entry),
       bound: isNumericMetadataKey(name),
-      contexts: contexts.map(({ named, exact }, index) => ({
-        named: named || shapes[index] !== undefined,
-        exact: exact || shapes[index] === "exact",
+      contexts: contexts.map((context, index) => (SCALAR_KEY_RULES[index] ? context : {
+        named: context.named || shapes[index] !== undefined,
+        exact: context.exact || shapes[index] === "exact",
       })),
       judgments: shapes.map((shape, index): LeafJudgment => {
         if (shape === "exact") return "lenient";
@@ -526,9 +718,9 @@ function scanPayloadMembers(payload: unknown, cache: ScanCache): LocatedFinding[
   // each rule has three context states, so an object is visited a bounded
   // number of times and cycles terminate.
   const visited = new WeakMap<object, Set<string>>();
-  const pending: MemberStep[] = [{ value: payload, path: "$", identity: ROOT_LOCATION, contexts: NO_KEY_CONTEXT, judgments: NO_JUDGMENTS, bound: false }];
+  const pending: MemberStep[] = [{ value: payload, path: "$", location: "$", identity: ROOT_LOCATION, contexts: NO_KEY_CONTEXT, judgments: NO_JUDGMENTS, bound: false }];
   for (let step = pending.pop(); step !== undefined; step = pending.pop()) {
-    const { value, path, identity, contexts, judgments } = step;
+    const { value, path, location, identity, contexts, judgments } = step;
     if (isJudgedScalar(value)) {
       if (step.bound && typeof value !== "string") continue;
       judgments.forEach((judgment, index) => {
@@ -539,10 +731,10 @@ function scanPayloadMembers(payload: unknown, cache: ScanCache): LocatedFinding[
           accepted = acceptsStructuredValue(rule, value, judgment === "compact");
         } catch (error) {
           judgeTooLarge(error);
-          findings.push({ finding: { rule: rule.mutationRule, path, normalization_incomplete: true }, identity });
+          findings.push({ finding: { rule: rule.mutationRule, path, normalization_incomplete: true }, identity, location });
           return;
         }
-        if (accepted) findings.push({ finding: { rule: rule.mutationRule, path }, identity });
+        if (accepted) findings.push({ finding: { rule: rule.mutationRule, path }, identity, location });
       });
       continue;
     }
@@ -559,16 +751,20 @@ function scanPayloadMembers(payload: unknown, cache: ScanCache): LocatedFinding[
 /**
  * Detect credential-shaped string leaves, property names and credential-named
  * members without returning matched values: a flagged property name appears
- * in a path only as its positional placeholder.
+ * in a path only as its positional placeholder. With `locations`, each
+ * finding also carries a value-free {@link SecretGuardFinding.location}; the
+ * findings, their order and every other field are the same either way.
  */
-export function scanMutationSecrets(payload: unknown): SecretGuardFinding[] {
+export function scanMutationSecrets(payload: unknown, options: ScanMutationSecretsOptions = {}): SecretGuardFinding[] {
   const reported = new Map<string, SecretGuardFinding>();
-  const cache: ScanCache = { entries: new WeakMap(), names: new Map(), locations: new Map() };
+  const locate = options.locations === true;
+  const cache: ScanCache = { entries: new WeakMap(), names: new Map(), locations: new Map(), locate };
   const findings: SecretGuardFinding[] = [];
-  for (const { finding, identity } of [...scanStringLeaves(payload, cache), ...scanPayloadMembers(payload, cache)]) {
+  for (const { finding, identity, location } of [...scanStringLeaves(payload, cache), ...scanPayloadMembers(payload, cache)]) {
     const key = `${finding.rule}\u0000${identity}\u0000${finding.property_name === true}`;
     const retained = reported.get(key);
     if (retained === undefined) {
+      if (locate) finding.location = location;
       reported.set(key, finding);
       findings.push(finding);
     } else if (finding.normalization_incomplete) {
@@ -579,9 +775,258 @@ export function scanMutationSecrets(payload: unknown): SecretGuardFinding[] {
   return findings;
 }
 
+/** Error code of a mutation the secret guard blocked, as the reader matches it; the refusal spells the literal for the error-code catalog. */
+const SECRET_GUARD_BLOCKED_CODE = "mutation_secret_guard_blocked";
+
+/** Findings a blocked mutation names; the rest are counted. */
+const BLOCKED_FINDINGS_LIMIT = 16;
+
+/**
+ * Compact JSON bytes the named findings may take together, so the diagnostics
+ * stay well inside the error-details ceiling and a rendered refusal keeps its
+ * recovery guidance. A location is as long as its payload is deep, so the
+ * bound is on bytes as well as on count.
+ */
+const BLOCKED_FINDINGS_BYTES = 1536;
+
+/**
+ * The value-free projection of the findings that block a mutation: each
+ * finding without its `path`, in scan order, until the next one would exceed
+ * the count or byte bound. Every projected field is ASCII (rule ids, location
+ * segments, normalization kinds), so a string's length is its byte size.
+ */
+function blockedDetails(located: readonly SecretGuardFinding[]): SecretGuardBlockedDetails {
+  const findings: SecretGuardBlockedFinding[] = [];
+  let bytes = 0;
+  for (const { path: _path, ...finding } of located.slice(0, BLOCKED_FINDINGS_LIMIT)) {
+    bytes += JSON.stringify(finding).length + 1;
+    if (bytes > BLOCKED_FINDINGS_BYTES) break;
+    findings.push(finding as SecretGuardBlockedFinding);
+  }
+  return { finding_count: located.length, findings, findings_omitted: located.length - findings.length };
+}
+
+/** Whether a value is a non-negative integer, as a count is. */
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** Most findings a decoded error is read for: far above what any host writes, so a later host may raise its own limit. */
+const BLOCKED_FINDINGS_READ_LIMIT = 256;
+
+/** Every rule id a finding may name. */
+const SECRET_GUARD_RULE_IDS: ReadonlySet<string> = new Set(SECRET_RULES.map((rule) => rule.mutationRule));
+/** Every transformation a finding's provenance may name. */
+const NORMALIZATION_KINDS: ReadonlySet<string> = new Set<SecretNormalizationKind>(["percent_decode", "json_unescape", "unicode_fold"]);
+
+/** Whether a decoded flag is absent or the one value it may take. */
+function isFlag(value: unknown): value is true | undefined {
+  return value === undefined || value === true;
+}
+
+/**
+ * One decoded finding rebuilt from its published fields alone, or undefined
+ * when any of them is not of the published shape: a known rule id, a location
+ * this SDK writes, and provenance flags from their closed sets. Any other
+ * field the decoded object carries (a path, a name, a value) is left behind.
+ */
+function readBlockedFinding(value: unknown): SecretGuardBlockedFinding | undefined {
+  const [rule, location, propertyName, normalizations, incomplete] = membersOf(value, ["rule", "location", "property_name", "normalizations", "normalization_incomplete"]);
+  if (typeof rule !== "string" || !SECRET_GUARD_RULE_IDS.has(rule)) return undefined;
+  if (typeof location !== "string" || parseSecretGuardLocation(location) === undefined) return undefined;
+  if (!isFlag(propertyName) || !isFlag(incomplete)) return undefined;
+  const kinds = normalizations === undefined ? undefined : readNormalizationKinds(normalizations);
+  if (kinds === null) return undefined;
+  return {
+    rule: rule as SecretGuardRule,
+    ...(propertyName ? { property_name: true as const } : {}),
+    ...(kinds ? { normalizations: kinds } : {}),
+    ...(incomplete ? { normalization_incomplete: true as const } : {}),
+    location,
+  };
+}
+
+/**
+ * The entries of a decoded list, each read exactly once into a fresh list, or
+ * undefined when the value is no list or one of its positions holds no plain
+ * value (a hole or an accessor), or it is longer than `limit`. What is
+ * validated is then what is returned, whatever the list's own iterator or
+ * getters would answer on a second read.
+ */
+function listEntries(value: unknown, limit: number): unknown[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  // The length is read once as the list's own plain value, so nothing can answer it differently at the next
+  // comparison, and a list longer than any published one is refused before a single entry is read.
+  const length: unknown = Object.getOwnPropertyDescriptor(value, "length")!.value;
+  if (typeof length !== "number" || !Number.isSafeInteger(length) || length < 0 || length > limit) return undefined;
+  const entries: unknown[] = [];
+  for (let index = 0; index < length; index += 1) {
+    const entry = Object.getOwnPropertyDescriptor(value, index);
+    if (entry === undefined || !("value" in entry)) return undefined;
+    entries.push(entry.value);
+  }
+  return entries;
+}
+
+/** A decoded provenance list copied when every entry is a known transformation, else null. */
+function readNormalizationKinds(value: unknown): SecretNormalizationKind[] | null {
+  const kinds = listEntries(value, NORMALIZATION_KINDS.size);
+  if (kinds === undefined || !kinds.every((kind) => typeof kind === "string" && NORMALIZATION_KINDS.has(kind))) return null;
+  return kinds as SecretNormalizationKind[];
+}
+
+/**
+ * Rebuild {@link SecretGuardBlockedDetails} from a decoded value, keeping only
+ * what the published shape allows: counts that add up, and findings that each
+ * pass {@link readBlockedFinding}. Undefined for any other value. The result
+ * holds rule ids, positional locations, flags and counts only, so it is safe
+ * to print wherever the value came from.
+ */
+function readSecretGuardBlockedDetails(value: unknown): SecretGuardBlockedDetails | undefined {
+  const [count, decoded, omitted] = membersOf(value, ["finding_count", "findings", "findings_omitted"]);
+  const listed = listEntries(decoded, BLOCKED_FINDINGS_READ_LIMIT);
+  // The counts are settled against the list's length before any finding is rebuilt.
+  if (!isCount(count) || !isCount(omitted) || listed === undefined || listed.length + omitted !== count) return undefined;
+  const findings: SecretGuardBlockedFinding[] = [];
+  for (const entry of listed) {
+    const finding = readBlockedFinding(entry);
+    if (finding === undefined) return undefined;
+    findings.push(finding);
+  }
+  return { finding_count: count, findings, findings_omitted: omitted };
+}
+
+/**
+ * A decoded record's own property, read once: never one it inherits, and
+ * never one of a list. That is what the record's JSON text holds, so a value
+ * reads the same before and after it is written and parsed again.
+ */
+function memberOf(value: unknown, key: string): unknown {
+  return ownMember(value, key)?.value;
+}
+
+/**
+ * One snapshot of a record's own enumerable property: whether it is there
+ * and what it holds, from a single lookup, so no value can answer the two
+ * differently. JSON text carries a record's enumerable properties only, so a
+ * hidden one is not there. An accessor's getter is invoked once, as the
+ * function it is; an accessor without a getter holds nothing.
+ */
+function ownMember(value: unknown, key: string): { value: unknown } | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  if (descriptor?.enumerable !== true) return undefined;
+  if ("value" in descriptor) return { value: descriptor.value as unknown };
+  return { value: descriptor.get === undefined ? undefined : (Reflect.apply(descriptor.get, value, []) as unknown) };
+}
+
+/** A decoded record's own properties of these names, each read once ({@link memberOf}). */
+function membersOf(value: unknown, keys: readonly string[]): unknown[] {
+  return keys.map((key) => memberOf(value, key));
+}
+
+/**
+ * The context MCP structured content holds under `details`, beside its own
+ * numeric exit `code`, with the context's code. The exit code is a finite
+ * number, as JSON text can hold one. The context is another object than the
+ * content, so no value is read as both.
+ */
+function structuredContext(content: unknown, code: unknown): { code: unknown; context: unknown } | undefined {
+  if (!Number.isFinite(code)) return undefined;
+  const context = memberOf(content, "details");
+  return context === content ? undefined : { code: memberOf(context, "code"), context };
+}
+
+/**
+ * The one error context a value carries and its code, read exactly once,
+ * chosen by the value's own shape before anything else is read. Only a
+ * record's own properties are read, never inherited ones. A value that
+ * carries `isError`, whatever it says, is an MCP result: it is read
+ * only when it is an error, and then only through its structured content,
+ * whatever else it holds. A thrown error holds the context as `context`.
+ * MCP structured content holds the context under `details` beside a numeric
+ * exit `code`. The CLI's refusal is the context itself and is told by its
+ * string `code`, which is then authoritative: producer details that repeat
+ * the blocked code under another refusal are never read as a context. The
+ * context's details are left unread, so a value with another code is never
+ * asked for them.
+ */
+function blockedErrorContext(error: unknown): { code: unknown; context: unknown } | undefined {
+  const marker = ownMember(error, "isError");
+  if (marker !== undefined) {
+    if (marker.value !== true) return undefined;
+    const content = memberOf(error, "structuredContent");
+    return structuredContext(content, memberOf(content, "code"));
+  }
+  const thrown = memberOf(error, "context");
+  if (thrown !== undefined) return { code: memberOf(thrown, "code"), context: thrown };
+  const code = memberOf(error, "code");
+  return typeof code === "string" ? { code, context: error } : structuredContext(error, code);
+}
+
+/**
+ * Read the value-free findings a `mutation_secret_guard_blocked` error
+ * carries, so a command adapter can report each finding's rule and location
+ * without parsing the message or repeating a property name (GH-1816). Accepts
+ * the thrown error (or one decoded from JSON with its `context`), the CLI's
+ * parsed `--json` refusal, which holds `code` and `details` at its top level,
+ * and an MCP error result or its `structuredContent`, which holds that
+ * context under `details`. The findings are rebuilt from their published
+ * fields ({@link readSecretGuardBlockedDetails}), so nothing else a decoded
+ * error carries is returned. Undefined for any other error, when the
+ * diagnostics are absent (an error from an older host) or not of the
+ * published shape, and when the value throws while it is read. Never throws.
+ */
+export function readSecretGuardBlockedFindings(error: unknown): SecretGuardBlockedDetails | undefined {
+  try {
+    const found = blockedErrorContext(error);
+    if (found?.code !== SECRET_GUARD_BLOCKED_CODE) return undefined;
+    return readSecretGuardBlockedDetails(memberOf(memberOf(found.context, "details"), "secret_guard"));
+  } catch {
+    // The reader runs where an error is being handled: a value that throws while it is inspected is no
+    // diagnostic, and must not replace the error the caller is handling.
+    return undefined;
+  }
+}
+
+/**
+ * One segment of a location after its root: a positional member, an array
+ * index or a JSON document. A document that is entered is an object or an
+ * array, so the step behind `<json>` is never another `<json>`.
+ */
+const LOCATION_SEGMENT = /\[key (0|[1-9]\d*)\]|\[(0|[1-9]\d*)\]|<json>(?!<json>)/y;
+
+/**
+ * The steps of a {@link SecretGuardLocation}, from the payload root to the
+ * match; an empty list is the payload itself. Undefined when the text is not
+ * a location this SDK writes.
+ */
+export function parseSecretGuardLocation(location: SecretGuardLocation): SecretGuardLocationStep[] | undefined {
+  if (typeof location !== "string" || location[0] !== "$") return undefined;
+  const steps: SecretGuardLocationStep[] = [];
+  // Every parse owns its cursor.
+  const segment = new RegExp(LOCATION_SEGMENT);
+  for (let index = 1; index < location.length; index = segment.lastIndex) {
+    segment.lastIndex = index;
+    const match = segment.exec(location);
+    if (match === null) return undefined;
+    const written = match[1] ?? match[2];
+    // A position a number cannot hold exactly would name another member.
+    if (written !== undefined && !Number.isSafeInteger(Number(written))) return undefined;
+    // An index past the last a list can have names no element, and the scan never writes one.
+    if (match[2] !== undefined && Number(match[2]) > MAX_ARRAY_INDEX) return undefined;
+    if (match[1] !== undefined) steps.push({ kind: "member", position: Number(match[1]) });
+    else if (match[2] !== undefined) steps.push({ kind: "element", index: Number(match[2]) });
+    else steps.push({ kind: "json" });
+  }
+  return steps;
+}
+
 /**
  * Enforce shared provenance and secret policy before a mutation is dispatched.
- * Detector failures are fail-open and surface a stable advisory.
+ * Detector failures are fail-open and surface a stable advisory. A blocked
+ * mutation's error carries its findings as value-free diagnostics; see
+ * {@link readSecretGuardBlockedFindings}.
  */
 export function evaluateMutationGuard(
   options: EvaluateMutationGuardOptions,
@@ -613,9 +1058,10 @@ export function evaluateMutationGuard(
       override_applied: false,
     };
   }
-  let findings: SecretGuardFinding[];
+  let located: SecretGuardFinding[];
   try {
-    findings = scanMutationSecrets(options.payload);
+    // One scan serves both the returned findings and a refusal's value-free projection.
+    located = scanMutationSecrets(options.payload, { locations: true });
   } catch {
     return {
       author,
@@ -624,6 +1070,8 @@ export function evaluateMutationGuard(
       override_applied: false,
     };
   }
+  // Without `locations` the returned findings keep the shape they always had.
+  const findings = options.locations === true ? located : located.map(({ location: _location, ...finding }) => finding);
   if (findings.length === 0) {
     return {
       author,
@@ -654,6 +1102,8 @@ export function evaluateMutationGuard(
           suggested_retry:
             "Remove credential-shaped content, then retry the mutation.",
         },
+        // Rule ids and value-free locations only: the host renders them, and no path or value rides along (GH-1816).
+        details: { secret_guard: blockedDetails(located) as unknown as PmCliErrorDetailValue },
       },
     );
   }

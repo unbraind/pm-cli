@@ -181,6 +181,28 @@ function classifyAdmissionFault(error: unknown): DetailsShapeError {
 }
 
 /**
+ * Members of an error's `details` whose own field names are part of the
+ * published contract, with those names. A host that redacts producer
+ * diagnostics keeps exactly these names under that member, because a client
+ * reads `details.secret_guard.findings[n].location` by name, and still
+ * redacts every value under them. The table is frozen data and no registry:
+ * a package cannot add to it, and a name listed here is a constant, so
+ * printing it says nothing about an invocation.
+ */
+export const PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  secret_guard: Object.freeze([
+    "finding_count",
+    "findings",
+    "findings_omitted",
+    "rule",
+    "location",
+    "property_name",
+    "normalizations",
+    "normalization_incomplete",
+  ]),
+});
+
+/**
  * Admit a diagnostics value: a plain object whose leaves are null, booleans,
  * finite numbers and well-formed strings, nested at most
  * {@link PM_CLI_ERROR_DETAILS_LIMITS}.max_depth containers deep and encoding
