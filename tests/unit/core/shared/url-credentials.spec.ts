@@ -898,10 +898,10 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     }
   });
 
-  it("removes from an echo every token a URL parser reads as a bare username or a password, in seeded documents", () => {
-    // The oracle is the platform's own URL parser. Each review round found one more spelling it reads
-    // (a single slash, a scheme through a tab, a query that holds a colon and an at sign), so the spellings are
-    // composed at random here instead of listed.
+  it("removes from an echo whatever the platform's URL parser reads as a string's secret, in seeded documents", () => {
+    // The oracle is the platform's own URL parser. Each review round found one more spelling it reads (a single
+    // slash, a scheme through a tab, a query that holds a colon and an at sign, a backslash that opens the
+    // userinfo), so secrets, slashes and dropped characters are composed at random here instead of listed.
     let seed = 1819;
     const random = () => {
       seed = (seed + 0x6d_2b_79_f5) >>> 0;
@@ -909,20 +909,28 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
       mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
       return ((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296;
     };
-    const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)]!;
-    const secret = "FixtureToken";
+    const below = (limit: number) => Math.floor(random() * limit);
+    const pick = <T>(list: readonly T[]): T => list[below(list.length)]!;
+    const plain = [..."abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"];
+    const odd = ["\\", "|", "^", ";", "=", "[", "]", "{", "}", "~", "!", "$", "&", "'", "(", ")", "*", "+", ",", ".", "_", "-", "%41", "%5C", "%zz", " ", "\"", "<", ">", "`", "\u00e9", "%"];
+    const planted = () => Array.from({ length: 6 + below(9) }, () => (random() < 0.22 ? pick(odd) : pick(plain))).join("");
     const scheme = () => {
-      const name = pick(["https", "http", "ws", "wss", "ftp", "HTTPS", "Http", "git", "ssh", "git+https", ""]);
-      return name === "" ? "" : `${[...name].map((letter) => letter + (random() < 0.15 ? pick(["\t", "\n", "\r"]) : "")).join("")}:`;
+      const name = pick(["https", "http", "ws", "wss", "ftp", "HTTPS", "Http", "git", "ssh", "git+https", "x", "", ""]);
+      return name === "" ? "" : `${[...name].map((letter) => letter + (random() < 0.1 ? pick(["\t", "\n", "\r"]) : "")).join("")}:`;
     };
-    const slashes = ["//", "//", "/", "", "///", "\\\\", "/\\", "/\t/", "//\n", "////"];
-    const userinfo = [
-      `${secret}@`, `user:${secret}@`, `${secret}:@`, `a@${secret}@`, `u:p:${secret}@`, `${secret.slice(0, 6)}\t${secret.slice(6)}@`,
-      // What a parser normalizes: tabs and line breaks anywhere in the userinfo, and a backslash after a scheme that is not special.
-      "Fix\ttur\teTo\tken@", `${secret}:\t@`, `user:Fix\ntur\reTo\tken@`, "Fixture\\Token@",
-    ];
+    const slashes = () => (random() < 0.5 ? "//" : Array.from({ length: below(5) }, () => (random() < 0.6 ? "/" : "\\")).join(""));
+    const userinfo = [(text: string) => `${text}@`, (text: string) => `user:${text}@`, (text: string) => `${text}:@`, (text: string) => `u:p:${text}@`, (text: string) => `a@${text}@`, (text: string) => `:${text}@`];
     const hosts = ["demo.invalid", "demo.invalid:8443", "localhost", "localhost:80", "[::1]:8443", "demo%40invalid"];
     const tails = ["", "/", "/path@tag", "?next=abc:def@tag", "#abc:def@tag", "/p?x:y@z", "?a#b:c@d", "/a:b@c", "\\p@q", ":z@w", "/@scope/pkg", "?u=https://o@p.invalid/"];
+    // A parser drops a tab or a line break wherever it stands.
+    const sprinkled = (text: string) => {
+      let result = text;
+      for (let left = random() < 0.35 ? 1 + below(3) : 0; left > 0; left -= 1) {
+        const at = below(result.length + 1);
+        result = `${result.slice(0, at)}${pick(["\t", "\n", "\r"])}${result.slice(at)}`;
+      }
+      return result;
+    };
     const documents = [
       (value: string) => JSON.stringify({ url: value }),
       (value: string) => JSON.stringify(["a @scope/pkg b", value]),
@@ -930,29 +938,81 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
       (value: string) => JSON.stringify({ n: JSON.stringify({ v: value }) }),
       (value: string) => JSON.stringify({ [value]: "note: plain words" }),
     ];
-    let read = 0;
-    for (let index = 0; index < 4_000; index += 1) {
-      const value = `${scheme()}${pick(slashes)}${pick(userinfo)}${pick(hosts)}${pick(tails)}`;
-      let parsed: URL;
+    // A reference resolves against a special scheme or another, and a URL needs no base at all.
+    const bases = [undefined, "https://base.invalid/dir/", "http://base.invalid/", "git://base.invalid/x"];
+    const decoded = (text: string) => {
       try {
-        parsed = new URL(value, "https://base.invalid/dir/");
+        return decodeURIComponent(text);
       } catch {
-        continue;
+        return text;
       }
-      const [first, second] = [parsed.username, parsed.password].map((part) => decodeURIComponent(part));
-      // The secret is the password, or a token without one. Only the planted fixture is followed.
-      const expected = second === "" ? first! : second!;
-      if (!/^Fixture.?Token$/u.test(expected)) continue;
-      read += 1;
+    };
+    const secretsOf = (value: string) => {
+      const secrets = new Set<string>();
+      for (const base of bases) {
+        if (!URL.canParse(value, base)) continue;
+        const parsed = new URL(value, base);
+        // The secret is the password, or a token without one, as the parser reports it and as it decodes.
+        const reported = parsed.password === "" ? parsed.username : parsed.password;
+        for (const spelling of [reported, decoded(reported)]) if (/^\S{6,}$/u.test(spelling)) secrets.add(spelling);
+      }
+      return secrets;
+    };
+    // Every string a redacted document holds, as it decodes, through each document a string holds in turn.
+    const stringsOf = (text: string): string[] => {
+      let value: unknown;
+      try {
+        value = JSON.parse(text);
+      } catch {
+        return [text];
+      }
+      const entries = (inner: unknown): string[] => {
+        if (typeof inner === "string") return stringsOf(inner);
+        if (typeof inner !== "object" || inner === null) return [];
+        return Object.entries(inner).flatMap(([name, entry]) => [name, ...entries(entry)]);
+      };
+      return [text, ...entries(value)];
+    };
+    let read = 0;
+    for (let index = 0; index < 3_000; index += 1) {
+      const value = sprinkled(`${scheme()}${slashes()}${pick(userinfo)(planted())}${pick(hosts)}${pick(tails)}`);
       const token = pick(documents)(value);
-      const echoed = echo([token], `echo ${expected} now`);
-      expect(echoed.includes(expected.slice(0, 6)) || echoed.includes(expected.slice(-6)), token).toBe(false);
       const redacted = redactUrlCredentialsInToken(token);
-      expect(redacted, token).not.toContain(expected);
       expect(redactUrlCredentialsInToken(redacted), token).toBe(redacted);
+      const held = stringsOf(redacted.replace(/^--gate-evidence=/u, "")).join("\n");
+      for (const expected of secretsOf(value)) {
+        read += 1;
+        const echoed = echo([token], `echo ${expected} now`);
+        expect(echoed.includes(expected.slice(0, 6)) || echoed.includes(expected.slice(-6)), `${token} ${expected}`).toBe(false);
+        expect(held, `${token} ${expected}`).not.toContain(expected);
+      }
     }
-    // The property is not vacuous: a large share of the compositions are URLs with this userinfo.
-    expect(read).toBeGreaterThan(1_000);
+    // The property is not vacuous: most compositions are URLs with a userinfo.
+    expect(read).toBeGreaterThan(2_000);
+  });
+
+  it("registers what the platform's URL parser reads from a string that is one URL", () => {
+    const hides = (url: string, secret: string) => expect(echo([JSON.stringify({ url })], `echo ${secret} now`), url).toBe("echo [redacted] now");
+    // After a scheme that is not special the authority opens behind two slashes, and a backslash there is userinfo.
+    expect(new URL("git://\\abcde@host.invalid:8443/path@tag").username).toBe("%5Cabcde");
+    hides("git://\\abcde@host.invalid:8443/path@tag", "\\abcde");
+    hides("//\\abcde@host.invalid/x", "\\abcde");
+    hides("/\t/\\abcde@host.invalid/x", "\\abcde");
+    // The text as written is read the same way where the string is more than one URL and no parser reads it whole.
+    hides("see git://\\abcde@host.invalid/x and more", "\\abcde");
+    expect(redactUrlCredentialsInToken(JSON.stringify(["see git://\\abcde@host.invalid/x"]))).toBe(JSON.stringify(["see git://[redacted]@host.invalid/x"]));
+    // Three slashes leave the authority empty, so a backslash behind them opens nothing.
+    expect(echo([JSON.stringify(["x:///\\abcde.invalid"])], "echo \\abcde now")).toBe("echo \\abcde now");
+    // The parser's reading is registered as it reports it and as it decodes; escapes that spell no text stay as written.
+    hides("https://Fixture%54oken@h.invalid/", "FixtureToken");
+    hides("https://Fixture%54oken@h.invalid/", "Fixture%54oken");
+    hides("https://Fix%zzToken@h.invalid/", "Fix%zzToken");
+    hides("x://Fixture^Token@h.invalid/", "Fixture%5EToken");
+    // A special scheme equal to its base's is a relative reference there, and a URL with an authority elsewhere.
+    hides("https:FixtureToken@h.invalid", "FixtureToken");
+    // A string no parser accepts keeps the readings of its text.
+    expect(URL.canParse("https://FixtureToken@bad host/")).toBe(false);
+    hides("https://FixtureToken@bad host/", "FixtureToken");
   });
 
   it("registers the userinfo a parser reads before a query or a fragment", () => {
@@ -1074,6 +1134,40 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     expect(performance.now() - started).toBeLessThan(2_000);
     expect(redacted).toBe('{"v":"prefix:[redacted]@host.invalid/p"}');
     expect(echo([token], "echo fixture19999 now")).toBe("echo [redacted] now");
+  });
+
+  it("ends the span of a document it does not read at an at sign spelled as a JSON escape", () => {
+    // The document at the depth bound is not decoded, so its escape is the only spelling of the separator in its text.
+    const escaped = `{"url":"https://u:FixtureToken${AT}h.invalid/x"}`;
+    expect(escaped).not.toContain("@");
+    expect(JSON.parse(escaped)).toEqual({ url: "https://u:FixtureToken@h.invalid/x" });
+    const wrap = (text: string, times: number) => Array.from({ length: times }).reduce<string>((inner) => JSON.stringify([inner]), text);
+    // Read as a document, it loses the userinfo alone.
+    expect(JSON.parse(redactUrlCredentialsInToken(escaped))).toEqual({ url: "https://[redacted]@h.invalid/x" });
+    expect(JSON.parse(JSON.parse(redactUrlCredentialsInToken(wrap(escaped, 1)))[0] as string)).toEqual({ url: "https://[redacted]@h.invalid/x" });
+    // At the bound, and deeper where each level doubles the backslash, it keeps one span up to the escape.
+    for (const times of [4, 5, 7]) {
+      const deep = wrap(escaped, times);
+      expect(deep).not.toContain("@");
+      const redacted = redactUrlCredentialsInToken(deep);
+      expect(redacted, String(times)).not.toContain("FixtureToken");
+      expect(redactUrlCredentialsInToken(redacted), String(times)).toBe(redacted);
+      expect(() => JSON.parse(redacted)).not.toThrow();
+      expect(echo([deep], "echo FixtureToken"), String(times)).toBe("echo [redacted]");
+    }
+    // A string that opens like a document and does not parse is read the same way.
+    const malformed = JSON.stringify({ n: `${escaped.slice(0, -1)}, oops` });
+    const repaired = redactUrlCredentialsInToken(malformed);
+    expect(repaired).toBe(JSON.stringify({ n: `[redacted]${AT}h.invalid/x", oops` }));
+    expect(redactUrlCredentialsInToken(repaired)).toBe(repaired);
+    expect(echo([malformed], "echo FixtureToken")).toBe("echo [redacted]");
+    // Without an at sign in any spelling there is no span, in an unread document and in plain text alike.
+    const accent = escapeOf("é");
+    for (const text of [`{"note":"caf${accent}", oops`, `caf${accent} plain`]) {
+      const token = JSON.stringify({ n: text });
+      expect(redactUrlCredentialsInToken(token)).toBe(token);
+      runWithUrlCredentialInvocation([token], () => expect(invocationCarriesUrlCredentials()).toBe(false));
+    }
   });
 
   it("keeps one span from the start of a nested string it does not read as a document", () => {

@@ -815,7 +815,8 @@ by position, never by name or value: `[key <n>]` is the n-th member of an
 object, counted from 0 (the own entries of a payload object in
 `Object.entries` order; inside JSON text, the members in the order the text
 writes them, a repeated name counted each time), `[<n>]` is an array index,
-and `<json>` enters the JSON document that a string holds. So a
+and `<json>` enters the JSON document that a string holds, which is an
+object or an array, so one `<json>` never follows another directly. So a
 finding in the string under the second key of the first array element reads
 `$[0][key 1]`, and a finding inside a JSON document stored in that string
 continues as `$[0][key 1]<json>[key 0]`. Only a string that is one whole JSON
@@ -840,7 +841,9 @@ for the rest. `--json`, text and MCP refusals print it, and
 `readSecretGuardBlockedFindings(error)` reads it back from a caught error,
 from the CLI's parsed `--json` refusal (code and details at its top level)
 and from an MCP error result or its `structuredContent` (the same object
-under `details`, beside the numeric exit code). It chooses the envelope by
+under `details`, beside the numeric exit code). It reads only a record's own
+properties, never inherited ones and never those of a list, so a value reads
+as its JSON text does. It chooses the envelope by
 its shape before it reads anything: a refusal's own string `code` is
 authoritative, so producer details that repeat the blocked code under
 another refusal are never read, and a value that carries `isError`, whatever

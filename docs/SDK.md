@@ -3855,7 +3855,9 @@ itself a JSON document is read the same way, up to four documents deep. A
 document is told from other text in linear time, however many long member
 names of one length it holds. A
 nested string that opens like a document but is not read as one (it does not
-parse, or it lies deeper) keeps one span from its start to its last at sign,
+parse, or it lies deeper) keeps one span from its start to its last at sign
+(written, percent-encoded or spelled as a JSON unicode escape, which only a
+reader of that document would decode),
 so no credential the whole-token rule removed can reappear, and a second
 pass finds nothing new. Inside a document the userinfo of every
 scheme-relative authority (`//token@host/path`) is removed as well, since
@@ -3871,15 +3873,22 @@ line breaks a parser drops), so a bare token before a host port
 (`https://token@host:8443/path@tag`) is still removed from an echo, as the
 whole-document reading removed it. The authority is read in every way a
 parser ends it: at the next slash or backslash, at the first `?` or `#`, and,
-for a scheme that is not special, with a backslash as userinfo. Each reading
+for a scheme that is not special, with a backslash as userinfo, also where
+the backslash opens it behind the two slashes (`git://\token@host`). Each reading
 is made with and without `%40` as the end of the userinfo, so a token before
 a query that holds a colon and an at sign (`https://token@host?next=a:b@c`)
 and one before a host that holds `%40` are registered as well. The secret is
 also registered as a parser reads it after dropping tabs and line breaks, so
-`token:<tab>@host` is a token before an empty password. A seeded property in
-the spec composes these spellings at random and checks each against the
-platform's URL parser. An echo of a percent-decoded spelling is not
-registered, as before. The rule is applied
+`token:<tab>@host` is a token before an empty password. Those readings find
+the userinfo in the text as written. A string with such a span is also given
+to the platform's own URL parser, as a URL and as a reference against a
+special and another scheme, and what that reads as the password, or as the
+username when there is none, is registered as it reports it and
+percent-decoded. So the secret a parser would send from a string that is one
+URL is registered by construction, however the string spells it. A seeded
+property in the spec composes secrets, slashes and dropped characters at
+random and checks each against that parser. For a URL inside prose only the
+written spelling is registered, as before. The rule is applied
 until the token no longer changes, so one call returns a fixed point even
 when a replaced span took the end of an authority with it: a
 scheme-relative host with a port before a path that holds an at sign

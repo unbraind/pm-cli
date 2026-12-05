@@ -475,10 +475,12 @@ read the same way, up to four documents deep. Inside a document the
 userinfo of a scheme-relative authority (`//token@host/path`) is removed
 too, although it has no scheme of its own, in every form a URL parser reads
 as one: after a tab or line break, further slashes, backslashes or other
-text, and before a query or a fragment. The cost is that text between two slashes and a later at sign reads as
+text, and before a query or a fragment. A string that holds such a userinfo is also read by the platform's own
+URL parser, and the secret that reads is removed from an echo as it reports it and percent-decoded. The cost is that text between two slashes and a later at sign reads as
 possible userinfo (`// see docs @bob`). A nested string that opens like a
 document but is not read as one, because it does not parse or lies deeper
-than four, keeps one span from its start to its last at sign. Any other
+than four, keeps one span from its start to its last at sign, written or
+spelled as a JSON unicode escape. Any other
 argument, and an identity value always, keeps the one conservative span. The rule is applied
 until the argument no longer changes, which can hide a scheme-relative host
 too when it has a port and its path holds an at sign

@@ -823,8 +823,7 @@ function isFlag(value: unknown): value is true | undefined {
  * field the decoded object carries (a path, a name, a value) is left behind.
  */
 function readBlockedFinding(value: unknown): SecretGuardBlockedFinding | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const { rule, location, property_name: propertyName, normalizations, normalization_incomplete: incomplete } = value as Record<string, unknown>;
+  const [rule, location, propertyName, normalizations, incomplete] = membersOf(value, ["rule", "location", "property_name", "normalizations", "normalization_incomplete"]);
   if (typeof rule !== "string" || !SECRET_GUARD_RULE_IDS.has(rule)) return undefined;
   if (typeof location !== "string" || parseSecretGuardLocation(location) === undefined) return undefined;
   if (!isFlag(propertyName) || !isFlag(incomplete)) return undefined;
@@ -876,8 +875,7 @@ function readNormalizationKinds(value: unknown): SecretNormalizationKind[] | nul
  * to print wherever the value came from.
  */
 function readSecretGuardBlockedDetails(value: unknown): SecretGuardBlockedDetails | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const { finding_count: count, findings: decoded, findings_omitted: omitted } = value as Record<string, unknown>;
+  const [count, decoded, omitted] = membersOf(value, ["finding_count", "findings", "findings_omitted"]);
   const listed = listEntries(decoded, BLOCKED_FINDINGS_READ_LIMIT);
   // The counts are settled against the list's length before any finding is rebuilt.
   if (!isCount(count) || !isCount(omitted) || listed === undefined || listed.length + omitted !== count) return undefined;
@@ -890,9 +888,19 @@ function readSecretGuardBlockedDetails(value: unknown): SecretGuardBlockedDetail
   return { finding_count: count, findings, findings_omitted: omitted };
 }
 
-/** A decoded value's own property, read only from an object. */
+/**
+ * A decoded record's own property, read once: never one it inherits, and
+ * never one of a list. That is what the record's JSON text holds, so a value
+ * reads the same before and after it is written and parsed again.
+ */
 function memberOf(value: unknown, key: string): unknown {
-  return typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  return Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : undefined;
+}
+
+/** A decoded record's own properties of these names, each read once ({@link memberOf}). */
+function membersOf(value: unknown, keys: readonly string[]): unknown[] {
+  return keys.map((key) => memberOf(value, key));
 }
 
 /**
@@ -908,8 +916,9 @@ function structuredContext(content: unknown, code: unknown): { code: unknown; co
 
 /**
  * The one error context a value carries and its code, read exactly once,
- * chosen by the value's own shape before anything else is read. A value
- * that carries `isError`, whatever it says, is an MCP result: it is read
+ * chosen by the value's own shape before anything else is read. Only a
+ * record's own properties are read, never inherited ones. A value that
+ * carries `isError`, whatever it says, is an MCP result: it is read
  * only when it is an error, and then only through its structured content,
  * whatever else it holds. A thrown error holds the context as `context`.
  * MCP structured content holds the context under `details` beside a numeric
@@ -920,9 +929,9 @@ function structuredContext(content: unknown, code: unknown): { code: unknown; co
  * asked for them.
  */
 function blockedErrorContext(error: unknown): { code: unknown; context: unknown } | undefined {
-  if (typeof error !== "object" || error === null) return undefined;
-  if ("isError" in error) {
-    if (error.isError !== true) return undefined;
+  if (typeof error !== "object" || error === null || Array.isArray(error)) return undefined;
+  if (Object.hasOwn(error, "isError")) {
+    if (memberOf(error, "isError") !== true) return undefined;
     const content = memberOf(error, "structuredContent");
     return structuredContext(content, memberOf(content, "code"));
   }
@@ -957,8 +966,12 @@ export function readSecretGuardBlockedFindings(error: unknown): SecretGuardBlock
   }
 }
 
-/** One segment of a location after its root: a positional member, an array index or a JSON document. */
-const LOCATION_SEGMENT = /\[key (0|[1-9]\d*)\]|\[(0|[1-9]\d*)\]|<json>/y;
+/**
+ * One segment of a location after its root: a positional member, an array
+ * index or a JSON document. A document that is entered is an object or an
+ * array, so the step behind `<json>` is never another `<json>`.
+ */
+const LOCATION_SEGMENT = /\[key (0|[1-9]\d*)\]|\[(0|[1-9]\d*)\]|<json>(?!<json>)/y;
 
 /**
  * The steps of a {@link SecretGuardLocation}, from the payload root to the

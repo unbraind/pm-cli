@@ -338,7 +338,8 @@ function authoritySpan(text: string, start: number, end: number, encodedAt: bool
  * leading blanks are all read here. The authority is read in every way
  * {@link AUTHORITY_ENDS} lists, so a token before a query that holds a colon
  * and an at sign is still the secret (`https://token@host?next=a:b@c`), and
- * so is one that holds a backslash after a scheme that is not special.
+ * so is one that holds or starts with a backslash after a scheme that is not
+ * special ({@link authorityStarts}).
  * The authority of a URL with a scheme is read the same way, and after a
  * special scheme behind any number of slashes: there the token rule already
  * removes the text, and this reading adds the secret a parser takes from the
@@ -348,21 +349,34 @@ function authoritySpan(text: string, start: number, end: number, encodedAt: bool
  * of reads of the text, whatever it holds.
  */
 function authoritySpans(text: string): CredentialSpan[] {
+  const starts = authorityStarts(text);
+  return AUTHORITY_ENDS.flatMap((ends) => [true, false].flatMap((encodedAt) => segmentSpans(text, starts, ends, encodedAt)));
+}
+
+/**
+ * Every place an authority may start, in ascending order: behind a special
+ * scheme and its slashes, behind each run of two or more slashes or
+ * backslashes, and at a backslash that follows exactly two slashes. After a
+ * scheme that is not special a parser opens the authority behind those two
+ * slashes and reads the backslash as userinfo (`git://\token@host`), where
+ * after a special scheme it is one more slash to skip.
+ */
+function authorityStarts(text: string): number[] {
   const found = new Set<number>();
   // After a special scheme a parser reads an authority behind any number of slashes, none included.
   for (const scheme of text.matchAll(SPECIAL_SCHEME_COLON)) found.add(afterAuthoritySlashes(text, scheme.index + scheme[0].length));
   let index = 0;
   while (index < text.length) {
-    let slashes = 0;
-    while (isAuthoritySlash(text[index]) || (slashes > 0 && isDroppedByUrlParsers(text[index]))) {
-      if (isAuthoritySlash(text[index])) slashes += 1;
+    let run = "";
+    while (isAuthoritySlash(text[index]) || (run !== "" && isDroppedByUrlParsers(text[index]))) {
+      if (run === "//" && text[index] === "\\") found.add(index);
+      if (isAuthoritySlash(text[index]) && run.length < 3) run += text[index];
       index += 1;
     }
-    if (slashes >= 2) found.add(index);
+    if (run.length >= 2) found.add(index);
     index = indexOfNext(AUTHORITY_SLASH, text, index);
   }
-  const starts = [...found].sort((left, right) => left - right);
-  return AUTHORITY_ENDS.flatMap((ends) => [true, false].flatMap((encodedAt) => segmentSpans(text, starts, ends, encodedAt)));
+  return [...found].sort((left, right) => left - right);
 }
 
 /** A slash or backslash, as {@link isAuthoritySlash} reads one. */
@@ -445,16 +459,91 @@ function joinSpans(spans: readonly CredentialSpan[]): CredentialSpan[] {
  * everything a string held before its last at sign was removed; no
  * credential may reappear. A string that opens like a document but is not
  * read as one (it does not parse, or it lies at the depth bound) keeps one
- * span from its start to its last at sign, which is also what a second pass
- * over the redacted text finds. Any other string gets the token rule's spans
+ * span from its start to its last at sign ({@link unreadDocumentSpans}),
+ * which is also what a second pass over the redacted text finds. Any other
+ * string without an at sign has no span; with one it gets the token rule's spans
  * and the userinfo of every authority a parser reads after two slashes,
  * which the token rule alone cannot see without a scheme colon and cannot
  * register for a bare token before a host port.
  */
-function nestedStringSpans(text: string, valueStart: number): CredentialSpan[] {
-  if (!JSON_DOCUMENT_OPENER.test(text.slice(valueStart))) return joinSpans([...wholeTokenSpans(text), ...authoritySpans(text)]);
-  const at = Math.max(text.lastIndexOf("@"), lastEncodedAtIndex(text));
-  return [{ start: valueStart, secretStart: valueStart, end: at, secrets: [text.slice(valueStart, at)] }];
+function nestedStringSpans(text: string, valueStart: number, registering: boolean): CredentialSpan[] {
+  if (JSON_DOCUMENT_OPENER.test(text.slice(valueStart))) return unreadDocumentSpans(text, valueStart);
+  if (!AT_OR_ENCODED_AT.test(text)) return [];
+  const spans = joinSpans([...wholeTokenSpans(text), ...authoritySpans(text)]);
+  // Redaction needs where the spans lie; only the registry needs every spelling of their secrets.
+  return registering ? withParserSecrets(text.slice(valueStart), spans) : spans;
+}
+
+/**
+ * The one span of a string that opens like a JSON document and is not read
+ * as one: from its start to its last at sign. The document's own strings
+ * are not decoded here, so an at sign they spell as the JSON escape
+ * `\u0040` ends the span as a written one does, behind however many
+ * backslashes a document nested deeper doubles. No at sign, no span.
+ */
+function unreadDocumentSpans(text: string, valueStart: number): CredentialSpan[] {
+  const at = Math.max(text.lastIndexOf("@"), lastEncodedAtIndex(text), text.lastIndexOf("\\u0040"));
+  return at < 0 ? [] : [{ start: valueStart, secretStart: valueStart, end: at, secrets: [text.slice(valueStart, at)] }];
+}
+
+/**
+ * The bases a string is resolved against, as a URL parser resolves a
+ * reference. Against a special scheme an authority follows any run of
+ * slashes and backslashes; against any other it follows exactly two slashes,
+ * and a backslash behind them is userinfo. A string with a scheme of its own
+ * is read the same against both, except that a parser reads a special scheme
+ * equal to its base's as a relative reference, so the second base also gives
+ * every special scheme its absolute reading (`https:token@host`).
+ */
+const PARSER_BASES = ["https://base.invalid/", "git://base.invalid/"] as const;
+
+/** A secret percent-decoded, or as it stands when its escapes spell no text. */
+function percentDecoded(secret: string): string {
+  try {
+    return decodeURIComponent(secret);
+  } catch {
+    return secret;
+  }
+}
+
+/**
+ * The secret the platform's own URL parser reads from a string that is one
+ * URL or one reference: the password, or the username when there is none.
+ * Each is given as the parser reports it, which percent-encodes what the
+ * userinfo may not hold as written, and percent-decoded, which is the text
+ * itself.
+ */
+function parserSecrets(text: string): string[] {
+  return PARSER_BASES.flatMap((base) => {
+    const parsed = parsedReference(text, base);
+    const secret = parsed?.password || parsed?.username;
+    return secret ? [secret, percentDecoded(secret)] : [];
+  });
+}
+
+/** A string as the platform's URL parser reads it against a base, or undefined when it reads no URL. One parse. */
+function parsedReference(text: string, base: string): URL | undefined {
+  try {
+    return new URL(text, base);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The spans of a string, the first of which also registers what the
+ * platform's URL parser reads as the string's secret ({@link parserSecrets}).
+ * The readings above find the userinfo in the text as written; this one asks
+ * the parser that will send it, so what it reads from a whole string is
+ * registered by construction, however the string spells its scheme, slashes
+ * and userinfo. A string without a span has nothing to remove, and is not
+ * parsed; nor is any string while a token is only redacted, which needs the
+ * spans and not their secrets.
+ */
+function withParserSecrets(text: string, spans: CredentialSpan[]): CredentialSpan[] {
+  const [first, ...rest] = spans;
+  if (first === undefined) return spans;
+  return [{ ...first, secrets: [...first.secrets, ...parserSecrets(text)] }, ...rest];
 }
 
 /**
@@ -466,10 +555,10 @@ function nestedStringSpans(text: string, valueStart: number): CredentialSpan[] {
  * the rule idempotent. A secret written with an escape is registered as
  * decoded and as written, so an echo of either spelling is removed.
  */
-function jsonLiteralSpans(written: string, depth: number): CredentialSpan[] {
-  if (!written.includes("\\")) return tokenSpans(written, depth);
+function jsonLiteralSpans(written: string, depth: number, registering: boolean): CredentialSpan[] {
+  if (!written.includes("\\")) return tokenSpans(written, depth, registering);
   const { decoded, offsets } = decodeJsonLiteral(written);
-  return tokenSpans(decoded, depth).map(({ start, secretStart, end, secrets }): CredentialSpan => {
+  return tokenSpans(decoded, depth, registering).map(({ start, secretStart, end, secrets }): CredentialSpan => {
     const writtenSecret = written.slice(offsets[secretStart]!, offsets[end]!);
     return {
       start: offsets[start]!,
@@ -493,7 +582,7 @@ function jsonLiteralSpans(written: string, depth: number): CredentialSpan[] {
  * conservative reading, exactly as before, and so does a string nested more
  * than {@link JSON_DOCUMENT_DEPTH} documents deep, from its own start.
  */
-function tokenSpans(token: string, depth = 0): CredentialSpan[] {
+function tokenSpans(token: string, depth = 0, registering = false): CredentialSpan[] {
   // A JSON string can also spell the separator as a `\u` escape, which only the decoded reading sees.
   const separatorWritten = AT_OR_ENCODED_AT.test(token);
   if (!separatorWritten && !token.includes("\\u")) return [];
@@ -503,12 +592,12 @@ function tokenSpans(token: string, depth = 0): CredentialSpan[] {
   if (literals !== undefined) {
     return literals.flatMap(([literalStart, literalEnd]) => {
       const at = valueStart + literalStart;
-      return jsonLiteralSpans(value.slice(literalStart, literalEnd), depth + 1).map(({ start, secretStart, end, secrets }): CredentialSpan =>
+      return jsonLiteralSpans(value.slice(literalStart, literalEnd), depth + 1, registering).map(({ start, secretStart, end, secrets }): CredentialSpan =>
         ({ start: at + start, secretStart: at + secretStart, end: at + end, secrets }));
     });
   }
-  if (!separatorWritten) return [];
-  return depth === 0 ? wholeTokenSpans(token) : nestedStringSpans(token, valueStart);
+  if (depth > 0) return nestedStringSpans(token, valueStart, registering);
+  return separatorWritten ? wholeTokenSpans(token) : [];
 }
 
 /** Most passes one token is given to settle; every pass only removes text, so stopping early never reveals any. */
@@ -753,7 +842,7 @@ function invocationSecretSpellings(argv: readonly string[]): { carried: boolean;
   const unique = new Set<string>();
   let carried = false;
   for (const token of argv) {
-    for (const { secrets } of tokenSpans(token)) {
+    for (const { secrets } of tokenSpans(token, 0, true)) {
       carried = true;
       for (const secret of secrets) {
         for (const spelling of spanSpellings(secret)) unique.add(lowerPreservingLength(spelling));

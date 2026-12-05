@@ -360,6 +360,32 @@ describe("blocked mutation diagnostics (pm-gh1816)", () => {
     expect(codeReads).toBe(1);
     expect(readSecretGuardBlockedFindings(null)).toBeUndefined();
     expect(readSecretGuardBlockedFindings("mutation_secret_guard_blocked")).toBeUndefined();
+    // Only a record's own properties are read, so a value reads as its JSON text does.
+    const inheriting = (own: object, inherited: object): unknown => Object.assign(Object.create(inherited) as object, own);
+    const read = readSecretGuardBlockedFindings(blockedEnvelope);
+    expect(read?.finding_count).toBe(1);
+    const shaped: unknown[] = [
+      inheriting({ code: "invalid_argument_value" }, { context: blockedEnvelope }),
+      inheriting({}, blockedEnvelope),
+      inheriting({ code: blockedEnvelope.code }, { details: blockedEnvelope.details }),
+      { code: blockedEnvelope.code, details: inheriting({}, blockedEnvelope.details) },
+      { code: blockedEnvelope.code, details: { secret_guard: inheriting({}, blockedEnvelope.details.secret_guard) } },
+      envelope([inheriting({ location: "$" }, { rule: "github_token" })]),
+      inheriting({ isError: true }, { structuredContent: structured }),
+      // A list is no record, whatever properties it was given.
+      Object.assign([], blockedEnvelope),
+      { code: blockedEnvelope.code, details: Object.assign([], blockedEnvelope.details) },
+      envelope([Object.assign([], finding)]),
+    ];
+    for (const value of shaped) {
+      expect(readSecretGuardBlockedFindings(value)).toBeUndefined();
+      expect(readSecretGuardBlockedFindings(JSON.parse(JSON.stringify(value)))).toBeUndefined();
+    }
+    // An inherited marker is no marker either: the record's own fields decide.
+    for (const value of [inheriting(blockedEnvelope, { isError: false }), inheriting({ context: blockedEnvelope }, { code: "invalid_argument_value" })]) {
+      expect(readSecretGuardBlockedFindings(value)).toEqual(read);
+      expect(readSecretGuardBlockedFindings(JSON.parse(JSON.stringify(value)))).toEqual(read);
+    }
     // Another error is never asked for its details.
     const unavailable = { get details(): never { throw new Error("unavailable"); } };
     expect(readSecretGuardBlockedFindings({ code: "invalid_argument_value", ...Object.getOwnPropertyDescriptors(unavailable) })).toBeUndefined();
@@ -506,6 +532,8 @@ describe("parseSecretGuardLocation (pm-gh1816)", () => {
     ["a position far past any number", `$[key ${"9".repeat(400)}]`],
     ["trailing text", "$[key 0]x"],
     ["an unknown marker", "$<yaml>"],
+    ["a document entered twice with no step between", "$<json><json>"],
+    ["a document entered twice deeper down", "$[key 0]<json><json>[0]"],
     ["a non-string", 5 as unknown as string],
   ])("reads nothing from %s", (_label, location) => {
     expect(parseSecretGuardLocation(location)).toBeUndefined();

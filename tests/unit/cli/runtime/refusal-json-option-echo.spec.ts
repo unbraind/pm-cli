@@ -13,8 +13,13 @@ interface RefusalEnvelope {
   next_steps: string[];
 }
 
-/** Run the built CLI with the arguments exactly as typed and read the refusal it prints. */
+/**
+ * Run the built CLI with the arguments exactly as typed and read the refusal
+ * it prints. The echoed command line is asserted in POSIX quoting, so the
+ * dialect is pinned whatever the host or a developer's PM_COMMAND_SHELL says.
+ */
 function refuse(context: TempPmContext, args: string[]): { envelope: RefusalEnvelope; printed: string } {
+  context.env.PM_COMMAND_SHELL = "posix";
   const result = context.runCli(args, { preserveDefaultMutationOutput: true });
   expect(result.code).toBe(2);
   return { envelope: JSON.parse(result.stderr) as RefusalEnvelope, printed: `${result.stdout}${result.stderr}` };
@@ -46,6 +51,8 @@ describe("refusal echo of a JSON option value (pm-3f6rre)", () => {
       const text = context.runCli(inlineArgs, { preserveDefaultMutationOutput: true });
       expect(text.code).toBe(2);
       expect(`${text.stdout}${text.stderr}`).not.toContain("[redacted]");
+      // The text refusal echoes the whole inline argument too, in the pinned dialect's quoting.
+      expect(`${text.stdout}${text.stderr}`).toContain(`attempted_command: pm close pm-zzzz "${REASON}" ${JSON.stringify(`--gate-evidence=${EVIDENCE}`)} --dry-run`);
     });
   });
 
@@ -55,10 +62,10 @@ describe("refusal echo of a JSON option value (pm-3f6rre)", () => {
       const evidence = JSON.stringify({ note: "see @scope/pkg", url: `https://user:${secret}@host.invalid/x` });
       const { envelope, printed } = refuse(context, ["close", "pm-zzzz", REASON, "--gate-evidence", evidence, "--dry-run", "--json"]);
       expect(printed).not.toContain(secret);
-      // The other member and the host survive; only the userinfo is gone.
+      // The other member and the host survive whole. The token rule removes the userinfo alone; the free-text
+      // rule then reads the echoed value word by word, and the URL's opening quote and scheme go with it (pm-9arkag).
       const echoed = envelope.recovery.normalized_args.find((argument) => argument.startsWith("{"));
-      expect(echoed).toContain('"note":"see @scope/pkg"');
-      expect(echoed).toContain("[redacted]@host.invalid/x");
+      expect(echoed).toBe('{"note":"see @scope/pkg","url":[redacted]@host.invalid/x"}');
       expect(envelope.recovery.attempted_command).toContain(`"${REASON}"`);
       expect(envelope.next_steps[0]).toContain("URL credentials in this invocation were replaced");
     });
