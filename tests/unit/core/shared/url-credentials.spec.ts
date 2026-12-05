@@ -935,9 +935,8 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
       } catch {
         continue;
       }
-      const username = decodeURIComponent(parsed.username);
-      const password = decodeURIComponent(parsed.password);
-      if (password !== secret && !(username === secret && password === "")) continue;
+      const [first, second] = [parsed.username, parsed.password].map((part) => decodeURIComponent(part));
+      if (second !== secret && !(first === secret && second === "")) continue;
       read += 1;
       const token = pick(documents)(value);
       const echoed = echo([token], `echo ${secret} now`);
@@ -960,8 +959,8 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     const relative = JSON.stringify({ url: "//FixtureToken@demo.invalid?next=abc:def@tag" });
     expect(echo([relative], "echo FixtureToken now")).toBe("echo [redacted] now");
     // A password that holds a question mark is still read to the last at sign.
-    const password = JSON.stringify({ url: "https://user:Fixture?Pass@demo.invalid/x" });
-    expect(echo([password], "echo Fixture?Pass now")).toBe("echo [redacted] now");
+    const questionMarked = JSON.stringify({ url: "https://user:Fixture?Pass@demo.invalid/x" });
+    expect(echo([questionMarked], "echo Fixture?Pass now")).toBe("echo [redacted] now");
   });
 
   it("reads a special scheme through the tabs and line breaks a parser drops", () => {
