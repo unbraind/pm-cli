@@ -381,6 +381,22 @@ describe("blocked mutation diagnostics (pm-gh1816)", () => {
       expect(readSecretGuardBlockedFindings(value)).toBeUndefined();
       expect(readSecretGuardBlockedFindings(JSON.parse(JSON.stringify(value)))).toBeUndefined();
     }
+    // The exit code beside the context is a finite number, as JSON text can hold one.
+    for (const code of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const result = { isError: true, structuredContent: { ...structured, code } };
+      expect(readSecretGuardBlockedFindings(result)).toBeUndefined();
+      expect(readSecretGuardBlockedFindings(JSON.parse(JSON.stringify(result)))).toBeUndefined();
+      expect(readSecretGuardBlockedFindings(result.structuredContent)).toBeUndefined();
+    }
+    // The marker is asked for once: a value that answers its second lookup differently is still read by its first.
+    let lookups = 0;
+    const shifting = new Proxy({ isError: true, structuredContent: structured }, {
+      getOwnPropertyDescriptor: (target, key) => (key === "isError" && (lookups += 1) > 1 ? undefined : Reflect.getOwnPropertyDescriptor(target, key)),
+    });
+    expect(readSecretGuardBlockedFindings(shifting)).toEqual(read);
+    expect(lookups).toBe(1);
+    // An accessor without a getter holds nothing.
+    expect(readSecretGuardBlockedFindings(Object.defineProperty({ code: blockedEnvelope.code }, "details", { set: () => undefined, enumerable: true }))).toBeUndefined();
     // An inherited marker is no marker either: the record's own fields decide.
     for (const value of [inheriting(blockedEnvelope, { isError: false }), inheriting({ context: blockedEnvelope }, { code: "invalid_argument_value" })]) {
       expect(readSecretGuardBlockedFindings(value)).toEqual(read);
@@ -391,6 +407,15 @@ describe("blocked mutation diagnostics (pm-gh1816)", () => {
     expect(readSecretGuardBlockedFindings({ code: "invalid_argument_value", ...Object.getOwnPropertyDescriptors(unavailable) })).toBeUndefined();
     expect(readSecretGuardBlockedFindings(Object.defineProperties({ code: "invalid_argument_value" }, Object.getOwnPropertyDescriptors(unavailable)))).toBeUndefined();
     expect(readSecretGuardBlockedFindings({ context: Object.defineProperties({ code: "invalid_argument_value" }, Object.getOwnPropertyDescriptors(unavailable)) })).toBeUndefined();
+    // Counted, so a read the reader would swallow still shows: no details getter runs for another code.
+    let detailReads = 0;
+    const counted = (code: string) => Object.defineProperty({ code }, "details", { get: () => { detailReads += 1; return blockedEnvelope.details; }, enumerable: true });
+    expect(readSecretGuardBlockedFindings(counted("invalid_argument_value"))).toBeUndefined();
+    expect(readSecretGuardBlockedFindings({ context: counted("invalid_argument_value") })).toBeUndefined();
+    expect(readSecretGuardBlockedFindings({ isError: true, structuredContent: { code: 4, details: counted("invalid_argument_value") } })).toBeUndefined();
+    expect(detailReads).toBe(0);
+    expect(readSecretGuardBlockedFindings(counted(blockedEnvelope.code))).toEqual(readSecretGuardBlockedFindings(blockedEnvelope));
+    expect(detailReads).toBe(1);
     // A value that throws while it is read is no diagnostic, and the reader never throws in its place.
     const throwing = (key: string) => Object.defineProperty({}, key, { get: () => { throw new Error("unavailable"); }, enumerable: true });
     expect(readSecretGuardBlockedFindings(throwing("context"))).toBeUndefined();

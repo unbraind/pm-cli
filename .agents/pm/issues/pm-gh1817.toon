@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: defect,"gh:1817",mutation-guard,secret-guard
 created_at: "2026-12-04T21:49:45.394Z"
-updated_at: "2026-12-05T08:37:52.972Z"
+updated_at: "2026-12-05T10:21:29.190Z"
 closed_at: "2026-12-05T03:07:31.086Z"
 completed_at: "2026-12-05T03:07:31.086Z"
 author: "harness:claude-code"
@@ -43,7 +43,7 @@ close_reason: "The npm auth rule reads the member form in JSON text, decoded JSO
 contract_change:
   api: scanMutationSecrets and evaluateMutationGuard (rule npm_auth_token_assignment); SecretStructuredSpelling
   before: "The rule read only the flat npm config line, so a literal under the npm auth-token member in JSON text, in a JSON document inside a string or in a structured payload produced no finding unless its value matched another rule"
-  after: "The rule also reports a nonempty quoted literal directly under that member key in all three places; a registry prefix of up to 256 characters may precede the key word, and a key with such a prefix is judged exactly as the bare key is; SecretStructuredSpelling gains the optional scalar, minimumLiteralLength and keyPrefixBound properties that declare this"
+  after: "The rule also reports a nonempty quoted literal directly under that member key in all three places; a registry prefix of up to 256 characters may precede the key word, and a key with such a prefix is judged exactly as the bare key is; in text the key is matched as written, so a member name spelled with a JSON escape is not read (pm-f89x9c tracks that); SecretStructuredSpelling gains the optional scalar, minimumLiteralLength and keyPrefixBound properties that declare this"
   migrate: "A mutation that stores a literal under that member is now reported, and refused when secret_guard is block: store a run-time reference instead, or retry with force after review. An empty value and a run-time reference are not reported. Rule ids and the flat form are unchanged"
 escape_class: production_defect
 gate_evidence:

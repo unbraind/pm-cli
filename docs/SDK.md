@@ -3865,7 +3865,9 @@ such a URL has no scheme colon for the token rule to find: two or more
 slashes or backslashes, with the tabs and line breaks a URL parser drops,
 then everything before the last at sign of that authority. Text such as
 `// see docs @bob` therefore loses the words before the at sign, while
-`// @ts-expect-error` and `//registry.example/@scope/pkg` are kept. A URL
+`// @ts-expect-error` and `//registry.example/@scope/pkg` are kept: userinfo
+made only of white space, of any kind, holds no secret, although a parser
+reports it as a username. A URL
 with a scheme is redacted as when it is given alone, and its authority is
 read the same way for the registry (after `http`, `https`, `ws`, `wss` and
 `ftp` behind any number of slashes, the scheme read through the tabs and

@@ -1199,6 +1199,9 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     const few = lengths.map((length) => `https://u: ${"k".repeat(length)}${length}@h.invalid`);
     const text = `start  ${"k".repeat(7)}7 middle  ${"k".repeat(21)}21 end`;
     expect(echo(few, text)).toBe("start [redacted] middle [redacted] end");
+    // Those two are long enough for the fragment rule. A secret shorter than a fragment, with its blank, is found by the direct search alone.
+    expect(echo(few, "start  kk2 middle  kkk3 end")).toBe("start [redacted] middle [redacted] end");
+    expect(echo(few, "startkk2 middlekkk3 end")).toBe("startkk2 middlekkk3 end");
     expect(echo(few, "nothing registered here")).toBe("nothing registered here");
     // A group above the direct-search size is matched just the same.
     const many = Array.from({ length: 200 }, (_unused, index) => `https://u: ${String(index).padStart(4, "0")}@h.invalid`);

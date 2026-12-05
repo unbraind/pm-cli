@@ -105,12 +105,15 @@ describe("refusal credential redaction (pm-nhauur)", () => {
     cyclic.self = cyclic;
     const safe = redactGuidanceCredentials({ recovery: { normalized_args: shared, provided_fields: shared }, details: cyclic }) as unknown as {
       recovery: { normalized_args: string[]; provided_fields: string[] };
-      details: { value: string; self: unknown };
+      details: { value: string; self: { value: string; self: unknown } };
     };
     expect(safe.recovery.normalized_args).toEqual([SAFE_SOURCE]);
     expect(safe.recovery.provided_fields).toBe(safe.recovery.normalized_args);
     expect(safe.details.value).toBe(SAFE_SOURCE);
-    expect(safe.details.self).toBe(safe.details);
+    // Reached again through its own member the dictionary is no longer the details themselves, so that place
+    // has a copy of its own, and the cycle closes on it.
+    expect(safe.details.self.value).toBe(SAFE_SOURCE);
+    expect(safe.details.self.self).toBe(safe.details.self);
   });
 
   it("redacts credential-bearing dictionary keys and numbers colliding keys", () => {
@@ -179,6 +182,34 @@ describe("refusal credential redaction (pm-nhauur)", () => {
       const forged = { finding_count: 1, findings: [{ rule: "npm_auth_token_assignment", location: "$[12345678]" }], findings_omitted: 0 };
       const safe = redactGuidanceCredentials({ code: blockedCode, details: { secret_guard: forged } });
       expect(safe.details.secret_guard).toEqual({ finding_count: 1, findings: [{ rule: "[redacted]", location: "$[[redacted]]" }], findings_omitted: 0 });
+    });
+  });
+
+  it("redacts an object reached twice by the rules of each place it is read from", () => {
+    const blockedCode = ["mutation_secret_guard", "blocked"].join("_");
+    const guard = { finding_count: 1, findings: [{ rule: "npm_auth_token_assignment", location: "$[key 2]" }], findings_omitted: 0 };
+    // Whichever comes first, the diagnostics keep their names and the alias loses the one a secret spells.
+    for (const details of [{ alias: guard, secret_guard: guard }, { secret_guard: guard, alias: guard }]) {
+      runWithUrlCredentialInvocation(["https://u:location@localhost/x"], () => {
+        const safe = redactGuidanceCredentials({ code: blockedCode, details }) as unknown as { details: { alias: typeof guard; secret_guard: typeof guard } };
+        expect(safe.details.secret_guard).toEqual(guard);
+        expect(Object.keys(safe.details.alias.findings[0]!)).toEqual(["rule", "[redacted]"]);
+        expect(safe.details.alias).not.toBe(safe.details.secret_guard);
+      });
+    }
+    // A key the contract does not list is a producer key, and so is everything under it.
+    runWithUrlCredentialInvocation(["https://u:location@localhost/x"], () => {
+      const cyclic: Record<string, unknown> = { ...guard, extra: { location: 1, findings: [{ location: 2 }] } };
+      cyclic.self = cyclic;
+      const safe = redactGuidanceCredentials({ code: blockedCode, details: { secret_guard: cyclic } }) as unknown as {
+        details: { secret_guard: typeof guard & { extra: { findings: object[] }; self: { self: unknown; findings: object[] } } };
+      };
+      expect(safe.details.secret_guard.findings).toEqual(guard.findings);
+      expect(Object.keys(safe.details.secret_guard.extra)).toEqual(["[redacted]", "findings"]);
+      expect(Object.keys(safe.details.secret_guard.extra.findings[0]!)).toEqual(["[redacted]"]);
+      // Under the undeclared key the same object is a producer dictionary, and the cycle closes on that copy.
+      expect(Object.keys(safe.details.secret_guard.self.findings[0]!)).toEqual(["rule", "[redacted]"]);
+      expect(safe.details.secret_guard.self.self).toBe(safe.details.secret_guard.self);
     });
   });
 

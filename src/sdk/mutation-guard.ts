@@ -894,8 +894,19 @@ function readSecretGuardBlockedDetails(value: unknown): SecretGuardBlockedDetail
  * reads the same before and after it is written and parsed again.
  */
 function memberOf(value: unknown, key: string): unknown {
+  return ownMember(value, key)?.value;
+}
+
+/**
+ * One snapshot of a record's own property: whether it is there and what it
+ * holds, from a single lookup, so no value can answer the two differently.
+ * An accessor is called once; one without a getter holds nothing.
+ */
+function ownMember(value: unknown, key: string): { value: unknown } | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-  return Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : undefined;
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  if (descriptor === undefined) return undefined;
+  return { value: "value" in descriptor ? (descriptor.value as unknown) : (descriptor.get?.call(value) as unknown) };
 }
 
 /** A decoded record's own properties of these names, each read once ({@link memberOf}). */
@@ -905,11 +916,12 @@ function membersOf(value: unknown, keys: readonly string[]): unknown[] {
 
 /**
  * The context MCP structured content holds under `details`, beside its own
- * numeric exit `code`, with the context's code. The context is another
- * object than the content, so no value is read as both.
+ * numeric exit `code`, with the context's code. The exit code is a finite
+ * number, as JSON text can hold one. The context is another object than the
+ * content, so no value is read as both.
  */
 function structuredContext(content: unknown, code: unknown): { code: unknown; context: unknown } | undefined {
-  if (typeof code !== "number") return undefined;
+  if (!Number.isFinite(code)) return undefined;
   const context = memberOf(content, "details");
   return context === content ? undefined : { code: memberOf(context, "code"), context };
 }
@@ -929,9 +941,9 @@ function structuredContext(content: unknown, code: unknown): { code: unknown; co
  * asked for them.
  */
 function blockedErrorContext(error: unknown): { code: unknown; context: unknown } | undefined {
-  if (typeof error !== "object" || error === null || Array.isArray(error)) return undefined;
-  if (Object.hasOwn(error, "isError")) {
-    if (memberOf(error, "isError") !== true) return undefined;
+  const marker = ownMember(error, "isError");
+  if (marker !== undefined) {
+    if (marker.value !== true) return undefined;
     const content = memberOf(error, "structuredContent");
     return structuredContext(content, memberOf(content, "code"));
   }

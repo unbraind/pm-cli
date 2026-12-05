@@ -841,7 +841,7 @@ for the rest. `--json`, text and MCP refusals print it, and
 `readSecretGuardBlockedFindings(error)` reads it back from a caught error,
 from the CLI's parsed `--json` refusal (code and details at its top level)
 and from an MCP error result or its `structuredContent` (the same object
-under `details`, beside the numeric exit code). It reads only a record's own
+under `details`, beside the finite numeric exit code). It reads only a record's own
 properties, never inherited ones and never those of a list, so a value reads
 as its JSON text does. It chooses the envelope by
 its shape before it reads anything: a refusal's own string `code` is
@@ -859,7 +859,11 @@ entry is read. Anything else a decoded
 error carries is left behind, and a value that is not of this shape reads as
 `undefined`, as does any other error. When the CLI redacts producer details
 it keeps the field names of these diagnostics, so a URL credential in the
-same invocation cannot rename `location` or `secret_guard`. The values under
+same invocation cannot rename `location` or `secret_guard`. The names are
+kept under `details.secret_guard` and under its published fields only: a key
+the contract does not list is a producer key, with everything under it, and
+an object that is also reachable under another key is copied for each place
+and redacted by that place's rules. The values under
 those names are redacted like any other text: a rule id or a position that
 repeats a registered secret is removed, and the reader then returns
 `undefined` instead of a finding it cannot name. For a CLI
