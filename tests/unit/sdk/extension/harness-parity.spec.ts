@@ -4,6 +4,7 @@
  * command still receives the native command's options, and read-output
  * admission judges the result after a registered command-result override.
  */
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { activateExtensionForTest, runRegisteredCommandForTest } from "../../../../src/sdk/testing.js";
 import { suppressHostOutput } from "../../../../src/sdk/output.js";
@@ -118,9 +119,10 @@ describe("extension test harness parity with native dispatch", () => {
         // Native output hands the service the merged command options with the resolved encoding (Codex review round 5).
         const options = (context.payload as { options: { commandArgs: string[]; pmRoot?: string; command: string } }).options;
         // ...and the dispatch metadata native output passes: command, commandArgs, pmRoot (Codex review round 6),
-        // plus the portable workspace coordinates native dispatch resolves (Codex review round 7).
+        // plus the portable workspace coordinates native dispatch resolves (Codex review round 7). The root is
+        // the given path resolved as native dispatch resolves it, which on Windows carries the drive.
         return payload.format === "toon" && payload.command_options.resolvedOutputFormat === "toon" && payload.command_options.outputFormat === "toon" &&
-          options.command === "svc-toon" && options.commandArgs[0] === "arg-1" && options.pmRoot === "/tracker" &&
+          options.command === "svc-toon" && options.commandArgs[0] === "arg-1" && options.pmRoot === path.resolve("/tracker") &&
           typeof context.source_workspace_root === "string"
           ? { handled: true, result: { ok: true, rows: [] } }
           : { handled: false };

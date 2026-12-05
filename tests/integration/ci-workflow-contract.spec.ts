@@ -1312,6 +1312,23 @@ describe("GitHub workflow contract", () => {
     );
   });
 
+  it("native Windows cohort runs the package test harness and row selector specs whole (pm-p06vwx)", async () => {
+    const workflow = parse(await readFile(path.resolve(repoRoot, ".github/workflows/ci.yml"), "utf8")) as {
+      jobs: Record<string, { steps: Array<{ name?: string; if?: string; env?: Record<string, string>; run?: string; "continue-on-error"?: unknown }> }>;
+    };
+    const step = workflow.jobs["windows-regression-cohorts"].steps.find(
+      (candidate) => candidate.name === "Verify the package test harness and row selectors on Windows",
+    );
+    expect(step).toMatchObject({ if: "matrix.cohort == 'native'", env: { PM_RUN_TESTS_SKIP_BUILD: "1" } });
+    expect(step?.["continue-on-error"]).toBeUndefined();
+    // The files run whole: a name filter would let a new test with a POSIX-only expectation pass this cohort.
+    expect(step?.run).toBe(
+      "node scripts/run-tests.mjs test -- tests/unit/sdk/sdk-index.spec.ts tests/unit/sdk/extension/harness-parity.spec.ts tests/integration/read-row-selector.integration.spec.ts",
+    );
+    const existingTests = new Set(await glob("tests/**/*.spec.ts", { cwd: repoRoot }));
+    expect((step?.run?.match(/\btests\/[\w./-]+\.spec\.ts/g) ?? []).filter((selector) => !existingTests.has(selector))).toEqual([]);
+  });
+
   it("budgets the serial auto-release and exact-artifact acceptance workflows", async () => {
     const releaseWorkflow = parse(
       await readFile(

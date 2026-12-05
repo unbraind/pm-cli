@@ -8,15 +8,18 @@ import {
 import { attachReadOutputContracts } from "../../src/sdk/context-intent-contracts.js";
 import { reconcileReadRowContract } from "../../src/sdk/read-output-rows.js";
 
-/** Run a row contract's published jq selector over its envelope and return one line per selected row. */
+/**
+ * Run a row contract's published jq selector over its envelope and return one
+ * line per selected row. jq ends a line as its platform does, so a Windows
+ * build's carriage return is part of the line ending and not of the row.
+ */
 function selectRows(envelope: Record<string, unknown>, selector: string): string[] {
   return execFileSync("jq", ["-c", selector], {
     encoding: "utf8",
     input: JSON.stringify(envelope),
     windowsHide: true,
   })
-    .trim()
-    .split("\n")
+    .split(/\r?\n/u)
     .filter(Boolean);
 }
 

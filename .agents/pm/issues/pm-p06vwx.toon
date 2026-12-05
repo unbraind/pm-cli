@@ -1,0 +1,70 @@
+id: pm-p06vwx
+title: "Three specs assert POSIX-only spellings of a harness tracker root and of jq line endings, so two Windows nightly shards fail in four tests"
+description: "Measured 2026-12-05 on scheduled Nightly Validation run 47522999431 (commit 2e25412, the 2026.12.5 cut). Two Windows Node 24 shards failed in four tests; every other leg passed. No product defect and no runner outage.\n\n1. tests/unit/sdk/sdk-index.spec.ts, two tests (invokes a registered command handler and returns its result for package tests; invokes a registered importer by name and returns its handler result for package tests). They pass a tracker root spelled as an absolute POSIX path and expect the handler to receive the same string. The harness resolves the root once as native dispatch does, so on Windows the handler receives the drive-qualified path.\n\n2. tests/unit/sdk/extension/harness-parity.spec.ts (honours an explicit output encoding when it runs output_format before admission). Its output_format service answers only when the root equals the POSIX spelling, so on Windows the service declines and the command's own result then fails read-output admission with extension_read_output_invalid.\n\n3. tests/integration/read-row-selector.integration.spec.ts (reconciles an index path to a selector that walks it as pagination does). The helper splits the output of the real jq on a line feed. jq on Windows ends a line with a carriage return and a line feed, so every row but the last keeps a carriage return.\n\nWhy it escaped: the per-PR Windows regression cohort pins spec files by class, and none of these three files was in it; the full Windows suite runs only in the nightly. The nightly of 2026-12-04 ran on the 2026.12.3 cut, before the change that added these assertions.\n\nGitHub alert issues 1820 (shard 2/4) and 1821 (shard 1/4). The third red job of the run, Require every native partition, failed only because these two legs did."
+type: Issue
+status: closed
+priority: 1
+tags[4]: "area:ci",nightly,"platform:windows",tests
+created_at: "2026-12-05T13:51:09.902Z"
+updated_at: "2026-12-05T14:30:56.231Z"
+closed_at: "2026-12-05T14:30:55.356Z"
+completed_at: "2026-12-05T14:30:55.356Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: "The three specs compare against the root resolved as native dispatch resolves it and split jq output on either line ending; With a stand-in jq that ends lines as Windows does, the old helper reproduces the nightly assertion on Linux and the fixed helper passes; The per-PR Windows regression cohort runs the three spec files and the workflow contract spec pins them; A dispatch of Nightly Validation on the fix branch passes all four Windows shards"
+parent: pm-doxj
+risk: low
+confidence: high
+severity: medium
+environment: "windows-latest, Node 24, GitHub Actions scheduled Nightly Validation"
+resolution: "The two SDK entrypoint tests and the harness parity test compare against the given tracker root resolved with the platform path module, which is what the harness hands a handler, and the row selector helper splits jq output on a line feed with an optional carriage return before it. The native per-PR Windows regression cohort runs the three spec files whole, and the workflow contract spec pins the step, its condition and its exact command."
+expected_result: "The three specs pass on every platform: they compare against the tracker root as the harness resolves it and read jq output with either line ending, and the per-PR Windows cohort runs them"
+actual_result: Nightly Validation dispatched on the fix branch (run 47529079520) passed all 16 jobs including the four Windows Node 24 shards; with a stand-in jq that ends lines as Windows does the old helper fails with the nightly assertion on Linux and the fixed helper passes; the linked test commands pass
+dependencies[7]{id,kind,created_at,author,source_kind,author_source}:
+  pm-2zjs0g,related,"2026-12-05T13:51:09.902Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1814,discovered_from,"2026-12-05T13:51:09.902Z","harness:claude-code","cli:create:dep",detected
+  pm-obaoqg,related,"2026-12-05T13:51:09.902Z","harness:claude-code","cli:create:dep",detected
+  pm-3f6rre,related,"2026-12-05T13:53:55.972Z","harness:claude-code","cli:update:dep",detected
+  pm-f89x9c,related,"2026-12-05T13:53:58.147Z","harness:claude-code","cli:update:dep",detected
+  pm-9arkag,related,"2026-12-05T13:54:00.300Z","harness:claude-code","cli:update:dep",detected
+  pm-gh1817,related,"2026-12-05T13:54:02.070Z","harness:claude-code","cli:update:dep",detected
+comments[2]{created_at,author,text}:
+  "2026-12-05T14:09:00.964Z","harness:claude-code","Fix and local evidence (2026-12-05).\n\nSpecs: the two SDK entrypoint tests and the harness parity test compare against the given root resolved with the platform path module, which is what the harness hands a handler; the jq helper splits on a line feed with an optional carriage return before it.\n\nNegative control on Linux for the line endings: a stand-in jq that pipes the real one through a filter adding a carriage return to every line. With it the helper from main fails with the nightly's own assertion (the first row keeps its carriage return) and the fixed helper passes 3 of 3. The root comparison has no Linux control, since the platform path module resolves an absolute POSIX path to itself there; its evidence is the Windows runner, before and after.\n\nGate: the per-PR Windows regression cohort (native) gains one step that runs the three spec files whole, and the workflow contract spec pins the step, its condition and its exact command, so a name filter or a dropped file fails on every platform. The native cohort took between 329 and 574 seconds of its 720 second limit over the last seven green runs; the three files take about five seconds on Linux.\n\nAlso in this change, recorded on their own items: the free-text gate for an escape of an escape (pm-3f6rre, pm-9arkag) and the quoted npmrc key reading (pm-f89x9c, pm-gh1817).\n\nLocal checks: typecheck and eslint clean; 2,366 tests across the shared, telemetry, CLI runtime, SDK security, SDK entrypoint, extension and the two integration specs pass; static gate steps 1 to 28 and 31 to 33 pass, each run on its own. Not run locally: full coverage, the mutation step and the two timing benchmarks, which exceed their budgets on this host under load for the previous build as well; hosted CI runs them.\n"
+  "2026-12-05T14:30:44.790Z","harness:claude-code","Hosted evidence (2026-12-05), on the branch head that carries the fix.\n\n- Nightly Validation dispatched on the fix branch, run 47529079520: all 16 jobs passed, including the four Windows Node 24 shards (1/4 in 647 s, 2/4 in 565 s, 3/4 in 725 s, 4/4 in 667 s), both macOS shards and every Ubuntu leg. The scheduled run 47522999431 on the release cut is the control: shards 1/4 and 2/4 failed there in exactly the four tests fixed here.\n- A review of the same head reported nothing in its two highest severities and one record gap, closed since: the item had no runnable verification. Two linked test commands are registered and were run through the tracker, both passed.\n\nThe alert step of the nightly fires only on a scheduled run, so the dispatch opened no issue. GitHub alert issues 1820 and 1821 get the link to this item and this run.\n"
+files[10]{path,scope,note}:
+  .github/workflows/ci.yml,project,native Windows cohort runs the three spec files
+  docs/CONFIGURATION.md,project,free-text escape escaped once more per document
+  docs/MUTATION_INTEGRITY.md,project,quoted key read before either separator
+  src/core/shared/url-credentials.ts,project,free-text rule asks for the token rule's own sign
+  tests/integration/ci-workflow-contract.spec.ts,project,pins the cohort step and its three whole files
+  tests/integration/read-row-selector.integration.spec.ts,project,jq helper splits on either line ending
+  tests/unit/core/shared/url-credentials.spec.ts,project,nested escape case with the platform parser as the oracle
+  tests/unit/sdk/extension/harness-parity.spec.ts,project,output_format service compares against the natively resolved root
+  tests/unit/sdk/sdk-index.spec.ts,project,two harness tests compare against the natively resolved root
+  tests/unit/sdk/security/secret-guard-npm-auth-members.spec.ts,project,"quoted npmrc key before an equals sign, with paired controls"
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/sdk/sdk-index.spec.ts tests/unit/sdk/extension/harness-parity.spec.ts tests/integration/read-row-selector.integration.spec.ts,project,"harness:claude-code","2026-12-05T14:15:56.846Z",local_mutation,fix/windows-harness-spec-portability
+  node scripts/run-tests.mjs test tests/unit/core/shared/url-credentials.spec.ts tests/unit/sdk/security/secret-guard-npm-auth-members.spec.ts tests/integration/ci-workflow-contract.spec.ts,project,"harness:claude-code","2026-12-05T14:15:57.478Z",local_mutation,fix/windows-harness-spec-portability
+test_runs[1]:
+  - run_id: test-local-mxahx5z6-rctwi6
+    kind: test
+    status: passed
+    started_at: "2026-12-05T14:16:06.702Z"
+    finished_at: "2026-12-05T14:16:29.826Z"
+    recorded_at: "2026-12-05T14:16:29.826Z"
+    passed: 2
+    failed: 0
+    skipped: 0
+    executions[2]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test tests/unit/sdk/sdk-index.spec.ts tests/unit/sdk/extension/harness-parity.spec.ts tests/integration/read-row-selector.integration.spec.ts,schema,schema,source,local_source_ref
+      node scripts/run-tests.mjs test tests/unit/core/shared/url-credentials.spec.ts tests/unit/sdk/security/secret-guard-npm-auth-members.spec.ts tests/integration/ci-workflow-contract.spec.ts,schema,schema,source,local_source_ref
+close_reason: Three specs made portable to Windows and added to the per-PR Windows cohort
+escape_class: nightly_regression
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-p06vwx
+  gate_id: windows-regression-cohorts
+  negative_control: "With a stand-in jq on PATH that ends every line with a carriage return and a line feed, the row selector spec from main fails on Linux with the nightly assertion (the first row keeps its carriage return) and the fixed spec passes 3 of 3; for the tracker root, the scheduled nightly run 47522999431 failed the three root assertions on Windows and the dispatched run 47529079520 on the fix passed all four Windows shards"
+  local_checks[3]: "PATH=<stand-in jq dir>:PATH node scripts/run-tests.mjs test tests/integration/read-row-selector.integration.spec.ts",node scripts/run-tests.mjs test tests/unit/sdk/sdk-index.spec.ts tests/unit/sdk/extension/harness-parity.spec.ts tests/integration/read-row-selector.integration.spec.ts,node scripts/run-tests.mjs test tests/integration/ci-workflow-contract.spec.ts
+  hosted_checks[4]: "Nightly (windows-latest, Node 24, shard 1/4)","Nightly (windows-latest, Node 24, shard 2/4)","Windows regression cohort (native 1/1, Node 24)",Gates (static)
+body: ""

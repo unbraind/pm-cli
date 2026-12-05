@@ -483,7 +483,8 @@ sentence a URL also ends at white space, so a token before a host is found
 on its own when a colon and a later at sign follow it. Userinfo made only of
 white space holds no secret and is kept (`// @ts-expect-error`). In free
 text a word that is a JSON document is read the same way, also when its
-only at sign is spelled as a JSON escape. The cost is that text between two slashes and a later at sign reads as
+only at sign is spelled as a JSON escape, escaped once more for each
+document it lies in. The cost is that text between two slashes and a later at sign reads as
 possible userinfo (`// see docs @bob`). A nested string that opens like a
 document but is not read as one, because it does not parse or lies deeper
 than four, keeps one span from its start to its last at sign, written or

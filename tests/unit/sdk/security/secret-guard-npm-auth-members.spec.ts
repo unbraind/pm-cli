@@ -141,6 +141,26 @@ describe("npm_auth_token_assignment under a JSON member key (pm-gh1817)", () => 
     expect(reports(`${KEY}: x`)).toBe(false);
   });
 
+  it("reads a quoted key before an equals sign, as an npmrc line may quote it", () => {
+    // npm's own reader unquotes a key, so these lines assign the same key as the flat form does. The flat
+    // pattern needs the separator directly after the key word and never matched them; the member reading
+    // takes either separator after a quoted key, and judges the quoted value as it does under a JSON member.
+    const quoted = (value: string, quote = '"', gap = "") => `${quote}${KEY}${quote}${gap}=${gap}${value}`;
+    const legacy = /_authToken\s*=\s*\S+/g;
+    for (const [text, expected] of [
+      [quoted('"x"'), true],
+      [quoted('"x"', '"', " "), true],
+      [quoted("'x'", "'"), true],
+      [quoted('""'), false],
+      [quoted(`"${REFERENCE}"`), false],
+      // An unquoted value after a quoted key is not read by either pattern (pm-f89x9c).
+      [quoted("x"), false],
+    ] as const) {
+      expect(reports(text), text).toBe(expected);
+      expect([...text.matchAll(legacy)], text).toEqual([]);
+    }
+  });
+
   it("keeps the flat assignment exactly as the flat pattern always read it", () => {
     const legacy = /_authToken\s*=\s*\S+/g;
     expect(npmRule.regex.source).toBe(legacy.source);
