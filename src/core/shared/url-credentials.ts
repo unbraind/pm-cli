@@ -155,15 +155,46 @@ const INLINE_OPTION_PREFIX = /^-{1,2}[A-Za-z0-9][A-Za-z0-9_-]*=/u;
 const JSON_CONTROL_ESCAPES: Readonly<Record<string, string>> = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
 
 /**
+ * A member name of this many code units or more is not read. JSON.parse
+ * interns the names it builds and V8 hashes a long string by its length
+ * alone, so many long names of one length would each be compared with every
+ * earlier one.
+ */
+const LONG_JSON_NAME = 1_024;
+
+/**
+ * Whether a text holds a double-quoted run of LONG_JSON_NAME code units or
+ * more that a colon follows, which in a JSON document is a member name. Runs
+ * are read as a JSON tokenizer reads a valid text: a quote opens or closes
+ * one, and a backslash escapes the next code unit. One read of the text,
+ * whether or not it is JSON.
+ */
+function holdsLongJsonName(text: string, from: number): boolean {
+  let open = text.indexOf("\"", from);
+  while (open >= 0) {
+    let close = open + 1;
+    while (close < text.length && text[close] !== "\"") close += text[close] === "\\" ? 2 : 1;
+    let next = close + 1;
+    if (close - open > LONG_JSON_NAME) {
+      while (text[next] === " " || text[next] === "\t" || text[next] === "\n" || text[next] === "\r") next += 1;
+      if (text[next] === ":") return true;
+    }
+    open = text.indexOf("\"", next);
+  }
+  return false;
+}
+
+/**
  * Where each string literal of a JSON document starts and ends (exclusive of
  * its quotes), keys included, or undefined when the text is not one whole JSON
  * object or array. A parse that fails for any reason, a nesting too deep to
- * parse included, reads as not a document, so the token keeps its one
- * conservative span.
+ * parse included, reads as not a document, and so does a text with a member
+ * name too long to parse in linear time ({@link LONG_JSON_NAME}): the token
+ * then keeps its one conservative span.
  */
 function jsonStringLiterals(text: string): Span[] | undefined {
   const opener = /^[ \t\n\r]*[[{]/u.exec(text);
-  if (opener === null) return undefined;
+  if (opener === null || holdsLongJsonName(text, opener[0].length)) return undefined;
   try {
     JSON.parse(text);
   } catch {
@@ -222,6 +253,13 @@ const JSON_DOCUMENT_DEPTH = 4;
 /** Text that opens a JSON object or array, whether or not it then parses as one. */
 const JSON_DOCUMENT_OPENER = /^[ \t\n\r]*[[{]/u;
 
+/**
+ * The colon of a special scheme (`http`, `https`, `ws`, `wss`, `ftp`). A URL
+ * parser reads an authority after it whether two slashes follow, one, or none
+ * (`https:/token@host`, `https:token@host`).
+ */
+const SPECIAL_SCHEME_COLON = /(?<![A-Za-z0-9+.-])(?:https?|wss?|ftp):/giu;
+
 /** A slash as a URL parser reads one before an authority: `/`, or `\` in a special scheme. */
 function isAuthoritySlash(character: string | undefined): boolean {
   return character === "/" || character === "\\";
@@ -264,15 +302,18 @@ function authoritySpan(text: string, start: number, end: number): CredentialSpan
  * further slashes, so `//<tab>token@host`, `///token@host` and a run after
  * leading blanks are all read here. The authority ends at the next slash;
  * `?` and `#` do not end it, as some parsers read userinfo across them.
- * The authority of a URL with a scheme is read the same way: there the token
- * rule already removes the text, and this reading adds the secret a parser
- * takes from the authority, which the token rule misses for a bare token
- * before a host port (`https://token@host:8443/path@tag`). The whole-document
- * reading registered that token, so an echo of it must stay removed. One
- * read of the text, whatever it holds.
+ * The authority of a URL with a scheme is read the same way, and after a
+ * special scheme behind any number of slashes: there the token rule already
+ * removes the text, and this reading adds the secret a parser takes from the
+ * authority, which the token rule misses for a bare token before a host port
+ * (`https://token@host:8443/path@tag`). The whole-document reading
+ * registered that token, so an echo of it must stay removed. Two reads of
+ * the text, whatever it holds.
  */
 function authoritySpans(text: string): CredentialSpan[] {
-  const spans: CredentialSpan[] = [];
+  const starts = new Set<number>();
+  // After a special scheme a parser reads an authority behind any number of slashes, none included.
+  for (const scheme of text.matchAll(SPECIAL_SCHEME_COLON)) starts.add(afterAuthoritySlashes(text, scheme.index + scheme[0].length));
   let index = 0;
   while (index < text.length) {
     let slashes = 0;
@@ -280,31 +321,46 @@ function authoritySpans(text: string): CredentialSpan[] {
       if (isAuthoritySlash(text[index])) slashes += 1;
       index += 1;
     }
-    const start = index;
-    while (index < text.length && !isAuthoritySlash(text[index])) index += 1;
-    const span = slashes >= 2 ? authoritySpan(text, start, index) : undefined;
+    if (slashes >= 2) starts.add(index);
+    index = authorityEnd(text, index);
+  }
+  const spans: CredentialSpan[] = [];
+  for (const start of starts) {
+    const span = authoritySpan(text, start, authorityEnd(text, start));
     if (span) spans.push(span);
   }
   return spans;
 }
 
+/** Where an authority that starts at `start` ends: at the next slash, or at the end of the text. */
+function authorityEnd(text: string, start: number): number {
+  let end = start;
+  while (end < text.length && !isAuthoritySlash(text[end])) end += 1;
+  return end;
+}
+
+/** The first position at or after `index` that is no slash and no tab or line break a parser drops. */
+function afterAuthoritySlashes(text: string, index: number): number {
+  let start = index;
+  while (isAuthoritySlash(text[start]) || isDroppedByUrlParsers(text[start])) start += 1;
+  return start;
+}
+
 /** Spans in ascending order, with spans that overlap joined into one that registers the secrets of each. */
 function joinSpans(spans: readonly CredentialSpan[]): CredentialSpan[] {
-  const joined: CredentialSpan[] = [];
+  // The span being joined collects its secrets in place, so one wide span over many others stays linear.
+  const joined: Array<{ start: number; secretStart: number; end: number; secrets: string[] }> = [];
   for (const span of [...spans].sort((left, right) => left.start - right.start)) {
     const last = joined.at(-1);
     if (last === undefined || span.start >= last.end) {
-      joined.push(span);
+      joined.push({ ...span, secrets: [...span.secrets] });
       continue;
     }
-    joined[joined.length - 1] = {
-      start: last.start,
-      secretStart: Math.min(last.secretStart, span.secretStart),
-      end: Math.max(last.end, span.end),
-      secrets: [...new Set([...last.secrets, ...span.secrets])],
-    };
+    last.secretStart = Math.min(last.secretStart, span.secretStart);
+    last.end = Math.max(last.end, span.end);
+    last.secrets.push(...span.secrets);
   }
-  return joined;
+  return joined.map((span): CredentialSpan => ({ ...span, secrets: [...new Set(span.secrets)] }));
 }
 
 /**
@@ -380,6 +436,9 @@ function tokenSpans(token: string, depth = 0): CredentialSpan[] {
   return depth === 0 ? wholeTokenSpans(token) : nestedStringSpans(token, valueStart);
 }
 
+/** Most passes one token is given to settle; every pass only removes text, so stopping early never reveals any. */
+const REDACTION_PASSES = 4;
+
 /**
  * Remove every span of one token that could be URL userinfo. Any URL a parser
  * accepts has a `:` after its scheme, and userinfo always ends at an `@`, so
@@ -395,10 +454,20 @@ function tokenSpans(token: string, depth = 0): CredentialSpan[] {
  * {@link tokenSpans}). The remaining cost is deliberate: prose such as `Reminder: ping @bob`
  * or `alias@npm:@scope/pkg@1.0.0` is treated as possible userinfo. Such a
  * token is redacted in refusal output, and its invocation's refusals withhold
- * executable retries. The rule is idempotent.
+ * executable retries. The rule is idempotent: it is applied until the token
+ * no longer changes.
  */
 export function redactUrlCredentialsInToken(token: string): string {
-  return replaceSpans(token, tokenSpans(token).map(({ start, end }): Span => [start, end]));
+  // Inside a JSON document a replaced span can take the slash that ended an authority with it, so a
+  // further pass would read on into the host. The passes repeat until the text is stable, which is what
+  // makes the rule idempotent there too; each pass only removes text, and a token settles in two or three.
+  let current = token;
+  for (let pass = 0; pass < REDACTION_PASSES; pass += 1) {
+    const next = replaceSpans(current, tokenSpans(current).map(({ start, end }): Span => [start, end]));
+    if (next === current) break;
+    current = next;
+  }
+  return current;
 }
 
 /** The text with each of its ascending spans replaced by the placeholder. */

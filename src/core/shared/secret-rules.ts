@@ -1419,7 +1419,7 @@ function* yamlNodes(yaml: YamlParser, root: unknown): Generator<unknown> {
  * string token in place of another leaves JSON validity unchanged, duplicate
  * names included.
  */
-function parsesAsJson(text: string): boolean {
+export function parsesAsJson(text: string): boolean {
   const shrunk = shrinkLongStrings(text);
   return shrunk !== undefined && parsesWhole(shrunk);
 }

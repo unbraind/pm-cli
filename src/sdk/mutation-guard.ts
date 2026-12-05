@@ -11,6 +11,7 @@ import {
   findSecretRuleMatches,
   isNumericMetadataKey,
   keepSecretMatchDecodedSource,
+  parsesAsJson,
   secretMatchDecodedSource,
   structuredKeyShape,
   type SecretNormalizationKind,
@@ -491,13 +492,8 @@ function isJsonBlank(code: number): boolean {
 function holdsJsonDocument(text: string): boolean {
   let start = 0;
   while (start < text.length && isJsonBlank(text.charCodeAt(start))) start += 1;
-  if (text[start] !== "{" && text[start] !== "[") return false;
-  try {
-    JSON.parse(text);
-    return true;
-  } catch {
-    return false;
-  }
+  // Validity alone is needed, and the shared check stays linear over many long keys of one length.
+  return (text[start] === "{" || text[start] === "[") && parsesAsJson(text);
 }
 
 /** The index after the JSON string literal that opens at `start`; the text is valid JSON, so the literal closes. */
@@ -807,6 +803,9 @@ function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+/** Most findings a decoded error is read for: far above what any host writes, so a later host may raise its own limit. */
+const BLOCKED_FINDINGS_READ_LIMIT = 256;
+
 /** Every rule id a finding may name. */
 const SECRET_GUARD_RULE_IDS: ReadonlySet<string> = new Set(SECRET_RULES.map((rule) => rule.mutationRule));
 /** Every transformation a finding's provenance may name. */
@@ -843,13 +842,16 @@ function readBlockedFinding(value: unknown): SecretGuardBlockedFinding | undefin
 /**
  * The entries of a decoded list, each read exactly once into a fresh list, or
  * undefined when the value is no list or one of its positions holds no plain
- * value (a hole or an accessor). What is validated is then what is returned,
- * whatever the list's own iterator or getters would answer on a second read.
+ * value (a hole or an accessor), or it is longer than `limit`. What is
+ * validated is then what is returned, whatever the list's own iterator or
+ * getters would answer on a second read.
  */
-function listEntries(value: unknown): unknown[] | undefined {
+function listEntries(value: unknown, limit: number): unknown[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const entries: unknown[] = [];
   const { length } = value;
+  // A list longer than any published one is refused before a single entry is read.
+  if (length > limit) return undefined;
   for (let index = 0; index < length; index += 1) {
     const entry = Object.getOwnPropertyDescriptor(value, index);
     if (entry === undefined || !("value" in entry)) return undefined;
@@ -860,7 +862,7 @@ function listEntries(value: unknown): unknown[] | undefined {
 
 /** A decoded provenance list copied when every entry is a known transformation, else null. */
 function readNormalizationKinds(value: unknown): SecretNormalizationKind[] | null {
-  const kinds = listEntries(value);
+  const kinds = listEntries(value, NORMALIZATION_KINDS.size);
   if (kinds === undefined || !kinds.every((kind) => typeof kind === "string" && NORMALIZATION_KINDS.has(kind))) return null;
   return kinds as SecretNormalizationKind[];
 }
@@ -875,16 +877,16 @@ function readNormalizationKinds(value: unknown): SecretNormalizationKind[] | nul
 function readSecretGuardBlockedDetails(value: unknown): SecretGuardBlockedDetails | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const { finding_count: count, findings: decoded, findings_omitted: omitted } = value as Record<string, unknown>;
-  const listed = listEntries(decoded);
-  if (!isCount(count) || !isCount(omitted) || listed === undefined) return undefined;
+  const listed = listEntries(decoded, BLOCKED_FINDINGS_READ_LIMIT);
+  // The counts are settled against the list's length before any finding is rebuilt.
+  if (!isCount(count) || !isCount(omitted) || listed === undefined || listed.length + omitted !== count) return undefined;
   const findings: SecretGuardBlockedFinding[] = [];
   for (const entry of listed) {
     const finding = readBlockedFinding(entry);
     if (finding === undefined) return undefined;
     findings.push(finding);
   }
-  // The count is checked against the findings that were copied, not against a length read earlier.
-  return findings.length + omitted === count ? { finding_count: count, findings, findings_omitted: omitted } : undefined;
+  return { finding_count: count, findings, findings_omitted: omitted };
 }
 
 /** A decoded value's own property, read only from an object. */
@@ -893,21 +895,26 @@ function memberOf(value: unknown, key: string): unknown {
 }
 
 /**
- * The one error context a value carries, chosen by the value's own shape
- * before anything is read from it. A thrown error holds it as `context`. The
- * CLI's refusal is the context itself and is told by its string `code`, which
- * is then authoritative: producer details that repeat the blocked code under
- * another refusal are never read as a context. MCP structured content holds
- * the context under `details` beside a numeric exit `code`, and an MCP result
- * holds that content only when it is an error.
+ * The code and details of the one error context a value carries, each read
+ * exactly once, chosen by the value's own shape before anything else is
+ * read. A thrown error holds the context as `context`. An MCP result is
+ * read only when it is an error, and then only through its structured
+ * content. MCP structured content holds the context under `details` beside a
+ * numeric exit `code`. The CLI's refusal is the context itself and is told by
+ * its string `code`, which is then authoritative: producer details that
+ * repeat the blocked code under another refusal are never read as a context.
  */
-function blockedErrorContext(error: unknown): unknown {
-  const context = memberOf(error, "context");
-  if (context !== undefined) return context;
-  const content = memberOf(error, "isError") === true ? memberOf(error, "structuredContent") : error;
+function blockedErrorContext(error: unknown): { code: unknown; details: unknown } | undefined {
+  const thrown = memberOf(error, "context");
+  if (thrown !== undefined) return { code: memberOf(thrown, "code"), details: memberOf(thrown, "details") };
+  const result = memberOf(error, "isError") === true;
+  const content = result ? memberOf(error, "structuredContent") : error;
   const code = memberOf(content, "code");
-  if (typeof code === "string") return content;
-  return typeof code === "number" ? memberOf(content, "details") : undefined;
+  if (typeof code === "number") {
+    const context = memberOf(content, "details");
+    return { code: memberOf(context, "code"), details: memberOf(context, "details") };
+  }
+  return typeof code === "string" && !result ? { code, details: memberOf(content, "details") } : undefined;
 }
 
 /**
@@ -925,8 +932,8 @@ function blockedErrorContext(error: unknown): unknown {
  */
 export function readSecretGuardBlockedFindings(error: unknown): SecretGuardBlockedDetails | undefined {
   const context = blockedErrorContext(error);
-  if (memberOf(context, "code") !== SECRET_GUARD_BLOCKED_CODE) return undefined;
-  return readSecretGuardBlockedDetails(memberOf(memberOf(context, "details"), "secret_guard"));
+  if (context?.code !== SECRET_GUARD_BLOCKED_CODE) return undefined;
+  return readSecretGuardBlockedDetails(memberOf(context.details, "secret_guard"));
 }
 
 /** One segment of a location after its root: a positional member, an array index or a JSON document. */

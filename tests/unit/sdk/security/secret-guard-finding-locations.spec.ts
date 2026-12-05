@@ -340,6 +340,32 @@ describe("blocked mutation diagnostics (pm-gh1816)", () => {
     expect(readSecretGuardBlockedFindings({ result: null, details: blockedEnvelope })).toBeUndefined();
     // A thrown error's context is the only context it has.
     expect(readSecretGuardBlockedFindings({ context: { code: "invalid_argument_value" }, ...blockedEnvelope })).toBeUndefined();
+    // Structured content holds a numeric code, so a CLI refusal placed there is no MCP error.
+    expect(readSecretGuardBlockedFindings({ isError: true, structuredContent: blockedEnvelope })).toBeUndefined();
+    // The code that chooses the envelope is the code that is checked: it is read once.
+    let reads = 0;
+    const flipping = { ...blockedEnvelope, get code() { return (reads += 1) === 1 ? "invalid_argument_value" : blockedEnvelope.code; } };
+    expect(readSecretGuardBlockedFindings(flipping)).toBeUndefined();
+    expect(reads).toBe(1);
+    reads = 1;
+    expect(readSecretGuardBlockedFindings(flipping)?.findings).toEqual([finding]);
+    expect(reads).toBe(2);
+  });
+
+  it("refuses a list longer than any published one before reading an entry", () => {
+    const finding = { rule: "github_token", location: "$" };
+    let reads = 0;
+    const long = new Proxy(Array.from({ length: 200_000 }, () => null), { getOwnPropertyDescriptor: (target, key) => { reads += 1; return Reflect.getOwnPropertyDescriptor(target, key); } });
+    expect(readSecretGuardBlockedFindings(envelope(long as unknown[], 0, 0))).toBeUndefined();
+    expect(reads).toBe(0);
+    // Counts that cannot hold are settled before any finding is rebuilt.
+    expect(readSecretGuardBlockedFindings(envelope([null, null], 0, 0))).toBeUndefined();
+    // The reader's own bound is far above what a host writes.
+    expect(readSecretGuardBlockedFindings(envelope(Array.from({ length: 256 }, () => finding)))?.finding_count).toBe(256);
+    expect(readSecretGuardBlockedFindings(envelope(Array.from({ length: 257 }, () => finding)))).toBeUndefined();
+    const kinds = ["json_unescape", "percent_decode", "unicode_fold"];
+    expect(readSecretGuardBlockedFindings(envelope([{ ...finding, normalizations: kinds }]))?.findings[0]!.normalizations).toEqual(kinds);
+    expect(readSecretGuardBlockedFindings(envelope([{ ...finding, normalizations: [...kinds, "json_unescape"] }]))).toBeUndefined();
   });
 
   it("returns exactly the list entries it validated", () => {

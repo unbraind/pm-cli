@@ -479,7 +479,11 @@ text. The cost is that text between two slashes and a later at sign reads as
 possible userinfo (`// see docs @bob`). A nested string that opens like a
 document but is not read as one, because it does not parse or lies deeper
 than four, keeps one span from its start to its last at sign. Any other
-argument, and an identity value always, keeps the one conservative span. The
+argument, a document with a member name of 1,024 or more characters, and an
+identity value always, keeps the one conservative span. The rule is applied
+until the argument no longer changes, which can hide a scheme-relative host
+too when it has a port and its path holds an at sign
+(`//host:8443/path@tag` becomes `//[redacted]@tag`). The
 CLI also
 registers each secret of the running invocation, including its shell and
 JSON escaping. Any echoed run that shares a six-character fragment with one

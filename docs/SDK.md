@@ -3852,6 +3852,9 @@ tracker record excluded from npm). `{"note":"see @scope/pkg"}` is returned uncha
 `{"url":"https://user:pass@host"}` becomes
 `{"url":"https://[redacted]@host"}`, still valid JSON. A string that is
 itself a JSON document is read the same way, up to four documents deep. A
+text with a member name of 1,024 or more characters is not read as a
+document and keeps the whole-token rule, because parsing many such names of
+one length is quadratic. A
 nested string that opens like a document but is not read as one (it does not
 parse, or it lies deeper) keeps one span from its start to its last at sign,
 so no credential the whole-token rule removed can reappear, and a second
@@ -3862,10 +3865,18 @@ slashes or backslashes, with the tabs and line breaks a URL parser drops,
 then everything before the last at sign of that authority. Text such as
 `// see docs @bob` therefore loses the words before the at sign, while
 `// @ts-expect-error` and `//registry.example/@scope/pkg` are kept. A URL
-with a scheme is redacted exactly as when it is given alone, and its
-authority is read the same way for the registry, so a bare token before a
-host port (`https://token@host:8443/path@tag`) is still removed from an echo,
-as the whole-document reading removed it. A scheme-relative token given by
+with a scheme is redacted as when it is given alone, and its authority is
+read the same way for the registry (after `http`, `https`, `ws`, `wss` and
+`ftp` behind any number of slashes, as a parser reads it), so a bare token
+before a host port (`https://token@host:8443/path@tag`) is still removed
+from an echo, as the whole-document reading removed it. The rule is applied
+until the token no longer changes, so one call returns a fixed point even
+when a replaced span took the end of an authority with it: a
+scheme-relative host with a port before a path that holds an at sign
+(`//host:8443/path@tag`) becomes `//[redacted]@tag`, the host included,
+where a single pass left `//host:[redacted]@tag` and a second pass changed
+it. A scheme-relative
+token given by
 itself is unchanged, as before. A secret written with a JSON escape is registered
 as it decodes and as it is written. Identity values keep the whole-value
 rule. The text rule judges whitespace-delimited
