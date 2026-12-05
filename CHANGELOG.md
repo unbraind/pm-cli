@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- Three specs assert POSIX-only spellings of a harness tracker root and of jq line endings, so two Windows nightly shards fail in four tests ([pm-p06vwx](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-p06vwx.toon))
 - Refusal recovery redacts ordinary words across the whole attempted command when a JSON option value mentions a scoped npm package after spaced text ([pm-3f6rre](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-3f6rre.toon))
 
 ## 2026.12.5 - 2026-12-05
