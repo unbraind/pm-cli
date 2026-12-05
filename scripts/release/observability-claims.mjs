@@ -52,16 +52,25 @@ function claimRow(row) {
       dispositioned: item.dispositioned,
     })),
     items_total: row.items.length,
+    // Counted before the cut, so a reader can say how many owners it does not name.
+    items_open_total: row.items.filter((item) => !item.terminal).length,
   };
 }
 
-/** A failure as text that is safe to read from any thrown value. */
+/**
+ * A failure as text, from any thrown value. The result is always a string: a
+ * message can be a symbol or another value that text interpolation refuses.
+ */
 function failureReason(error) {
+  let message;
   try {
-    return error instanceof Error ? error.message : String(error);
+    message = error instanceof Error ? error.message : String(error);
   } catch {
-    return "the failure has no readable message";
+    message = undefined;
   }
+  return typeof message === "string"
+    ? message
+    : "the failure has no readable message";
 }
 
 /**
@@ -73,6 +82,13 @@ function failureReason(error) {
  */
 export async function readObservabilityClaims(system, issueIds, options = {}) {
   try {
+    // A string is iterable too: its characters must never be read as ids.
+    if (
+      !Array.isArray(issueIds) ||
+      issueIds.some((issueId) => typeof issueId !== "string")
+    ) {
+      throw new TypeError("issue ids must be a list of strings");
+    }
     if (issueIds.length === 0) {
       return { checked: true, warning: null, rows: [] };
     }

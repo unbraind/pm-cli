@@ -217,18 +217,32 @@ function normalizeFieldCommands(
 }
 
 /**
+ * The JSON type of the value a field stores, in the precedence the runtime
+ * coercion applies (`coerceRuntimeFieldValue`): a container type stores itself
+ * whether or not the field is repeatable, then a repeatable or string-array
+ * field stores a list, and any other field stores its scalar type.
+ */
+function storedRootTypeOf(
+  definition: Pick<RuntimeFieldDefinition, "type" | "repeatable">,
+): RuntimeFieldDefinition["type"] {
+  if (definition.type === "array" || definition.type === "object") {
+    return definition.type;
+  }
+  return definition.type === "string_array" || definition.repeatable === true
+    ? "array"
+    : definition.type;
+}
+
+/**
  * A value schema that names a root type must name the one the field stores,
  * otherwise no value could ever satisfy both and the field would be unwritable.
- * A repeatable field stores a list whatever its declared type.
  */
 function assertValueSchemaMatchesFieldType(
   definition: Pick<RuntimeFieldDefinition, "type" | "repeatable" | "value_schema">,
 ): void {
   const schemaType = definition.value_schema?.type;
   if (schemaType === undefined) return;
-  const storesList =
-    definition.type === "string_array" || definition.repeatable === true;
-  const storedType = storesList ? "array" : definition.type;
+  const storedType = storedRootTypeOf(definition);
   if (schemaType !== storedType) {
     throw new Error(
       `Field value schema type "${schemaType}" does not match field type "${definition.type}", which stores ${storedType} values.`,

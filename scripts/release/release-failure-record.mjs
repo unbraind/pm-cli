@@ -216,11 +216,17 @@ function reasonsById(section) {
   return reasons;
 }
 
+/** A count a row reports, or the fallback when the row reports none. */
+function reportedCount(value, fallback) {
+  return Number.isInteger(value) ? value : fallback;
+}
+
 /**
  * Name the claiming items of a row. With `openOnly`, a row that marks which
  * claimants are still being worked names those alone, so a closed claimant is
- * never called the owner. The row's total counts every claimant, so it stands
- * for the named ones only when all of them are named.
+ * never called the owner. The omitted count comes from the totals the row
+ * counted before it cut its items: `items_open_total` for the owners,
+ * `items_total` for every claimant.
  */
 function claimingItemIds(row, openOnly) {
   const items = Array.isArray(row?.items) ? row.items : [];
@@ -230,8 +236,9 @@ function claimingItemIds(row, openOnly) {
     .map((item) => trimmedString(item?.id))
     .filter((id) => id !== "");
   const shown = ids.slice(0, MAX_RENDERED_CLAIM_ITEMS).join(", ");
-  const total =
-    !marked && Number.isInteger(row?.items_total) ? row.items_total : ids.length;
+  const total = marked
+    ? reportedCount(row?.items_open_total, ids.length)
+    : reportedCount(row?.items_total, ids.length);
   const omitted = total - Math.min(ids.length, MAX_RENDERED_CLAIM_ITEMS);
   return omitted > 0 ? `${shown} and ${omitted} more` : shown;
 }

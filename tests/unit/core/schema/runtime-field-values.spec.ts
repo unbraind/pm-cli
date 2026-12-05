@@ -4,7 +4,6 @@ import {
   collectRuntimeCreateFieldValues,
   collectRuntimeUpdateFieldValues,
   readRuntimeFieldOptionValue,
-  runtimeFieldValueSchemaError,
 } from "../../../../src/core/schema/runtime-field-values.js";
 import type {
   RuntimeFieldCommand,
@@ -628,13 +627,5 @@ describe("value schema property lookup (pm-23lmm5)", () => {
       value_schema: { type: "object", additional_properties: false },
     });
     expect(() => coerceRuntimeFieldValue(bare, { any: 1 })).toThrow("--tracked.any is not allowed");
-  });
-
-  it("judges a stored value against a schema as create and update would", () => {
-    expect(runtimeFieldValueSchemaError({ id: "42" }, closedObject, "tracked")).toBeUndefined();
-    expect(runtimeFieldValueSchemaError({}, closedObject, "tracked")).toBe("tracked.id is required");
-    expect(runtimeFieldValueSchemaError([], closedObject, "tracked")).toBe(
-      "tracked must match configured type object",
-    );
   });
 });

@@ -57,6 +57,8 @@ interface SentryIssue {
   noGroup?: boolean;
   /** Answer the lookup without resolution details. */
   omitDetails?: boolean;
+  /** Answer the lookup with this text instead of JSON. */
+  rawBody?: string;
 }
 
 const json = (status: number, body: unknown) =>
@@ -67,6 +69,7 @@ function answerLookup(shortId: string, issue: SentryIssue | undefined): Response
   if (!issue || issue.lookupStatus) {
     return json(issue?.lookupStatus ?? 404, { detail: "not found" });
   }
+  if (issue.rawBody !== undefined) return new Response(issue.rawBody, { status: 200 });
   const answered =
     issue.answeredShortId === undefined ? shortId : issue.answeredShortId;
   const group = {
@@ -300,11 +303,14 @@ describe("scripts/release/observability-disposition", () => {
 
     const first = { status: "resolved", resolution: "in_next_release", recorded_at: NOW.toISOString() };
     // Every pm call names the tracker the plan was read from.
+    // Each join is read, written, and read back to see the record.
     expect(result.runPm.mock.calls.map((call) => [call[0][0], call[1]])).toEqual([
       ["get", "/tracker/.agents/pm"],
       ["update", "/tracker/.agents/pm"],
       ["get", "/tracker/.agents/pm"],
+      ["get", "/tracker/.agents/pm"],
       ["update", "/tracker/.agents/pm"],
+      ["get", "/tracker/.agents/pm"],
     ]);
     // The write is guarded by the revision read just before it, and never forces ownership.
     expect(result.runPm.mock.calls[1]?.[0]).toEqual([
@@ -321,7 +327,7 @@ describe("scripts/release/observability-disposition", () => {
       "Record observability disposition: sentry issue PM-CLI-1 resolved (in_next_release)",
     ]);
     // The second write starts from the item as the first write left it.
-    expect(result.runPm.mock.calls[3]?.[0].slice(4, 6)).toEqual(["--expect-hash", "pm-a@2"]);
+    expect(result.runPm.mock.calls[4]?.[0].slice(4, 6)).toEqual(["--expect-hash", "pm-a@2"]);
     expect(items[0]?.observability_issues).toEqual([
       { system: "sentry", id: "PM-CLI-1", disposition: first },
       {
@@ -430,15 +436,33 @@ describe("scripts/release/observability-disposition", () => {
       closed("pm-d", [{ system: "sentry", id: "PM-CLI-4" }]),
       closed("pm-e", [{ system: "sentry", id: "PM-CLI-5" }]),
       closed("pm-f", [{ system: "sentry", id: "PM-CLI-6" }]),
+      closed("pm-g", [{ system: "sentry", id: "PM-CLI-7" }]),
+      closed("pm-h", [{ system: "sentry", id: "PM-CLI-8" }]),
+      closed("pm-i", [{ system: "sentry", id: "PM-CLI-9" }]),
+      closed("pm-j", [{ system: "sentry", id: "PM-CLI-10" }]),
     ];
+    const fresh = (id: string, status: unknown, issueId: string) => () => ({
+      status: 0,
+      stdout: JSON.stringify({
+        item_hash: `${id}@7`,
+        item: { id, status, observability_issues: [{ system: "sentry", id: issueId }] },
+      }),
+      stderr: "",
+    });
     const runPm = pmWriter(items, {
+      // Reopened, canceled, or of no readable status since the plan was read.
+      "get:pm-g": fresh("pm-g", "open", "PM-CLI-7"),
+      "get:pm-h": fresh("pm-h", "canceled", "PM-CLI-8"),
+      "get:pm-i": fresh("pm-i", undefined, "PM-CLI-9"),
+      // A write hook skipped the write: pm update exits 0 and the item is unchanged.
+      "update:pm-j": () => ({ status: 0, stdout: "", stderr: "" }),
       "get:pm-a": () => ({ status: 1, stdout: "", stderr: "Cannot read pm-a\nmore" }),
       "get:pm-b": () => ({ status: 0, stdout: "not json", stderr: "" }),
       "get:pm-c": () => ({ status: 0, stdout: JSON.stringify({ item: items[2] }), stderr: "" }),
       // Another writer removed the join after the plan was read.
       "get:pm-d": () => ({
         status: 0,
-        stdout: JSON.stringify({ item: { id: "pm-d" }, item_hash: "pm-d@7" }),
+        stdout: JSON.stringify({ item: { id: "pm-d", status: "closed" }, item_hash: "pm-d@7" }),
         stderr: "",
       }),
       // Another run recorded the disposition after the plan was read.
@@ -447,6 +471,7 @@ describe("scripts/release/observability-disposition", () => {
         stdout: JSON.stringify({
           item_hash: "pm-e@7",
           item: {
+            status: "closed",
             observability_issues: [
               {
                 system: "sentry",
@@ -478,6 +503,10 @@ describe("scripts/release/observability-disposition", () => {
         "PM-CLI-4": { id: "104" },
         "PM-CLI-5": { id: "105" },
         "PM-CLI-6": { id: "106" },
+        "PM-CLI-7": { id: "107" },
+        "PM-CLI-8": { id: "108" },
+        "PM-CLI-9": { id: "109" },
+        "PM-CLI-10": { id: "110" },
       },
       { runPm },
     );
@@ -493,12 +522,22 @@ describe("scripts/release/observability-disposition", () => {
         // The token is removed from any text that could carry it.
         "the issue is resolved in sentry but pm update pm-f failed with status 4: item_revision_conflict: pm-f changed since [token] was read. Run again to record it",
       ],
+      ["pm-g", "pm-g is now open, not completed, so its issue is not resolved"],
+      ["pm-h", "pm-h is now canceled, not completed, so its issue is not resolved"],
+      ["pm-i", "pm-i is now undefined, not completed, so its issue is not resolved"],
+      [
+        "pm-j",
+        "the issue is resolved in sentry but pm-j does not record it although pm update reported success. Run again to record it",
+      ],
     ]);
-    // Only the last item reached Sentry: the others failed at the fresh read.
+    // Only the two items whose write failed reached Sentry: the others failed at the fresh read.
     expect(result.calls.map((call) => `${call.method} ${new URL(call.url).pathname.split("/").slice(-3, -1).join("/")}`)).toEqual([
       "GET shortids/PM-CLI-6",
       "PUT issues/106",
       "GET shortids/PM-CLI-6",
+      "GET shortids/PM-CLI-10",
+      "PUT issues/110",
+      "GET shortids/PM-CLI-10",
     ]);
   });
 
@@ -592,6 +631,94 @@ describe("scripts/release/observability-disposition", () => {
     });
     const thrown = await apply(items, { "PM-CLI-1": { id: "101" } }, { runPm }, ["--apply"]);
     expect(thrown.stdout).toContain("Failed: pm-a sentry issue PM-CLI-1: the writer is gone\n");
+  });
+
+  it("leaves an issue open while an item that is still being worked joins it too", async () => {
+    const open = (id: string) => ({
+      ...closed(id, [{ system: "sentry", id: "PM-CLI-1" }]),
+      status: "open",
+    });
+    const items = [
+      closed("pm-done", [
+        { system: "sentry", id: "PM-CLI-1" },
+        { system: "sentry", id: "PM-CLI-2" },
+      ]),
+      open("pm-owner"),
+      // Dropped work owns nothing, so it does not hold the second issue open.
+      { ...closed("pm-dropped", [{ system: "sentry", id: "PM-CLI-2" }]), status: "canceled" },
+    ];
+    const result = await apply(items, { "PM-CLI-1": { id: "101" }, "PM-CLI-2": { id: "102" } });
+    expect(result.code).toBe(1);
+    expect(reasons(result.stdout)).toEqual([
+      [
+        "pm-done",
+        "sentry issue PM-CLI-1 is still owned by pm-owner, which is not completed: reconcile the joins before resolving it",
+      ],
+    ]);
+    expect(JSON.parse(result.stdout).applied).toEqual([
+      { item_id: "pm-done", system: "sentry", issue_id: "PM-CLI-2", resolution: "in_next_release" },
+    ]);
+    // The owned issue was never looked up, let alone resolved.
+    expect(result.calls.some((call) => call.url.includes("PM-CLI-1"))).toBe(false);
+
+    const crowded = await apply(
+      [
+        closed("pm-done", [{ system: "sentry", id: "PM-CLI-1" }]),
+        ...["pm-o1", "pm-o2", "pm-o3", "pm-o4", "pm-o5"].map(open),
+      ],
+      { "PM-CLI-1": { id: "101" } },
+    );
+    expect(reasons(crowded.stdout)[0]?.[1]).toBe(
+      "sentry issue PM-CLI-1 is still owned by pm-o1, pm-o2, pm-o3 and 2 more, which is not completed: reconcile the joins before resolving it",
+    );
+    expect(crowded.fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("reports an answer that is not JSON by its route, never by its body", async () => {
+    const result = await apply(
+      [closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }])],
+      { "PM-CLI-1": { id: "101", rawBody: "Bearer write-tok is not valid here" } },
+    );
+    expect(reasons(result.stdout)).toEqual([
+      [
+        "pm-a",
+        "Sentry answered GET /api/0/organizations/unbrained/shortids/PM-CLI-1/ with a body that is not JSON",
+      ],
+    ]);
+    expect(result.stdout).not.toContain("write-tok");
+    expect(result.runPm.mock.calls.filter((call) => call[0][0] === "update")).toHaveLength(0);
+  });
+
+  it("reports a tracker or a policy it cannot read as a result, and exits 1", async () => {
+    const unreadableTracker = async () => {
+      throw new Error("item_document_invalid: pm-a observability_issues[0].id is required");
+    };
+    const asJson = await run(["--apply", "--json"], { env: TOKEN_ENV, readTracker: unreadableTracker });
+    expect(asJson.code).toBe(1);
+    expect(JSON.parse(asJson.stdout)).toEqual({
+      ok: false,
+      mode: "apply",
+      pending: [],
+      applied: [],
+      failures: [],
+      unreadable: [],
+      read_error: "item_document_invalid: pm-a observability_issues[0].id is required",
+    });
+    const asText = await run([], { readTracker: unreadableTracker });
+    expect(asText.code).toBe(1);
+    expect(asText.stdout).toBe(
+      "Tracker not read: item_document_invalid: pm-a observability_issues[0].id is required\n" +
+        "Observability dispositions (plan): 0 pending, 0 recorded, 0 failed, 0 unreadable\n",
+    );
+
+    // A repository without the stored policy.
+    const noPolicy = await run(["--json"], {
+      policy: undefined,
+      repositoryRoot: "/nonexistent-repository-root",
+      readTracker: tracker([]),
+    });
+    expect(noPolicy.code).toBe(1);
+    expect(JSON.parse(noPolicy.stdout).read_error).toContain("ENOENT");
   });
 
   it("never dispositions a canceled item: nothing was fixed, so its issue stays open", async () => {

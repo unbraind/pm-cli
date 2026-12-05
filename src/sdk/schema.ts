@@ -61,7 +61,7 @@ import {
   resolveRuntimeFieldRegistry,
   resolveRuntimeStatusRegistry,
 } from "../core/schema/runtime-schema.js";
-import { runtimeFieldValueSchemaError } from "../core/schema/runtime-field-values.js";
+import { coerceRuntimeFieldValue } from "../core/schema/runtime-field-values.js";
 import { stableStringify } from "../core/shared/serialization.js";
 import {
   normalizeItemTypeFolder,
@@ -1660,6 +1660,42 @@ const FIELD_VALUE_SCHEMA_MEMBERS =
  * parsed first. A schema the registry would drop, or would read with members
  * removed, is refused here, so what is stored is exactly what is enforced.
  */
+/**
+ * True when two JSON values hold the same members at every level. Own keys are
+ * compared by name, so a member the registry drops is seen even when its name
+ * is one an object assignment would lose, such as `__proto__`.
+ */
+function sameJsonMembers(left: unknown, right: unknown): boolean {
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((entry, index) => sameJsonMembers(entry, right[index]))
+    );
+  }
+  if (
+    typeof left !== "object" ||
+    typeof right !== "object" ||
+    left === null ||
+    right === null
+  ) {
+    return left === right;
+  }
+  const leftKeys = Object.keys(left);
+  return (
+    leftKeys.length === Object.keys(right).length &&
+    leftKeys.every(
+      (key) =>
+        Object.hasOwn(right, key) &&
+        sameJsonMembers(
+          (left as Record<string, unknown>)[key],
+          (right as Record<string, unknown>)[key],
+        ),
+    )
+  );
+}
+
 function resolveAddFieldValueSchema(
   definition: unknown,
 ): RuntimeFieldValueSchema | undefined {
@@ -1673,10 +1709,7 @@ function resolveAddFieldValueSchema(
     }
   }
   const normalized = parseRuntimeFieldValueSchema(given);
-  if (
-    normalized === undefined ||
-    stableStringify(normalized) !== stableStringify(given)
-  ) {
+  if (normalized === undefined || !sameJsonMembers(normalized, given)) {
     throw new Error(
       `Field value schema --definition is not a schema the field registry reads in full. Every level must be an object using only: ${FIELD_VALUE_SCHEMA_MEMBERS}.`,
     );
@@ -1686,21 +1719,33 @@ function resolveAddFieldValueSchema(
 
 const MAX_REPORTED_STORED_VIOLATIONS = 5;
 
+/** The parts of a definition that decide how a stored value is read. */
+function readShapeOf(definition: RuntimeFieldDefinition | undefined): string {
+  return stableStringify({
+    type: definition?.type ?? null,
+    repeatable: definition?.repeatable === true,
+    value_schema: definition?.value_schema ?? null,
+  });
+}
+
 /**
- * Refuse a value schema that values already stored would not satisfy. An item
- * holding such a value could no longer be read, and so could not be repaired
- * through update either.
+ * Refuse a definition that values already stored would not be read under. The
+ * item reader coerces every stored value of a registered field, so an item
+ * holding a value the definition refuses could no longer be read, and so could
+ * not be repaired through update either. Each value is judged by the reader's
+ * own coercion, with the definition as it would be stored.
  */
-async function assertStoredValuesSatisfySchema(
+async function assertStoredValuesReadable(
   pmRoot: string,
   settings: PmSettings,
   schema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
   definition: RuntimeFieldDefinition,
-  valueSchema: RuntimeFieldValueSchema,
 ): Promise<void> {
-  const metadataKey = normalizeFieldKey(
-    definition.metadata_key ?? definition.front_matter_key ?? definition.key,
-  );
+  const proposed = resolveRuntimeFieldRegistry({
+    ...schema,
+    fields: [definition],
+  }).definitions[0];
+  if (proposed === undefined) return;
   const registry = resolveItemTypeRegistry(
     settings,
     getActiveExtensionRegistrations(),
@@ -1713,25 +1758,36 @@ async function assertStoredValuesSatisfySchema(
     schema,
   );
   const violations = items.flatMap((item) => {
-    const value = (item as unknown as Record<string, unknown>)[metadataKey];
-    if (value === undefined || value === null) return [];
-    const error = runtimeFieldValueSchemaError(value, valueSchema, metadataKey);
-    return error === undefined ? [] : [`${item.id} (${error})`];
+    const value = (item as unknown as Record<string, unknown>)[
+      proposed.metadata_key
+    ];
+    if (value === undefined) return [];
+    try {
+      coerceRuntimeFieldValue(proposed, value, proposed.metadata_key, "metadata");
+      return [];
+    } catch (error) {
+      const reason = String((error as { message?: unknown })?.message).replace(
+        /^Invalid\s+/u,
+        "",
+      );
+      return [`${item.id} (${reason})`];
+    }
   });
   if (violations.length === 0) return;
   const shown = violations.slice(0, MAX_REPORTED_STORED_VIOLATIONS).join(", ");
   const omitted = violations.length - MAX_REPORTED_STORED_VIOLATIONS;
   const more = omitted > 0 ? ` and ${omitted} more` : "";
   throw new PmCliError(
-    `Field value schema --definition is not satisfied by ${violations.length} stored value(s): ${shown}${more}. Registering it would make those items unreadable. Change or unset the values first, then register the schema.`,
+    `Field "${proposed.key}" as defined is not satisfied by ${violations.length} stored value(s): ${shown}${more}. Registering it would make those items unreadable. Change or unset the values first, then register the field.`,
     EXIT_CODE.CONFLICT,
   );
 }
 
 /**
  * Merge the definition into the registry document and judge the result before
- * anything is written: the merged type against its schema, and a supplied
- * schema against the values items already store.
+ * anything is written: the merged type against its schema, and the merged
+ * definition against the values items already store. The stored values are
+ * read only when the field is new or the way its values are read changes.
  */
 async function prepareFieldUpsert(
   pmRoot: string,
@@ -1749,14 +1805,14 @@ async function prepareFieldUpsert(
       EXIT_CODE.USAGE,
     );
   }
-  if (normalized.valueSchema !== undefined) {
-    await assertStoredValuesSatisfySchema(
-      pmRoot,
-      settings,
-      schema,
-      upsert.definition,
-      normalized.valueSchema,
-    );
+  const previous = parsed.fields.find(
+    (field) => normalizeFieldKey(field.key) === upsert.definition.key,
+  );
+  if (
+    previous === undefined ||
+    readShapeOf(previous) !== readShapeOf(upsert.definition)
+  ) {
+    await assertStoredValuesReadable(pmRoot, settings, schema, upsert.definition);
   }
   return upsert;
 }

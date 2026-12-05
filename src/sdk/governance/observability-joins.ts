@@ -392,9 +392,9 @@ function compareText(left: string, right: string): number {
 }
 
 /**
- * Say who answers for each issue of one system. Malformed joins are ignored
- * here, so a damaged field can never read as a claim, and so are the joins of
- * canceled items: dropped work claims no fix.
+ * Say who answers for each issue of one system. An item whose field reports
+ * any read error claims nothing, so a damaged field can never read as a claim,
+ * and neither does a canceled item: dropped work claims no fix.
  */
 export function classifyObservabilityIssueClaims(
   items: readonly AssuranceItemRecord[],
@@ -408,9 +408,11 @@ export function classifyObservabilityIssueClaims(
   const claimants = new Map<string, ObservabilityIssueClaimant[]>();
   for (const item of items) {
     if (canceled.has(item.status)) continue;
-    for (const join of readObservabilityIssueJoins(
-      item[OBSERVABILITY_ISSUES_FIELD],
-    ).joins) {
+    const read = readObservabilityIssueJoins(item[OBSERVABILITY_ISSUES_FIELD]);
+    // The reader keeps the well-formed entries of a damaged field. None of them
+    // is a claim: the planner skips the same item, and its finding names it.
+    if (read.errors.length > 0) continue;
+    for (const join of read.joins) {
       if (join.system !== system) continue;
       const rows = claimants.get(join.id) ?? [];
       rows.push({
@@ -514,22 +516,23 @@ function timeOf(value: unknown): number {
 }
 
 /**
- * The time that places an item against the epoch: completion when terminal and
- * recorded, creation otherwise. An unreadable time is governed, so a damaged
- * timestamp cannot exempt an item.
+ * True when the item was created or completed from the epoch. Either time
+ * governs it, so a completion recorded before the epoch cannot exempt an item
+ * created after it. An unreadable creation time is governed, so a damaged
+ * timestamp cannot exempt an item either.
  */
 function isGovernedByTitleRule(
   item: AssuranceItemRecord,
   isTerminal: boolean,
   epochMs: number,
 ): boolean {
-  const completedAt = isTerminal
-    ? [timeOf(item.completed_at), timeOf(item.closed_at)].find((time) =>
-        Number.isFinite(time),
-      )
-    : undefined;
-  const placedAt = completedAt ?? timeOf(item.created_at);
-  return !Number.isFinite(placedAt) || placedAt >= epochMs;
+  const createdAt = timeOf(item.created_at);
+  if (!Number.isFinite(createdAt) || createdAt >= epochMs) return true;
+  if (!isTerminal) return false;
+  const completedAt = [timeOf(item.completed_at), timeOf(item.closed_at)].find(
+    (time) => Number.isFinite(time),
+  );
+  return completedAt !== undefined && completedAt >= epochMs;
 }
 
 /** Where an item stands for the join rules. */

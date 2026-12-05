@@ -705,3 +705,63 @@ describe("review fixes (pm-23lmm5)", () => {
     ).toThrow("observability join policy evidence_epoch must be an RFC 3339 time");
   });
 });
+
+describe("second review fixes (pm-23lmm5)", () => {
+  it("reads no claim from an item whose field reports any error, although the reader keeps its sound entries", () => {
+    const twice = [
+      { system: "sentry", id: "PM-CLI-1", disposition: disposition() },
+      { system: "sentry", id: "PM-CLI-1" },
+      { system: "sentry", id: "PM-CLI-2" },
+    ];
+    const read = readObservabilityIssueJoins(twice);
+    expect(read.errors).toEqual(["observability_issues[1] repeats sentry issue PM-CLI-1"]);
+    expect(read.joins.map((join) => join.id)).toEqual(["PM-CLI-1", "PM-CLI-2"]);
+
+    const damaged = item({ id: "pm-damaged", status: "closed", [OBSERVABILITY_ISSUES_FIELD]: twice });
+    expect(
+      classifyObservabilityIssueClaims([damaged], TERMINAL, "sentry", ["PM-CLI-1", "PM-CLI-2"]),
+    ).toEqual([
+      { issue_id: "PM-CLI-1", claim: "unjoined", items: [] },
+      { issue_id: "PM-CLI-2", claim: "unjoined", items: [] },
+    ]);
+    // The planner skips the same item, and the evaluator names it.
+    expect(planObservabilityDispositions([damaged], TERMINAL)).toEqual([]);
+    expect(
+      evaluateObservabilityJoinEvidence([damaged], policy(), TERMINAL).findings.map(
+        (finding) => finding.kind,
+      ),
+    ).toContain("invalid_join");
+  });
+
+  it("governs an item by its creation or its completion, whichever is from the epoch", () => {
+    const named = "PM-CLI-42 keeps firing";
+    const kinds = (overrides: Partial<AssuranceItemRecord>) =>
+      evaluateObservabilityJoinEvidence(
+        [item({ id: "pm-x", title: named, ...overrides })],
+        policy(),
+        TERMINAL,
+      ).findings.map((finding) => finding.kind);
+    // Created after the epoch and closed with a completion backdated before it.
+    expect(kinds({ status: "closed", created_at: AFTER, completed_at: BEFORE })).toEqual([
+      "missing_join",
+    ]);
+    expect(kinds({ status: "closed", created_at: AFTER, closed_at: BEFORE })).toEqual([
+      "missing_join",
+    ]);
+    // Created before the epoch and completed after it.
+    expect(kinds({ status: "closed", created_at: BEFORE, completed_at: AFTER })).toEqual([
+      "missing_join",
+    ]);
+    expect(
+      kinds({ status: "closed", created_at: BEFORE, completed_at: "not a time", closed_at: AFTER }),
+    ).toEqual(["missing_join"]);
+    // Both before the epoch, or no readable completion: history stays ungoverned.
+    expect(kinds({ status: "closed", created_at: BEFORE, completed_at: BEFORE })).toEqual([]);
+    expect(kinds({ status: "closed", created_at: BEFORE })).toEqual([]);
+    expect(kinds({ status: "open", created_at: BEFORE, completed_at: AFTER })).toEqual([]);
+    // A creation time that cannot be read exempts nothing.
+    expect(kinds({ status: "closed", created_at: "not a time", completed_at: BEFORE })).toEqual([
+      "missing_join",
+    ]);
+  });
+});

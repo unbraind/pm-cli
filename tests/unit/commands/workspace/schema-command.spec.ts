@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import {
   access,
+  appendFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -2132,6 +2133,10 @@ describe("schema custom field commands (GH-vhbf)", () => {
         ["[]", /not a schema the field registry reads in full/],
         [{ type: "array", max_items: 3 }, /not a schema the field registry reads in full/],
         [{ type: "array", items: { type: "tuple" } }, /not a schema the field registry reads in full/],
+        // A member the registry drops is seen even under a name an object assignment loses.
+        ['{"type":"array","__proto__":{"min_items":1}}', /not a schema the field registry reads in full/],
+        ['{"type":"array","items":{"type":"string","__proto__":1}}', /not a schema the field registry reads in full/],
+        [{ type: "array", items: [{ type: "string" }] }, /not a schema the field registry reads in full/],
         [{ type: "object" }, /does not match field type "array"/],
       ];
       for (const [definition, message] of refusals) {
@@ -2232,6 +2237,56 @@ describe("schema custom field commands (GH-vhbf)", () => {
           { path: context.pmPath },
         ),
       ).rejects.toThrow(/is not satisfied by 7 stored value\(s\): (?:pm-\S+ \(reviews\[0\]\.id is required\), ){4}pm-\S+ \(reviews\[0\]\.id is required\) and 2 more\./);
+    });
+  }, 60_000);
+
+  it("refuses a type that stored values would not be read under, with or without a definition (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const created = context.runCli(
+        ["create", "--title", "holds undeclared values", "--type", "Task", "--description", "probe", "--json"],
+        { expectJson: true },
+      );
+      expect(created.code).toBe(0);
+      const id = (created.json as { item: { id: string } }).item.id;
+      // Values under keys that no field declares yet, as an import or an older schema leaves them.
+      const file = path.join(context.pmPath, "tasks", `${id}.toon`);
+      await appendFile(file, "reviews: null\nwave: soon\nlabel: plain\n", "utf8");
+      const readable = () => context.runCli(["get", id, "--json"], { expectJson: true }).code;
+      expect(readable()).toBe(0);
+
+      const refused = async (key: string, options: Record<string, unknown>, reason: string) => {
+        const refusal = schema.runSchemaAddField(key, options, { path: context.pmPath });
+        await expect(refusal).rejects.toMatchObject({ exitCode: 4 });
+        await expect(refusal).rejects.toThrow(
+          `Field "${key}" as defined is not satisfied by 1 stored value(s): ${id} (${reason}). Registering it would make those items unreadable.`,
+        );
+        // Nothing was registered, and the item still reads.
+        const listed = await schema.runSchemaListFields({ path: context.pmPath });
+        expect(listed.fields.map((field) => field.key)).not.toContain(key);
+        expect(readable()).toBe(0);
+      };
+      // The type alone strands a stored null and a stored text; no definition is involved.
+      await refused("reviews", { type: "object" }, "reviews must be valid JSON object");
+      await refused("reviews", { type: "object", definition: { type: "object" } }, "reviews must be valid JSON object");
+      await refused("wave", { type: "number" }, "wave must be a number");
+
+      // A type the stored value reads under registers, and a later retype is judged again.
+      const registered = await schema.runSchemaAddField("label", { type: "string" }, { path: context.pmPath });
+      expect(registered.replaced).toBe(false);
+      expect(readable()).toBe(0);
+      const retype = schema.runSchemaAddField("label", { type: "boolean" }, { path: context.pmPath });
+      await expect(retype).rejects.toMatchObject({ exitCode: 4 });
+      const shown = await schema.runSchemaShowField("label", { path: context.pmPath });
+      expect(shown.field.type).toBe("string");
+      // A re-run that does not change how values are read is not judged against them.
+      const described = await schema.runSchemaAddField(
+        "label",
+        { type: "string", description: "A plain label" },
+        { path: context.pmPath },
+      );
+      expect(described.replaced).toBe(true);
+      expect(readable()).toBe(0);
     });
   }, 60_000);
 

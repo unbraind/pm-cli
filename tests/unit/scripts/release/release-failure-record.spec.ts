@@ -449,6 +449,37 @@ describe("collectBlockingSummaries", () => {
     ]);
   });
 
+  it("counts the owners a row cut away, not only the ones it still carries (pm-23lmm5)", () => {
+    const owners = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        id: `pm-o${index + 1}`,
+        status: "open",
+        terminal: false,
+      }));
+    expect(
+      collectBlockingSummaries({
+        sentry: {
+          blocking_short_ids: ["PM-CLI-1", "PM-CLI-2"],
+          blocking_claims: [
+            // Seven items own the issue; the row carries five of them.
+            {
+              short_id: "PM-CLI-1",
+              claim: "owned_open",
+              items: owners(5),
+              items_total: 9,
+              items_open_total: 7,
+            },
+            // A row without the open total counts the owners it carries.
+            { short_id: "PM-CLI-2", claim: "owned_open", items: owners(5), items_total: 9 },
+          ],
+        },
+      }),
+    ).toEqual([
+      "PM-CLI-1 (owned by pm-o1, pm-o2, pm-o3 and 4 more)",
+      "PM-CLI-2 (owned by pm-o1, pm-o2, pm-o3 and 2 more)",
+    ]);
+  });
+
   it("ignores claim rows that name no issue, no item or no declared claim (pm-23lmm5)", () => {
     expect(
       collectBlockingSummaries({

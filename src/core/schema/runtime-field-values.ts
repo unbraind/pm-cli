@@ -411,19 +411,6 @@ function runtimeFieldSchemaError(
     : `${path} must match exactly one configured schema variant`;
 }
 
-/**
- * Say why a value does not satisfy a field value schema, or undefined when it
- * does. The same reading create and update apply, for callers that judge
- * stored values against a schema before it is registered.
- */
-export function runtimeFieldValueSchemaError(
-  value: unknown,
-  schema: RuntimeFieldValueSchema,
-  label: string,
-): string | undefined {
-  return runtimeFieldSchemaError(value, schema, label);
-}
-
 function validateRuntimeFieldValue(
   definition: RuntimeFieldDefinitionResolved,
   value: unknown,

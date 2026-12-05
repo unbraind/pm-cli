@@ -59,14 +59,16 @@ describe("scripts/release/observability-claims", () => {
           claim: "owned_open",
           items: [{ id: "pm-open", status: "open", terminal: false, dispositioned: false }],
           items_total: 1,
+          items_open_total: 1,
         },
         {
           short_id: "PM-CLI-2",
           claim: "claimed_fixed",
           items: [{ id: "pm-fixed", status: "closed", terminal: true, dispositioned: true }],
           items_total: 1,
+          items_open_total: 0,
         },
-        { short_id: "PM-CLI-3", claim: "unjoined", items: [], items_total: 0 },
+        { short_id: "PM-CLI-3", claim: "unjoined", items: [], items_total: 0, items_open_total: 0 },
       ],
     });
   });
@@ -89,6 +91,8 @@ describe("scripts/release/observability-claims", () => {
     expect(claims.rows).toHaveLength(MAX_CLAIM_ROWS);
     expect(claims.rows[0]?.items).toHaveLength(MAX_CLAIM_ITEMS);
     expect(claims.rows[0]?.items_total).toBe(claimants);
+    // Every claimant is still being worked, and the count is taken before the cut.
+    expect(claims.rows[0]?.items_open_total).toBe(claimants);
   });
 
   it("keeps the open owner of an issue when closed claimants would fill the row, and ignores canceled items", async () => {
@@ -108,7 +112,11 @@ describe("scripts/release/observability-claims", () => {
     const claims = await readObservabilityClaims("sentry", ["PM-CLI-1", "PM-CLI-2"], {
       readTracker,
     });
-    expect(claims.rows[0]).toMatchObject({ claim: "owned_open", items_total: MAX_CLAIM_ITEMS + 2 });
+    expect(claims.rows[0]).toMatchObject({
+      claim: "owned_open",
+      items_total: MAX_CLAIM_ITEMS + 2,
+      items_open_total: 1,
+    });
     expect(claims.rows[0]?.items[0]).toEqual({
       id: "pm-z-owner",
       status: "open",
@@ -121,6 +129,7 @@ describe("scripts/release/observability-claims", () => {
       claim: "unjoined",
       items: [],
       items_total: 0,
+      items_open_total: 0,
     });
   });
 
@@ -141,7 +150,7 @@ describe("scripts/release/observability-claims", () => {
         checked: true,
         warning: null,
         rows: [
-          { short_id: "PM-CLI-1", claim: "unjoined", items: [], items_total: 0 },
+          { short_id: "PM-CLI-1", claim: "unjoined", items: [], items_total: 0, items_open_total: 0 },
         ],
       });
     });
@@ -177,6 +186,29 @@ describe("scripts/release/observability-claims", () => {
       const defaulted = await readObservabilityClaims("sentry", ["PM-CLI-1"], null as never);
       expect(defaulted.checked).toBe(true);
     });
+
+    // A string is iterable: its characters must not be read as ids.
+    const readTracker = vi.fn();
+    for (const ids of ["PM-CLI-42", ["PM-CLI-42", 7], { length: 0 }]) {
+      expect(await readObservabilityClaims("sentry", ids as never, { readTracker })).toEqual({
+        checked: false,
+        warning: "Tracker claims unavailable: issue ids must be a list of strings",
+        rows: [],
+      });
+    }
+    expect(readTracker).not.toHaveBeenCalled();
+
+    // A message that is not text cannot be interpolated; the fallback is used.
+    const symbolic = new Error("replaced");
+    Object.defineProperty(symbolic, "message", { value: Symbol("not text") });
+    const unnamed = await readObservabilityClaims("sentry", ["PM-CLI-1"], {
+      readTracker: async () => {
+        throw symbolic;
+      },
+    });
+    expect(unnamed.warning).toBe(
+      "Tracker claims unavailable: the failure has no readable message",
+    );
 
     const unreadable = await readObservabilityClaims("sentry", ["PM-CLI-1"], {
       readTracker: async () => {

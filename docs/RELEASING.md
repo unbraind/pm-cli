@@ -477,8 +477,9 @@ The claims are bounded, so a missing claim is not a statement about ownership:
 - `blocking_claims` is part of the JSON result only (`--json`). The text output
   does not print it.
 - It carries at most 25 rows, in the order of the blocking issues. Each row
-  names at most 5 items, those still being worked first, and `items_total`
-  keeps the true count.
+  names at most 5 items, those still being worked first. `items_total` keeps
+  the true count of claimants and `items_open_total` the true count of those
+  still being worked.
 - The cause line of the blocker issue names at most 8 blocking issues and at
   most 3 items for each, and counts the rest. For an `owned_open` issue it names
   only the items still being worked.

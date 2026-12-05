@@ -16,6 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  classifyObservabilityIssueClaims,
   isObservabilityIssueId,
   parseObservabilityJoinPolicy,
   planObservabilityDispositions,
@@ -30,6 +31,8 @@ export const DISPOSITION_SYSTEM = "sentry";
 const DEFAULT_PROJECT = "unbrained/pm-cli";
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_REASON_LENGTH = 300;
+/** How many owning items a refusal names before it counts the rest. */
+const MAX_NAMED_OWNERS = 3;
 /** A token a request header can carry: visible ASCII without white space. */
 const HEADER_SAFE_TOKEN = /^[\x21-\x7e]+$/u;
 const VALUE_FLAGS = new Map([
@@ -136,7 +139,15 @@ async function sentryRequest(sentry, url, method, body) {
   if (!response.ok) {
     throw new Error(`Sentry answered ${response.status} to ${route}`);
   }
-  return response.json();
+  // The parser's message quotes the body, which a proxy can fill with anything.
+  const decoded = await response.json().then(
+    (value) => ({ value }),
+    () => ({ undecodable: true }),
+  );
+  if (decoded.undecodable) {
+    throw new Error(`Sentry answered ${route} with a body that is not JSON`);
+  }
+  return decoded.value;
 }
 
 /**
@@ -209,8 +220,9 @@ function firstLine(text) {
 }
 
 /**
- * Read the item as it is now: its join field and the revision the write will
- * be guarded with. Read through pm, from the tracker the plan was read from.
+ * Read the item as it is now: its status, its join field and the revision the
+ * write will be guarded with. Read through pm, from the tracker the plan was
+ * read from.
  */
 function readCurrentItem(writer, itemId) {
   const result = writer.runPm(["get", itemId, "--json"], writer.pmRoot);
@@ -231,7 +243,11 @@ function readCurrentItem(writer, itemId) {
       `pm get ${itemId} reported no item_hash to guard the write with`,
     );
   }
-  return { value: parsed.item?.observability_issues, hash };
+  return {
+    value: parsed.item?.observability_issues,
+    status: parsed.item?.status,
+    hash,
+  };
 }
 
 /**
@@ -257,6 +273,16 @@ function recordOnItem(writer, row, value, hash, resolution) {
   if (result.status !== 0) {
     throw new Error(
       `the issue is resolved in ${row.system} but pm update ${row.item_id} failed with status ${result.status}: ${firstLine(result.stderr)}. Run again to record it`,
+    );
+  }
+  // A successful exit is not the record: a write hook can skip the write. The
+  // item is read again, and the disposition must be on it.
+  const stored = readObservabilityIssueJoins(
+    readCurrentItem(writer, row.item_id).value,
+  ).joins.find((join) => join.system === row.system && join.id === row.issue_id);
+  if (stored?.disposition === undefined) {
+    throw new Error(
+      `the issue is resolved in ${row.system} but ${row.item_id} does not record it although pm update reported success. Run again to record it`,
     );
   }
 }
@@ -302,15 +328,56 @@ function refusalFor(row, context) {
 }
 
 /**
+ * Why an issue must stay open although a completed item joins it: an item that
+ * is still being worked joins it too. Resolving it would clear a blocker the
+ * tracker says is not fixed, so the joins must be reconciled first.
+ */
+function activeOwnerRefusal(row, tracker) {
+  const [claim] = classifyObservabilityIssueClaims(
+    tracker.items,
+    tracker.terminal_statuses,
+    row.system,
+    [row.issue_id],
+    tracker.canceled_statuses,
+  );
+  const owners = claim.items.filter((item) => !item.terminal);
+  if (owners.length === 0) return undefined;
+  const named = owners
+    .slice(0, MAX_NAMED_OWNERS)
+    .map((item) => item.item_id)
+    .join(", ");
+  const more =
+    owners.length > MAX_NAMED_OWNERS
+      ? ` and ${owners.length - MAX_NAMED_OWNERS} more`
+      : "";
+  return `${row.system} issue ${row.issue_id} is still owned by ${named}${more}, which is not completed: reconcile the joins before resolving it`;
+}
+
+/** True when a status means completed work: terminal, and not canceled. */
+function isCompleted(status, tracker) {
+  return (
+    tracker.terminal_statuses.includes(status) &&
+    !tracker.canceled_statuses.includes(status)
+  );
+}
+
+/**
  * Disposition one join: read the item as it is now, change Sentry, then write
  * the item guarded by the revision that was read. Reading first means an item
- * that cannot be read, or a join that is gone or already handled, never
- * reaches Sentry.
+ * that cannot be read, that is no longer completed, or whose join is gone or
+ * already handled, never reaches Sentry.
  */
 async function dispositionRow(row, context) {
-  const refusal = refusalFor(row, context);
+  const refusal =
+    refusalFor(row, context) ?? activeOwnerRefusal(row, context.tracker);
   if (refusal !== undefined) throw new Error(refusal);
   const current = readCurrentItem(context.writer, row.item_id);
+  // The plan saw a completed item. It may have been reopened or canceled since.
+  if (!isCompleted(current.status, context.tracker)) {
+    throw new Error(
+      `${row.item_id} is now ${String(current.status)}, not completed, so its issue is not resolved`,
+    );
+  }
   const record = (resolution) =>
     recordObservabilityDisposition(current.value, row.system, row.issue_id, {
       status: "resolved",
@@ -367,6 +434,9 @@ function unreadableJoins(tracker, itemId) {
 function renderResult(result, json) {
   if (json) return `${JSON.stringify(result, null, 2)}\n`;
   const lines = [
+    ...(result.read_error === undefined
+      ? []
+      : [`Tracker not read: ${result.read_error}`]),
     ...result.unreadable.map(
       (row) => `Unreadable: ${row.item_id}: ${row.reason}`,
     ),
@@ -455,8 +525,25 @@ function applyContext(host, request, policy, tracker) {
       pmRoot: tracker.pm_root,
       force: request.args.force,
     },
+    tracker,
     now: host.now,
   };
+}
+
+/**
+ * Read the policy and the tracker. A tracker that cannot be read, for example
+ * because a stored join no longer satisfies the field's schema, is a result
+ * the caller can read, not a thrown error: the run reports it and exits 1.
+ */
+async function readInputs(host, providedPolicy) {
+  try {
+    return {
+      policy: await readJoinPolicy(providedPolicy, host.repositoryRoot),
+      tracker: await host.readTracker(host.repositoryRoot),
+    };
+  } catch (error) {
+    return { read_error: reasonOf(error, "") };
+  }
 }
 
 /** Run the command with injectable tracker, network, writer and clock for tests and hosts. */
@@ -467,8 +554,24 @@ export async function main(argv = process.argv.slice(2), options = {}) {
     return request.exit;
   }
   const { args } = request;
-  const policy = await readJoinPolicy(options.policy, host.repositoryRoot);
-  const tracker = await host.readTracker(host.repositoryRoot);
+  const mode = args.apply ? "apply" : "plan";
+  const { policy, tracker, read_error: readError } = await readInputs(
+    host,
+    options.policy,
+  );
+  if (readError !== undefined) {
+    const unread = {
+      ok: false,
+      mode,
+      pending: [],
+      applied: [],
+      failures: [],
+      unreadable: [],
+      read_error: readError,
+    };
+    host.writeStdout(renderResult(unread, args.json));
+    return 1;
+  }
   const pending = planObservabilityDispositions(
     tracker.items,
     tracker.terminal_statuses,
@@ -480,7 +583,7 @@ export async function main(argv = process.argv.slice(2), options = {}) {
     : { applied: [], failures: [] };
   const result = {
     ok: outcome.failures.length === 0 && unreadable.length === 0,
-    mode: args.apply ? "apply" : "plan",
+    mode,
     pending,
     ...outcome,
     unreadable,

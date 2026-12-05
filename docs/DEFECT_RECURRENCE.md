@@ -231,19 +231,24 @@ node scripts/release/observability-disposition.mjs --apply    # resolve and reco
 `event:write`, and `SENTRY_URL` when the organization is not on `sentry.io`. For
 each pending join it works in this order:
 
-1. It reads the item as it is now through `pm get`, with its revision. An item
-   that cannot be read, or whose join is gone or already handled, never reaches
-   Sentry.
-2. It looks the short id up. An issue of another project is refused. So is an
+1. It refuses an issue that an item still being worked joins too. Resolving it
+   would clear a blocker the tracker says is not fixed. Reconcile the joins
+   first: remove the join from the completed item when its fix did not hold,
+   or complete the other item.
+2. It reads the item as it is now through `pm get`, with its status and its
+   revision. An item that cannot be read, that was reopened or canceled since
+   the listing, or whose join is gone or already handled, never reaches Sentry.
+3. It looks the short id up. An issue of another project is refused. So is an
    answer that carries a different short id: Sentry answers a merged issue with
    the surviving one, and that issue must not be resolved for the id the item
    joins.
-3. It resolves the issue for the next release and reads it back. A resolution
+4. It resolves the issue for the next release and reads it back. A resolution
    Sentry did not bind to a release is a failure, because an event from a newer
    release would then not reopen the issue.
-4. It writes the disposition with `pm update --expect-hash`, to the tracker the
+5. It writes the disposition with `pm update --expect-hash`, to the tracker the
    plan was read from. A concurrent edit of the item refuses the write instead
-   of being overwritten.
+   of being overwritten. It then reads the item once more: a successful exit
+   is not the record, so the disposition must be on the item.
 
 An issue Sentry already holds as resolved is recorded as `already_resolved` and
 left untouched. Each join is handled on its own, one failure does not stop the
@@ -254,9 +259,12 @@ The command never dispositions a canceled item: nothing was fixed, so its issue
 stays open. It passes `--force` to `pm update` only when it is given `--force`
 itself, so item ownership is not overridden by default. A completed item whose
 join field cannot be read is listed as unreadable and fails the run, in the
-listing as well. The token is never printed: a token that a request header
-cannot carry is refused before any request, and a failed request is reported by
-its kind and route only.
+listing as well. A tracker or policy that cannot be read at all is reported as
+`read_error` and exits 1; a stored join that no longer satisfies the field's
+schema makes its item unreadable, so it is reported this way and not in the
+unreadable list. The token is never printed: a token that a request header
+cannot carry is refused before any request, and a failed request or an answer
+that is not JSON is reported by its kind and route only.
 
 Resolving for the next release matters for a tool people keep installed: an
 event from an older release does not reopen the issue, and an event from a newer
@@ -266,7 +274,10 @@ the fix.
 The join never waives anything. The Sentry gate reports `blocking_claims` beside
 its blocking issues (`unjoined`, `owned_open` or `claimed_fixed`, with the item
 ids) and its verdict does not read them. A canceled item claims nothing, so an
-issue that only canceled items join reads as `unjoined`. Other SDK entry points
+issue that only canceled items join reads as `unjoined`. An item whose field
+reports any read error claims nothing either. A disposition recorded before an
+item was canceled stays on the item: it is the record of what was done in the
+observability system, and `canceled_join` reports only a join without one. Other SDK entry points
 for a project that wires its own system: `readObservabilityIssueJoins`,
 `classifyObservabilityIssueClaims`, `planObservabilityDispositions`,
 `recordObservabilityDisposition` and `parseObservabilityJoinPolicy`. The three
