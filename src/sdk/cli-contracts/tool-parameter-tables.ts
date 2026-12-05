@@ -2457,7 +2457,7 @@ export const PM_TOOL_ACTION_SCOPED_PARAMETER_METADATA: Partial<
     },
   },
   schema: {
-    definition: { description: "Workflow policy declaration for policy-put, or proposed item fields for policy-check." },
+    definition: { description: "Workflow policy declaration for policy-put, proposed item fields for policy-check, or the value schema for add-field." },
     policy: { description: "Declared approval rule id for policy-approve." },
     name: {
       description:

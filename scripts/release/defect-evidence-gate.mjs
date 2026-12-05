@@ -7,7 +7,9 @@
  * `--waiver-notice` instead fails while any time-bounded waiver is inside its
  * declared notice window or already expired, so a scheduled run can warn days
  * before an expiry blocks a release. It also judges the dependency advisory
- * waivers (pm-03q389), whose owners must be open tracker items.
+ * waivers (pm-03q389), whose owners must be open tracker items, and the joins
+ * between items and the observability issues they own (pm-23lmm5): a terminal
+ * item may not leave a joined issue without a recorded disposition.
  */
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
@@ -19,7 +21,9 @@ import {
   createAssuranceWorkspaceContext,
   evaluateBoundaryFixtures,
   evaluateDefectGateEvidence,
+  evaluateObservabilityJoinEvidence,
   parseDefectRecurrencePolicy,
+  parseObservabilityJoinPolicy,
   resolvePmRoot,
   sortWaiverNotices,
   waiverNoticeFor,
@@ -165,14 +169,17 @@ function policyReport(recurrencePolicy, context) {
   };
 }
 
-function selectedChecks(scope, boundaryReport, evidenceReport, recurrenceReport) {
+function selectedChecks(scope, boundaryReport, evidenceReport, recurrenceReport, joinReport) {
   return [
     ...(scope.evidenceOnly || scope.policyOnly
       ? []
       : [{ name: "boundary", ok: boundaryReport.ok }]),
     ...(scope.boundaryOnly || scope.policyOnly
       ? []
-      : [{ name: "defect_evidence", ok: evidenceReport.ok }]),
+      : [
+          { name: "defect_evidence", ok: evidenceReport.ok },
+          { name: "observability_joins", ok: joinReport.ok },
+        ]),
     ...(scope.boundaryOnly || scope.evidenceOnly
       ? []
       : [{ name: "recurrence_policy", ok: recurrenceReport.ok }]),
@@ -206,6 +213,7 @@ function renderResult(result, json) {
       `Live boundary waivers: ${result.boundary.evaluated ? result.boundary.waived_count : "not evaluated"}`,
       `Governed terminal defects: ${result.defect_evidence.evaluated ? result.defect_evidence.governed_item_count : "not evaluated"}`,
       `Recurrence families: ${result.recurrence_policy.evaluated ? result.recurrence_policy.family_count : "not evaluated"}`,
+      `Joined observability issues: ${result.observability_joins.evaluated ? `${result.observability_joins.join_count} (${result.observability_joins.pending_disposition_count} pending disposition)` : "not evaluated"}`,
       `Live dependency advisory waivers: ${result.dependency_advisory.evaluated ? result.dependency_advisory.waiver_count : "not evaluated"}`,
       `Findings: ${findingCount}`,
       `Waiver notices: ${result.waiver_notices.length}`,
@@ -261,6 +269,40 @@ function evidenceReportForScope(scope, evidenceItems, recurrencePolicy, terminal
   };
 }
 
+/**
+ * Judge the joins between items and observability issues with the evidence
+ * scope. The seeded negative-control item is terminal and joins an issue
+ * without a disposition, so the control must fail this check too.
+ */
+async function joinReportForScope(scope, evidenceItems, repositoryRoot, providedPolicy, terminalStatuses) {
+  if (scope.boundaryOnly || scope.policyOnly || scope.waiverNotice) {
+    return {
+      ok: true,
+      evaluated: false,
+      joined_item_count: 0,
+      join_count: 0,
+      dispositioned_join_count: 0,
+      pending_disposition_count: 0,
+      findings: [],
+    };
+  }
+  // Read only when judged, so a scope that skips the joins needs no policy file.
+  const joinPolicy = providedPolicy ?? parseObservabilityJoinPolicy(JSON.parse(
+    await readFile(path.join(repositoryRoot, "config/observability-join-policy.json"), "utf8"),
+  ));
+  const system = joinPolicy.systems[0];
+  const items = scope.negativeControl
+    ? evidenceItems.map((item) => item.id !== "pm-negative-control" ? item : {
+        ...item,
+        observability_issues: [{ system: system.id, id: `${system.issue_id_prefix}0` }],
+      })
+    : evidenceItems;
+  return {
+    ...evaluateObservabilityJoinEvidence(items, joinPolicy, terminalStatuses),
+    evaluated: true,
+  };
+}
+
 /** Evaluate recurrence lineage only when the selected scope includes it. */
 function recurrenceReportForScope(scope, recurrencePolicy, context) {
   if (scope.boundaryOnly || scope.evidenceOnly || scope.waiverNotice) {
@@ -282,13 +324,14 @@ function recurrenceReportForScope(scope, recurrencePolicy, context) {
 }
 
 /** Attach only selected report findings to the gate-level check receipt. */
-function reportsWithFindings(scope, boundaryReport, evidenceReport, recurrenceReport) {
+function reportsWithFindings(scope, boundaryReport, evidenceReport, recurrenceReport, joinReport) {
   const findingsByName = {
     boundary: boundaryReport.findings,
     defect_evidence: evidenceReport.findings,
+    observability_joins: joinReport.findings,
     recurrence_policy: recurrenceReport.findings,
   };
-  return selectedChecks(scope, boundaryReport, evidenceReport, recurrenceReport).map(
+  return selectedChecks(scope, boundaryReport, evidenceReport, recurrenceReport, joinReport).map(
     (report) => ({ ...report, findings: findingsByName[report.name] }),
   );
 }
@@ -428,11 +471,18 @@ export async function main(argv = process.argv.slice(2), options = {}) {
     terminalStatuses,
     now,
   );
+  const joinReport = await joinReportForScope(
+    scope,
+    evidenceItems,
+    repositoryRoot,
+    options.observabilityJoinPolicy,
+    terminalStatuses,
+  );
   const recurrenceReport = recurrenceReportForScope(scope, corpus.recurrencePolicy, context);
   const advisoryReport = await advisoryWaiverReport(repositoryRoot, scope, context, terminalStatuses, now);
   const selectedReports = scope.waiverNotice
     ? waiverNoticeChecks(boundaryReport, evidenceReport, advisoryReport)
-    : reportsWithFindings(scope, boundaryReport, evidenceReport, recurrenceReport);
+    : reportsWithFindings(scope, boundaryReport, evidenceReport, recurrenceReport, joinReport);
   const result = {
     ok: selectedReports.every((report) => report.ok),
     mode: scope.waiverNotice ? "waiver_notice" : "evidence",
@@ -444,6 +494,7 @@ export async function main(argv = process.argv.slice(2), options = {}) {
     ]),
     boundary: boundaryReport,
     defect_evidence: evidenceReport,
+    observability_joins: joinReport,
     recurrence_policy: recurrenceReport,
     dependency_advisory: advisoryReport,
   };

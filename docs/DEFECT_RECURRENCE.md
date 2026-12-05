@@ -187,6 +187,65 @@ pm schema add-field gate_evidence \
 
 The evidence epoch lets an adopting project ratchet new closures immediately while backfilling historical items deliberately. A valid `completed_at` is authoritative, `closed_at` is the compatibility fallback, and timestamp-less items created after the epoch fail closed; timestamp-less items created before the epoch remain explicitly grandfathered. Reports keep historical escape-class and disposition counts visible even before those older items become closure blockers.
 
+## Observability Issue Joins
+
+A release gate that reads unresolved issues from an observability system keeps
+blocking until someone resolves the issue there, whatever the tracker says. The
+join makes the two records answer for each other ([pm-23lmm5](../.agents/pm/issues/pm-23lmm5.toon)).
+
+An item names the issues it owns in the `observability_issues` field. Each entry
+carries a `system` and an `id`, and a `disposition` once the issue was handled:
+
+```bash
+pm schema add-field observability_issues \
+  --type array \
+  --commands create,update,list,search,context \
+  --description "Observability issues this item owns" \
+  --definition '{"type":"array","min_items":1,"items":{"type":"object","required":["system","id"],"additional_properties":false,"properties":{"system":{"type":"string","min_length":1},"id":{"type":"string","min_length":1},"disposition":{"type":"object","required":["status","resolution","recorded_at"],"additional_properties":false,"properties":{"status":{"type":"string","enum":["resolved"]},"resolution":{"type":"string","enum":["in_next_release","already_resolved"]},"recorded_at":{"type":"string","format":"date-time"}}}}}}'
+pm update <id> --observability-issues '[{"system":"sentry","id":"PM-CLI-42"}]'
+```
+
+[config/observability-join-policy.json](../config/observability-join-policy.json)
+declares the systems (an id and the prefix its issue ids start with) and the
+epoch of the title rule. The SDK judges a complete item population with
+`evaluateObservabilityJoinEvidence`, and the defect evidence gate runs it with
+the evidence scope as the `observability_joins` check:
+
+| Finding | Meaning |
+| --- | --- |
+| `missing_disposition` | A terminal item joins an issue and records no disposition for it. |
+| `missing_join` | An item created or completed from the epoch names an issue id in its title and does not join it. |
+| `invalid_join` | A stored entry is not the declared shape, or lists one issue twice. |
+| `unknown_system` | An entry names a system the policy does not declare. |
+| `invalid_issue_id` | An id is not the system prefix followed by upper-case letters and digits. |
+
+Record the disposition after closing the item:
+
+```bash
+node scripts/release/observability-disposition.mjs            # list what is pending
+node scripts/release/observability-disposition.mjs --apply    # resolve and record
+```
+
+`--apply` needs `SENTRY_PERSONAL_ADMIN_TOKEN` or `SENTRY_AUTH_TOKEN` with
+`event:write`, and `SENTRY_URL` when the organization is not on `sentry.io`. For
+each pending join it looks the short id up, refuses an issue of another project,
+resolves the issue for the next release, and writes the disposition onto the
+item with `pm update`, so the mutation is in the item history. An issue Sentry
+already holds as resolved is recorded as `already_resolved` and left untouched.
+Each join is handled on its own, and one failure does not stop the others.
+
+Resolving for the next release matters for a tool people keep installed: an
+event from an older release does not reopen the issue, and an event from a newer
+one does. The release gate then blocks again and names the item that claimed
+the fix.
+
+The join never waives anything. The Sentry gate reports `blocking_claims` beside
+its blocking issues (`unjoined`, `owned_open` or `claimed_fixed`, with the item
+ids) and its verdict does not read them. Other SDK entry points for a project
+that wires its own system: `readObservabilityIssueJoins`,
+`classifyObservabilityIssueClaims`, `planObservabilityDispositions`,
+`recordObservabilityDisposition` and `parseObservabilityJoinPolicy`.
+
 ## Captured Boundary Fixtures
 
 The repository inventory is [config/boundary-fixtures.json](../config/boundary-fixtures.json). Each externally produced or consumed value must carry either:

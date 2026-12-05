@@ -41,6 +41,7 @@ import {
   serializeFieldsFile,
   upsertField,
   type RuntimeFieldDefinition,
+  type RuntimeFieldValueSchema,
 } from "../core/schema/fields-file.js";
 import {
   normalizeTypePresetName,
@@ -56,9 +57,11 @@ import {
   DEFAULT_RUNTIME_SCHEMA_FILE_PATHS,
   filePathForSchemaSection,
   normalizeRuntimeSchemaSettings,
+  parseRuntimeFieldValueSchema,
   resolveRuntimeFieldRegistry,
   resolveRuntimeStatusRegistry,
 } from "../core/schema/runtime-schema.js";
+import { stableStringify } from "../core/shared/serialization.js";
 import {
   normalizeItemTypeFolder,
   resolveItemTypeRegistry,
@@ -299,6 +302,11 @@ export interface SchemaAddFieldCommandOptions {
   allowUnset?: boolean;
   /** Value that configures or reports required types for this contract. */
   requiredTypes?: string[];
+  /**
+   * Value schema the field's values must satisfy, as an object or its JSON
+   * text. Omitted keeps the schema already stored for the field.
+   */
+  definition?: unknown;
   /** Value that configures or reports author for this contract. */
   author?: string;
   /** Value that configures or reports force for this contract. */
@@ -355,6 +363,8 @@ export interface SchemaFieldSummary {
   allow_unset: boolean;
   /** Value that configures or reports required types for this contract. */
   required_types: string[];
+  /** The value schema the field enforces, reported by show-field when one is stored. */
+  value_schema?: RuntimeFieldValueSchema;
 }
 
 /** Documents the schema add field result payload exchanged by command, SDK, and package integrations. */
@@ -1641,6 +1651,38 @@ export async function runSchemaShowStatus(
   };
 }
 
+const FIELD_VALUE_SCHEMA_MEMBERS =
+  "type, const, enum, min_length, min_items, format, required, additional_properties, properties, items, one_of";
+
+/**
+ * Read the add-field value schema as the registry will read it. JSON text is
+ * parsed first. A schema the registry would drop, or would read with members
+ * removed, is refused here, so what is stored is exactly what is enforced.
+ */
+function resolveAddFieldValueSchema(
+  definition: unknown,
+): RuntimeFieldValueSchema | undefined {
+  if (definition === undefined) return undefined;
+  let given: unknown = definition;
+  if (typeof definition === "string") {
+    try {
+      given = JSON.parse(definition) as unknown;
+    } catch {
+      throw new Error("Field value schema --definition must be valid JSON.");
+    }
+  }
+  const normalized = parseRuntimeFieldValueSchema(given);
+  if (
+    normalized === undefined ||
+    stableStringify(normalized) !== stableStringify(given)
+  ) {
+    throw new Error(
+      `Field value schema --definition is not a schema the field registry reads in full. Every level must be an object using only: ${FIELD_VALUE_SCHEMA_MEMBERS}.`,
+    );
+  }
+  return normalized;
+}
+
 /** Implements run schema add field for the public runtime surface of this module. */
 export async function runSchemaAddField(
   key: string | undefined,
@@ -1663,6 +1705,7 @@ export async function runSchemaAddField(
       requiredOnCreate: options.requiredOnCreate,
       allowUnset: options.allowUnset,
       requiredTypes: options.requiredTypes,
+      valueSchema: resolveAddFieldValueSchema(options.definition),
     });
   } catch (error) {
     throw new PmCliError(
@@ -1917,7 +1960,12 @@ export async function runSchemaShowField(
   }
   return {
     action: "show-field",
-    field: toSchemaFieldSummary(match),
+    field: {
+      ...toSchemaFieldSummary(match),
+      ...(match.value_schema === undefined
+        ? {}
+        : { value_schema: match.value_schema }),
+    },
     file: {
       path: fieldsPathFor(context.pmRoot, context.schema),
     },

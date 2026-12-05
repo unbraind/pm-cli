@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[6]: auto-release,gate,release,sentry,telemetry,test-isolation
 created_at: "2026-11-28T14:08:32.363Z"
-updated_at: "2026-11-29T01:34:32.758Z"
+updated_at: "2026-12-05T20:23:36.588Z"
 closed_at: "2026-11-28T14:12:51.089Z"
 completed_at: "2026-11-28T14:12:51.089Z"
 author: "harness:claude-code"
@@ -64,4 +64,6 @@ gate_evidence:
   negative_control: "blocker_retry run 46149734279 failed on PM-CLI-42, whose only post-resolution events were environment=test; the new spec case PM-TEST-REGRESSION is blocking on the previous gate"
   local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/scripts/release/sentry-telemetry-gate.spec.ts
   hosted_checks[2]: Gates (coverage),Gates (static)
+observability_issues[1]{system,id,disposition{status,resolution,recorded_at}}:
+  sentry,PM-CLI-42,resolved,already_resolved,"2026-12-05T20:23:36.077Z"
 body: ""

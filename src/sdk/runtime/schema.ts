@@ -138,6 +138,7 @@ function runMcpSchemaAddFieldAction(
         requiredTypesSource === undefined
           ? undefined
           : readStringArray(requiredTypesSource),
+      definition: ctx.args.definition ?? ctx.options.definition,
       author,
       force,
     },

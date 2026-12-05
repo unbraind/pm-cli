@@ -17,6 +17,11 @@ const policy = parseDefectRecurrencePolicy(
     ),
   ),
 );
+const observabilityJoinPolicy = {
+  version: 1,
+  evidence_epoch: "2026-12-05T00:00:00.000Z",
+  systems: [{ id: "sentry", issue_id_prefix: "PM-CLI-" }],
+};
 const completeContext = {
   items: [
     ...new Set(policy.families.flatMap((family) => family.historical_item_ids)),
@@ -56,7 +61,10 @@ describe("defect evidence repository gate", () => {
         }),
       ).resolves.toBe(0);
       expect(JSON.parse(stdout.join(""))).toMatchObject({
-        checks: [{ name: "defect_evidence", ok: true }],
+        checks: [
+          { name: "defect_evidence", ok: true },
+          { name: "observability_joins", ok: true },
+        ],
       });
     });
   });
@@ -90,7 +98,129 @@ describe("defect evidence repository gate", () => {
           { kind: "missing_gate_evidence" },
         ],
       },
+      observability_joins: {
+        ok: false,
+        evaluated: true,
+        pending_disposition_count: 1,
+        findings: [
+          {
+            item_id: "pm-negative-control",
+            kind: "missing_disposition",
+            detail:
+              "pm-negative-control is closed and joins sentry issue PM-CLI-0 without a recorded disposition.",
+          },
+        ],
+      },
     });
+  });
+
+  it("fails a terminal item that joins an observability issue until its disposition is recorded (pm-23lmm5)", async () => {
+    const joined = (disposition?: Record<string, string>) => ({
+      items: [
+        ...completeContext.items,
+        {
+          id: "pm-sentry-fix",
+          status: "closed",
+          type: "Task",
+          title: "Sentry PM-CLI-42: import fault",
+          created_at: "2026-12-05T09:00:00.000Z",
+          closed_at: "2026-12-05T10:00:00.000Z",
+          observability_issues: [
+            { system: "sentry", id: "PM-CLI-42", ...(disposition ? { disposition } : {}) },
+          ],
+        },
+        {
+          id: "pm-sentry-open",
+          status: "open",
+          type: "Task",
+          title: "PM-CLI-43 keeps firing",
+          created_at: "2026-12-05T09:00:00.000Z",
+        },
+      ],
+      terminal_statuses: ["closed", "canceled"],
+    });
+    const run = async (context: unknown, argv: string[]) => {
+      const stdout: string[] = [];
+      const code = await main(argv, {
+        repositoryRoot,
+        context,
+        observabilityJoinPolicy,
+        writeStdout: (value: string) => stdout.push(value),
+      });
+      return { code, text: stdout.join("") };
+    };
+
+    const failing = await run(joined(), ["--evidence-only", "--json"]);
+    expect(failing.code).toBe(1);
+    const report = JSON.parse(failing.text);
+    expect(report.checks).toEqual([
+      { name: "defect_evidence", ok: true, findings: [] },
+      {
+        name: "observability_joins",
+        ok: false,
+        findings: [
+          {
+            item_id: "pm-sentry-fix",
+            kind: "missing_disposition",
+            detail:
+              "pm-sentry-fix is closed and joins sentry issue PM-CLI-42 without a recorded disposition.",
+          },
+          {
+            item_id: "pm-sentry-open",
+            kind: "missing_join",
+            detail:
+              "pm-sentry-open names sentry issue PM-CLI-43 in its title without joining it in observability_issues.",
+          },
+        ],
+      },
+    ]);
+    expect(report.observability_joins).toMatchObject({
+      evaluated: true,
+      joined_item_count: 1,
+      join_count: 1,
+      dispositioned_join_count: 0,
+      pending_disposition_count: 1,
+    });
+
+    const human = await run(joined(), ["--evidence-only"]);
+    expect(human.code).toBe(1);
+    expect(human.text).toContain(
+      "Finding [observability_joins] pm-sentry-fix is closed and joins sentry issue PM-CLI-42 without a recorded disposition.",
+    );
+    expect(human.text).toContain(
+      "Joined observability issues: 1 (1 pending disposition)",
+    );
+
+    const recorded = joined({
+      status: "resolved",
+      resolution: "in_next_release",
+      recorded_at: "2026-12-05T10:05:00.000Z",
+    });
+    recorded.items = recorded.items.filter((item) => item.id !== "pm-sentry-open");
+    const passing = await run(recorded, ["--evidence-only", "--json"]);
+    expect(passing.code).toBe(0);
+    expect(JSON.parse(passing.text).observability_joins).toMatchObject({
+      ok: true,
+      dispositioned_join_count: 1,
+      pending_disposition_count: 0,
+      findings: [],
+    });
+
+    // The joins are judged with the evidence scope only.
+    const skipped = await run(joined(), ["--policy-only", "--json"]);
+    expect(JSON.parse(skipped.text).observability_joins).toEqual({
+      ok: true,
+      evaluated: false,
+      joined_item_count: 0,
+      join_count: 0,
+      dispositioned_join_count: 0,
+      pending_disposition_count: 0,
+      findings: [],
+    });
+    const skippedHuman = await run(joined(), ["--boundary-only"]);
+    expect(skippedHuman.text).toContain(
+      "Joined observability issues: not evaluated",
+    );
   });
 
   it("rejects an unregistered recurrence pair even when registered families pass", async () => {
@@ -198,6 +328,7 @@ describe("defect evidence repository gate", () => {
       const evidenceGate: string[] = [];
       await expect(
         main(["--json"], {
+          observabilityJoinPolicy,
           repositoryRoot: tempRoot,
           context,
           now,
@@ -446,10 +577,10 @@ describe("defect evidence repository gate", () => {
       expect(human.join("")).toContain("Live dependency advisory waivers: 0");
 
       const evidence: string[] = [];
-      await main(["--json"], { repositoryRoot: tempRoot, context: ownerOpen, now, writeStdout: (value: string) => evidence.push(value) });
+      await main(["--json"], { repositoryRoot: tempRoot, observabilityJoinPolicy, context: ownerOpen, now, writeStdout: (value: string) => evidence.push(value) });
       expect(JSON.parse(evidence.join("")).dependency_advisory).toEqual({ ok: true, evaluated: false, waiver_count: 0, waiver_notices: [], findings: [] });
       const evidenceText: string[] = [];
-      await main([], { repositoryRoot: tempRoot, context: ownerOpen, now, writeStdout: (value: string) => evidenceText.push(value) });
+      await main([], { repositoryRoot: tempRoot, observabilityJoinPolicy, context: ownerOpen, now, writeStdout: (value: string) => evidenceText.push(value) });
       expect(evidenceText.join("")).toContain("Live dependency advisory waivers: not evaluated");
     });
   });

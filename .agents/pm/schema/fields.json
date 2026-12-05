@@ -3,7 +3,13 @@
     {
       "key": "escape_class",
       "type": "string",
-      "commands": ["create", "update", "list", "search", "context"],
+      "commands": [
+        "create",
+        "update",
+        "list",
+        "search",
+        "context"
+      ],
       "description": "Defect escape taxonomy: production_defect, nightly_regression, scanner_finding, or review_caught_late.",
       "value_schema": {
         "type": "string",
@@ -18,36 +24,74 @@
     {
       "key": "gate_evidence",
       "type": "object",
-      "commands": ["create", "update", "list", "search", "context"],
+      "commands": [
+        "create",
+        "update",
+        "list",
+        "search",
+        "context"
+      ],
       "description": "Structured gate-added, gate-strengthened, or explicit-waiver evidence for terminal defect work.",
       "value_schema": {
         "type": "object",
-        "required": ["disposition", "owner"],
+        "required": [
+          "disposition",
+          "owner"
+        ],
         "additional_properties": false,
         "properties": {
           "disposition": {
             "type": "string",
-            "enum": ["gate_added", "gate_strengthened", "explicit_waiver"]
+            "enum": [
+              "gate_added",
+              "gate_strengthened",
+              "explicit_waiver"
+            ]
           },
-          "owner": { "type": "string", "min_length": 1 },
-          "gate_id": { "type": "string", "min_length": 1 },
-          "negative_control": { "type": "string", "min_length": 1 },
+          "owner": {
+            "type": "string",
+            "min_length": 1
+          },
+          "gate_id": {
+            "type": "string",
+            "min_length": 1
+          },
+          "negative_control": {
+            "type": "string",
+            "min_length": 1
+          },
           "local_checks": {
             "type": "array",
             "min_items": 1,
-            "items": { "type": "string", "min_length": 1 }
+            "items": {
+              "type": "string",
+              "min_length": 1
+            }
           },
           "hosted_checks": {
             "type": "array",
             "min_items": 1,
-            "items": { "type": "string", "min_length": 1 }
+            "items": {
+              "type": "string",
+              "min_length": 1
+            }
           },
-          "waiver_reason": { "type": "string", "min_length": 1 },
-          "waiver_expires_at": { "type": "string", "format": "date-time" }
+          "waiver_reason": {
+            "type": "string",
+            "min_length": 1
+          },
+          "waiver_expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
         },
         "one_of": [
           {
-            "properties": { "disposition": { "const": "gate_added" } },
+            "properties": {
+              "disposition": {
+                "const": "gate_added"
+              }
+            },
             "required": [
               "gate_id",
               "negative_control",
@@ -56,7 +100,11 @@
             ]
           },
           {
-            "properties": { "disposition": { "const": "gate_strengthened" } },
+            "properties": {
+              "disposition": {
+                "const": "gate_strengthened"
+              }
+            },
             "required": [
               "gate_id",
               "negative_control",
@@ -65,10 +113,79 @@
             ]
           },
           {
-            "properties": { "disposition": { "const": "explicit_waiver" } },
-            "required": ["waiver_reason", "waiver_expires_at"]
+            "properties": {
+              "disposition": {
+                "const": "explicit_waiver"
+              }
+            },
+            "required": [
+              "waiver_reason",
+              "waiver_expires_at"
+            ]
           }
         ]
+      }
+    },
+    {
+      "key": "observability_issues",
+      "type": "array",
+      "commands": [
+        "create",
+        "update",
+        "list",
+        "search",
+        "context"
+      ],
+      "description": "Observability issues this item owns: each entry joins one external issue (system and id) and records its disposition once handled.",
+      "value_schema": {
+        "type": "array",
+        "min_items": 1,
+        "items": {
+          "type": "object",
+          "properties": {
+            "system": {
+              "type": "string",
+              "min_length": 1
+            },
+            "id": {
+              "type": "string",
+              "min_length": 1
+            },
+            "disposition": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "resolved"
+                  ]
+                },
+                "resolution": {
+                  "type": "string",
+                  "enum": [
+                    "in_next_release",
+                    "already_resolved"
+                  ]
+                },
+                "recorded_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "status",
+                "resolution",
+                "recorded_at"
+              ],
+              "additional_properties": false
+            }
+          },
+          "required": [
+            "system",
+            "id"
+          ],
+          "additional_properties": false
+        }
       }
     }
   ]

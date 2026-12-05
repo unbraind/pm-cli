@@ -285,6 +285,62 @@ describe("collectBlockingSummaries", () => {
     ]);
   });
 
+  it("names the tracked item that owns or claims to have fixed a blocking issue (pm-23lmm5)", () => {
+    expect(
+      collectBlockingSummaries({
+        sentry: {
+          blocking_short_ids: ["PM-CLI-1", "PM-CLI-2", "PM-CLI-3", "PM-CLI-4", "PM-CLI-5"],
+          blocking_reasons: [
+            { short_id: "PM-CLI-1", reason: "unexpected_fault" },
+            { short_id: "PM-CLI-2", reason: "unexpected_fault" },
+          ],
+          blocking_claims: [
+            {
+              short_id: "PM-CLI-1",
+              claim: "claimed_fixed",
+              items: [{ id: "pm-fixed", status: "closed" }],
+              items_total: 1,
+            },
+            { short_id: "PM-CLI-2", claim: "unjoined", items: [], items_total: 0 },
+            {
+              short_id: "PM-CLI-3",
+              claim: "owned_open",
+              items: [{ id: "pm-a" }, { id: "pm-b" }, { id: "pm-c" }, { id: "pm-d" }, { id: "" }, 7],
+              items_total: 6,
+            },
+            { short_id: "PM-CLI-4", claim: "owned_open", items: [{ id: "pm-e" }, { id: "pm-f" }] },
+          ],
+        },
+      }),
+    ).toEqual([
+      "PM-CLI-1 (unexpected_fault; claimed fixed by pm-fixed)",
+      "PM-CLI-2 (unexpected_fault; no tracked item joins it)",
+      "PM-CLI-3 (owned by pm-a, pm-b, pm-c and 3 more)",
+      "PM-CLI-4 (owned by pm-e, pm-f)",
+      "PM-CLI-5",
+    ]);
+  });
+
+  it("ignores claim rows that name no issue, no item or no declared claim (pm-23lmm5)", () => {
+    expect(
+      collectBlockingSummaries({
+        sentry: {
+          blocking_short_ids: ["PM-CLI-1", "PM-CLI-2", "PM-CLI-3"],
+          blocking_claims: [
+            { short_id: "", claim: "unjoined" },
+            { short_id: "PM-CLI-1", claim: "claimed_fixed", items: "pm-x" },
+            { short_id: "PM-CLI-2", claim: "waived", items: [{ id: "pm-y" }] },
+            { short_id: "PM-CLI-3", claim: "owned_open", items: [] },
+            null,
+          ],
+        },
+      }),
+    ).toEqual(["PM-CLI-1", "PM-CLI-2", "PM-CLI-3"]);
+    expect(
+      collectBlockingSummaries({ sentry: { blocking_short_ids: ["PM-CLI-1"], blocking_claims: "none" } }),
+    ).toEqual(["PM-CLI-1"]);
+  });
+
   it("renders a bare identifier when the verdict declares no reason for it", () => {
     expect(
       collectBlockingSummaries({

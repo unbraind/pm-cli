@@ -464,6 +464,16 @@ regression checks) settle within a day, and that a merge's activity row is
 written when the merge is queued. A provider state that no API read exposes is
 outside what the gate can check.
 
+For every blocking issue the gate also reports who answers for it in the
+tracker, under `blocking_claims`: `unjoined` when no item joins the issue,
+`owned_open` when an item still being worked owns it, and `claimed_fixed` when
+only closed items join it, which means a recorded fix and the gate disagree. The
+blocker issue names the same items in its cause line. The verdict never reads a
+claim, so joining an issue cannot make the gate pass. An unreadable tracker sets
+`blocking_claims_checked` to `false` with the reason and changes nothing else.
+[Observability Issue Joins](DEFECT_RECURRENCE.md#observability-issue-joins)
+describes the field, the evidence check and the disposition command.
+
 Sentry API requests use a 120-second deadline by default. Operators can set
 `--sentry-request-timeout-ms` between `1` and `300000` when reproducing
 provider latency, while the emitted gate receipt records the effective value.

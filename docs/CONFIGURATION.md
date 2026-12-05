@@ -867,7 +867,7 @@ underscore, hyphen, and space spellings through the resolved status registry.
 
 Custom runtime fields add typed flags to `pm create`/`pm update` (and optionally `list`/`search`/`context`) and persist their values into item metadata. They are the most powerful customization primitive: a field defined here becomes a first-class `--flag` with validation, completions, and `--help` text, with no code changes.
 
-> The preferred way to add a field is the CLI — `pm schema add-field` writes a well-formed entry for you and validates collisions. Hand-authoring `schema/fields.json` (below) is equivalent and useful for bulk edits or version-controlled review.
+> Add a field with the CLI: `pm schema add-field` writes a well-formed entry, validates collisions, takes the value schema through `--definition <json>`, and records the change in the workspace history. The file shape below is what it writes. In a workspace whose history already records the registry, a hand edit of `schema/fields.json` reads as workspace history drift and the next audited schema write is refused, so make the change through the command.
 
 Fields live in `.agents/pm/schema/fields.json` with the shape `{ "fields": [RuntimeFieldDefinition...] }`:
 

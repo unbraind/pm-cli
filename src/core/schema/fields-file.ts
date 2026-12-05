@@ -11,6 +11,7 @@ import type {
   RuntimeFieldCommand,
   RuntimeFieldDefinition,
   RuntimeFieldType,
+  RuntimeFieldValueSchema,
 } from "../../types/index.js";
 import { ITEM_METADATA_KEY_ORDER } from "../shared/constants.js";
 import { normalizeStatusToken as normalizeFieldKey } from "./status-token.js";
@@ -101,6 +102,8 @@ export interface RawAddFieldInput {
   allowUnset?: boolean;
   /** Value that configures or reports required types for this contract. */
   requiredTypes?: string[];
+  /** Value schema already normalized by the registry reader; omitted keeps any stored schema. */
+  valueSchema?: RuntimeFieldValueSchema;
 }
 
 /** Documents the normalized add field input payload exchanged by command, SDK, and package integrations. */
@@ -125,6 +128,8 @@ export interface NormalizedAddFieldInput {
   allowUnset: boolean;
   /** Value that configures or reports required types for this contract. */
   requiredTypes: string[];
+  /** Value schema to store on the definition; omitted keeps any stored schema. */
+  valueSchema?: RuntimeFieldValueSchema;
 }
 
 /** Documents the upsert field result payload exchanged by command, SDK, and package integrations. */
@@ -211,6 +216,24 @@ function normalizeFieldCommands(
     : normalized;
 }
 
+/**
+ * A value schema that names a root type must name the one the field stores,
+ * otherwise no value could ever satisfy both and the field would be unwritable.
+ */
+function assertValueSchemaMatchesFieldType(
+  type: RuntimeFieldType,
+  valueSchema: RuntimeFieldValueSchema | undefined,
+): void {
+  const schemaType = valueSchema?.type;
+  if (schemaType === undefined) return;
+  const storedType = type === "string_array" ? "array" : type;
+  if (schemaType !== storedType) {
+    throw new Error(
+      `Field value schema type "${schemaType}" does not match field type "${type}", which stores ${storedType} values.`,
+    );
+  }
+}
+
 /** Validates and normalizes raw add-field CLI input. Throws a plain Error with a stable message when the key is missing/empty, collides with a built-in field, or carries an invalid type/command; the CLI layer maps these to PmCliError exit codes. A `string_array` type implies a repeatable field downstream (runtime-schema.ts derives `repeatable`), so no separate repeatable flag is exposed. */
 export function normalizeAddFieldInput(
   raw: RawAddFieldInput,
@@ -242,6 +265,7 @@ export function normalizeAddFieldInput(
   const type = typeCandidate as RuntimeFieldType;
 
   const commands = normalizeFieldCommands(raw.commands);
+  assertValueSchemaMatchesFieldType(type, raw.valueSchema);
 
   const cliFlagToken = normalizeCliToken(raw.cliFlag);
   const cliFlag =
@@ -268,6 +292,7 @@ export function normalizeAddFieldInput(
     // operator explicitly disables it with --no-allow-unset (allowUnset === false).
     allowUnset: raw.allowUnset !== false,
     requiredTypes: dedupeStringList(raw.requiredTypes),
+    ...(raw.valueSchema === undefined ? {} : { valueSchema: raw.valueSchema }),
   };
 }
 
@@ -368,6 +393,10 @@ export function upsertField(
     next.required_types = [...input.requiredTypes];
   } else {
     delete next.required_types;
+  }
+  // A supplied schema replaces the stored one; without one the stored schema is kept.
+  if (input.valueSchema !== undefined) {
+    next.value_schema = input.valueSchema;
   }
 
   fields.push(next);

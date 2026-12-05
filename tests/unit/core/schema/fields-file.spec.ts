@@ -106,6 +106,44 @@ describe("normalizeAddFieldInput", () => {
     expect(normalized.requiredTypes).toEqual(["Bug", "Story"]);
   });
 
+  it("passes a value schema through and omits the member when none is given (pm-23lmm5)", () => {
+    const valueSchema = { type: "object", required: ["id"] } as const;
+    expect(
+      normalizeAddFieldInput({ key: "ref", type: "object", valueSchema }).valueSchema,
+    ).toBe(valueSchema);
+    expect("valueSchema" in normalizeAddFieldInput({ key: "ref", type: "object" })).toBe(false);
+    // A schema that names no root type constrains members only, so any field type accepts it.
+    expect(
+      normalizeAddFieldInput({ key: "level", type: "string", valueSchema: { enum: ["a", "b"] } })
+        .valueSchema,
+    ).toEqual({ enum: ["a", "b"] });
+    // A string_array field stores an array.
+    expect(
+      normalizeAddFieldInput({
+        key: "labels",
+        type: "string_array",
+        valueSchema: { type: "array" },
+      }).valueSchema,
+    ).toEqual({ type: "array" });
+  });
+
+  it("refuses a value schema whose root type the field cannot store (pm-23lmm5)", () => {
+    expect(() =>
+      normalizeAddFieldInput({ key: "owners", type: "array", valueSchema: { type: "object" } }),
+    ).toThrow(
+      'Field value schema type "object" does not match field type "array", which stores array values.',
+    );
+    expect(() =>
+      normalizeAddFieldInput({
+        key: "labels",
+        type: "string_array",
+        valueSchema: { type: "string" },
+      }),
+    ).toThrow(
+      'Field value schema type "string" does not match field type "string_array", which stores array values.',
+    );
+  });
+
   it("trims a description to undefined when empty", () => {
     expect(normalizeAddFieldInput({ key: "owner", description: "   " }).description).toBeUndefined();
     expect(normalizeAddFieldInput({ key: "owner", description: " who owns it " }).description).toBe("who owns it");
@@ -199,6 +237,30 @@ describe("upsertField", () => {
     expect(cleared.required_on_create).toBeUndefined();
     expect(cleared.allow_unset).toBeUndefined();
     expect(cleared.required_types).toBeUndefined();
+  });
+
+  it("stores a supplied value schema, keeps the stored one without, and replaces it with a new one (pm-23lmm5)", () => {
+    const first = { type: "array", min_items: 1, items: { type: "string" } } as const;
+    const added = upsertField(
+      { fields: [] },
+      normalizeAddFieldInput({ key: "owners", type: "array", valueSchema: first }),
+    );
+    expect(added.definition.value_schema).toEqual(first);
+
+    const kept = upsertField(
+      added.file,
+      normalizeAddFieldInput({ key: "owners", type: "array", description: "Owners" }),
+    );
+    expect(kept.replaced).toBe(true);
+    expect(kept.definition.value_schema).toEqual(first);
+    expect(kept.definition.description).toBe("Owners");
+
+    const second = { type: "array", items: { type: "number" } } as const;
+    const replaced = upsertField(
+      kept.file,
+      normalizeAddFieldInput({ key: "owners", type: "array", valueSchema: second }),
+    );
+    expect(replaced.definition.value_schema).toEqual(second);
   });
 
   it("preserves an unrelated stored key (e.g. metadata_key) across upsert", () => {

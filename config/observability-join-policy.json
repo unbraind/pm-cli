@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "evidence_epoch": "2026-12-05T00:00:00.000Z",
+  "systems": [{ "id": "sentry", "issue_id_prefix": "PM-CLI-" }]
+}

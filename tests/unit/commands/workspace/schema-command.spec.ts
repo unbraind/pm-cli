@@ -2079,6 +2079,75 @@ describe("schema custom field commands (GH-vhbf)", () => {
     });
   });
 
+  it("stores an add-field value schema given as an object or as JSON text, and keeps it on a bare re-run (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const definition = {
+        type: "array",
+        min_items: 1,
+        items: {
+          type: "object",
+          required: ["system", "id"],
+          additional_properties: false,
+          properties: {
+            system: { type: "string", min_length: 1 },
+            id: { type: "string", min_length: 1 },
+            seen_at: { type: "string", format: "date-time" },
+            state: { type: "string", enum: ["open", "resolved"] },
+          },
+        },
+      };
+      const added = await schema.runSchemaAddField(
+        "tracked_issues",
+        { type: "array", definition },
+        { path: context.pmPath },
+      );
+      expect(added.field.value_schema).toEqual(definition);
+
+      const bare = await schema.runSchemaAddField(
+        "tracked_issues",
+        { type: "array", description: "Tracked issues" },
+        { path: context.pmPath },
+      );
+      expect(bare.replaced).toBe(true);
+      expect(bare.field.value_schema).toEqual(definition);
+
+      const narrower = { type: "array", items: { type: "string" } };
+      const replaced = await schema.runSchemaAddField(
+        "tracked_issues",
+        { type: "array", definition: JSON.stringify(narrower) },
+        { path: context.pmPath },
+      );
+      expect(replaced.field.value_schema).toEqual(narrower);
+      const shown = await schema.runSchemaShowField("tracked_issues", { path: context.pmPath });
+      expect(shown.field.value_schema).toEqual(narrower);
+    });
+  });
+
+  it("refuses an add-field value schema the registry would not read in full, and writes nothing (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const refusals: Array<[unknown, RegExp]> = [
+        ["{not json", /--definition must be valid JSON/],
+        ["[]", /not a schema the field registry reads in full/],
+        [{ type: "array", max_items: 3 }, /not a schema the field registry reads in full/],
+        [{ type: "array", items: { type: "tuple" } }, /not a schema the field registry reads in full/],
+        [{ type: "object" }, /does not match field type "array"/],
+      ];
+      for (const [definition, message] of refusals) {
+        const refusal = schema.runSchemaAddField(
+          "tracked_issues",
+          { type: "array", definition },
+          { path: context.pmPath },
+        );
+        await expect(refusal).rejects.toBeInstanceOf(PmCliError);
+        await expect(refusal).rejects.toThrow(message);
+      }
+      const listed = await schema.runSchemaListFields({ path: context.pmPath });
+      expect(listed.counts.total).toBe(0);
+    });
+  });
+
   it("rejects an invalid add-field key and an empty show-field key", async () => {
     await withTempPmPath(async (context) => {
       const schema = await import("../../../../src/cli/commands/workspace/schema.js");

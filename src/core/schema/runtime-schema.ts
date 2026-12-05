@@ -327,6 +327,16 @@ function normalizeRuntimeFieldValueSchema(
   ) as RuntimeFieldValueSchema;
 }
 
+/**
+ * Read an untrusted custom-field value schema as the registry reads it. Returns
+ * the normalized schema, or undefined when any level is not a supported schema.
+ */
+export function parseRuntimeFieldValueSchema(
+  value: unknown,
+): RuntimeFieldValueSchema | undefined {
+  return normalizeRuntimeFieldValueSchema(value);
+}
+
 function normalizeStringList(values: unknown): string[] {
   const candidates = Array.isArray(values) ? values : [];
   return [

@@ -30,6 +30,8 @@ export const MAX_CAPTURE_CHARS = 4000;
 
 /** Blocking identifiers rendered into the one-line cause. */
 export const MAX_RENDERED_BLOCKERS = 8;
+/** Most claiming items named for one blocker; the rest are counted. */
+export const MAX_RENDERED_CLAIM_ITEMS = 3;
 
 function boundedText(value) {
   const text = typeof value === "string" ? value.trim() : "";
@@ -204,12 +206,56 @@ function reasonsById(section) {
   return reasons;
 }
 
+function claimingItemIds(row) {
+  const items = Array.isArray(row?.items) ? row.items : [];
+  const ids = items
+    .map((item) => trimmedString(item?.id))
+    .filter((id) => id !== "");
+  const shown = ids.slice(0, MAX_RENDERED_CLAIM_ITEMS).join(", ");
+  const total = Number.isInteger(row?.items_total) ? row.items_total : ids.length;
+  const omitted = total - Math.min(ids.length, MAX_RENDERED_CLAIM_ITEMS);
+  return omitted > 0 ? `${shown} and ${omitted} more` : shown;
+}
+
+/** Say in words who answers for a blocking issue, or nothing for an undeclared claim. */
+function describeClaim(row) {
+  const claim = trimmedString(row?.claim);
+  if (claim === "unjoined") {
+    return "no tracked item joins it";
+  }
+  const ids = claimingItemIds(row);
+  if (ids === "") {
+    return "";
+  }
+  if (claim === "owned_open") {
+    return `owned by ${ids}`;
+  }
+  return claim === "claimed_fixed" ? `claimed fixed by ${ids}` : "";
+}
+
+function claimsById(section) {
+  const claims = new Map();
+  const rows = Array.isArray(section.blocking_claims)
+    ? section.blocking_claims
+    : [];
+  for (const row of rows) {
+    const id = trimmedString(row?.short_id);
+    const claim = describeClaim(row);
+    if (id !== "" && claim !== "") {
+      claims.set(id, claim);
+    }
+  }
+  return claims;
+}
+
 /**
  * Collect blocking identifiers from a gate verdict.
  *
- * Reads the declared `blocking_short_ids` and `blocking_reasons` fields of each
- * top-level verdict section. A verdict that declares neither yields nothing,
- * which is the safe degenerate case: the cause then names the gate alone.
+ * Reads the declared `blocking_short_ids`, `blocking_reasons` and
+ * `blocking_claims` fields of each top-level verdict section, so a cause names
+ * the tracked item that owns or claims to have fixed a blocking issue. A
+ * verdict that declares none of them yields nothing, which is the safe
+ * degenerate case: the cause then names the gate alone.
  */
 export function collectBlockingSummaries(verdict) {
   const summaries = [];
@@ -221,13 +267,16 @@ export function collectBlockingSummaries(verdict) {
       ? section.blocking_short_ids
       : [];
     const reasons = reasonsById(section);
+    const claims = claimsById(section);
     for (const entry of ids) {
       const id = trimmedString(entry);
       if (id === "") {
         continue;
       }
-      const reason = reasons.get(id);
-      summaries.push(reason === undefined ? id : `${id} (${reason})`);
+      const details = [reasons.get(id), claims.get(id)].filter(
+        (detail) => detail !== undefined,
+      );
+      summaries.push(details.length === 0 ? id : `${id} (${details.join("; ")})`);
     }
   }
   return summaries;
