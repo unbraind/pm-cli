@@ -9,6 +9,10 @@
 - runAction, MCP and PmClient.packageManage refuse read-output controls on the package-manage alias that the CLI honors, because alias resolution reduces it to the package root first ([pm-bmov36](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-bmov36.toon))
 - GH-1814: extension read-surface refusals should name the read_output remedy for package authors ([pm-gh1814](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1814.toon))
 
+### Security
+
+- Adopt minimatch 11.0.10 for GHSA-3924-r96c-gp9w before it blocks the 2026-12-05 cut ([pm-tejw3p](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-tejw3p.toon))
+
 ## 2026.12.3 - 2026-12-03
 
 ### Changed (SDK contract)

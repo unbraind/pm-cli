@@ -1,0 +1,24 @@
+id: pm-ifrtau
+title: "Defect evidence has no disposition for an existing gate that held, so a dependency-only fix claims a strengthened gate or carries an expiring waiver"
+description: "The defect-evidence ratchet accepts three gate_evidence dispositions: gate_added, gate_strengthened and explicit_waiver. A defect that an existing gate caught at its next run, and whose fix changes no gate, fits none of them. Observed on pm-tejw3p (minimatch advisory GHSA-3924-r96c-gp9w, 2026-12-05): the dependency-advisories gate refused the affected version unchanged, the fix was an override floor, and the item first recorded gate_strengthened, which a review correctly called an overstatement because the same gate ran before and after the fix. The truthful alternative today is explicit_waiver, which expires and then blocks static quality until someone re-triages a closed dependency bump. pm-64yye3 recorded gate_strengthened for the same shape on 2026-12-01, so evidence_disposition_counts overstates gate improvements by every dependency-only fix. Proposal: a fourth disposition (working name gate_held) for escapes whose detector is an existing check, requiring gate_id, a runnable negative_control that names the commit where the gate refused, non-empty local_checks and hosted_checks and an owner, with no expiry, counted separately in evidence_disposition_counts so the improvement count stays honest. It is declared as data in the SDK vocabulary; no gate script changes. Duplicate check: searched gate evidence disposition, defect evidence waiver and existing gate caught; pm-rtn5h6 (the ratchet), pm-xcndcu (waiver notice window) and pm-1qkivy (recurrence gate) are closed and none covers a gate that held."
+type: Feature
+status: open
+priority: 2
+tags[4]: "area:release",defect-evidence,governance,sdk
+created_at: "2026-12-05T02:15:15.065Z"
+updated_at: "2026-12-05T02:17:08.836Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "DEFECT_GATE_EVIDENCE_DISPOSITIONS gains the held-gate disposition; the evidence validator accepts it only with gate_id, negative_control, local_checks, hosted_checks and owner, and only for the escape classes whose detector is an existing check (a spec proves a production_defect item carrying it is a finding); evidence_disposition_counts reports it separately from gate_added and gate_strengthened; docs/DEFECT_RECURRENCE.md lists it with its required fields; pm-tejw3p and pm-64yye3 are re-recorded under it, which removes the pm-tejw3p waiver before its 2027-03-05 expiry; pnpm quality:defect-evidence passes with 0 findings"
+why_now: pm-tejw3p carries a waiver that expires on 2027-03-05 and every further dependency-only fix repeats the choice
+parent: pm-u9d0
+risk: low
+confidence: medium
+expected_result: "A defect that an existing gate caught unchanged is recorded with a held-gate disposition that names the gate, the commit where it refused and its checks; it never expires, and the disposition counts keep gate improvements separate from gates that held"
+dependencies[5]{id,kind,created_at,author,source_kind,author_source}:
+  pm-1qkivy,related,"2026-12-05T02:15:15.065Z","harness:claude-code","cli:create:dep",detected
+  pm-64yye3,related,"2026-12-05T02:15:15.065Z","harness:claude-code","cli:create:dep",detected
+  pm-rtn5h6,related,"2026-12-05T02:15:15.065Z","harness:claude-code","cli:create:dep",detected
+  pm-tejw3p,discovered_from,"2026-12-05T02:15:15.065Z","harness:claude-code","cli:create:dep",detected
+  pm-xcndcu,related,"2026-12-05T02:15:15.065Z","harness:claude-code","cli:create:dep",detected
+body: ""

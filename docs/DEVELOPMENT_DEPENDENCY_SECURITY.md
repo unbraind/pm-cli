@@ -328,6 +328,22 @@ hours of publication, before any daily release could carry it.
   long-path archive and refuses truncated and escaping ones under both Node.js
   and Bun.
 
+## December 4, 2026 advisory: minimatch matcher cache
+
+[pm-tejw3p](../.agents/pm/chores/pm-tejw3p.toon):
+[GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w)
+(low, a prototype-named key bypasses the cache-key weighting of the shared
+matcher cache) affects `minimatch` 11.0.6 through 11.0.9. Its maintainer
+published it on November 30 at 19:39Z together with the fix release 11.0.10,
+NVD listed it on December 1 at 21:17Z, and GitHub added it to the Advisory
+Database on December 4 at 21:52Z. The gate reads the npm registry audit feed
+and OSV rather than that database, and it was observed refusing the resolved
+11.0.9 through the registry feed on December 5, before that day's release.
+The override floor rises from 11.0.8 to 11.0.10, which fixes it. The December 1 change had set the floor to 11.0.8 and its lockfile
+resolved 11.0.9, which none of that day's three advisories affected. The
+ESLint and Stryker paths that load `minimatch` remain development-only, so
+no published package installed the affected version.
+
 ## CodSpeed 6.1.0 patch
 
 CodSpeed's declared dependency previously resolved Axios 1.19.0, and both
