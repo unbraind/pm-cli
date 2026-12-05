@@ -252,7 +252,7 @@ line writes it) reports any non-empty value, as it always has. The member
 form is the same key in quotes with a quoted string under it, as JSON text,
 an escaped JSON string or a payload object writes it, with or without a
 registry prefix on the key. The prefix may be a private registry's whole host
-and path: up to 256 characters may precede the key word inside the quoted
+and path: up to 256 characters (UTF-16 code units) may precede the key word inside the quoted
 key, and a key with such a prefix is judged exactly as the bare key is, so a
 literal with a blank in it counts under either. In text the key is matched
 as written, so a key spelled with a JSON escape is not read. It reports a
@@ -816,14 +816,16 @@ object, counted from 0 (the own entries of a payload object in
 `Object.entries` order; inside JSON text, the members in the order the text
 writes them, a repeated name counted each time), `[<n>]` is an array index,
 and `<json>` enters the JSON document that a string holds, which is an
-object or an array, so one `<json>` never follows another directly. So a
+object or an array, so one `<json>` never follows another directly. An
+array index is at most the last a list can have (4,294,967,294). So a
 finding in the string under the second key of the first array element reads
 `$[0][key 1]`, and a finding inside a JSON document stored in that string
 continues as `$[0][key 1]<json>[key 0]`. Only a string that is one whole JSON
 object or array is entered; prose around a snippet, a scalar or malformed
 JSON keeps the location of the string that contains it. A match inside a JSON
 string that itself holds an escaped document is followed through each level,
-with one `<json>` per level. Two findings stop at a coarser place, and never
+with one `<json>` per level; a member's name that holds an escaped document
+is not entered, so its finding stays at the member. Two findings stop at a coarser place, and never
 at a wrong one. A match that only a decoding step reveals, such as a
 percent-encoded home path, is known by its line and not by its offset, so it
 keeps the location of the string that holds it. A finding under a
@@ -837,7 +839,9 @@ A blocking refusal carries the same data. The `mutation_secret_guard_blocked`
 error keeps its message and adds `details.secret_guard` with `finding_count`,
 at most 16 `findings` (each `rule`, `location` and provenance flags, never a
 path, a name or a value) within a fixed byte budget, and `findings_omitted`
-for the rest. `--json`, text and MCP refusals print it, and
+for the rest. `--json` and MCP refusals print it. A text refusal prints it
+when the whole refusal fits its text budget and otherwise prints the
+omission notice alone, so read the findings with `--json`.
 `readSecretGuardBlockedFindings(error)` reads it back from a caught error,
 from the CLI's parsed `--json` refusal (code and details at its top level)
 and from an MCP error result or its `structuredContent` (the same object

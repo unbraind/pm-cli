@@ -526,6 +526,13 @@ function jsonLocationAt(text: string, offset: number): string {
   return open.map(({ array, position }) => (array ? `[${position}]` : `[key ${position}]`)).join("");
 }
 
+/** Whether the JSON string literal that opens at `start` is a member's name: a colon follows it. */
+function isJsonMemberName(text: string, start: number): boolean {
+  let after = jsonStringEnd(text, start);
+  while (isJsonBlank(text.charCodeAt(after))) after += 1;
+  return text[after] === ":";
+}
+
 /**
  * A locator for the matches of one string leaf: the location segments of a
  * match inside the JSON document the string holds, entered with `<json>`, and
@@ -550,7 +557,8 @@ function createTextLocator(leaf: string): (match: SecretRuleMatch) => string {
     // merged such provenance into an exact one is kept there too, which is coarser and never wrong.
     if (decoded === undefined && (match.normalizations?.length ?? 0) > 0) return "";
     const here = `<json>${jsonLocationAt(text, match.index)}`;
-    return decoded === undefined ? here : `${here}${locateIn(decoded.text, decoded.match)}`;
+    // A member's name that decodes to a document is no value to enter: the finding stays at the member.
+    return decoded === undefined || isJsonMemberName(text, match.index) ? here : `${here}${locateIn(decoded.text, decoded.match)}`;
   };
   return (match) => locateIn(leaf, match);
 }
@@ -1005,6 +1013,8 @@ export function parseSecretGuardLocation(location: SecretGuardLocation): SecretG
     const written = match[1] ?? match[2];
     // A position a number cannot hold exactly would name another member.
     if (written !== undefined && !Number.isSafeInteger(Number(written))) return undefined;
+    // An index past the last a list can have names no element, and the scan never writes one.
+    if (match[2] !== undefined && Number(match[2]) > MAX_ARRAY_INDEX) return undefined;
     if (match[1] !== undefined) steps.push({ kind: "member", position: Number(match[1]) });
     else if (match[2] !== undefined) steps.push({ kind: "element", index: Number(match[2]) });
     else steps.push({ kind: "json" });

@@ -983,7 +983,9 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
       for (const expected of secretsOf(value)) {
         read += 1;
         const echoed = echo([token], `echo ${expected} now`);
-        expect(echoed.includes(expected.slice(0, 6)) || echoed.includes(expected.slice(-6)), `${token} ${expected}`).toBe(false);
+        // No six-character run of the secret survives, wherever in it the run lies.
+        const runs = Array.from({ length: expected.length - 5 }, (_unused, start) => expected.slice(start, start + 6));
+        expect(runs.filter((run) => echoed.includes(run)), `${token} ${expected}`).toEqual([]);
         expect(held, `${token} ${expected}`).not.toContain(expected);
       }
     }
@@ -1030,6 +1032,31 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     // A password that holds a question mark is still read to the last at sign.
     const questionMarked = JSON.stringify({ url: "https://user:Fixture?Pass@demo.invalid/x" });
     expect(echo([questionMarked], "echo Fixture?Pass now")).toBe("echo [redacted] now");
+  });
+
+  it("registers the userinfo of a URL in a sentence, whatever follows it", () => {
+    // In prose a URL ends at white space. The wider readings take the text up to a later at sign for the userinfo
+    // and register only what follows its first colon, so a port or a time of day before an address hid the token.
+    const urls = ["https://FixtureToken@", "http://u:FixtureToken@", "HTTPS:\\\\FixtureToken@", "https:FixtureToken@", "git://FixtureToken@", "ssh://u:FixtureToken@", "//FixtureToken@"];
+    const hosts = ["demo.invalid", "demo.invalid:8443", "[::1]:8443", "demo.invalid."];
+    const sentences = [" contact@y.invalid", " at 09:30 contact@y.invalid", "\tmail@x.invalid", "\n09:30 me@z.invalid", " (a:b) me@z.invalid", `${String.fromCodePoint(0xa0)}x:y@z.invalid`, " see //o@p.invalid"];
+    const leads = ["", "See ", "https://docs.invalid/x "];
+    // The oracle is the platform's parser, asked about each word of the sentence.
+    const reads = (value: string) => value.split(/\s+/u).some((word) => ["https://base.invalid/", "git://base.invalid/"].some((base) => {
+      if (!URL.canParse(word, base)) return false;
+      const parsed = new URL(word, base);
+      return (parsed.password === "" ? parsed.username : parsed.password) === "FixtureToken";
+    }));
+    let read = 0;
+    for (const value of leads.flatMap((lead) => urls.flatMap((url) => hosts.flatMap((host) => sentences.map((sentence) => `${lead}${url}${host}${sentence}`))))) {
+      if (!reads(value)) continue;
+      read += 1;
+      const token = JSON.stringify({ note: value });
+      expect(echo([token], "echo FixtureToken now"), value).toBe("echo [redacted] now");
+      expect(redactUrlCredentialsInToken(token), value).not.toContain("FixtureToken");
+    }
+    // Every composition holds a URL the parser reads.
+    expect(read).toBe(leads.length * urls.length * hosts.length * sentences.length);
   });
 
   it("registers the userinfo a parser reads after its own normalization", () => {

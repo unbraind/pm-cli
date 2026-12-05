@@ -476,7 +476,11 @@ userinfo of a scheme-relative authority (`//token@host/path`) is removed
 too, although it has no scheme of its own, in every form a URL parser reads
 as one: after a tab or line break, further slashes, backslashes or other
 text, and before a query or a fragment. A string that holds such a userinfo is also read by the platform's own
-URL parser, and the secret that reads is removed from an echo as it reports it and percent-decoded. The cost is that text between two slashes and a later at sign reads as
+URL parser, and the secret that reads is removed from an echo as it reports it and percent-decoded.
+A secret shorter than six characters that holds no blank is the exception:
+it is not searched for in an echo, here as for a URL given alone. In a
+sentence a URL also ends at white space, so a token before a host is found
+on its own when a colon and a later at sign follow it. The cost is that text between two slashes and a later at sign reads as
 possible userinfo (`// see docs @bob`). A nested string that opens like a
 document but is not read as one, because it does not parse or lies deeper
 than four, keeps one span from its start to its last at sign, written or

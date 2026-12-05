@@ -351,7 +351,8 @@ function authoritySpan(text: string, start: number, end: number, encodedAt: bool
  */
 function authoritySpans(text: string): CredentialSpan[] {
   const starts = authorityStarts(text);
-  return AUTHORITY_ENDS.flatMap((ends) => [true, false].flatMap((encodedAt) => segmentSpans(text, starts, ends, encodedAt)));
+  const endings = WHITE_SPACE.test(text) ? [...AUTHORITY_ENDS, ...SENTENCE_ENDS] : AUTHORITY_ENDS;
+  return endings.flatMap((ends) => [true, false].flatMap((encodedAt) => segmentSpans(text, starts, ends, encodedAt)));
 }
 
 /**
@@ -393,6 +394,20 @@ const AUTHORITY_SLASH = /[/\\]/gu;
  * text (`token:@host%40name`).
  */
 const AUTHORITY_ENDS = [AUTHORITY_SLASH, /[/\\?#]/gu, /[/?#]/gu] as const;
+
+/**
+ * The readings a sentence gives a URL: the two parser endings, and white
+ * space as well. The userinfo of a URL in prose is then read on its own when
+ * a colon and a later at sign follow it (`https://token@host:8080 mail@example`),
+ * where the wider readings take the text up to that later at sign for the
+ * userinfo and register only what follows its first colon. Each of these
+ * spans lies inside a wider one, so it adds a secret to register and removes
+ * nothing more.
+ */
+const SENTENCE_ENDS = [/[/\\?#\s]/gu, /[/?#\s]/gu] as const;
+
+/** White space of any kind: only a string that holds some has a sentence reading of its own. */
+const WHITE_SPACE = /\s/u;
 
 /** Where `pattern` next matches at or after `from`, or the text's length: a native search, so a long stretch costs one search. */
 function indexOfNext(pattern: RegExp, text: string, from: number): number {

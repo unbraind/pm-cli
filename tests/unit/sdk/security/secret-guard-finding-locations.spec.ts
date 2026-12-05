@@ -130,6 +130,10 @@ describe("value-free finding locations (pm-gh1816)", () => {
     ]);
     const three = JSON.stringify({ a: JSON.stringify({ skip: [], b: JSON.stringify([{ [KEY]: SECRET }]) }) });
     expect(locations({ body: three })).toEqual(["$[key 0]<json>[key 0]<json>[key 1]<json>[0][key 0]"]);
+    // A member's name that decodes to a document is no value to enter: the finding stays at the member.
+    const named = JSON.stringify({ first: 1, [JSON.stringify({ [KEY]: SECRET })]: false });
+    expect(locations({ body: named })).toEqual(["$[key 0]<json>[key 1]"]);
+    expect(locations({ body: named.replace("\":false", "\" \t: false") })).toEqual(["$[key 0]<json>[key 1]"]);
     // An escaped string that holds prose is located at the member that holds it.
     expect(locations({ body: JSON.stringify({ a: 0, note: `see "${KEY}=${SECRET}" here` }) })).toEqual(["$[key 0]<json>[key 1]"]);
   });
@@ -538,6 +542,8 @@ describe("blocked mutation diagnostics (pm-gh1816)", () => {
 describe("parseSecretGuardLocation (pm-gh1816)", () => {
   it("reads the steps of a location", () => {
     expect(parseSecretGuardLocation("$")).toEqual([]);
+    // The last index a list can have is a location, and a member position has no such bound.
+    expect(parseSecretGuardLocation("$[4294967294][key 4294967295]")).toEqual([{ kind: "element", index: 4_294_967_294 }, { kind: "member", position: 4_294_967_295 }]);
     expect(parseSecretGuardLocation("$[key 0]<json>[key 12][3]<json>[0]")).toEqual([
       { kind: "member", position: 0 },
       { kind: "json" },
@@ -569,6 +575,8 @@ describe("parseSecretGuardLocation (pm-gh1816)", () => {
     ["trailing text", "$[key 0]x"],
     ["an unknown marker", "$<yaml>"],
     ["a document entered twice with no step between", "$<json><json>"],
+    ["an index no list can have", "$[4294967295]"],
+    ["such an index deeper down", "$[key 0]<json>[4294967295][key 1]"],
     ["a document entered twice deeper down", "$[key 0]<json><json>[0]"],
     ["a non-string", 5 as unknown as string],
   ])("reads nothing from %s", (_label, location) => {

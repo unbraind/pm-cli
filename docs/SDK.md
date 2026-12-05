@@ -3872,8 +3872,10 @@ with a scheme is redacted as when it is given alone, and its authority is
 read the same way for the registry (after `http`, `https`, `ws`, `wss` and
 `ftp` behind any number of slashes, the scheme read through the tabs and
 line breaks a parser drops), so a bare token before a host port
-(`https://token@host:8443/path@tag`) is still removed from an echo, as the
-whole-document reading removed it. The authority is read in every way a
+(`https://SECRET4@host:8443/path@tag`) is still removed from an echo, as the
+whole-document reading removed it. A secret shorter than six characters that
+holds no blank is the exception: it is below the fragment the registry
+searches for, so its echo is printed, as it is for the same URL given alone. The authority is read in every way a
 parser ends it: at the next slash or backslash, at the first `?` or `#`, and,
 for a scheme that is not special, with a backslash as userinfo, also where
 the backslash opens it behind the two slashes (`git://\token@host`). Each reading
@@ -3891,7 +3893,10 @@ beside one that is not. So the secret a parser would send from a string that is 
 URL is registered by construction, however the string spells it. A seeded
 property in the spec composes secrets, slashes and dropped characters at
 random and checks each against that parser. For a URL inside prose only the
-written spelling is registered, as before. The rule is applied
+written spelling is registered, as before. There a URL also ends at white
+space, so the userinfo of a URL in a sentence is registered on its own when
+a colon and a later at sign follow it
+(`See https://SECRET4@host:8443 or mail team@example.org`). The rule is applied
 until the token no longer changes, so one call returns a fixed point even
 when a replaced span took the end of an authority with it: a
 scheme-relative host with a port before a path that holds an at sign
