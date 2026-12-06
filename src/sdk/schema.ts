@@ -1704,7 +1704,7 @@ function resolveAddFieldValueSchema(
   // reads is judged as stored. A number JSON cannot store would be stored as
   // null, which is another constraint than the one supplied, so it is refused.
   let given: unknown;
-  let unstorableNumber = false;
+  const unstorableNumbers: number[] = [];
   try {
     given = JSON.parse(
       JSON.stringify(
@@ -1712,8 +1712,9 @@ function resolveAddFieldValueSchema(
           ? (JSON.parse(definition) as unknown)
           : definition,
         (_key, member: unknown) => {
-          unstorableNumber ||=
-            typeof member === "number" && !Number.isFinite(member);
+          if (typeof member === "number" && !Number.isFinite(member)) {
+            unstorableNumbers.push(member);
+          }
           return member;
         },
       ),
@@ -1721,7 +1722,7 @@ function resolveAddFieldValueSchema(
   } catch {
     throw new Error("Field value schema --definition must be valid JSON.");
   }
-  if (unstorableNumber) {
+  if (unstorableNumbers.length > 0) {
     throw new Error(
       "Field value schema --definition holds a number that JSON cannot store, such as 1e400. Give a finite number.",
     );
