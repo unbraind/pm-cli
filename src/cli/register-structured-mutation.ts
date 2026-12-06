@@ -313,6 +313,11 @@ export function registerStructuredMutationCommands(program: Command): void {
       "close",
     )
     .option(
+      "--create-conflict <mode>",
+      "Existing item at a create id this batch did not create: adopt or refuse",
+      "adopt",
+    )
+    .option(
       "--lock-ttl-seconds <n>",
       "Workspace transaction lock lifetime in seconds",
     )

@@ -1,0 +1,27 @@
+id: pm-gh1826
+title: "GH-1826: expose one host-selected tracker identity and a native harness for extension import and export on a non-filesystem backend"
+description: "Reported in GH-1826 by the pm-jira consumer, blocked on a concrete consumer slice of GH-1587 and GH-1588 (pm-jira#242, pm-jira#243). The packed SDK 2026.12.6 exposes no public selector or extension-dispatch context for a non-filesystem authoritative tracker: PmClientOptions has only pmRoot, cwd, author and noExtensions, PmClient.forActiveExtensionHost takes the same options, readSettingsSection exposes only extension-owned settings and not the workspace core item identity prefix, and the published sdk/testing harness selects the tracker by pmRoot. Requested: one host-selected tracker identity and capability set reachable through registered command, import and export dispatch, with core id normalization and settings, certified complete reads, create, revision reads and transaction status, commit and recovery on that same authority; the filesystem path stays as the compatibility adapter; a public harness factory provisions at least one real non-filesystem implementation; a read-only adapter or one without durable batch recovery returns an explicit unsupported result before a write."
+type: Feature
+status: open
+priority: 2
+tags[5]: backends,extensions,"gh:1826",import,sdk
+created_at: "2026-12-06T18:25:16.453Z"
+updated_at: "2026-12-06T19:07:35.052Z"
+author: "harness:claude-code"
+estimated_minutes: 960
+acceptance_criteria: "Registered command, import and export dispatch receives one host-selected tracker identity and capability set, including core id normalization and settings, with no tracker path; Complete reads, create, revision reads and item transaction status, commit and recovery bind to that same authority; the filesystem path remains the compatibility adapter; A public harness factory provisions at least one real non-filesystem implementation and drives the same extension entrypoints with no temporary tracker path; A read-only adapter or an adapter without durable batch recovery returns an explicit unsupported result before any write"
+parent: pm-gh1399
+risk: high
+confidence: medium
+expected_result: "A packed SDK test runs one synthetic import, export and recovery extension against the filesystem backend and a real native backend with no tracker path."
+dependencies[7]{id,kind,created_at,author,source_kind,author_source}:
+  pm-9kbcf0zm4dg4,related,"2026-12-06T18:25:16.453Z","harness:claude-code","cli:create:dep",detected
+  pm-dukrxcnriykr,related,"2026-12-06T18:25:16.453Z","harness:claude-code","cli:create:dep",detected
+  pm-chdp87,related,"2026-12-06T19:07:34.785Z","harness:claude-code","cli:update:dep",detected
+  pm-eqlsg9,related,"2026-12-06T19:07:34.785Z","harness:claude-code","cli:update:dep",detected
+  pm-gh1597,related,"2026-12-06T19:07:34.785Z","harness:claude-code","cli:update:dep",detected
+  pm-wb6ktl,related,"2026-12-06T19:07:34.785Z","harness:claude-code","cli:update:dep",detected
+  pm-y9hq,related,"2026-12-06T19:07:34.785Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-06T18:25:26.631Z","harness:claude-code","Duplicate check: pm search for item transaction create ownership, compensation retry, replay plan and backend host selection found only closed lineage (pm-y9hq, pm-gh1597, pm-chdp87, pm-wb6ktl) and the open neighbours pm-eqlsg9 (store write and history append atomicity), pm-dukrxcnriykr and pm-9kbcf0zm4dg4 (backend ports and conformance); none covers this report."
+body: ""

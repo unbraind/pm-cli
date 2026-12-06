@@ -8,11 +8,6 @@ import type { PmErrorCodeCatalogRow } from "./error-code-catalog-rows.js";
 /** Generated partition 2 of the exhaustive error-code catalog, as compact rows. */
 export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
   {
-    code: "merge_fence_drift",
-    exit_code: 1,
-    sources: ["core/diagnostics/remediation.ts"],
-  },
-  {
     code: "merge_fence_missing",
     exit_code: 1,
     sources: ["core/diagnostics/remediation.ts"],
@@ -857,6 +852,16 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
   },
   {
     code: "transaction_create_compensated",
+    exit_code: 4,
+    sources: ["sdk/item-transaction.ts"],
+  },
+  {
+    code: "transaction_create_conflict",
+    exit_code: 4,
+    sources: ["sdk/item-transaction.ts"],
+  },
+  {
+    code: "transaction_create_reserved",
     exit_code: 4,
     sources: ["sdk/item-transaction.ts"],
   },

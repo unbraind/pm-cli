@@ -1,0 +1,23 @@
+id: pm-gh1830
+title: "GH-1830: the SDK has no workspace-bound, budgeted exact history snapshot for a selected stream, so a consumer reading one entry still materializes the whole raw stream"
+description: "Reported in GH-1830 by the pm-web consumer (pm-web#380). The public history readers take a filesystem path (readHistorySnapshot(path, id), readHistoryEntries(path, id) in src/core/history/read.ts), accept no byte or event ceiling, and return the whole raw byte array, decoded text and parsed records: a 10,001-entry synthetic stream yields 10,911,091 source bytes to a caller that wants one row or would refuse at 10,000 events. PmClient exposes no history read bound to its workspace, so a consumer must know the tracker layout and open files itself. Producer paging for backward display traversal is pm-gh1679; the native backend ports and conformance are pm-dukrxcnriykr and pm-9kbcf0zm4dg4."
+type: Feature
+status: open
+priority: 2
+tags[6]: "area:sdk",budgets,"gh:1830",history,pm-web,scale
+created_at: "2026-12-06T19:37:51.617Z"
+updated_at: "2026-12-06T19:38:06.705Z"
+author: "harness:claude-code"
+estimated_minutes: 300
+acceptance_criteria: "A read-only operation on the host-bound client returns an exact history snapshot or window for one selected stream or a bounded selected set without the caller naming a filesystem path; Total byte and event budgets are judged before authoritative data is materialized, and an over-budget stream yields a typed refusal or a receipt reporting the source work actually done; The result keeps physical versions, complete entries for prefix hashing, a stable high-water mark, and explicit missing, retained and rewritten boundaries; A refusal advances no consumer cursor and never creates or repairs an absent stream; Specs cover a concurrent append, a rewritten or lost prefix, an absent stream and an oversized stream, with a measurement that separates retained output from bytes scanned or materialized"
+parent: pm-9rgaal
+risk: medium
+confidence: medium
+expected_result: "A consumer reads exactly the selected history it can afford through the workspace reader, and an oversized stream is refused before it is read into memory."
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-9kbcf0zm4dg4,related,"2026-12-06T19:37:51.617Z","harness:claude-code","cli:create:dep",detected
+  pm-dukrxcnriykr,related,"2026-12-06T19:37:51.617Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1679,related,"2026-12-06T19:37:51.617Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-06T19:38:06.704Z","harness:claude-code","Duplicate check: pm search for history snapshot, byte and event budgets and selected-stream materialization found no open item for budgeted exact reads; pm-gh1679 owns backward display paging and pm-dukrxcnriykr and pm-9kbcf0zm4dg4 own the native backend ports and conformance. Confirmed against the code: readHistorySnapshot and readHistoryEntries in src/core/history/read.ts read the whole file with fs.readFile and take no budget, and the PmClient history methods are write-side maintenance (redact, repair, attest, compact)."
+body: ""

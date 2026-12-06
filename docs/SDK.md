@@ -1766,8 +1766,11 @@ For the ubiquitous "commit N item mutations atomically" case (bulk import,
 bulk sync), `commitItemMutations` wraps the coordinator so callers describe
 the mutations instead of hand-writing a step array. The helper wires the
 crash-consistency contract for you: creates use their resolved stable `id` as
-the idempotency key (exists-by-id inspection) and are compensated by closing
-the item (or deleting it with `createCompensation: "delete"`). A retry refuses
+the idempotency key and are compensated by closing the item (or deleting it
+with `createCompensation: "delete"`). Inspection proves ownership from
+immutable history: an existing item counts as the row's own create only when
+its history opens with that transaction step's create, and every create outcome
+reports a `disposition` (see [Create ownership](#item-transaction-create-ownership)). A retry refuses
 with `transaction_create_compensated` while a creation's latest closure belongs
 to compensation, even if its close prose was edited. Review its immutable history
 and explicitly reopen it before retrying; the SDK preserves later lifecycle
@@ -2325,6 +2328,74 @@ every extension hook. The caller's `beforeMutation` guards are the exception
 `dry_run: true` and the same `actor` the commit presents, so a guard denial
 surfaces at preview time. Inside a preview, the guard's `pm_root` and `sdk`
 read the disposable staged tracker. Every other hook kind stays suppressed.
+
+### Item transaction create ownership
+
+Tracked by
+[pm-gh1827](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1827.toon),
+[pm-gh1829](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1829.toon) and
+[pm-gh1828](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/features/pm-gh1828.toon)
+(tracker records excluded from npm). A create opens its item's history stream
+exclusively, and the transaction writes its step marker into that first entry,
+so history names the writer that created an id. Every create outcome carries a
+`disposition`:
+
+| Disposition | Meaning |
+| --- | --- |
+| `applied` | This attempt created the item. |
+| `reapplied` | This attempt restored the step's own creation after its delete compensation. |
+| `recovered` | History proves this transaction step created the item before this attempt. |
+| `adopted` | An existing item that no history ties to the step was accepted (`createConflict: "adopt"`). |
+
+`createConflict` decides what a create row does with an existing item it did
+not create. `adopt` (the default) accepts it without writing and reports
+`adopted`. `refuse` stops the batch with `transaction_create_conflict` before
+any row writes, including when another writer takes the id between inspection
+and the create; the existing item and its history stay byte-identical and the
+journal ends `compensated`. `previewItemMutations` accepts the same option.
+
+After a delete compensation the id's history stays as a tombstone, so a plain
+create can never reuse it. An exact retry re-applies the create instead: when
+the id's history opens with the step's own create, every entry belongs to the
+same transaction, and the newest entry is the step's compensation delete, the
+step restores the version its create produced under the same apply marker,
+appending history and removing nothing. The locked restore rechecks the exact
+history bytes, so a writer that lands in between refuses the re-apply. Any
+other absent id with history refuses before any row writes with
+`transaction_create_reserved`; its `details` carry `disposition:
+"successor_id_required"` and `created_by_step`, and its next steps name
+supersession under a new transaction id with a successor item id.
+
+### Typed replay plan and compensation attribution
+
+`status()` returns `plan` beside the journal: a versioned
+(`kind: "item-mutations"`, `version: 1`) view of the retained controls and
+rows. Each row carries its `index`, opaque `stepId`, `outcomeKey`, the
+journaled `mutation`, and its `state` (`pending`, `started` or `completed`;
+every row is `pending` after a rollback). A legacy or foreign journal, or rows
+that no longer reproduce the journaled step ids, have no `plan`.
+
+A source that returns the same rows in another order on a retry would
+otherwise be refused with `transaction_plan_mismatch`.
+`client.itemTransactions.match(id, mutations)` (or `matchItemTransactionPlan`)
+compares a candidate with the retained plan by operation, target and payload
+and returns `exact` or `reordered` with the candidate's own rows in the
+recorded order, ready to commit under the same id, or `mismatch` with
+`different_rows` or `no_plan`:
+
+```ts
+const match = await client.itemTransactions.match("sync-42", refetched);
+if (match.kind !== "mismatch") {
+  await client.commitItemMutations({ transactionId: "sync-42", mutations: match.mutations });
+}
+```
+
+Every write an owned compensation makes (the create's close or delete, and an
+update's restore) records `context.transaction_compensation` with the
+`transaction_id`, `step_id` and the guard or policy refusals it `overridden`
+(an empty list when none). An ordinary write under the same id never carries
+it, so a consumer tells an SDK compensation from a local deletion by this
+structure, not by the history message.
 
 ### Actor-aware mutation guards
 

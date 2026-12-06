@@ -23,19 +23,21 @@ import { runWithItemMutationPrecondition, type OwnedTransactionCompensation } fr
 import { activeCoordinatorStep } from "../core/store/transaction-coordinator-scope.js";
 import { hashDocument, hashHistoryStream } from "../core/history/history.js";
 import { historyVersionOffset } from "../core/history/version-address.js";
+import { EXPLICIT_ITEM_ID_PATTERN, normalizeItemId } from "../core/item/id.js";
 import { isConfigurationOnlySettingsRead, readSettings } from "../core/store/settings.js";
 import { DEFAULT_RUNTIME_SCHEMA_FILE_PATHS, filePathForSchemaSection, loadRuntimeSchemaFromOptionalFiles, normalizeRuntimeSchemaSettings } from "../core/schema/runtime-schema.js";
 import { validateSettings } from "../core/store/settings-validator.js";
-import { resolveWorkspaceRoot } from "../core/store/paths.js";
+import { getHistoryPath, resolveWorkspaceRoot } from "../core/store/paths.js";
 import { getSessionStatePath } from "../core/session/session-state.js";
 import { PmCliError } from "../core/shared/errors.js";
 import type { HistoryEntry, ItemDocument, ItemTypeDefinition, PmSettings } from "../types/index.js";
 import { stableUpsertValue, type ItemMutationUpsertCandidate } from "./structured-mutations.js";
-import { stableStringify } from "../core/shared/serialization.js";
 import { assertMutationOptionValueTypes } from "./lifecycle/mutation-option-validation.js";
 import { readHistoryEntries } from "./history-read.js";
 import { readHistorySnapshot } from "../core/history/read.js";
 import { applyItemFinalization, assertValidItemFinalization, isJournalValue } from "./transactions/item-finalization.js";
+import { deriveOutcomeKey, deriveStepId, matchPlanRows, parseItemTransactionPlan, readItemRecoveryData, type ItemTransactionPlan, type ItemTransactionPlanMatch } from "./transactions/item-plan.js";
+export type { ItemTransactionPlan, ItemTransactionPlanMatch, ItemTransactionPlanRow, ItemTransactionPlanRowState } from "./transactions/item-plan.js";
 import { PM_CONTEXT_INTENTS_FILE } from "./context-intent-runtime.js";
 import {
   close,
@@ -65,8 +67,10 @@ import {
 
 /**
  * One atomic item creation inside a bulk mutation batch. The explicit `id`
- * doubles as the idempotency key: recovery adopts an existing item unless it
- * remains closed after compensation. IDs must be stable and transaction-owned.
+ * doubles as the idempotency key: an item whose history proves this
+ * transaction step created it is recovered, unless it remains closed after
+ * compensation. Any other item already at the id is adopted, or refused under
+ * `createConflict: "refuse"`. IDs must be stable and transaction-owned.
  */
 export interface BulkItemCreateMutation {
   /** Discriminates the creation operation. */
@@ -257,6 +261,7 @@ interface BulkMutationStepConfig {
   author: string;
   transactionId: string;
   createCompensation: "close" | "delete";
+  createConflict: "adopt" | "refuse";
   uniqueIndex: UniqueKeyIndex;
   /** Collect the lifecycle's advisory facts when running a disposable preview. */
   onCreateWarnings?: (id: string, warnings: readonly string[]) => void;
@@ -362,6 +367,14 @@ export interface CommitItemMutationsOptions {
    * refuses a still-closed compensated creation until explicitly reopened.
    */
   createCompensation?: "close" | "delete";
+  /**
+   * What a create row does when its id already holds an item that immutable
+   * history does not prove this transaction step created: `adopt` (default)
+   * accepts it without writing and reports the outcome as `adopted`; `refuse`
+   * stops the batch with `transaction_create_conflict` before any step writes,
+   * leaving the existing item and its history untouched (GH-1827).
+   */
+  createConflict?: "adopt" | "refuse";
   /** Lock lifetime in seconds; size this above the longest expected attempt. */
   lockTtlSeconds?: number;
   /** Maximum time to wait for the workspace writer lock. */
@@ -370,12 +383,23 @@ export interface CommitItemMutationsOptions {
   onTransition?: CommitWorkspaceTransactionOptions["onTransition"];
 }
 
+/**
+ * How a create row's item came to exist: `applied` when this attempt created
+ * it, `reapplied` when this attempt restored the step's own creation after its
+ * delete compensation, `recovered` when immutable history proves this
+ * transaction step created it before this attempt, and `adopted` when an
+ * existing item that no history ties to the step was accepted.
+ */
+export type BulkItemCreateDisposition = "applied" | "reapplied" | "recovered" | "adopted";
+
 /** Journal-safe outcome recorded for one committed bulk item mutation. */
 export interface BulkItemMutationOutcome {
   /** Canonical id of the mutated item. */
   id: string;
   /** Operation the batch applied for this item. */
   op: BulkItemMutation["op"];
+  /** Create rows only; absent on other operations and on journals recorded before dispositions existed. */
+  disposition?: BulkItemCreateDisposition;
 }
 
 function mergeTransactionMutationOptions(
@@ -402,6 +426,8 @@ export interface CommitItemMutationsResult {
 
 interface LocatedItemSnapshot {
   id: string;
+  /** Current revision, equal to the newest history entry's after_hash when the two agree. */
+  itemHash: string | undefined;
   closedAt: string | undefined;
   updatedAt: string;
   assignee: string | undefined;
@@ -424,6 +450,7 @@ async function readItemSnapshot(
     };
     return {
       id: item.id,
+      itemHash: located.item_hash,
       closedAt: item.closed_at,
       updatedAt: item.updated_at,
       assignee: item.assignee,
@@ -435,23 +462,6 @@ async function readItemSnapshot(
     }
     throw error;
   }
-}
-
-/** Derive a journal-safe step id bound to position, target, and payload. */
-function deriveStepId(mutation: BulkItemMutation, index: number): string {
-  const sanitizedTarget = mutation.id.replaceAll(/[^a-zA-Z0-9._-]/gu, "_");
-  const fingerprint = crypto
-    .createHash("sha256")
-    .update(stableStringify(mutation))
-    .digest("hex")
-    .slice(0, 12);
-  return `${index + 1}-${mutation.op}-${sanitizedTarget}-${fingerprint}`;
-}
-
-/** Derive the stable public outcome key without exposing journal internals. */
-function deriveOutcomeKey(mutation: BulkItemMutation, index: number): string {
-  const sanitizedTarget = mutation.id.replaceAll(/[^a-zA-Z0-9._-]/gu, "_");
-  return `${index + 1}-${mutation.op}-${sanitizedTarget}`;
 }
 
 /** Build the durable history-message marker for one bulk mutation phase. */
@@ -665,6 +675,130 @@ function ownedCompensation(
   return { transaction_id: config.transactionId, step_id: stepId, operations: [operation], overrides: [] };
 }
 
+/** What immutable history proves about a create row's identity (GH-1827, GH-1829). */
+interface CreateHistoryProof {
+  /** Canonical identity the row creates. */
+  id: string;
+  /** The identity's retained history, oldest first; empty when no stream exists. */
+  history: HistoryEntry[];
+  /** True when the stream's genesis entry is this transaction step's own create. */
+  owned: boolean;
+}
+
+/** True when an entry is this step's apply event, by its message marker or its structured attribution. */
+function isOwnApplyEntry(entry: HistoryEntry, applyMarker: string): boolean {
+  return isStepMarkerMessage(entry.message, applyMarker) || entry.context?.item_transaction_step === applyMarker;
+}
+
+/** True when a stream opens with this step's own create: create opens a stream exclusively, so its genesis names the creator. */
+function isOwnGenesis(history: readonly HistoryEntry[], applyMarker: string): boolean {
+  const genesis = history[0];
+  return genesis?.op === "create" && isOwnApplyEntry(genesis, applyMarker);
+}
+
+/**
+ * Resolve the identity a create row's explicit id names, as create normalizes
+ * it. An id create would refuse names no identity: no history is read for it,
+ * so a malformed id never reaches a path outside the history directory and
+ * create reports its own usage refusal.
+ */
+async function createRowCanonicalId(pmRoot: string, id: string): Promise<string | undefined> {
+  const canonical = normalizeItemId(id.trim(), (await readSettings(pmRoot)).id_prefix);
+  return EXPLICIT_ITEM_ID_PATTERN.test(canonical) ? canonical : undefined;
+}
+
+/**
+ * Read the history that decides who created an identity. A create opens its
+ * stream exclusively, so the genesis entry names the writer that created the
+ * identity: only a genesis `create` carrying this step's apply marker proves
+ * the item is this step's own. Any other stream belongs to another writer.
+ */
+async function readCreateHistoryProof(config: BulkMutationStepConfig, id: string | undefined, stepId: string): Promise<CreateHistoryProof> {
+  if (id === undefined) return { id: "", history: [], owned: false };
+  const history = await readHistoryEntries(getHistoryPath(config.pmRoot, id), id);
+  return { id, history, owned: isOwnGenesis(history, bulkHistoryMarker(config.transactionId, stepId, "apply")) };
+}
+
+/**
+ * True when every write to an absent identity belongs to this transaction and
+ * the newest is this step's own compensation delete: the step created it, and
+ * only its own batch touched it before rolling it back (GH-1829).
+ */
+function isReappliableCompensatedCreate(config: BulkMutationStepConfig, proof: CreateHistoryProof, stepId: string): boolean {
+  const newest = proof.history.at(-1);
+  return proof.owned && newest?.op === "delete" && newest.message === bulkHistoryMarker(config.transactionId, stepId, "compensate") &&
+    proof.history.every((entry) => isTransactionHistoryEntry(entry, config.transactionId));
+}
+
+/** Refuse a create whose identity holds an item no history ties to this step (GH-1827). */
+function createConflictError(config: BulkMutationStepConfig, id: string, stepId: string): PmCliError {
+  return new PmCliError(`Create step ${stepId} of transaction ${config.transactionId} found item ${id}, which this step did not create.`, EXIT_CODE.CONFLICT, {
+    code: "transaction_create_conflict",
+    item_id: id,
+    details: { transaction_id: config.transactionId, step_id: stepId },
+    required: "Choose a different id for this create, or plan an update of the existing item, then commit the batch under a new transaction id.",
+    why: "The batch refuses existing items it did not create (createConflict refuse). The item's history does not open with this transaction step's create, so adopting it would report a create the transaction never performed. Nothing was written.",
+    nextSteps: [`Run pm history ${id} to review the existing item before re-planning the batch.`],
+  });
+}
+
+/** Refuse a create whose absent identity is reserved by history this step cannot re-apply (GH-1829). */
+function createReservedError(config: BulkMutationStepConfig, proof: CreateHistoryProof, stepId: string): PmCliError {
+  return new PmCliError(`Create step ${stepId} of transaction ${config.transactionId} cannot create ${proof.id}: its retained history reserves the id.`, EXIT_CODE.CONFLICT, {
+    code: "transaction_create_reserved",
+    item_id: proof.id,
+    details: { transaction_id: config.transactionId, step_id: stepId, disposition: "successor_id_required", created_by_step: proof.owned },
+    required: "Create the item under a successor id in a re-planned batch, after retiring this transaction id.",
+    why: proof.owned
+      ? "This step created the id, but its history also holds writes outside this transaction, so restoring the step's creation could undo another writer's decision. Tombstones and history are never removed."
+      : "Another writer created this id and it was deleted. A deleted id stays reserved by its history, and tombstones are never removed.",
+    nextSteps: [
+      `Run pm history ${proof.id} to review the retained writes.`,
+      `Retire the transaction with client.itemTransactions.supersede(${JSON.stringify(config.transactionId)}, "<new transaction id>", { reason }) and commit the re-planned batch with a successor item id under the new transaction id.`,
+    ],
+  });
+}
+
+/** Refuse a retry while a creation's latest closure belongs to this transaction's compensation. */
+function assertCreateNotClosedByCompensation(config: BulkMutationStepConfig, snapshot: LocatedItemSnapshot, history: readonly HistoryEntry[]): void {
+  const reason = `Compensated: interrupted bulk transaction ${config.transactionId}`;
+  const latestClose = history.filter((entry) => entry.op === "close").at(-1);
+  const compensated = latestClose?.patch.some((change) =>
+    change.op === "add" || change.op === "replace"
+      ? change.path === "/metadata/close_reason" && change.value === reason
+      : false) ?? false;
+  if (compensated) throw new PmCliError(
+    `Created item ${snapshot.id} remains closed by transaction compensation; explicitly reopen or reconcile it before retrying.`,
+    EXIT_CODE.CONFLICT,
+    {
+      code: "transaction_create_compensated",
+      item_id: snapshot.id,
+      required: "Review the compensated item and explicitly reopen it before retrying the same document.",
+      why: "This item's latest closure belongs to transaction compensation. Automatically reopening it could overwrite later lifecycle decisions.",
+      nextSteps: [`Run pm item reopen ${snapshot.id} "Retry compensated creation" after reviewing its history, then retry the transaction.`],
+    },
+  );
+}
+
+/**
+ * Re-apply this step's own creation after its delete compensation by
+ * restoring the version the step's create produced, under the same apply
+ * marker. The locked write rechecks the exact history bytes the proof read, so
+ * a writer that lands in between refuses the restore (GH-1829).
+ */
+async function reapplyCompensatedCreate(config: BulkMutationStepConfig, id: string, stepId: string): Promise<Record<string, unknown>> {
+  const { history, assertOwnedUnderLock } = await readOwnershipHistory(config.pmRoot, id);
+  const proof: CreateHistoryProof = { id, history, owned: isOwnGenesis(history, bulkHistoryMarker(config.transactionId, stepId, "apply")) };
+  const refuse = () => createReservedError(config, proof, stepId);
+  // Inspection judged an earlier read; a writer that landed since is refused here and again under the lock.
+  if (!isReappliableCompensatedCreate(config, proof, stepId)) throw refuse();
+  const restored = await runWithItemMutationPrecondition({ pmRoot: config.pmRoot, id, validate: (document) => assertOwnedUnderLock(document, refuse) }, () => restore(id, String(historyVersionOffset(history) + 1), {
+    author: config.author,
+    message: bulkHistoryMarker(config.transactionId, stepId, "apply"),
+  }, { pmRoot: config.pmRoot }));
+  return restored.item as unknown as Record<string, unknown>;
+}
+
 /** Build the workspace-transaction step for one item creation. */
 function buildCreateStep(
   config: BulkMutationStepConfig,
@@ -675,55 +809,66 @@ function buildCreateStep(
     id: stepId,
     async inspect(): Promise<WorkspaceTransactionStepInspection> {
       const snapshot = await readItemSnapshot(config.pmRoot, mutation.id);
+      const proof = await readCreateHistoryProof(config, snapshot?.id ?? await createRowCanonicalId(config.pmRoot, mutation.id), stepId);
       if (snapshot === undefined) {
+        // An absent id with history is either this step's own rolled-back creation, which apply re-applies,
+        // or reserved: refuse before any step writes instead of failing inside a create that cannot succeed.
+        if (proof.history.length > 0 && !isReappliableCompensatedCreate(config, proof, stepId)) throw createReservedError(config, proof, stepId);
         return { state: "pending" };
       }
-      if (snapshot.closedAt !== undefined) {
-        const history = await readHistoryEntries(
-          path.join(config.pmRoot, "history", `${snapshot.id}.jsonl`),
-          snapshot.id,
-        );
-        const reason = `Compensated: interrupted bulk transaction ${config.transactionId}`;
-        const latestClose = history.filter((entry) => entry.op === "close").at(-1);
-        const compensated = latestClose?.patch.some((change) =>
-          change.op === "add" || change.op === "replace"
-            ? change.path === "/metadata/close_reason" && change.value === reason
-            : false) ?? false;
-        if (compensated) throw new PmCliError(
-          `Created item ${snapshot.id} remains closed by transaction compensation; explicitly reopen or reconcile it before retrying.`,
-          EXIT_CODE.CONFLICT,
-          {
-            code: "transaction_create_compensated",
-            item_id: snapshot.id,
-            required: "Review the compensated item and explicitly reopen it before retrying the same document.",
-            why: "This item's latest closure belongs to transaction compensation. Automatically reopening it could overwrite later lifecycle decisions.",
-            nextSteps: [`Run pm item reopen ${snapshot.id} "Retry compensated creation" after reviewing its history, then retry the transaction.`],
-          },
-        );
-      }
-      return { state: "applied", result: { id: snapshot.id, op: "create" } };
+      if (snapshot.closedAt !== undefined) assertCreateNotClosedByCompensation(config, snapshot, proof.history);
+      if (proof.owned) return { state: "applied", result: { id: snapshot.id, op: "create", disposition: "recovered" } };
+      if (config.createConflict === "refuse") throw createConflictError(config, snapshot.id, stepId);
+      return { state: "applied", result: { id: snapshot.id, op: "create", disposition: "adopted" } };
     },
     async apply(): Promise<WorkspaceTransactionJsonValue> {
       if (mutation.unique !== undefined) {
         await assertUniqueKeyFree(config.uniqueIndex, mutation.unique);
       }
-      const created = await create(
-        mergeTransactionMutationOptions(mutation.options, {
-          author: config.author,
-          id: mutation.id,
-          message: bulkHistoryMarker(config.transactionId, stepId, "apply"),
-        }),
-        { pmRoot: config.pmRoot },
-      );
+      const id = await createRowCanonicalId(config.pmRoot, mutation.id);
+      // Only this step's own creation is restored; any other writer's identity reaches create, which refuses it.
+      if (id !== undefined && (await readCreateHistoryProof(config, id, stepId)).owned) {
+        const reapplied = await reapplyCompensatedCreate(config, id, stepId);
+        await config.uniqueIndex.recordCreate(reapplied);
+        return { id: String(reapplied.id), op: "create", disposition: "reapplied" };
+      }
+      let created: Awaited<ReturnType<typeof create>>;
+      try {
+        created = await create(
+          mergeTransactionMutationOptions(mutation.options, {
+            author: config.author,
+            id: mutation.id,
+            message: bulkHistoryMarker(config.transactionId, stepId, "apply"),
+          }),
+          { pmRoot: config.pmRoot },
+        );
+      } catch (error: unknown) {
+        // Another writer took the id after inspection: a strict batch reports the same typed conflict inspection would.
+        if (config.createConflict === "refuse" && error instanceof PmCliError && ["item_already_exists", "item_identity_reserved"].includes(String(error.context?.code))) {
+          throw Object.assign(createConflictError(config, id!, stepId), { cause: error });
+        }
+        throw error;
+      }
       const createdItem = created.item as Record<string, unknown>;
       config.onCreateWarnings?.(String(createdItem.id), created.warnings);
       await config.uniqueIndex.recordCreate(createdItem);
-      return { id: String(createdItem.id), op: "create" };
+      return { id: String(createdItem.id), op: "create", disposition: "applied" };
     },
     async compensate(): Promise<void> {
       await compensateCreatedItem(config, mutation.id, stepId);
     },
   };
+}
+
+/**
+ * True when an existing item is another writer's and this step never wrote
+ * to it: no entry of the stream carries this step's apply marker, and the item
+ * is exactly the state the stream's newest entry produced. A create that
+ * stopped between its item write and its history append leaves a document
+ * that differs from that state, so it is not mistaken for an untouched item.
+ */
+function isUntouchedForeignItem(snapshot: LocatedItemSnapshot, history: readonly HistoryEntry[], applyMarker: string): boolean {
+  return history.length > 0 && !history.some((entry) => isOwnApplyEntry(entry, applyMarker)) && snapshot.itemHash === history.at(-1)!.after_hash;
 }
 
 /** Prove ownership and recheck the locked record before retiring a transaction-created item. */
@@ -735,6 +880,8 @@ async function compensateCreatedItem(config: BulkMutationStepConfig, id: string,
   const compensationMarker = bulkHistoryMarker(config.transactionId, stepId, "compensate");
   const latestMarker = history.filter(entry => isStepMarkerMessage(entry.message, applyMarker) || entry.message === compensationMarker).at(-1);
   if (latestMarker?.message === compensationMarker) return;
+  // A create refused because another writer took the id meanwhile wrote nothing, so it has nothing to undo (GH-1827).
+  if (latestMarker === undefined && isUntouchedForeignItem(snapshot, history, applyMarker)) return;
   if (latestMarker === undefined || !history.every(entry => isTransactionHistoryEntry(entry, config.transactionId))) throw partialMutationError(config, snapshot.id, stepId);
   await runWithItemMutationPrecondition({ pmRoot: config.pmRoot, id: snapshot.id, validate: document => {
     assertOwnedUnderLock(document, () => partialMutationError(config, snapshot.id, stepId));
@@ -1394,9 +1541,10 @@ async function stagePreviewTracker(sourceRoot: string, stagedRoot: string, regis
 }
 
 /** Validate ordered mutations using apply's coordinator in a disposable tracker, without source writes, journals or extension hooks other than the dry-run mutation guards. */
-export async function previewItemMutations(options: Pick<CommitItemMutationsOptions, "pmRoot" | "transactionId" | "author" | "mutations">): Promise<ItemMutationPreviewValidation> {
+export async function previewItemMutations(options: Pick<CommitItemMutationsOptions, "pmRoot" | "transactionId" | "author" | "mutations" | "createConflict">): Promise<ItemMutationPreviewValidation> {
   const identity = validateWorkspaceTransactionIdentity(options);
   const mutations = snapshotBulkMutations(options.mutations);
+  const createConflict = resolveCreateConflict(options.createConflict);
   const registrations = getActiveExtensionRegistrations();
   // Guards judge the staged plan as dry runs with the commit's actor; every other hook stays suppressed.
   const guards = getActiveExtensionHooks();
@@ -1410,7 +1558,7 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
     const applied = new Set<number>();
     await runWithPreviewMutationGuards(guards, () => runWithActiveExtensions({ path: stagedRoot, noExtensions: true }, async () => {
       setActiveExtensionRegistrations(registrations);
-      const config: BulkMutationStepConfig = { ...identity, pmRoot: stagedRoot, createCompensation: "close", uniqueIndex: createUniqueKeyIndex(stagedRoot) };
+      const config: BulkMutationStepConfig = { ...identity, pmRoot: stagedRoot, createCompensation: "close", createConflict, uniqueIndex: createUniqueKeyIndex(stagedRoot) };
       const steps = mutations.map((mutation, index) => {
         const step = buildStepForMutation({ ...config, onCreateWarnings: (id, messages) => {
           if (messages.length > 0) warnings.push({ index, id, op: "create", warnings: messages });
@@ -1438,16 +1586,24 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
   }
 }
 
+/** Validate the create-conflict policy; a journal or caller that names none keeps the historical adoption. */
+function resolveCreateConflict(value: unknown): "adopt" | "refuse" {
+  if (value === undefined) return "adopt";
+  if (value !== "adopt" && value !== "refuse") throw new TypeError("Bulk item transaction createConflict must be adopt or refuse");
+  return value;
+}
+
 /**
  * Commit an ordered batch of item create/update/close mutations atomically
  * (all-or-nothing) in one durable workspace transaction. This is the
  * high-level companion to `commitWorkspaceTransaction`: instead of
  * hand-writing `inspect`/`prepareCompensation`/`apply`/`compensate` for the
  * ubiquitous bulk import/sync case, callers describe the mutations and the
- * helper wires the crash-consistency contract — exists-by-id inspection for
- * creates, version-restore compensation for updates and closes, and
- * close-or-delete compensation for creates. A stable `transactionId` makes
- * interrupted batches resumable across processes and agents.
+ * helper wires the crash-consistency contract — history-proven ownership
+ * inspection for creates (with a `disposition` on each create outcome),
+ * version-restore compensation for updates and closes, and close-or-delete
+ * compensation for creates. A stable `transactionId` makes interrupted
+ * batches resumable across processes and agents.
  */
 export async function commitItemMutations(
   options: CommitItemMutationsOptions,
@@ -1460,9 +1616,11 @@ export async function commitItemMutations(
       "Bulk item transaction createCompensation must be close or delete",
     );
   }
+  const createConflict = resolveCreateConflict(options.createConflict);
   const stepConfig: BulkMutationStepConfig = {
     ...identity,
     createCompensation,
+    createConflict,
     uniqueIndex: createUniqueKeyIndex(identity.pmRoot),
   };
   const committed = await commitWorkspaceTransaction({
@@ -1471,7 +1629,7 @@ export async function commitItemMutations(
       buildStepForMutation(stepConfig, mutation, index),
     ),
     // Recovery values remain in interrupted and abandoned journals; history redaction does not rewrite this plan.
-    recoveryData: JSON.parse(JSON.stringify({ kind: "item-mutations-v1", mutations, createCompensation })) as WorkspaceTransactionJsonValue,
+    recoveryData: JSON.parse(JSON.stringify({ kind: "item-mutations-v1", mutations, createCompensation, createConflict })) as WorkspaceTransactionJsonValue,
     ...(options.lockTtlSeconds === undefined
       ? {}
       : { lockTtlSeconds: options.lockTtlSeconds }),
@@ -1601,12 +1759,37 @@ export interface ItemTransactionStatus {
   journal: WorkspaceTransactionJournal;
   /** SHA-256 identity of the ordered payload-bound steps. */
   planDigest: string;
+  /**
+   * Typed, versioned view of the retained plan: controls, recorded rows in
+   * order and each row's journaled progress (GH-1828). Absent for a legacy or
+   * foreign journal, or when the retained rows do not reproduce its step ids.
+   */
+  plan?: ItemTransactionPlan;
+}
+
+/** Pair a journal with its digest and, when the retained rows reproduce it, its typed plan. */
+function itemTransactionStatus(journal: WorkspaceTransactionJournal): ItemTransactionStatus {
+  const plan = parseItemTransactionPlan(journal, assertValidBulkMutations);
+  return { journal, planDigest: workspaceTransactionPlanDigest(journal), ...(plan === undefined ? {} : { plan }) };
 }
 
 /** Read a retained item-batch journal without touching private storage paths or mutating state. */
 export async function readItemTransaction(pmRoot: string, transactionId: string): Promise<ItemTransactionStatus | undefined> {
   const journal = await readWorkspaceTransaction(pmRoot, transactionId);
-  return journal === undefined ? undefined : { journal, planDigest: workspaceTransactionPlanDigest(journal) };
+  return journal === undefined ? undefined : itemTransactionStatus(journal);
+}
+
+/**
+ * Compare a candidate batch with the plan a transaction retains, ignoring row
+ * order (GH-1828). A source that returns the same rows in another order on a
+ * retry gets `reordered` with its own rows in the recorded order, ready to
+ * commit under the same transaction id; changed, added or removed rows, or a
+ * journal without a typed plan, are a `mismatch`. The candidate is validated
+ * like a commit's batch, and nothing is written.
+ */
+export function matchItemTransactionPlan(status: ItemTransactionStatus | undefined, mutations: readonly BulkItemMutation[]): ItemTransactionPlanMatch {
+  const candidate = [...mutations];
+  return matchPlanRows(status?.plan, snapshotBulkMutations(candidate), candidate);
 }
 
 /** Host-independent recovery parameters for an interrupted item batch. */
@@ -1614,13 +1797,13 @@ export type AbandonItemTransactionOptions = Omit<AbandonWorkspaceTransactionOpti
 
 /** Reconstruct only a retained item plan; legacy or foreign journals require their original adapter. */
 function recoveryItemSteps(options: AbandonItemTransactionOptions, journal: WorkspaceTransactionJournal): WorkspaceTransactionStep[] {
-  const data = journal.recoveryData;
-  if (data === null || typeof data !== "object" || Array.isArray(data) || data.kind !== "item-mutations-v1" || !Array.isArray(data.mutations) || !["close", "delete"].includes(String(data.createCompensation))) {
+  const recorded = readItemRecoveryData(journal.recoveryData);
+  if (recorded === undefined) {
     throw new PmCliError("Transaction has no supported item recovery plan", EXIT_CODE.CONFLICT, { code: "transaction_recovery_plan_missing", required: "Resume with the original plan and its original adapter.", why: "Legacy or foreign journals cannot safely reconstruct item compensation." });
   }
-  const mutations = data.mutations as unknown as BulkItemMutation[];
+  const mutations = recorded.mutations as BulkItemMutation[];
   assertValidBulkMutations(mutations);
-  const config: BulkMutationStepConfig = { ...options, createCompensation: data.createCompensation as "close" | "delete", uniqueIndex: createUniqueKeyIndex(options.pmRoot) };
+  const config: BulkMutationStepConfig = { ...options, createCompensation: recorded.createCompensation, createConflict: recorded.createConflict, uniqueIndex: createUniqueKeyIndex(options.pmRoot) };
   return mutations.map((mutation, index) => buildStepForMutation(config, mutation, index));
 }
 
@@ -1628,5 +1811,5 @@ function recoveryItemSteps(options: AbandonItemTransactionOptions, journal: Work
 export async function abandonItemTransaction(options: AbandonItemTransactionOptions): Promise<ItemTransactionStatus> {
   const identity = validateWorkspaceTransactionIdentity(options);
   const journal = await abandonWorkspaceTransaction({ ...options, ...identity, resolveSteps: receipt => recoveryItemSteps({ ...options, ...identity }, receipt) });
-  return { journal, planDigest: workspaceTransactionPlanDigest(journal) };
+  return itemTransactionStatus(journal);
 }

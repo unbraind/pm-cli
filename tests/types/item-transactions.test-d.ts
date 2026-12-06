@@ -1,5 +1,5 @@
 /** Host-bound transaction identity and typed receipt contracts (pm-gh1597, pm-gh1598). */
-import type { PmClient, ItemMutationPreviewValidation, CommitItemMutationsResult, ItemTransactionStatus, BulkItemMutation } from "../../src/sdk/index.js";
+import type { PmClient, ItemMutationPreviewValidation, CommitItemMutationsResult, ItemTransactionStatus, BulkItemMutation, BulkItemCreateDisposition, ItemTransactionPlan, ItemTransactionPlanMatch } from "../../src/sdk/index.js";
 declare const client: PmClient;
 declare const mutations: BulkItemMutation[];
 const preview: Promise<ItemMutationPreviewValidation> = client.previewItemMutations({ transactionId: "id", mutations });
@@ -13,3 +13,23 @@ void client.commitItemMutations({ transactionId: "id", mutations, pmRoot: "/anot
 void client.previewItemMutations({ transactionId: "id", mutations, author: "another" });
 // @ts-expect-error Retirement requires an explicit reason.
 void client.itemTransactions.abandon("id", {});
+
+/** Create ownership, dispositions and the typed replay plan (pm-gh1827, pm-gh1828, pm-gh1829). */
+void client.commitItemMutations({ transactionId: "id", mutations, createConflict: "refuse" });
+void client.previewItemMutations({ transactionId: "id", mutations, createConflict: "adopt" });
+// @ts-expect-error The create-conflict policy is a closed set.
+void client.commitItemMutations({ transactionId: "id", mutations, createConflict: "merge" });
+declare const committed: CommitItemMutationsResult;
+const disposition: BulkItemCreateDisposition | undefined = committed.results["1-create-x"]?.disposition;
+declare const receipt: ItemTransactionStatus;
+const plan: ItemTransactionPlan | undefined = receipt.plan;
+const match: Promise<ItemTransactionPlanMatch> = client.itemTransactions.match("id", mutations);
+void [disposition, plan, match];
+declare const matched: ItemTransactionPlanMatch;
+if (matched.kind === "mismatch") {
+  const reason: "no_plan" | "different_rows" = matched.reason;
+  void reason;
+} else {
+  const order: number[] = matched.order;
+  void order;
+}

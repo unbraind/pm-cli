@@ -474,6 +474,12 @@ const RAW_TOOLS: ToolDefinition[] = [
           description:
             "How a failed batch compensates created items; defaults to close.",
         },
+        createConflict: {
+          type: "string",
+          enum: ["adopt", "refuse"],
+          description:
+            "Existing item at a create id this batch did not create: adopt (default) or refuse.",
+        },
         lockTtlSeconds: { type: "number" },
         lockWaitMs: { type: "number" },
       },

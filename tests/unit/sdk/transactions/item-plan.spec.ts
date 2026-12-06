@@ -1,0 +1,158 @@
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  PmClient,
+  WorkspaceTransactionInterruptedError,
+  matchItemTransactionPlan,
+  readItemTransaction,
+  type BulkItemMutation,
+  type WorkspaceTransactionTransitionContext,
+} from "../../../../src/sdk/index.js";
+import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
+
+const journalPath = (pmPath: string, id: string) => path.join(pmPath, "transactions", "sdk", `${id}.json`);
+const interruptAt = (transition: string, stepPrefix?: string) => (event: WorkspaceTransactionTransitionContext) => {
+  if (event.transition === transition && (stepPrefix === undefined || event.stepId?.startsWith(stepPrefix) === true)) throw new WorkspaceTransactionInterruptedError("Crash");
+};
+
+const fetched: BulkItemMutation[] = [
+  { op: "create", id: "issue-1", options: { title: "First issue", type: "Task" } },
+  { op: "create", id: "issue-2", options: { title: "Second issue", type: "Task" } },
+  { op: "update", id: "issue-1", options: { description: "Linked to issue-2" } },
+];
+
+async function rewriteJournal(pmPath: string, id: string, edit: (journal: Record<string, unknown> & { recoveryData: Record<string, unknown> }) => void): Promise<void> {
+  const journal = JSON.parse(await readFile(journalPath(pmPath, id), "utf8"));
+  edit(journal);
+  await writeFile(journalPath(pmPath, id), JSON.stringify(journal));
+}
+
+describe("typed item-batch replay plan (GH-1828)", () => {
+  it("exposes the recorded rows of a prepared journal and recovers their order for a reordered retry", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await expect(client.commitItemMutations({ transactionId: "fetch", createCompensation: "delete", createConflict: "refuse", mutations: fetched, onTransition: interruptAt("prepared") })).rejects.toThrow("Crash");
+      const status = await client.itemTransactions.status("fetch");
+      expect(status?.plan).toEqual({
+        kind: "item-mutations",
+        version: 1,
+        createCompensation: "delete",
+        createConflict: "refuse",
+        rows: fetched.map((mutation, index) => ({ index, stepId: status!.journal.stepIds[index], outcomeKey: `${index + 1}-${mutation.op}-${mutation.id}`, mutation, state: "pending" })),
+      });
+      const refetched = [fetched[1]!, fetched[2]!, fetched[0]!];
+      await expect(client.commitItemMutations({ transactionId: "fetch", mutations: refetched })).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch" } });
+      const match = await client.itemTransactions.match("fetch", refetched);
+      expect(match).toEqual({ kind: "reordered", order: [2, 0, 1], mutations: [refetched[2], refetched[0], refetched[1]] });
+      expect(match.kind !== "mismatch" && match.mutations[0]).toBe(refetched[2]);
+      if (match.kind === "mismatch") throw new Error("expected a match");
+      const committed = await client.commitItemMutations({ transactionId: "fetch", createCompensation: "delete", createConflict: "refuse", mutations: match.mutations });
+      expect(committed).toMatchObject({ recovered: true, status: "committed" });
+      expect((await client.get("issue-1")).item.description).toBe("Linked to issue-2");
+      expect(matchItemTransactionPlan(await readItemTransaction(pmPath, "fetch"), fetched)).toMatchObject({ kind: "exact", order: [0, 1, 2] });
+      expect((await client.itemTransactions.status("fetch"))?.plan?.rows.map((row) => row.state)).toEqual(["completed", "completed", "completed"]);
+    });
+  });
+
+  it("matches identical duplicate rows in either order", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "dup", title: "Duplicate target", type: "Task" });
+      const rows: BulkItemMutation[] = [
+        { op: "update", id: "dup", options: { description: "Same" } },
+        { op: "update", id: "dup", options: { tags: "x" } },
+        { op: "update", id: "dup", options: { description: "Same" } },
+      ];
+      await expect(client.commitItemMutations({ transactionId: "dup", mutations: rows, onTransition: interruptAt("prepared") })).rejects.toThrow("Crash");
+      expect(await client.itemTransactions.match("dup", [rows[2]!, rows[0]!, rows[1]!])).toMatchObject({ kind: "reordered", order: [0, 2, 1] });
+      expect(await client.itemTransactions.match("dup", [rows[1]!, rows[0]!, rows[0]!])).toMatchObject({ kind: "reordered", order: [1, 0, 2] });
+    });
+  });
+
+  it("reports each row's journaled progress and every row pending after a rollback", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await expect(client.commitItemMutations({ transactionId: "progress", mutations: fetched, onTransition: interruptAt("step_applied", "2-") })).rejects.toThrow("Crash");
+      expect((await client.itemTransactions.status("progress"))?.plan?.rows.map((row) => row.state)).toEqual(["completed", "started", "pending"]);
+      const retired = await client.itemTransactions.abandon("progress", { reason: "Re-plan" });
+      expect(retired.journal.status).toBe("abandoned");
+      expect(retired.plan?.rows.map((row) => row.state)).toEqual(["pending", "pending", "pending"]);
+      expect(retired.plan?.createConflict).toBe("adopt");
+    });
+  });
+
+  it("names a mismatch for changed rows, a different row count, an unknown transaction and a journal without a typed plan", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await expect(client.commitItemMutations({ transactionId: "plan", mutations: fetched, onTransition: interruptAt("prepared") })).rejects.toThrow("Crash");
+      const changed: BulkItemMutation[] = [fetched[0]!, fetched[1]!, { op: "update", id: "issue-1", options: { description: "Edited upstream" } }];
+      expect(await client.itemTransactions.match("plan", changed)).toEqual({ kind: "mismatch", reason: "different_rows" });
+      expect(await client.itemTransactions.match("plan", fetched.slice(0, 2))).toEqual({ kind: "mismatch", reason: "different_rows" });
+      expect(await client.itemTransactions.match("unknown", fetched)).toEqual({ kind: "mismatch", reason: "no_plan" });
+      expect(() => matchItemTransactionPlan(undefined, [])).toThrow("at least one mutation");
+      await rewriteJournal(pmPath, "plan", (journal) => { delete journal.recoveryData; });
+      const legacy = await client.itemTransactions.status("plan");
+      expect(legacy?.journal.status).toBe("applying");
+      expect(legacy?.plan).toBeUndefined();
+      expect(await client.itemTransactions.match("plan", fetched)).toEqual({ kind: "mismatch", reason: "no_plan" });
+    });
+  });
+
+  it.each<[string, (data: Record<string, unknown>) => void, "adopt" | undefined]>([
+    ["a journal recorded before createConflict existed", (data) => { delete data.createConflict; }, "adopt"],
+    ["a foreign plan kind", (data) => { data.kind = "vcs-merge-v1"; }, undefined],
+    ["rows that are not an array", (data) => { data.mutations = {}; }, undefined],
+    ["an unknown compensation policy", (data) => { data.createCompensation = "archive"; }, undefined],
+    ["an unknown conflict policy", (data) => { data.createConflict = "merge"; }, undefined],
+    ["a row the batch validator refuses", (data) => { (data.mutations as Array<Record<string, unknown>>)[0]!.op = "erase"; }, undefined],
+    ["rows that no longer reproduce the journaled step ids", (data) => { (data.mutations as Array<{ options: Record<string, unknown> }>)[1]!.options.title = "Tampered"; }, undefined],
+    ["fewer rows than journaled steps", (data) => { (data.mutations as unknown[]).pop(); }, undefined],
+  ])("reads %s", async (_name, edit, createConflict) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await expect(client.commitItemMutations({ transactionId: "edited", mutations: fetched, onTransition: interruptAt("prepared") })).rejects.toThrow("Crash");
+      await rewriteJournal(pmPath, "edited", (journal) => edit(journal.recoveryData));
+      const status = await client.itemTransactions.status("edited");
+      expect(status?.plan?.createConflict).toBe(createConflict);
+    });
+  });
+});
+
+describe("compensation recovery reads the same recorded controls (GH-1828)", () => {
+  it("abandons a journal recorded before createConflict existed under adopt and refuses an unknown recorded policy", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      for (const id of ["legacy", "unknown-policy"]) {
+        await expect(client.commitItemMutations({ transactionId: id, createCompensation: "delete", mutations: [{ op: "create", id: `made-${id}`, options: { title: "Made", type: "Task" } }], onTransition: interruptAt("step_applied") })).rejects.toThrow("Crash");
+      }
+      await rewriteJournal(pmPath, "legacy", (journal) => { delete journal.recoveryData.createConflict; });
+      await rewriteJournal(pmPath, "unknown-policy", (journal) => { journal.recoveryData.createConflict = "merge"; });
+      expect((await client.itemTransactions.abandon("legacy", { reason: "Re-plan" })).journal.status).toBe("abandoned");
+      await expect(client.get("made-legacy")).rejects.toMatchObject({ exitCode: 3 });
+      await expect(client.itemTransactions.abandon("unknown-policy", { reason: "Re-plan" })).rejects.toMatchObject({ context: { code: "transaction_recovery_plan_missing" } });
+      expect((await client.get("made-unknown-policy")).item.title).toBe("Made");
+    });
+  });
+});
+
+describe("structured compensation attribution (GH-1828)", () => {
+  it("attributes owned compensations without overrides and never an ordinary write under the same id", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "target", title: "Target", type: "Task" });
+      await expect(client.commitItemMutations({ transactionId: "attributed", mutations: [
+        { op: "update", id: "target", options: { title: "Forward" } },
+        { op: "create", id: "made", options: { title: "Made", type: "Task" } },
+      ], onTransition: (event) => { if (event.transition === "step_recorded" && event.stepId?.startsWith("2-") === true) throw new Error("Fault"); } })).rejects.toThrow("Fault");
+      const read = async (id: string) => (await readFile(path.join(pmPath, "history", `${id}.jsonl`), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as { op: string; context?: Record<string, unknown> });
+      const restored = (await read("pm-target")).at(-1)!;
+      expect(restored.op).toBe("restore");
+      expect(restored.context?.transaction_compensation).toEqual({ transaction_id: "attributed", step_id: expect.stringMatching(/^1-update-target-/u), overridden: [] });
+      expect((await read("pm-made")).at(-1)).toMatchObject({ op: "close", context: { transaction_compensation: { transaction_id: "attributed", step_id: expect.stringMatching(/^2-create-made-/u), overridden: [] } } });
+      await client.reopen("made", "Reviewed", {});
+      await client.delete("made", { force: true });
+      expect((await read("pm-made")).at(-1)?.context?.transaction_compensation).toBeUndefined();
+    });
+  });
+});

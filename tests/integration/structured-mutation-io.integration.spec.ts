@@ -108,6 +108,32 @@ describe("structured SDK/CLI/MCP mutation IO", () => {
     });
   });
 
+  it("reports create dispositions and refuses an existing item under the create-conflict control on the CLI and MCP (pm-gh1827)", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["create", "--id", "pm-occupied", "--title", "Local item", "--type", "Task", "--json"]).code).toBe(0);
+      const rows = JSON.stringify([
+        { op: "create", id: "pm-fresh-row", options: { title: "Fresh", type: "Task" } },
+        { op: "create", id: "pm-occupied", options: { title: "Imported", type: "Task" } },
+      ]);
+      const refused = context.runCli(["item", "mutate", "--transaction-id", "strict-cli", "--create-conflict", "refuse", "--json"], { input: rows });
+      expect(refused.code).toBe(4);
+      expect(refused.stderr).toContain("transaction_create_conflict");
+      expect(context.runCli(["get", "pm-fresh-row", "--json"]).code).toBe(3);
+      const invalid = context.runCli(["item", "mutate", "--transaction-id", "bad-policy", "--create-conflict", "merge", "--json"], { input: rows });
+      expect(invalid.code).toBe(2);
+      expect(invalid.stderr).toContain("createConflict must be adopt or refuse");
+      const adopted = context.runCli(["item", "mutate", "--transaction-id", "adopt-cli", "--json"], { input: rows, expectJson: true });
+      expect(adopted.json).toMatchObject({ status: "committed", results: {
+        "1-create-pm-fresh-row": { id: "pm-fresh-row", op: "create", disposition: "applied" },
+        "2-create-pm-occupied": { id: "pm-occupied", op: "create", disposition: "adopted" },
+      } });
+      await expect(handleRequest({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "pm_mutate", arguments: {
+        path: context.pmPath, transactionId: "strict-mcp", createConflict: "refuse", mutations: [{ op: "create", id: "pm-occupied", options: { title: "Imported", type: "Task" } }],
+      } } })).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-occupied" } });
+      expect(context.runCli(["get", "pm-occupied", "--json"], { expectJson: true }).json).toMatchObject({ item: { title: "Local item" } });
+    });
+  });
+
   it("preserves decoded atomic dash values as literal CLI document data", async () => {
     await withTempPmPath(async (context) => {
       const mutations = [

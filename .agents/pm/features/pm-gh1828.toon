@@ -1,0 +1,46 @@
+id: pm-gh1828
+title: "GH-1828: item transaction status exposes a typed ordered replay plan, and every owned compensation carries structured attribution in history"
+description: "Reported in GH-1828 by the pm-jira consumer (pm-jira#256). PmClient.itemTransactions.status() exposes the durable journal, but journal.recoveryData is generic adapter-owned JSON and the ordered stepIds are opaque strings that embed positions. An extension that retries a reordered but otherwise identical fetch cannot recover the original order from a prepared journal with no completed results, so its retry is refused as a plan mismatch. Separately, a successful owned create or delete compensation records its audit message in item history but carries structured transaction and step attribution only when a guard or workflow-policy refusal was overridden (transactionCompensationHistoryContext returns nothing otherwise), so a consumer must interpret free-form history messages to tell an SDK compensation from an ordinary deletion under the same id, and must not retry a create that would undo an ordinary delete."
+type: Feature
+status: closed
+priority: 2
+tags[6]: agent-ux,"area:sdk",compensation,"gh:1828",import,transactions
+created_at: "2026-12-06T18:25:08.565Z"
+updated_at: "2026-12-06T20:01:03.525Z"
+closed_at: "2026-12-06T20:01:03.500Z"
+completed_at: "2026-12-06T20:01:03.500Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "Item transaction status returns a typed, versioned plan parsed from the retained recovery data: create compensation and the ordered rows with their step ids and outcome keys, or no plan for a legacy or foreign journal; A public matcher compares a candidate batch with a retained plan and returns exact, reordered with the recorded order, or mismatch, without reading private modules or parsing step id syntax; the host-bound client exposes it; Specs prove an ordinary delete carries no such attribution and a compensated delete does, and that a reordered identical batch is recovered in its recorded order; Every history entry written by an owned create or delete compensation and by an owned restore compensation carries transaction_compensation with the transaction id and step id, with an empty overridden list when nothing was overridden"
+parent: pm-o2kc
+risk: low
+confidence: high
+resolution: "readItemTransaction, client.itemTransactions.status and abandon or supersede receipts include plan (kind item-mutations, version 1, controls, rows with index, stepId, outcomeKey, mutation and state), withheld for foreign, malformed or non-reproducing recovery data. client.itemTransactions.match and matchItemTransactionPlan return exact, reordered with the caller's rows in recorded order, or mismatch with a reason. Plan parsing and compensation recovery read the retained controls through one reader. Every owned compensation write records transaction_compensation with an empty overridden list when nothing was overridden."
+expected_result: A consumer recovers an interrupted batch's recorded order from a typed plan and tells an SDK compensation from an ordinary write by structured history alone.
+actual_result: "item-plan.spec.ts (14 specs) and the type tests pass: reordered and duplicate rows recover their recorded order, row states and mismatch reasons are reported, a legacy journal abandons under adopt, and attribution is present on owned compensations and absent on an ordinary delete."
+dependencies[8]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1597,related,"2026-12-06T18:25:08.565Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1827,related,"2026-12-06T18:25:08.565Z","harness:claude-code","cli:create:dep",detected
+  pm-9kbcf0zm4dg4,related,"2026-12-06T19:07:36.727Z","harness:claude-code","cli:update:dep",detected
+  pm-chdp87,related,"2026-12-06T19:07:36.727Z","harness:claude-code","cli:update:dep",detected
+  pm-dukrxcnriykr,related,"2026-12-06T19:07:36.727Z","harness:claude-code","cli:update:dep",detected
+  pm-eqlsg9,related,"2026-12-06T19:07:36.727Z","harness:claude-code","cli:update:dep",detected
+  pm-wb6ktl,related,"2026-12-06T19:07:36.727Z","harness:claude-code","cli:update:dep",detected
+  pm-y9hq,related,"2026-12-06T19:07:36.727Z","harness:claude-code","cli:update:dep",detected
+comments[2]{created_at,author,text}:
+  "2026-12-06T18:25:28.845Z","harness:claude-code","Duplicate check: pm search for item transaction create ownership, compensation retry, replay plan and backend host selection found only closed lineage (pm-y9hq, pm-gh1597, pm-chdp87, pm-wb6ktl) and the open neighbours pm-eqlsg9 (store write and history append atomicity), pm-dukrxcnriykr and pm-9kbcf0zm4dg4 (backend ports and conformance); none covers this report."
+  "2026-12-06T19:12:05.136Z","harness:claude-code","Implementation evidence. readItemTransaction, client.itemTransactions.status and the abandon or supersede receipts now include plan: kind item-mutations, version 1, createCompensation, createConflict (adopt for journals recorded before it existed) and rows with index, opaque stepId, outcomeKey, the journaled mutation and state pending, started or completed (all pending after a rollback). The plan is withheld when the recovery data is foreign, malformed, refused by the batch validator, or no longer reproduces the journaled step ids. matchItemTransactionPlan and client.itemTransactions.match compare a validated candidate with the plan by operation, target and payload fingerprint regardless of order and return exact or reordered with the candidate's own rows in recorded order (duplicates handled), or mismatch with different_rows or no_plan. Step identity moved to src/sdk/transactions/item-plan.ts so the derivation and the plan share one definition. transactionCompensationHistoryContext now records transaction_compensation (transaction_id, step_id, overridden) on every owned compensation write, with an empty overridden list when nothing was overridden; ordinary writes never carry it. Specs: tests/unit/sdk/transactions/item-plan.spec.ts and tests/types/item-transactions.test-d.ts. The AC's mention of an operation field was dropped: the history entry's op already names the operation.\n"
+files[7]{path,scope,note}:
+  sdk/public-surface.json,project,"SDK surface snapshot: additive members acknowledged"
+  src/core/store/item-mutation-precondition.ts,project,"transaction_compensation attribution on every owned compensation write, overridden empty when nothing was overridden"
+  src/sdk/item-transaction.ts,project,"status plan field, matchItemTransactionPlan export, createConflict recorded in recovery data"
+  src/sdk/runtime.ts,project,PmClient.itemTransactions.match
+  src/sdk/transactions/item-plan.ts,project,"Step identity, typed versioned plan parsed from recovery data, order-insensitive row matcher"
+  tests/types/item-transactions.test-d.ts,project,"Type contracts for createConflict, dispositions, plan and match"
+  tests/unit/sdk/transactions/item-plan.spec.ts,project,"Plan view, reordered and duplicate rows, row progress, mismatch reasons, malformed recovery data, attribution present and absent"
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/sdk/transactions/item-plan.spec.ts,project,600,"harness:claude-code","2026-12-06T18:53:20.402Z",local_mutation,feat/item-transaction-create-ownership
+docs[1]{path,scope,note}:
+  docs/SDK.md,project,Item transaction create ownership; typed replay plan and compensation attribution
+close_reason: "Item transaction status exposes a typed versioned plan with an order-insensitive matcher, and every owned compensation write carries structured attribution"
+body: ""

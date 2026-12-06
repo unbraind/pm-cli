@@ -854,7 +854,11 @@ plan as its own transaction. A fully compensated attempt has nothing left to
 resume and may accept a new plan under the same transaction id. Formatting-only
 edits change a derived id; pass the original id explicitly to replay them when
 the resolved plan is unchanged. `--create-compensation close|delete`,
-`--lock-ttl-seconds`, and `--lock-wait-ms` expose the transaction safety controls. The equivalent MCP
+`--create-conflict adopt|refuse`, `--lock-ttl-seconds`, and `--lock-wait-ms`
+expose the transaction safety controls. Each create row's result reports a
+`disposition` (`applied`, `reapplied`, `recovered` or `adopted`);
+`--create-conflict refuse` stops the batch with `transaction_create_conflict`
+instead of adopting an existing item this batch did not create. The equivalent MCP
 surface is `pm_mutate`.
 
 Raw mutation `options` use command option types: write `estimatedMinutes: "45"`.

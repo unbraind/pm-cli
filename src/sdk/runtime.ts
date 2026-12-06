@@ -42,7 +42,7 @@ import { createAsyncReadWriteGate } from "../core/shared/serial-queue.js";
 import { getSettingsPath,resolvePmRoot } from "../core/store/paths.js";
 import { readSettings, runWithConfigurationOnlySettings } from "../core/store/settings.js";
 import { resolveAuthor } from "../core/shared/author.js";
-import type { CommitItemMutationsOptions, CommitItemMutationsResult, ItemMutationPreviewValidation, ItemTransactionStatus, AbandonItemTransactionOptions } from "./item-transaction.js";
+import type { BulkItemMutation, CommitItemMutationsOptions, CommitItemMutationsResult, ItemMutationPreviewValidation, ItemTransactionPlanMatch, ItemTransactionStatus, AbandonItemTransactionOptions } from "./item-transaction.js";
 import type { ItemMetadata } from "../types/index.js";
 import {
   type AcknowledgeUnknownAuthorEventsOptions,
@@ -797,7 +797,7 @@ export class PmClient {
   }
 
   /** Validate a batch in disposable state and return normalized staged records under this host's identity. */
-  previewItemMutations(options: Pick<CommitItemMutationsOptions, "transactionId" | "mutations">): Promise<ItemMutationPreviewValidation> {
+  previewItemMutations(options: Pick<CommitItemMutationsOptions, "transactionId" | "mutations" | "createConflict">): Promise<ItemMutationPreviewValidation> {
     return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).previewItemMutations({ ...options, ...identity }), true);
   }
 
@@ -806,15 +806,25 @@ export class PmClient {
     return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).commitItemMutations({ ...options, ...identity }));
   }
 
-  /** Inspect or explicitly retire this host's interrupted item transactions. Supersession retires the old id before a separately planned commit. */
+  /**
+   * Inspect or explicitly retire this host's interrupted item transactions.
+   * `match` compares a candidate batch with the retained typed plan and returns
+   * the candidate's rows in the recorded order when only their order differs.
+   * Supersession retires the old id before a separately planned commit.
+   */
   get itemTransactions(): {
     status: (transactionId: string) => Promise<ItemTransactionStatus | undefined>;
+    match: (transactionId: string, mutations: readonly BulkItemMutation[]) => Promise<ItemTransactionPlanMatch>;
     abandon: (transactionId: string, options: Omit<AbandonItemTransactionOptions, "pmRoot" | "author" | "transactionId">) => Promise<ItemTransactionStatus>;
     supersede: (transactionId: string, newId: string, options: Omit<AbandonItemTransactionOptions, "pmRoot" | "author" | "transactionId" | "supersededBy">) => Promise<ItemTransactionStatus>;
   } {
     const abandon = (transactionId: string, options: Omit<AbandonItemTransactionOptions, "pmRoot" | "author" | "transactionId">) => this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).abandonItemTransaction({ ...options, ...identity, transactionId }));
     return {
       status: transactionId => this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).readItemTransaction(identity.pmRoot, transactionId), true),
+      match: (transactionId, mutations) => this.withItemTransactionContext(async identity => {
+        const transactions = await import("./item-transaction.js");
+        return transactions.matchItemTransactionPlan(await transactions.readItemTransaction(identity.pmRoot, transactionId), mutations);
+      }, true),
       abandon,
       supersede: (transactionId, newId, options) => abandon(transactionId, { ...options, supersededBy: newId }),
     };
