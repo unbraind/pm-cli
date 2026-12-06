@@ -2281,13 +2281,20 @@ describe("schema custom field commands (GH-vhbf)", () => {
       await expect(retype).rejects.toMatchObject({ exitCode: 4 });
       const shown = await schema.runSchemaShowField("label", { path: context.pmPath });
       expect(shown.field.type).toBe("string");
-      // A re-run that does not change how values are read is not judged against them.
+      // A re-run that does not change how values are read is not judged against them. A file that
+      // no registry reads refuses every judged registration, so its presence shows which one is judged.
+      const stray = path.join(context.pmPath, "tasks", "pm-stray.toon");
+      await writeFile(stray, "id: pm-stray\ntitle: [unterminated\n", "utf8");
       const described = await schema.runSchemaAddField(
         "label",
         { type: "string", description: "A plain label" },
         { path: context.pmPath },
       );
       expect(described.replaced).toBe(true);
+      await expect(
+        schema.runSchemaAddField("label", { type: "string", required: true }, { path: context.pmPath }),
+      ).rejects.toMatchObject({ exitCode: 4 });
+      await rm(stray);
       expect(readable()).toBe(0);
     });
   }, 60_000);

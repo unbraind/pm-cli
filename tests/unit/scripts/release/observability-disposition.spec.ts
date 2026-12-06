@@ -884,6 +884,26 @@ describe("scripts/release/observability-disposition", () => {
     expect(result.runPm.mock.calls.filter((call) => call[0][0] === "update")).toHaveLength(0);
   });
 
+  it("says the same for an update a gateway answered with a server error, and not for one Sentry refused", async () => {
+    const items = [
+      closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }]),
+      closed("pm-b", [{ system: "sentry", id: "PM-CLI-2" }]),
+    ];
+    const result = await apply(items, {
+      "PM-CLI-1": { id: "101", updateStatus: 502 },
+      "PM-CLI-2": { id: "102", updateStatus: 403 },
+    });
+    expect(result.code).toBe(1);
+    expect(reasons(result.stdout)).toEqual([
+      [
+        "pm-a",
+        "Sentry answered 502 to PUT /api/0/organizations/unbrained/issues/101/. Sentry may have accepted the change: check the issue and its release binding before running again",
+      ],
+      // A refusal is an answer of Sentry itself: nothing was applied.
+      ["pm-b", "Sentry answered 403 to PUT /api/0/organizations/unbrained/issues/102/"],
+    ]);
+  });
+
   it("verifies an accepted update by reading the issue back, whatever the update answered", async () => {
     const result = await apply(
       [closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }])],
@@ -966,6 +986,18 @@ describe("scripts/release/observability-disposition", () => {
     expect(JSON.parse(escaped.stdout).unreadable).toEqual([
       { item_id: "pm-pasted", reason: "observability_issues[1] repeats sentry issue [token]" },
     ]);
+    // A token that reads like JSON syntax or like indentation leaves the structure of the output alone.
+    for (const syntax of ['"', "  ", ":", "{"]) {
+      const structural = await run(["--apply", "--json"], {
+        env: { SENTRY_AUTH_TOKEN: syntax },
+        readTracker: tracker([closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }])]),
+      });
+      expect(JSON.parse(structural.stdout)).toMatchObject({
+        ok: false,
+        mode: "apply",
+        failures: [{ item_id: "pm-a", issue_id: "PM-CLI-1" }],
+      });
+    }
     const asText = await run([], { readTracker: unreadableTracker });
     expect(asText.code).toBe(1);
     expect(asText.stdout).toBe(

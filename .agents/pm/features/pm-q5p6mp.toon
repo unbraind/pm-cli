@@ -6,10 +6,10 @@ status: open
 priority: 2
 tags[3]: "area:release",observability,release-reliability
 created_at: "2026-12-06T00:06:19.174Z"
-updated_at: "2026-12-06T00:34:14.657Z"
+updated_at: "2026-12-06T04:39:26.052Z"
 author: "harness:claude-code"
 estimated_minutes: 480
-acceptance_criteria: "A completed item records a pending disposition on the pull request without any change in the observability system, and the evidence check accepts it there; The release workflow resolves the pending issues of the items whose completion is in the release candidate, before the reliability gate reads them, and records the applied disposition in the commit the release already makes; A cut whose candidate does not contain the completing change of an item leaves that item's issue unresolved and stays blocked by it; A spec drives both orders, cut before merge and cut after merge, against a stand-in observability system and proves the blocked and the unblocked outcome"
+acceptance_criteria: "A completed item records a pending disposition on the pull request without any change in the observability system, and the evidence check accepts it there; The release workflow resolves the pending issues of the items whose completion is in the release candidate, before the reliability gate reads them, and records the applied disposition in the commit the release already makes; A cut whose candidate does not contain the completing change of an item leaves that item's issue unresolved and stays blocked by it; A spec drives both orders, cut before merge and cut after merge, against a stand-in observability system and proves the blocked and the unblocked outcome; A cut that resolves an issue and then fails before publication does not leave that issue resolved for a later candidate that lacks the fix: the resolution is undone or was bound to the candidate, and the spec drives this order (a candidate with the fix resolves, the cut fails, a candidate without the fix is gated) and proves the later cut stays blocked"
 parent: pm-doxj
 risk: medium
 confidence: medium

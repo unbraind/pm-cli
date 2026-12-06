@@ -112,6 +112,10 @@ function requestFailureKind(error) {
   return /^[A-Za-z]{1,40}$/u.test(name) ? name : "Error";
 }
 
+/** What the failure of an update adds when Sentry may have applied it anyway. */
+const UPDATE_OUTCOME_UNKNOWN =
+  ". Sentry may have accepted the change: check the issue and its release binding before running again";
+
 /**
  * Send one request. A lookup's answer is decoded and returned. An update's
  * answer is not read: its status says whether Sentry accepted the change, and
@@ -140,16 +144,16 @@ async function sentryRequest(sentry, url, method, body) {
   );
   if (failureKind) {
     // An update that got no answer may still have been applied.
-    const outcome =
-      body === undefined
-        ? ""
-        : ". Sentry may have accepted the change: check the issue and its release binding before running again";
+    const outcome = body === undefined ? "" : UPDATE_OUTCOME_UNKNOWN;
     throw new Error(
       `Sentry could not be reached for ${route} (${failureKind})${outcome}`,
     );
   }
   if (!response.ok) {
-    throw new Error(`Sentry answered ${response.status} to ${route}`);
+    // So may an update a gateway answered with a server error.
+    const outcome =
+      body !== undefined && response.status >= 500 ? UPDATE_OUTCOME_UNKNOWN : "";
+    throw new Error(`Sentry answered ${response.status} to ${route}${outcome}`);
   }
   if (body !== undefined) return undefined;
   // The parser's message quotes the body, which a proxy can fill with anything.
@@ -338,6 +342,25 @@ function runBuiltPm(args, pmRoot) {
 /** A text with every occurrence of the token removed. */
 function withoutToken(text, token) {
   return token === "" ? text : text.split(token).join("[token]");
+}
+
+/**
+ * A value with the token removed from every text it holds, at any depth. The
+ * texts are cleaned before a result is rendered, so a token that reads like
+ * JSON syntax or like indentation leaves the structure of the output alone.
+ */
+function withoutTokenIn(value, token) {
+  if (typeof value === "string") return withoutToken(value, token);
+  if (Array.isArray(value)) {
+    return value.map((member) => withoutTokenIn(member, token));
+  }
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, member]) => [
+      key,
+      withoutTokenIn(member, token),
+    ]),
+  );
 }
 
 /** A failure as bounded text, with the token removed wherever a message could carry it. */
@@ -650,17 +673,12 @@ export async function main(argv = process.argv.slice(2), options = {}) {
   }
   const { args } = request;
   const mode = args.apply ? "apply" : "plan";
-  // Every result goes through one place, where the token is removed: a stored
-  // join or a diagnostic could carry it as well as a caught failure. JSON
-  // escapes a quote or a backslash, so that spelling of the token goes too.
+  // Every result goes through one place, where the token is removed from the
+  // texts it holds: a stored join or a diagnostic could carry it as well as a
+  // caught failure.
   const token = sentryToken(host.env);
   const print = (result) =>
-    host.writeStdout(
-      withoutToken(
-        withoutToken(renderResult(result, args.json), token),
-        JSON.stringify(token).slice(1, -1),
-      ),
-    );
+    host.writeStdout(renderResult(withoutTokenIn(result, token), args.json));
   const { policy, tracker, read_error: readError } = await readInputs(
     host,
     options.policy,
