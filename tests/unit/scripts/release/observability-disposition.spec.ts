@@ -733,7 +733,12 @@ describe("scripts/release/observability-disposition", () => {
     // member, and a field that is no list. Each still names the issue.
     for (const field of [
       [{ system: "sentry", id: "PM-CLI-1 " }],
+      // A line break before the id: its JSON spelling would put a letter there.
+      [{ system: "sentry", id: "\nPM-CLI-1" }],
+      [{ system: "sentry", id: "\tPM-CLI-1\r\n" }],
       [{ system: "sentry", id: "PM-CLI-1", owner: "someone" }],
+      // The id at any depth of a field that is not a list of joins.
+      { joins: [null, 7, { ids: ["PM-CLI-1"] }] },
       "PM-CLI-1",
     ]) {
       const dropped = await apply(

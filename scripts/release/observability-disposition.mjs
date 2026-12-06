@@ -356,11 +356,20 @@ function refusalFor(row, context) {
   return undefined;
 }
 
+/** Every text a stored value holds, at any depth. */
+function textsOf(value) {
+  if (typeof value === "string") return [value];
+  if (value === null || typeof value !== "object") return [];
+  return Object.values(value).flatMap((member) => textsOf(member));
+}
+
 /**
  * True when a stored join field names the issue: through a join the reader
- * accepts, or, in a damaged field, as a complete id anywhere in its text. The
- * reader drops a damaged entry, such as an id with a trailing space, and
- * whatever that entry was meant to say, the field still names the issue.
+ * accepts, or, in a damaged field, as a complete id anywhere in a text it
+ * holds. The reader drops a damaged entry, such as an id with white space
+ * around it, and whatever that entry was meant to say, the field still names
+ * the issue. The stored texts are scanned, not their JSON spelling, in which an
+ * escaped line break would put a letter in front of the id.
  */
 function namesIssue(field, row, system) {
   const read = readObservabilityIssueJoins(field);
@@ -373,8 +382,8 @@ function namesIssue(field, row, system) {
   }
   return (
     read.errors.length > 0 &&
-    findObservabilityIssueIds(system, JSON.stringify(field)).includes(
-      row.issue_id,
+    textsOf(field).some((text) =>
+      findObservabilityIssueIds(system, text).includes(row.issue_id),
     )
   );
 }
