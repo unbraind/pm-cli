@@ -1,0 +1,21 @@
+id: pm-yp5lim
+title: Bind item-batch step identity and the retained plan to each row's mutation input policy
+description: "Item-batch rows carry an input policy outside their JSON: withCliMutationInput marks options as CLI input (clear tokens such as none mean clear), and literal stdin-token policies live in WeakMaps keyed by the options object. snapshotBulkMutations carries the policy to the rows that execute, but deriveStepId hashes stableStringify(mutation) and the journal retains JSON rows, so neither records it. A resume, replay or itemTransactions.match with rows whose policy differs from the interrupted attempt passes as the same plan and applies other semantics (for example a CLI-marked assignee none clears the field, while the same plain SDK row stores the literal none). Found by Codex in the third review round of PR #1831; the gap predates that change."
+type: Task
+status: open
+priority: 3
+tags[4]: "area:sdk",hardening,input-policy,transactions
+created_at: "2026-12-06T22:28:15.182Z"
+updated_at: "2026-12-06T22:40:22.914Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "The step id or the retained plan records each create and update row's input policy (CLI clear tokens and literal stdin-token fields), and rows that differ only in policy are different rows to resume, replay and match; Recovery from the retained plan applies the recorded policy, and a journal recorded before the policy was retained is handled conservatively and documented; A spec interrupts a batch with CLI-marked rows and proves that plain SDK rows with the same payload neither resume it nor match its plan"
+parent: pm-o2kc
+risk: low
+confidence: high
+expected_result: "Rows that differ only in their input policy are different rows to resume, replay and match, so a retry never applies other semantics under the same step ids."
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1827,related,"2026-12-06T22:28:15.182Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1828,discovered_from,"2026-12-06T22:28:15.182Z","harness:claude-code","cli:create:dep",detected
+  pm-ze28j4,related,"2026-12-06T22:28:15.182Z","harness:claude-code","cli:create:dep",detected
+body: ""

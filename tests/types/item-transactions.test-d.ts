@@ -17,6 +17,10 @@ void client.itemTransactions.abandon("id", {});
 /** Create ownership, dispositions and the typed replay plan (pm-gh1827, pm-gh1828, pm-gh1829). */
 void client.commitItemMutations({ transactionId: "id", mutations, createConflict: "refuse" });
 void client.previewItemMutations({ transactionId: "id", mutations, createConflict: "adopt" });
+// A bound preview recovers an interrupted journal under its recorded compensation policy.
+void client.previewItemMutations({ transactionId: "id", mutations, createCompensation: "delete" });
+const recordedPrefix: string | undefined = ({} as ItemTransactionPlan).idPrefix;
+void recordedPrefix;
 // @ts-expect-error The create-conflict policy is a closed set.
 void client.commitItemMutations({ transactionId: "id", mutations, createConflict: "merge" });
 declare const committed: CommitItemMutationsResult;

@@ -2365,17 +2365,24 @@ way the occupant and its history stay byte-identical and the journal ends
 `createCompensation`, and the CLI and MCP dry runs pass both through, so a dry
 run refuses what the commit refuses and recovers an interrupted journal by its
 recorded policy. A create row always judges the identity create will write:
-its id normalized under the current prefix, not whatever the raw id resolves
-to. When another writer creates and deletes the id between inspection and the
-create, the row refuses with `transaction_create_reserved` under either policy.
+its id normalized under the `id_prefix` the batch recorded, not whatever the
+raw id resolves to, and the dry run reports the record at that identity. When
+another writer creates and deletes the id between inspection and the create,
+the row refuses with `transaction_create_reserved` under either policy.
 
-The journal records `createConflict` and `createCompensation` with its rows.
-Resuming, compensating or replaying a journal under other values refuses with
-`transaction_plan_mismatch` before any write; its `details` name the
-`recorded` and `supplied` controls. Step ids name only the rows, so without
+The journal records `createConflict`, `createCompensation` and the workspace
+`id_prefix` with its rows. Resuming, compensating or replaying a journal under
+other controls refuses with `transaction_plan_mismatch` before any write; its
+`details` name the `recorded` and `supplied` controls. A changed `id_prefix`
+refuses with the same code and `details` naming the `recorded` and `current`
+prefix, both on resume and when the prefix changes while the batch runs, since
+a create row's id names another item under another prefix. Abandoning locates
+created items under the recorded prefix, so an interrupted batch can still be
+rolled back after a prefix change. Step ids name only the rows, so without
 this check a retry that omits `createConflict: "refuse"` would adopt the items
 the strict batch refuses. A journal recorded before the controls existed keeps
-resuming by its step ids. Custom adapters get the same check through
+resuming by its step ids, and one recorded before the prefix was retained
+resolves its create ids under the current prefix, as before. Custom adapters get the same check through
 `commitWorkspaceTransaction`'s `assertRecordedRecoveryData(recorded)`, which
 runs under the coordinator lock for every journal except a compensated attempt.
 
@@ -2412,8 +2419,9 @@ supersession under a new transaction id with a successor item id.
 ### Typed replay plan and compensation attribution
 
 `status()` returns `plan` beside the journal: a versioned
-(`kind: "item-mutations"`, `version: 1`) view of the retained controls and
-rows. Each row carries its `index`, opaque `stepId`, `outcomeKey`, the
+(`kind: "item-mutations"`, `version: 1`) view of the retained controls
+(`createCompensation`, `createConflict`, and `idPrefix` when the journal
+recorded one) and rows. Each row carries its `index`, opaque `stepId`, `outcomeKey`, the
 journaled `mutation`, and its `state` (`pending`, `started` or `completed`;
 every row is `pending` after a rollback). A legacy or foreign journal, or rows
 that no longer reproduce the journaled step ids, have no `plan`.

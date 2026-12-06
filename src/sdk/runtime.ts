@@ -797,7 +797,7 @@ export class PmClient {
   }
 
   /** Validate a batch in disposable state and return normalized staged records under this host's identity. */
-  previewItemMutations(options: Pick<CommitItemMutationsOptions, "transactionId" | "mutations" | "createConflict">): Promise<ItemMutationPreviewValidation> {
+  previewItemMutations(options: Pick<CommitItemMutationsOptions, "transactionId" | "mutations" | "createCompensation" | "createConflict">): Promise<ItemMutationPreviewValidation> {
     return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).previewItemMutations({ ...options, ...identity }), true);
   }
 

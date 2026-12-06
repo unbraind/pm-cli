@@ -262,6 +262,12 @@ interface BulkMutationStepConfig {
   transactionId: string;
   createCompensation: "close" | "delete";
   createConflict: "adopt" | "refuse";
+  /**
+   * The id_prefix the batch resolves create ids under, as its journal records
+   * it. Absent only while recovering a journal recorded before the prefix was
+   * retained, which resolves under the current prefix.
+   */
+  idPrefix?: string;
   uniqueIndex: UniqueKeyIndex;
   /** Collect the lifecycle's advisory facts when running a disposable preview. */
   onCreateWarnings?: (id: string, warnings: readonly string[]) => void;
@@ -716,19 +722,44 @@ function isOwnGenesis(history: readonly HistoryEntry[], applyMarker: string): bo
 
 /**
  * Resolve the identity a create row's explicit id names, as create normalizes
- * it. An id create would refuse names no identity: no history is read for it,
- * so a malformed id never reaches a path outside the history directory and
- * create reports its own usage refusal.
+ * it under the batch's recorded prefix. An id create would refuse names no
+ * identity: no history is read for it, so a malformed id never reaches a path
+ * outside the history directory and create reports its own usage refusal.
  */
-async function createRowCanonicalId(pmRoot: string, id: string): Promise<string | undefined> {
-  const canonical = normalizeItemId(id.trim(), (await readSettings(pmRoot)).id_prefix);
+async function createRowCanonicalId(config: Pick<BulkMutationStepConfig, "pmRoot" | "idPrefix">, id: string): Promise<string | undefined> {
+  const canonical = normalizeItemId(id.trim(), config.idPrefix ?? (await readSettings(config.pmRoot)).id_prefix);
   return EXPLICIT_ITEM_ID_PATTERN.test(canonical) ? canonical : undefined;
 }
 
 /** Locate the item at the identity a create row writes; an id create would refuse names no item. */
-async function readCreateTarget(pmRoot: string, rawId: string): Promise<{ id: string | undefined; snapshot: LocatedItemSnapshot | undefined }> {
-  const id = await createRowCanonicalId(pmRoot, rawId);
-  return { id, snapshot: id === undefined ? undefined : await readItemSnapshot(pmRoot, id) };
+async function readCreateTarget(config: Pick<BulkMutationStepConfig, "pmRoot" | "idPrefix">, rawId: string): Promise<{ id: string | undefined; snapshot: LocatedItemSnapshot | undefined }> {
+  const id = await createRowCanonicalId(config, rawId);
+  return { id, snapshot: id === undefined ? undefined : await readItemSnapshot(config.pmRoot, id) };
+}
+
+/** Refuse to resume or replay a batch under an id_prefix other than the one its plan recorded. */
+function idPrefixChangedError(transactionId: string, recorded: string, current: string): PmCliError {
+  return new PmCliError(`Item transaction ${transactionId} resolved its create ids under id_prefix ${JSON.stringify(recorded)}, but the workspace now uses ${JSON.stringify(current)}.`, EXIT_CODE.CONFLICT, {
+    code: "transaction_plan_mismatch",
+    details: { transaction_id: transactionId, recorded: { idPrefix: recorded }, current: { idPrefix: current } },
+    required: "Resume the transaction under the id_prefix it recorded, or abandon it and commit the batch under a new transaction id.",
+    why: "A create row's id names a different item under another prefix, so resuming would create or recover items the recorded plan does not name. Abandoning locates the created items under the recorded prefix.",
+    nextSteps: [
+      `Run pm config project set id_prefix ${JSON.stringify(recorded)} and retry the same transaction.`,
+      `Or retire it with client.itemTransactions.abandon(${JSON.stringify(transactionId)}, { reason }) before committing under a new transaction id.`,
+    ],
+  });
+}
+
+/**
+ * Refuse a create write when the workspace prefix changed after the batch
+ * recorded it: create normalizes under the current prefix, so the write would
+ * land on an identity the step never inspected.
+ */
+async function assertBatchIdPrefix(config: BulkMutationStepConfig): Promise<void> {
+  const current = (await readSettings(config.pmRoot)).id_prefix;
+  // Commit and preview record the prefix before any step applies; only legacy recovery lacks one, and recovery never applies.
+  if (current !== config.idPrefix) throw idPrefixChangedError(config.transactionId, config.idPrefix!, current);
 }
 
 /**
@@ -842,8 +873,8 @@ async function reapplyCompensatedCreate(config: BulkMutationStepConfig, id: stri
  */
 function inspectExistingCreateTarget(config: BulkMutationStepConfig, snapshot: LocatedItemSnapshot, proof: CreateHistoryProof, stepId: string): WorkspaceTransactionStepInspection {
   // The store holds an item its history records as deleted (a re-apply stopped between its item write and its history
-  // append), or a later write started from a state history never recorded: no disposition may claim it.
-  if (proof.owned && (proof.history.at(-1)?.op === "delete" || !isContinuousHistory(proof.history))) throw partialMutationError(config, snapshot.id, stepId);
+  // append), an item history does not record, or a later write started from such a state: no disposition may claim it.
+  if (proof.owned && (proof.history.at(-1)?.op === "delete" || !isRecordedItemState(snapshot, proof.history))) throw partialMutationError(config, snapshot.id, stepId);
   if (snapshot.closedAt !== undefined) assertCreateNotClosedByCompensation(config, snapshot, proof.history);
   if (proof.owned) return { state: "applied", result: { id: snapshot.id, op: "create", disposition: "recovered" } };
   if (config.createConflict === "refuse") throw createConflictError(config, snapshot.id, stepId);
@@ -860,7 +891,7 @@ function buildCreateStep(
     id: stepId,
     async inspect(): Promise<WorkspaceTransactionStepInspection> {
       // Judge the identity create will write: a raw id can name another item, for example under a changed prefix.
-      const { id, snapshot } = await readCreateTarget(config.pmRoot, mutation.id);
+      const { id, snapshot } = await readCreateTarget(config, mutation.id);
       const proof = await readCreateHistoryProof(config, id, stepId);
       if (snapshot === undefined) {
         // An absent id with history is either this step's own rolled-back creation, which apply re-applies,
@@ -874,7 +905,8 @@ function buildCreateStep(
       if (mutation.unique !== undefined) {
         await assertUniqueKeyFree(config.uniqueIndex, mutation.unique);
       }
-      const id = await createRowCanonicalId(config.pmRoot, mutation.id);
+      await assertBatchIdPrefix(config);
+      const id = await createRowCanonicalId(config, mutation.id);
       // Only this step's own creation is restored; any other writer's identity reaches create, which refuses it.
       if (id !== undefined && (await readCreateHistoryProof(config, id, stepId)).owned) {
         const reapplied = await reapplyCompensatedCreate(config, id, stepId);
@@ -920,12 +952,12 @@ function buildCreateStep(
  * state, so neither is mistaken for an untouched item.
  */
 function isUntouchedForeignItem(snapshot: LocatedItemSnapshot, history: readonly HistoryEntry[], applyMarker: string): boolean {
-  return history[0]?.op === "create" && !history.some((entry) => isOwnApplyEntry(entry, applyMarker)) && snapshot.itemHash === history.at(-1)!.after_hash;
+  return history[0]?.op === "create" && !history.some((entry) => isOwnApplyEntry(entry, applyMarker)) && isRecordedItemState(snapshot, history);
 }
 
 /** Prove ownership and recheck the locked record before retiring a transaction-created item. */
 async function compensateCreatedItem(config: BulkMutationStepConfig, id: string, stepId: string): Promise<void> {
-  const { snapshot } = await readCreateTarget(config.pmRoot, id);
+  const { snapshot } = await readCreateTarget(config, id);
   if (snapshot === undefined) return;
   const { history, assertOwnedUnderLock } = await readOwnershipHistory(config.pmRoot, snapshot.id);
   // A closed item is already retired only when no write to it landed without its history event.
@@ -1608,6 +1640,7 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
   const mutations = snapshotBulkMutations(options.mutations);
   const createCompensation = resolveCreateCompensation(options.createCompensation);
   const createConflict = resolveCreateConflict(options.createConflict);
+  const { id_prefix: idPrefix } = await readSettings(identity.pmRoot);
   const registrations = getActiveExtensionRegistrations();
   // Guards judge the staged plan as dry runs with the commit's actor; every other hook stays suppressed.
   const guards = getActiveExtensionHooks();
@@ -1621,7 +1654,7 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
     const applied = new Set<number>();
     await runWithPreviewMutationGuards(guards, () => runWithActiveExtensions({ path: stagedRoot, noExtensions: true }, async () => {
       setActiveExtensionRegistrations(registrations);
-      const config: BulkMutationStepConfig = { ...identity, pmRoot: stagedRoot, createCompensation, createConflict, uniqueIndex: createUniqueKeyIndex(stagedRoot) };
+      const config: BulkMutationStepConfig = { ...identity, pmRoot: stagedRoot, createCompensation, createConflict, idPrefix, uniqueIndex: createUniqueKeyIndex(stagedRoot) };
       const steps = mutations.map((mutation, index) => {
         const step = buildStepForMutation({ ...config, onCreateWarnings: (id, messages) => {
           if (messages.length > 0) warnings.push({ index, id, op: "create", warnings: messages });
@@ -1640,9 +1673,11 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
         coordinatorOwnedSteps.set(staged, coordinatorOwnedSteps.get(step)!);
         return staged;
       });
-      await commitWorkspaceTransaction({ ...identity, pmRoot: stagedRoot, steps, assertRecordedRecoveryData: (recorded) => assertRecordedItemControls(identity.transactionId, recorded, { createCompensation, createConflict }), onTransition: ({ transition }) => { if (transition === "committed") validated = true; } });
+      const staged = await commitWorkspaceTransaction({ ...identity, pmRoot: stagedRoot, steps, assertRecordedRecoveryData: (recorded) => assertRecordedItemControls(identity.transactionId, recorded, { createCompensation, createConflict, idPrefix }), onTransition: ({ transition }) => { if (transition === "committed") validated = true; } });
       if (validated) for (const [index, mutation] of mutations.entries()) {
-        const item = (await runGet(mutation.id, { path: stagedRoot }, { full: true })).item;
+        // Read the identity the staged step reported: a raw row id can name another item.
+        const outcome = staged.results[deriveStepId(mutation, index)] as unknown as BulkItemMutationOutcome;
+        const item = (await runGet(outcome.id, { path: stagedRoot }, { full: true })).item;
         records.push({ index, id: String(item.id), op: mutation.op, execution: applied.has(index) ? "applied" : "adopted", item, commit_time_fields: previewClockFields(item) });
       }
     }));
@@ -1663,15 +1698,19 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
 function assertRecordedItemControls(
   transactionId: string,
   recorded: WorkspaceTransactionJsonValue | undefined,
-  supplied: { createCompensation: "close" | "delete"; createConflict: "adopt" | "refuse" },
+  supplied: { createCompensation: "close" | "delete"; createConflict: "adopt" | "refuse"; idPrefix: string },
 ): void {
   if (recorded === undefined) return;
   const controls = readItemRecoveryData(recorded);
-  if (controls?.createConflict === supplied.createConflict && controls.createCompensation === supplied.createCompensation) return;
+  if (controls?.createConflict === supplied.createConflict && controls.createCompensation === supplied.createCompensation) {
+    // A journal recorded before the prefix was retained resolves under the current one, as it always did.
+    if (controls.idPrefix === undefined || controls.idPrefix === supplied.idPrefix) return;
+    throw idPrefixChangedError(transactionId, controls.idPrefix, supplied.idPrefix);
+  }
   const recordedControls = controls === undefined ? null : { createCompensation: controls.createCompensation, createConflict: controls.createConflict };
   throw new PmCliError(`Item transaction ${transactionId} was recorded with other item controls than this call supplies.`, EXIT_CODE.CONFLICT, {
     code: "transaction_plan_mismatch",
-    details: { transaction_id: transactionId, recorded: recordedControls, supplied },
+    details: { transaction_id: transactionId, recorded: recordedControls, supplied: { createCompensation: supplied.createCompensation, createConflict: supplied.createConflict } },
     required: "Resume or replay the transaction with the controls its journal recorded, or abandon it before committing a changed plan under a new transaction id.",
     why: "The controls decide whether creates adopt or refuse existing items and how rollback retires created items, so resuming under other controls would apply a plan the journal never recorded. Nothing was written.",
     nextSteps: [
@@ -1714,10 +1753,13 @@ export async function commitItemMutations(
   const mutations = snapshotBulkMutations(options.mutations);
   const createCompensation = resolveCreateCompensation(options.createCompensation);
   const createConflict = resolveCreateConflict(options.createConflict);
+  // Create ids resolve under one recorded prefix for the whole life of the batch, recovery included.
+  const { id_prefix: idPrefix } = await readSettings(identity.pmRoot);
   const stepConfig: BulkMutationStepConfig = {
     ...identity,
     createCompensation,
     createConflict,
+    idPrefix,
     uniqueIndex: createUniqueKeyIndex(identity.pmRoot),
   };
   const committed = await commitWorkspaceTransaction({
@@ -1726,8 +1768,8 @@ export async function commitItemMutations(
       buildStepForMutation(stepConfig, mutation, index),
     ),
     // Recovery values remain in interrupted and abandoned journals; history redaction does not rewrite this plan.
-    recoveryData: JSON.parse(JSON.stringify({ kind: "item-mutations-v1", mutations, createCompensation, createConflict })) as WorkspaceTransactionJsonValue,
-    assertRecordedRecoveryData: (recorded) => assertRecordedItemControls(identity.transactionId, recorded, { createCompensation, createConflict }),
+    recoveryData: JSON.parse(JSON.stringify({ kind: "item-mutations-v1", mutations, createCompensation, createConflict, idPrefix })) as WorkspaceTransactionJsonValue,
+    assertRecordedRecoveryData: (recorded) => assertRecordedItemControls(identity.transactionId, recorded, { createCompensation, createConflict, idPrefix }),
     ...(options.lockTtlSeconds === undefined
       ? {}
       : { lockTtlSeconds: options.lockTtlSeconds }),
@@ -1901,7 +1943,8 @@ function recoveryItemSteps(options: AbandonItemTransactionOptions, journal: Work
   }
   const mutations = recorded.mutations as BulkItemMutation[];
   assertValidBulkMutations(mutations);
-  const config: BulkMutationStepConfig = { ...options, createCompensation: recorded.createCompensation, createConflict: recorded.createConflict, uniqueIndex: createUniqueKeyIndex(options.pmRoot) };
+  // Created items are located under the prefix the batch recorded, not whatever the workspace uses now.
+  const config: BulkMutationStepConfig = { ...options, createCompensation: recorded.createCompensation, createConflict: recorded.createConflict, ...(recorded.idPrefix === undefined ? {} : { idPrefix: recorded.idPrefix }), uniqueIndex: createUniqueKeyIndex(options.pmRoot) };
   return mutations.map((mutation, index) => buildStepForMutation(config, mutation, index));
 }
 

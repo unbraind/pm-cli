@@ -39,6 +39,7 @@ describe("typed item-batch replay plan (GH-1828)", () => {
         version: 1,
         createCompensation: "delete",
         createConflict: "refuse",
+        idPrefix: "pm-",
         rows: fetched.map((mutation, index) => ({ index, stepId: status!.journal.stepIds[index], outcomeKey: `${index + 1}-${mutation.op}-${mutation.id}`, mutation, state: "pending" })),
       });
       const refetched = [fetched[1]!, fetched[2]!, fetched[0]!];
@@ -117,6 +118,8 @@ describe("typed item-batch replay plan (GH-1828)", () => {
     ["an unknown compensation policy", (data) => { data.createCompensation = "archive"; }, undefined],
     ["an unknown conflict policy", (data) => { data.createConflict = "merge"; }, undefined],
     ["an explicit null conflict policy", (data) => { data.createConflict = null; }, undefined],
+    ["a journal recorded before idPrefix existed", (data) => { delete data.idPrefix; }, "adopt"],
+    ["an id prefix that is not a string", (data) => { data.idPrefix = null; }, undefined],
     ["a row the batch validator refuses", (data) => { (data.mutations as Array<Record<string, unknown>>)[0]!.op = "erase"; }, undefined],
     ["rows that no longer reproduce the journaled step ids", (data) => { (data.mutations as Array<{ options: Record<string, unknown> }>)[1]!.options.title = "Tampered"; }, undefined],
     ["fewer rows than journaled steps", (data) => { (data.mutations as unknown[]).pop(); }, undefined],
@@ -138,7 +141,7 @@ describe("compensation recovery reads the same recorded controls (GH-1828)", () 
       for (const id of ["legacy", "unknown-policy", "null-policy"]) {
         await expect(client.commitItemMutations({ transactionId: id, createCompensation: "delete", mutations: [{ op: "create", id: `made-${id}`, options: { title: "Made", type: "Task" } }], onTransition: interruptAt("step_applied") })).rejects.toThrow("Crash");
       }
-      await rewriteJournal(pmPath, "legacy", (journal) => { delete journal.recoveryData.createConflict; });
+      await rewriteJournal(pmPath, "legacy", (journal) => { delete journal.recoveryData.createConflict; delete journal.recoveryData.idPrefix; });
       await rewriteJournal(pmPath, "unknown-policy", (journal) => { journal.recoveryData.createConflict = "merge"; });
       await rewriteJournal(pmPath, "null-policy", (journal) => { journal.recoveryData.createConflict = null; });
       expect((await client.itemTransactions.abandon("legacy", { reason: "Re-plan" })).journal.status).toBe("abandoned");

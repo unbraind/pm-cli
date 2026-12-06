@@ -67,6 +67,12 @@ export interface ItemTransactionPlan {
   createCompensation: "close" | "delete";
   /** What a create row does with an existing item that history does not tie to its step. */
   createConflict: "adopt" | "refuse";
+  /**
+   * The `id_prefix` the batch resolved its create ids under. Recovery locates
+   * created items under it, and a resume under another prefix is refused.
+   * Absent for journals recorded before the prefix was retained.
+   */
+  idPrefix?: string;
   /** Recorded rows in their journaled order. */
   rows: ItemTransactionPlanRow[];
 }
@@ -87,7 +93,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Rows and controls an item-batch journal retains, before the rows are validated. */
-export interface ItemRecoveryData extends Pick<ItemTransactionPlan, "createCompensation" | "createConflict"> {
+export interface ItemRecoveryData extends Pick<ItemTransactionPlan, "createCompensation" | "createConflict" | "idPrefix"> {
   /** Recorded rows exactly as the journal holds them. */
   mutations: unknown[];
 }
@@ -104,7 +110,9 @@ export function readItemRecoveryData(data: unknown): ItemRecoveryData | undefine
   // Only an absent field means a journal recorded before the control existed; an explicit null is malformed.
   const createConflict = Object.hasOwn(data, "createConflict") ? data.createConflict : "adopt";
   if ((createCompensation !== "close" && createCompensation !== "delete") || (createConflict !== "adopt" && createConflict !== "refuse")) return undefined;
-  return { mutations: data.mutations, createCompensation, createConflict };
+  if (!Object.hasOwn(data, "idPrefix")) return { mutations: data.mutations, createCompensation, createConflict };
+  const { idPrefix } = data;
+  return typeof idPrefix === "string" ? { mutations: data.mutations, createCompensation, createConflict, idPrefix } : undefined;
 }
 
 /**

@@ -158,6 +158,90 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("previews the staged record of the identity a create row writes, not the item its raw id names", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
+      await client.create({ id: "alpha", title: "Old prefix alpha", type: "Task", author: "peer" });
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      const staged = await previewItemMutations({ pmRoot: pmPath, author: "importer", transactionId: "preview-prefix", mutations: [
+        { op: "create", id: "pm-alpha", options: { title: "New alpha", type: "Task" } },
+      ] });
+      expect(staged.records.map((record) => [record.id, record.item.title])).toEqual([["task-pm-alpha", "New alpha"]]);
+    });
+  });
+
+  it("refuses a create write after the workspace prefix changes mid-batch and rolls back under the recorded prefix", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
+      await injectBeforeApply(pmPath, "mid-prefix", "2-create-alpha", async () => {
+        await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      });
+      await expect(commitItemMutations({ pmRoot: pmPath, transactionId: "mid-prefix", author: "importer", mutations: [
+        { op: "create", id: "earlier", options: { title: "Earlier", type: "Task" } },
+        { op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } },
+      ] })).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch", details: { transaction_id: "mid-prefix", recorded: { idPrefix: "pm-" }, current: { idPrefix: "task-" } } } });
+      expect((await client.get("pm-earlier")).item.status).toBe("closed");
+      await expect(client.get("task-alpha")).rejects.toThrow();
+      await expect(client.get("task-earlier")).rejects.toThrow();
+      expect((await readItemTransaction(pmPath, "mid-prefix"))?.journal.status).toBe("compensated");
+    });
+  });
+
+  it("recovers an interrupted batch under the prefix it recorded and refuses to resume it under another", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const batch = { transactionId: "recorded-prefix", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations({ ...batch, onTransition: (event) => {
+        if (event.transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      expect((await client.itemTransactions.status("recorded-prefix"))?.plan?.idPrefix).toBe("pm-");
+      const changed = { context: { code: "transaction_plan_mismatch", details: { recorded: { idPrefix: "pm-" }, current: { idPrefix: "task-" } } } };
+      await expect(client.commitItemMutations(batch)).rejects.toMatchObject(changed);
+      await expect(client.previewItemMutations(batch)).rejects.toMatchObject(changed);
+      await expect(client.get("task-alpha")).rejects.toThrow();
+      expect((await client.itemTransactions.abandon("recorded-prefix", { reason: "Re-plan" })).journal.status).toBe("abandoned");
+      expect((await client.get("pm-alpha")).item.status).toBe("closed");
+      await expect(client.get("task-alpha")).rejects.toThrow();
+    });
+  });
+
+  it("refuses to recover an owned create whose item history does not record", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const batch = { transactionId: "unrecorded-own", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations({ ...batch, onTransition: (event) => {
+        if (event.transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      const itemFile = path.join(pmPath, "tasks", "pm-alpha.toon");
+      // A later write landed in the store and stopped before its history append.
+      await writeFile(itemFile, (await readFile(itemFile, "utf8")).replace("Alpha", "Unrecorded write"));
+      const resumed = await client.commitItemMutations(batch).then(() => undefined, (error: unknown) => error as AggregateError);
+      expect(resumed?.errors.map((error) => (error as { context?: { code?: string } }).context?.code)).toEqual(["transaction_partial_mutation", "transaction_partial_mutation"]);
+      expect((await client.itemTransactions.status("unrecorded-own"))?.journal.status).toBe("compensating");
+      expect((await client.get("alpha")).item.title).toBe("Unrecorded write");
+    });
+  });
+
+  it("keeps refusing to compensate a started create whose foreign item a later write recorded over an unrecorded one", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
+      await injectBeforeApply(pmPath, "broken-chain", "1-create-chained", async () => {
+        await client.create({ id: "chained", title: "Concurrent writer", type: "Task", author: "peer" });
+        const { writeFileAtomic } = await import("../../../../src/core/fs/fs-utils.js");
+        const itemFile = path.join(pmPath, "tasks", "pm-chained.toon");
+        // A store write without its history event, then an ordinary update that records the item it found.
+        await writeFileAtomic(itemFile, (await readFile(itemFile, "utf8")).replace("Concurrent writer", "Unrecorded write"));
+        await client.update("chained", { title: "Recorded peer edit", author: "peer" });
+      });
+      await expect(commitItemMutations({ pmRoot: pmPath, transactionId: "broken-chain", author: "importer", mutations: [
+        { op: "create", id: "chained", options: { title: "Imported", type: "Task" } },
+      ] })).rejects.toThrow(/compensation failed/u);
+      expect((await readItemTransaction(pmPath, "broken-chain"))?.journal.status).toBe("compensating");
+      expect((await client.get("chained")).item.title).toBe("Recorded peer edit");
+    });
+  });
+
   it("keeps refusing to compensate a started create whose id holds a document its history did not produce", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
