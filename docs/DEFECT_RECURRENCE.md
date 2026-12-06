@@ -232,7 +232,8 @@ node scripts/release/observability-disposition.mjs --apply    # resolve and reco
 each pending join it works in this order:
 
 1. It reads the tracker again and refuses an issue that an item still being
-   worked joins too, even when that item's join field is damaged. Resolving it
+   worked joins too. A damaged join field counts when its text names the
+   issue anywhere, so repair that field first. Resolving it
    would clear a blocker the tracker says is not fixed. Reconcile the joins
    first: remove the join from the completed item when its fix did not hold,
    or complete the other item.
@@ -247,7 +248,9 @@ each pending join it works in this order:
    Sentry did not bind to a release is a failure, because an event from a newer
    release would then not reopen the issue. Bind the resolution to a release
    in Sentry before running again: a run as it stands finds the issue resolved
-   and records it as `already_resolved`.
+   and records it as `already_resolved`. The same holds when the read-back
+   itself fails: the failure says that Sentry accepted the resolution and that
+   it was not verified.
 5. It writes the disposition with `pm update --expect-hash`, to the tracker the
    plan was read from. A concurrent edit of the item refuses the write instead
    of being overwritten. It then reads the item once more: a successful exit

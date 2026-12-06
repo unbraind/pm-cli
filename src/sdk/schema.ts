@@ -61,17 +61,14 @@ import {
   resolveRuntimeFieldRegistry,
   resolveRuntimeStatusRegistry,
 } from "../core/schema/runtime-schema.js";
-import { coerceRuntimeFieldValue } from "../core/schema/runtime-field-values.js";
 import {
   normalizeItemTypeFolder,
   resolveItemTypeRegistry,
   toDefaultFolder,
   type ResolvedItemTypeDefinition,
 } from "../core/item/type-registry.js";
-import {
-  listAllItemMetadataLight,
-  listAllItemMetadataWithBody,
-} from "../core/store/item-store.js";
+import { listAllItemMetadataLight } from "../core/store/item-store.js";
+import { scanItemSourceFiles } from "../core/store/item-source-scan.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import type { GlobalOptions } from "../core/shared/command-types.js";
 import type { PmSettings } from "../types/index.js";
@@ -1702,13 +1699,15 @@ function resolveAddFieldValueSchema(
   definition: unknown,
 ): RuntimeFieldValueSchema | undefined {
   if (definition === undefined) return undefined;
-  let given: unknown = definition;
-  if (typeof definition === "string") {
-    try {
-      given = JSON.parse(definition) as unknown;
-    } catch {
-      throw new Error("Field value schema --definition must be valid JSON.");
-    }
+  // A value is judged in its JSON form, the form the fields file stores, so a
+  // member that serializes differently than it reads is judged as stored.
+  let given: unknown;
+  try {
+    given = JSON.parse(
+      typeof definition === "string" ? definition : JSON.stringify(definition),
+    ) as unknown;
+  } catch {
+    throw new Error("Field value schema --definition must be valid JSON.");
   }
   const normalized = parseRuntimeFieldValueSchema(given);
   if (normalized === undefined || !sameJsonMembers(normalized, given)) {
@@ -1720,8 +1719,6 @@ function resolveAddFieldValueSchema(
 }
 
 const MAX_REPORTED_STORED_VIOLATIONS = 5;
-/** The listing's warnings for an item file or a type folder it could not read. */
-const ITEM_SCAN_READ_FAILED = /^item_list_(?:item|directory)_read_failed:/u;
 
 /** Name the first few of a list and count the rest. */
 function namedWithRest(entries: readonly string[]): string {
@@ -1731,113 +1728,82 @@ function namedWithRest(entries: readonly string[]): string {
 }
 
 /**
- * True when two definitions read a stored value the same way. Compared by own
- * member names, so no schema member is lost in the comparison.
+ * How a registry reads one field key: nothing when no active entry names it,
+ * otherwise what decides whether a stored item is read (where the value is
+ * stored, how it is coerced and judged, and when it must be present).
  */
-function readsAlike(
-  left: RuntimeFieldDefinition,
-  right: RuntimeFieldDefinition,
-): boolean {
-  const shapeOf = (definition: RuntimeFieldDefinition) => ({
-    type: definition.type ?? null,
-    repeatable: definition.repeatable === true,
-    value_schema: definition.value_schema ?? null,
-  });
-  return sameJsonMembers(shapeOf(left), shapeOf(right));
+function readShapesOf(
+  schema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
+  key: string,
+): unknown[] {
+  return resolveRuntimeFieldRegistry(schema)
+    .definitions.filter((definition) => definition.key === key)
+    .map((definition) => ({
+      metadata_key: definition.metadata_key,
+      type: definition.type,
+      repeatable: definition.repeatable,
+      value_schema: definition.value_schema ?? null,
+      required: definition.required,
+      required_types: definition.required_types,
+    }));
 }
 
 /**
- * Refuse a definition that values already stored would not be read under. The
- * item reader coerces every stored value of a registered field, so an item
- * holding a value the definition refuses could no longer be read, and so could
- * not be repaired through update either. Each value is judged by the reader's
- * own coercion, with the definition as it would be stored.
+ * Refuse a registry under which an item that is read today would no longer be
+ * read. The item reader judges every stored value of a registered field, and
+ * a required one that is absent, so such an item could not be repaired through
+ * update either.
  *
- * The values are read as they are stored: from the item files, under a schema
- * without the field's current definition. A listing under the current schema
- * would return them already coerced by that definition, which is not what the
- * reader meets after the registration.
+ * The item reader itself is the judge: every item source file is parsed under
+ * the proposed registry. The files are read from disk, without the listing
+ * caches, so a value is judged as it is stored and nothing read under a
+ * registry that is only proposed is published. A file the reader refuses
+ * already was not judged, which refuses the registration too.
  */
-async function assertStoredValuesReadable(
+async function assertStoredItemsReadable(
   pmRoot: string,
   settings: PmSettings,
   schema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
-  definition: RuntimeFieldDefinition,
+  proposedSchema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
+  key: string,
 ): Promise<void> {
-  const proposed = resolveRuntimeFieldRegistry({
-    ...schema,
-    fields: [definition],
-  }).definitions[0];
-  if (proposed === undefined) return;
-  const registry = resolveItemTypeRegistry(
+  const folders = resolveItemTypeRegistry(
     settings,
     getActiveExtensionRegistrations(),
-  );
-  const current = new Set(
-    resolveRuntimeFieldRegistry(schema)
-      .definitions.filter(
-        (field) =>
-          field.key === proposed.key ||
-          field.metadata_key === proposed.metadata_key,
-      )
-      .map((field) => field.key),
-  );
-  const storedAsWritten = {
-    ...schema,
-    fields: schema.fields.filter(
-      (field) => !current.has(normalizeFieldKey(field.key)),
-    ),
-    // The key is undeclared for this read, whatever the workspace policy says.
-    unknown_field_policy: "allow" as const,
-  };
-  const scanWarnings: string[] = [];
-  const items = await listAllItemMetadataWithBody(
-    pmRoot,
-    settings.item_format,
-    registry.type_to_folder,
-    scanWarnings,
-    storedAsWritten,
-    { forceSourceScan: true },
-  );
-  // The listing skips an item file or a type folder it cannot read. The values
-  // stored there were not judged, so the registration cannot be called safe.
-  const unread = scanWarnings
-    .filter((warning) => ITEM_SCAN_READ_FAILED.test(warning))
-    .map((warning) => warning.replace(ITEM_SCAN_READ_FAILED, ""));
+  ).type_to_folder;
+  const proposed = await scanItemSourceFiles(pmRoot, folders, proposedSchema);
+  if (proposed.unreadable_folders.length + proposed.failures.length === 0) {
+    return;
+  }
+  const current = await scanItemSourceFiles(pmRoot, folders, schema);
+  const refusedAlready = new Set(current.failures.map((entry) => entry.path));
+  const unread = [
+    ...proposed.unreadable_folders,
+    ...proposed.failures
+      .map((entry) => entry.path)
+      .filter((entry) => refusedAlready.has(entry)),
+  ];
   if (unread.length > 0) {
     throw new PmCliError(
-      `Field "${proposed.key}" was not registered: ${unread.length} item file(s) or folder(s) could not be read, so their stored values were not checked: ${namedWithRest(unread)}. Repair or remove them first, then register the field.`,
+      `Field "${key}" was not registered: ${unread.length} item file(s) or folder(s) could not be read, so their stored values were not checked: ${namedWithRest(unread)}. Repair or remove them first, then register the field.`,
       EXIT_CODE.CONFLICT,
     );
   }
-  const violations = items.flatMap((item) => {
-    const value = (item as unknown as Record<string, unknown>)[
-      proposed.metadata_key
-    ];
-    if (value === undefined) return [];
-    try {
-      coerceRuntimeFieldValue(proposed, value, proposed.metadata_key, "metadata");
-      return [];
-    } catch (error) {
-      const reason = String((error as { message?: unknown })?.message).replace(
-        /^Invalid\s+/u,
-        "",
-      );
-      return [`${item.id} (${reason})`];
-    }
+  const stranded = proposed.failures.map((entry) => {
+    const id = path.basename(entry.path, path.extname(entry.path));
+    return `${id} (${entry.reason.replace(/^metadata field "([^"]+)"/u, "$1")})`;
   });
-  if (violations.length === 0) return;
   throw new PmCliError(
-    `Field "${proposed.key}" as defined is not satisfied by ${violations.length} stored value(s): ${namedWithRest(violations)}. Registering it would make those items unreadable. Change or unset the values first, then register the field.`,
+    `Field "${key}" was not registered: as defined it would leave ${stranded.length} item(s) unreadable: ${namedWithRest(stranded)}. Change or set those values first, then register the field.`,
     EXIT_CODE.CONFLICT,
   );
 }
 
 /**
  * Merge the definition into the registry document and judge the result before
- * anything is written: the merged type against its schema, and the merged
- * definition against the values items already store. The stored values are
- * read only when the field is new or the way its values are read changes.
+ * anything is written: the merged type against its schema, and the registry as
+ * it would be against the items already stored. The items are read only when
+ * the field becomes active or the way the registry reads it changes.
  */
 async function prepareFieldUpsert(
   pmRoot: string,
@@ -1855,16 +1821,25 @@ async function prepareFieldUpsert(
       EXIT_CODE.USAGE,
     );
   }
-  // The registry reads the last entry of a key. A hand-authored file can hold
-  // several, and the upsert collapses them, so only a single stored entry that
-  // reads values the same way spares the stored values a new judgement.
-  const stored = parsed.fields.filter(
-    (field) => normalizeFieldKey(field.key) === upsert.definition.key,
-  );
+  // What decides is the registry before and after, not the stored entries: a
+  // key named twice reads as its last entry, and an entry the registry drops
+  // reads as no field at all, so an upsert can change how items are read
+  // without changing a member of the entry it replaces.
+  const { key } = upsert.definition;
+  const proposedSchema = {
+    ...schema,
+    fields: [
+      ...schema.fields.filter((field) => normalizeFieldKey(field.key) !== key),
+      upsert.definition,
+    ],
+  };
+  const before = readShapesOf(schema, key);
+  // Compared by own member names, so no schema member is lost.
   const unchanged =
-    stored.length === 1 && readsAlike(stored[0], upsert.definition);
+    before.length === 1 &&
+    sameJsonMembers(before, readShapesOf(proposedSchema, key));
   if (!unchanged) {
-    await assertStoredValuesReadable(pmRoot, settings, schema, upsert.definition);
+    await assertStoredItemsReadable(pmRoot, settings, schema, proposedSchema, key);
   }
   return upsert;
 }

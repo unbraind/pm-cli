@@ -59,6 +59,8 @@ interface SentryIssue {
   omitDetails?: boolean;
   /** Answer the lookup with this text instead of JSON. */
   rawBody?: string;
+  /** Members the issue takes on once an update was accepted. */
+  afterUpdate?: Partial<SentryIssue>;
 }
 
 const json = (status: number, body: unknown) =>
@@ -91,6 +93,8 @@ function answerUpdate(issue: SentryIssue | undefined): Response {
   }
   issue.status = issue.updatedStatus ?? "resolved";
   issue.statusDetails = issue.updatedDetails ?? { inNextRelease: true };
+  // What the stand-in answers after the accepted update, for example a failing lookup.
+  Object.assign(issue, issue.afterUpdate);
   return json(200, { status: issue.status });
 }
 
@@ -722,6 +726,40 @@ describe("scripts/release/observability-disposition", () => {
     ]);
     expect(damagedOwner.fetchImpl).not.toHaveBeenCalled();
 
+    // The reader drops an id with a trailing space, an entry with an undeclared
+    // member, and a field that is no list. Each still names the issue.
+    for (const field of [
+      [{ system: "sentry", id: "PM-CLI-1 " }],
+      [{ system: "sentry", id: "PM-CLI-1", owner: "someone" }],
+      "PM-CLI-1",
+    ]) {
+      const dropped = await apply(
+        [
+          closed("pm-done", [{ system: "sentry", id: "PM-CLI-1" }]),
+          { ...closed("pm-damaged", []), status: "open", observability_issues: field },
+        ],
+        { "PM-CLI-1": { id: "101" } },
+      );
+      expect(reasons(dropped.stdout)).toEqual([
+        [
+          "pm-done",
+          "sentry issue PM-CLI-1 is still owned by pm-damaged, which is not completed: reconcile the joins before resolving it",
+        ],
+      ]);
+      expect(dropped.fetchImpl).not.toHaveBeenCalled();
+    }
+    // A damaged field that names another issue holds nothing open, and neither
+    // does a clean field of an open item that joins another issue.
+    const unrelated = await apply(
+      [
+        closed("pm-done", [{ system: "sentry", id: "PM-CLI-1" }]),
+        { ...closed("pm-damaged", [{ system: "sentry", id: "PM-CLI-77 " }]), status: "open" },
+        { ...closed("pm-other", [{ system: "sentry", id: "PM-CLI-78" }]), status: "open" },
+      ],
+      { "PM-CLI-1": { id: "101" } },
+    );
+    expect(unrelated.code).toBe(0);
+
     // Two completed items join one issue when the plan is read. One of them is
     // reopened before the other is handled: the tracker is read again and sees it.
     const first = closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }]);
@@ -751,6 +789,35 @@ describe("scripts/release/observability-disposition", () => {
     expect(reopened.fetchImpl).not.toHaveBeenCalled();
     // One read for the plan, one before each issue.
     expect(reads).toBe(3);
+  });
+
+  it("says that Sentry accepted the resolution when the read-back fails, and writes nothing", async () => {
+    const items = [closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }])];
+    // The update is accepted without a release binding, and the lookup after it fails.
+    const issues: Record<string, SentryIssue> = {
+      "PM-CLI-1": { id: "101", updatedDetails: {}, afterUpdate: { lookupStatus: 500 } },
+    };
+    const unverified = await apply(items, issues);
+    expect(unverified.code).toBe(1);
+    const [[item, reason]] = reasons(unverified.stdout) as [[string, string]];
+    expect(item).toBe("pm-a");
+    // The reason is clipped, so the instruction comes before the detail.
+    expect(reason).toMatch(
+      /^Sentry accepted the resolution of PM-CLI-1 but it could not be verified\. Check the issue and its release binding in Sentry before running again: a run as it stands records the issue as already resolved\. The verification failed: Sentry /u,
+    );
+    expect(unverified.calls.map((call) => call.method)).toEqual(["GET", "PUT", "GET"]);
+    expect(unverified.runPm.mock.calls.filter((call) => call[0][0] === "update")).toHaveLength(0);
+    expect(items[0]?.observability_issues).toEqual([{ system: "sentry", id: "PM-CLI-1" }]);
+
+    // The run the message warns about: Sentry answers again and holds the issue
+    // as resolved, so it is recorded as found, without another update.
+    delete issues["PM-CLI-1"]?.lookupStatus;
+    const again = await apply(items, issues);
+    expect(again.code).toBe(0);
+    expect(again.calls.map((call) => call.method)).toEqual(["GET"]);
+    expect(JSON.parse(again.stdout).applied).toMatchObject([
+      { item_id: "pm-a", issue_id: "PM-CLI-1", resolution: "already_resolved" },
+    ]);
   });
 
   it("reports an answer that is not JSON by its route, never by its body", async () => {
@@ -793,6 +860,20 @@ describe("scripts/release/observability-disposition", () => {
     expect(JSON.parse(leaking.stdout).read_error).toBe(
       "cannot read with [token] in the environment",
     );
+    // A token pasted into a join is removed from the diagnostic that quotes it.
+    const pasted = await run(["--json"], {
+      env: TOKEN_ENV,
+      readTracker: tracker([
+        closed("pm-pasted", [
+          { system: "sentry", id: "write-token" },
+          { system: "sentry", id: "write-token" },
+        ]),
+      ]),
+    });
+    expect(pasted.stdout).not.toContain("write-token");
+    expect(JSON.parse(pasted.stdout).unreadable).toEqual([
+      { item_id: "pm-pasted", reason: "observability_issues[1] repeats sentry issue [token]" },
+    ]);
     const asText = await run([], { readTracker: unreadableTracker });
     expect(asText.code).toBe(1);
     expect(asText.stdout).toBe(

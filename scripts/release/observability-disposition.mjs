@@ -202,7 +202,17 @@ async function dispositionIssue(sentry, shortId) {
   await sentryRequest(sentry, `${sentry.organizationUrl}/issues/${groupId}/`, "PUT", {
     status: "resolvedInNextRelease",
   });
-  const after = await lookUpIssue(sentry, shortId);
+  // From here Sentry has accepted the resolution. A failure to verify it says
+  // so, so it is not taken for a failure before anything changed.
+  let after;
+  try {
+    after = await lookUpIssue(sentry, shortId);
+  } catch (error) {
+    throw new Error(
+      `Sentry accepted the resolution of ${shortId} but it could not be verified. Check the issue and its release binding in Sentry before running again: a run as it stands records the issue as already resolved. The verification failed: ${error.message}`,
+      { cause: error },
+    );
+  }
   if (after.status !== "resolved") {
     throw new Error(`Sentry left ${shortId} in status ${String(after.status)}`);
   }
@@ -311,11 +321,15 @@ function runBuiltPm(args, pmRoot) {
   );
 }
 
+/** A text with every occurrence of the token removed. */
+function withoutToken(text, token) {
+  return token === "" ? text : text.split(token).join("[token]");
+}
+
 /** A failure as bounded text, with the token removed wherever a message could carry it. */
 function reasonOf(error, token) {
   const message = error instanceof Error ? error.message : String(error);
-  const safe = token === "" ? message : message.split(token).join("[token]");
-  return safe.slice(0, MAX_REASON_LENGTH);
+  return withoutToken(message, token).slice(0, MAX_REASON_LENGTH);
 }
 
 /** Why a join cannot be dispositioned by this command, or undefined when it can. */
@@ -336,6 +350,26 @@ function refusalFor(row, context) {
 }
 
 /**
+ * True when a stored join field names the issue: through a join the reader
+ * accepts, or, in a damaged field, anywhere in its text. The reader drops a
+ * damaged entry, such as an id with a trailing space, and whatever that entry
+ * was meant to say, the field still names the issue. The text match is wide on
+ * purpose: a damaged field that may name the issue holds it open until the
+ * field is repaired.
+ */
+function namesIssue(field, row) {
+  const read = readObservabilityIssueJoins(field);
+  if (
+    read.joins.some(
+      (join) => join.system === row.system && join.id === row.issue_id,
+    )
+  ) {
+    return true;
+  }
+  return read.errors.length > 0 && JSON.stringify(field).includes(row.issue_id);
+}
+
+/**
  * Why an issue must stay open although a completed item joins it: an item that
  * is still being worked joins it too. Resolving it would clear a blocker the
  * tracker says is not fixed, so the joins must be reconciled first. The items
@@ -350,9 +384,7 @@ function activeOwnerRefusal(row, tracker) {
         // The item itself is judged by its own fresh read, with its own reason.
         item.id !== row.item_id &&
         !terminal.has(item.status) &&
-        readObservabilityIssueJoins(item.observability_issues).joins.some(
-          (join) => join.system === row.system && join.id === row.issue_id,
-        ),
+        namesIssue(item.observability_issues, row),
     )
     .map((item) => item.id)
     .sort();
@@ -576,6 +608,12 @@ export async function main(argv = process.argv.slice(2), options = {}) {
   }
   const { args } = request;
   const mode = args.apply ? "apply" : "plan";
+  // Every result goes through one place, where the token is removed: a stored
+  // join or a diagnostic could carry it as well as a caught failure.
+  const print = (result) =>
+    host.writeStdout(
+      withoutToken(renderResult(result, args.json), sentryToken(host.env)),
+    );
   const { policy, tracker, read_error: readError } = await readInputs(
     host,
     options.policy,
@@ -590,7 +628,7 @@ export async function main(argv = process.argv.slice(2), options = {}) {
       unreadable: [],
       read_error: readError,
     };
-    host.writeStdout(renderResult(unread, args.json));
+    print(unread);
     return 1;
   }
   const pending = planObservabilityDispositions(
@@ -609,7 +647,7 @@ export async function main(argv = process.argv.slice(2), options = {}) {
     ...outcome,
     unreadable,
   };
-  host.writeStdout(renderResult(result, args.json));
+  print(result);
   return result.ok ? 0 : 1;
 }
 

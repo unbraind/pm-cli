@@ -5,6 +5,7 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   writeFile,
@@ -2189,11 +2190,11 @@ describe("schema custom field commands (GH-vhbf)", () => {
         () => "",
         (error: Error) => error.message,
       );
-      expect(message).toContain("is not satisfied by 2 stored value(s)");
+      expect(message).toContain('Field "reviews" was not registered: as defined it would leave 2 item(s) unreadable');
       expect(message).toContain(`${ids[0]} (reviews[0].id is required)`);
       expect(message).toContain(`${ids[2]} (reviews[0].id is required)`);
       expect(message).not.toContain(ids[1]);
-      expect(message).toContain("Registering it would make those items unreadable.");
+      expect(message).toContain("Change or set those values first, then register the field.");
 
       // Nothing was written: the field has no schema and every item still reads.
       const shown = await schema.runSchemaShowField("reviews", { path: context.pmPath });
@@ -2237,7 +2238,7 @@ describe("schema custom field commands (GH-vhbf)", () => {
           { type: "array", definition: { type: "array", items: { type: "object", required: ["id"] } } },
           { path: context.pmPath },
         ),
-      ).rejects.toThrow(/is not satisfied by 7 stored value\(s\): (?:pm-\S+ \(reviews\[0\]\.id is required\), ){4}pm-\S+ \(reviews\[0\]\.id is required\) and 2 more\./);
+      ).rejects.toThrow(/would leave 7 item\(s\) unreadable: (?:pm-\S+ \(reviews\[0\]\.id is required\), ){4}pm-\S+ \(reviews\[0\]\.id is required\) and 2 more\./);
     });
   }, 60_000);
 
@@ -2260,7 +2261,7 @@ describe("schema custom field commands (GH-vhbf)", () => {
         const refusal = schema.runSchemaAddField(key, options, { path: context.pmPath });
         await expect(refusal).rejects.toMatchObject({ exitCode: 4 });
         await expect(refusal).rejects.toThrow(
-          `Field "${key}" as defined is not satisfied by 1 stored value(s): ${id} (${reason}). Registering it would make those items unreadable.`,
+          `Field "${key}" was not registered: as defined it would leave 1 item(s) unreadable: ${id} (${reason}). Change or set those values first, then register the field.`,
         );
         // Nothing was registered, and the item still reads.
         const listed = await schema.runSchemaListFields({ path: context.pmPath });
@@ -2368,6 +2369,179 @@ describe("schema custom field commands (GH-vhbf)", () => {
       // The text as written satisfies this one.
       await add({ type: "string", definition: { enum: ["1.0"] } });
       expect(readable()).toBe(0);
+    });
+  }, 60_000);
+
+  it("judges items in the reader's own order: built-in normalization and fields that share a stored key (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const created = context.runCli(
+        ["create", "--title", "holds raw values", "--type", "Task", "--description", "probe", "--json"],
+        { expectJson: true },
+      );
+      const id = (created.json as { item: { id: string } }).item.id;
+      const file = path.join(context.pmPath, "tasks", `${id}.toon`);
+      const readable = () => context.runCli(["get", id, "--json"], { expectJson: true }).code;
+      const add = (key: string, definition: unknown) =>
+        schema.runSchemaAddField(key, { type: "string", definition }, { path: context.pmPath });
+
+      // The reader judges the stored token before it normalizes it and the
+      // normalized one after, so neither spelling alone reads this item.
+      await appendFile(file, "severity: med\n", "utf8");
+      expect(readable()).toBe(0);
+      await expect(add("severity", { enum: ["medium"] })).rejects.toThrow(`${id} (severity must be one of "medium")`);
+      await expect(add("severity", { enum: ["med"] })).rejects.toThrow(`${id} (severity must be one of "med")`);
+      await add("severity", { enum: ["med", "medium"] });
+      expect(readable()).toBe(0);
+
+    });
+
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      // Two fields store under one key, as a hand-authored file can declare
+      // before the first recorded schema write. The reader applies them in key
+      // order: the number field reads the text 05 as 5 before the string field sees it.
+      await mkdir(path.join(context.pmPath, "schema"), { recursive: true });
+      await writeFile(
+        path.join(context.pmPath, "schema", "fields.json"),
+        JSON.stringify({
+          fields: [
+            { key: "a_score", metadata_key: "score", type: "number", commands: ["create", "update"] },
+            { key: "z_score", metadata_key: "score", type: "string", commands: ["create", "update"] },
+          ],
+        }),
+        "utf8",
+      );
+      const created = context.runCli(
+        ["create", "--title", "holds a shared key", "--type", "Task", "--description", "probe", "--json"],
+        { expectJson: true },
+      );
+      const id = (created.json as { item: { id: string } }).item.id;
+      await appendFile(path.join(context.pmPath, "tasks", `${id}.toon`), 'score: "05"\n', "utf8");
+      const readable = () => context.runCli(["get", id, "--json"], { expectJson: true }).code;
+      const add = (definition: unknown) =>
+        schema.runSchemaAddField("z_score", { type: "string", definition }, { path: context.pmPath });
+      expect(readable()).toBe(0);
+      await expect(add({ enum: ["05"] })).rejects.toThrow(`${id} (score must be one of "05")`);
+      expect(readable()).toBe(0);
+      await add({ enum: ["5"] });
+      expect(readable()).toBe(0);
+    });
+  }, 60_000);
+
+  it("judges an object definition in the JSON form the fields file stores (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const add = (key: string, definition: unknown) =>
+        schema.runSchemaAddField(key, { type: "object", definition }, { path: context.pmPath });
+      // The constant reads as an object and serializes as a text, which an object field cannot hold.
+      const shifting = Object.assign(Object.create({ toJSON: () => "changed" }) as object, { id: "ok" });
+      const registered = await add("origin", { type: "object", const: shifting });
+      expect(registered.field.value_schema).toEqual({ type: "object", const: "changed" });
+      const stored = JSON.parse(await readFile(path.join(context.pmPath, "schema", "fields.json"), "utf8")) as {
+        fields: Array<{ key: string; value_schema?: unknown }>;
+      };
+      expect(stored.fields.find((field) => field.key === "origin")?.value_schema).toEqual(registered.field.value_schema);
+      // A value JSON cannot carry is refused as text that is not JSON would be.
+      for (const unserializable of [10n, () => undefined]) {
+        await expect(add("other", unserializable)).rejects.toThrow("Field value schema --definition must be valid JSON.");
+      }
+    });
+  }, 60_000);
+
+  it("refuses a required field over items that lack it, and takes it once they hold it (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const add = (options: Record<string, unknown>) =>
+        schema.runSchemaAddField("owner_team", options, { path: context.pmPath });
+      const created = context.runCli(
+        ["create", "--title", "predates the field", "--type", "Task", "--description", "probe", "--json"],
+        { expectJson: true },
+      );
+      const id = (created.json as { item: { id: string } }).item.id;
+      const readable = () => context.runCli(["get", id, "--json"], { expectJson: true }).code;
+
+      // The reader refuses an item that lacks a required field, so the item
+      // could not be given the value through update either.
+      await expect(add({ type: "string", required: true })).rejects.toThrow(
+        `Field "owner_team" was not registered: as defined it would leave 1 item(s) unreadable: ${id} (missing required schema field: owner_team). Change or set those values first, then register the field.`,
+      );
+      expect(readable()).toBe(0);
+      // Register it as optional, set the value, then require it.
+      await add({ type: "string" });
+      expect(context.runCli(["update", id, "--owner-team", "platform"]).code).toBe(0);
+      const required = await add({ type: "string", required: true });
+      expect(required.field.required).toBe(true);
+      expect(readable()).toBe(0);
+      // A requirement narrowed to a type no item has reads every item as before.
+      await add({ type: "string", required: true, requiredTypes: ["Epic"] });
+      expect(readable()).toBe(0);
+    });
+  }, 60_000);
+
+  it("judges the items when a re-run activates an entry the registry dropped (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const created = context.runCli(
+        ["create", "--title", "holds a value", "--type", "Task", "--description", "probe", "--json"],
+        { expectJson: true },
+      );
+      const id = (created.json as { item: { id: string } }).item.id;
+      await appendFile(path.join(context.pmPath, "tasks", `${id}.toon`), "grade: bad\n", "utf8");
+      // A blank flag makes the registry drop the entry, so its enum judges nothing yet.
+      await mkdir(path.join(context.pmPath, "schema"), { recursive: true });
+      await writeFile(
+        path.join(context.pmPath, "schema", "fields.json"),
+        JSON.stringify({
+          fields: [{ key: "grade", type: "string", cli_flag: "", commands: ["create", "update"], value_schema: { enum: ["good"] } }],
+        }),
+        "utf8",
+      );
+      const readable = () => context.runCli(["get", id, "--json"], { expectJson: true }).code;
+      expect(readable()).toBe(0);
+
+      // The re-run changes no type and no schema. It repairs the flag, which
+      // makes the entry active, and the kept enum would then judge the value.
+      await expect(
+        schema.runSchemaAddField("grade", { type: "string" }, { path: context.pmPath }),
+      ).rejects.toThrow(`${id} (grade must be one of "good")`);
+      expect(readable()).toBe(0);
+    });
+  }, 60_000);
+
+  it("leaves the listing index as it was when a registration is refused (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const add = (options: Record<string, unknown>) =>
+        schema.runSchemaAddField("score", options, { path: context.pmPath });
+      await add({ type: "string" });
+      const created = context.runCli(
+        ["create", "--title", "holds text", "--type", "Task", "--description", "probe", "--score", "05", "--json"],
+        { expectJson: true },
+      );
+      const id = (created.json as { item: { id: string } }).item.id;
+      await add({ type: "number" });
+      const listed = () =>
+        (
+          context.runCli(["list", "--fields", "id,score", "--json"], { expectJson: true }).json as {
+            items: Array<{ id: string; score: unknown }>;
+          }
+        ).items.find((item) => item.id === id)?.score;
+      // The listing caches, by name and content.
+      const cacheFiles = async () => {
+        const folder = path.join(context.pmPath, "runtime");
+        const names = (await readdir(folder)).filter((name) => name.startsWith("metadata-cache")).sort();
+        return Promise.all(names.map(async (name) => [name, await readFile(path.join(folder, name), "utf8")]));
+      };
+      expect(listed()).toBe(5);
+      const before = await cacheFiles();
+      expect(before.length).toBeGreaterThan(0);
+
+      // The judgement reads the item files and publishes nothing: the listing
+      // still serves the value as the stored definition reads it.
+      await expect(add({ type: "boolean" })).rejects.toMatchObject({ exitCode: 4 });
+      expect(await cacheFiles()).toEqual(before);
+      expect(listed()).toBe(5);
     });
   }, 60_000);
 
