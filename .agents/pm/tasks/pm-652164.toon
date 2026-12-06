@@ -1,0 +1,19 @@
+id: pm-652164
+title: Re-apply a compensated create that a later create row of the same batch adopted
+description: "Under createConflict adopt a batch may hold two create rows for one id: the first creates it and the second adopts it. When a later row fails and delete compensation retires the item, an exact retry refuses with transaction_create_reserved during inspection: the first row recognizes its own re-appliable tombstone, but the second row judges the same tombstone before the first row restores it and finds no genesis of its own. The refusal fails closed (no writes, journal stays compensated) and supersession recovers, so this is a convenience gap, not a safety defect. Found by Codex in the fourth review round of PR #1831 and confirmed with a probe."
+type: Task
+status: open
+priority: 4
+tags[3]: "area:sdk",hardening,transactions
+created_at: "2026-12-06T23:02:09.701Z"
+updated_at: "2026-12-06T23:02:09.701Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "An exact retry of a delete-compensated batch with two create rows for one id re-applies the first row and adopts the item for the second, with the dispositions reapplied and adopted; A tombstone whose own genesis belongs to another transaction, or to a step outside this plan, still refuses with transaction_create_reserved; A spec covers the duplicate-row retry and the outside-plan refusal"
+parent: pm-o2kc
+risk: low
+confidence: high
+expected_result: Retrying an exactly repeated batch never refuses an id that the batch itself created and rolled back.
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1829,discovered_from,"2026-12-06T23:02:09.701Z","harness:claude-code","cli:create:dep",detected
+body: ""

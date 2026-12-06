@@ -111,6 +111,18 @@ describe("typed item-batch replay plan (GH-1828)", () => {
     });
   });
 
+  it("withholds the plan for a retained close row whose options are not an object", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      // A JavaScript caller can journal null options on a row whose options are optional.
+      const rows = [fetched[0]!, { op: "close", id: "issue-1", reason: "Done", options: null }] as unknown as BulkItemMutation[];
+      await expect(client.commitItemMutations({ transactionId: "null-options", mutations: rows, onTransition: interruptAt("prepared") })).rejects.toThrow("Crash");
+      const status = await client.itemTransactions.status("null-options");
+      expect(status?.journal.status).toBe("applying");
+      expect(status?.plan).toBeUndefined();
+    });
+  });
+
   it.each<[string, (data: Record<string, unknown>) => void, "adopt" | undefined]>([
     ["a journal recorded before createConflict existed", (data) => { delete data.createConflict; }, "adopt"],
     ["a foreign plan kind", (data) => { data.kind = "vcs-merge-v1"; }, undefined],

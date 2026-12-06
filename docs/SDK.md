@@ -2374,6 +2374,7 @@ The journal records `createConflict`, `createCompensation` and the workspace
 `id_prefix` with its rows. Resuming, compensating or replaying a journal under
 other controls refuses with `transaction_plan_mismatch` before any write; its
 `details` name the `recorded` and `supplied` controls. A changed `id_prefix`
+(spellings that normalize alike, such as `pm-` and `PM`, are the same prefix)
 refuses with the same code and `details` naming the `recorded` and `current`
 prefix, both on resume and when the prefix changes while the batch runs, since
 a create row's id names another item under another prefix. Abandoning locates
@@ -2382,7 +2383,8 @@ rolled back after a prefix change. Step ids name only the rows, so without
 this check a retry that omits `createConflict: "refuse"` would adopt the items
 the strict batch refuses. A journal recorded before the controls existed keeps
 resuming by its step ids, and one recorded before the prefix was retained
-resolves its create ids under the current prefix, as before. Custom adapters get the same check through
+resolves its create ids under the current prefix, or under the row's exact
+spelling when that stream opens with the step's own create. Custom adapters get the same check through
 `commitWorkspaceTransaction`'s `assertRecordedRecoveryData(recorded)`, which
 runs under the coordinator lock for every journal except a compensated attempt.
 
@@ -2395,7 +2397,11 @@ same refusal applies whenever history does not record the item's state: the
 item differs from the newest entry's state, or an entry starts from a state its
 predecessor did not produce, which is what a later write leaves after a store
 write that landed without its history event. Such an item is never reported
-`recovered` and never treated as already rolled back, closed or not.
+`recovered` and never treated as already rolled back, closed or not. Every
+rollback and re-apply write is checked under the item lock against the proven
+state, both at the proven id and at the spelling the store falls back to when
+that id vanishes, so a target another writer deletes after the proof refuses
+with `transaction_partial_mutation` instead of reaching a different item.
 
 After a delete compensation the id's history stays as a tombstone, so a plain
 create can never reuse it. An exact retry re-applies the create instead: when
@@ -2414,7 +2420,12 @@ compensated. Any
 other absent id with history refuses before any row writes with
 `transaction_create_reserved`; its `details` carry `disposition:
 "successor_id_required"` and `created_by_step`, and its next steps name
-supersession under a new transaction id with a successor item id.
+supersession under a new transaction id with a successor item id. A plan
+with two create rows for the same id re-applies only through the first: an
+exact retry after a delete compensation refuses with
+`transaction_create_reserved` before any write, and supersession recovers it
+(tracked by
+[pm-652164](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-652164.toon)).
 
 ### Typed replay plan and compensation attribution
 

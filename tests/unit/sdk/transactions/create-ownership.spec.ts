@@ -206,6 +206,69 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("treats prefix spellings that normalize alike as the recorded prefix", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const batch = { transactionId: "same-prefix", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations({ ...batch, onTransition: (event) => {
+        if (event.transition === "prepared") throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "PM" });
+      expect((await client.previewItemMutations(batch)).validated).toBe(true);
+      expect(Object.values((await client.commitItemMutations(batch)).results)).toEqual([{ id: "pm-alpha", op: "create", disposition: "applied" }]);
+    });
+  });
+
+  it("recovers a legacy journal's create under its exact row spelling after the prefix changes", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const batch = (id: string) => ({ transactionId: `legacy-${id}`, mutations: [{ op: "create", id, options: { title: "Explicit", type: "Task" } }] satisfies BulkItemMutation[] });
+      for (const id of ["pm-alpha", "pm-beta"]) {
+        await expect(client.commitItemMutations({ ...batch(id), onTransition: (event) => {
+          if (event.transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash");
+        } })).rejects.toThrow("Crash");
+        // A journal written before the batch retained its prefix.
+        const journal = JSON.parse(await readFile(journalPath(pmPath, `legacy-${id}`), "utf8")) as { recoveryData: Record<string, unknown> };
+        delete journal.recoveryData.idPrefix;
+        await writeFile(journalPath(pmPath, `legacy-${id}`), JSON.stringify(journal));
+      }
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      expect(Object.values((await client.commitItemMutations(batch("pm-alpha"))).results)).toEqual([{ id: "pm-alpha", op: "create", disposition: "recovered" }]);
+      expect((await client.itemTransactions.abandon("legacy-pm-beta", { reason: "Re-plan" })).journal.status).toBe("abandoned");
+      expect((await client.get("pm-beta")).item.status).toBe("closed");
+      for (const id of ["task-pm-alpha", "task-pm-beta"]) await expect(client.get(id)).rejects.toThrow();
+    });
+  });
+
+  it("refuses a rollback write that would fall back to another item after its proven target vanished", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const batch = { transactionId: "vanished", createCompensation: "delete" as const, mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations({ ...batch, onTransition: (event) => {
+        if (event.transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      await client.create({ id: "pm-alpha", title: "Unrelated item", type: "Task", author: "peer" });
+      const unrelated = await readFile(historyPath(pmPath, "task-pm-alpha"), "utf8");
+      const reads = await import("../../../../src/core/history/read.js");
+      const read = reads.readHistorySnapshot;
+      let raced = false;
+      vi.spyOn(reads, "readHistorySnapshot").mockImplementation(async (...args) => {
+        const snapshot = await read(...args);
+        if (!raced && args[1] === "pm-alpha") {
+          // A peer deletes the proven item after the rollback read its ownership proof.
+          raced = true;
+          await client.delete("pm-alpha", { force: true, author: "peer" });
+        }
+        return snapshot;
+      });
+      await expect(client.itemTransactions.abandon("vanished", { reason: "Re-plan" })).rejects.toMatchObject({ context: { code: "transaction_partial_mutation", item_id: "pm-alpha" } });
+      expect(raced).toBe(true);
+      expect((await client.get("task-pm-alpha")).item.title).toBe("Unrelated item");
+      expect(await readFile(historyPath(pmPath, "task-pm-alpha"), "utf8")).toBe(unrelated);
+    });
+  });
+
   it("refuses to recover an owned create whose item history does not record", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });

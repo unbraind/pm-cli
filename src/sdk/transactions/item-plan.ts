@@ -133,8 +133,11 @@ export function parseItemTransactionPlan(
   } catch {
     return undefined;
   }
-  // The typed rows promise an options object on every create and update row.
-  if (mutations.some((mutation) => (mutation.op === "create" || mutation.op === "update") && !isRecord(mutation.options))) return undefined;
+  // The typed rows promise an options object on every create and update row, and on any other row that carries one.
+  if (mutations.some((mutation) => {
+    const { options } = mutation as { options?: unknown };
+    return mutation.op === "create" || mutation.op === "update" ? !isRecord(options) : options !== undefined && !isRecord(options);
+  })) return undefined;
   const stepIds = mutations.map((mutation, index) => deriveStepId(mutation, index));
   if (stepIds.length !== journal.stepIds.length || stepIds.some((stepId, index) => stepId !== journal.stepIds[index])) return undefined;
   const rolledBack = journal.status === "compensated" || journal.status === "abandoned";

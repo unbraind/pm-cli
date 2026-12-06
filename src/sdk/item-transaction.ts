@@ -23,7 +23,7 @@ import { runWithItemMutationPrecondition, type OwnedTransactionCompensation } fr
 import { activeCoordinatorStep } from "../core/store/transaction-coordinator-scope.js";
 import { hashDocument, hashHistoryStream } from "../core/history/history.js";
 import { historyVersionOffset } from "../core/history/version-address.js";
-import { EXPLICIT_ITEM_ID_PATTERN, normalizeItemId } from "../core/item/id.js";
+import { EXPLICIT_ITEM_ID_PATTERN, normalizeItemId, normalizePrefix, normalizeRawItemId } from "../core/item/id.js";
 import { isConfigurationOnlySettingsRead, readSettings } from "../core/store/settings.js";
 import { DEFAULT_RUNTIME_SCHEMA_FILE_PATHS, filePathForSchemaSection, loadRuntimeSchemaFromOptionalFiles, normalizeRuntimeSchemaSettings } from "../core/schema/runtime-schema.js";
 import { validateSettings } from "../core/store/settings-validator.js";
@@ -606,6 +606,19 @@ async function readOwnershipHistory(pmRoot: string, id: string): Promise<{ histo
   };
 }
 
+/**
+ * Run a proven write with its locked validator bound to the proven id and to
+ * the spelling the store falls back to under the current prefix. A store write
+ * resolves a vanished exact id to its prefixed spelling, so a target deleted
+ * after its proof would otherwise let the write reach another item
+ * unvalidated; bound to that spelling too, the other item's locked document
+ * fails the same proof, since no other item can hold the proven state.
+ */
+async function runWithProvenItemPrecondition<T>(condition: Parameters<typeof runWithItemMutationPrecondition>[0], write: () => Promise<T>): Promise<T> {
+  const fallback = normalizeItemId(condition.id, (await readSettings(condition.pmRoot)).id_prefix);
+  return runWithItemMutationPrecondition(condition, () => runWithItemMutationPrecondition({ pmRoot: condition.pmRoot, id: fallback, validate: condition.validate }, write));
+}
+
 /** Idempotently restore an item to its captured pre-mutation version. */
 async function compensateByRestore(
   config: { pmRoot: string; author: string; transactionId: string },
@@ -731,10 +744,27 @@ async function createRowCanonicalId(config: Pick<BulkMutationStepConfig, "pmRoot
   return EXPLICIT_ITEM_ID_PATTERN.test(canonical) ? canonical : undefined;
 }
 
-/** Locate the item at the identity a create row writes; an id create would refuse names no item. */
-async function readCreateTarget(config: Pick<BulkMutationStepConfig, "pmRoot" | "idPrefix">, rawId: string): Promise<{ id: string | undefined; snapshot: LocatedItemSnapshot | undefined }> {
+/**
+ * Decide the identity a create row writes and read its ownership proof. It is
+ * the row id normalized under the batch's prefix, unless the row's exact
+ * spelling names a stream this step's own create opened: a journal recorded
+ * before the prefix was retained may have created it under a prefix the
+ * workspace no longer uses. Only this step's own genesis redirects the row, so
+ * another writer's item under that spelling never does.
+ */
+async function resolveCreateIdentity(config: BulkMutationStepConfig, rawId: string, stepId: string): Promise<CreateHistoryProof & { target: string | undefined }> {
   const id = await createRowCanonicalId(config, rawId);
-  return { id, snapshot: id === undefined ? undefined : await readItemSnapshot(config.pmRoot, id) };
+  const proof = await readCreateHistoryProof(config, id, stepId);
+  const spelled = normalizeRawItemId(rawId);
+  if (proof.owned || spelled === id || !EXPLICIT_ITEM_ID_PATTERN.test(spelled)) return { ...proof, target: id };
+  const spelledProof = await readCreateHistoryProof(config, spelled, stepId);
+  return spelledProof.owned ? { ...spelledProof, target: spelled } : { ...proof, target: id };
+}
+
+/** Locate the item at the identity a create row writes; an id create would refuse names no item. */
+async function readCreateTarget(config: BulkMutationStepConfig, rawId: string, stepId: string): Promise<{ id: string | undefined; proof: CreateHistoryProof; snapshot: LocatedItemSnapshot | undefined }> {
+  const { target: id, ...proof } = await resolveCreateIdentity(config, rawId, stepId);
+  return { id, proof, snapshot: id === undefined ? undefined : await readItemSnapshot(config.pmRoot, id) };
 }
 
 /** Refuse to resume or replay a batch under an id_prefix other than the one its plan recorded. */
@@ -757,9 +787,9 @@ function idPrefixChangedError(transactionId: string, recorded: string, current: 
  * land on an identity the step never inspected.
  */
 async function assertBatchIdPrefix(config: BulkMutationStepConfig): Promise<void> {
-  const current = (await readSettings(config.pmRoot)).id_prefix;
+  const current = normalizePrefix((await readSettings(config.pmRoot)).id_prefix);
   // Commit and preview record the prefix before any step applies; only legacy recovery lacks one, and recovery never applies.
-  if (current !== config.idPrefix) throw idPrefixChangedError(config.transactionId, config.idPrefix!, current);
+  if (current !== normalizePrefix(config.idPrefix)) throw idPrefixChangedError(config.transactionId, config.idPrefix!, current);
 }
 
 /**
@@ -858,7 +888,7 @@ async function reapplyCompensatedCreate(config: BulkMutationStepConfig, id: stri
   const refuse = () => createReservedError(config, proof, stepId);
   // Inspection judged an earlier read; a writer that landed since is refused here and again under the lock.
   if (!isReappliableCompensatedCreate(config, proof, stepId)) throw refuse();
-  const restored = await runWithItemMutationPrecondition({ pmRoot: config.pmRoot, id, validate: (document) => assertOwnedUnderLock(document, refuse) }, () => restore(id, String(historyVersionOffset(history) + 1), {
+  const restored = await runWithProvenItemPrecondition({ pmRoot: config.pmRoot, id, validate: (document) => assertOwnedUnderLock(document, refuse) }, () => restore(id, String(historyVersionOffset(history) + 1), {
     author: config.author,
     message: bulkHistoryMarker(config.transactionId, stepId, "apply"),
   }, { pmRoot: config.pmRoot }));
@@ -891,8 +921,7 @@ function buildCreateStep(
     id: stepId,
     async inspect(): Promise<WorkspaceTransactionStepInspection> {
       // Judge the identity create will write: a raw id can name another item, for example under a changed prefix.
-      const { id, snapshot } = await readCreateTarget(config, mutation.id);
-      const proof = await readCreateHistoryProof(config, id, stepId);
+      const { snapshot, proof } = await readCreateTarget(config, mutation.id, stepId);
       if (snapshot === undefined) {
         // An absent id with history is either this step's own rolled-back creation, which apply re-applies,
         // or reserved: refuse before any step writes instead of failing inside a create that cannot succeed.
@@ -906,10 +935,10 @@ function buildCreateStep(
         await assertUniqueKeyFree(config.uniqueIndex, mutation.unique);
       }
       await assertBatchIdPrefix(config);
-      const id = await createRowCanonicalId(config, mutation.id);
+      const { target: id, owned } = await resolveCreateIdentity(config, mutation.id, stepId);
       // Only this step's own creation is restored; any other writer's identity reaches create, which refuses it.
-      if (id !== undefined && (await readCreateHistoryProof(config, id, stepId)).owned) {
-        const reapplied = await reapplyCompensatedCreate(config, id, stepId);
+      if (owned) {
+        const reapplied = await reapplyCompensatedCreate(config, id!, stepId);
         await config.uniqueIndex.recordCreate(reapplied);
         return { id: String(reapplied.id), op: "create", disposition: "reapplied" };
       }
@@ -957,7 +986,7 @@ function isUntouchedForeignItem(snapshot: LocatedItemSnapshot, history: readonly
 
 /** Prove ownership and recheck the locked record before retiring a transaction-created item. */
 async function compensateCreatedItem(config: BulkMutationStepConfig, id: string, stepId: string): Promise<void> {
-  const { snapshot } = await readCreateTarget(config, id);
+  const { snapshot } = await readCreateTarget(config, id, stepId);
   if (snapshot === undefined) return;
   const { history, assertOwnedUnderLock } = await readOwnershipHistory(config.pmRoot, snapshot.id);
   // A closed item is already retired only when no write to it landed without its history event.
@@ -976,7 +1005,7 @@ async function compensateCreatedItem(config: BulkMutationStepConfig, id: string,
   // A create refused because another writer took the id meanwhile wrote nothing, so it has nothing to undo (GH-1827).
   if (latestMarker === undefined && isUntouchedForeignItem(snapshot, history, applyMarker)) return;
   if (latestMarker === undefined || !history.every(entry => isTransactionHistoryEntry(entry, config.transactionId))) throw partialMutationError(config, snapshot.id, stepId);
-  await runWithItemMutationPrecondition({ pmRoot: config.pmRoot, id: snapshot.id, validate: document => {
+  await runWithProvenItemPrecondition({ pmRoot: config.pmRoot, id: snapshot.id, validate: document => {
     assertOwnedUnderLock(document, () => partialMutationError(config, snapshot.id, stepId));
   }, compensation: ownedCompensation(config, id, stepId, config.createCompensation === "delete" ? "delete" : "close", true) }, async () => {
     const options = { force: true, author: config.author, message: compensationMarker };
@@ -1640,7 +1669,6 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
   const mutations = snapshotBulkMutations(options.mutations);
   const createCompensation = resolveCreateCompensation(options.createCompensation);
   const createConflict = resolveCreateConflict(options.createConflict);
-  const { id_prefix: idPrefix } = await readSettings(identity.pmRoot);
   const registrations = getActiveExtensionRegistrations();
   // Guards judge the staged plan as dry runs with the commit's actor; every other hook stays suppressed.
   const guards = getActiveExtensionHooks();
@@ -1654,6 +1682,8 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
     const applied = new Set<number>();
     await runWithPreviewMutationGuards(guards, () => runWithActiveExtensions({ path: stagedRoot, noExtensions: true }, async () => {
       setActiveExtensionRegistrations(registrations);
+      // The staged copy passed the special-file guards, and reading it runs no source hooks.
+      const idPrefix = normalizePrefix((await readSettings(stagedRoot)).id_prefix);
       const config: BulkMutationStepConfig = { ...identity, pmRoot: stagedRoot, createCompensation, createConflict, idPrefix, uniqueIndex: createUniqueKeyIndex(stagedRoot) };
       const steps = mutations.map((mutation, index) => {
         const step = buildStepForMutation({ ...config, onCreateWarnings: (id, messages) => {
@@ -1704,7 +1734,7 @@ function assertRecordedItemControls(
   const controls = readItemRecoveryData(recorded);
   if (controls?.createConflict === supplied.createConflict && controls.createCompensation === supplied.createCompensation) {
     // A journal recorded before the prefix was retained resolves under the current one, as it always did.
-    if (controls.idPrefix === undefined || controls.idPrefix === supplied.idPrefix) return;
+    if (controls.idPrefix === undefined || normalizePrefix(controls.idPrefix) === supplied.idPrefix) return;
     throw idPrefixChangedError(transactionId, controls.idPrefix, supplied.idPrefix);
   }
   const recordedControls = controls === undefined ? null : { createCompensation: controls.createCompensation, createConflict: controls.createConflict };
@@ -1754,7 +1784,7 @@ export async function commitItemMutations(
   const createCompensation = resolveCreateCompensation(options.createCompensation);
   const createConflict = resolveCreateConflict(options.createConflict);
   // Create ids resolve under one recorded prefix for the whole life of the batch, recovery included.
-  const { id_prefix: idPrefix } = await readSettings(identity.pmRoot);
+  const idPrefix = normalizePrefix((await readSettings(identity.pmRoot)).id_prefix);
   const stepConfig: BulkMutationStepConfig = {
     ...identity,
     createCompensation,
