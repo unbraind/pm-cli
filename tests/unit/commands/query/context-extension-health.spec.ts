@@ -193,6 +193,38 @@ describe("context extension health", () => {
       });
     });
   });
+  it("takes no update evidence from a managed record written for another manifest in the same directory (pm-gh1824)", async () => {
+    await withTempPmPath(async (context) => {
+      const NOW = new Date().toISOString();
+      await writeTestExtension({ root: path.join(context.pmPath, "extensions"), directory: "demo", manifest: { name: "demo", version: "2.0.0", entry: "index.mjs" }, entryFilename: "index.mjs", entrySource: "export function register() {}\n" });
+      const record = (name: string, version: string) => ({
+        directory: "demo", name, scope: "project", manifest_version: version, manifest_entry: "index.mjs", capabilities: [],
+        installed_at: NOW, updated_at: NOW, source: { kind: "npm", input: name, location: name, package: name, version },
+      });
+      const health = async (entry: unknown, remote: string) => {
+        await fs.writeFile(path.join(context.pmPath, "extensions", ".managed-extensions.json"), JSON.stringify({ version: 1, entries: [entry] }));
+        await fs.mkdir(path.join(context.pmPath, "runtime"), { recursive: true });
+        await fs.writeFile(path.join(context.pmPath, "runtime", "extension-update-observations.json"), JSON.stringify({
+          version: 1,
+          observations: [{ name: "demo", installed_version: "2.0.0", installed_updated_at: NOW, remote_version: remote, update_available: true, checked_at: NOW }],
+        }));
+        return (await runContext({ depth: "brief" }, { path: context.pmPath })).extension_health;
+      };
+      // The report: the record names the package this directory held before, so its npm baseline of 1.0.0 would
+      // call 1.5.0 an update of the 2.0.0 manifest that is there now.
+      const reported = await health(record("previous", "1.0.0"), "1.5.0");
+      expect(reported).toMatchObject({ updates_available: 0, packages: [{ name: "demo", scope: "project", version: "2.0.0", update: null }] });
+      expect(reported).not.toHaveProperty("next");
+      // The same name is not enough: a record for an older manifest version carries the same stale baseline.
+      expect(await health(record("demo", "1.0.0"), "1.5.0")).toMatchObject({ updates_available: 0, packages: [{ name: "demo", update: null }] });
+      // Control: a record that names the manifest on disk still lends its revision and source. Names match as the
+      // package lifecycle matches them, without regard to case.
+      expect(await health(record("Demo", "2.0.0"), "2.1.0")).toMatchObject({
+        updates_available: 1,
+        packages: [{ name: "demo", scope: "project", version: "2.0.0", update: "2.1.0" }],
+      });
+    });
+  });
   it("gives a disabled copy no upgrade hint, and no package name ever reaches a hint (Codex review rounds 1-3)", async () => {
     await withTempPmPath(async (context) => {
       const INSTALLED_AT = "2026-10-04T00:00:00.000Z";

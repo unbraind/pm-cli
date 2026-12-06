@@ -10,7 +10,7 @@ import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { normalizeManagedState, type ManagedExtensionRecord } from "./managed-state.js";
 import { normalizeExtensionNameForMatch, normalizeStringList, parseExtensionManifest } from "./shared.js";
-import { findApplicableUpdateObservation, readBoundedRegularFile, readExtensionUpdateObservations, resolveObservedUpdateVersion, type ExtensionUpdateObservation } from "./update-observations.js";
+import { findApplicableUpdateObservation, findManagedRecordForInstallation, readBoundedRegularFile, readExtensionUpdateObservations, resolveObservedUpdateVersion, type ExtensionUpdateObservation } from "./update-observations.js";
 
 /** One read failure or malformed document that prevents a complete inventory. */
 export interface StaticExtensionInventoryError {
@@ -366,8 +366,9 @@ function withObservedUpdate(
   records: readonly ManagedExtensionRecord[],
   observations: readonly ExtensionUpdateObservation[],
 ): StaticExtensionInventoryEntry {
-  // Bind the evidence to this directory's own managed record, so a same-named unmanaged copy never borrows it.
-  const record = records.find((candidate) => candidate.directory === directory);
+  // Bind the evidence to this directory's own managed record, so a same-named unmanaged copy never borrows it,
+  // and only while that record still names the manifest on disk (pm-gh1824).
+  const record = findManagedRecordForInstallation(records, { directory, name: entry.name, version: entry.version });
   const installation = { name: entry.name, version: entry.version, updated_at: record?.updated_at, source: record?.source };
   return { ...entry, update: resolveObservedUpdateVersion(findApplicableUpdateObservation(observations, installation)) };
 }

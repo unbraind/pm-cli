@@ -178,6 +178,25 @@ describe("static extension inventory command routing", () => {
         expect(copies.updates_available).toBe(1);
         expect(copies.extensions.map((entry: { directory: string; update: string | null }) => [entry.directory, entry.update])).toEqual([["source-probe", "1.2.0"], ["source-probe-copy", null]]);
         await rm(copyRoot, { recursive: true });
+        // pm-gh1824: a record written for another version or another package in this directory lends neither its
+        // revision nor its npm baseline to the manifest that is there now.
+        const manifestFile = path.join(pmPath, "extensions", "source-probe", "manifest.json");
+        const observationsFile = path.join(pmPath, "runtime", "extension-update-observations.json");
+        const [manifestBefore, observationsBefore] = await Promise.all([readFile(manifestFile, "utf8"), readFile(observationsFile, "utf8")]);
+        const listed = async (manifest: Record<string, unknown>, observed: { name: string; installed_version: string; remote_version: string }) => {
+          await writeFile(manifestFile, JSON.stringify({ ...JSON.parse(manifestBefore), ...manifest }));
+          await writeFile(observationsFile, JSON.stringify({ version: 1, observations: [{ ...observed, installed_updated_at: installedAt, update_available: true, checked_at: "2026-11-24T10:00:00.000Z" }] }));
+          await run(["package", "list"]);
+          return JSON.parse(output.pop() ?? "{}");
+        };
+        expect(await listed({ version: "2.0.0" }, { name: "source-probe", installed_version: "2.0.0", remote_version: "1.5.0" }))
+          .toMatchObject({ updates_available: 0, extensions: [{ name: "source-probe", version: "2.0.0", update: null }] });
+        expect(await listed({ name: "replacement" }, { name: "replacement", installed_version: "1.0.0", remote_version: "1.2.0" }))
+          .toMatchObject({ updates_available: 0, extensions: [{ name: "replacement", version: "1.0.0", update: null }] });
+        await writeFile(manifestFile, manifestBefore);
+        await writeFile(observationsFile, observationsBefore);
+        await run(["package", "list"]);
+        expect(JSON.parse(output.pop() ?? "{}")).toMatchObject({ updates_available: 1, extensions: [{ name: "source-probe", update: "1.2.0" }] });
         await run(["package", "list", "absent-probe"]);
         const absent = JSON.parse(output.pop() ?? "{}");
         expect(absent).toMatchObject({ updates_available: 0, extensions: [{ name: "absent-probe", installed: false }] });

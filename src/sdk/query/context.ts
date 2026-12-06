@@ -27,6 +27,7 @@ import {
 import { getActiveExtensionRegistrations } from "../../core/extensions/index.js";
 import {
   findApplicableUpdateObservation,
+  findManagedRecordForInstallation,
   readExtensionUpdateObservations,
   readStrictManagedRecords,
   resolveObservedUpdateVersion,
@@ -2904,7 +2905,8 @@ export async function resolveContextExtensionHealthProjection(
       const name = diagnostic.name ?? diagnostic.directory;
       const loadedScope = diagnostic.name === null ? undefined : loadedScopeByName.get(diagnostic.name);
       const evidence = scopeEvidence.get(diagnostic.layer)!;
-      const record = evidence.records.find((entry) => entry.directory === diagnostic.directory);
+      // A record written for another package or another version in this directory lends nothing (pm-gh1824).
+      const record = findManagedRecordForInstallation(evidence.records, { directory: diagnostic.directory, name, version: diagnostic.version });
       const row = {
         name,
         scope: diagnostic.layer,

@@ -72,6 +72,33 @@ export interface ExtensionInstallationIdentity {
   source?: ManagedExtensionRecord["source"];
 }
 
+/** A package found on disk, as a managed record must still describe it before it lends its revision and source. */
+export interface DiscoveredInstallation {
+  /** Directory name under the scope's extensions root. */
+  directory: string;
+  /** Manifest name on disk. */
+  name: string;
+  /** Manifest version on disk, when the manifest is readable. */
+  version: string | null | undefined;
+}
+
+/**
+ * The managed record that describes a package found on disk: same directory, same normalized name and same
+ * manifest version. A directory can be reused for another package, or its manifest replaced, without the record
+ * being rewritten. Such a record lends neither its revision nor its source to what is there now, so an
+ * observation is never judged against the baseline of an earlier installation (pm-gh1824).
+ */
+export function findManagedRecordForInstallation(
+  records: readonly ManagedExtensionRecord[],
+  installation: DiscoveredInstallation,
+): ManagedExtensionRecord | undefined {
+  const name = normalizeExtensionNameForMatch(installation.name);
+  return records.find((record) =>
+    record.directory === installation.directory &&
+    normalizeExtensionNameForMatch(record.name) === name &&
+    record.manifest_version === installation.version);
+}
+
 /** Path of the observation record for a scope root (`.agents/pm` or the global pm root). */
 export function resolveExtensionUpdateObservationsPath(scopeRoot: string): string {
   return path.join(scopeRoot, "runtime", EXTENSION_UPDATE_OBSERVATIONS_FILE);

@@ -40,7 +40,12 @@ update, because upgrading to it would downgrade; `pm package manage` applies the
 same verdict. A cached verdict is used only when the live check could have
 given it: a registry row must match that check's exact-version rule and SemVer
 comparison against the record's own npm version, and a repository row must
-carry the remote commit. A bounded (1 MiB) regular file is read only when the record
+carry the remote commit. A managed record lends its `updated_at` and its source
+to a package on disk only while it names that package: the same directory, the
+same name and the same manifest version. A directory reused for another
+package, or a manifest replaced without an install, reads as no knowledge,
+so an update is never judged against the baseline of an earlier installation.
+A bounded (1 MiB) regular file is read only when the record
 entry is a regular file and the opened descriptor is one too, and nothing is
 written while `runtime/` is a link or not a directory (checked before and after
 the lock is taken): a link, FIFO or oversized file reads as no knowledge. Node

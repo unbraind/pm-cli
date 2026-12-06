@@ -1,0 +1,46 @@
+id: pm-gh1824
+title: "GH-1824: pm context can attach offline update evidence to a different manifest in a reused extension directory"
+description: "Reported as GitHub issue 1824, a follow-up to the offline update evidence that pm context reads. In the published 2026.12.5 build, the static update guidance of pm context can attach the source and revision of a previous installation to a different manifest in the same project extension directory. The hint can then advertise a version below the one on disk.\n\nReproduction from the report, in a disposable tracker: the directory extensions/demo holds a manifest named demo at version 2.0.0, the managed record for the directory demo still names the package previous at manifest version 1.0.0 with an npm source at 1.0.0, and the observation record holds a row for demo at installed version 2.0.0 with remote version 1.5.0 and update_available true, all with one timestamp. pm context --json then reports the project row for demo with version 2.0.0 and update 1.5.0, and updates_available 1.\n\nCause: both offline readers bind a managed record to a discovered package by directory alone. pm context and the static package inventory then take the record's revision and source as the identity an observation must match, so a record written for another package in a reused directory lends its revision and its npm baseline to the manifest that is there now.\n\nExpected: the managed record must agree with the discovered directory, the normalized name and the manifest version before it contributes a source or a revision. The row in the report shows update null and the total is 0."
+type: Issue
+status: closed
+priority: 2
+tags[5]: agent-ux,context,extensions,"gh:1824",packages
+created_at: "2026-12-06T05:37:33.163Z"
+updated_at: "2026-12-06T05:41:01.730Z"
+closed_at: "2026-12-06T05:41:01.713Z"
+completed_at: "2026-12-06T05:41:01.713Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "One SDK primitive pairs a managed record with a discovered package by directory, normalized name and manifest version, and both offline readers use it; The reproduction of the report reads update null and updates_available 0 in pm context; The static package inventory reports no update for the same setup; A record that agrees with the manifest on disk still contributes its revision and source, so a true observed update is still reported"
+parent: pm-ugqx
+risk: low
+confidence: high
+reporter: unbraind
+severity: medium
+resolution: "findManagedRecordForInstallation pairs a managed record with a package on disk by directory, normalized name and manifest version. pm context and the static package inventory bind through it, so a record written for another package or another manifest version in a reused directory contributes neither a revision nor a source, and the observation reads as no knowledge."
+expected_result: "pm context and the static package inventory report an observed update only for a package whose managed record names the same directory, the same normalized name and the same manifest version as the manifest on disk"
+actual_result: "The reproduction of the report reads update null and updates_available 0 with no next hint in pm context, pm package list reports no update for a replaced version or a replaced package, and a record that names the manifest on disk still reports its update. With the source restored to the merge base both new spec cases fail."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1778,discovered_from,"2026-12-06T05:37:33.163Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-06T05:40:51.135Z","harness:claude-code","Implementation. Both offline readers bound a managed record to a package on disk by directory alone, then used the record's updated_at and source as the identity an observation must match. A record written for another package, or for another manifest version, in a reused directory therefore lent its revision and its npm baseline to the manifest that is there now: the reported setup read update 1.5.0 for a manifest at 2.0.0.\n\nThe fix is one SDK primitive in the observation module, findManagedRecordForInstallation, which returns a record only when its directory, its normalized name and its manifest version are those of the package on disk. pm context (extension_health) and the static package inventory (pm package list) both bind through it, so the two readers cannot drift apart again. A record that does not name the package contributes nothing, and the observation then reads as no knowledge.\n\nEvidence. The reproduction of the report is a spec: update null, updates_available 0 and no next hint. A second case keeps the name and changes only the recorded version, which carried the same stale baseline. A record that names the manifest on disk, matched without regard to case as the package lifecycle matches names, still reports its update. The static inventory spec covers a replaced version and a replaced package and then restores the original state and reads the original update again. With the three source files restored to the merge base both new cases fail; with the fix the two spec files pass 11 of 11.\n\nThe live check of pm package manage is not changed: it judges the managed record itself and records observations under the record's own name and version.\n"
+files[5]{path,scope,note}:
+  src/sdk/extension/static-inventory.ts,project,pm package list binds a managed record through the shared primitive
+  src/sdk/extension/update-observations.ts,project,"findManagedRecordForInstallation pairs a managed record with a package on disk by directory, normalized name and manifest version"
+  src/sdk/query/context.ts,project,extension_health binds a managed record through the shared primitive
+  tests/unit/cli/static-extension-inventory.spec.ts,project,pm package list reports no update for a replaced manifest version or a replaced package in a managed directory
+  tests/unit/commands/query/context-extension-health.spec.ts,project,"The reproduction of the report, a same-name record for an older version, and a matching record as the control"
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/commands/query/context-extension-health.spec.ts tests/unit/cli/static-extension-inventory.spec.ts,project,600,"harness:claude-code","2026-12-06T05:40:49.447Z",local_mutation,fix/context-update-evidence-binding
+docs[1]{path,scope,note}:
+  docs/EXTENSION_LIFECYCLE.md,project,When a managed record lends its revision and source to a package on disk
+close_reason: A managed record lends its revision and source only to the package it names
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-gh1824
+  gate_id: context-extension-health-observations
+  negative_control: "With the three source files restored to the merge base, the new case in tests/unit/commands/query/context-extension-health.spec.ts fails (the reported setup reads update 1.5.0 for a manifest at 2.0.0) and the extended case in tests/unit/cli/static-extension-inventory.spec.ts fails; with the fix both files pass 11 of 11. A record that names the manifest on disk is the positive control and still reports its update."
+  local_checks[1]: node scripts/run-tests.mjs test tests/unit/commands/query/context-extension-health.spec.ts tests/unit/cli/static-extension-inventory.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
+body: ""
