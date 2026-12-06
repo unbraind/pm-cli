@@ -400,7 +400,7 @@ describe("scripts/release/observability-disposition", () => {
       ["pm-d", "Sentry left PM-CLI-4 in status unresolved"],
       [
         "pm-e",
-        "Sentry resolved PM-CLI-5 without binding it to a release, so a newer release would not reopen it; run again to record it as already resolved",
+        "Sentry resolved PM-CLI-5 without binding it to a release, so a newer release would not reopen it. Bind the resolution to a release in Sentry before running again: a run as it stands records the issue as already resolved",
       ],
       ["pm-f", "Sentry answered 500 to GET /api/0/organizations/unbrained/shortids/PM-CLI-6/"],
       ["pm-g", "observability system datadog has no disposition adapter"],
@@ -417,7 +417,7 @@ describe("scripts/release/observability-disposition", () => {
       ["pm-m", "Sentry gave no numeric issue id for PM-CLI-11"],
       [
         "pm-n",
-        "Sentry resolved PM-CLI-12 without binding it to a release, so a newer release would not reopen it; run again to record it as already resolved",
+        "Sentry resolved PM-CLI-12 without binding it to a release, so a newer release would not reopen it. Bind the resolution to a release in Sentry before running again: a run as it stands records the issue as already resolved",
       ],
     ]);
     // A merged issue is never updated, and an id of the wrong shape or an unknown system never reaches the network.
@@ -440,6 +440,8 @@ describe("scripts/release/observability-disposition", () => {
       closed("pm-h", [{ system: "sentry", id: "PM-CLI-8" }]),
       closed("pm-i", [{ system: "sentry", id: "PM-CLI-9" }]),
       closed("pm-j", [{ system: "sentry", id: "PM-CLI-10" }]),
+      closed("pm-k", [{ system: "sentry", id: "PM-CLI-11" }]),
+      closed("pm-l", [{ system: "sentry", id: "PM-CLI-12" }]),
     ];
     const fresh = (id: string, status: unknown, issueId: string) => () => ({
       status: 0,
@@ -456,6 +458,19 @@ describe("scripts/release/observability-disposition", () => {
       "get:pm-i": fresh("pm-i", undefined, "PM-CLI-9"),
       // A write hook skipped the write: pm update exits 0 and the item is unchanged.
       "update:pm-j": () => ({ status: 0, stdout: "", stderr: "" }),
+      // A write hook changed what was written: another resolution is stored.
+      "update:pm-k": (args) => {
+        const written = JSON.parse(args[3] as string) as Array<{ disposition: { resolution: string } }>;
+        (written[0] as { disposition: { resolution: string } }).disposition.resolution = "already_resolved";
+        (items[10] as TrackerItem).observability_issues = written;
+        return { status: 0, stdout: "", stderr: "" };
+      },
+      // A write hook stored the entry twice: the field no longer reads cleanly.
+      "update:pm-l": (args) => {
+        const written = JSON.parse(args[3] as string) as unknown[];
+        (items[11] as TrackerItem).observability_issues = [...written, ...written];
+        return { status: 0, stdout: "", stderr: "" };
+      },
       "get:pm-a": () => ({ status: 1, stdout: "", stderr: "Cannot read pm-a\nmore" }),
       "get:pm-b": () => ({ status: 0, stdout: "not json", stderr: "" }),
       "get:pm-c": () => ({ status: 0, stdout: JSON.stringify({ item: items[2] }), stderr: "" }),
@@ -507,6 +522,8 @@ describe("scripts/release/observability-disposition", () => {
         "PM-CLI-8": { id: "108" },
         "PM-CLI-9": { id: "109" },
         "PM-CLI-10": { id: "110" },
+        "PM-CLI-11": { id: "111" },
+        "PM-CLI-12": { id: "112" },
       },
       { runPm },
     );
@@ -525,12 +542,12 @@ describe("scripts/release/observability-disposition", () => {
       ["pm-g", "pm-g is now open, not completed, so its issue is not resolved"],
       ["pm-h", "pm-h is now canceled, not completed, so its issue is not resolved"],
       ["pm-i", "pm-i is now undefined, not completed, so its issue is not resolved"],
-      [
-        "pm-j",
-        "the issue is resolved in sentry but pm-j does not record it although pm update reported success. Run again to record it",
-      ],
+      ...["pm-j", "pm-k", "pm-l"].map((id) => [
+        id,
+        `the issue is resolved in sentry but ${id} does not record the disposition that was sent, although pm update reported success. Inspect the item, then run again`,
+      ]),
     ]);
-    // Only the two items whose write failed reached Sentry: the others failed at the fresh read.
+    // Only the items whose write failed reached Sentry: the others failed at the fresh read.
     expect(result.calls.map((call) => `${call.method} ${new URL(call.url).pathname.split("/").slice(-3, -1).join("/")}`)).toEqual([
       "GET shortids/PM-CLI-6",
       "PUT issues/106",
@@ -538,6 +555,12 @@ describe("scripts/release/observability-disposition", () => {
       "GET shortids/PM-CLI-10",
       "PUT issues/110",
       "GET shortids/PM-CLI-10",
+      "GET shortids/PM-CLI-11",
+      "PUT issues/111",
+      "GET shortids/PM-CLI-11",
+      "GET shortids/PM-CLI-12",
+      "PUT issues/112",
+      "GET shortids/PM-CLI-12",
     ]);
   });
 
@@ -674,6 +697,62 @@ describe("scripts/release/observability-disposition", () => {
     expect(crowded.fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("holds an issue open for an open item whose join field is damaged, and for an owner reopened after the listing", async () => {
+    // The open item names the issue twice. A claim report reads nothing from a
+    // damaged field; the guard before a resolution still counts its join.
+    const damagedOwner = await apply(
+      [
+        closed("pm-done", [{ system: "sentry", id: "PM-CLI-1" }]),
+        {
+          ...closed("pm-damaged", [
+            { system: "sentry", id: "PM-CLI-1" },
+            { system: "sentry", id: "PM-CLI-1" },
+          ]),
+          status: "open",
+        },
+      ],
+      { "PM-CLI-1": { id: "101" } },
+    );
+    expect(damagedOwner.code).toBe(1);
+    expect(reasons(damagedOwner.stdout)).toEqual([
+      [
+        "pm-done",
+        "sentry issue PM-CLI-1 is still owned by pm-damaged, which is not completed: reconcile the joins before resolving it",
+      ],
+    ]);
+    expect(damagedOwner.fetchImpl).not.toHaveBeenCalled();
+
+    // Two completed items join one issue when the plan is read. One of them is
+    // reopened before the other is handled: the tracker is read again and sees it.
+    const first = closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }]);
+    const second = closed("pm-b", [{ system: "sentry", id: "PM-CLI-1" }]);
+    const items = [first, second];
+    let reads = 0;
+    const readTracker = async () => {
+      reads += 1;
+      if (reads > 1) second.status = "open";
+      return {
+        pm_root: "/tracker/.agents/pm",
+        items,
+        terminal_statuses: ["closed", "canceled"],
+        canceled_statuses: ["canceled"],
+      };
+    };
+    const reopened = await apply(items, { "PM-CLI-1": { id: "101" } }, { readTracker });
+    expect(reopened.code).toBe(1);
+    expect(reasons(reopened.stdout)).toEqual([
+      [
+        "pm-a",
+        "sentry issue PM-CLI-1 is still owned by pm-b, which is not completed: reconcile the joins before resolving it",
+      ],
+      // The reopened item was planned as completed, and its own fresh read refuses it.
+      ["pm-b", "pm-b is now open, not completed, so its issue is not resolved"],
+    ]);
+    expect(reopened.fetchImpl).not.toHaveBeenCalled();
+    // One read for the plan, one before each issue.
+    expect(reads).toBe(3);
+  });
+
   it("reports an answer that is not JSON by its route, never by its body", async () => {
     const result = await apply(
       [closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }])],
@@ -704,6 +783,16 @@ describe("scripts/release/observability-disposition", () => {
       unreadable: [],
       read_error: "item_document_invalid: pm-a observability_issues[0].id is required",
     });
+    // A reader's diagnostic that carries the token is reported without it.
+    const leaking = await run(["--json"], {
+      env: TOKEN_ENV,
+      readTracker: async () => {
+        throw new Error("cannot read with write-token in the environment");
+      },
+    });
+    expect(JSON.parse(leaking.stdout).read_error).toBe(
+      "cannot read with [token] in the environment",
+    );
     const asText = await run([], { readTracker: unreadableTracker });
     expect(asText.code).toBe(1);
     expect(asText.stdout).toBe(
@@ -852,6 +941,12 @@ describe("scripts/release/observability-disposition", () => {
         JSON.stringify([{ system: "sentry" }]),
       ]);
       expect(malformed.code).not.toBe(0);
+      expect(malformed.stderr).toContain("[0].id is required");
+      // The refused write changed nothing: the stored join is the one created.
+      const beforeApply = context.runCli(["get", id, "--json"], { expectJson: true });
+      expect(
+        (beforeApply.json as { item: { observability_issues: unknown } }).item.observability_issues,
+      ).toEqual([{ system: "sentry", id: "PM-CLI-42" }]);
 
       const { fetchImpl } = sentry({ "PM-CLI-42": { id: "4242" } });
       // No injected policy, tracker reader, writer or clock: the repository's stored policy,

@@ -231,7 +231,8 @@ node scripts/release/observability-disposition.mjs --apply    # resolve and reco
 `event:write`, and `SENTRY_URL` when the organization is not on `sentry.io`. For
 each pending join it works in this order:
 
-1. It refuses an issue that an item still being worked joins too. Resolving it
+1. It reads the tracker again and refuses an issue that an item still being
+   worked joins too, even when that item's join field is damaged. Resolving it
    would clear a blocker the tracker says is not fixed. Reconcile the joins
    first: remove the join from the completed item when its fix did not hold,
    or complete the other item.
@@ -244,11 +245,21 @@ each pending join it works in this order:
    joins.
 4. It resolves the issue for the next release and reads it back. A resolution
    Sentry did not bind to a release is a failure, because an event from a newer
-   release would then not reopen the issue.
+   release would then not reopen the issue. Bind the resolution to a release
+   in Sentry before running again: a run as it stands finds the issue resolved
+   and records it as `already_resolved`.
 5. It writes the disposition with `pm update --expect-hash`, to the tracker the
    plan was read from. A concurrent edit of the item refuses the write instead
    of being overwritten. It then reads the item once more: a successful exit
-   is not the record, so the disposition must be on the item.
+   is not the record, so the item must hold the disposition as it was sent.
+
+Run `--apply` as the last step before the merge. The evidence check needs the
+recorded disposition on the pull request, so the issue is resolved while the fix
+is still on a branch, and a cut that runs before the merge is no longer held by
+that issue. The resolution is bound to the next release: when a release without
+the fix reports the issue again, it reopens and the next cut is blocked and
+names the claiming item. Binding the resolution to the release candidate that
+contains the fix is tracked as pm-q5p6mp.
 
 An issue Sentry already holds as resolved is recorded as `already_resolved` and
 left untouched. Each join is handled on its own, one failure does not stop the
@@ -261,7 +272,12 @@ canceled or reopened while the request to Sentry is under way is not seen: the
 issue is then resolved, the guarded write refuses, and the run fails and says
 that Sentry changed. Nothing is reverted. The evidence check then reports the
 join of a canceled item as `canceled_join`, and a resolved issue that fires in
-a newer release reopens by itself. It passes `--force` to `pm update` only when it is given `--force`
+a newer release reopens by itself. The same window holds for the other
+checks: an item that joins the issue during the request is not seen as an
+owner, and an issue merged into another one during the request is resolved as
+the surviving issue, which the read-back reports as a different short id.
+
+It passes `--force` to `pm update` only when it is given `--force`
 itself, so item ownership is not overridden by default. A completed item whose
 join field cannot be read is listed as unreadable and fails the run, in the
 listing as well. A tracker or policy that cannot be read at all is reported as

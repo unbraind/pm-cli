@@ -1,0 +1,25 @@
+id: pm-q5p6mp
+title: "An observability issue is resolved from the pull request branch, before the fix is in a release candidate: a cut that runs in between is no longer blocked by it"
+description: "The evidence check requires a completed item to record a disposition for each observability issue it joins, and the check runs on the pull request. The disposition command therefore resolves the issue in the observability system while the fix is still on a branch. From that moment the release gate no longer reads the issue as unresolved, so a scheduled cut that runs before the merge ships without the fix and is not blocked by the issue. The resolution is bound to the next release, so the issue reopens when that release reports it and the next cut is blocked again and names the claiming item. One release still leaves with a defect the gate would have held. Found by the Codex review of PR 1823. The record cannot simply move after the merge: a tracker change on the default branch needs its own pull request, and the repository does not open pull requests for tracker data alone."
+type: Feature
+status: open
+priority: 2
+tags[3]: "area:release",observability,release-reliability
+created_at: "2026-12-06T00:06:19.174Z"
+updated_at: "2026-12-06T00:34:14.657Z"
+author: "harness:claude-code"
+estimated_minutes: 480
+acceptance_criteria: "A completed item records a pending disposition on the pull request without any change in the observability system, and the evidence check accepts it there; The release workflow resolves the pending issues of the items whose completion is in the release candidate, before the reliability gate reads them, and records the applied disposition in the commit the release already makes; A cut whose candidate does not contain the completing change of an item leaves that item's issue unresolved and stays blocked by it; A spec drives both orders, cut before merge and cut after merge, against a stand-in observability system and proves the blocked and the unblocked outcome"
+parent: pm-doxj
+risk: medium
+confidence: medium
+expected_result: "An observability issue is resolved only for a release candidate that contains the change of the item that joins it, and a cut that runs before the merge stays blocked by it."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-23lmm5,discovered_from,"2026-12-06T00:06:19.174Z","harness:claude-code","cli:create:dep",detected
+notes[1]{created_at,author,text}:
+  "2026-12-06T00:34:14.657Z","harness:claude-code","Design input from the review of PR 1823: when the resolution moves into the release workflow, send it through the project-scoped issue mutation with the numeric id that the lookup verified, not through the group endpoint. The group endpoint follows a merged id to the surviving issue, so an issue merged between the lookup and the update is resolved as another issue; the project-scoped form matches nothing for a merged-away id. Exercise the request against the live service before relying on it."
+files[1]{path,scope,note}:
+  scripts/release/observability-disposition.mjs,project,"The command that resolves the issue today, from the pull request branch"
+docs[1]{path,scope,note}:
+  docs/DEFECT_RECURRENCE.md,project,States the timing rule for the disposition command and names this item as the tracked remedy
+body: ""

@@ -202,6 +202,26 @@ describe("MCP pm_schema revision guard (pm-oehf5s; Codex review round 4 of PR #1
     }
   });
 
+  it("passes a supplied definition to add-field as the caller gave it, null included (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const add = (name: string, extra: Record<string, unknown>) =>
+        callTool(context, { subcommand: "add-field", name, fieldType: "string", ...extra });
+      // A null definition is not "no definition": the SDK refuses it, as it does for a direct call.
+      const refused = await add("grade", { definition: null });
+      expect(refused.isError).toBe(true);
+      expect(JSON.stringify(refused.structuredContent)).toContain(
+        "Field value schema --definition is not a schema the field registry reads in full.",
+      );
+      // The top-level argument wins; without one the options record is read.
+      const direct = await add("grade", { definition: { enum: ["a", "b"] }, options: { definition: { enum: ["z"] } } });
+      expect(direct.isError).not.toBe(true);
+      expect(direct.structuredContent).toMatchObject({ result: { field: { key: "grade", value_schema: { enum: ["a", "b"] } } } });
+      const nested = await add("tier", { options: { definition: { enum: ["gold"] } } });
+      expect(nested.isError).not.toBe(true);
+      expect(nested.structuredContent).toMatchObject({ result: { field: { key: "tier", value_schema: { enum: ["gold"] } } } });
+    });
+  }, 60_000);
+
   it("enforces the guard on policy-approve and refuses it on a schema verb that writes no item", async () => {
     await withTempPmPath(async (context) => {
       const client = new PmClient({ pmRoot: context.pmPath, noExtensions: true });

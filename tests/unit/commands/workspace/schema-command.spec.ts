@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import {
   access,
   appendFile,
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -2303,7 +2304,7 @@ describe("schema custom field commands (GH-vhbf)", () => {
       const refusal = schema.runSchemaAddField("reviews", { type: "array" }, { path: context.pmPath });
       await expect(refusal).rejects.toMatchObject({ exitCode: 4 });
       await expect(refusal).rejects.toThrow(
-        'Field "reviews" was not registered: 1 item file(s) could not be read, so their stored values were not checked: tasks/pm-broken.toon. Repair or remove them first, then register the field.',
+        'Field "reviews" was not registered: 1 item file(s) or folder(s) could not be read, so their stored values were not checked: tasks/pm-broken.toon. Repair or remove them first, then register the field.',
       );
       const listed = await schema.runSchemaListFields({ path: context.pmPath });
       expect(listed.counts.total).toBe(0);
@@ -2311,6 +2312,93 @@ describe("schema custom field commands (GH-vhbf)", () => {
       await rm(broken);
       const registered = await schema.runSchemaAddField("reviews", { type: "array" }, { path: context.pmPath });
       expect(registered.replaced).toBe(false);
+    });
+  }, 60_000);
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "refuses to register a field while a type folder cannot be read (pm-23lmm5)",
+    async () => {
+      await withTempPmPath(async (context) => {
+        const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+        expect(
+          context.runCli(["create", "--title", "readable", "--type", "Task", "--description", "probe"]).code,
+        ).toBe(0);
+        const folder = path.join(context.pmPath, "tasks");
+        await chmod(folder, 0o000);
+        try {
+          const refusal = schema.runSchemaAddField("reviews", { type: "array" }, { path: context.pmPath });
+          await expect(refusal).rejects.toMatchObject({ exitCode: 4 });
+          await expect(refusal).rejects.toThrow(
+            /Field "reviews" was not registered: 1 item file\(s\) or folder\(s\) could not be read, so their stored values were not checked: tasks\b/,
+          );
+        } finally {
+          await chmod(folder, 0o755);
+        }
+      });
+    },
+    60_000,
+  );
+
+  it("judges stored values as they are written, not as the current definition reads them (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const add = (options: Record<string, unknown>) =>
+        schema.runSchemaAddField("score", options, { path: context.pmPath });
+      await add({ type: "string" });
+      const created = context.runCli(
+        ["create", "--title", "holds text", "--type", "Task", "--description", "probe", "--score", "1.0", "--json"],
+        { expectJson: true },
+      );
+      expect(created.code).toBe(0);
+      const id = (created.json as { item: { id: string } }).item.id;
+      const readable = () => context.runCli(["get", id, "--json"], { expectJson: true }).code;
+
+      // The stored text reads as a number, so the first retype is safe.
+      await add({ type: "number" });
+      expect(readable()).toBe(0);
+      // The current definition reads the text as the number 1. The file still
+      // holds the text, which is neither a boolean nor the enum member "1".
+      await expect(add({ type: "boolean" })).rejects.toThrow(
+        `${id} (score must be one of true|false|1|0|yes|no)`,
+      );
+      await expect(add({ type: "string", definition: { enum: ["1"] } })).rejects.toThrow(
+        `${id} (score must be one of "1")`,
+      );
+      expect(readable()).toBe(0);
+      // The text as written satisfies this one.
+      await add({ type: "string", definition: { enum: ["1.0"] } });
+      expect(readable()).toBe(0);
+    });
+  }, 60_000);
+
+  it("judges stored values against the entry the registry reads when a hand-authored file names a key twice (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      // The registry reads the last entry, so the field is a string and stores text.
+      await mkdir(path.join(context.pmPath, "schema"), { recursive: true });
+      await writeFile(
+        path.join(context.pmPath, "schema", "fields.json"),
+        JSON.stringify({
+          fields: [
+            { key: "score", type: "number", commands: ["create", "update"] },
+            { key: "score", type: "string", commands: ["create", "update"] },
+          ],
+        }),
+        "utf8",
+      );
+      const created = context.runCli(
+        ["create", "--title", "holds text", "--type", "Task", "--description", "probe", "--score", "hello", "--json"],
+        { expectJson: true },
+      );
+      expect(created.code).toBe(0);
+      const id = (created.json as { item: { id: string } }).item.id;
+
+      // The first entry already says number. The upsert would collapse both to
+      // number, which the stored text is not read under.
+      const refusal = schema.runSchemaAddField("score", { type: "number" }, { path: context.pmPath });
+      await expect(refusal).rejects.toMatchObject({ exitCode: 4 });
+      await expect(refusal).rejects.toThrow(`${id} (score must be a number)`);
+      expect(context.runCli(["get", id, "--json"], { expectJson: true }).code).toBe(0);
     });
   }, 60_000);
 

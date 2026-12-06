@@ -198,6 +198,10 @@ describe("issue id reading", () => {
     expect(findObservabilityIssueIds(SENTRY, "PM-CLI-42x")).toEqual([]);
     expect(findObservabilityIssueIds(SENTRY, "PM-CLI-42_x")).toEqual([]);
     expect(findObservabilityIssueIds(SENTRY, "PM-CLI- is a prefix")).toEqual([]);
+    // A prefix that overlaps itself starts again inside the id just read.
+    expect(
+      findObservabilityIssueIds({ ...SENTRY, issue_id_prefix: "PM-PM-" }, "PM-PM-PM-7"),
+    ).toEqual(["PM-PM-PM", "PM-PM-7"]);
     // A hyphen ends a word, so both readings of an overlapping spelling count.
     expect(findObservabilityIssueIds(SENTRY, "PM-CLI-PM-CLI-7")).toEqual([
       "PM-CLI-PM",

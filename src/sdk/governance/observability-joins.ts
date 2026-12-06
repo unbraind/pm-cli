@@ -381,7 +381,9 @@ export function findObservabilityIssueIds(
     if (end > at + prefix.length && startsWord && endsWord) {
       ids.add(text.slice(at, end));
     }
-    from = at + prefix.length;
+    // One past the match, not past the prefix: a prefix that overlaps itself
+    // can start again inside the id just read.
+    from = at + 1;
   }
   return [...ids];
 }

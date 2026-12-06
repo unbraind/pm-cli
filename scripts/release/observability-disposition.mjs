@@ -16,7 +16,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  classifyObservabilityIssueClaims,
   isObservabilityIssueId,
   parseObservabilityJoinPolicy,
   planObservabilityDispositions,
@@ -209,7 +208,7 @@ async function dispositionIssue(sentry, shortId) {
   }
   if (!isReleaseBound(after)) {
     throw new Error(
-      `Sentry resolved ${shortId} without binding it to a release, so a newer release would not reopen it; run again to record it as already resolved`,
+      `Sentry resolved ${shortId} without binding it to a release, so a newer release would not reopen it. Bind the resolution to a release in Sentry before running again: a run as it stands records the issue as already resolved`,
     );
   }
   return "in_next_release";
@@ -256,6 +255,8 @@ function readCurrentItem(writer, itemId) {
  * concurrent edit of the item refuses it instead of being overwritten.
  */
 function recordOnItem(writer, row, value, hash, resolution) {
+  const isRow = (join) => join.system === row.system && join.id === row.issue_id;
+  const sent = value.find(isRow).disposition;
   const result = writer.runPm(
     [
       "update",
@@ -275,14 +276,21 @@ function recordOnItem(writer, row, value, hash, resolution) {
       `the issue is resolved in ${row.system} but pm update ${row.item_id} failed with status ${result.status}: ${firstLine(result.stderr)}. Run again to record it`,
     );
   }
-  // A successful exit is not the record: a write hook can skip the write. The
-  // item is read again, and the disposition must be on it.
-  const stored = readObservabilityIssueJoins(
+  // A successful exit is not the record: a write hook can skip or change the
+  // write. The item is read again, and it must hold the disposition as sent.
+  const read = readObservabilityIssueJoins(
     readCurrentItem(writer, row.item_id).value,
-  ).joins.find((join) => join.system === row.system && join.id === row.issue_id);
-  if (stored?.disposition === undefined) {
+  );
+  const stored = read.joins.find(isRow)?.disposition;
+  const asSent =
+    read.errors.length === 0 &&
+    stored !== undefined &&
+    ["status", "resolution", "recorded_at"].every(
+      (member) => stored[member] === sent[member],
+    );
+  if (!asSent) {
     throw new Error(
-      `the issue is resolved in ${row.system} but ${row.item_id} does not record it although pm update reported success. Run again to record it`,
+      `the issue is resolved in ${row.system} but ${row.item_id} does not record the disposition that was sent, although pm update reported success. Inspect the item, then run again`,
     );
   }
 }
@@ -330,22 +338,26 @@ function refusalFor(row, context) {
 /**
  * Why an issue must stay open although a completed item joins it: an item that
  * is still being worked joins it too. Resolving it would clear a blocker the
- * tracker says is not fixed, so the joins must be reconciled first.
+ * tracker says is not fixed, so the joins must be reconciled first. The items
+ * are read directly, not through the claim report: an open item whose field is
+ * damaged claims nothing in a report, and still holds the issue open here.
  */
 function activeOwnerRefusal(row, tracker) {
-  const [claim] = classifyObservabilityIssueClaims(
-    tracker.items,
-    tracker.terminal_statuses,
-    row.system,
-    [row.issue_id],
-    tracker.canceled_statuses,
-  );
-  const owners = claim.items.filter((item) => !item.terminal);
+  const terminal = new Set(tracker.terminal_statuses);
+  const owners = tracker.items
+    .filter(
+      (item) =>
+        // The item itself is judged by its own fresh read, with its own reason.
+        item.id !== row.item_id &&
+        !terminal.has(item.status) &&
+        readObservabilityIssueJoins(item.observability_issues).joins.some(
+          (join) => join.system === row.system && join.id === row.issue_id,
+        ),
+    )
+    .map((item) => item.id)
+    .sort();
   if (owners.length === 0) return undefined;
-  const named = owners
-    .slice(0, MAX_NAMED_OWNERS)
-    .map((item) => item.item_id)
-    .join(", ");
+  const named = owners.slice(0, MAX_NAMED_OWNERS).join(", ");
   const more =
     owners.length > MAX_NAMED_OWNERS
       ? ` and ${owners.length - MAX_NAMED_OWNERS} more`
@@ -362,18 +374,22 @@ function isCompleted(status, tracker) {
 }
 
 /**
- * Disposition one join: read the item as it is now, change Sentry, then write
- * the item guarded by the revision that was read. Reading first means an item
- * that cannot be read, that is no longer completed, or whose join is gone or
- * already handled, never reaches Sentry.
+ * Disposition one join: read the tracker and the item as they are now, change
+ * Sentry, then write the item guarded by the revision that was read. Reading
+ * first means an issue another item still owns, an item that cannot be read or
+ * is no longer completed, and a join that is gone or already handled, never
+ * reach Sentry.
  */
 async function dispositionRow(row, context) {
-  const refusal =
-    refusalFor(row, context) ?? activeOwnerRefusal(row, context.tracker);
+  const refusal = refusalFor(row, context);
   if (refusal !== undefined) throw new Error(refusal);
+  // The plan is a snapshot. The tracker is read again for every issue, so an
+  // item that was reopened since, this one or another owner, is seen.
+  const tracker = await context.readTracker();
+  const owned = activeOwnerRefusal(row, tracker);
+  if (owned !== undefined) throw new Error(owned);
   const current = readCurrentItem(context.writer, row.item_id);
-  // The plan saw a completed item. It may have been reopened or canceled since.
-  if (!isCompleted(current.status, context.tracker)) {
+  if (!isCompleted(current.status, tracker)) {
     throw new Error(
       `${row.item_id} is now ${String(current.status)}, not completed, so its issue is not resolved`,
     );
@@ -509,6 +525,11 @@ async function readJoinPolicy(provided, repositoryRoot) {
   );
 }
 
+/** The Sentry token the environment configures, or the empty string. */
+function sentryToken(env) {
+  return env.SENTRY_PERSONAL_ADMIN_TOKEN || env.SENTRY_AUTH_TOKEN || "";
+}
+
 /** Everything one apply run works with: the Sentry target, the tracker writer and the clock. */
 function applyContext(host, request, policy, tracker) {
   const { target } = request;
@@ -517,7 +538,7 @@ function applyContext(host, request, policy, tracker) {
     sentry: {
       organizationUrl: `${target.baseUrl}/api/0/organizations/${encodeURIComponent(target.org)}`,
       projectSlug: target.projectSlug,
-      token: host.env.SENTRY_PERSONAL_ADMIN_TOKEN || host.env.SENTRY_AUTH_TOKEN || "",
+      token: sentryToken(host.env),
       fetchImpl: host.fetchImpl,
     },
     writer: {
@@ -525,7 +546,7 @@ function applyContext(host, request, policy, tracker) {
       pmRoot: tracker.pm_root,
       force: request.args.force,
     },
-    tracker,
+    readTracker: () => host.readTracker(host.repositoryRoot),
     now: host.now,
   };
 }
@@ -542,7 +563,7 @@ async function readInputs(host, providedPolicy) {
       tracker: await host.readTracker(host.repositoryRoot),
     };
   } catch (error) {
-    return { read_error: reasonOf(error, "") };
+    return { read_error: reasonOf(error, sentryToken(host.env)) };
   }
 }
 
