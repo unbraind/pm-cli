@@ -101,7 +101,8 @@ export interface ItemRecoveryData extends Pick<ItemTransactionPlan, "createCompe
 export function readItemRecoveryData(data: unknown): ItemRecoveryData | undefined {
   if (!isRecord(data) || data.kind !== "item-mutations-v1" || !Array.isArray(data.mutations)) return undefined;
   const { createCompensation } = data;
-  const createConflict = data.createConflict ?? "adopt";
+  // Only an absent field means a journal recorded before the control existed; an explicit null is malformed.
+  const createConflict = Object.hasOwn(data, "createConflict") ? data.createConflict : "adopt";
   if ((createCompensation !== "close" && createCompensation !== "delete") || (createConflict !== "adopt" && createConflict !== "refuse")) return undefined;
   return { mutations: data.mutations, createCompensation, createConflict };
 }

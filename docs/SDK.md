@@ -2352,15 +2352,39 @@ not create. `adopt` (the default) accepts it without writing and reports
 `adopted`. `refuse` stops the batch with `transaction_create_conflict` before
 any row writes, including when another writer takes the id between inspection
 and the create; the existing item and its history stay byte-identical and the
-journal ends `compensated`. `previewItemMutations` accepts the same option.
+journal ends `compensated`. `previewItemMutations` accepts the same option,
+and the CLI and MCP dry runs pass it through.
+
+The journal records `createConflict` and `createCompensation` with its rows.
+Resuming, compensating or replaying a journal under other values refuses with
+`transaction_plan_mismatch` before any write; its `details` name the
+`recorded` and `supplied` controls. Step ids name only the rows, so without
+this check a retry that omits `createConflict: "refuse"` would adopt the items
+the strict batch refuses. A journal recorded before the controls existed keeps
+resuming by its step ids. Custom adapters get the same check through
+`commitWorkspaceTransaction`'s `assertRecordedRecoveryData(recorded)`, which
+runs under the coordinator lock for every journal except a compensated attempt.
+
+Ownership is decided only from positive proof. A started create whose id
+another writer took is left alone during rollback only when that stream opens
+with the other writer's `create`, carries no entry of this step, and ends in
+the state the item holds; a stream that opens with anything else proves no
+origin, and the rollback fails closed with `transaction_partial_mutation`.
 
 After a delete compensation the id's history stays as a tombstone, so a plain
 create can never reuse it. An exact retry re-applies the create instead: when
 the id's history opens with the step's own create, every entry belongs to the
 same transaction, and the newest entry is the step's compensation delete, the
 step restores the version its create produced under the same apply marker,
-appending history and removing nothing. The locked restore rechecks the exact
-history bytes, so a writer that lands in between refuses the re-apply. Any
+appending history and removing nothing. That delete must carry the
+`transaction_compensation` attribution only a coordinator-owned compensation
+writes, so an ordinary delete that repeats the marker text does not qualify.
+The locked restore rechecks the exact history bytes, so a writer that lands in
+between refuses the re-apply. An item that is live while its history still
+ends in that delete is a re-apply interrupted between its item write and its
+history append: resuming and abandoning both refuse with
+`transaction_partial_mutation` instead of reporting it recovered or
+compensated. Any
 other absent id with history refuses before any row writes with
 `transaction_create_reserved`; its `details` carry `disposition:
 "successor_id_required"` and `created_by_step`, and its next steps name

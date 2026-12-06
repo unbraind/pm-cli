@@ -3701,6 +3701,14 @@
       ],
       "package_version": "2026.12.6",
       "reason": "Additive optional createConflict on AtomicMutationControls shared by the CLI and MCP adapters (GH-1827)"
+    },
+    {
+      "changes": [
+        "signature ./sdk:CommitWorkspaceTransactionOptions",
+        "signature ./sdk:previewItemMutationDocument"
+      ],
+      "package_version": "2026.12.6",
+      "reason": "Additive optional assertRecordedRecoveryData on CommitWorkspaceTransactionOptions and optional createConflict on previewItemMutationDocument (GH-1827 review)"
     }
   ],
   "entrypoints": {
@@ -6645,7 +6653,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "CommitWorkspaceTransactionOptions",
-          "signature": "export interface CommitWorkspaceTransactionOptions { pmRoot: string; transactionId: string; author: string; steps: readonly WorkspaceTransactionStep[]; recoveryData?: WorkspaceTransactionJsonValue; lockTtlSeconds?: number; lockWaitMs?: number; onTransition?(context: WorkspaceTransactionTransitionContext): void | Promise<void>; }"
+          "signature": "export interface CommitWorkspaceTransactionOptions { pmRoot: string; transactionId: string; author: string; steps: readonly WorkspaceTransactionStep[]; recoveryData?: WorkspaceTransactionJsonValue; assertRecordedRecoveryData?(recorded: WorkspaceTransactionJsonValue | undefined): void; lockTtlSeconds?: number; lockWaitMs?: number; onTransition?(context: WorkspaceTransactionTransitionContext): void | Promise<void>; }"
         },
         {
           "classification": "advanced_export",
@@ -17517,7 +17525,7 @@
           "classification": "advanced_export",
           "kind": "function",
           "name": "previewItemMutationDocument",
-          "signature": "(options: { pmRoot: string; author: string; plan: PlannedItemMutationDocument; }) => Promise<{ validation: ItemMutationPreviewValidation; rows: ResolvedItemMutationRow[]; }> | calls: (options: { pmRoot: string; author: string; plan: PlannedItemMutationDocument; }) => Promise<{ validation: ItemMutationPreviewValidation; rows: ResolvedItemMutationRow[]; }>"
+          "signature": "(options: { pmRoot: string; author: string; plan: PlannedItemMutationDocument; createConflict?: \"adopt\" | \"refuse\"; }) => Promise<{ validation: ItemMutationPreviewValidation; rows: ResolvedItemMutationRow[]; }> | calls: (options: { pmRoot: string; author: string; plan: PlannedItemMutationDocument; createConflict?: \"adopt\" | \"refuse\"; }) => Promise<{ validation: ItemMutationPreviewValidation; rows: ResolvedItemMutationRow[]; }>"
         },
         {
           "classification": "advanced_export",

@@ -119,6 +119,13 @@ describe("structured SDK/CLI/MCP mutation IO", () => {
       expect(refused.code).toBe(4);
       expect(refused.stderr).toContain("transaction_create_conflict");
       expect(context.runCli(["get", "pm-fresh-row", "--json"]).code).toBe(3);
+      // A dry run previews the refusal the commit makes.
+      const dryRefused = context.runCli(["item", "mutate", "--transaction-id", "strict-dry", "--create-conflict", "refuse", "--dry-run", "--json"], { input: rows });
+      expect(dryRefused.code).toBe(4);
+      expect(dryRefused.stderr).toContain("transaction_create_conflict");
+      await expect(handleRequest({ jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "pm_mutate", arguments: {
+        path: context.pmPath, transactionId: "strict-mcp-dry", dryRun: true, createConflict: "refuse", mutations: [{ op: "create", id: "pm-occupied", options: { title: "Imported", type: "Task" } }],
+      } } })).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-occupied" } });
       const invalid = context.runCli(["item", "mutate", "--transaction-id", "bad-policy", "--create-conflict", "merge", "--json"], { input: rows });
       expect(invalid.code).toBe(2);
       expect(invalid.stderr).toContain("createConflict must be adopt or refuse");

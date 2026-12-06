@@ -720,13 +720,24 @@ async function readCreateHistoryProof(config: BulkMutationStepConfig, id: string
 }
 
 /**
+ * True when an entry is this step's own compensation delete: its message is
+ * the step's compensation marker and it carries the transaction_compensation
+ * attribution that only a coordinator-owned compensation writes, so an
+ * ordinary delete that repeats the marker text does not qualify.
+ */
+function isOwnCompensationDelete(entry: HistoryEntry | undefined, config: BulkMutationStepConfig, stepId: string): boolean {
+  const attribution = entry?.context?.transaction_compensation as { transaction_id?: unknown; step_id?: unknown } | undefined;
+  return entry?.op === "delete" && entry.message === bulkHistoryMarker(config.transactionId, stepId, "compensate") &&
+    attribution?.transaction_id === config.transactionId && attribution.step_id === stepId;
+}
+
+/**
  * True when every write to an absent identity belongs to this transaction and
  * the newest is this step's own compensation delete: the step created it, and
  * only its own batch touched it before rolling it back (GH-1829).
  */
 function isReappliableCompensatedCreate(config: BulkMutationStepConfig, proof: CreateHistoryProof, stepId: string): boolean {
-  const newest = proof.history.at(-1);
-  return proof.owned && newest?.op === "delete" && newest.message === bulkHistoryMarker(config.transactionId, stepId, "compensate") &&
+  return proof.owned && isOwnCompensationDelete(proof.history.at(-1), config, stepId) &&
     proof.history.every((entry) => isTransactionHistoryEntry(entry, config.transactionId));
 }
 
@@ -799,6 +810,21 @@ async function reapplyCompensatedCreate(config: BulkMutationStepConfig, id: stri
   return restored.item as unknown as Record<string, unknown>;
 }
 
+/**
+ * Judge an existing item at a create row's id: this step's own creation is
+ * recovered, another writer's is adopted or refused by the batch's
+ * createConflict policy, and an item its own history records as deleted is a
+ * partial write that no disposition may claim.
+ */
+function inspectExistingCreateTarget(config: BulkMutationStepConfig, snapshot: LocatedItemSnapshot, proof: CreateHistoryProof, stepId: string): WorkspaceTransactionStepInspection {
+  // The store holds an item its history records as deleted: a re-apply stopped between its item write and its history append.
+  if (proof.owned && proof.history.at(-1)?.op === "delete") throw partialMutationError(config, snapshot.id, stepId);
+  if (snapshot.closedAt !== undefined) assertCreateNotClosedByCompensation(config, snapshot, proof.history);
+  if (proof.owned) return { state: "applied", result: { id: snapshot.id, op: "create", disposition: "recovered" } };
+  if (config.createConflict === "refuse") throw createConflictError(config, snapshot.id, stepId);
+  return { state: "applied", result: { id: snapshot.id, op: "create", disposition: "adopted" } };
+}
+
 /** Build the workspace-transaction step for one item creation. */
 function buildCreateStep(
   config: BulkMutationStepConfig,
@@ -816,10 +842,7 @@ function buildCreateStep(
         if (proof.history.length > 0 && !isReappliableCompensatedCreate(config, proof, stepId)) throw createReservedError(config, proof, stepId);
         return { state: "pending" };
       }
-      if (snapshot.closedAt !== undefined) assertCreateNotClosedByCompensation(config, snapshot, proof.history);
-      if (proof.owned) return { state: "applied", result: { id: snapshot.id, op: "create", disposition: "recovered" } };
-      if (config.createConflict === "refuse") throw createConflictError(config, snapshot.id, stepId);
-      return { state: "applied", result: { id: snapshot.id, op: "create", disposition: "adopted" } };
+      return inspectExistingCreateTarget(config, snapshot, proof, stepId);
     },
     async apply(): Promise<WorkspaceTransactionJsonValue> {
       if (mutation.unique !== undefined) {
@@ -862,13 +885,16 @@ function buildCreateStep(
 
 /**
  * True when an existing item is another writer's and this step never wrote
- * to it: no entry of the stream carries this step's apply marker, and the item
- * is exactly the state the stream's newest entry produced. A create that
- * stopped between its item write and its history append leaves a document
- * that differs from that state, so it is not mistaken for an untouched item.
+ * to it: the stream opens with another writer's create, no entry carries this
+ * step's apply marker, and the item is exactly the state the stream's newest
+ * entry produced. A stream that opens with anything but a create proves no
+ * origin (a later write may have opened a stream for a create that stopped
+ * before its history append), and a create that stopped between its item
+ * write and its history append leaves a document that differs from that
+ * state, so neither is mistaken for an untouched item.
  */
 function isUntouchedForeignItem(snapshot: LocatedItemSnapshot, history: readonly HistoryEntry[], applyMarker: string): boolean {
-  return history.length > 0 && !history.some((entry) => isOwnApplyEntry(entry, applyMarker)) && snapshot.itemHash === history.at(-1)!.after_hash;
+  return history[0]?.op === "create" && !history.some((entry) => isOwnApplyEntry(entry, applyMarker)) && snapshot.itemHash === history.at(-1)!.after_hash;
 }
 
 /** Prove ownership and recheck the locked record before retiring a transaction-created item. */
@@ -879,7 +905,11 @@ async function compensateCreatedItem(config: BulkMutationStepConfig, id: string,
   const applyMarker = bulkHistoryMarker(config.transactionId, stepId, "apply");
   const compensationMarker = bulkHistoryMarker(config.transactionId, stepId, "compensate");
   const latestMarker = history.filter(entry => isStepMarkerMessage(entry.message, applyMarker) || entry.message === compensationMarker).at(-1);
-  if (latestMarker?.message === compensationMarker) return;
+  if (latestMarker?.message === compensationMarker) {
+    // Done only when the item is the state history last recorded: an item live after its compensation delete is an interrupted re-apply.
+    if (snapshot.itemHash !== history.at(-1)!.after_hash) throw partialMutationError(config, snapshot.id, stepId);
+    return;
+  }
   // A create refused because another writer took the id meanwhile wrote nothing, so it has nothing to undo (GH-1827).
   if (latestMarker === undefined && isUntouchedForeignItem(snapshot, history, applyMarker)) return;
   if (latestMarker === undefined || !history.every(entry => isTransactionHistoryEntry(entry, config.transactionId))) throw partialMutationError(config, snapshot.id, stepId);
@@ -1574,7 +1604,7 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
           }),
         };
       });
-      await commitWorkspaceTransaction({ ...identity, pmRoot: stagedRoot, steps, onTransition: ({ transition }) => { if (transition === "committed") validated = true; } });
+      await commitWorkspaceTransaction({ ...identity, pmRoot: stagedRoot, steps, assertRecordedRecoveryData: (recorded) => assertRecordedItemControls(identity.transactionId, recorded, { createConflict }), onTransition: ({ transition }) => { if (transition === "committed") validated = true; } });
       if (validated) for (const [index, mutation] of mutations.entries()) {
         const item = (await runGet(mutation.id, { path: stagedRoot }, { full: true })).item;
         records.push({ index, id: String(item.id), op: mutation.op, execution: applied.has(index) ? "applied" : "adopted", item, commit_time_fields: previewClockFields(item) });
@@ -1584,6 +1614,36 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+}
+
+/**
+ * Refuse resuming, compensating or replaying an item batch under controls
+ * other than the ones its journal recorded: the step ids name only the rows,
+ * so a retry without `createConflict: "refuse"` would otherwise adopt the
+ * existing items a strict batch refuses, and a different `createCompensation`
+ * would roll back by another policy. A journal recorded without item recovery
+ * data predates the controls; its step ids alone decide, as before.
+ */
+function assertRecordedItemControls(
+  transactionId: string,
+  recorded: WorkspaceTransactionJsonValue | undefined,
+  supplied: { createCompensation?: "close" | "delete"; createConflict: "adopt" | "refuse" },
+): void {
+  if (recorded === undefined) return;
+  const controls = readItemRecoveryData(recorded);
+  if (controls !== undefined && controls.createConflict === supplied.createConflict &&
+    (supplied.createCompensation === undefined || controls.createCompensation === supplied.createCompensation)) return;
+  const recordedControls = controls === undefined ? null : { createCompensation: controls.createCompensation, createConflict: controls.createConflict };
+  throw new PmCliError(`Item transaction ${transactionId} was recorded with other item controls than this call supplies.`, EXIT_CODE.CONFLICT, {
+    code: "transaction_plan_mismatch",
+    details: { transaction_id: transactionId, recorded: recordedControls, supplied },
+    required: "Resume or replay the transaction with the controls its journal recorded, or abandon it before committing a changed plan under a new transaction id.",
+    why: "The controls decide whether creates adopt or refuse existing items and how rollback retires created items, so resuming under other controls would apply a plan the journal never recorded. Nothing was written.",
+    nextSteps: [
+      `Read client.itemTransactions.status(${JSON.stringify(transactionId)}).plan for the recorded createCompensation and createConflict, and pass them again (on the CLI, repeat --create-conflict).`,
+      `Or retire it with client.itemTransactions.abandon(${JSON.stringify(transactionId)}, { reason }) before committing the changed plan under a new transaction id.`,
+    ],
+  });
 }
 
 /** Validate the create-conflict policy; a journal or caller that names none keeps the historical adoption. */
@@ -1630,6 +1690,7 @@ export async function commitItemMutations(
     ),
     // Recovery values remain in interrupted and abandoned journals; history redaction does not rewrite this plan.
     recoveryData: JSON.parse(JSON.stringify({ kind: "item-mutations-v1", mutations, createCompensation, createConflict })) as WorkspaceTransactionJsonValue,
+    assertRecordedRecoveryData: (recorded) => assertRecordedItemControls(identity.transactionId, recorded, { createCompensation, createConflict }),
     ...(options.lockTtlSeconds === undefined
       ? {}
       : { lockTtlSeconds: options.lockTtlSeconds }),

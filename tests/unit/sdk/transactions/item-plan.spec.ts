@@ -105,6 +105,7 @@ describe("typed item-batch replay plan (GH-1828)", () => {
     ["rows that are not an array", (data) => { data.mutations = {}; }, undefined],
     ["an unknown compensation policy", (data) => { data.createCompensation = "archive"; }, undefined],
     ["an unknown conflict policy", (data) => { data.createConflict = "merge"; }, undefined],
+    ["an explicit null conflict policy", (data) => { data.createConflict = null; }, undefined],
     ["a row the batch validator refuses", (data) => { (data.mutations as Array<Record<string, unknown>>)[0]!.op = "erase"; }, undefined],
     ["rows that no longer reproduce the journaled step ids", (data) => { (data.mutations as Array<{ options: Record<string, unknown> }>)[1]!.options.title = "Tampered"; }, undefined],
     ["fewer rows than journaled steps", (data) => { (data.mutations as unknown[]).pop(); }, undefined],
@@ -120,18 +121,20 @@ describe("typed item-batch replay plan (GH-1828)", () => {
 });
 
 describe("compensation recovery reads the same recorded controls (GH-1828)", () => {
-  it("abandons a journal recorded before createConflict existed under adopt and refuses an unknown recorded policy", async () => {
+  it("abandons a journal recorded before createConflict existed under adopt and refuses an unknown or null recorded policy", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
-      for (const id of ["legacy", "unknown-policy"]) {
+      for (const id of ["legacy", "unknown-policy", "null-policy"]) {
         await expect(client.commitItemMutations({ transactionId: id, createCompensation: "delete", mutations: [{ op: "create", id: `made-${id}`, options: { title: "Made", type: "Task" } }], onTransition: interruptAt("step_applied") })).rejects.toThrow("Crash");
       }
       await rewriteJournal(pmPath, "legacy", (journal) => { delete journal.recoveryData.createConflict; });
       await rewriteJournal(pmPath, "unknown-policy", (journal) => { journal.recoveryData.createConflict = "merge"; });
+      await rewriteJournal(pmPath, "null-policy", (journal) => { journal.recoveryData.createConflict = null; });
       expect((await client.itemTransactions.abandon("legacy", { reason: "Re-plan" })).journal.status).toBe("abandoned");
       await expect(client.get("made-legacy")).rejects.toMatchObject({ exitCode: 3 });
       await expect(client.itemTransactions.abandon("unknown-policy", { reason: "Re-plan" })).rejects.toMatchObject({ context: { code: "transaction_recovery_plan_missing" } });
       expect((await client.get("made-unknown-policy")).item.title).toBe("Made");
+      await expect(client.itemTransactions.abandon("null-policy", { reason: "Re-plan" })).rejects.toMatchObject({ context: { code: "transaction_recovery_plan_missing" } });
     });
   });
 });

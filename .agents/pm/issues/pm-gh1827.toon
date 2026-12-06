@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[5]: "area:sdk",correctness,"gh:1827",import,transactions
 created_at: "2026-12-06T18:24:50.524Z"
-updated_at: "2026-12-06T20:06:25.621Z"
+updated_at: "2026-12-06T21:00:05.170Z"
 closed_at: "2026-12-06T20:00:54.070Z"
 completed_at: "2026-12-06T20:00:54.070Z"
 author: "harness:claude-code"
@@ -26,20 +26,24 @@ dependencies[7]{id,kind,created_at,author,source_kind,author_source}:
   pm-eqlsg9,related,"2026-12-06T19:07:35.756Z","harness:claude-code","cli:update:dep",detected
   pm-wb6ktl,related,"2026-12-06T19:07:35.756Z","harness:claude-code","cli:update:dep",detected
   pm-y9hq,related,"2026-12-06T19:07:35.756Z","harness:claude-code","cli:update:dep",detected
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2026-12-06T18:25:27.414Z","harness:claude-code","Duplicate check: pm search for item transaction create ownership, compensation retry, replay plan and backend host selection found only closed lineage (pm-y9hq, pm-gh1597, pm-chdp87, pm-wb6ktl) and the open neighbours pm-eqlsg9 (store write and history append atomicity), pm-dukrxcnriykr and pm-9kbcf0zm4dg4 (backend ports and conformance); none covers this report."
   "2026-12-06T19:12:01.861Z","harness:claude-code","Implementation evidence. The create step now reads the id's history and treats an existing item as its own only when the stream's genesis entry is a create carrying this transaction step's apply marker (create opens its stream exclusively, so the genesis names the creator). Every create outcome carries disposition applied, reapplied, recovered or adopted. createConflict adopt (default, the documented contract) reports a foreign occupant as adopted without writing; createConflict refuse throws transaction_create_conflict during inspection, before any row writes, and maps a create refused by item_already_exists or item_identity_reserved (another writer took the id between inspection and apply) to the same typed refusal. A pre-existing stuck edge is fixed on the way: compensating a started create whose id another writer took meanwhile used to throw transaction_partial_mutation and leave the journal compensating; it now returns when no entry carries this step's apply marker and the item equals its stream's newest after_hash, and stays fail-closed when the document differs from that state (a store write without its history append). Ids create would refuse are never resolved to a history path. The policy is recorded in recovery data and exposed on pm item mutate --create-conflict and MCP pm_mutate createConflict. Specs: tests/unit/sdk/transactions/create-ownership.spec.ts (adopt, refuse, own interrupted create recovered under both policies, concurrent occupant under both policies with a clean compensated journal, unrecorded document fail-closed, malformed ids with a reader control) and tests/integration/structured-mutation-io.integration.spec.ts (CLI and MCP).\n"
+  "2026-12-06T21:00:02.709Z","harness:claude-code","Review round on PR #1831 (Greptile and Codex), fixed: (1) a resumed or replayed batch now runs only under the controls its journal recorded: commitWorkspaceTransaction gained assertRecordedRecoveryData, run under the coordinator lock for every journal except a compensated attempt, and the item adapter refuses other createConflict or createCompensation values with transaction_plan_mismatch (details recorded and supplied); before, a retry without refuse adopted the items the strict batch refuses. (2) CLI and MCP dry runs pass createConflict, so --dry-run previews the refusal the commit makes. (3) A started create's rollback leaves another writer's item alone only when its stream opens with that writer's create. Specs: recorded batch controls block and the stream-opens-with-update case in create-ownership.spec.ts, dry-run parity in structured-mutation-io.integration.spec.ts; each fails at the PR's first commit 0b9cfb294. Deferred with owners: structured apply attribution for create and restore (pm-ze28j4), interrupted compensation delete (pm-eqlsg9)."
 learnings[1]{created_at,author,text}:
   "2026-12-06T19:12:13.832Z","harness:claude-code","A create opens its history stream exclusively, so the genesis entry is the authoritative creator of an identity: ownership proofs for create rows read the genesis, never the newest entry or the current document."
-files[11]{path,scope,note}:
+files[14]{path,scope,note}:
   src/cli/register-structured-mutation.ts,project,pm item mutate --create-conflict adopt|refuse
   src/core/item/id.ts,project,EXPLICIT_ITEM_ID_PATTERN shared by create and the transaction create step
+  src/mcp/server.ts,project,pm_mutate dry run passes createConflict
   src/mcp/tool-definitions.ts,project,pm_mutate createConflict
   src/sdk/cli-contracts/flag-contracts.ts,project,"--create-conflict flag contract"
   src/sdk/item-transaction.ts,project,Create step proves ownership from the genesis history entry; createConflict policy; disposition on every create outcome; an untouched foreign item is not compensated
   src/sdk/lifecycle/create.ts,project,create validates explicit ids with the shared EXPLICIT_ITEM_ID_PATTERN
+  src/sdk/lifecycle/structured-mutation-plan.ts,project,previewItemMutationDocument passes createConflict
   src/sdk/runtime.ts,project,PmClient.previewItemMutations accepts createConflict
   src/sdk/structured-mutations.ts,project,Shared createConflict control for the CLI and MCP adapters
+  src/sdk/workspace-transaction.ts,project,"assertRecordedRecoveryData: adapter check of recorded recovery data under the coordinator lock"
   tests/integration/structured-mutation-io.integration.spec.ts,project,CLI and MCP refusal under createConflict refuse and create dispositions in item mutate output
   tests/unit/sdk/structured-mutations.spec.ts,project,createConflict control validation
   tests/unit/sdk/transactions/create-ownership.spec.ts,project,"Adopt and refuse policies, own interrupted create recovered, concurrent occupant between inspection and apply, unrecorded document stays fail-closed"

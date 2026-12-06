@@ -858,8 +858,11 @@ the resolved plan is unchanged. `--create-compensation close|delete`,
 expose the transaction safety controls. Each create row's result reports a
 `disposition` (`applied`, `reapplied`, `recovered` or `adopted`);
 `--create-conflict refuse` stops the batch with `transaction_create_conflict`
-instead of adopting an existing item this batch did not create. The equivalent MCP
-surface is `pm_mutate`.
+instead of adopting an existing item this batch did not create, and `--dry-run`
+previews the same refusal. A journal records both controls: resuming or
+replaying it with other values refuses with `transaction_plan_mismatch`, so
+repeat `--create-conflict` and `--create-compensation` with the recorded values.
+The equivalent MCP surface is `pm_mutate`.
 
 Raw mutation `options` use command option types: write `estimatedMinutes: "45"`.
 Item documents may instead use numeric `estimated_minutes: 45`. A non-string

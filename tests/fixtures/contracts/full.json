@@ -29226,6 +29226,7 @@
       "owned_states": [],
       "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
       "sources": [
+        "sdk/item-transaction.ts",
         "sdk/workspace-transaction.ts"
       ],
       "stability": "provisional"

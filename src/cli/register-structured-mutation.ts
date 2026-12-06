@@ -138,7 +138,7 @@ async function runItemMutateAction(
     settings.author_default,
   );
   if (options.dryRun === true) {
-    const preview = await previewItemMutationDocument({ pmRoot, author, plan });
+    const preview = await previewItemMutationDocument({ pmRoot, author, plan, createConflict: controls.createConflict });
     printResult(
       {
         ...receipt,

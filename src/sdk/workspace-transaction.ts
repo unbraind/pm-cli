@@ -91,6 +91,14 @@ export interface CommitWorkspaceTransactionOptions {
   steps: readonly WorkspaceTransactionStep[];
   /** JSON plan retained for adapter-owned recovery; callers must not store secrets. */
   recoveryData?: WorkspaceTransactionJsonValue;
+  /**
+   * Adapter check of the recovery data an existing journal recorded. It runs
+   * under the coordinator lock before this call resumes, compensates or
+   * replays the journal; a compensated attempt starts afresh with this call's
+   * recovery data and is not checked. Throw to refuse controls that differ
+   * from the recorded ones, which leaves the journal unchanged.
+   */
+  assertRecordedRecoveryData?(recorded: WorkspaceTransactionJsonValue | undefined): void;
   /** Lock lifetime in seconds; size this above the longest expected attempt. */
   lockTtlSeconds?: number;
   /** Maximum time to wait for the transaction coordinator lock. */
@@ -713,6 +721,7 @@ export async function commitWorkspaceTransaction(
   try {
     const existing = await loadJournal(pmRoot, transactionId, stepIds);
     if (existing?.status === "abandoned" || existing?.abandonment !== undefined) throw retiredTransaction(existing);
+    if (existing !== undefined && existing.status !== "compensated") options.assertRecordedRecoveryData?.(existing.recoveryData);
     const recovered = existing !== undefined;
     if (existing?.status === "committed")
       return {
