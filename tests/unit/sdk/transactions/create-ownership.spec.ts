@@ -269,6 +269,45 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("refuses a re-apply that the store would resolve to another writer's tombstone under a changed prefix", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const batch = { transactionId: "peer-tombstone", createCompensation: "delete" as const, mutations: [{ op: "create", id: "pm-alpha", options: { title: "Alpha", type: "Task" } }] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations({ ...batch, onTransition: failAt("step_recorded") })).rejects.toThrow("Downstream fault");
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      await client.create({ id: "pm-alpha", title: "Peer item", type: "Task", author: "peer" });
+      await client.delete("task-pm-alpha", { force: true, author: "peer" });
+      const peerHistory = await readFile(historyPath(pmPath, "task-pm-alpha"), "utf8");
+      await expect(client.commitItemMutations(batch)).rejects.toMatchObject({ context: { code: "transaction_create_reserved", item_id: "pm-alpha" } });
+      expect(await readFile(historyPath(pmPath, "task-pm-alpha"), "utf8")).toBe(peerHistory);
+      for (const id of ["task-pm-alpha", "pm-alpha"]) await expect(client.get(id)).rejects.toThrow();
+    });
+  });
+
+  it("recovers an owned create when an ordinary write lands between inspection's history and item reads", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const batch = { transactionId: "read-race", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations({ ...batch, onTransition: (event) => {
+        if (event.transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      const historyRead = await import("../../../../src/sdk/history-read.js");
+      const read = historyRead.readHistoryEntries;
+      let raced = false;
+      vi.spyOn(historyRead, "readHistoryEntries").mockImplementation(async (...args) => {
+        const entries = await read(...args);
+        if (!raced && args[1] === "pm-alpha") {
+          raced = true;
+          await client.update("alpha", { title: "Peer edit", author: "peer" });
+        }
+        return entries;
+      });
+      expect(Object.values((await client.commitItemMutations(batch)).results)).toEqual([{ id: "pm-alpha", op: "create", disposition: "recovered" }]);
+      expect(raced).toBe(true);
+      expect((await client.get("alpha")).item.title).toBe("Peer edit");
+    });
+  });
+
   it("refuses to recover an owned create whose item history does not record", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });

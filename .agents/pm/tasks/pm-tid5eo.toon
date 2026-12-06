@@ -1,0 +1,20 @@
+id: pm-tid5eo
+title: "Run the hierarchy and cardinality checks on restored documents, including an item-batch re-apply"
+description: "Create and update run assertHierarchyMutationAllowed and assertNonHierarchyCardinalityMutationAllowed against the current graph before writing (src/sdk/lifecycle/create.ts), but restore (src/sdk/lifecycle/restore.ts) replays a historical version and writes it without either check. A restored parent link can therefore close a cycle or exceed a relationship cardinality that the graph gained after that version, for example: item A with parent B is deleted, B is then updated to use A as its parent with allowMissingParent, and restoring A commits the A-B cycle. pm validate detects such cycles afterwards, but the write is not refused. The item-batch create re-apply added by PR #1831 restores the step's own genesis through restore and inherits the gap; Codex found it in the fifth review round of that PR."
+type: Task
+status: open
+priority: 3
+tags[4]: "area:sdk",hardening,hierarchy,restore
+created_at: "2026-12-06T23:28:42.962Z"
+updated_at: "2026-12-06T23:28:42.962Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "Restore refuses a restored document whose parent or typed relationships would create a hierarchy cycle or exceed a cardinality against the current graph, with the same typed refusals create and update use, checked under the same lock; An item-batch create re-apply gets the same refusal before writing, and the batch compensates the rows it applied; Specs cover a restore that would close a parent cycle, a re-apply that would, and a restore whose links remain valid"
+parent: pm-o2kc
+risk: medium
+confidence: high
+expected_result: No restore or re-apply writes a hierarchy cycle or a cardinality violation that create and update would refuse.
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-8vul,related,"2026-12-06T23:28:42.962Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1829,discovered_from,"2026-12-06T23:28:42.962Z","harness:claude-code","cli:create:dep",detected
+body: ""

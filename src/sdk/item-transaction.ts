@@ -607,16 +607,18 @@ async function readOwnershipHistory(pmRoot: string, id: string): Promise<{ histo
 }
 
 /**
- * Run a proven write with its locked validator bound to the proven id and to
- * the spelling the store falls back to under the current prefix. A store write
- * resolves a vanished exact id to its prefixed spelling, so a target deleted
- * after its proof would otherwise let the write reach another item
- * unvalidated; bound to that spelling too, the other item's locked document
- * fails the same proof, since no other item can hold the proven state.
+ * Run a proven write that may land on the proven id alone. A store write
+ * resolves a vanished exact id, or a deleted one, to the spelling the current
+ * prefix gives it, so the write could otherwise reach another item outside the
+ * proof's scope. A scoped refusal on that spelling stops such a write under the
+ * other item's lock; judging the other item against the proof would not, since
+ * every tombstone hashes alike.
  */
-async function runWithProvenItemPrecondition<T>(condition: Parameters<typeof runWithItemMutationPrecondition>[0], write: () => Promise<T>): Promise<T> {
+async function runWithProvenItemPrecondition<T>(condition: Parameters<typeof runWithItemMutationPrecondition>[0], refusal: () => PmCliError, write: () => Promise<T>): Promise<T> {
   const fallback = normalizeItemId(condition.id, (await readSettings(condition.pmRoot)).id_prefix);
-  return runWithItemMutationPrecondition(condition, () => runWithItemMutationPrecondition({ pmRoot: condition.pmRoot, id: fallback, validate: condition.validate }, write));
+  const proven = () => runWithItemMutationPrecondition(condition, write);
+  if (fallback === condition.id) return proven();
+  return runWithItemMutationPrecondition({ pmRoot: condition.pmRoot, id: fallback, validate: () => { throw refusal(); } }, proven);
 }
 
 /** Idempotently restore an item to its captured pre-mutation version. */
@@ -761,6 +763,18 @@ async function resolveCreateIdentity(config: BulkMutationStepConfig, rawId: stri
   return spelledProof.owned ? { ...spelledProof, target: spelled } : { ...proof, target: id };
 }
 
+/**
+ * Read a create target for a decision that requires its item to be the state
+ * history records. History and item are read one after the other without the
+ * item lock, so an ordinary write that lands between the reads makes them
+ * disagree; only a second pair that still disagrees is an unrecorded state.
+ */
+async function readRecordedCreateTarget(config: BulkMutationStepConfig, rawId: string, stepId: string): ReturnType<typeof readCreateTarget> {
+  const first = await readCreateTarget(config, rawId, stepId);
+  if (first.snapshot === undefined || isRecordedItemState(first.snapshot, first.proof.history)) return first;
+  return readCreateTarget(config, rawId, stepId);
+}
+
 /** Locate the item at the identity a create row writes; an id create would refuse names no item. */
 async function readCreateTarget(config: BulkMutationStepConfig, rawId: string, stepId: string): Promise<{ id: string | undefined; proof: CreateHistoryProof; snapshot: LocatedItemSnapshot | undefined }> {
   const { target: id, ...proof } = await resolveCreateIdentity(config, rawId, stepId);
@@ -888,7 +902,7 @@ async function reapplyCompensatedCreate(config: BulkMutationStepConfig, id: stri
   const refuse = () => createReservedError(config, proof, stepId);
   // Inspection judged an earlier read; a writer that landed since is refused here and again under the lock.
   if (!isReappliableCompensatedCreate(config, proof, stepId)) throw refuse();
-  const restored = await runWithProvenItemPrecondition({ pmRoot: config.pmRoot, id, validate: (document) => assertOwnedUnderLock(document, refuse) }, () => restore(id, String(historyVersionOffset(history) + 1), {
+  const restored = await runWithProvenItemPrecondition({ pmRoot: config.pmRoot, id, validate: (document) => assertOwnedUnderLock(document, refuse) }, refuse, () => restore(id, String(historyVersionOffset(history) + 1), {
     author: config.author,
     message: bulkHistoryMarker(config.transactionId, stepId, "apply"),
   }, { pmRoot: config.pmRoot }));
@@ -921,7 +935,7 @@ function buildCreateStep(
     id: stepId,
     async inspect(): Promise<WorkspaceTransactionStepInspection> {
       // Judge the identity create will write: a raw id can name another item, for example under a changed prefix.
-      const { snapshot, proof } = await readCreateTarget(config, mutation.id, stepId);
+      const { snapshot, proof } = await readRecordedCreateTarget(config, mutation.id, stepId);
       if (snapshot === undefined) {
         // An absent id with history is either this step's own rolled-back creation, which apply re-applies,
         // or reserved: refuse before any step writes instead of failing inside a create that cannot succeed.
@@ -1005,9 +1019,10 @@ async function compensateCreatedItem(config: BulkMutationStepConfig, id: string,
   // A create refused because another writer took the id meanwhile wrote nothing, so it has nothing to undo (GH-1827).
   if (latestMarker === undefined && isUntouchedForeignItem(snapshot, history, applyMarker)) return;
   if (latestMarker === undefined || !history.every(entry => isTransactionHistoryEntry(entry, config.transactionId))) throw partialMutationError(config, snapshot.id, stepId);
+  const refusal = () => partialMutationError(config, snapshot.id, stepId);
   await runWithProvenItemPrecondition({ pmRoot: config.pmRoot, id: snapshot.id, validate: document => {
-    assertOwnedUnderLock(document, () => partialMutationError(config, snapshot.id, stepId));
-  }, compensation: ownedCompensation(config, id, stepId, config.createCompensation === "delete" ? "delete" : "close", true) }, async () => {
+    assertOwnedUnderLock(document, refusal);
+  }, compensation: ownedCompensation(config, id, stepId, config.createCompensation === "delete" ? "delete" : "close", true) }, refusal, async () => {
     const options = { force: true, author: config.author, message: compensationMarker };
     // Retire the item that was located and proven, never whatever the raw row id resolves to.
     if (config.createCompensation === "delete") await deleteItem(snapshot.id, options, { pmRoot: config.pmRoot });
