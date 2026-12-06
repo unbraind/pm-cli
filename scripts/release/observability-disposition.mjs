@@ -16,6 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  findObservabilityIssueIds,
   isObservabilityIssueId,
   parseObservabilityJoinPolicy,
   planObservabilityDispositions,
@@ -111,6 +112,11 @@ function requestFailureKind(error) {
   return /^[A-Za-z]{1,40}$/u.test(name) ? name : "Error";
 }
 
+/**
+ * Send one request. A lookup's answer is decoded and returned. An update's
+ * answer is not read: its status says whether Sentry accepted the change, and
+ * the read-back that follows is what verifies it.
+ */
 async function sentryRequest(sentry, url, method, body) {
   const route = `${method} ${new URL(url).pathname}`;
   // An async wrapper turns a synchronous throw into a rejection, so one handler reads both.
@@ -138,6 +144,7 @@ async function sentryRequest(sentry, url, method, body) {
   if (!response.ok) {
     throw new Error(`Sentry answered ${response.status} to ${route}`);
   }
+  if (body !== undefined) return undefined;
   // The parser's message quotes the body, which a proxy can fill with anything.
   const decoded = await response.json().then(
     (value) => ({ value }),
@@ -351,13 +358,11 @@ function refusalFor(row, context) {
 
 /**
  * True when a stored join field names the issue: through a join the reader
- * accepts, or, in a damaged field, anywhere in its text. The reader drops a
- * damaged entry, such as an id with a trailing space, and whatever that entry
- * was meant to say, the field still names the issue. The text match is wide on
- * purpose: a damaged field that may name the issue holds it open until the
- * field is repaired.
+ * accepts, or, in a damaged field, as a complete id anywhere in its text. The
+ * reader drops a damaged entry, such as an id with a trailing space, and
+ * whatever that entry was meant to say, the field still names the issue.
  */
-function namesIssue(field, row) {
+function namesIssue(field, row, system) {
   const read = readObservabilityIssueJoins(field);
   if (
     read.joins.some(
@@ -366,7 +371,12 @@ function namesIssue(field, row) {
   ) {
     return true;
   }
-  return read.errors.length > 0 && JSON.stringify(field).includes(row.issue_id);
+  return (
+    read.errors.length > 0 &&
+    findObservabilityIssueIds(system, JSON.stringify(field)).includes(
+      row.issue_id,
+    )
+  );
 }
 
 /**
@@ -376,7 +386,7 @@ function namesIssue(field, row) {
  * are read directly, not through the claim report: an open item whose field is
  * damaged claims nothing in a report, and still holds the issue open here.
  */
-function activeOwnerRefusal(row, tracker) {
+function activeOwnerRefusal(row, tracker, system) {
   const terminal = new Set(tracker.terminal_statuses);
   const owners = tracker.items
     .filter(
@@ -384,7 +394,7 @@ function activeOwnerRefusal(row, tracker) {
         // The item itself is judged by its own fresh read, with its own reason.
         item.id !== row.item_id &&
         !terminal.has(item.status) &&
-        namesIssue(item.observability_issues, row),
+        namesIssue(item.observability_issues, row, system),
     )
     .map((item) => item.id)
     .sort();
@@ -415,10 +425,16 @@ function isCompleted(status, tracker) {
 async function dispositionRow(row, context) {
   const refusal = refusalFor(row, context);
   if (refusal !== undefined) throw new Error(refusal);
+  const issueKey = JSON.stringify([row.system, row.issue_id]);
+  if (context.unverified.has(issueKey)) {
+    throw new Error(
+      `${row.system} issue ${row.issue_id} was not verified for another item earlier in this run, so it is not recorded here. Resolve that failure first, then run again`,
+    );
+  }
   // The plan is a snapshot. The tracker is read again for every issue, so an
   // item that was reopened since, this one or another owner, is seen.
   const tracker = await context.readTracker();
-  const owned = activeOwnerRefusal(row, tracker);
+  const owned = activeOwnerRefusal(row, tracker, context.system);
   if (owned !== undefined) throw new Error(owned);
   const current = readCurrentItem(context.writer, row.item_id);
   if (!isCompleted(current.status, tracker)) {
@@ -434,7 +450,15 @@ async function dispositionRow(row, context) {
     });
   // Throws before Sentry is touched when the join is gone or already handled.
   record("already_resolved");
-  const resolution = await dispositionIssue(context.sentry, row.issue_id);
+  // A failure here may have changed Sentry without verifying the change. The
+  // issue is then left alone for the rest of the run: another item joining it
+  // would otherwise find it resolved and record that.
+  const resolution = await dispositionIssue(context.sentry, row.issue_id).catch(
+    (error) => {
+      context.unverified.add(issueKey);
+      throw error;
+    },
+  );
   recordOnItem(context.writer, row, record(resolution), current.hash, resolution);
   return resolution;
 }
@@ -580,6 +604,8 @@ function applyContext(host, request, policy, tracker) {
     },
     readTracker: () => host.readTracker(host.repositoryRoot),
     now: host.now,
+    // Issues whose resolution failed in this run, by system and id.
+    unverified: new Set(),
   };
 }
 
@@ -609,10 +635,15 @@ export async function main(argv = process.argv.slice(2), options = {}) {
   const { args } = request;
   const mode = args.apply ? "apply" : "plan";
   // Every result goes through one place, where the token is removed: a stored
-  // join or a diagnostic could carry it as well as a caught failure.
+  // join or a diagnostic could carry it as well as a caught failure. JSON
+  // escapes a quote or a backslash, so that spelling of the token goes too.
+  const token = sentryToken(host.env);
   const print = (result) =>
     host.writeStdout(
-      withoutToken(renderResult(result, args.json), sentryToken(host.env)),
+      withoutToken(
+        withoutToken(renderResult(result, args.json), token),
+        JSON.stringify(token).slice(1, -1),
+      ),
     );
   const { policy, tracker, read_error: readError } = await readInputs(
     host,

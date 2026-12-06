@@ -1699,12 +1699,17 @@ function resolveAddFieldValueSchema(
   definition: unknown,
 ): RuntimeFieldValueSchema | undefined {
   if (definition === undefined) return undefined;
-  // A value is judged in its JSON form, the form the fields file stores, so a
-  // member that serializes differently than it reads is judged as stored.
+  // A value is judged in the JSON form the fields file stores, whether it came
+  // as text or as a value: a member that serializes differently than it reads,
+  // or a number JSON text can spell and JSON cannot store, is judged as stored.
   let given: unknown;
   try {
     given = JSON.parse(
-      typeof definition === "string" ? definition : JSON.stringify(definition),
+      JSON.stringify(
+        typeof definition === "string"
+          ? (JSON.parse(definition) as unknown)
+          : definition,
+      ),
     ) as unknown;
   } catch {
     throw new Error("Field value schema --definition must be valid JSON.");

@@ -233,7 +233,7 @@ each pending join it works in this order:
 
 1. It reads the tracker again and refuses an issue that an item still being
    worked joins too. A damaged join field counts when its text names the
-   issue anywhere, so repair that field first. Resolving it
+   complete issue id anywhere, so repair that field first. Resolving it
    would clear a blocker the tracker says is not fixed. Reconcile the joins
    first: remove the join from the completed item when its fix did not hold,
    or complete the other item.
@@ -250,13 +250,17 @@ each pending join it works in this order:
    in Sentry before running again: a run as it stands finds the issue resolved
    and records it as `already_resolved`. The same holds when the read-back
    itself fails: the failure says that Sentry accepted the resolution and that
-   it was not verified.
+   it was not verified. An issue that failed here is left alone for the rest of
+   the run, so another item that joins it does not find it resolved and record
+   that.
 5. It writes the disposition with `pm update --expect-hash`, to the tracker the
    plan was read from. A concurrent edit of the item refuses the write instead
    of being overwritten. It then reads the item once more: a successful exit
    is not the record, so the item must hold the disposition as it was sent.
 
-Run `--apply` as the last step before the merge. The evidence check needs the
+Run `--apply --item <id>` as the last step before the merge. `--item` limits
+the run to the joins of the item being merged; without it every pending join in
+the tracker is handled, including one whose fix is still on another branch. The evidence check needs the
 recorded disposition on the pull request, so the issue is resolved while the fix
 is still on a branch, and a cut that runs before the merge is no longer held by
 that issue. The resolution is bound to the next release: when a release without

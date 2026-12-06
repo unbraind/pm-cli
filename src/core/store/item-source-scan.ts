@@ -4,6 +4,7 @@
  * Judges every item source file against a schema without the listing caches,
  * so a schema that is only proposed can be judged before it is stored.
  */
+import { isUtf8 } from "node:buffer";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { getActiveExtensionRegistrations } from "../extensions/index.js";
@@ -38,7 +39,8 @@ function refusalReason(error: unknown): string {
 
 /**
  * Read every item source file of the given type folders and parse it under the
- * schema, as an ordinary read parses it. The files are read from disk: no
+ * schema, as the read of one item parses it: the bytes must be UTF-8 and the
+ * format version one this runtime supports. The files are read from disk: no
  * listing cache is consulted and nothing is persisted, so a schema that is only
  * proposed publishes nothing an ordinary read could be served afterwards.
  */
@@ -67,9 +69,11 @@ export async function scanItemSourceFiles(
       .sort();
     for (const file of itemFiles) {
       try {
-        const raw = await fs.readFile(path.join(pmRoot, folder, file), "utf8");
-        parseItemDocument(raw, {
+        const bytes = await fs.readFile(path.join(pmRoot, folder, file));
+        if (!isUtf8(bytes)) throw new Error("the file is not valid UTF-8");
+        parseItemDocument(bytes.toString("utf8"), {
           format: getItemFormatFromPath(file) as ItemFormat,
+          requireSupportedFormat: true,
           schema,
           extensionFieldNames,
         });

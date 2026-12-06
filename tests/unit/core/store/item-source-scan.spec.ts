@@ -1,4 +1,4 @@
-import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { scanItemSourceFiles } from "../../../../src/core/store/item-source-scan.js";
@@ -38,6 +38,21 @@ describe("item source scan (pm-23lmm5)", () => {
           { path: `tasks/${task}`, reason: "missing required schema field: owner_team" },
         ],
       });
+
+      // The read of one item refuses bytes that are not UTF-8 and a format this
+      // runtime does not know, so the scan refuses them too.
+      const source = await readFile(path.join(context.pmPath, "tasks", task as string));
+      await writeFile(path.join(context.pmPath, "tasks", "pm-bytes.toon"), Buffer.concat([source, Buffer.from([0xff])]));
+      await writeFile(
+        path.join(context.pmPath, "tasks", "pm-future.toon"),
+        `${source.toString("utf8").replace(/^pm_format_version: .*\n/mu, "")}pm_format_version: 99\n`,
+        "utf8",
+      );
+      const strict = await scanItemSourceFiles(context.pmPath, FOLDERS, schema);
+      expect(strict.failures.map((failure) => failure.path)).toEqual(["tasks/pm-bytes.toon", "tasks/pm-future.toon"]);
+      expect(strict.failures[0]?.reason).toBe("the file is not valid UTF-8");
+      expect(strict.failures[1]?.reason).toContain("format");
+      await Promise.all(["pm-bytes.toon", "pm-future.toon"].map((name) => rm(path.join(context.pmPath, "tasks", name))));
 
       // A file that is no item document is refused under any schema, with the reader's reason.
       await writeFile(path.join(context.pmPath, "tasks", "pm-broken.toon"), "id: pm-broken\ntitle: [unterminated\n", "utf8");

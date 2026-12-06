@@ -61,6 +61,8 @@ interface SentryIssue {
   rawBody?: string;
   /** Members the issue takes on once an update was accepted. */
   afterUpdate?: Partial<SentryIssue>;
+  /** Answer an accepted update with this text instead of JSON. */
+  updateRawBody?: string;
 }
 
 const json = (status: number, body: unknown) =>
@@ -95,6 +97,7 @@ function answerUpdate(issue: SentryIssue | undefined): Response {
   issue.statusDetails = issue.updatedDetails ?? { inNextRelease: true };
   // What the stand-in answers after the accepted update, for example a failing lookup.
   Object.assign(issue, issue.afterUpdate);
+  if (issue.updateRawBody !== undefined) return new Response(issue.updateRawBody, { status: 200 });
   return json(200, { status: issue.status });
 }
 
@@ -754,6 +757,8 @@ describe("scripts/release/observability-disposition", () => {
       [
         closed("pm-done", [{ system: "sentry", id: "PM-CLI-1" }]),
         { ...closed("pm-damaged", [{ system: "sentry", id: "PM-CLI-77 " }]), status: "open" },
+        // A longer id that merely starts with the issue's id is another issue.
+        { ...closed("pm-longer", [{ system: "sentry", id: "PM-CLI-10 " }]), status: "open" },
         { ...closed("pm-other", [{ system: "sentry", id: "PM-CLI-78" }]), status: "open" },
       ],
       { "PM-CLI-1": { id: "101" } },
@@ -820,6 +825,38 @@ describe("scripts/release/observability-disposition", () => {
     ]);
   });
 
+  it("leaves an issue alone for the rest of the run once its resolution was not verified", async () => {
+    // Two completed items join one issue, and Sentry resolves it without a release binding.
+    const items = [
+      closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }]),
+      closed("pm-b", [{ system: "sentry", id: "PM-CLI-1" }]),
+    ];
+    const result = await apply(items, { "PM-CLI-1": { id: "101", updatedDetails: {} } });
+    expect(result.code).toBe(1);
+    const [[first, firstReason], second] = reasons(result.stdout) as [[string, string], [string, string]];
+    expect(first).toBe("pm-a");
+    expect(firstReason).toContain("Sentry resolved PM-CLI-1 without binding it to a release");
+    // Without this, the second item would find the issue resolved and record it.
+    expect(second).toEqual([
+      "pm-b",
+      "sentry issue PM-CLI-1 was not verified for another item earlier in this run, so it is not recorded here. Resolve that failure first, then run again",
+    ]);
+    expect(result.calls.map((call) => call.method)).toEqual(["GET", "PUT", "GET"]);
+    expect(result.runPm.mock.calls.filter((call) => call[0][0] === "update")).toHaveLength(0);
+  });
+
+  it("verifies an accepted update by reading the issue back, whatever the update answered", async () => {
+    const result = await apply(
+      [closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }])],
+      { "PM-CLI-1": { id: "101", updateRawBody: "<html>accepted</html>" } },
+    );
+    expect(result.code).toBe(0);
+    expect(result.calls.map((call) => call.method)).toEqual(["GET", "PUT", "GET"]);
+    expect(JSON.parse(result.stdout).applied).toMatchObject([
+      { item_id: "pm-a", issue_id: "PM-CLI-1", resolution: "in_next_release" },
+    ]);
+  });
+
   it("reports an answer that is not JSON by its route, never by its body", async () => {
     const result = await apply(
       [closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }])],
@@ -872,6 +909,22 @@ describe("scripts/release/observability-disposition", () => {
     });
     expect(pasted.stdout).not.toContain("write-token");
     expect(JSON.parse(pasted.stdout).unreadable).toEqual([
+      { item_id: "pm-pasted", reason: "observability_issues[1] repeats sentry issue [token]" },
+    ]);
+    // JSON escapes a quote, so the token is removed in that spelling as well.
+    const quoted = 'zq"x\\wv';
+    const escaped = await run(["--json"], {
+      env: { SENTRY_AUTH_TOKEN: quoted },
+      readTracker: tracker([
+        closed("pm-pasted", [
+          { system: "sentry", id: quoted },
+          { system: "sentry", id: quoted },
+        ]),
+      ]),
+    });
+    expect(escaped.stdout).not.toContain("zq");
+    expect(escaped.stdout).not.toContain("wv");
+    expect(JSON.parse(escaped.stdout).unreadable).toEqual([
       { item_id: "pm-pasted", reason: "observability_issues[1] repeats sentry issue [token]" },
     ]);
     const asText = await run([], { readTracker: unreadableTracker });
@@ -1085,7 +1138,9 @@ describe("scripts/release/observability-disposition", () => {
         repositoryRoot: process.cwd(),
         fetchImpl,
       });
-      expect(JSON.parse(again.stdout)).toMatchObject({ pending: [], applied: [] });
+      // A run that could not read the tracker would also list nothing, and exit 1.
+      expect(again.code).toBe(0);
+      expect(JSON.parse(again.stdout)).toMatchObject({ ok: true, pending: [], applied: [] });
     });
   }, 60_000);
 });
