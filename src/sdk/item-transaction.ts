@@ -690,6 +690,24 @@ function isOwnApplyEntry(entry: HistoryEntry, applyMarker: string): boolean {
   return isStepMarkerMessage(entry.message, applyMarker) || entry.context?.item_transaction_step === applyMarker;
 }
 
+/**
+ * True when every entry starts from the state its predecessor produced. A
+ * store write that landed without its history event breaks this at the next
+ * recorded write, which starts from a state history never recorded.
+ */
+function isContinuousHistory(history: readonly HistoryEntry[]): boolean {
+  return history.every((entry, index) => index === 0 || entry.before_hash === history[index - 1]!.after_hash);
+}
+
+/**
+ * True when an item is the state its history last recorded and every entry
+ * chains to its predecessor: no write to it landed without its history event.
+ * A legacy item without history has nothing to contradict.
+ */
+function isRecordedItemState(snapshot: LocatedItemSnapshot, history: readonly HistoryEntry[]): boolean {
+  return history.length === 0 || (isContinuousHistory(history) && snapshot.itemHash === history.at(-1)!.after_hash);
+}
+
 /** True when a stream opens with this step's own create: create opens a stream exclusively, so its genesis names the creator. */
 function isOwnGenesis(history: readonly HistoryEntry[], applyMarker: string): boolean {
   const genesis = history[0];
@@ -705,6 +723,12 @@ function isOwnGenesis(history: readonly HistoryEntry[], applyMarker: string): bo
 async function createRowCanonicalId(pmRoot: string, id: string): Promise<string | undefined> {
   const canonical = normalizeItemId(id.trim(), (await readSettings(pmRoot)).id_prefix);
   return EXPLICIT_ITEM_ID_PATTERN.test(canonical) ? canonical : undefined;
+}
+
+/** Locate the item at the identity a create row writes; an id create would refuse names no item. */
+async function readCreateTarget(pmRoot: string, rawId: string): Promise<{ id: string | undefined; snapshot: LocatedItemSnapshot | undefined }> {
+  const id = await createRowCanonicalId(pmRoot, rawId);
+  return { id, snapshot: id === undefined ? undefined : await readItemSnapshot(pmRoot, id) };
 }
 
 /**
@@ -817,8 +841,9 @@ async function reapplyCompensatedCreate(config: BulkMutationStepConfig, id: stri
  * partial write that no disposition may claim.
  */
 function inspectExistingCreateTarget(config: BulkMutationStepConfig, snapshot: LocatedItemSnapshot, proof: CreateHistoryProof, stepId: string): WorkspaceTransactionStepInspection {
-  // The store holds an item its history records as deleted: a re-apply stopped between its item write and its history append.
-  if (proof.owned && proof.history.at(-1)?.op === "delete") throw partialMutationError(config, snapshot.id, stepId);
+  // The store holds an item its history records as deleted (a re-apply stopped between its item write and its history
+  // append), or a later write started from a state history never recorded: no disposition may claim it.
+  if (proof.owned && (proof.history.at(-1)?.op === "delete" || !isContinuousHistory(proof.history))) throw partialMutationError(config, snapshot.id, stepId);
   if (snapshot.closedAt !== undefined) assertCreateNotClosedByCompensation(config, snapshot, proof.history);
   if (proof.owned) return { state: "applied", result: { id: snapshot.id, op: "create", disposition: "recovered" } };
   if (config.createConflict === "refuse") throw createConflictError(config, snapshot.id, stepId);
@@ -834,8 +859,9 @@ function buildCreateStep(
   return {
     id: stepId,
     async inspect(): Promise<WorkspaceTransactionStepInspection> {
-      const snapshot = await readItemSnapshot(config.pmRoot, mutation.id);
-      const proof = await readCreateHistoryProof(config, snapshot?.id ?? await createRowCanonicalId(config.pmRoot, mutation.id), stepId);
+      // Judge the identity create will write: a raw id can name another item, for example under a changed prefix.
+      const { id, snapshot } = await readCreateTarget(config.pmRoot, mutation.id);
+      const proof = await readCreateHistoryProof(config, id, stepId);
       if (snapshot === undefined) {
         // An absent id with history is either this step's own rolled-back creation, which apply re-applies,
         // or reserved: refuse before any step writes instead of failing inside a create that cannot succeed.
@@ -866,10 +892,10 @@ function buildCreateStep(
           { pmRoot: config.pmRoot },
         );
       } catch (error: unknown) {
-        // Another writer took the id after inspection: a strict batch reports the same typed conflict inspection would.
-        if (config.createConflict === "refuse" && error instanceof PmCliError && ["item_already_exists", "item_identity_reserved"].includes(String(error.context?.code))) {
-          throw Object.assign(createConflictError(config, id!, stepId), { cause: error });
-        }
+        // Another writer changed the id after inspection: report the typed refusal inspection would have made.
+        const code = error instanceof PmCliError ? String(error.context?.code) : undefined;
+        if (code === "item_identity_reserved") throw Object.assign(createReservedError(config, await readCreateHistoryProof(config, id, stepId), stepId), { cause: error });
+        if (code === "item_already_exists" && config.createConflict === "refuse") throw Object.assign(createConflictError(config, id!, stepId), { cause: error });
         throw error;
       }
       const createdItem = created.item as Record<string, unknown>;
@@ -899,15 +925,20 @@ function isUntouchedForeignItem(snapshot: LocatedItemSnapshot, history: readonly
 
 /** Prove ownership and recheck the locked record before retiring a transaction-created item. */
 async function compensateCreatedItem(config: BulkMutationStepConfig, id: string, stepId: string): Promise<void> {
-  const snapshot = await readItemSnapshot(config.pmRoot, id);
-  if (snapshot === undefined || (config.createCompensation === "close" && snapshot.closedAt !== undefined)) return;
+  const { snapshot } = await readCreateTarget(config.pmRoot, id);
+  if (snapshot === undefined) return;
   const { history, assertOwnedUnderLock } = await readOwnershipHistory(config.pmRoot, snapshot.id);
+  // A closed item is already retired only when no write to it landed without its history event.
+  if (config.createCompensation === "close" && snapshot.closedAt !== undefined) {
+    if (!isRecordedItemState(snapshot, history)) throw partialMutationError(config, snapshot.id, stepId);
+    return;
+  }
   const applyMarker = bulkHistoryMarker(config.transactionId, stepId, "apply");
   const compensationMarker = bulkHistoryMarker(config.transactionId, stepId, "compensate");
   const latestMarker = history.filter(entry => isStepMarkerMessage(entry.message, applyMarker) || entry.message === compensationMarker).at(-1);
   if (latestMarker?.message === compensationMarker) {
     // Done only when the item is the state history last recorded: an item live after its compensation delete is an interrupted re-apply.
-    if (snapshot.itemHash !== history.at(-1)!.after_hash) throw partialMutationError(config, snapshot.id, stepId);
+    if (!isRecordedItemState(snapshot, history)) throw partialMutationError(config, snapshot.id, stepId);
     return;
   }
   // A create refused because another writer took the id meanwhile wrote nothing, so it has nothing to undo (GH-1827).
@@ -917,9 +948,10 @@ async function compensateCreatedItem(config: BulkMutationStepConfig, id: string,
     assertOwnedUnderLock(document, () => partialMutationError(config, snapshot.id, stepId));
   }, compensation: ownedCompensation(config, id, stepId, config.createCompensation === "delete" ? "delete" : "close", true) }, async () => {
     const options = { force: true, author: config.author, message: compensationMarker };
-    if (config.createCompensation === "delete") await deleteItem(id, options, { pmRoot: config.pmRoot });
+    // Retire the item that was located and proven, never whatever the raw row id resolves to.
+    if (config.createCompensation === "delete") await deleteItem(snapshot.id, options, { pmRoot: config.pmRoot });
     // A rollback close completes no work, so close validation (evidence, deferred fields) must not refuse it (GH-1713).
-    else await close(id, `Compensated: interrupted bulk transaction ${config.transactionId}`, { ...options, validateClose: "off" }, { pmRoot: config.pmRoot });
+    else await close(snapshot.id, `Compensated: interrupted bulk transaction ${config.transactionId}`, { ...options, validateClose: "off" }, { pmRoot: config.pmRoot });
   });
 }
 
@@ -1571,9 +1603,10 @@ async function stagePreviewTracker(sourceRoot: string, stagedRoot: string, regis
 }
 
 /** Validate ordered mutations using apply's coordinator in a disposable tracker, without source writes, journals or extension hooks other than the dry-run mutation guards. */
-export async function previewItemMutations(options: Pick<CommitItemMutationsOptions, "pmRoot" | "transactionId" | "author" | "mutations" | "createConflict">): Promise<ItemMutationPreviewValidation> {
+export async function previewItemMutations(options: Pick<CommitItemMutationsOptions, "pmRoot" | "transactionId" | "author" | "mutations" | "createCompensation" | "createConflict">): Promise<ItemMutationPreviewValidation> {
   const identity = validateWorkspaceTransactionIdentity(options);
   const mutations = snapshotBulkMutations(options.mutations);
+  const createCompensation = resolveCreateCompensation(options.createCompensation);
   const createConflict = resolveCreateConflict(options.createConflict);
   const registrations = getActiveExtensionRegistrations();
   // Guards judge the staged plan as dry runs with the commit's actor; every other hook stays suppressed.
@@ -1588,12 +1621,12 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
     const applied = new Set<number>();
     await runWithPreviewMutationGuards(guards, () => runWithActiveExtensions({ path: stagedRoot, noExtensions: true }, async () => {
       setActiveExtensionRegistrations(registrations);
-      const config: BulkMutationStepConfig = { ...identity, pmRoot: stagedRoot, createCompensation: "close", createConflict, uniqueIndex: createUniqueKeyIndex(stagedRoot) };
+      const config: BulkMutationStepConfig = { ...identity, pmRoot: stagedRoot, createCompensation, createConflict, uniqueIndex: createUniqueKeyIndex(stagedRoot) };
       const steps = mutations.map((mutation, index) => {
         const step = buildStepForMutation({ ...config, onCreateWarnings: (id, messages) => {
           if (messages.length > 0) warnings.push({ index, id, op: "create", warnings: messages });
         } }, mutation, index);
-        return {
+        const staged: WorkspaceTransactionStep = {
           ...step,
           inspect: () => validateMutationOperation(mutation, index, () => step.inspect()),
           prepareCompensation: () => validateMutationOperation(mutation, index, async () => step.prepareCompensation?.()),
@@ -1603,8 +1636,11 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
             return outcome;
           }),
         };
+        // The staged rollback keeps the ownership the commit's own step would have, so it writes the same attribution.
+        coordinatorOwnedSteps.set(staged, coordinatorOwnedSteps.get(step)!);
+        return staged;
       });
-      await commitWorkspaceTransaction({ ...identity, pmRoot: stagedRoot, steps, assertRecordedRecoveryData: (recorded) => assertRecordedItemControls(identity.transactionId, recorded, { createConflict }), onTransition: ({ transition }) => { if (transition === "committed") validated = true; } });
+      await commitWorkspaceTransaction({ ...identity, pmRoot: stagedRoot, steps, assertRecordedRecoveryData: (recorded) => assertRecordedItemControls(identity.transactionId, recorded, { createCompensation, createConflict }), onTransition: ({ transition }) => { if (transition === "committed") validated = true; } });
       if (validated) for (const [index, mutation] of mutations.entries()) {
         const item = (await runGet(mutation.id, { path: stagedRoot }, { full: true })).item;
         records.push({ index, id: String(item.id), op: mutation.op, execution: applied.has(index) ? "applied" : "adopted", item, commit_time_fields: previewClockFields(item) });
@@ -1627,12 +1663,11 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
 function assertRecordedItemControls(
   transactionId: string,
   recorded: WorkspaceTransactionJsonValue | undefined,
-  supplied: { createCompensation?: "close" | "delete"; createConflict: "adopt" | "refuse" },
+  supplied: { createCompensation: "close" | "delete"; createConflict: "adopt" | "refuse" },
 ): void {
   if (recorded === undefined) return;
   const controls = readItemRecoveryData(recorded);
-  if (controls !== undefined && controls.createConflict === supplied.createConflict &&
-    (supplied.createCompensation === undefined || controls.createCompensation === supplied.createCompensation)) return;
+  if (controls?.createConflict === supplied.createConflict && controls.createCompensation === supplied.createCompensation) return;
   const recordedControls = controls === undefined ? null : { createCompensation: controls.createCompensation, createConflict: controls.createConflict };
   throw new PmCliError(`Item transaction ${transactionId} was recorded with other item controls than this call supplies.`, EXIT_CODE.CONFLICT, {
     code: "transaction_plan_mismatch",
@@ -1644,6 +1679,13 @@ function assertRecordedItemControls(
       `Or retire it with client.itemTransactions.abandon(${JSON.stringify(transactionId)}, { reason }) before committing the changed plan under a new transaction id.`,
     ],
   });
+}
+
+/** Validate the create-compensation policy; a caller that names none keeps the historical close. */
+function resolveCreateCompensation(value: unknown): "close" | "delete" {
+  if (value === undefined) return "close";
+  if (value !== "close" && value !== "delete") throw new TypeError("Bulk item transaction createCompensation must be close or delete");
+  return value;
 }
 
 /** Validate the create-conflict policy; a journal or caller that names none keeps the historical adoption. */
@@ -1670,12 +1712,7 @@ export async function commitItemMutations(
 ): Promise<CommitItemMutationsResult> {
   const identity = validateWorkspaceTransactionIdentity(options);
   const mutations = snapshotBulkMutations(options.mutations);
-  const createCompensation = options.createCompensation ?? "close";
-  if (!["close", "delete"].includes(createCompensation)) {
-    throw new TypeError(
-      "Bulk item transaction createCompensation must be close or delete",
-    );
-  }
+  const createCompensation = resolveCreateCompensation(options.createCompensation);
   const createConflict = resolveCreateConflict(options.createConflict);
   const stepConfig: BulkMutationStepConfig = {
     ...identity,

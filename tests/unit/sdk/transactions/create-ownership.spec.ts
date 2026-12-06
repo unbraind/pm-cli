@@ -10,6 +10,7 @@ import {
   type BulkItemMutation,
   type WorkspaceTransactionTransitionContext,
 } from "../../../../src/sdk/index.js";
+import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -104,6 +105,56 @@ describe("transaction create ownership (GH-1827)", () => {
       expect((await client.get("raced")).item.title).toBe("Concurrent writer");
       await expect(client.get("first")).rejects.toThrow();
       expect((await readItemTransaction(pmPath, "race"))?.journal.status).toBe("compensated");
+    });
+  });
+
+  it.each(["adopt", "refuse"] as const)("reports a tombstone another writer leaves between inspection and apply as reserved under %s", async (createConflict) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
+      await injectBeforeApply(pmPath, "tombstone", "1-create-gone", async () => {
+        await client.create({ id: "gone", title: "Short-lived peer item", type: "Task", author: "peer" });
+        await client.delete("gone", { force: true, author: "peer" });
+      });
+      await expect(commitItemMutations({ pmRoot: pmPath, transactionId: "tombstone", author: "importer", createConflict, mutations: [
+        { op: "create", id: "gone", options: { title: "Imported", type: "Task" } },
+      ] })).rejects.toMatchObject({ context: { code: "transaction_create_reserved", item_id: "pm-gone", details: { created_by_step: false, disposition: "successor_id_required" } } });
+      expect((await readItemTransaction(pmPath, "tombstone"))?.journal.status).toBe("compensated");
+    });
+  });
+
+  it("propagates a create failure that is not a typed refusal unchanged under either policy", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const fsUtils = await import("../../../../src/core/fs/fs-utils.js");
+      const write = fsUtils.writeFileAtomic;
+      vi.spyOn(fsUtils, "writeFileAtomic").mockImplementation(async (...args) => {
+        if (String(args[0]).endsWith(path.join("tasks", "pm-disk.toon"))) throw new Error("Disk full");
+        return write(...args);
+      });
+      for (const createConflict of ["adopt", "refuse"] as const) {
+        await expect(commitItemMutations({ pmRoot: pmPath, transactionId: `disk-${createConflict}`, author: "importer", createConflict, mutations: [
+          { op: "create", id: "disk", options: { title: "Disk", type: "Task" } },
+        ] })).rejects.toThrow("Disk full");
+        expect((await readItemTransaction(pmPath, `disk-${createConflict}`))?.journal.status).toBe("compensated");
+      }
+    });
+  });
+
+  it("creates and rolls back the identity create writes when a raw id names another item under a changed prefix", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
+      for (const id of ["alpha", "beta"]) await client.create({ id, title: `Old prefix ${id}`, type: "Task", author: "peer" });
+      const peerHistory = await readFile(historyPath(pmPath, "pm-beta"), "utf8");
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      const created = await commitItemMutations({ pmRoot: pmPath, transactionId: "prefixed", author: "importer", createConflict: "refuse", mutations: [
+        { op: "create", id: "pm-alpha", options: { title: "New alpha", type: "Task" } },
+      ] });
+      expect(Object.values(created.results)).toEqual([{ id: "task-pm-alpha", op: "create", disposition: "applied" }]);
+      await expect(commitItemMutations({ pmRoot: pmPath, transactionId: "prefixed-fault", author: "importer", mutations: [
+        { op: "create", id: "pm-beta", options: { title: "New beta", type: "Task" } },
+      ], onTransition: failAt("step_recorded") })).rejects.toThrow("Downstream fault");
+      expect((await client.get("task-pm-beta")).item.status).toBe("closed");
+      expect((await client.get("pm-beta")).item).toMatchObject({ title: "Old prefix beta", status: "open" });
+      expect(await readFile(historyPath(pmPath, "pm-beta"), "utf8")).toBe(peerHistory);
     });
   });
 
@@ -217,6 +268,70 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
       expect((await client.get("alpha")).item.title).toBe("Alpha");
       expect(await readFile(historyPath(pmPath, "pm-alpha"), "utf8")).toBe(compensated);
       expect((await client.itemTransactions.status("delete-retry"))?.journal.status).toBe("compensating");
+    });
+  });
+
+  /** Compensate a first attempt by delete, then re-apply under `retry` and stop after the item write, before its restore entry. */
+  async function interruptReapply(pmPath: string, client: PmClient, retry: ReturnType<typeof plan>): Promise<string> {
+    await expect(client.commitItemMutations({ ...plan(), onTransition: failAt("step_recorded") })).rejects.toThrow("Downstream fault");
+    const compensated = await readFile(historyPath(pmPath, "pm-alpha"), "utf8");
+    await expect(client.commitItemMutations({ ...retry, onTransition: async (event) => {
+      if (event.transition === "step_applied" && event.stepId?.startsWith("1-create-alpha") === true) {
+        await writeFile(historyPath(pmPath, "pm-alpha"), compensated);
+        throw new WorkspaceTransactionInterruptedError("Crash");
+      }
+    } })).rejects.toThrow("Crash");
+    return compensated;
+  }
+
+  it.each(["resume", "abandon"] as const)("refuses to %s a re-apply interrupted before its history append and edited afterwards", async (action) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await interruptReapply(pmPath, client, plan());
+      // The peer's update starts from the unrecorded live state, so the chain no longer ends in the tombstone.
+      await client.update("alpha", { title: "Peer edit" }, );
+      const edited = await readFile(historyPath(pmPath, "pm-alpha"), "utf8");
+      if (action === "resume") await expect(client.commitItemMutations(plan())).rejects.toThrow(/cannot safely compensate incomplete step 1-create-alpha-/u);
+      else await expect(client.itemTransactions.abandon("delete-retry", { reason: "Re-plan" })).rejects.toMatchObject({ context: { code: "transaction_partial_mutation", item_id: "pm-alpha" } });
+      expect(await readFile(historyPath(pmPath, "pm-alpha"), "utf8")).toBe(edited);
+      expect((await client.itemTransactions.status("delete-retry"))?.journal.status).toBe("compensating");
+    });
+  });
+
+  it("refuses to treat a closed item as rolled back while history does not record its state", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const closedRows = plan().mutations.map((row, index) => index === 0 ? { ...row, options: { ...row.options, status: "closed" } } : row) as BulkItemMutation[];
+      const first = { ...plan(), mutations: closedRows };
+      // The retry runs under close compensation, which a fully compensated attempt may change.
+      await expect(client.commitItemMutations({ ...first, onTransition: failAt("step_recorded") })).rejects.toThrow("Downstream fault");
+      const compensated = await readFile(historyPath(pmPath, "pm-alpha"), "utf8");
+      await expect(client.commitItemMutations({ ...first, createCompensation: "close", onTransition: async (event) => {
+        if (event.transition === "step_applied" && event.stepId?.startsWith("1-create-alpha") === true) {
+          await writeFile(historyPath(pmPath, "pm-alpha"), compensated);
+          throw new WorkspaceTransactionInterruptedError("Crash");
+        }
+      } })).rejects.toThrow("Crash");
+      expect((await client.get("alpha")).item.status).toBe("closed");
+      await expect(client.itemTransactions.abandon("delete-retry", { reason: "Re-plan" })).rejects.toMatchObject({ context: { code: "transaction_partial_mutation", item_id: "pm-alpha" } });
+      expect((await client.itemTransactions.status("delete-retry"))?.journal.status).toBe("compensating");
+    });
+  });
+
+  it("previews recovery of an interrupted delete-compensated batch under its recorded policy, with the commit's attribution", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await expect(client.commitItemMutations({ ...plan(), onTransition: async (event) => {
+        if (event.transition === "step_recorded" && event.stepId?.startsWith("2-") === true) throw new Error("Fault");
+        if (event.transition === "compensating") throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      expect((await client.itemTransactions.status("delete-retry"))?.journal.status).toBe("compensating");
+      const preview = { pmRoot: pmPath, author: "importer", transactionId: "delete-retry", mutations: plan().mutations };
+      await expect(previewItemMutations(preview)).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch", details: { recorded: { createCompensation: "delete" } } } });
+      const staged = await previewItemMutations({ ...preview, createCompensation: "delete" });
+      expect(staged.records.map((record) => record.execution)).toEqual(["applied", "applied"]);
+      const committed = await client.commitItemMutations(plan());
+      expect(Object.values(committed.results).map((result) => (result as { disposition?: string }).disposition)).toEqual(["reapplied", "reapplied"]);
     });
   });
 

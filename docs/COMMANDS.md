@@ -856,10 +856,13 @@ edits change a derived id; pass the original id explicitly to replay them when
 the resolved plan is unchanged. `--create-compensation close|delete`,
 `--create-conflict adopt|refuse`, `--lock-ttl-seconds`, and `--lock-wait-ms`
 expose the transaction safety controls. Each create row's result reports a
-`disposition` (`applied`, `reapplied`, `recovered` or `adopted`);
+`disposition` (`applied`, `reapplied`, `recovered` or `adopted`), except in a
+replay of a batch committed before dispositions existed, which returns its
+stored results unchanged;
 `--create-conflict refuse` stops the batch with `transaction_create_conflict`
 instead of adopting an existing item this batch did not create, and `--dry-run`
-previews the same refusal. A journal records both controls: resuming or
+previews the same refusal and recovers an interrupted journal under the
+recorded `--create-compensation`. A journal records both controls: resuming or
 replaying it with other values refuses with `transaction_plan_mismatch`, so
 repeat `--create-conflict` and `--create-compensation` with the recorded values.
 The equivalent MCP surface is `pm_mutate`.

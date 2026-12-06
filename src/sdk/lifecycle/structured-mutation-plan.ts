@@ -42,11 +42,13 @@ export async function previewItemMutationDocument(options: {
   author: string;
   /** SDK-resolved document with its transaction identity and ordered rows. */
   plan: PlannedItemMutationDocument;
+  /** The create-compensation policy the commit would run under, so a dry run recovers an interrupted journal the same way. */
+  createCompensation?: "close" | "delete";
   /** The create-conflict policy the commit would run under, so a dry run previews the same refusals. */
   createConflict?: "adopt" | "refuse";
 }): Promise<{ validation: ItemMutationPreviewValidation; rows: ResolvedItemMutationRow[] }> {
   const { plan } = options;
-  const validation = await previewItemMutations({ pmRoot: options.pmRoot, author: options.author, transactionId: plan.transaction_id, mutations: plan.mutations, createConflict: options.createConflict });
+  const validation = await previewItemMutations({ pmRoot: options.pmRoot, author: options.author, transactionId: plan.transaction_id, mutations: plan.mutations, createCompensation: options.createCompensation, createConflict: options.createConflict });
   const warnings = new Map(validation.warnings.map((entry) => [entry.index, entry.warnings]));
   const rows = plan.rows.map((row) => {
     const projected = { ...row };

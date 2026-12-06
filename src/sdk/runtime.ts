@@ -809,7 +809,9 @@ export class PmClient {
   /**
    * Inspect or explicitly retire this host's interrupted item transactions.
    * `match` compares a candidate batch with the retained typed plan and returns
-   * the candidate's rows in the recorded order when only their order differs.
+   * the candidate's rows in the recorded order when only their order differs;
+   * commit them with the plan's recorded `createCompensation` and
+   * `createConflict`, since a resume under other controls is refused.
    * Supersession retires the old id before a separately planned commit.
    */
   get itemTransactions(): {

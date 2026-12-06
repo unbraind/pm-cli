@@ -99,6 +99,17 @@ describe("typed item-batch replay plan (GH-1828)", () => {
     });
   });
 
+  it("withholds the plan for a retained create row without an options object", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const untyped = [{ op: "create", id: "bare" }] as unknown as BulkItemMutation[];
+      await expect(client.commitItemMutations({ transactionId: "bare", mutations: untyped, onTransition: interruptAt("prepared") })).rejects.toThrow("Crash");
+      const status = await client.itemTransactions.status("bare");
+      expect(status?.journal.status).toBe("applying");
+      expect(status?.plan).toBeUndefined();
+    });
+  });
+
   it.each<[string, (data: Record<string, unknown>) => void, "adopt" | undefined]>([
     ["a journal recorded before createConflict existed", (data) => { delete data.createConflict; }, "adopt"],
     ["a foreign plan kind", (data) => { data.kind = "vcs-merge-v1"; }, undefined],

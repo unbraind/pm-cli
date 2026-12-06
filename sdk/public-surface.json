@@ -3709,6 +3709,14 @@
       ],
       "package_version": "2026.12.6",
       "reason": "Additive optional assertRecordedRecoveryData on CommitWorkspaceTransactionOptions and optional createConflict on previewItemMutationDocument (GH-1827 review)"
+    },
+    {
+      "changes": [
+        "signature ./sdk:previewItemMutationDocument",
+        "signature ./sdk:previewItemMutations"
+      ],
+      "package_version": "2026.12.6",
+      "reason": "Additive optional createCompensation on previewItemMutations and previewItemMutationDocument so dry runs recover under the recorded policy (GH-1829 review)"
     }
   ],
   "entrypoints": {
@@ -17525,13 +17533,13 @@
           "classification": "advanced_export",
           "kind": "function",
           "name": "previewItemMutationDocument",
-          "signature": "(options: { pmRoot: string; author: string; plan: PlannedItemMutationDocument; createConflict?: \"adopt\" | \"refuse\"; }) => Promise<{ validation: ItemMutationPreviewValidation; rows: ResolvedItemMutationRow[]; }> | calls: (options: { pmRoot: string; author: string; plan: PlannedItemMutationDocument; createConflict?: \"adopt\" | \"refuse\"; }) => Promise<{ validation: ItemMutationPreviewValidation; rows: ResolvedItemMutationRow[]; }>"
+          "signature": "(options: { pmRoot: string; author: string; plan: PlannedItemMutationDocument; createCompensation?: \"close\" | \"delete\"; createConflict?: \"adopt\" | \"refuse\"; }) => Promise<{ validation: ItemMutationPreviewValidation; rows: ResolvedItemMutationRow[]; }> | calls: (options: { pmRoot: string; author: string; plan: PlannedItemMutationDocument; createCompensation?: \"close\" | \"delete\"; createConflict?: \"adopt\" | \"refuse\"; }) => Promise<{ validation: ItemMutationPreviewValidation; rows: ResolvedItemMutationRow[]; }>"
         },
         {
           "classification": "advanced_export",
           "kind": "function",
           "name": "previewItemMutations",
-          "signature": "(options: Pick<CommitItemMutationsOptions, \"author\" | \"createConflict\" | \"mutations\" | \"pmRoot\" | \"transactionId\">) => Promise<ItemMutationPreviewValidation> | calls: (options: Pick<CommitItemMutationsOptions, \"pmRoot\" | \"transactionId\" | \"author\" | \"mutations\" | \"createConflict\">) => Promise<ItemMutationPreviewValidation>"
+          "signature": "(options: Pick<CommitItemMutationsOptions, \"author\" | \"createCompensation\" | \"createConflict\" | \"mutations\" | \"pmRoot\" | \"transactionId\">) => Promise<ItemMutationPreviewValidation> | calls: (options: Pick<CommitItemMutationsOptions, \"pmRoot\" | \"transactionId\" | \"author\" | \"mutations\" | \"createCompensation\" | \"createConflict\">) => Promise<ItemMutationPreviewValidation>"
         },
         {
           "classification": "supported",

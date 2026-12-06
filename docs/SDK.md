@@ -2337,23 +2337,37 @@ Tracked by
 [pm-gh1828](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/features/pm-gh1828.toon)
 (tracker records excluded from npm). A create opens its item's history stream
 exclusively, and the transaction writes its step marker into that first entry,
-so history names the writer that created an id. Every create outcome carries a
-`disposition`:
+so history names the writer that created an id. The marker is read from that
+entry's message, and an ordinary create can store any message: a create that
+deliberately copies a step's marker (its transaction id and payload-bound step
+id) is indistinguishable from the step's own until creation attribution is
+coordinator-only, tracked by
+[pm-ze28j4](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-ze28j4.toon).
+Every create outcome of a batch committed with this release carries a
+`disposition`; replaying a batch committed before it returns the stored
+results, which have none:
 
 | Disposition | Meaning |
 | --- | --- |
 | `applied` | This attempt created the item. |
 | `reapplied` | This attempt restored the step's own creation after its delete compensation. |
-| `recovered` | History proves this transaction step created the item before this attempt. |
+| `recovered` | The stream's first entry is a create carrying this step's apply marker, written before this attempt. |
 | `adopted` | An existing item that no history ties to the step was accepted (`createConflict: "adopt"`). |
 
 `createConflict` decides what a create row does with an existing item it did
 not create. `adopt` (the default) accepts it without writing and reports
-`adopted`. `refuse` stops the batch with `transaction_create_conflict` before
-any row writes, including when another writer takes the id between inspection
-and the create; the existing item and its history stay byte-identical and the
-journal ends `compensated`. `previewItemMutations` accepts the same option,
-and the CLI and MCP dry runs pass it through.
+`adopted`. `refuse` stops the batch with `transaction_create_conflict`. An
+occupant found during inspection stops it before any row writes. An occupant
+that another writer creates after inspection refuses that row's create; rows
+the batch already applied are compensated, and their history stays. Either
+way the occupant and its history stay byte-identical and the journal ends
+`compensated`. `previewItemMutations` accepts the same option and
+`createCompensation`, and the CLI and MCP dry runs pass both through, so a dry
+run refuses what the commit refuses and recovers an interrupted journal by its
+recorded policy. A create row always judges the identity create will write:
+its id normalized under the current prefix, not whatever the raw id resolves
+to. When another writer creates and deletes the id between inspection and the
+create, the row refuses with `transaction_create_reserved` under either policy.
 
 The journal records `createConflict` and `createCompensation` with its rows.
 Resuming, compensating or replaying a journal under other values refuses with
@@ -2369,7 +2383,12 @@ Ownership is decided only from positive proof. A started create whose id
 another writer took is left alone during rollback only when that stream opens
 with the other writer's `create`, carries no entry of this step, and ends in
 the state the item holds; a stream that opens with anything else proves no
-origin, and the rollback fails closed with `transaction_partial_mutation`.
+origin, and the rollback fails closed with `transaction_partial_mutation`. The
+same refusal applies whenever history does not record the item's state: the
+item differs from the newest entry's state, or an entry starts from a state its
+predecessor did not produce, which is what a later write leaves after a store
+write that landed without its history event. Such an item is never reported
+`recovered` and never treated as already rolled back, closed or not.
 
 After a delete compensation the id's history stays as a tombstone, so a plain
 create can never reuse it. An exact retry re-applies the create instead: when
@@ -2408,11 +2427,16 @@ recorded order, ready to commit under the same id, or `mismatch` with
 `different_rows` or `no_plan`:
 
 ```ts
+const status = await client.itemTransactions.status("sync-42");
 const match = await client.itemTransactions.match("sync-42", refetched);
-if (match.kind !== "mismatch") {
-  await client.commitItemMutations({ transactionId: "sync-42", mutations: match.mutations });
+if (match.kind !== "mismatch" && status?.plan !== undefined) {
+  const { createCompensation, createConflict } = status.plan;
+  await client.commitItemMutations({ transactionId: "sync-42", mutations: match.mutations, createCompensation, createConflict });
 }
 ```
+
+Pass the recorded controls with the matched rows: a resume under other
+controls refuses with `transaction_plan_mismatch`.
 
 Every write an owned compensation makes (the create's close or delete, and an
 update's restore) records `context.transaction_compensation` with the
