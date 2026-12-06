@@ -867,7 +867,7 @@ underscore, hyphen, and space spellings through the resolved status registry.
 
 Custom runtime fields add typed flags to `pm create`/`pm update` (and optionally `list`/`search`/`context`) and persist their values into item metadata. They are the most powerful customization primitive: a field defined here becomes a first-class `--flag` with validation, completions, and `--help` text, with no code changes.
 
-> The preferred way to add a field is the CLI — `pm schema add-field` writes a well-formed entry for you and validates collisions. Hand-authoring `schema/fields.json` (below) is equivalent and useful for bulk edits or version-controlled review.
+> Add a field with the CLI: `pm schema add-field` writes a well-formed entry, validates collisions, takes the value schema through `--definition <json>`, and records the change in the workspace history. The file shape below is what it writes. In a workspace whose history already records the registry, a hand edit of `schema/fields.json` reads as workspace history drift and the next audited schema write is refused, so make the change through the command. One member is outside the command: it has no option for `metadata_key`. It keeps a stored `metadata_key` across a re-run and cannot set or change one. The deprecated `front_matter_key`, which the reader uses when `metadata_key` is absent, is kept the same way. Running `add-field` again for an existing key replaces the entry and does not edit it: every option left out returns to its default, the type to `string`, the commands to `create,update`, a requirement or alias to unset. Only the value schema is kept when `--definition` is left out. Repeat every option the field must keep.
 
 Fields live in `.agents/pm/schema/fields.json` with the shape `{ "fields": [RuntimeFieldDefinition...] }`:
 
@@ -905,7 +905,7 @@ Fields live in `.agents/pm/schema/fields.json` with the shape `{ "fields": [Runt
 - `cli_flag` — the long flag name (rendered as `--<cli_flag>`). Defaults to a normalized form of `key`.
 - `cli_aliases` — additional flag spellings; duplicates of `cli_flag` are ignored.
 - `commands` — which commands expose the flag. Defaults to `["create", "update"]`.
-- `required` — value must be present on every accepted mutation.
+- `required` — value must be present on every accepted mutation, and on every read: an item that lacks it is refused by the item reader. `pm schema add-field --required` is therefore refused while an existing item lacks the value (with `required_types`, an item of one of those types); register the field without `--required` and with `update` among its commands, set the values, then run it again with the options the field is to keep and `--required`.
 - `required_on_create` — value must be present on `pm create` (but not on later updates).
 - `allow_unset` — when `true` (default), the field can be cleared; when `false`, an explicit unset is rejected.
 - `required_types` — narrows `required`/`required_on_create` to only the listed item types.

@@ -833,7 +833,7 @@ ${renderZshArgumentSpecs(ATTEST_INVOCATIONS.map((flag) => `'${flag.flag}[${flag.
           fi
           _arguments \\
             '1:subcommand:(${SCHEMA_SUBCOMMAND_CHOICES})' \\
-            '--definition[Policy definition or proposed fields JSON]:json' \\
+            '--definition[Policy, proposed fields, or add-field value schema JSON]:json' \\
             '--policy[Approval policy id]:id' \\
             '--message[History rationale]:text' \\
             '--dry-run[Preview schema changes]' \\

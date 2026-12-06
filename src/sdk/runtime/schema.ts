@@ -138,6 +138,12 @@ function runMcpSchemaAddFieldAction(
         requiredTypesSource === undefined
           ? undefined
           : readStringArray(requiredTypesSource),
+      // A supplied null is passed on, so the SDK refuses it as it does for a
+      // direct call. Only an absent argument falls back to the option.
+      definition:
+        ctx.args.definition === undefined
+          ? ctx.options.definition
+          : ctx.args.definition,
       author,
       force,
     },

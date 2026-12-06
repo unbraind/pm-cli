@@ -187,6 +187,136 @@ pm schema add-field gate_evidence \
 
 The evidence epoch lets an adopting project ratchet new closures immediately while backfilling historical items deliberately. A valid `completed_at` is authoritative, `closed_at` is the compatibility fallback, and timestamp-less items created after the epoch fail closed; timestamp-less items created before the epoch remain explicitly grandfathered. Reports keep historical escape-class and disposition counts visible even before those older items become closure blockers.
 
+## Observability Issue Joins
+
+A release gate that reads unresolved issues from an observability system keeps
+blocking until someone resolves the issue there, whatever the tracker says. The
+join makes the two records answer for each other ([pm-23lmm5](../.agents/pm/issues/pm-23lmm5.toon)).
+
+An item names the issues it owns in the `observability_issues` field. Each entry
+carries a `system` and an `id`, and a `disposition` once the issue was handled:
+
+```bash
+pm schema add-field observability_issues \
+  --type array \
+  --commands create,update \
+  --description "Observability issues this item owns" \
+  --definition '{"type":"array","min_items":1,"items":{"type":"object","required":["system","id"],"additional_properties":false,"properties":{"system":{"type":"string","min_length":1},"id":{"type":"string","min_length":1},"disposition":{"type":"object","required":["status","resolution","recorded_at"],"additional_properties":false,"properties":{"status":{"type":"string","enum":["resolved"]},"resolution":{"type":"string","enum":["in_next_release","already_resolved"]},"recorded_at":{"type":"string","format":"date-time"}}}}}}'
+pm update <id> --observability-issues '[{"system":"sentry","id":"PM-CLI-42"}]'
+```
+
+[config/observability-join-policy.json](../config/observability-join-policy.json)
+declares the systems (an id and the prefix its issue ids start with) and the
+epoch of the title rule. The SDK judges a complete item population with
+`evaluateObservabilityJoinEvidence`, and the defect evidence gate runs it with
+the evidence scope as the `observability_joins` check:
+
+| Finding | Meaning |
+| --- | --- |
+| `missing_disposition` | A completed item joins an issue and records no disposition for it. |
+| `canceled_join` | A canceled item still joins an issue without a disposition. Dropped work answers for no issue: remove the join or move it to the item that owns the issue. |
+| `missing_join` | An item created or completed from the epoch names an issue id in its title and does not join it. A canceled item is exempt. An item in a terminal status that records no completion time is placed by its creation alone. |
+| `invalid_join` | A stored entry is not the declared shape, or lists one issue twice. |
+| `unknown_system` | An entry names a system the policy does not declare. |
+| `invalid_issue_id` | An id is not the system prefix followed by upper-case letters and digits. |
+
+Record the disposition after closing the item:
+
+```bash
+node scripts/release/observability-disposition.mjs                        # list what is pending
+node scripts/release/observability-disposition.mjs --apply --item <id>    # resolve and record the joins of one item
+```
+
+`--apply` needs `SENTRY_PERSONAL_ADMIN_TOKEN` or `SENTRY_AUTH_TOKEN` with
+`event:write`, and `SENTRY_URL` when the organization is not on `sentry.io`. For
+each pending join it works in this order:
+
+1. It reads the tracker again and refuses an issue that an item still being
+   worked joins too. A damaged join field counts when its text names the
+   complete issue id anywhere, so repair that field first. Resolving it
+   would clear a blocker the tracker says is not fixed. Reconcile the joins
+   first: reopen the completed item when its fix did not hold, or complete the
+   other item. When the completed item was joined to the wrong issue, correct
+   the join, and its title if the title names the id, because a title that
+   names an id the item does not join is the finding `missing_join`.
+2. It reads the item as it is now through `pm get`, with its status and its
+   revision. An item that cannot be read, that was reopened or canceled since
+   the listing, or whose join is gone or already handled, never reaches Sentry.
+3. It looks the short id up. An issue of another project is refused. So is an
+   answer that carries a different short id: Sentry answers a merged issue with
+   the surviving one, and that issue must not be resolved for the id the item
+   joins.
+4. It resolves the issue for the next release and reads it back. A resolution
+   Sentry did not bind to a release is a failure, because an event from a newer
+   release would then not reopen the issue. Bind the resolution to a release
+   in Sentry before running again: a run as it stands finds the issue resolved
+   and records it as `already_resolved`. The same holds when the read-back
+   itself fails: the failure says that Sentry accepted the resolution and that
+   it was not verified. An issue that failed here is left alone for the rest of
+   the run, so another item that joins it does not find it resolved and record
+   that.
+5. It writes the disposition with `pm update --expect-hash`, to the tracker the
+   plan was read from. A concurrent edit of the item refuses the write instead
+   of being overwritten. It then reads the item once more: a successful exit
+   is not the record, so the item must hold the disposition as it was sent.
+
+Run `--apply --item <id>` as the last step before the merge. `--item` limits
+the run to the joins of the item being merged; without it every pending join in
+the tracker is handled, including one whose fix is still on another branch. The evidence check needs the
+recorded disposition on the pull request, so the issue is resolved while the fix
+is still on a branch, and a cut that runs before the merge is no longer held by
+that issue. The resolution is bound to the next release: when a release without
+the fix reports the issue again, it reopens and the next cut is blocked and
+names the claiming item. Binding the resolution to the release candidate that
+contains the fix is tracked as pm-q5p6mp.
+
+An issue Sentry already holds as resolved is recorded as `already_resolved` and
+left untouched. Each join is handled on its own, one failure does not stop the
+others, and any failure exits 1. When Sentry changed and the item write failed,
+the failure says so, and a second run records the issue as `already_resolved`.
+
+The command does not disposition a canceled item: nothing was fixed, so its
+issue stays open. The status is the one read in step 2. An item that is
+canceled or reopened while the request to Sentry is under way is not seen: the
+issue is then resolved, the guarded write refuses, and the run fails and says
+that Sentry changed. Nothing is reverted. The evidence check then reports the
+join of a canceled item as `canceled_join`, and a resolved issue that fires in
+a newer release reopens by itself. The same window holds for the other
+checks: an item that joins the issue during the request is not seen as an
+owner, and an issue merged into another one during the request is resolved as
+the surviving issue, which the read-back reports as a different short id.
+
+It passes `--force` to `pm update` only when it is given `--force`
+itself, so item ownership is not overridden by default. A completed item whose
+join field cannot be read is listed as unreadable and fails the run, in the
+listing as well. A tracker or policy that cannot be read at all is reported as
+`read_error` and exits 1; a stored join that no longer satisfies the field's
+schema makes its item unreadable, so it is reported this way and not in the
+unreadable list. The token is never printed: a token that a request header
+cannot carry is refused before any request, and a failed request or an answer
+that is not JSON is reported by its kind and route only.
+
+Resolving for the next release matters for a tool people keep installed: an
+event from an older release does not reopen the issue, and an event from a newer
+one does. The release gate then blocks again and names the item that claimed
+the fix.
+
+The join never waives anything. The Sentry gate reports `blocking_claims` beside
+its blocking issues (`unjoined`, `owned_open` or `claimed_fixed`, with the item
+ids) and its verdict does not read them. A canceled item claims nothing, so an
+issue that only canceled items join reads as `unjoined`. An item whose field
+reports any read error claims nothing either. Claims are read from this
+tracker for the system and id prefix its join policy declares; they say nothing
+about an issue of the same short id in another organization. A disposition recorded before an
+item was canceled stays on the item: it is the record of what was done in the
+observability system, and `canceled_join` reports only a join without one. Other SDK entry points
+for a project that wires its own system: `readObservabilityIssueJoins`,
+`classifyObservabilityIssueClaims`, `planObservabilityDispositions`,
+`recordObservabilityDisposition` and `parseObservabilityJoinPolicy`. The three
+that judge items take the terminal statuses and, as an optional last argument,
+the terminal statuses that mean dropped work. The assurance workspace context
+reports them as `terminal_canceled_statuses`.
+
 ## Captured Boundary Fixtures
 
 The repository inventory is [config/boundary-fixtures.json](../config/boundary-fixtures.json). Each externally produced or consumed value must carry either:

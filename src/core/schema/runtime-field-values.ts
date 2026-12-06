@@ -361,7 +361,10 @@ function runtimeFieldObjectSchemaError(
     if (!Object.hasOwn(record, key)) return `${path}.${key} is required`;
   }
   for (const [key, entry] of Object.entries(record)) {
-    const propertySchema = schema.properties?.[key];
+    // Own members only: an inherited name such as toString declares nothing.
+    const propertySchema = Object.hasOwn(schema.properties ?? {}, key)
+      ? schema.properties?.[key]
+      : undefined;
     if (!propertySchema) {
       if (schema.additional_properties === false)
         return `${path}.${key} is not allowed`;

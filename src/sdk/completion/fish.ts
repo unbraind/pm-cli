@@ -771,7 +771,7 @@ complete -c pm -n '__pm_history_operation history-repair repair' -l message -d '
 complete -c pm -n '__pm_history_operation history-repair repair' -l force -d 'Force ownership/lock override'
 complete -c pm -n '__fish_seen_subcommand_from schema' -a '${SCHEMA_SUBCOMMAND_CHOICES}' -d 'Schema subcommand'
 complete -c pm -n '__fish_seen_subcommand_from schema; and __fish_seen_subcommand_from policy-mode' -a 'advise refuse' -d 'Policy enforcement'
-complete -c pm -n '__fish_seen_subcommand_from schema' -l definition -d 'Policy definition or proposed fields JSON' -r
+complete -c pm -n '__fish_seen_subcommand_from schema' -l definition -d 'Policy, proposed fields, or add-field value schema JSON' -r
 complete -c pm -n '__fish_seen_subcommand_from schema' -l policy -d 'Approval policy id' -r
 complete -c pm -n '__fish_seen_subcommand_from schema' -l message -d 'History rationale' -r
 complete -c pm -n '__fish_seen_subcommand_from schema' -l dry-run -d 'Preview schema changes'

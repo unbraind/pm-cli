@@ -229,6 +229,16 @@ Before closing repository defects, set `escape_class` and structured
 [Defect Evidence](https://github.com/unbraind/pm-cli/blob/main/docs/DEFECT_RECURRENCE.md#defect-evidence-on-pm-items) (repository-only, excluded from npm).
 Run `pnpm quality:defect-evidence` after the terminal transitions: a static
 gate run before closure cannot validate evidence required only for closed items.
+An item that fixes an issue the observability system reported joins it in
+`observability_issues`, and the disposition is recorded after the close with
+`node scripts/release/observability-disposition.mjs --apply --item <id>`, which
+handles only that item's joins; without `--item` every pending join in the
+tracker is handled. Run it as the last step before the merge, when the pull request is otherwise ready: from that
+moment the release gate no longer reads the issue as unresolved, so a cut that
+runs before the merge is not held by it. Run `pnpm quality:defect-evidence`
+again afterwards: until the disposition is on the item, the check reports
+`missing_disposition` for it. See
+[Observability Issue Joins](https://github.com/unbraind/pm-cli/blob/main/docs/DEFECT_RECURRENCE.md#observability-issue-joins) (repository-only, excluded from npm).
 
 Treat PM evidence, item closure, and the generated changelog as part of the
 reviewed change. Add all evidence known before merge to the active branch,

@@ -153,6 +153,7 @@ async function dispatchSchemaSubcommand(
           // (flag omitted) is true. Forward the tri-state faithfully.
           allowUnset: options.allowUnset !== false,
           requiredTypes: inputs.requiredTypes,
+          definition: options.definition,
           author,
           force,
         },
@@ -384,7 +385,7 @@ function assertSchemaSubcommandPresent(
 export function registerSchemaCommand(program: Command): void {
   const schemaCommand = program
     .command("schema")
-    .option("--definition <json>", "Policy or proposed fields JSON")
+    .option("--definition <json>", "Policy, proposed fields, or add-field value schema JSON")
     .option("--policy <id>", "Policy id for policy-approve")
     .option("--message <text>", "Audit rationale for a policy mutation")
     .argument(

@@ -8,6 +8,7 @@ import {
   serializeFieldsFile,
   upsertField,
 } from "../../../../src/core/schema/fields-file.js";
+import { coerceRuntimeFieldValue } from "../../../../src/core/schema/runtime-field-values.js";
 
 describe("normalizeFieldKey", () => {
   it("lowercases and collapses whitespace/hyphen runs to underscore", () => {
@@ -106,6 +107,27 @@ describe("normalizeAddFieldInput", () => {
     expect(normalized.requiredTypes).toEqual(["Bug", "Story"]);
   });
 
+  it("passes a value schema through and omits the member when none is given (pm-23lmm5)", () => {
+    const valueSchema = { type: "object", required: ["id"] } as const;
+    expect(
+      normalizeAddFieldInput({ key: "ref", type: "object", valueSchema }).valueSchema,
+    ).toBe(valueSchema);
+    expect("valueSchema" in normalizeAddFieldInput({ key: "ref", type: "object" })).toBe(false);
+    // A schema that names no root type constrains members only, so any field type accepts it.
+    expect(
+      normalizeAddFieldInput({ key: "level", type: "string", valueSchema: { enum: ["a", "b"] } })
+        .valueSchema,
+    ).toEqual({ enum: ["a", "b"] });
+    // A string_array field stores an array.
+    expect(
+      normalizeAddFieldInput({
+        key: "labels",
+        type: "string_array",
+        valueSchema: { type: "array" },
+      }).valueSchema,
+    ).toEqual({ type: "array" });
+  });
+
   it("trims a description to undefined when empty", () => {
     expect(normalizeAddFieldInput({ key: "owner", description: "   " }).description).toBeUndefined();
     expect(normalizeAddFieldInput({ key: "owner", description: " who owns it " }).description).toBe("who owns it");
@@ -199,6 +221,145 @@ describe("upsertField", () => {
     expect(cleared.required_on_create).toBeUndefined();
     expect(cleared.allow_unset).toBeUndefined();
     expect(cleared.required_types).toBeUndefined();
+  });
+
+  it("stores a supplied value schema, keeps the stored one without, and replaces it with a new one (pm-23lmm5)", () => {
+    const first = { type: "array", min_items: 1, items: { type: "string" } } as const;
+    const added = upsertField(
+      { fields: [] },
+      normalizeAddFieldInput({ key: "owners", type: "array", valueSchema: first }),
+    );
+    expect(added.definition.value_schema).toEqual(first);
+
+    const kept = upsertField(
+      added.file,
+      normalizeAddFieldInput({ key: "owners", type: "array", description: "Owners" }),
+    );
+    expect(kept.replaced).toBe(true);
+    expect(kept.definition.value_schema).toEqual(first);
+    expect(kept.definition.description).toBe("Owners");
+
+    const second = { type: "array", items: { type: "number" } } as const;
+    const replaced = upsertField(
+      kept.file,
+      normalizeAddFieldInput({ key: "owners", type: "array", valueSchema: second }),
+    );
+    expect(replaced.definition.value_schema).toEqual(second);
+  });
+
+  it("refuses a value schema whose root type the merged field cannot store (pm-23lmm5)", () => {
+    expect(() =>
+      upsertField(
+        { fields: [] },
+        normalizeAddFieldInput({ key: "owners", type: "array", valueSchema: { type: "object" } }),
+      ),
+    ).toThrow(
+      'Field value schema type "object" does not match field type "array", which stores array values.',
+    );
+    expect(() =>
+      upsertField(
+        { fields: [] },
+        normalizeAddFieldInput({
+          key: "labels",
+          type: "string_array",
+          valueSchema: { type: "string" },
+        }),
+      ),
+    ).toThrow(
+      'Field value schema type "string" does not match field type "string_array", which stores array values.',
+    );
+
+    // A kept schema is judged against a changed type: the re-run names no schema of its own.
+    const stored = upsertField(
+      { fields: [] },
+      normalizeAddFieldInput({ key: "owners", type: "array", valueSchema: { type: "array" } }),
+    );
+    expect(() =>
+      upsertField(stored.file, normalizeAddFieldInput({ key: "owners", type: "string" })),
+    ).toThrow(
+      'Field value schema type "array" does not match field type "string", which stores string values.',
+    );
+
+    // A repeatable scalar field stores a list.
+    const repeatable = { fields: [{ key: "tags_extra", type: "string", repeatable: true }] };
+    expect(() =>
+      upsertField(
+        repeatable as never,
+        normalizeAddFieldInput({ key: "tags_extra", type: "string", valueSchema: { type: "string" } }),
+      ),
+    ).toThrow(
+      'Field value schema type "string" does not match field type "string", which stores array values.',
+    );
+    expect(
+      upsertField(
+        repeatable as never,
+        normalizeAddFieldInput({ key: "tags_extra", type: "string", valueSchema: { type: "array" } }),
+      ).definition.value_schema,
+    ).toEqual({ type: "array" });
+    // A schema that names no root type fits any field.
+    expect(
+      upsertField(
+        { fields: [] },
+        normalizeAddFieldInput({ key: "level", type: "string", valueSchema: { enum: ["a", "b"] } }),
+      ).definition.value_schema,
+    ).toEqual({ enum: ["a", "b"] });
+  });
+
+  it("names the root type the runtime coercion stores, for every type with and without repeatable (pm-23lmm5)", () => {
+    // One stored sample per type. The oracle is the reader's own coercion: the
+    // root type a schema may name is the JSON type of what that coercion returns.
+    const samples: Record<string, unknown> = {
+      string: "a",
+      number: 1,
+      boolean: true,
+      string_array: ["a"],
+      array: [{ id: "a" }],
+      object: { id: "a" },
+    };
+    const jsonTypeOf = (value: unknown) => {
+      if (Array.isArray(value)) return "array";
+      return typeof value;
+    };
+    for (const [type, sample] of Object.entries(samples)) {
+      for (const repeatable of [false, true]) {
+        const stored = coerceRuntimeFieldValue(
+          {
+            key: "probe",
+            metadata_key: "probe",
+            cli_flag: "probe",
+            cli_aliases: [],
+            type: type as never,
+            commands: ["create", "update"],
+            repeatable,
+            required: false,
+            required_on_create: false,
+            required_types: [],
+            allow_unset: true,
+          },
+          sample,
+          "probe",
+          "metadata",
+        );
+        const storedType = jsonTypeOf(stored);
+        const seed = { fields: [{ key: "probe", type, repeatable }] };
+        const upsert = (schemaType: string) =>
+          upsertField(
+            seed as never,
+            normalizeAddFieldInput({
+              key: "probe",
+              type: type as never,
+              valueSchema: { type: schemaType as never },
+            }),
+          );
+        expect(upsert(storedType).definition.value_schema).toEqual({ type: storedType });
+        for (const other of ["string", "number", "boolean", "array", "object"]) {
+          if (other === storedType) continue;
+          expect(() => upsert(other), `${type} repeatable=${repeatable} with ${other}`).toThrow(
+            `which stores ${storedType} values.`,
+          );
+        }
+      }
+    }
   });
 
   it("preserves an unrelated stored key (e.g. metadata_key) across upsert", () => {

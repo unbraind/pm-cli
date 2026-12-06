@@ -1,8 +1,11 @@
 import { execFileSync } from "node:child_process";
 import {
   access,
+  appendFile,
+  chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   writeFile,
@@ -2076,6 +2079,541 @@ describe("schema custom field commands (GH-vhbf)", () => {
       await expect(schema.runSchemaAddField("allow_missing_parent", { type: "boolean" }, { path: context.pmPath })).rejects.toMatchObject({
         context: { code: "schema_field_option_collision", flag: "--allow-missing-parent" },
       });
+    });
+  });
+
+  it("stores an add-field value schema given as an object or as JSON text, and keeps it on a bare re-run (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const definition = {
+        type: "array",
+        min_items: 1,
+        items: {
+          type: "object",
+          required: ["system", "id"],
+          additional_properties: false,
+          properties: {
+            system: { type: "string", min_length: 1 },
+            id: { type: "string", min_length: 1 },
+            seen_at: { type: "string", format: "date-time" },
+            state: { type: "string", enum: ["open", "resolved"] },
+          },
+        },
+      };
+      const added = await schema.runSchemaAddField(
+        "tracked_issues",
+        { type: "array", definition },
+        { path: context.pmPath },
+      );
+      expect(added.field.value_schema).toEqual(definition);
+
+      const bare = await schema.runSchemaAddField(
+        "tracked_issues",
+        { type: "array", description: "Tracked issues" },
+        { path: context.pmPath },
+      );
+      expect(bare.replaced).toBe(true);
+      expect(bare.field.value_schema).toEqual(definition);
+
+      const narrower = { type: "array", items: { type: "string" } };
+      const replaced = await schema.runSchemaAddField(
+        "tracked_issues",
+        { type: "array", definition: JSON.stringify(narrower) },
+        { path: context.pmPath },
+      );
+      expect(replaced.field.value_schema).toEqual(narrower);
+      const shown = await schema.runSchemaShowField("tracked_issues", { path: context.pmPath });
+      expect(shown.field.value_schema).toEqual(narrower);
+    });
+  });
+
+  it("refuses an add-field value schema the registry would not read in full, and writes nothing (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const refusals: Array<[unknown, RegExp]> = [
+        ["{not json", /--definition must be valid JSON/],
+        ["[]", /not a schema the field registry reads in full/],
+        [{ type: "array", max_items: 3 }, /not a schema the field registry reads in full/],
+        [{ type: "array", items: { type: "tuple" } }, /not a schema the field registry reads in full/],
+        // A member the registry drops is seen even under a name an object assignment loses.
+        ['{"type":"array","__proto__":{"min_items":1}}', /not a schema the field registry reads in full/],
+        ['{"type":"array","items":{"type":"string","__proto__":1}}', /not a schema the field registry reads in full/],
+        [{ type: "array", items: [{ type: "string" }] }, /not a schema the field registry reads in full/],
+        [{ type: "object" }, /does not match field type "array"/],
+      ];
+      for (const [definition, message] of refusals) {
+        const refusal = schema.runSchemaAddField(
+          "tracked_issues",
+          { type: "array", definition },
+          { path: context.pmPath },
+        );
+        await expect(refusal).rejects.toBeInstanceOf(PmCliError);
+        await expect(refusal).rejects.toThrow(message);
+      }
+      const listed = await schema.runSchemaListFields({ path: context.pmPath });
+      expect(listed.counts.total).toBe(0);
+    });
+  });
+
+  it("refuses a value schema that stored values would not satisfy, names the items, and writes nothing (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      await schema.runSchemaAddField("reviews", { type: "array" }, { path: context.pmPath });
+      const ids: string[] = [];
+      for (const [title, reviews] of [
+        ["first", [{}]],
+        ["second", [{ id: "kept" }]],
+        ["third", [{ note: "x" }]],
+      ] as const) {
+        const created = context.runCli(
+          ["create", "--title", title, "--type", "Task", "--description", "probe", "--reviews", JSON.stringify(reviews), "--json"],
+          { expectJson: true },
+        );
+        expect(created.code).toBe(0);
+        ids.push((created.json as { item: { id: string } }).item.id);
+      }
+      const unset = context.runCli(
+        ["create", "--title", "without reviews", "--type", "Task", "--description", "probe", "--json"],
+        { expectJson: true },
+      );
+      expect(unset.code).toBe(0);
+
+      const definition = { type: "array", items: { type: "object", required: ["id"] } };
+      const refusal = schema.runSchemaAddField(
+        "reviews",
+        { type: "array", definition },
+        { path: context.pmPath },
+      );
+      await expect(refusal).rejects.toBeInstanceOf(PmCliError);
+      await expect(refusal).rejects.toMatchObject({ exitCode: 4 });
+      const message = await refusal.then(
+        () => "",
+        (error: Error) => error.message,
+      );
+      expect(message).toContain('Field "reviews" was not registered: as defined it would leave 2 item(s) unreadable');
+      expect(message).toContain(`${ids[0]} (reviews[0].id is required)`);
+      expect(message).toContain(`${ids[2]} (reviews[0].id is required)`);
+      expect(message).not.toContain(ids[1]);
+      expect(message).toContain("Change or set those values first, then register the field.");
+
+      // Nothing was written: the field has no schema and every item still reads.
+      const shown = await schema.runSchemaShowField("reviews", { path: context.pmPath });
+      expect(shown.field.value_schema).toBeUndefined();
+      for (const id of ids) {
+        expect(context.runCli(["get", id, "--json"], { expectJson: true }).code).toBe(0);
+      }
+
+      // Once the values satisfy it, the same schema registers.
+      for (const id of [ids[0], ids[2]]) {
+        expect(
+          context.runCli(["update", id as string, "--reviews", JSON.stringify([{ id: "fixed" }])]).code,
+        ).toBe(0);
+      }
+      const registered = await schema.runSchemaAddField(
+        "reviews",
+        { type: "array", definition },
+        { path: context.pmPath },
+      );
+      expect(registered.field.value_schema).toEqual(definition);
+      for (const id of ids) {
+        expect(context.runCli(["get", id, "--json"], { expectJson: true }).code).toBe(0);
+      }
+    });
+  }, 60_000);
+
+  it("names at most five stored values and counts the rest (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      await schema.runSchemaAddField("reviews", { type: "array" }, { path: context.pmPath });
+      for (let index = 0; index < 7; index += 1) {
+        expect(
+          context.runCli([
+            "create", "--title", `item ${index}`, "--type", "Task", "--description", "probe", "--reviews", "[{}]",
+          ]).code,
+        ).toBe(0);
+      }
+      await expect(
+        schema.runSchemaAddField(
+          "reviews",
+          { type: "array", definition: { type: "array", items: { type: "object", required: ["id"] } } },
+          { path: context.pmPath },
+        ),
+      ).rejects.toThrow(/would leave 7 item\(s\) unreadable: (?:pm-\S+ \(reviews\[0\]\.id is required\), ){4}pm-\S+ \(reviews\[0\]\.id is required\) and 2 more\./);
+    });
+  }, 60_000);
+
+  it("refuses a type that stored values would not be read under, with or without a definition (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const created = context.runCli(
+        ["create", "--title", "holds undeclared values", "--type", "Task", "--description", "probe", "--json"],
+        { expectJson: true },
+      );
+      expect(created.code).toBe(0);
+      const id = (created.json as { item: { id: string } }).item.id;
+      // Values under keys that no field declares yet, as an import or an older schema leaves them.
+      const file = path.join(context.pmPath, "tasks", `${id}.toon`);
+      await appendFile(file, "reviews: null\nwave: soon\nlabel: plain\n", "utf8");
+      const readable = () => context.runCli(["get", id, "--json"], { expectJson: true }).code;
+      expect(readable()).toBe(0);
+
+      const refused = async (key: string, options: Record<string, unknown>, reason: string) => {
+        const refusal = schema.runSchemaAddField(key, options, { path: context.pmPath });
+        await expect(refusal).rejects.toMatchObject({ exitCode: 4 });
+        await expect(refusal).rejects.toThrow(
+          `Field "${key}" was not registered: as defined it would leave 1 item(s) unreadable: ${id} (${reason}). Change or set those values first, then register the field.`,
+        );
+        // Nothing was registered, and the item still reads.
+        const listed = await schema.runSchemaListFields({ path: context.pmPath });
+        expect(listed.fields.map((field) => field.key)).not.toContain(key);
+        expect(readable()).toBe(0);
+      };
+      // The type alone strands a stored null and a stored text; no definition is involved.
+      await refused("reviews", { type: "object" }, "reviews must be valid JSON object");
+      await refused("reviews", { type: "object", definition: { type: "object" } }, "reviews must be valid JSON object");
+      await refused("wave", { type: "number" }, "wave must be a number");
+
+      // A type the stored value reads under registers, and a later retype is judged again.
+      const registered = await schema.runSchemaAddField("label", { type: "string" }, { path: context.pmPath });
+      expect(registered.replaced).toBe(false);
+      expect(readable()).toBe(0);
+      const retype = schema.runSchemaAddField("label", { type: "boolean" }, { path: context.pmPath });
+      await expect(retype).rejects.toMatchObject({ exitCode: 4 });
+      const shown = await schema.runSchemaShowField("label", { path: context.pmPath });
+      expect(shown.field.type).toBe("string");
+      // A re-run that does not change how values are read is not judged against them. A file that
+      // no registry reads refuses every judged registration, so its presence shows which one is judged.
+      const stray = path.join(context.pmPath, "tasks", "pm-stray.toon");
+      await writeFile(stray, "id: pm-stray\ntitle: [unterminated\n", "utf8");
+      const described = await schema.runSchemaAddField(
+        "label",
+        { type: "string", description: "A plain label" },
+        { path: context.pmPath },
+      );
+      expect(described.replaced).toBe(true);
+      await expect(
+        schema.runSchemaAddField("label", { type: "string", required: true }, { path: context.pmPath }),
+      ).rejects.toMatchObject({ exitCode: 4 });
+      await rm(stray);
+      expect(readable()).toBe(0);
+    });
+  }, 60_000);
+
+  it("refuses to register a field while an item file cannot be read, because its stored value was not checked (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      expect(
+        context.runCli(["create", "--title", "readable", "--type", "Task", "--description", "probe"]).code,
+      ).toBe(0);
+      // The listing skips a file it cannot read and only warns.
+      const broken = path.join(context.pmPath, "tasks", "pm-broken.toon");
+      await writeFile(broken, "id: pm-broken\ntitle: [unterminated\n", "utf8");
+
+      const refusal = schema.runSchemaAddField("reviews", { type: "array" }, { path: context.pmPath });
+      await expect(refusal).rejects.toMatchObject({ exitCode: 4 });
+      await expect(refusal).rejects.toThrow(
+        'Field "reviews" was not registered: 1 item file(s) or folder(s) could not be read, so their stored values were not checked: tasks/pm-broken.toon. Repair or remove them first, then register the field.',
+      );
+      const listed = await schema.runSchemaListFields({ path: context.pmPath });
+      expect(listed.counts.total).toBe(0);
+
+      await rm(broken);
+      const registered = await schema.runSchemaAddField("reviews", { type: "array" }, { path: context.pmPath });
+      expect(registered.replaced).toBe(false);
+    });
+  }, 60_000);
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "refuses to register a field while a type folder cannot be read (pm-23lmm5)",
+    async () => {
+      await withTempPmPath(async (context) => {
+        const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+        expect(
+          context.runCli(["create", "--title", "readable", "--type", "Task", "--description", "probe"]).code,
+        ).toBe(0);
+        const folder = path.join(context.pmPath, "tasks");
+        await chmod(folder, 0o000);
+        try {
+          const refusal = schema.runSchemaAddField("reviews", { type: "array" }, { path: context.pmPath });
+          await expect(refusal).rejects.toMatchObject({ exitCode: 4 });
+          await expect(refusal).rejects.toThrow(
+            /Field "reviews" was not registered: 1 item file\(s\) or folder\(s\) could not be read, so their stored values were not checked: tasks\b/,
+          );
+        } finally {
+          await chmod(folder, 0o755);
+        }
+      });
+    },
+    60_000,
+  );
+
+  it("judges stored values as they are written, not as the current definition reads them (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const add = (options: Record<string, unknown>) =>
+        schema.runSchemaAddField("score", options, { path: context.pmPath });
+      await add({ type: "string" });
+      const created = context.runCli(
+        ["create", "--title", "holds text", "--type", "Task", "--description", "probe", "--score", "1.0", "--json"],
+        { expectJson: true },
+      );
+      expect(created.code).toBe(0);
+      const id = (created.json as { item: { id: string } }).item.id;
+      const readable = () => context.runCli(["get", id, "--json"], { expectJson: true }).code;
+
+      // The stored text reads as a number, so the first retype is safe.
+      await add({ type: "number" });
+      expect(readable()).toBe(0);
+      // The current definition reads the text as the number 1. The file still
+      // holds the text, which is neither a boolean nor the enum member "1".
+      await expect(add({ type: "boolean" })).rejects.toThrow(
+        `${id} (score must be one of true|false|1|0|yes|no)`,
+      );
+      await expect(add({ type: "string", definition: { enum: ["1"] } })).rejects.toThrow(
+        `${id} (score must be one of "1")`,
+      );
+      expect(readable()).toBe(0);
+      // The text as written satisfies this one.
+      await add({ type: "string", definition: { enum: ["1.0"] } });
+      expect(readable()).toBe(0);
+    });
+  }, 60_000);
+
+  it("judges items in the reader's own order: built-in normalization and fields that share a stored key (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const created = context.runCli(
+        ["create", "--title", "holds raw values", "--type", "Task", "--description", "probe", "--json"],
+        { expectJson: true },
+      );
+      const id = (created.json as { item: { id: string } }).item.id;
+      const file = path.join(context.pmPath, "tasks", `${id}.toon`);
+      const readable = () => context.runCli(["get", id, "--json"], { expectJson: true }).code;
+      const add = (key: string, definition: unknown) =>
+        schema.runSchemaAddField(key, { type: "string", definition }, { path: context.pmPath });
+
+      // The reader judges the stored token before it normalizes it and the
+      // normalized one after, so neither spelling alone reads this item.
+      await appendFile(file, "severity: med\n", "utf8");
+      expect(readable()).toBe(0);
+      await expect(add("severity", { enum: ["medium"] })).rejects.toThrow(`${id} (severity must be one of "medium")`);
+      await expect(add("severity", { enum: ["med"] })).rejects.toThrow(`${id} (severity must be one of "med")`);
+      await add("severity", { enum: ["med", "medium"] });
+      expect(readable()).toBe(0);
+
+    });
+
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      // Two fields store under one key, as a hand-authored file can declare
+      // before the first recorded schema write. The reader applies them in key
+      // order: the number field reads the text 05 as 5 before the string field sees it.
+      await mkdir(path.join(context.pmPath, "schema"), { recursive: true });
+      await writeFile(
+        path.join(context.pmPath, "schema", "fields.json"),
+        JSON.stringify({
+          fields: [
+            { key: "a_score", metadata_key: "score", type: "number", commands: ["create", "update"] },
+            { key: "z_score", metadata_key: "score", type: "string", commands: ["create", "update"] },
+          ],
+        }),
+        "utf8",
+      );
+      const created = context.runCli(
+        ["create", "--title", "holds a shared key", "--type", "Task", "--description", "probe", "--json"],
+        { expectJson: true },
+      );
+      const id = (created.json as { item: { id: string } }).item.id;
+      await appendFile(path.join(context.pmPath, "tasks", `${id}.toon`), 'score: "05"\n', "utf8");
+      const readable = () => context.runCli(["get", id, "--json"], { expectJson: true }).code;
+      const add = (definition: unknown) =>
+        schema.runSchemaAddField("z_score", { type: "string", definition }, { path: context.pmPath });
+      expect(readable()).toBe(0);
+      await expect(add({ enum: ["05"] })).rejects.toThrow(`${id} (score must be one of "05")`);
+      expect(readable()).toBe(0);
+      await add({ enum: ["5"] });
+      expect(readable()).toBe(0);
+    });
+  }, 60_000);
+
+  it("judges an object definition in the JSON form the fields file stores (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const add = (key: string, definition: unknown) =>
+        schema.runSchemaAddField(key, { type: "object", definition }, { path: context.pmPath });
+      // The constant reads as an object and serializes as a text, which an object field cannot hold.
+      const shifting = Object.assign(Object.create({ toJSON: () => "changed" }) as object, { id: "ok" });
+      const registered = await add("origin", { type: "object", const: shifting });
+      expect(registered.field.value_schema).toEqual({ type: "object", const: "changed" });
+      const stored = JSON.parse(await readFile(path.join(context.pmPath, "schema", "fields.json"), "utf8")) as {
+        fields: Array<{ key: string; value_schema?: unknown }>;
+      };
+      expect(stored.fields.find((field) => field.key === "origin")?.value_schema).toEqual(registered.field.value_schema);
+      // JSON text can spell a number that JSON cannot store, and so can a value. Stored, it would be
+      // null, which is another constraint than the one supplied, so the registration is refused.
+      for (const overflowing of [
+        '{"type":"object","const":{"limit":1e400}}',
+        { type: "object", const: { limit: Number.POSITIVE_INFINITY } },
+        { type: "object", const: { limits: [1, Number.NaN] } },
+      ]) {
+        await expect(add("ceiling", overflowing)).rejects.toThrow(
+          "Field value schema --definition holds a number that JSON cannot store, such as 1e400. Give a finite number.",
+        );
+      }
+      await expect(schema.runSchemaShowField("ceiling", { path: context.pmPath })).rejects.toThrow();
+      // A null the caller wrote is a constraint like any other.
+      const explicitNull = await add("ceiling", '{"type":"object","const":{"limit":null}}');
+      expect(explicitNull.field.value_schema).toEqual({ type: "object", const: { limit: null } });
+      // A value JSON cannot carry is refused as text that is not JSON would be.
+      for (const unserializable of [10n, () => undefined]) {
+        await expect(add("other", unserializable)).rejects.toThrow("Field value schema --definition must be valid JSON.");
+      }
+    });
+  }, 60_000);
+
+  it("refuses a required field over items that lack it, and takes it once they hold it (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const add = (options: Record<string, unknown>) =>
+        schema.runSchemaAddField("owner_team", options, { path: context.pmPath });
+      const created = context.runCli(
+        ["create", "--title", "predates the field", "--type", "Task", "--description", "probe", "--json"],
+        { expectJson: true },
+      );
+      const id = (created.json as { item: { id: string } }).item.id;
+      const readable = () => context.runCli(["get", id, "--json"], { expectJson: true }).code;
+
+      // The reader refuses an item that lacks a required field, so the item
+      // could not be given the value through update either.
+      await expect(add({ type: "string", required: true })).rejects.toThrow(
+        `Field "owner_team" was not registered: as defined it would leave 1 item(s) unreadable: ${id} (missing required schema field: owner_team). Change or set those values first, then register the field.`,
+      );
+      expect(readable()).toBe(0);
+      // Register it as optional, set the value, then require it.
+      await add({ type: "string" });
+      expect(context.runCli(["update", id, "--owner-team", "platform"]).code).toBe(0);
+      const required = await add({ type: "string", required: true });
+      expect(required.field.required).toBe(true);
+      expect(readable()).toBe(0);
+      // A requirement narrowed to a type no item has reads every item as before.
+      await add({ type: "string", required: true, requiredTypes: ["Epic"] });
+      expect(readable()).toBe(0);
+    });
+  }, 60_000);
+
+  it("judges the items when a re-run activates an entry the registry dropped (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const created = context.runCli(
+        ["create", "--title", "holds a value", "--type", "Task", "--description", "probe", "--json"],
+        { expectJson: true },
+      );
+      const id = (created.json as { item: { id: string } }).item.id;
+      await appendFile(path.join(context.pmPath, "tasks", `${id}.toon`), "grade: bad\n", "utf8");
+      // A blank flag makes the registry drop the entry, so its enum judges nothing yet.
+      await mkdir(path.join(context.pmPath, "schema"), { recursive: true });
+      await writeFile(
+        path.join(context.pmPath, "schema", "fields.json"),
+        JSON.stringify({
+          fields: [{ key: "grade", type: "string", cli_flag: "", commands: ["create", "update"], value_schema: { enum: ["good"] } }],
+        }),
+        "utf8",
+      );
+      const readable = () => context.runCli(["get", id, "--json"], { expectJson: true }).code;
+      expect(readable()).toBe(0);
+
+      // The re-run changes no type and no schema. It repairs the flag, which
+      // makes the entry active, and the kept enum would then judge the value.
+      await expect(
+        schema.runSchemaAddField("grade", { type: "string" }, { path: context.pmPath }),
+      ).rejects.toThrow(`${id} (grade must be one of "good")`);
+      expect(readable()).toBe(0);
+    });
+  }, 60_000);
+
+  it("leaves the listing index as it was when a registration is refused (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const add = (options: Record<string, unknown>) =>
+        schema.runSchemaAddField("score", options, { path: context.pmPath });
+      await add({ type: "string" });
+      const created = context.runCli(
+        ["create", "--title", "holds text", "--type", "Task", "--description", "probe", "--score", "05", "--json"],
+        { expectJson: true },
+      );
+      const id = (created.json as { item: { id: string } }).item.id;
+      await add({ type: "number" });
+      const listed = () =>
+        (
+          context.runCli(["list", "--fields", "id,score", "--json"], { expectJson: true }).json as {
+            items: Array<{ id: string; score: unknown }>;
+          }
+        ).items.find((item) => item.id === id)?.score;
+      // The listing caches, by name and content.
+      const cacheFiles = async () => {
+        const folder = path.join(context.pmPath, "runtime");
+        const names = (await readdir(folder)).filter((name) => name.startsWith("metadata-cache")).sort();
+        return Promise.all(names.map(async (name) => [name, await readFile(path.join(folder, name), "utf8")]));
+      };
+      expect(listed()).toBe(5);
+      const before = await cacheFiles();
+      expect(before.length).toBeGreaterThan(0);
+
+      // The judgement reads the item files and publishes nothing: the listing
+      // still serves the value as the stored definition reads it.
+      await expect(add({ type: "boolean" })).rejects.toMatchObject({ exitCode: 4 });
+      expect(await cacheFiles()).toEqual(before);
+      expect(listed()).toBe(5);
+    });
+  }, 60_000);
+
+  it("judges stored values against the entry the registry reads when a hand-authored file names a key twice (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      // The registry reads the last entry, so the field is a string and stores text.
+      await mkdir(path.join(context.pmPath, "schema"), { recursive: true });
+      await writeFile(
+        path.join(context.pmPath, "schema", "fields.json"),
+        JSON.stringify({
+          fields: [
+            { key: "score", type: "number", commands: ["create", "update"] },
+            { key: "score", type: "string", commands: ["create", "update"] },
+          ],
+        }),
+        "utf8",
+      );
+      const created = context.runCli(
+        ["create", "--title", "holds text", "--type", "Task", "--description", "probe", "--score", "hello", "--json"],
+        { expectJson: true },
+      );
+      expect(created.code).toBe(0);
+      const id = (created.json as { item: { id: string } }).item.id;
+
+      // The first entry already says number. The upsert would collapse both to
+      // number, which the stored text is not read under.
+      const refusal = schema.runSchemaAddField("score", { type: "number" }, { path: context.pmPath });
+      await expect(refusal).rejects.toMatchObject({ exitCode: 4 });
+      await expect(refusal).rejects.toThrow(`${id} (score must be a number)`);
+      expect(context.runCli(["get", id, "--json"], { expectJson: true }).code).toBe(0);
+    });
+  }, 60_000);
+
+  it("refuses a type change that the stored value schema no longer fits (pm-23lmm5)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      await schema.runSchemaAddField(
+        "owners",
+        { type: "array", definition: { type: "array" } },
+        { path: context.pmPath },
+      );
+      const refusal = schema.runSchemaAddField("owners", { type: "string" }, { path: context.pmPath });
+      await expect(refusal).rejects.toBeInstanceOf(PmCliError);
+      await expect(refusal).rejects.toMatchObject({ exitCode: 2 });
+      await expect(refusal).rejects.toThrow(
+        'Field value schema type "array" does not match field type "string", which stores string values.',
+      );
+      const shown = await schema.runSchemaShowField("owners", { path: context.pmPath });
+      expect(shown.field).toMatchObject({ type: "array", value_schema: { type: "array" } });
     });
   });
 

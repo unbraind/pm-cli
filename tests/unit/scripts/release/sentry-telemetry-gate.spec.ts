@@ -3,8 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createScriptHarness } from "../../../helpers/scriptModule";
 
 const UTILS_SPECIFIER = "../../../../scripts/release/utils.mjs";
+const CLAIMS_SPECIFIER =
+  "../../../../scripts/release/observability-claims.mjs";
 
-const harness = createScriptHarness([UTILS_SPECIFIER]);
+const harness = createScriptHarness([UTILS_SPECIFIER, CLAIMS_SPECIFIER]);
+
+interface ClaimsResult {
+  checked: boolean;
+  warning: string | null;
+  rows: Array<Record<string, unknown>>;
+}
 
 type RunCommandResult = { status: number; stdout: string; stderr: string };
 
@@ -19,6 +27,8 @@ interface ScenarioOptions {
   fetchImpl?: typeof fetch;
   env?: Record<string, string | undefined>;
   failThrows?: boolean;
+  /** Stands in for the tracker read, so no spec ever reads a real tracker. */
+  readClaims?: (system: string, issueIds: string[]) => ClaimsResult;
 }
 
 const TELEMETRY_TOKENS = [
@@ -69,6 +79,21 @@ async function runSentryGate(options: ScenarioOptions) {
     };
   });
 
+  const readObservabilityClaims = vi.fn(
+    async (system: string, issueIds: string[]): Promise<ClaimsResult> =>
+      options.readClaims?.(system, issueIds) ?? {
+        checked: true,
+        warning: null,
+        rows: issueIds.map((shortId) => ({
+          short_id: shortId,
+          claim: "unjoined",
+          items: [],
+          items_total: 0,
+        })),
+      },
+  );
+  vi.doMock(CLAIMS_SPECIFIER, () => ({ readObservabilityClaims }));
+
   if (options.fetchImpl) {
     globalThis.fetch = options.fetchImpl;
   }
@@ -113,7 +138,15 @@ async function runSentryGate(options: ScenarioOptions) {
     return JSON.parse(raw);
   })();
 
-  return { failure, stdoutSpy, logs, errors, runCommand, json: lastJson };
+  return {
+    failure,
+    stdoutSpy,
+    logs,
+    errors,
+    runCommand,
+    readObservabilityClaims,
+    json: lastJson,
+  };
 }
 
 const TELEMETRY_CSV = [
@@ -1173,6 +1206,83 @@ describe("scripts/release/sentry-telemetry-gate: telemetry modes", () => {
     expect(json.sentry.blocking_reasons).toEqual([
       { short_id: "PM-CURRENT-UNKNOWN", reason: "missing_contract_tags" },
     ]);
+  });
+
+  const blockingPair = () =>
+    buildSentryFetch([
+      {
+        shortId: "PM-CLI-42",
+        level: "error",
+        firstRelease: { version: "2026.8.6" },
+        title: "import fault",
+      },
+      {
+        shortId: "PM-CLI-43",
+        level: "error",
+        firstRelease: { version: "2026.8.6" },
+        title: "second fault",
+      },
+    ]);
+
+  it("reports who answers for each blocking issue and never lets a claim change the verdict (pm-23lmm5)", async () => {
+    const claimed = [
+      {
+        short_id: "PM-CLI-42",
+        claim: "claimed_fixed",
+        items: [{ id: "pm-fixed", status: "closed", dispositioned: true }],
+        items_total: 1,
+      },
+      { short_id: "PM-CLI-43", claim: "unjoined", items: [], items_total: 0 },
+    ];
+    const { json, readObservabilityClaims } = await runSentryGate({
+      argv: ["--json", "--telemetry-mode", "off"],
+      env: { SENTRY_AUTH_TOKEN: "token-test" },
+      fetchImpl: blockingPair(),
+      readClaims: () => ({ checked: true, warning: null, rows: claimed }),
+    });
+    expect(readObservabilityClaims).toHaveBeenCalledWith("sentry", [
+      "PM-CLI-42",
+      "PM-CLI-43",
+    ]);
+    expect(json.sentry.blocking_claims_checked).toBe(true);
+    expect(json.sentry.blocking_claims_warning).toBeNull();
+    expect(json.sentry.blocking_claims).toEqual(claimed);
+    // Negative control: a blocking issue fails the gate whether nobody joins it
+    // or a closed item claims the fix.
+    expect(json.ok).toBe(false);
+    expect(json.sentry.threshold_ok).toBe(false);
+    expect(json.sentry.blocking_short_ids).toEqual(["PM-CLI-42", "PM-CLI-43"]);
+  });
+
+  it("keeps its verdict and says so when the tracker claims are unreadable (pm-23lmm5)", async () => {
+    const { json } = await runSentryGate({
+      argv: ["--json", "--telemetry-mode", "off"],
+      env: { SENTRY_AUTH_TOKEN: "token-test" },
+      fetchImpl: blockingPair(),
+      readClaims: () => ({
+        checked: false,
+        warning: "Tracker claims unavailable: unreadable",
+        rows: [],
+      }),
+    });
+    expect(json.ok).toBe(false);
+    expect(json.sentry.blocking_short_ids).toEqual(["PM-CLI-42", "PM-CLI-43"]);
+    expect(json.sentry.blocking_claims_checked).toBe(false);
+    expect(json.sentry.blocking_claims_warning).toBe(
+      "Tracker claims unavailable: unreadable",
+    );
+    expect(json.sentry.blocking_claims).toEqual([]);
+  });
+
+  it("asks for no claims and stays green when nothing blocks (pm-23lmm5)", async () => {
+    const { json, readObservabilityClaims } = await runSentryGate({
+      argv: ["--json", "--telemetry-mode", "off"],
+      env: { SENTRY_AUTH_TOKEN: "token-test" },
+      fetchImpl: buildSentryFetch([]),
+    });
+    expect(json.ok).toBe(true);
+    expect(readObservabilityClaims).toHaveBeenCalledWith("sentry", []);
+    expect(json.sentry.blocking_claims).toEqual([]);
   });
 
   it("classifies handled failures from the SDK error and exit contract independently of message prose", async () => {

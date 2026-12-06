@@ -352,6 +352,7 @@ export async function createAssuranceWorkspaceContext(
         ? []
         : await readWorkspaceHistory(pmRoot, items),
     terminal_statuses: [...statusRegistry.terminal_statuses],
+    terminal_canceled_statuses: [...statusRegistry.terminal_canceled_statuses],
     provider_capabilities: {
       ...registeredProviderCapabilities,
       ...options.provider_capabilities,

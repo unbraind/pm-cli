@@ -59110,7 +59110,7 @@
             "type": "string"
           },
           "definition": {
-            "description": "Workflow policy declaration for policy-put, or proposed item fields for policy-check.",
+            "description": "Workflow policy declaration for policy-put, proposed item fields for policy-check, or the value schema for add-field.",
             "type": [
               "object",
               "string"

@@ -41,6 +41,7 @@ import {
   serializeFieldsFile,
   upsertField,
   type RuntimeFieldDefinition,
+  type RuntimeFieldValueSchema,
 } from "../core/schema/fields-file.js";
 import {
   normalizeTypePresetName,
@@ -56,6 +57,7 @@ import {
   DEFAULT_RUNTIME_SCHEMA_FILE_PATHS,
   filePathForSchemaSection,
   normalizeRuntimeSchemaSettings,
+  parseRuntimeFieldValueSchema,
   resolveRuntimeFieldRegistry,
   resolveRuntimeStatusRegistry,
 } from "../core/schema/runtime-schema.js";
@@ -66,6 +68,7 @@ import {
   type ResolvedItemTypeDefinition,
 } from "../core/item/type-registry.js";
 import { listAllItemMetadataLight } from "../core/store/item-store.js";
+import { scanItemSourceFiles } from "../core/store/item-source-scan.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import type { GlobalOptions } from "../core/shared/command-types.js";
 import type { PmSettings } from "../types/index.js";
@@ -299,6 +302,11 @@ export interface SchemaAddFieldCommandOptions {
   allowUnset?: boolean;
   /** Value that configures or reports required types for this contract. */
   requiredTypes?: string[];
+  /**
+   * Value schema the field's values must satisfy, as an object or its JSON
+   * text. Omitted keeps the schema already stored for the field.
+   */
+  definition?: unknown;
   /** Value that configures or reports author for this contract. */
   author?: string;
   /** Value that configures or reports force for this contract. */
@@ -355,6 +363,8 @@ export interface SchemaFieldSummary {
   allow_unset: boolean;
   /** Value that configures or reports required types for this contract. */
   required_types: string[];
+  /** The value schema the field enforces, reported by show-field when one is stored. */
+  value_schema?: RuntimeFieldValueSchema;
 }
 
 /** Documents the schema add field result payload exchanged by command, SDK, and package integrations. */
@@ -1641,6 +1651,217 @@ export async function runSchemaShowStatus(
   };
 }
 
+const FIELD_VALUE_SCHEMA_MEMBERS =
+  "type, const, enum, min_length, min_items, format, required, additional_properties, properties, items, one_of";
+
+/**
+ * Read the add-field value schema as the registry will read it. JSON text is
+ * parsed first. A schema the registry would drop, or would read with members
+ * removed, is refused here, so what is stored is exactly what is enforced.
+ */
+/**
+ * True when two JSON values hold the same members at every level. Own keys are
+ * compared by name, so a member the registry drops is seen even when its name
+ * is one an object assignment would lose, such as `__proto__`.
+ */
+function sameJsonMembers(left: unknown, right: unknown): boolean {
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((entry, index) => sameJsonMembers(entry, right[index]))
+    );
+  }
+  if (
+    typeof left !== "object" ||
+    typeof right !== "object" ||
+    left === null ||
+    right === null
+  ) {
+    return left === right;
+  }
+  const leftKeys = Object.keys(left);
+  return (
+    leftKeys.length === Object.keys(right).length &&
+    leftKeys.every(
+      (key) =>
+        Object.hasOwn(right, key) &&
+        sameJsonMembers(
+          (left as Record<string, unknown>)[key],
+          (right as Record<string, unknown>)[key],
+        ),
+    )
+  );
+}
+
+function resolveAddFieldValueSchema(
+  definition: unknown,
+): RuntimeFieldValueSchema | undefined {
+  if (definition === undefined) return undefined;
+  // A value is judged in the JSON form the fields file stores, whether it came
+  // as text or as a value, so a member that serializes differently than it
+  // reads is judged as stored. A number JSON cannot store would be stored as
+  // null, which is another constraint than the one supplied, so it is refused.
+  let given: unknown;
+  const unstorableNumbers: number[] = [];
+  try {
+    given = JSON.parse(
+      JSON.stringify(
+        typeof definition === "string"
+          ? (JSON.parse(definition) as unknown)
+          : definition,
+        (_key, member: unknown) => {
+          if (typeof member === "number" && !Number.isFinite(member)) {
+            unstorableNumbers.push(member);
+          }
+          return member;
+        },
+      ),
+    ) as unknown;
+  } catch {
+    throw new Error("Field value schema --definition must be valid JSON.");
+  }
+  if (unstorableNumbers.length > 0) {
+    throw new Error(
+      "Field value schema --definition holds a number that JSON cannot store, such as 1e400. Give a finite number.",
+    );
+  }
+  const normalized = parseRuntimeFieldValueSchema(given);
+  if (normalized === undefined || !sameJsonMembers(normalized, given)) {
+    throw new Error(
+      `Field value schema --definition is not a schema the field registry reads in full. Every level must be an object using only: ${FIELD_VALUE_SCHEMA_MEMBERS}.`,
+    );
+  }
+  return normalized;
+}
+
+const MAX_REPORTED_STORED_VIOLATIONS = 5;
+
+/** Name the first few of a list and count the rest. */
+function namedWithRest(entries: readonly string[]): string {
+  const shown = entries.slice(0, MAX_REPORTED_STORED_VIOLATIONS).join(", ");
+  const omitted = entries.length - MAX_REPORTED_STORED_VIOLATIONS;
+  return omitted > 0 ? `${shown} and ${omitted} more` : shown;
+}
+
+/**
+ * How a registry reads one field key: nothing when no active entry names it,
+ * otherwise what decides whether a stored item is read (where the value is
+ * stored, how it is coerced and judged, and when it must be present).
+ */
+function readShapesOf(
+  schema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
+  key: string,
+): unknown[] {
+  return resolveRuntimeFieldRegistry(schema)
+    .definitions.filter((definition) => definition.key === key)
+    .map((definition) => ({
+      metadata_key: definition.metadata_key,
+      type: definition.type,
+      repeatable: definition.repeatable,
+      value_schema: definition.value_schema ?? null,
+      required: definition.required,
+      required_types: definition.required_types,
+    }));
+}
+
+/**
+ * Refuse a registry under which an item that is read today would no longer be
+ * read. The item reader judges every stored value of a registered field, and
+ * a required one that is absent, so such an item could not be repaired through
+ * update either.
+ *
+ * The item reader itself is the judge: every item source file is parsed under
+ * the proposed registry. The files are read from disk, without the listing
+ * caches, so a value is judged as it is stored and nothing read under a
+ * registry that is only proposed is published. A file the reader refuses
+ * already was not judged, which refuses the registration too.
+ */
+async function assertStoredItemsReadable(
+  pmRoot: string,
+  settings: PmSettings,
+  schema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
+  proposedSchema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
+  key: string,
+): Promise<void> {
+  const folders = resolveItemTypeRegistry(
+    settings,
+    getActiveExtensionRegistrations(),
+  ).type_to_folder;
+  const proposed = await scanItemSourceFiles(pmRoot, folders, proposedSchema);
+  if (proposed.unreadable_folders.length + proposed.failures.length === 0) {
+    return;
+  }
+  const current = await scanItemSourceFiles(pmRoot, folders, schema);
+  const refusedAlready = new Set(current.failures.map((entry) => entry.path));
+  const unread = [
+    ...proposed.unreadable_folders,
+    ...proposed.failures
+      .map((entry) => entry.path)
+      .filter((entry) => refusedAlready.has(entry)),
+  ];
+  if (unread.length > 0) {
+    throw new PmCliError(
+      `Field "${key}" was not registered: ${unread.length} item file(s) or folder(s) could not be read, so their stored values were not checked: ${namedWithRest(unread)}. Repair or remove them first, then register the field.`,
+      EXIT_CODE.CONFLICT,
+    );
+  }
+  const stranded = proposed.failures.map((entry) => {
+    const id = path.basename(entry.path, path.extname(entry.path));
+    return `${id} (${entry.reason.replace(/^metadata field "([^"]+)"/u, "$1")})`;
+  });
+  throw new PmCliError(
+    `Field "${key}" was not registered: as defined it would leave ${stranded.length} item(s) unreadable: ${namedWithRest(stranded)}. Change or set those values first, then register the field.`,
+    EXIT_CODE.CONFLICT,
+  );
+}
+
+/**
+ * Merge the definition into the registry document and judge the result before
+ * anything is written: the merged type against its schema, and the registry as
+ * it would be against the items already stored. The items are read only when
+ * the field becomes active or the way the registry reads it changes.
+ */
+async function prepareFieldUpsert(
+  pmRoot: string,
+  settings: PmSettings,
+  schema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
+  parsed: Parameters<typeof upsertField>[0],
+  normalized: Parameters<typeof upsertField>[1],
+): Promise<ReturnType<typeof upsertField>> {
+  let upsert;
+  try {
+    upsert = upsertField(parsed, normalized);
+  } catch (error) {
+    throw new PmCliError(
+      error instanceof Error ? error.message : String(error),
+      EXIT_CODE.USAGE,
+    );
+  }
+  // What decides is the registry before and after, not the stored entries: a
+  // key named twice reads as its last entry, and an entry the registry drops
+  // reads as no field at all, so an upsert can change how items are read
+  // without changing a member of the entry it replaces.
+  const { key } = upsert.definition;
+  const proposedSchema = {
+    ...schema,
+    fields: [
+      ...schema.fields.filter((field) => normalizeFieldKey(field.key) !== key),
+      upsert.definition,
+    ],
+  };
+  const before = readShapesOf(schema, key);
+  // Compared by own member names, so no schema member is lost.
+  const unchanged =
+    before.length === 1 &&
+    sameJsonMembers(before, readShapesOf(proposedSchema, key));
+  if (!unchanged) {
+    await assertStoredItemsReadable(pmRoot, settings, schema, proposedSchema, key);
+  }
+  return upsert;
+}
+
 /** Implements run schema add field for the public runtime surface of this module. */
 export async function runSchemaAddField(
   key: string | undefined,
@@ -1663,6 +1884,7 @@ export async function runSchemaAddField(
       requiredOnCreate: options.requiredOnCreate,
       allowUnset: options.allowUnset,
       requiredTypes: options.requiredTypes,
+      valueSchema: resolveAddFieldValueSchema(options.definition),
     });
   } catch (error) {
     throw new PmCliError(
@@ -1708,7 +1930,7 @@ export async function runSchemaAddField(
         EXIT_CODE.GENERIC_FAILURE,
       );
     }
-    upsert = upsertField(parsed, normalized);
+    upsert = await prepareFieldUpsert(pmRoot, settings, schema, parsed, normalized);
     await writeAuditedSchemaFile({
       pmRoot,
       filePath: fieldsPath,
@@ -1917,7 +2139,12 @@ export async function runSchemaShowField(
   }
   return {
     action: "show-field",
-    field: toSchemaFieldSummary(match),
+    field: {
+      ...toSchemaFieldSummary(match),
+      ...(match.value_schema === undefined
+        ? {}
+        : { value_schema: match.value_schema }),
+    },
     file: {
       path: fieldsPathFor(context.pmRoot, context.schema),
     },

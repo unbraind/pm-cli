@@ -5,6 +5,7 @@ import {
   PM_ERROR_CODE_CATALOG,
   resolveCanonicalPmErrorCodeContract,
 } from "../../dist/sdk/contracts.js";
+import { readObservabilityClaims } from "./observability-claims.mjs";
 import {
   commandFor,
   fail,
@@ -1204,6 +1205,11 @@ function buildSentryTelemetryGateResult(params) {
             : "unexpected_fault",
         }))
         .slice(0, 25),
+      // Who answers for each blocking issue in the tracker. Reported only: the
+      // verdict above never reads it, so a join cannot waive an issue.
+      blocking_claims_checked: params.blockingClaims.checked,
+      blocking_claims_warning: params.blockingClaims.warning,
+      blocking_claims: params.blockingClaims.rows,
       legacy_pre_contract_total:
         params.sentryPartition.legacyPreContract.length,
       legacy_pre_contract_short_ids: params.sentryPartition.legacyPreContract
@@ -1365,6 +1371,12 @@ async function main() {
   });
 
   const ok = sentryThresholdOk && telemetrySummary.ok;
+  const blockingClaims = await readObservabilityClaims(
+    "sentry",
+    sentryPartition.relevant
+      .map((issue) => issue?.shortId)
+      .filter((value) => typeof value === "string"),
+  );
   const result = buildSentryTelemetryGateResult({
     ok,
     maxCritical,
@@ -1381,6 +1393,7 @@ async function main() {
     sentryAccessOk,
     sentryThresholdOk,
     telemetrySummary,
+    blockingClaims,
   });
 
   printSentryTelemetryGateResult(result, outputJson, {

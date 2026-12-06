@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2191,
+    "covered_symbols": 2215,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2192
+    "required_symbols": 2216
   },
   "breaking_acknowledgements": [
     {
@@ -3671,6 +3671,16 @@
       ],
       "package_version": "2026.12.3",
       "reason": "pm-gh1816 adds an optional location to SecretGuardFinding, an optional options parameter to scanMutationSecrets and an optional locations flag to EvaluateMutationGuardOptions. Before: a finding is rule, path and provenance flags. After: the same by default, plus a value-free location when a caller asks for locations. Migrate: nothing; existing callers and results stay structurally compatible. The snapshot classifier labels any exported signature change breaking."
+    },
+    {
+      "changes": [
+        "signature ./sdk:AssuranceEvaluationContext",
+        "signature ./sdk:SchemaAddFieldCommandOptions",
+        "signature ./sdk/governance:AssuranceEvaluationContext",
+        "signature ./sdk/runtime:SchemaAddFieldCommandOptions"
+      ],
+      "package_version": "2026.12.5",
+      "reason": "pm-23lmm5 adds an optional definition member to SchemaAddFieldCommandOptions and an optional terminal_canceled_statuses member to the assurance workspace context that AssuranceEvaluationContext carries. Before: schema add-field read no value schema, so a field's value_schema could only be written by editing the fields file, and an assurance provider could not tell dropped work from completed work. After: an optional definition (JSON value or JSON text) is stored as the field's value_schema, refused before anything is written when the field registry would not read it in full; the context names the terminal statuses that mean canceled. Migrate: callers need not supply the new members. One behaviour changes for existing callers of schema add-field: a registration under which an item that is read today would no longer be read (a stored value the type or the schema refuses, or a required field an item lacks) is refused with exit 4 and names the items, so change or set those values first. The snapshot classifier labels any exported signature change breaking."
     }
   ],
   "entrypoints": {
@@ -4977,7 +4987,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "AssuranceEvaluationContext",
-          "signature": "export interface AssuranceEvaluationContext { tree_id: string; items: AssuranceItemRecord[]; history: AssuranceHistoryRecord[]; terminal_statuses?: string[]; provider_capabilities?: Readonly<Record<string, { cost_class: AssuranceProviderCostClass; network: boolean; }>>; external: (source: AssuranceGraphSource | AssuranceValidateSource | AssuranceHealthSource | AssuranceProviderSource) => Promise<AssuranceExternalMeasurementResult>; }"
+          "signature": "export interface AssuranceEvaluationContext { tree_id: string; items: AssuranceItemRecord[]; history: AssuranceHistoryRecord[]; terminal_statuses?: string[]; terminal_canceled_statuses?: string[]; provider_capabilities?: Readonly<Record<string, { cost_class: AssuranceProviderCostClass; network: boolean; }>>; external: (source: AssuranceGraphSource | AssuranceValidateSource | AssuranceHealthSource | AssuranceProviderSource) => Promise<AssuranceExternalMeasurementResult>; }"
         },
         {
           "classification": "supported",
@@ -6076,6 +6086,12 @@
           "kind": "function",
           "name": "classifyLinkedTestFailure",
           "signature": "(result: Pick<LinkedTestExecutionResult, \"maxBufferExceeded\" | \"signal\" | \"spawnError\" | \"stderr\" | \"stdout\" | \"timedOut\">) => LinkedTestFailureCategory | calls: (result: Pick<LinkedTestExecutionResult, \"stdout\" | \"stderr\" | \"spawnError\" | \"signal\" | \"timedOut\" | \"maxBufferExceeded\">) => LinkedTestFailureCategory"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
+          "name": "classifyObservabilityIssueClaims",
+          "signature": "(items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], system: string, issueIds: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityIssueClaimRow[] | calls: (items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], system: string, issueIds: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityIssueClaimRow[]"
         },
         {
           "classification": "advanced_export",
@@ -8928,6 +8944,12 @@
           "signature": "export interface EvaluateMutationGuardOptions { author: string; payload: unknown; settings: MutationGuardSettings; force?: boolean; locations?: boolean; }"
         },
         {
+          "classification": "supported",
+          "kind": "function",
+          "name": "evaluateObservabilityJoinEvidence",
+          "signature": "(items: readonly AssuranceItemRecord[], policy: ObservabilityJoinPolicy, terminalStatuses: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityJoinReport | calls: (items: readonly AssuranceItemRecord[], policy: ObservabilityJoinPolicy, terminalStatuses: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityJoinReport"
+        },
+        {
           "classification": "advanced_export",
           "kind": "function",
           "name": "evaluateProvenanceCoverage",
@@ -10048,6 +10070,12 @@
           "kind": "function",
           "name": "findInstalledNpmPackageCandidate",
           "signature": "(packageName: string, cwd?: string) => Promise<InstalledNpmPackageCandidate | null> | calls: (packageName: string, cwd?: string) => Promise<InstalledNpmPackageCandidate | null>"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
+          "name": "findObservabilityIssueIds",
+          "signature": "(system: ObservabilityJoinSystem, text: string) => string[] | calls: (system: ObservabilityJoinSystem, text: string) => string[]"
         },
         {
           "classification": "advanced_export",
@@ -11938,6 +11966,12 @@
           "kind": "function",
           "name": "isMutationAction",
           "signature": "(action: string) => boolean | calls: (action: string) => boolean"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
+          "name": "isObservabilityIssueId",
+          "signature": "(system: ObservabilityJoinSystem, id: string) => boolean | calls: (system: ObservabilityJoinSystem, id: string) => boolean"
         },
         {
           "classification": "supported",
@@ -13932,6 +13966,102 @@
           "signature": "export type NullClearableOptionKey<Table extends readonly { optionKey: string; }[]> = Exclude<Table[number][\"optionKey\"], \"author\">;"
         },
         {
+          "classification": "supported",
+          "kind": "value",
+          "name": "OBSERVABILITY_DISPOSITION_RESOLUTIONS",
+          "signature": "readonly [\"in_next_release\", \"already_resolved\"]"
+        },
+        {
+          "classification": "supported",
+          "kind": "value",
+          "name": "OBSERVABILITY_ISSUES_FIELD",
+          "signature": "\"observability_issues\""
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityDisposition",
+          "signature": "export interface ObservabilityDisposition { status: \"resolved\"; resolution: ObservabilityDispositionResolution; recorded_at: string; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityDispositionPlanRow",
+          "signature": "export interface ObservabilityDispositionPlanRow { item_id: string; system: string; issue_id: string; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "ObservabilityDispositionResolution",
+          "signature": "export type ObservabilityDispositionResolution = (typeof OBSERVABILITY_DISPOSITION_RESOLUTIONS)[number];"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "ObservabilityIssueClaim",
+          "signature": "export type ObservabilityIssueClaim = \"unjoined\" | \"owned_open\" | \"claimed_fixed\";"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityIssueClaimant",
+          "signature": "export interface ObservabilityIssueClaimant { item_id: string; status: string; terminal: boolean; dispositioned: boolean; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityIssueClaimRow",
+          "signature": "export interface ObservabilityIssueClaimRow { issue_id: string; claim: ObservabilityIssueClaim; items: ObservabilityIssueClaimant[]; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityIssueJoin",
+          "signature": "export interface ObservabilityIssueJoin { system: string; id: string; disposition?: ObservabilityDisposition; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityJoinFinding",
+          "signature": "export interface ObservabilityJoinFinding { item_id: string; kind: ObservabilityJoinFindingKind; detail: string; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "ObservabilityJoinFindingKind",
+          "signature": "export type ObservabilityJoinFindingKind = \"invalid_join\" | \"unknown_system\" | \"invalid_issue_id\" | \"missing_join\" | \"missing_disposition\" | \"canceled_join\";"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityJoinPolicy",
+          "signature": "export interface ObservabilityJoinPolicy { version: 1; evidence_epoch: string; systems: ObservabilityJoinSystem[]; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "class",
+          "name": "ObservabilityJoinPolicyParseError",
+          "signature": "export declare class ObservabilityJoinPolicyParseError extends TypeError { readonly code = \"observability_join_policy_invalid\"; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityJoinReadResult",
+          "signature": "export interface ObservabilityJoinReadResult { joins: ObservabilityIssueJoin[]; errors: string[]; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityJoinReport",
+          "signature": "export interface ObservabilityJoinReport { ok: boolean; joined_item_count: number; join_count: number; dispositioned_join_count: number; pending_disposition_count: number; findings: ObservabilityJoinFinding[]; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityJoinSystem",
+          "signature": "export interface ObservabilityJoinSystem { id: string; issue_id_prefix: string; }"
+        },
+        {
           "classification": "advanced_export",
           "kind": "interface",
           "name": "ObservationCalibration",
@@ -14580,6 +14710,12 @@
           "signature": "{ (json: string): PmMutationReceipt; (value: unknown): PmMutationReceipt; } | calls: (json: string) => PmMutationReceipt ; (value: unknown) => PmMutationReceipt"
         },
         {
+          "classification": "supported",
+          "kind": "function",
+          "name": "parseObservabilityJoinPolicy",
+          "signature": "(value: unknown) => ObservabilityJoinPolicy | calls: (value: unknown) => ObservabilityJoinPolicy"
+        },
+        {
           "classification": "advanced_export",
           "kind": "function",
           "name": "parseOptionalNonNegativeInteger",
@@ -14890,6 +15026,12 @@
           "kind": "interface",
           "name": "PlannedItemMutationDocument",
           "signature": "export interface PlannedItemMutationDocument extends ResolvedItemMutationDocument { transaction_id: string; transaction_id_source: \"explicit\" | \"derived\"; upsert_key?: string; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
+          "name": "planObservabilityDispositions",
+          "signature": "(items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityDispositionPlanRow[] | calls: (items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityDispositionPlanRow[]"
         },
         {
           "classification": "advanced_export",
@@ -18085,6 +18227,12 @@
         },
         {
           "classification": "supported",
+          "kind": "function",
+          "name": "readObservabilityIssueJoins",
+          "signature": "(value: unknown) => ObservabilityJoinReadResult | calls: (value: unknown) => ObservabilityJoinReadResult"
+        },
+        {
+          "classification": "supported",
           "kind": "type",
           "name": "ReadOptions",
           "signature": "export type ReadOptions<Options> = Options & PmReadOutputOptions;"
@@ -18442,6 +18590,12 @@
           "kind": "interface",
           "name": "RecordImprovementObservationResult",
           "signature": "export interface RecordImprovementObservationResult { changed: boolean; observation: ImprovementObservation; ledger_path: \"improvement-ledger.json\"; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
+          "name": "recordObservabilityDisposition",
+          "signature": "(value: unknown, system: string, issueId: string, disposition: ObservabilityDisposition) => ObservabilityIssueJoin[] | calls: (value: unknown, system: string, issueId: string, disposition: ObservabilityDisposition) => ObservabilityIssueJoin[]"
         },
         {
           "classification": "supported",
@@ -21579,7 +21733,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "SchemaAddFieldCommandOptions",
-          "signature": "export interface SchemaAddFieldCommandOptions { type?: string; commands?: string[]; description?: string; cliFlag?: string; alias?: string[]; required?: boolean; requiredOnCreate?: boolean; allowUnset?: boolean; requiredTypes?: string[]; author?: string; force?: boolean; }"
+          "signature": "export interface SchemaAddFieldCommandOptions { type?: string; commands?: string[]; description?: string; cliFlag?: string; alias?: string[]; required?: boolean; requiredOnCreate?: boolean; allowUnset?: boolean; requiredTypes?: string[]; definition?: unknown; author?: string; force?: boolean; }"
         },
         {
           "classification": "advanced_export",
@@ -31011,7 +31165,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "AssuranceEvaluationContext",
-          "signature": "export interface AssuranceEvaluationContext { tree_id: string; items: AssuranceItemRecord[]; history: AssuranceHistoryRecord[]; terminal_statuses?: string[]; provider_capabilities?: Readonly<Record<string, { cost_class: AssuranceProviderCostClass; network: boolean; }>>; external: (source: AssuranceGraphSource | AssuranceValidateSource | AssuranceHealthSource | AssuranceProviderSource) => Promise<AssuranceExternalMeasurementResult>; }"
+          "signature": "export interface AssuranceEvaluationContext { tree_id: string; items: AssuranceItemRecord[]; history: AssuranceHistoryRecord[]; terminal_statuses?: string[]; terminal_canceled_statuses?: string[]; provider_capabilities?: Readonly<Record<string, { cost_class: AssuranceProviderCostClass; network: boolean; }>>; external: (source: AssuranceGraphSource | AssuranceValidateSource | AssuranceHealthSource | AssuranceProviderSource) => Promise<AssuranceExternalMeasurementResult>; }"
         },
         {
           "classification": "supported",
@@ -31339,6 +31493,12 @@
         },
         {
           "classification": "supported",
+          "kind": "function",
+          "name": "classifyObservabilityIssueClaims",
+          "signature": "(items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], system: string, issueIds: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityIssueClaimRow[] | calls: (items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], system: string, issueIds: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityIssueClaimRow[]"
+        },
+        {
+          "classification": "supported",
           "kind": "type",
           "name": "ClosureTimestampEvidence",
           "signature": "export type ClosureTimestampEvidence = { timestamp: string; source_index: number; } | { reason: \"missing_history\" | \"unverified_history\" | \"not_terminal\" | \"no_proven_transition\"; };"
@@ -31634,6 +31794,12 @@
         {
           "classification": "supported",
           "kind": "function",
+          "name": "evaluateObservabilityJoinEvidence",
+          "signature": "(items: readonly AssuranceItemRecord[], policy: ObservabilityJoinPolicy, terminalStatuses: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityJoinReport | calls: (items: readonly AssuranceItemRecord[], policy: ObservabilityJoinPolicy, terminalStatuses: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityJoinReport"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
           "name": "evaluateReliabilityWindow",
           "signature": "(attempts: readonly ReliabilityAttempt[], policy: ReliabilityWindowPolicy) => ReliabilityWindowReport | calls: (attempts: readonly ReliabilityAttempt[], policy: ReliabilityWindowPolicy) => ReliabilityWindowReport"
         },
@@ -31684,6 +31850,12 @@
           "kind": "interface",
           "name": "FindDuplicateClustersOptions",
           "signature": "export interface FindDuplicateClustersOptions extends FindSimilarItemsOptions { exhaustive?: boolean; statuses?: readonly string[]; since?: string; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
+          "name": "findObservabilityIssueIds",
+          "signature": "(system: ObservabilityJoinSystem, text: string) => string[] | calls: (system: ObservabilityJoinSystem, text: string) => string[]"
         },
         {
           "classification": "supported",
@@ -31982,6 +32154,12 @@
         {
           "classification": "supported",
           "kind": "function",
+          "name": "isObservabilityIssueId",
+          "signature": "(system: ObservabilityJoinSystem, id: string) => boolean | calls: (system: ObservabilityJoinSystem, id: string) => boolean"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
           "name": "isWaiverNoticeDays",
           "signature": "(value: unknown) => value is number | calls: (value: unknown) => value is number"
         },
@@ -32143,6 +32321,102 @@
         },
         {
           "classification": "supported",
+          "kind": "value",
+          "name": "OBSERVABILITY_DISPOSITION_RESOLUTIONS",
+          "signature": "readonly [\"in_next_release\", \"already_resolved\"]"
+        },
+        {
+          "classification": "supported",
+          "kind": "value",
+          "name": "OBSERVABILITY_ISSUES_FIELD",
+          "signature": "\"observability_issues\""
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityDisposition",
+          "signature": "export interface ObservabilityDisposition { status: \"resolved\"; resolution: ObservabilityDispositionResolution; recorded_at: string; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityDispositionPlanRow",
+          "signature": "export interface ObservabilityDispositionPlanRow { item_id: string; system: string; issue_id: string; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "ObservabilityDispositionResolution",
+          "signature": "export type ObservabilityDispositionResolution = (typeof OBSERVABILITY_DISPOSITION_RESOLUTIONS)[number];"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "ObservabilityIssueClaim",
+          "signature": "export type ObservabilityIssueClaim = \"unjoined\" | \"owned_open\" | \"claimed_fixed\";"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityIssueClaimant",
+          "signature": "export interface ObservabilityIssueClaimant { item_id: string; status: string; terminal: boolean; dispositioned: boolean; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityIssueClaimRow",
+          "signature": "export interface ObservabilityIssueClaimRow { issue_id: string; claim: ObservabilityIssueClaim; items: ObservabilityIssueClaimant[]; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityIssueJoin",
+          "signature": "export interface ObservabilityIssueJoin { system: string; id: string; disposition?: ObservabilityDisposition; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityJoinFinding",
+          "signature": "export interface ObservabilityJoinFinding { item_id: string; kind: ObservabilityJoinFindingKind; detail: string; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "ObservabilityJoinFindingKind",
+          "signature": "export type ObservabilityJoinFindingKind = \"invalid_join\" | \"unknown_system\" | \"invalid_issue_id\" | \"missing_join\" | \"missing_disposition\" | \"canceled_join\";"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityJoinPolicy",
+          "signature": "export interface ObservabilityJoinPolicy { version: 1; evidence_epoch: string; systems: ObservabilityJoinSystem[]; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "class",
+          "name": "ObservabilityJoinPolicyParseError",
+          "signature": "export declare class ObservabilityJoinPolicyParseError extends TypeError { readonly code = \"observability_join_policy_invalid\"; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityJoinReadResult",
+          "signature": "export interface ObservabilityJoinReadResult { joins: ObservabilityIssueJoin[]; errors: string[]; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityJoinReport",
+          "signature": "export interface ObservabilityJoinReport { ok: boolean; joined_item_count: number; join_count: number; dispositioned_join_count: number; pending_disposition_count: number; findings: ObservabilityJoinFinding[]; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ObservabilityJoinSystem",
+          "signature": "export interface ObservabilityJoinSystem { id: string; issue_id_prefix: string; }"
+        },
+        {
+          "classification": "supported",
           "kind": "interface",
           "name": "OwnerItemMetadata",
           "signature": "export interface OwnerItemMetadata { type?: string; title?: string; status?: string; }"
@@ -32174,6 +32448,12 @@
         {
           "classification": "supported",
           "kind": "function",
+          "name": "parseObservabilityJoinPolicy",
+          "signature": "(value: unknown) => ObservabilityJoinPolicy | calls: (value: unknown) => ObservabilityJoinPolicy"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
           "name": "parseSecretGuardLocation",
           "signature": "(location: SecretGuardLocation) => SecretGuardLocationStep[] | undefined | calls: (location: SecretGuardLocation) => SecretGuardLocationStep[] | undefined"
         },
@@ -32194,6 +32474,12 @@
           "kind": "function",
           "name": "parseWorkflowPolicyDocument",
           "signature": "(value: unknown) => WorkflowPolicyDocument | calls: (value: unknown) => WorkflowPolicyDocument"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
+          "name": "planObservabilityDispositions",
+          "signature": "(items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityDispositionPlanRow[] | calls: (items: readonly AssuranceItemRecord[], terminalStatuses: readonly string[], canceledStatuses?: readonly string[]) => ObservabilityDispositionPlanRow[]"
         },
         {
           "classification": "supported",
@@ -32294,6 +32580,12 @@
         {
           "classification": "supported",
           "kind": "function",
+          "name": "readObservabilityIssueJoins",
+          "signature": "(value: unknown) => ObservabilityJoinReadResult | calls: (value: unknown) => ObservabilityJoinReadResult"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
           "name": "readSecretGuardBlockedFindings",
           "signature": "(error: unknown) => SecretGuardBlockedDetails | undefined | calls: (error: unknown) => SecretGuardBlockedDetails | undefined"
         },
@@ -32338,6 +32630,12 @@
           "kind": "function",
           "name": "recordedPrefixActivity",
           "signature": "(prunedEntries: ReadonlyArray<unknown>) => string | null | calls: (prunedEntries: ReadonlyArray<unknown>) => string | null"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
+          "name": "recordObservabilityDisposition",
+          "signature": "(value: unknown, system: string, issueId: string, disposition: ObservabilityDisposition) => ObservabilityIssueJoin[] | calls: (value: unknown, system: string, issueId: string, disposition: ObservabilityDisposition) => ObservabilityIssueJoin[]"
         },
         {
           "classification": "supported",
@@ -39735,7 +40033,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "SchemaAddFieldCommandOptions",
-          "signature": "export interface SchemaAddFieldCommandOptions { type?: string; commands?: string[]; description?: string; cliFlag?: string; alias?: string[]; required?: boolean; requiredOnCreate?: boolean; allowUnset?: boolean; requiredTypes?: string[]; author?: string; force?: boolean; }"
+          "signature": "export interface SchemaAddFieldCommandOptions { type?: string; commands?: string[]; description?: string; cliFlag?: string; alias?: string[]; required?: boolean; requiredOnCreate?: boolean; allowUnset?: boolean; requiredTypes?: string[]; definition?: unknown; author?: string; force?: boolean; }"
         },
         {
           "classification": "advanced_export",
@@ -42001,10 +42299,10 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1372,
-      "checked_values": 411,
+      "checked_functions": 1380,
+      "checked_values": 413,
       "exempt_test_seams": 15,
-      "referenced_types": 1069
+      "referenced_types": 1077
     },
     "./sdk/authoring": {
       "checked_functions": 54,
@@ -42025,10 +42323,10 @@
       "referenced_types": 103
     },
     "./sdk/governance": {
-      "checked_functions": 119,
-      "checked_values": 28,
+      "checked_functions": 127,
+      "checked_values": 30,
       "exempt_test_seams": 4,
-      "referenced_types": 127
+      "referenced_types": 135
     },
     "./sdk/graph": {
       "checked_functions": 76,
