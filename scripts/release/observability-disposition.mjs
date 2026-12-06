@@ -139,7 +139,14 @@ async function sentryRequest(sentry, url, method, body) {
     (error) => ({ failureKind: requestFailureKind(error) }),
   );
   if (failureKind) {
-    throw new Error(`Sentry could not be reached for ${route} (${failureKind})`);
+    // An update that got no answer may still have been applied.
+    const outcome =
+      body === undefined
+        ? ""
+        : ". Sentry may have accepted the change: check the issue and its release binding before running again";
+    throw new Error(
+      `Sentry could not be reached for ${route} (${failureKind})${outcome}`,
+    );
   }
   if (!response.ok) {
     throw new Error(`Sentry answered ${response.status} to ${route}`);
@@ -670,6 +677,16 @@ export async function main(argv = process.argv.slice(2), options = {}) {
     };
     print(unread);
     return 1;
+  }
+  // A mistyped id would otherwise read as a clean run with nothing pending.
+  if (
+    args.item !== undefined &&
+    !tracker.items.some((item) => item.id === args.item)
+  ) {
+    host.writeStderr(
+      withoutToken(`Item ${args.item} is not in the tracker.\n`, token),
+    );
+    return 2;
   }
   const pending = planObservabilityDispositions(
     tracker.items,

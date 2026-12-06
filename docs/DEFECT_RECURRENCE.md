@@ -223,8 +223,8 @@ the evidence scope as the `observability_joins` check:
 Record the disposition after closing the item:
 
 ```bash
-node scripts/release/observability-disposition.mjs            # list what is pending
-node scripts/release/observability-disposition.mjs --apply    # resolve and record
+node scripts/release/observability-disposition.mjs                        # list what is pending
+node scripts/release/observability-disposition.mjs --apply --item <id>    # resolve and record the joins of one item
 ```
 
 `--apply` needs `SENTRY_PERSONAL_ADMIN_TOKEN` or `SENTRY_AUTH_TOKEN` with
@@ -235,8 +235,10 @@ each pending join it works in this order:
    worked joins too. A damaged join field counts when its text names the
    complete issue id anywhere, so repair that field first. Resolving it
    would clear a blocker the tracker says is not fixed. Reconcile the joins
-   first: remove the join from the completed item when its fix did not hold,
-   or complete the other item.
+   first: reopen the completed item when its fix did not hold, or complete the
+   other item. When the completed item was joined to the wrong issue, correct
+   the join, and its title if the title names the id, because a title that
+   names an id the item does not join is the finding `missing_join`.
 2. It reads the item as it is now through `pm get`, with its status and its
    revision. An item that cannot be read, that was reopened or canceled since
    the listing, or whose join is gone or already handled, never reaches Sentry.

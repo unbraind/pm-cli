@@ -229,6 +229,20 @@ describe("scripts/release/observability-disposition", () => {
     expect(missing.stderr).toContain("--item needs a value.");
     const flagAsValue = await run(["--item", "--apply"], {});
     expect(flagAsValue.stderr).toContain("--item needs a value.");
+    // A mistyped id is refused: it would otherwise read as a clean run with nothing pending.
+    const mistyped = await run(["--apply", "--item", "pm-typo"], {
+      env: TOKEN_ENV,
+      readTracker: tracker([closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }])]),
+    });
+    expect(mistyped.code).toBe(2);
+    expect(mistyped.stdout).toBe("");
+    expect(mistyped.stderr).toBe("Item pm-typo is not in the tracker.\n");
+    // The id is the caller's text, so the token is removed from it like anywhere else.
+    const pastedToken = await run(["--item", "write-token"], {
+      env: TOKEN_ENV,
+      readTracker: tracker([]),
+    });
+    expect(pastedToken.stderr).toBe("Item [token] is not in the tracker.\n");
 
     for (const project of ["pm-cli", "a/b/c", "/pm-cli"]) {
       const refused = await run(["--sentry-project", project], {});
@@ -847,6 +861,26 @@ describe("scripts/release/observability-disposition", () => {
       "sentry issue PM-CLI-1 was not verified for another item earlier in this run, so it is not recorded here. Resolve that failure first, then run again",
     ]);
     expect(result.calls.map((call) => call.method)).toEqual(["GET", "PUT", "GET"]);
+    expect(result.runPm.mock.calls.filter((call) => call[0][0] === "update")).toHaveLength(0);
+  });
+
+  it("says that Sentry may have accepted an update that got no answer", async () => {
+    const items = [closed("pm-a", [{ system: "sentry", id: "PM-CLI-1" }])];
+    const standIn = sentry({ "PM-CLI-1": { id: "101" } });
+    const result = await apply(items, {}, {
+      // The lookup is answered; the update is sent and no answer arrives.
+      fetchImpl: (async (input: string | URL, init: RequestInit = {}) => {
+        if (init.method === "PUT") throw new TypeError("socket closed");
+        return standIn.fetchImpl(input, init);
+      }) as unknown as typeof fetch,
+    });
+    expect(result.code).toBe(1);
+    expect(reasons(result.stdout)).toEqual([
+      [
+        "pm-a",
+        "Sentry could not be reached for PUT /api/0/organizations/unbrained/issues/101/ (TypeError). Sentry may have accepted the change: check the issue and its release binding before running again",
+      ],
+    ]);
     expect(result.runPm.mock.calls.filter((call) => call[0][0] === "update")).toHaveLength(0);
   });
 

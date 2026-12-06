@@ -2442,11 +2442,21 @@ describe("schema custom field commands (GH-vhbf)", () => {
         fields: Array<{ key: string; value_schema?: unknown }>;
       };
       expect(stored.fields.find((field) => field.key === "origin")?.value_schema).toEqual(registered.field.value_schema);
-      // JSON text can spell a number that JSON cannot store. It is judged, reported and stored in one form.
-      const overflowing = await add("ceiling", '{"type":"object","const":{"limit":1e400}}');
-      expect(overflowing.field.value_schema).toEqual({ type: "object", const: { limit: null } });
-      const reread = await schema.runSchemaShowField("ceiling", { path: context.pmPath });
-      expect(reread.field.value_schema).toEqual(overflowing.field.value_schema);
+      // JSON text can spell a number that JSON cannot store, and so can a value. Stored, it would be
+      // null, which is another constraint than the one supplied, so the registration is refused.
+      for (const overflowing of [
+        '{"type":"object","const":{"limit":1e400}}',
+        { type: "object", const: { limit: Number.POSITIVE_INFINITY } },
+        { type: "object", const: { limits: [1, Number.NaN] } },
+      ]) {
+        await expect(add("ceiling", overflowing)).rejects.toThrow(
+          "Field value schema --definition holds a number that JSON cannot store, such as 1e400. Give a finite number.",
+        );
+      }
+      await expect(schema.runSchemaShowField("ceiling", { path: context.pmPath })).rejects.toThrow();
+      // A null the caller wrote is a constraint like any other.
+      const explicitNull = await add("ceiling", '{"type":"object","const":{"limit":null}}');
+      expect(explicitNull.field.value_schema).toEqual({ type: "object", const: { limit: null } });
       // A value JSON cannot carry is refused as text that is not JSON would be.
       for (const unserializable of [10n, () => undefined]) {
         await expect(add("other", unserializable)).rejects.toThrow("Field value schema --definition must be valid JSON.");

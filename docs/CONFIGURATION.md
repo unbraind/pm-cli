@@ -905,7 +905,7 @@ Fields live in `.agents/pm/schema/fields.json` with the shape `{ "fields": [Runt
 - `cli_flag` — the long flag name (rendered as `--<cli_flag>`). Defaults to a normalized form of `key`.
 - `cli_aliases` — additional flag spellings; duplicates of `cli_flag` are ignored.
 - `commands` — which commands expose the flag. Defaults to `["create", "update"]`.
-- `required` — value must be present on every accepted mutation, and on every read: an item that lacks it is refused by the item reader. `pm schema add-field --required` is therefore refused while an existing item lacks the value; register the field without `--required`, set the values, then run it again with the same options and `--required`.
+- `required` — value must be present on every accepted mutation, and on every read: an item that lacks it is refused by the item reader. `pm schema add-field --required` is therefore refused while an existing item lacks the value (with `required_types`, an item of one of those types); register the field without `--required` and with `update` among its commands, set the values, then run it again with the options the field is to keep and `--required`.
 - `required_on_create` — value must be present on `pm create` (but not on later updates).
 - `allow_unset` — when `true` (default), the field can be cleared; when `false`, an explicit unset is rejected.
 - `required_types` — narrows `required`/`required_on_create` to only the listed item types.

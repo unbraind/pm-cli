@@ -1700,19 +1700,31 @@ function resolveAddFieldValueSchema(
 ): RuntimeFieldValueSchema | undefined {
   if (definition === undefined) return undefined;
   // A value is judged in the JSON form the fields file stores, whether it came
-  // as text or as a value: a member that serializes differently than it reads,
-  // or a number JSON text can spell and JSON cannot store, is judged as stored.
+  // as text or as a value, so a member that serializes differently than it
+  // reads is judged as stored. A number JSON cannot store would be stored as
+  // null, which is another constraint than the one supplied, so it is refused.
   let given: unknown;
+  let unstorableNumber = false;
   try {
     given = JSON.parse(
       JSON.stringify(
         typeof definition === "string"
           ? (JSON.parse(definition) as unknown)
           : definition,
+        (_key, member: unknown) => {
+          unstorableNumber ||=
+            typeof member === "number" && !Number.isFinite(member);
+          return member;
+        },
       ),
     ) as unknown;
   } catch {
     throw new Error("Field value schema --definition must be valid JSON.");
+  }
+  if (unstorableNumber) {
+    throw new Error(
+      "Field value schema --definition holds a number that JSON cannot store, such as 1e400. Give a finite number.",
+    );
   }
   const normalized = parseRuntimeFieldValueSchema(given);
   if (normalized === undefined || !sameJsonMembers(normalized, given)) {
