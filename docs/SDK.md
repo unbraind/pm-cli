@@ -2072,7 +2072,9 @@ Item documents also accept known core camelCase option names, including inside
 `{ item }` wrappers. Exact stored metadata keys win when both spellings appear.
 Records that match nothing carry a `unique` guard that `commitItemMutations`
 re-checks under the writer lock and refuses with `upsert_key_conflict` when a
-concurrent writer created the key value after planning; matched records become
+concurrent writer created the key value after planning (a retried row whose own
+item a peer restored is judged `recovered` before that check, which would find
+the item itself); matched records become
 updates carrying a `match` guard checked against the locked target document,
 after acquiring its item lock. It refuses with `upsert_match_changed` when the
 target's key changed in between, including changes made by ordinary item updates.
@@ -2370,7 +2372,7 @@ by an earlier call or by the interrupted part of the same attempt, reports
 | --- | --- |
 | `applied` | This attempt created the item. |
 | `reapplied` | This attempt restored the step's own creation after its delete compensation. |
-| `recovered` | The item's first entry is a create carrying this step's apply marker, written before this call, and the item is live when this call inspects it, or when a peer restored it between inspection and the re-apply. A resume that finds the step's creation compensated re-applies it and reports `reapplied`. |
+| `recovered` | The item's first entry is a create carrying this step's apply marker, written before this call, and the item is live when this call inspects it, or when a peer restored it between inspection and the re-apply. The re-apply judges ownership from the same read as the item it finds, so an item a peer created or imported in the meantime is a late occupant, never `recovered` or `adopted`. A resume that finds the step's creation compensated re-applies it and reports `reapplied`. |
 | `adopted` | An existing item that no history ties to the step was accepted (`createConflict: "adopt"`). |
 
 `createConflict` decides what a create row does with an existing item it did
@@ -2395,8 +2397,8 @@ raw id resolves to, and the dry run reports the record at exactly that storage i
 one inspection judged, or the one the row wrote). Any other row's record is read at
 the storage id its own id resolved to when it applied, so a later row that
 writes another spelling of the same id does not change which item it reports. A row
-id that create refuses before normalizing (empty, or a placeholder token such
-as `none`) names no identity, so the row reaches create and gets its usage
+id that create refuses before normalizing (empty, a bare `#` shorthand, or a
+placeholder token such as `none`) names no identity, so the row reaches create and gets its usage
 refusal; an id the store can hold but create would not accept for a new item,
 such as an imported dotted id, still names the item stored there. Such a row can
 only adopt or refuse, so it judges the first spelling in the store's lookup
@@ -2467,10 +2469,14 @@ another writer took is left alone during rollback only when that item opens
 with the other writer's `create` or an `import` of a new item, carries no entry of this step, and ends in
 the state the item holds; a stream that opens with anything else proves no
 origin, and the rollback fails closed with `transaction_partial_mutation`. The
-same refusal applies whenever history does not record the item's state: the
-item differs from the newest entry's state, or an entry starts from a state its
-predecessor did not produce, which is what a later write leaves after a store
-write that landed without its history event. The canonical history verifier
+same refusal applies, during rollback and when a create row inspects its own
+item, whenever history does not record the item's state: the item differs from
+the newest entry's state, or an entry starts from a state its predecessor did
+not produce, which is what a later write leaves after a store write that landed
+without its history event. Inspection judges another writer's item as it
+stands: `adopt` accepts it and `refuse` refuses it as a conflict, whatever state
+its history records, unless that history records it deleted while the store
+holds it, which refuses with `transaction_partial_mutation` under either policy. The canonical history verifier
 judges both, so entries recorded under another hash algorithm or item-hash
 epoch still chain. It checks the first entry against the empty document, so an
 `import` that rewrote a live document proves no origin. A create row reads the item stored under exactly its
@@ -2484,9 +2490,14 @@ against the proven state at the proven id. A version restore (an update, close
 or finalize rollback, or a create's re-apply) resolves exactly the proven
 storage id: an update, close or finalize receipt records the storage id the
 store's lookup resolved, which keys the item's history, not the embedded id
-its document projects. Restore refuses a document whose embedded id names
-another file, so such a rollback stays `compensating` instead of skipping the
-restore. A create rollback's delete or close that the store resolves to
+its document projects. Inspection reads the target and its storage id from
+one lookup, looks for the row's applied marker in that same stream, and a
+finalization writes at that storage id, as an update, close or release row's
+write does. Where the embedded id names that same file (a case
+alias of the row's spelling on a case-insensitive filesystem), the receipt
+records the embedded id, which restore accepts. Restore refuses a document
+whose embedded id names another file, so such a rollback stays `compensating`
+instead of skipping the restore. A create rollback's delete or close that the store resolves to
 the spelling the current prefix gives a vanished id refuses with
 `transaction_partial_mutation` instead of reaching a different item.
 
@@ -2528,8 +2539,11 @@ exact retry after a delete compensation refuses with
 recorded one; a journal recorded before `createConflict` was retained reads as
 `adopt`) and rows. Each row carries its `index`, opaque `stepId`, `outcomeKey`, the
 journaled `mutation`, and its `state` (`pending`, `started` or `completed`;
-every row is `pending` after a rollback). A journal without supported item
-recovery data (written by another adapter, or before item recovery data
+every row is `pending` after a rollback). Rows passed the batch validator a
+commit runs, and each create and update row carries an options object; option
+values are judged by each operation when it applies, as on a fresh commit, so
+an ill-typed value a JavaScript caller journaled reads back as recorded. A
+journal without supported item recovery data (written by another adapter, or before item recovery data
 existed), one whose rows no longer reproduce the journaled step ids, or one
 that records a prefix in other than its normalized spelling, has no `plan`.
 

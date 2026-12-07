@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[5]: "area:sdk",correctness,"gh:1827",import,transactions
 created_at: "2026-12-06T18:24:50.524Z"
-updated_at: "2026-12-07T07:56:21.114Z"
+updated_at: "2026-12-07T10:01:44.891Z"
 closed_at: "2026-12-06T20:00:54.070Z"
 completed_at: "2026-12-06T20:00:54.070Z"
 author: "harness:claude-code"
@@ -36,8 +36,9 @@ comments[8]{created_at,author,text}:
   "2026-12-06T23:03:57.929Z","harness:claude-code","Fourth review round on PR #1831 (Codex), fixed: prefix spellings that normalize alike are the same recorded prefix (the journal stores the normalized prefix); a journal recorded before the prefix was retained also finds its create under the row's exact spelling when that stream opens with the step's own create, restoring the reach the old lookup had; every rollback and re-apply write runs its locked ownership validator at the proven id and at the spelling the store falls back to, so a target deleted after its proof refuses with transaction_partial_mutation instead of reaching another item; the dry run reads the prefix from its staged copy, after the special-file guards and without source hooks. Specs fail at 67b9aa954."
   "2026-12-06T23:31:55.527Z","harness:claude-code","Fifth review round on PR #1831 (Codex), fixed: inspection reads history and item one after the other without the item lock, so an ordinary write landing between the reads made a recoverable create look unrecorded and stranded the batch in compensating. Inspection now judges a second read before refusing. Spec fails at 8d5e96c53."
   "2026-12-07T00:02:19.548Z","harness:claude-code","Sixth review round on PR #1831 (Codex), fixed three fail-closed liveness gaps in this PR's own checks: create targets now read the item stored under exactly their identity (a store lookup's fallback spelling of a deleted id could stand in and block abandon); rollback applies the same second-read rule as inspection (an ordinary write between its item and history reads stranded the batch in compensating); and the recorded-state rule uses the canonical history verifier instead of comparing digests as strings, so entries recorded under another hash algorithm or item-hash epoch still chain and the item is compared in the newest entry's format. The verifier runs only for owned items during inspection, so adopting foreign items replays no history. Specs fail at 8fa42c79d."
-learnings[1]{created_at,author,text}:
+learnings[2]{created_at,author,text}:
   "2026-12-06T19:12:13.832Z","harness:claude-code","A create opens its history stream exclusively, so the genesis entry is the authoritative creator of an identity: ownership proofs for create rows read the genesis, never the newest entry or the current document."
+  "2026-12-07T10:01:44.891Z","harness:claude-code","When one step's identity changes (embedded id to storage id), change every step's write target, applied-marker read and receipt together and test each in a damaged store: fixing only the update receipt split finalize, whose write still named the embedded id, so its rollback restored an untouched file. Read an item and the id that keys its history from one lookup."
 files[14]{path,scope,note}:
   src/cli/register-structured-mutation.ts,project,pm item mutate --create-conflict adopt|refuse
   src/core/item/id.ts,project,EXPLICIT_ITEM_ID_PATTERN shared by create and the transaction create step
@@ -59,6 +60,11 @@ docs[2]{path,scope,note}:
   docs/COMMANDS.md,project,pm item mutate --create-conflict and create dispositions
   docs/SDK.md,project,Item transaction create ownership; typed replay plan and compensation attribution
 close_reason: Create rows decide ownership from the history genesis and report a disposition; createConflict refuse refuses an occupant before any write
+contract_change:
+  api: commitItemMutations create results and the createConflict option
+  before: "A create row reported { id, op: \"create\" } whether the batch wrote the item or found an existing item at its id, so another writer's item read as the row's own committed create."
+  after: "Each create result carries disposition applied, reapplied, recovered or adopted. createConflict: \"refuse\" stops the batch with transaction_create_conflict instead of adopting another writer's item, and a resume under controls other than the recorded ones refuses with transaction_plan_mismatch."
+  migrate: "Count only applied and reapplied creates as new writes and treat adopted as an existing item. Pass createConflict: \"refuse\" to stop on a foreign item, and resume with the createCompensation and createConflict that status().plan reports."
 escape_class: production_defect
 gate_evidence:
   disposition: gate_added

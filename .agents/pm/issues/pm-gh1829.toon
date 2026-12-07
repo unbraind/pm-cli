@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[5]: "area:sdk",compensation,"gh:1829",import,transactions
 created_at: "2026-12-06T18:25:04.006Z"
-updated_at: "2026-12-06T23:31:54.516Z"
+updated_at: "2026-12-07T10:01:04.451Z"
 closed_at: "2026-12-06T20:01:02.704Z"
 completed_at: "2026-12-06T20:01:02.704Z"
 author: "harness:claude-code"
@@ -43,6 +43,11 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
 docs[1]{path,scope,note}:
   docs/SDK.md,project,Item transaction create ownership; typed replay plan and compensation attribution
 close_reason: An exact retry re-applies the step's own compensated create; any other reserved id refuses with transaction_create_reserved
+contract_change:
+  api: commitItemMutations exact retry after a delete compensation
+  before: "An exact retry of a batch whose create was compensated by delete refused with transaction_create_reserved, because the tombstone reserved the id."
+  after: The exact retry (same transactionId and rows) re-applies the step's own create from its retained history and reports disposition reapplied. A tombstone of any other origin still refuses with transaction_create_reserved.
+  migrate: "Retry a delete-compensated batch with the same transactionId and rows instead of choosing a successor id, and keep handling transaction_create_reserved for ids that another writer's history reserves."
 escape_class: production_defect
 gate_evidence:
   disposition: gate_added

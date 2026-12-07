@@ -15,6 +15,7 @@ import {
 } from "../../../../src/sdk/index.js";
 import { createHistoryEntry } from "../../../../src/core/history/history.js";
 import { getItemPath } from "../../../../src/core/store/paths.js";
+import { _testOnlyItemTransaction } from "../../../../src/sdk/item-transaction.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { readHistoryEntries, verifyHistoryEntries } from "../../../../src/sdk/history-read.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
@@ -36,6 +37,15 @@ const importedDocument = (id: string, title: string) => ({
 async function importItem(pmPath: string, id: string, title: string): Promise<void> {
   await expect(commitImportedItem({
     pmRoot: pmPath, id, itemPath: getItemPath(pmPath, "Task", id, "toon"), document: importedDocument(id, title) as never,
+    author: "peer", message: "Import", settings: await readSettings(pmPath), conflictWarningPrefix: "spec_import_lock_conflict",
+  })).resolves.toMatchObject({ committed: true });
+}
+
+/** A damaged store: pm-other exists, and an import stored at pm-alpha records a document naming pm-other. */
+async function importMisnamedItem(pmPath: string, client: PmClient): Promise<void> {
+  await client.create({ id: "other", title: "Other", type: "Task", author: "peer" });
+  await expect(commitImportedItem({
+    pmRoot: pmPath, id: "pm-alpha", itemPath: getItemPath(pmPath, "Task", "pm-alpha", "toon"), document: importedDocument("pm-other", "Alpha") as never,
     author: "peer", message: "Import", settings: await readSettings(pmPath), conflictWarningPrefix: "spec_import_lock_conflict",
   })).resolves.toMatchObject({ committed: true });
 }
@@ -946,12 +956,8 @@ describe("transaction create ownership (GH-1827)", () => {
   it("holds an update's rollback at the storage id its receipt names, not another file its embedded id names", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
-      await client.create({ id: "other", title: "Other", type: "Task", author: "peer" });
-      // An import stored at pm-alpha whose recorded document names pm-other: history and store agree with each other.
-      await expect(commitImportedItem({
-        pmRoot: pmPath, id: "pm-alpha", itemPath: getItemPath(pmPath, "Task", "pm-alpha", "toon"), document: importedDocument("pm-other", "Alpha") as never,
-        author: "peer", message: "Import", settings: await readSettings(pmPath), conflictWarningPrefix: "spec_import_lock_conflict",
-      })).resolves.toMatchObject({ committed: true });
+      // History and store agree with each other; only the embedded id names another file.
+      await importMisnamedItem(pmPath, client);
       const otherBefore = await readFile(historyPath(pmPath, "pm-other"), "utf8");
       // The update appends to pm-alpha's stream, so its receipt names pm-alpha. Restore refuses a document whose embedded
       // id names another file, so the rollback stays resumable instead of skipping the restore or touching pm-other.
@@ -963,6 +969,96 @@ describe("transaction create ownership (GH-1827)", () => {
       expect(journal?.status).toBe("compensating");
       expect(Object.values(journal?.compensationData ?? {})).toEqual([expect.objectContaining({ target_id: "pm-alpha" })]);
       expect(await readFile(historyPath(pmPath, "pm-other"), "utf8")).toBe(otherBefore);
+    });
+  });
+
+  it("binds an update target to the item's own id when the row's spelling aliases its file", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "alpha", title: "Alpha", type: "Task", author: "peer" });
+      // The row's spelling names the same file and stream, as on a case-insensitive filesystem. Restore judges a document
+      // by its own id, so a receipt naming the probe spelling would hold the rollback compensating.
+      await aliasCaseInsensitively(path.join(pmPath, "tasks", "pm-alpha.toon"), path.join(pmPath, "tasks", "PM-ALPHA.toon"));
+      await aliasCaseInsensitively(historyPath(pmPath, "pm-alpha"), historyPath(pmPath, "PM-ALPHA"));
+      await expect(_testOnlyItemTransaction.readItemSnapshot(pmPath, "PM-ALPHA")).resolves.toMatchObject({ id: "pm-alpha", storageId: "pm-alpha" });
+    });
+  });
+
+  it("reads an update target's document and storage id from one lookup", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      await importItem(pmPath, "alpha", "Written spelling");
+      await importItem(pmPath, "pm-alpha", "Canonical spelling");
+      const store = await import("../../../../src/core/store/item-store.js");
+      const locate = store.locateItem;
+      let lookups = 0;
+      // A peer deletes the written spelling right before the second lookup: a reader that looked the operand up twice
+      // would pair that item's document with the canonical file the second lookup reaches.
+      vi.spyOn(store, "locateItem").mockImplementation(async (...args) => {
+        lookups += 1;
+        if (lookups === 2) await rm(getItemPath(pmPath, "Task", "alpha", "toon"));
+        return locate(...args);
+      });
+      const snapshot = await _testOnlyItemTransaction.readItemSnapshot(pmPath, "alpha");
+      expect(lookups).toBeGreaterThanOrEqual(2);
+      expect(snapshot === undefined || snapshot.storageId === snapshot.id).toBe(true);
+    });
+  });
+
+  it("refuses a bare shorthand create row instead of adopting an item stored at the bare prefix", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await importItem(pmPath, "pm-", "Bare prefix");
+      const rows = [{ op: "create", id: "#", options: { title: "Row", type: "Task" } }] satisfies BulkItemMutation[];
+      // The store's lookup reads `#` as naming nothing, so the row reaches create's own refusal.
+      await expect(client.get("#")).rejects.toThrow("expected a single filename");
+      await expect(client.previewItemMutations({ transactionId: "bare-hash", mutations: rows })).rejects.toThrow("letters, numbers, and dashes");
+      await expect(client.commitItemMutations({ transactionId: "bare-hash", mutations: rows })).rejects.toThrow("letters, numbers, and dashes");
+      expect((await client.get("pm-")).item.title).toBe("Bare prefix");
+    });
+  });
+
+  it("finalizes the file the row's lookup reaches, so its rollback and preview name that file", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await importMisnamedItem(pmPath, client);
+      const otherBefore = await readFile(historyPath(pmPath, "pm-other"), "utf8");
+      const finalize = { op: "finalize", id: "alpha", set: { assignee: "finisher" } } satisfies BulkItemMutation;
+      // The staged write and the record the preview reads are the same file.
+      const preview = await client.previewItemMutations({ transactionId: "damaged-finalize", mutations: [finalize] });
+      expect(preview.records.map((record) => [record.id, record.item.assignee])).toEqual([["pm-other", "finisher"]]);
+      await expect(client.commitItemMutations({ transactionId: "damaged-finalize", mutations: [finalize, { op: "update", id: "missing", options: { title: "Fails" } }] })).rejects.toThrow("compensation failed");
+      // The finalization changed pm-alpha, whose stream its receipt names; pm-other stays untouched.
+      expect((await readItemTransaction(pmPath, "damaged-finalize"))?.journal.status).toBe("compensating");
+      expect((await readHistoryEntries(historyPath(pmPath, "pm-alpha"), "pm-alpha")).at(-1)?.message).toMatch(/^bulk-item-transaction damaged-finalize 1-finalize-alpha-\w+ apply$/u);
+      expect(await readFile(historyPath(pmPath, "pm-other"), "utf8")).toBe(otherBefore);
+    });
+  });
+
+  it("finds an applied update's marker in the stream it wrote when its embedded id names another file", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await importMisnamedItem(pmPath, client);
+      const batch = { transactionId: "damaged-resume", mutations: [{ op: "update", id: "alpha", options: { title: "Changed" } }] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations({ ...batch, onTransition: (event) => {
+        if (event.transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      await client.update("alpha", { title: "Peer edit", author: "peer" });
+      // The resume adopts the applied row instead of writing it a second time over the peer's later edit.
+      expect(Object.values((await client.commitItemMutations(batch)).results)).toEqual([{ id: "pm-other", op: "update" }]);
+      expect((await client.get("alpha")).item.title).toBe("Peer edit");
+      const updates = (await readHistoryEntries(historyPath(pmPath, "pm-alpha"), "pm-alpha")).filter((entry) => entry.op === "update");
+      expect(updates).toHaveLength(2);
+    });
+  });
+
+  it("gives the store's own refusal when a peer deletes an update target between inspection and apply", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "alpha", title: "Alpha", type: "Task", author: "peer" });
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      await injectBeforeApply(pmPath, "deleted-target", "1-update-alpha", async () => { await peer.delete("alpha", { force: true }); });
+      await expect(client.commitItemMutations({ transactionId: "deleted-target", mutations: [{ op: "update", id: "alpha", options: { title: "Changed" } }] })).rejects.toMatchObject({ exitCode: 3 });
+      await expect(client.get("alpha")).rejects.toThrow("was deleted");
     });
   });
 
@@ -1401,6 +1497,46 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
         { id: "pm-beta", op: "create", disposition: "applied" },
       ]);
       expect((await client.get("alpha")).item.title).toBe("Alpha");
+    });
+  });
+
+  it("refuses a replacement a peer imports while the re-apply reads the step's own tombstone", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await expect(client.commitItemMutations({ ...plan(), onTransition: failAt("step_recorded") })).rejects.toThrow("Downstream fault");
+      const historyRead = await import("../../../../src/sdk/history-read.js");
+      const read = historyRead.readHistoryEntries;
+      let armed = false;
+      let raced = false;
+      await injectBeforeApply(pmPath, "delete-retry", "1-create-alpha", async () => { armed = true; });
+      // The import lands after apply's first history read proved the tombstone the step's own.
+      vi.spyOn(historyRead, "readHistoryEntries").mockImplementation(async (...args) => {
+        const entries = await read(...args);
+        if (armed && !raced && args[1] === "pm-alpha") {
+          raced = true;
+          await importItem(pmPath, "pm-alpha", "Imported by peer");
+        }
+        return entries;
+      });
+      await expect(client.commitItemMutations(plan())).rejects.toMatchObject({ context: { code: "item_already_exists" } });
+      expect(raced).toBe(true);
+      expect((await client.get("alpha")).item.title).toBe("Imported by peer");
+      expect((await client.itemTransactions.status("delete-retry"))?.journal.status).toBe("compensated");
+    });
+  });
+
+  it("recovers a peer-restored own item before judging the row's uniqueness key", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const keyed = () => ({ ...plan(), mutations: plan().mutations.map((row, index) => index === 0 ? { ...row, unique: { key: "title", value: "Alpha" } } : row) });
+      await expect(client.commitItemMutations({ ...keyed(), onTransition: failAt("step_recorded") })).rejects.toThrow("Downstream fault");
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      // The restored item is the step's own: the key guard would otherwise find the item itself.
+      await injectBeforeApply(pmPath, "delete-retry", "1-create-alpha", async () => { await peer.restore("alpha", "1"); });
+      expect(Object.values((await client.commitItemMutations(keyed())).results)).toEqual([
+        { id: "pm-alpha", op: "create", disposition: "recovered" },
+        { id: "pm-beta", op: "create", disposition: "applied" },
+      ]);
     });
   });
 

@@ -466,8 +466,12 @@ async function readItemSnapshot(
   pmRoot: string,
   id: string,
 ): Promise<LocatedItemSnapshot | undefined> {
+  // One lookup names the file and the document is read exactly there, so a peer that deletes or restores another
+  // spelling in between cannot pair one file's document with another file's id. With nothing located, the exact read of
+  // the operand gives `get`'s refusal for a missing or malformed id.
+  const lookedUp = (await locateStorageId(pmRoot, id)) ?? id;
   try {
-    const located = await get(id, {}, { pmRoot });
+    const located = await runWithExactItemLookup(pmRoot, lookedUp, () => get(lookedUp, {}, { pmRoot }));
     const item = located.item as {
       id: string;
       closed_at?: string;
@@ -475,12 +479,9 @@ async function readItemSnapshot(
       assignee?: string;
       claim_principal?: string;
     };
-    // The lookup `get` just answered resolves the storage id, which keys the item's history and its exact rollback; a
-    // damaged store can hold the embedded id `get` projects apart from it.
-    const storageId = (await locateStorageId(pmRoot, id))!;
     return {
       id: item.id,
-      storageId,
+      storageId: await resolveSnapshotStorageId(pmRoot, lookedUp, String(item.id)),
       itemHash: located.item_hash,
       closedAt: item.closed_at,
       updatedAt: item.updated_at,
@@ -770,6 +771,32 @@ interface CreateTargetSnapshot extends LocatedItemSnapshot {
   document: ItemDocument;
 }
 
+/**
+ * The storage id that keys an item's history, its applied marker and its exact
+ * rollback: the id the item was read at, unless the item's own id names that
+ * same file (a case alias on a case-insensitive filesystem), since restore
+ * judges a document by its own id. A damaged store whose embedded id names
+ * another file, or no file, keeps the id the item was read at.
+ */
+async function resolveSnapshotStorageId(pmRoot: string, storageId: string, ownId: string): Promise<string> {
+  if (storageId === ownId || !isSingleFileItemId(ownId)) return storageId;
+  return runInActiveExtensionScope(pmRoot, async () => {
+    const settings = await readSettings(pmRoot);
+    const typeToFolder = resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()).type_to_folder;
+    const [stored, own] = await Promise.all([
+      locateExactItem(pmRoot, storageId, settings.item_format, typeToFolder),
+      locateExactItem(pmRoot, ownId, settings.item_format, typeToFolder),
+    ]);
+    return stored !== null && own !== null && await isSameFile(stored.itemPath, own.itemPath) ? ownId : storageId;
+  });
+}
+
+/** True when two paths name one file (a case alias on a case-insensitive filesystem, or a hard link); false once either is gone. */
+async function isSameFile(left: string, right: string): Promise<boolean> {
+  const [leftStats, rightStats] = await Promise.allSettled([stat(left), stat(right)]);
+  return leftStats.status === "fulfilled" && rightStats.status === "fulfilled" && leftStats.value.dev === rightStats.value.dev && leftStats.value.ino === rightStats.value.ino;
+}
+
 /** The storage id the store's lookup resolves a raw id to now, as `get` resolves it; undefined when none answers. */
 async function locateStorageId(pmRoot: string, rawId: string): Promise<string | undefined> {
   return runInActiveExtensionScope(pmRoot, async () => {
@@ -841,7 +868,8 @@ function currentIncarnation(history: readonly HistoryEntry[]): readonly HistoryE
  */
 async function createRowCanonicalId(config: Pick<BulkMutationStepConfig, "pmRoot" | "idPrefix">, id: string): Promise<string | undefined> {
   const trimmed = id.trim();
-  if (trimmed.length === 0 || isPlaceholderReferenceToken(trimmed)) return undefined;
+  // A bare `#` shorthand names nothing once stripped, as the store's lookup reads it.
+  if (trimmed.replace(/^#/u, "").length === 0 || isPlaceholderReferenceToken(trimmed)) return undefined;
   const canonical = normalizeItemId(trimmed, config.idPrefix ?? (await readSettings(config.pmRoot)).id_prefix);
   return isSingleFileItemId(canonical) ? canonical : undefined;
 }
@@ -1127,18 +1155,21 @@ function buildCreateStep(
       return inspection;
     },
     async apply(): Promise<WorkspaceTransactionJsonValue> {
+      await assertBatchIdPrefix(config);
+      const { target: id, owned } = await resolveCreateIdentity(config, mutation.id, stepId);
+      // A re-apply acts on what one read of the target and its history shows: a peer that wrote after the first read is
+      // judged by that read, never by the ownership the first read proved.
+      const current = owned ? await readRecordedCreateTarget(config, mutation.id, stepId) : undefined;
+      // A peer that restored the step's own item after inspection left it live in the same incarnation: it is judged as
+      // inspection judges a live item, before any uniqueness guard that would find the item itself.
+      if (current?.proof.owned === true && current.snapshot !== undefined) return inspectExistingCreateTarget(config, current.snapshot, current.proof, stepId).result as WorkspaceTransactionJsonValue;
       if (mutation.unique !== undefined) {
         await assertUniqueKeyFree(config.uniqueIndex, mutation.unique);
       }
-      await assertBatchIdPrefix(config);
-      const { target: id, owned } = await resolveCreateIdentity(config, mutation.id, stepId);
-      // Only this step's own creation is restored; any other writer's identity reaches create, which refuses it.
-      if (owned) {
-        // A peer that restored the step's own item after inspection left it live in the same incarnation: it is judged
-        // as inspection judges a live item, so only an item still absent is re-applied.
-        const current = await readRecordedCreateTarget(config, mutation.id, stepId);
-        if (current.snapshot !== undefined) return inspectExistingCreateTarget(config, current.snapshot, current.proof, stepId).result as WorkspaceTransactionJsonValue;
-        const reapplied = await reapplyCompensatedCreate(config, id!, stepId);
+      // Only this step's own creation that is still absent is restored. Any other writer's item, including one a peer
+      // created or imported at the id after inspection, reaches create, which refuses it as a late occupant.
+      if (current?.proof.owned === true) {
+        const reapplied = await reapplyCompensatedCreate(config, current.id!, stepId);
         await config.uniqueIndex.recordCreate(reapplied);
         return { id: String(reapplied.id), op: "create", disposition: "reapplied" };
       }
@@ -1244,7 +1275,7 @@ function buildUpdateStep(
       }
       const applied = await isUpdateMarkerApplied(
         config.pmRoot,
-        snapshot.id,
+        snapshot.storageId,
         config.transactionId,
         stepId,
       );
@@ -1269,7 +1300,7 @@ function buildUpdateStep(
       let currentMatch = match;
       const updated = await runWithItemMutationPrecondition({
             pmRoot: config.pmRoot,
-            id: await canonicalItemId(config.pmRoot, mutation.id),
+            id: await storageItemId(config.pmRoot, mutation.id),
             validate: (document) => { if (currentMatch !== undefined) assertUpsertMatchCurrent(document, mutation.id, currentMatch); },
             committed: (document) => {
               if (match !== undefined) currentMatch = { key: match.key, value: structuredClone((document.metadata as Record<string, unknown>)[match.key]) };
@@ -1286,9 +1317,14 @@ function buildUpdateStep(
   };
 }
 
-/** Direct SDK callers may use an unprefixed item id; the locked store uses its canonical identity. */
-async function canonicalItemId(pmRoot: string, id: string): Promise<string> {
-  return String(((await get(id, {}, { pmRoot })).item as Record<string, unknown>).id);
+/**
+ * The storage id a row's write reaches, as the store's lookup resolves the row
+ * id: its history, applied marker and receipt live there, also where a damaged
+ * document's embedded id names another file. An absent item keeps the row id,
+ * so the write gives the store's own refusal.
+ */
+async function storageItemId(pmRoot: string, id: string): Promise<string> {
+  return (await readItemSnapshot(pmRoot, id))?.storageId ?? id;
 }
 
 /**
@@ -1309,18 +1345,18 @@ function buildFinalizeStep(
     compensatePending: true,
     async inspect(): Promise<WorkspaceTransactionStepInspection> {
       const snapshot = await readItemSnapshot(config.pmRoot, mutation.id);
-      if (snapshot === undefined || !await isUpdateMarkerApplied(config.pmRoot, snapshot.id, config.transactionId, stepId)) return { state: "pending" };
+      if (snapshot === undefined || !await isUpdateMarkerApplied(config.pmRoot, snapshot.storageId, config.transactionId, stepId)) return { state: "pending" };
       return { state: "applied", result: { id: snapshot.id, op: mutation.op } };
     },
     async prepareCompensation(): Promise<WorkspaceTransactionJsonValue> {
       return prepareRestoreCompensation(config.pmRoot, mutation);
     },
     async apply(): Promise<WorkspaceTransactionJsonValue> {
-      const id = await canonicalItemId(config.pmRoot, mutation.id);
+      const id = await storageItemId(config.pmRoot, mutation.id);
       const { match } = mutation;
       // The store write bypasses action dispatch, so it opens the extension scope an update row's dispatch would.
       // Activation stays outside the step's attribution scope: only the finalization write carries the marker.
-      await runInActiveExtensionScope(config.pmRoot, () => runWithItemMutationPrecondition({
+      const finalized = await runInActiveExtensionScope(config.pmRoot, () => runWithItemMutationPrecondition({
         pmRoot: config.pmRoot,
         id,
         // A finalization is one locked write, so the guard judges exactly the document it is about to change.
@@ -1332,7 +1368,8 @@ function buildFinalizeStep(
         ...(mutation.unset === undefined ? {} : { unset: mutation.unset }),
       })));
       config.uniqueIndex.invalidate();
-      return { id, op: mutation.op };
+      // The outcome names the written item's own id, as an update row's does.
+      return { id: String(finalized.item.id), op: mutation.op };
     },
     async compensate(data?: WorkspaceTransactionJsonValue): Promise<void> {
       await compensateByRestore(config, mutation.id, stepId, data);
@@ -1358,7 +1395,7 @@ function buildCloseStep(
       if (
         await isUpdateMarkerApplied(
           config.pmRoot,
-          snapshot.id,
+          snapshot.storageId,
           config.transactionId,
           stepId,
         )
@@ -1409,7 +1446,7 @@ function buildReleaseStep(
       if (
         await isUpdateMarkerApplied(
           config.pmRoot,
-          snapshot.id,
+          snapshot.storageId,
           config.transactionId,
           stepId,
         )
