@@ -2149,14 +2149,16 @@ The client's `previewItemMutations`, `commitItemMutations` and
 before any await: each declared option is read once (a getter on an options
 class is kept, and a method stays bound to its object), and each plain-data
 row is copied, so a caller that edits or reuses its rows or options while the
-call is pending changes nothing a preview or commit judges or writes; an object
+call is pending changes nothing a preview or commit judges or writes from a
+copied row; an object
 two fields share is copied once, as shared, and a null-prototype object keeps
 its null prototype, so the validator judges the shape supplied. `match` alone checks the rows again
-when its journal read completes, so a row edited during that read gives
+when its journal read completes, so a copied row edited during that read gives
 `different_rows`, as described below. A row a copy would change (one with accessors,
 non-enumerable or symbol-keyed properties, class instances, a proxy or a
 cycle) is left as supplied, so the batch validator judges the
-row itself, as it does for a direct SDK call. Every refusal arrives as a rejection of the
+row itself, as it does for a direct SDK call, and an edit to it while the call
+is pending can reach what it judges, as it can for a direct call. Every refusal arrives as a rejection of the
 returned promise, never a synchronous throw: an option whose read throws
 rejects the call with that error, so a batch never runs without a control its
 caller declared, and missing options or malformed rows are refused by the
@@ -2393,7 +2395,7 @@ by an earlier call or by the interrupted part of the same attempt, reports
 | --- | --- |
 | `applied` | This attempt created the item. |
 | `reapplied` | This attempt restored the step's own creation after its delete compensation. |
-| `recovered` | The current item's first entry (after any delete that a later create or import replaced) is a create carrying this step's apply marker, written before this call, and the item is live when this call inspects it, or when a peer restored it after inspection: before the re-apply, while the re-apply read its history, or before the row's uniqueness check found it as the key's only holder (a key another item holds keeps `upsert_key_conflict`). A replacement another writer created or imported after deleting the step's item is that writer's item: `adopted`, or a conflict under `refuse`. The re-apply judges ownership from the same read as the item it finds, so an item a peer created or imported in the meantime is a late occupant, never `recovered` or `adopted`. A resume that finds the step's creation compensated re-applies it and reports `reapplied`. |
+| `recovered` | The current item's first entry (after any delete that a later create or import replaced) is a create carrying this step's apply marker, written before this call, and the item is live when this call inspects it, or when a peer restored it after inspection: before the re-apply, while the re-apply read its history, or before the row's uniqueness check found it as the key's only holder, judged by the file each holder was read from (a key another item holds keeps `upsert_key_conflict`, even one whose damaged document embeds the step's id). A replacement another writer created or imported after deleting the step's item is that writer's item: `adopted`, or a conflict under `refuse`. The re-apply judges ownership from the same read as the item it finds, so an item a peer created or imported in the meantime is a late occupant, never `recovered` or `adopted`. A resume that finds the step's creation compensated re-applies it and reports `reapplied`. |
 | `adopted` | An existing item that no history ties to the step was accepted (`createConflict: "adopt"`). |
 
 `createConflict` decides what a create row does with an existing item it did
@@ -2412,8 +2414,9 @@ way the occupant and its history stay byte-identical, and the journal ends
 `compensated` once that rollback succeeds. A row whose rollback cannot prove
 the item is still its own (see below) leaves it `compensating`. `previewItemMutations` accepts the same option and
 `createCompensation`, and the CLI and MCP dry runs pass both through, so a dry
-run refuses what the commit refuses and simulates recovering an interrupted
-journal. A preview does not load the journal's controls: pass the recorded
+run refuses what the commit's staged ownership and control checks refuse and
+simulates recovering an interrupted journal (an extension write hook, which a
+preview suppresses, can still refuse the commit). A preview does not load the journal's controls: pass the recorded
 `createCompensation` and `createConflict` (from `status().plan`), since a
 preview under others refuses with `transaction_plan_mismatch` as the commit
 would. The simulation runs on the disposable staged
@@ -2600,7 +2603,9 @@ and returns `exact` or `reordered` with the candidate's own rows in the
 recorded order, ready to commit under the same id, or `mismatch` with
 `different_rows` or `no_plan`. The client's `match` judges the rows as
 supplied when called, and returns them only if they still match when the
-journal read completes; a row edited during the read gives `different_rows`:
+journal read completes; a copied row edited during the read gives
+`different_rows` (a row left as supplied, such as a class instance, is read by
+both checks, so an edit during the read can be judged):
 
 ```ts
 // One read supplies both the recorded controls and the row match.

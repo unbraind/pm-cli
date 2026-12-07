@@ -363,6 +363,24 @@ export async function listAllItemMetadataLight(
   return documents.map((document) => document.metadata);
 }
 
+/**
+ * Light item metadata with the storage id of the file each item was read from
+ * (its file name without the extension), for checks that must tell a stored
+ * item from the id its document embeds, such as a damaged import whose
+ * document names another item.
+ */
+export async function listAllItemStorageLight(
+  pmRoot: string,
+  preferredFormat: ItemFormat | undefined,
+  typeToFolder: Record<string, string>,
+  schema: RuntimeSchemaSettings | undefined,
+): Promise<Array<{ metadata: ItemMetadata; storageId: string }>> {
+  await assertReadableTrackerRoot(pmRoot);
+  const candidates = await listAllDocumentCandidatesCached(pmRoot, preferredFormat, typeToFolder, undefined, schema, { includeBody: false, includeCollections: false });
+  recordItemMetadataEnumeration(candidates.length);
+  return candidates.map((candidate) => ({ metadata: candidate.metadata, storageId: path.basename(candidate.item_path, path.extname(candidate.item_path)) }));
+}
+
 /** List item metadata with bodies, optionally bypassing the derived-index fast path when an integrity workflow must re-read authoritative files. */
 export async function listAllItemMetadataWithBody(
   pmRoot: string,

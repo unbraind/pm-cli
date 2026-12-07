@@ -872,6 +872,8 @@ workspace journal stays interrupted until a commit resumes it or it is
 abandoned). A journal records both controls: resuming or
 replaying it with other values refuses with `transaction_plan_mismatch`, so
 repeat `--create-conflict` and `--create-compensation` with the recorded values.
+A journal written before item recovery data was recorded has no controls to
+compare and resumes by its step ids, so it gives no such refusal.
 The equivalent MCP surface is `pm_mutate`.
 
 Raw mutation `options` use command option types: write `estimatedMinutes: "45"`.

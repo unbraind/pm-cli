@@ -18,7 +18,7 @@ import {
 } from "../core/item/parse.js";
 import { EXIT_CODE, PM_REQUIRED_SUBDIRS, SETTINGS_DEFAULTS, SETTINGS_FILENAME } from "../core/shared/constants.js";
 import { resolveItemTypeRegistry } from "../core/item/type-registry.js";
-import { listAllItemMetadataLight, locateExactItem, locateItem, readLocatedItem, runWithExactItemLookup } from "../core/store/item-store.js";
+import { listAllItemStorageLight, locateExactItem, locateItem, readLocatedItem, runWithExactItemLookup } from "../core/store/item-store.js";
 import { assertInitializedTracker } from "../core/store/tracker-preflight.js";
 import { runWithItemMutationPrecondition, type OwnedTransactionCompensation } from "../core/store/item-mutation-precondition.js";
 import { activeCoordinatorStep } from "../core/store/transaction-coordinator-scope.js";
@@ -131,6 +131,22 @@ export async function listUpsertKeyCandidates(
   schemaContext: TransactionSchemaContext,
   key: string,
 ): Promise<ItemMutationUpsertCandidate[]> {
+  return (await listUpsertKeyHolders(pmRoot, settings, schemaContext, key)).map(({ id, value }) => ({ id, value }));
+}
+
+/** An existing item holding an upsert key value: the id its document embeds and the storage id its file holds. */
+interface UniqueKeyHolder {
+  id: string;
+  storageId: string;
+}
+
+/** Every stored item holding a value for an upsert key, with the storage id its file holds, across custom-type folders. */
+async function listUpsertKeyHolders(
+  pmRoot: string,
+  settings: PmSettings,
+  schemaContext: TransactionSchemaContext,
+  key: string,
+): Promise<Array<UniqueKeyHolder & { value: unknown }>> {
   const typeRegistry = resolveItemTypeRegistry(
     {
       ...settings,
@@ -144,23 +160,17 @@ export async function listUpsertKeyCandidates(
     },
     getActiveExtensionRegistrations(),
   );
-  const items = await listAllItemMetadataLight(
-    pmRoot,
-    settings.item_format,
-    typeRegistry.type_to_folder,
-    undefined,
-    schemaContext.schema,
-  );
-  return items.flatMap((item) => {
-    const value = (item as unknown as Record<string, unknown>)[key];
-    return value == null ? [] : [{ id: item.id, value }];
+  const items = await listAllItemStorageLight(pmRoot, settings.item_format, typeRegistry.type_to_folder, schemaContext.schema);
+  return items.flatMap(({ metadata, storageId }) => {
+    const value = (metadata as unknown as Record<string, unknown>)[key];
+    return value == null ? [] : [{ id: metadata.id, storageId, value }];
   });
 }
 
 /** Per-transaction index of existing upsert-key values, scanned lazily under the writer lock. */
 interface UniqueKeyIndex {
-  /** Existing item ids per canonical key value. */
-  lookup(key: string): Promise<Map<string, string[]>>;
+  /** Existing key holders per canonical key value. */
+  lookup(key: string): Promise<Map<string, UniqueKeyHolder[]>>;
   /** Advance cached scans from the created item's metadata without another project scan. */
   recordCreate(item: Readonly<Record<string, unknown>>): Promise<void>;
   /** Drop cached scans after a step may have changed existing key values. */
@@ -171,14 +181,14 @@ interface UniqueKeyIndex {
 function createUniqueKeyIndex(
   pmRoot: string,
 ): UniqueKeyIndex {
-  const scans = new Map<string, Promise<Map<string, string[]>>>();
-  const scan = async (key: string): Promise<Map<string, string[]>> => {
+  const scans = new Map<string, Promise<Map<string, UniqueKeyHolder[]>>>();
+  const scan = async (key: string): Promise<Map<string, UniqueKeyHolder[]>> => {
     const settings = await readSettings(pmRoot);
     const schemaContext = await resolveTransactionSchema(pmRoot, settings);
-    const byValue = new Map<string, string[]>();
-    for (const candidate of await listUpsertKeyCandidates(pmRoot, settings, schemaContext, key)) {
-      const stable = stableUpsertValue(candidate.value);
-      byValue.set(stable, [...(byValue.get(stable) ?? []), candidate.id]);
+    const byValue = new Map<string, UniqueKeyHolder[]>();
+    for (const { id, storageId, value } of await listUpsertKeyHolders(pmRoot, settings, schemaContext, key)) {
+      const stable = stableUpsertValue(value);
+      byValue.set(stable, [...(byValue.get(stable) ?? []), { id, storageId }]);
     }
     return byValue;
   };
@@ -194,7 +204,8 @@ function createUniqueKeyIndex(
         if (value == null) continue;
         const byValue = await pending;
         const stable = stableUpsertValue(value);
-        byValue.set(stable, [...(byValue.get(stable) ?? []), String(item.id)]);
+        // A created item is stored at the id it records.
+        byValue.set(stable, [...(byValue.get(stable) ?? []), { id: String(item.id), storageId: String(item.id) }]);
       }
     },
     invalidate() {
@@ -204,7 +215,7 @@ function createUniqueKeyIndex(
 }
 
 /** Ids of the items that hold a create row's upsert key value, from the batch's scan under the writer lock. */
-async function uniqueKeyHolders(index: UniqueKeyIndex, unique: BulkItemUniqueKey): Promise<string[]> {
+async function uniqueKeyHolders(index: UniqueKeyIndex, unique: BulkItemUniqueKey): Promise<UniqueKeyHolder[]> {
   return (await index.lookup(unique.key)).get(stableUpsertValue(unique.value)) ?? [];
 }
 
@@ -856,14 +867,22 @@ function isOwnGenesis(history: readonly HistoryEntry[], applyMarker: string): bo
 }
 
 /**
- * The entries of the item an id holds now. A create or import that follows a
- * delete starts a new item at the same id (another writer's replacement of a
- * deleted item); a restore continues the item it restores. Ownership, markers
- * and closure are judged on this item, while the canonical verifier still
- * judges the whole stream.
+ * The entries of the item an id holds now. A create or import that brings a
+ * deleted item's tombstone back to life starts a new item at the same id
+ * (another writer's replacement); a restore continues the item it restores,
+ * and an import into a live item stays in its item. The tombstone is judged by
+ * the latest entry that changed the item: one whose before and after hashes
+ * are equal, such as a history_redact audit, changes nothing and cannot hide a
+ * delete. Ownership, markers and closure are judged on this item, while the
+ * canonical verifier still judges the whole stream.
  */
 function currentIncarnation(history: readonly HistoryEntry[]): readonly HistoryEntry[] {
-  const start = history.reduce((latest, entry, index) => (entry.op === "create" || entry.op === "import") && history[index - 1]?.op === "delete" ? index : latest, 0);
+  let start = 0;
+  let latestChange: HistoryEntry | undefined;
+  for (const [index, entry] of history.entries()) {
+    if ((entry.op === "create" || entry.op === "import") && latestChange?.op === "delete") start = index;
+    if (entry.before_hash !== entry.after_hash) latestChange = entry;
+  }
   return history.slice(start);
 }
 
@@ -996,10 +1015,12 @@ async function readCompensationTarget(config: BulkMutationStepConfig, rawId: str
 async function readCreateTarget(config: BulkMutationStepConfig, rawId: string, stepId: string): Promise<{ id: string | undefined; proof: CreateHistoryProof; snapshot: CreateTargetSnapshot | undefined }> {
   const { target: id, snapshot, ...proof } = await resolveCreateIdentity(config, rawId, stepId);
   const live = id === undefined ? undefined : snapshot ?? await readExactItemSnapshot(config.pmRoot, id);
-  // Ownership read before the item may describe an incarnation a peer replaced in between (a delete, then an import of
-  // identical content that the earlier history still verifies). An owned live item's history is read again after it,
-  // so ownership speaks for the item that was read.
-  return { id, proof: live !== undefined && proof.owned ? await readCreateHistoryProof(config, id, stepId) : proof, snapshot: live };
+  // History read before the item may describe an incarnation a peer replaced in between (a delete, then an import of
+  // identical content the earlier history still verifies, or a recorded delete whose file came back). When the item was
+  // read here, after the history, its history is read again, so ownership and recorded state speak for the item read.
+  // An item the resolver carried was read before its history already.
+  const reread = snapshot === undefined && live !== undefined;
+  return { id, proof: reread ? await readCreateHistoryProof(config, id, stepId) : proof, snapshot: live };
 }
 
 /** Refuse to resume or replay a batch under an id_prefix other than the one its plan recorded. */
@@ -1166,20 +1187,23 @@ function isLateOccupantCandidate(error: unknown): boolean {
  * refusal inspection would have made. Under `refuse`, another writer's live
  * item at the row's id is the create conflict, whichever check met it first: a
  * similarity refusal (allowing a duplicate could not free the id), the key
- * guard, or a re-apply's ownership check. A similar item or key holder at
- * another id, and an absent id that history reserves, keep their own refusal.
+ * guard, a re-apply's ownership check, or a reservation an item came back
+ * after. A similar item or key holder at another id, and an absent id that
+ * history reserves, keep their own refusal.
  */
 async function translateLateCreateRefusal(config: BulkMutationStepConfig, mutation: BulkItemCreateMutation, stepId: string, id: string | undefined, error: unknown): Promise<unknown> {
   const code = error instanceof PmCliError ? error.context?.code : undefined;
-  if (code === "item_identity_reserved") return Object.assign(createReservedError(config, await readCreateHistoryProof(config, id, stepId), stepId), { cause: error });
-  if (config.createConflict !== "refuse") return error;
+  const strict = config.createConflict === "refuse";
   // The create's own id check refused exactly the id it was writing.
-  if (code === "item_already_exists") return Object.assign(createConflictError(config, id!, stepId), { cause: error });
-  if (!isLateOccupantCandidate(error)) return error;
-  const target = await readRecordedCreateTarget(config, mutation.id, stepId);
-  if (target.snapshot === undefined || target.proof.owned) return error;
-  // Named as inspection names an occupant it refuses: the item the row's lookup found, which may sit at another spelling.
-  return Object.assign(createConflictError(config, target.snapshot.id, stepId), { cause: error });
+  if (strict && code === "item_already_exists") return Object.assign(createConflictError(config, id!, stepId), { cause: error });
+  if (strict && isLateOccupantCandidate(error)) {
+    const target = await readRecordedCreateTarget(config, mutation.id, stepId);
+    // Named as inspection names an occupant it refuses: the item the row's lookup found, which may sit at another
+    // spelling. This holds for a reservation too, when a peer brought an item back after create found the id empty.
+    if (target.snapshot !== undefined && !target.proof.owned) return Object.assign(createConflictError(config, target.snapshot.id, stepId), { cause: error });
+  }
+  if (code === "item_identity_reserved") return Object.assign(createReservedError(config, await readCreateHistoryProof(config, id, stepId), stepId), { cause: error });
+  return error;
 }
 
 /**
@@ -1222,9 +1246,10 @@ async function assertCreateKeyFree(config: BulkMutationStepConfig, mutation: Bul
   if (mutation.unique === undefined) return undefined;
   const holders = await uniqueKeyHolders(config.uniqueIndex, mutation.unique);
   if (holders.length === 0) return undefined;
-  const recovered = await recoverOwnLiveItem(config, mutation, stepId, (ownId) => holders.every((holder) => holder === ownId));
+  // Holders are compared by the file each was read from: a damaged item whose document embeds the own id is another holder.
+  const recovered = await recoverOwnLiveItem(config, mutation, stepId, (ownId) => holders.every((holder) => holder.storageId === ownId));
   if (recovered !== undefined) return recovered;
-  throw await translateLateCreateRefusal(config, mutation, stepId, id, uniqueKeyConflictError(mutation.unique, holders));
+  throw await translateLateCreateRefusal(config, mutation, stepId, id, uniqueKeyConflictError(mutation.unique, holders.map((holder) => holder.id)));
 }
 
 /**
