@@ -46,8 +46,10 @@ export async function resolveHistorySubject(
   settings: PmSettings,
   typeToFolder: Record<string, string>,
 ): Promise<HistorySubject> {
-  // Validate before locateItem probes paths as well as before retained-stream reads.
-  getHistoryPath(pmRoot, normalizeRawItemId(id));
+  // Validate before locateItem probes paths as well as before retained-stream reads. A proven storage id is
+  // validated verbatim, since normalizing it (stripping a leading #) would judge another id.
+  const exact = isExactItemLookup(pmRoot, id);
+  getHistoryPath(pmRoot, exact ? id : normalizeRawItemId(id));
   const located = await locateItem(
     pmRoot,
     id,
@@ -66,7 +68,7 @@ export async function resolveHistorySubject(
   const normalizedId = normalizeItemId(id, settings.id_prefix);
   const rawNormalizedId = normalizeRawItemId(id);
   // A caller that proved the storage id reads only that stream (runWithExactItemLookup).
-  const candidateIds = isExactItemLookup(pmRoot, id)
+  const candidateIds = exact
     ? [id]
     : normalizedId === rawNormalizedId
       ? [normalizedId]

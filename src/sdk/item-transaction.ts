@@ -23,7 +23,7 @@ import { runWithItemMutationPrecondition, type OwnedTransactionCompensation } fr
 import { activeCoordinatorStep } from "../core/store/transaction-coordinator-scope.js";
 import { hashDocument, hashHistoryStream } from "../core/history/history.js";
 import { historyVersionOffset } from "../core/history/version-address.js";
-import { normalizeItemId, normalizePrefix, normalizeRawItemId } from "../core/item/id.js";
+import { EXPLICIT_ITEM_ID_PATTERN, normalizeItemId, normalizePrefix, normalizeRawItemId } from "../core/item/id.js";
 import { isPlaceholderReferenceToken } from "../core/item/parent-reference-policy.js";
 import { isConfigurationOnlySettingsRead, readSettings } from "../core/store/settings.js";
 import { DEFAULT_RUNTIME_SCHEMA_FILE_PATHS, filePathForSchemaSection, loadRuntimeSchemaFromOptionalFiles, normalizeRuntimeSchemaSettings } from "../core/schema/runtime-schema.js";
@@ -845,8 +845,10 @@ async function resolveLegacyCreateIdentity(config: BulkMutationStepConfig, candi
       probes.push({ target, live: false, error });
     }
   }
-  // An unreadable candidate refuses only where lookup order reaches it before any live item.
-  const chosen = probes.find((probe) => probe.proof?.owned) ?? probes.find((probe) => probe.live || probe.proof === undefined) ?? probes.find((probe) => probe.target === canonical)!;
+  // An unreadable candidate refuses only where lookup order reaches it before any live item. This step's own create
+  // wrote a create-valid id, so an owned stream read through another spelling is a case alias of it (on a
+  // case-insensitive filesystem); rollback and re-apply bind to the spelling create wrote.
+  const chosen = probes.find((probe) => probe.proof?.owned && EXPLICIT_ITEM_ID_PATTERN.test(probe.target)) ?? probes.find((probe) => probe.live || probe.proof === undefined) ?? probes.find((probe) => probe.target === canonical)!;
   if (chosen.proof === undefined) throw chosen.error;
   return { ...chosen.proof, target: chosen.target };
 }

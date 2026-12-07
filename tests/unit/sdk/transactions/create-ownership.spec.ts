@@ -1,4 +1,4 @@
-import { appendFile, readFile, writeFile } from "node:fs/promises";
+import { appendFile, link, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -648,8 +648,10 @@ describe("transaction create ownership (GH-1827)", () => {
       await client.create({ id: "pm-alpha", title: "Canonical item", type: "Task", author: "peer" });
       const rows: BulkItemMutation[] = [{ op: "create", id: "PM-ALPHA", options: { title: "Imported", type: "Task" } }];
       await legacyJournal(pmPath, client, "legacy-case", rows, "prepared");
-      // The written spelling is not a storage id, so the canonical id comes before the lowercase spelling, as the store looks.
-      expect(Object.values((await client.commitItemMutations({ transactionId: "legacy-case", mutations: rows })).results)).toEqual([{ id: "task-pm-alpha", op: "create", disposition: "adopted" }]);
+      // On a case-sensitive filesystem the written spelling names no file, so the canonical id comes before the lowercase
+      // spelling. On a case-insensitive one it names pm-alpha itself, which the version that wrote the journal found first.
+      const aliased = await readFile(path.join(pmPath, "tasks", "PM-ALPHA.toon")).then(() => true, () => false);
+      expect(Object.values((await client.commitItemMutations({ transactionId: "legacy-case", mutations: rows })).results)).toEqual([{ id: aliased ? "pm-alpha" : "task-pm-alpha", op: "create", disposition: "adopted" }]);
     });
   });
 
@@ -714,6 +716,32 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("rolls back an update of an item whose stored id normalizes to no storage file", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await importItem(pmPath, "#.", "Original");
+      await expect(client.commitItemMutations({ transactionId: "dot-update", mutations: [{ op: "update", id: "##.", options: { title: "Changed" } }], onTransition: (event) => {
+        if (event.transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      expect((await client.itemTransactions.abandon("dot-update", { reason: "Re-plan" })).journal.status).toBe("abandoned");
+      expect((await client.get("##.")).item).toMatchObject({ id: "#.", title: "Original" });
+    });
+  });
+
+  it("binds a legacy create's rollback to the spelling create wrote when the written spelling aliases it", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await legacyJournal(pmPath, client, "legacy-alias", [{ op: "create", id: "PM-ALPHA", options: { title: "Alpha", type: "Task" } }], "step_applied", { createCompensation: "delete" });
+      // Emulate a case-insensitive filesystem: the written spelling names the same item file and stream.
+      await link(path.join(pmPath, "tasks", "pm-alpha.toon"), path.join(pmPath, "tasks", "PM-ALPHA.toon"));
+      await link(historyPath(pmPath, "pm-alpha"), historyPath(pmPath, "PM-ALPHA"));
+      expect((await client.itemTransactions.abandon("legacy-alias", { reason: "Re-plan" })).journal.status).toBe("abandoned");
+      await expect(readFile(path.join(pmPath, "tasks", "pm-alpha.toon"))).rejects.toMatchObject({ code: "ENOENT" });
+      // The compensation delete carries the attribution a later exact retry needs to re-apply it.
+      expect((await readHistoryEntries(historyPath(pmPath, "pm-alpha"), "pm-alpha")).at(-1)).toMatchObject({ op: "delete", context: { transaction_compensation: { transaction_id: "legacy-alias" } } });
+    });
+  });
+
   it("resolves a legacy create row by its written spelling first though it differs from the canonical id only in case", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -721,7 +749,8 @@ describe("transaction create ownership (GH-1827)", () => {
       const rows: BulkItemMutation[] = [{ op: "create", id: "PM-Alpha", options: { title: "Row", type: "Task" } }];
       await legacyJournal(pmPath, client, "legacy-case-only", rows, "prepared");
       expect(Object.values((await client.commitItemMutations({ transactionId: "legacy-case-only", mutations: rows })).results)).toEqual([{ id: "PM-Alpha", op: "create", disposition: "adopted" }]);
-      await expect(readFile(historyPath(pmPath, "pm-alpha"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      // Directory entries, not a read: on a case-insensitive filesystem pm-alpha.jsonl would name the imported stream.
+      expect((await readdir(path.join(pmPath, "history"))).filter((name) => name.toLowerCase() === "pm-alpha.jsonl")).toEqual(["PM-Alpha.jsonl"]);
     });
   });
 
