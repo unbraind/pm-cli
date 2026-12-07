@@ -779,9 +779,12 @@ interface CreateTargetSnapshot extends LocatedItemSnapshot {
 /**
  * The storage id that keys an item's history, its applied marker and its exact
  * rollback: the id the item was read at, unless the item's own id names that
- * same file (a case alias on a case-insensitive filesystem), since restore
- * judges a document by its own id. A damaged store whose embedded id names
- * another file, or no file, keeps the id the item was read at.
+ * same item file and that same history stream (a case alias on a
+ * case-insensitive filesystem), since restore judges a document by its own id.
+ * Two names that only share the item file (hard links) keep separate history
+ * streams, so the step writes and finds its marker at the name it was read at.
+ * A damaged store whose embedded id names another file, or no file, keeps the
+ * id the item was read at.
  */
 async function resolveSnapshotStorageId(pmRoot: string, storageId: string, ownId: string): Promise<string> {
   if (storageId === ownId || !isSingleFileItemId(ownId)) return storageId;
@@ -792,7 +795,9 @@ async function resolveSnapshotStorageId(pmRoot: string, storageId: string, ownId
       locateExactItem(pmRoot, storageId, settings.item_format, typeToFolder),
       locateExactItem(pmRoot, ownId, settings.item_format, typeToFolder),
     ]);
-    return stored !== null && own !== null && await isSameFile(stored.itemPath, own.itemPath) ? ownId : storageId;
+    if (stored === null || own === null) return storageId;
+    const [sameItem, sameHistory] = await Promise.all([isSameFile(stored.itemPath, own.itemPath), isSameFile(getHistoryPath(pmRoot, storageId), getHistoryPath(pmRoot, ownId))]);
+    return sameItem && sameHistory ? ownId : storageId;
   });
 }
 
@@ -1184,13 +1189,8 @@ async function reapplyOwnCreate(config: BulkMutationStepConfig, mutation: BulkIt
   try {
     reapplied = await reapplyCompensatedCreate(config, id, stepId);
   } catch (error: unknown) {
-    const fresh = await readRecordedCreateTarget(config, mutation.id, stepId);
-    if (fresh.proof.owned && fresh.snapshot !== undefined) {
-      const recovered = inspectExistingCreateTarget(config, fresh.snapshot, fresh.proof, stepId).result as WorkspaceTransactionJsonValue;
-      // The item is live again under this step, so later keyed rows must see it.
-      config.uniqueIndex.invalidate();
-      return recovered;
-    }
+    const recovered = await recoverOwnLiveItem(config, mutation, stepId);
+    if (recovered !== undefined) return recovered;
     throw await translateLateCreateRefusal(config, mutation, stepId, id, error);
   }
   await config.uniqueIndex.recordCreate(reapplied);
@@ -1207,17 +1207,38 @@ function assertNoForeignOccupant(config: BulkMutationStepConfig, resolved: { own
 }
 
 /**
- * Judge a create row's uniqueness key before it writes. Under `refuse`, a key
- * conflict that another writer's item at the row's own id raised is the create
- * conflict; a different item holding the key still refuses as a key conflict.
+ * Judge a create row's uniqueness key before it writes. When the key holder is
+ * the step's own item that a peer restored after apply read the row, it is
+ * judged as inspection judges it and its result returned. Under `refuse`, a
+ * key conflict that another writer's item at the row's own id raised is the
+ * create conflict; a different item holding the key still refuses as a key
+ * conflict.
  */
-async function assertCreateKeyFree(config: BulkMutationStepConfig, mutation: BulkItemCreateMutation, stepId: string, id: string | undefined): Promise<void> {
-  if (mutation.unique === undefined) return;
+async function assertCreateKeyFree(config: BulkMutationStepConfig, mutation: BulkItemCreateMutation, stepId: string, id: string | undefined): Promise<WorkspaceTransactionJsonValue | undefined> {
+  if (mutation.unique === undefined) return undefined;
   try {
     await assertUniqueKeyFree(config.uniqueIndex, mutation.unique);
+    return undefined;
   } catch (error: unknown) {
+    const recovered = await recoverOwnLiveItem(config, mutation, stepId);
+    if (recovered !== undefined) return recovered;
     throw await translateLateCreateRefusal(config, mutation, stepId, id, error);
   }
+}
+
+/**
+ * After a refusal, read the row's target and its history afresh: the step's
+ * own live item (a peer restored it after apply's earlier reads) is judged as
+ * inspection judges it, `recovered`; any other state returns undefined so the
+ * refusal stands.
+ */
+async function recoverOwnLiveItem(config: BulkMutationStepConfig, mutation: BulkItemCreateMutation, stepId: string): Promise<WorkspaceTransactionJsonValue | undefined> {
+  const fresh = await readRecordedCreateTarget(config, mutation.id, stepId);
+  if (!fresh.proof.owned || fresh.snapshot === undefined) return undefined;
+  const recovered = inspectExistingCreateTarget(config, fresh.snapshot, fresh.proof, stepId).result as WorkspaceTransactionJsonValue;
+  // The item is live again under this step, so later keyed rows must see it.
+  config.uniqueIndex.invalidate();
+  return recovered;
 }
 
 /** Build the workspace-transaction step for one item creation. */
@@ -1252,7 +1273,8 @@ function buildCreateStep(
       // inspection judges a live item, before any uniqueness guard that would find the item itself.
       if (current?.proof.owned === true && current.snapshot !== undefined) return inspectExistingCreateTarget(config, current.snapshot, current.proof, stepId).result as WorkspaceTransactionJsonValue;
       assertNoForeignOccupant(config, resolved, stepId);
-      await assertCreateKeyFree(config, mutation, stepId, id);
+      const keyHolderRecovered = await assertCreateKeyFree(config, mutation, stepId, id);
+      if (keyHolderRecovered !== undefined) return keyHolderRecovered;
       // Only this step's own creation that is still absent is restored. Any other writer's item, including one a peer
       // created or imported at the id after inspection, reaches create, which refuses it as a late occupant.
       if (current?.proof.owned === true) return reapplyOwnCreate(config, mutation, current.id!, stepId);

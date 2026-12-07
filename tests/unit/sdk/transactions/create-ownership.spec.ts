@@ -1647,6 +1647,26 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
     });
   });
 
+  it.each(["adopt", "refuse"] as const)("recovers the step's own item a peer restores before the row's uniqueness scan finds it, under %s", async (policy) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      const keyed = () => ({ ...plan(policy), mutations: plan(policy).mutations.map((row, index) => index === 0 ? { ...row, unique: { key: "title", value: "Alpha" } } : row) });
+      await expect(client.commitItemMutations({ ...keyed(), onTransition: failAt("step_recorded") })).rejects.toThrow("Downstream fault");
+      const store = await import("../../../../src/core/store/item-store.js");
+      const list = store.listAllItemMetadataLight;
+      let raced = false;
+      // Apply's reads found the step's own tombstone; the peer restores the item just before the key scan lists items.
+      vi.spyOn(store, "listAllItemMetadataLight").mockImplementation(async (...args) => {
+        if (!raced && (new Error().stack ?? "").includes("assertCreateKeyFree")) { raced = true; await peer.restore("alpha", "1"); }
+        return list(...args);
+      });
+      const committed = await client.commitItemMutations(keyed());
+      expect(raced).toBe(true);
+      expect(Object.values(committed.results)).toContainEqual({ id: "pm-alpha", op: "create", disposition: "recovered" });
+    });
+  });
+
   it("recovers a peer-restored own item before judging the row's uniqueness key", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -1726,6 +1746,21 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
 });
 
 describe("batch target ids (GH-1827)", () => {
+  it("keeps the name a target was read at when another name only hard-links its item file", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "alpha", title: "Alpha", type: "Task" });
+      // A second directory entry for the same item file, with no history stream of its own: not a case alias.
+      await link(path.join(pmPath, "tasks", "pm-alpha.toon"), path.join(pmPath, "tasks", "old-alpha.toon"));
+      expect((await _testOnlyItemTransaction.readItemSnapshot(pmPath, "old-alpha"))?.storageId).toBe("old-alpha");
+      const outcome = await client.commitItemMutations({ transactionId: "hard-link", mutations: [{ op: "update", id: "old-alpha", options: { title: "Changed" } }], onTransition: failAt("step_recorded") }).then(() => "committed", (error: unknown) => (error as Error).message);
+      const status = await client.itemTransactions.status("hard-link");
+      // The rollback judges the stream the update wrote: it never reports compensated while the update stands.
+      if (status?.journal.status === "compensated") expect((await client.get("old-alpha")).item.title).toBe("Alpha");
+      expect(outcome).not.toBe("committed");
+    });
+  });
+
   it("refuses a target the store's lookup reaches through directory parts, before reading any history", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -1790,6 +1825,49 @@ describe("caller options read at entry (GH-1827)", () => {
     });
   });
 
+  it("leaves a row a copy would change to the batch validator, which refuses a finalize guard it cannot judge", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "alpha", title: "Alpha", type: "Task" });
+      class Guard { readonly key = "title"; readonly value = "Other"; }
+      const guarded = (): BulkItemMutation => {
+        const row = { op: "finalize", id: "alpha", set: { title: "Finalized" } } as BulkItemMutation;
+        // A clone drops a non-enumerable property, which would leave the finalization unguarded.
+        Object.defineProperty(row, "match", { value: new Guard(), enumerable: false });
+        return row;
+      };
+      await expect(client.previewItemMutations({ transactionId: "hidden-guard", mutations: [guarded()] })).rejects.toThrow("match must be a plain object");
+      await expect(client.commitItemMutations({ transactionId: "hidden-guard", mutations: [guarded()] })).rejects.toThrow("match must be a plain object");
+      expect((await client.get("alpha")).item.title).toBe("Alpha");
+    });
+  });
+
+  it("judges every row it does not copy exactly as a direct SDK preview does", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "alpha", title: "Alpha", type: "Task" });
+      const create = (options: Record<string, unknown>): BulkItemMutation => ({ op: "create", id: "beta", options: { title: "Beta", type: "Task", ...options } } as BulkItemMutation);
+      const cyclic = create({});
+      (cyclic as { options: Record<string, unknown> }).options.self = (cyclic as { options: Record<string, unknown> }).options;
+      const subclassedUnset = Object.setPrototypeOf(["estimate"], class extends Array {}.prototype) as string[];
+      const variants: Record<string, () => BulkItemMutation> = {
+        cyclic: () => cyclic,
+        "class instance value": () => create({ due: new Date("2026-12-31T00:00:00Z") }),
+        "plain array": () => ({ op: "finalize", id: "alpha", unset: ["estimate"] }),
+        "subclassed array": () => ({ op: "finalize", id: "alpha", unset: subclassedUnset }),
+        "symbol key": () => Object.assign(create({}), { [Symbol("tag")]: true }),
+        // A proxy reads as plain data, but a clone of it throws: the row stays as supplied.
+        proxy: () => new Proxy(create({}), {}),
+      };
+      const outcome = (call: Promise<{ records: unknown[] }>) => call.then((preview) => ({ records: preview.records.length }), (error: unknown) => ({ refused: (error as Error).message }));
+      for (const [name, row] of Object.entries(variants)) {
+        const viaClient = await outcome(client.previewItemMutations({ transactionId: "variants", mutations: [row()] }));
+        const direct = await outcome(previewItemMutations({ pmRoot: pmPath, author: "importer", transactionId: "variants", mutations: [row()] }));
+        expect({ name, outcome: viaClient }).toEqual({ name, outcome: direct });
+      }
+    });
+  });
+
   it("commits the rows and payloads supplied at entry", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -1814,6 +1892,16 @@ describe("caller options read at entry (GH-1827)", () => {
       const pending = client.itemTransactions.match("match-payload", [renamed]);
       (renamed as { options: { title: string } }).options.title = "Alpha";
       expect(await pending).toEqual({ kind: "mismatch", reason: "different_rows" });
+      // A row edited while the read is pending is not returned as matching: a commit of it would refuse.
+      const edited = recorded();
+      const editedMatch = client.itemTransactions.match("match-payload", edited);
+      (edited[0] as { options: { title: string } }).options.title = "Edited";
+      expect(await editedMatch).toEqual({ kind: "mismatch", reason: "different_rows" });
+      // A row edited into one the validator refuses is not a match either.
+      const broken = recorded();
+      const brokenMatch = client.itemTransactions.match("match-payload", broken);
+      (broken[0] as { op: string }).op = "unknown";
+      expect(await brokenMatch).toEqual({ kind: "mismatch", reason: "different_rows" });
       const rows = recorded();
       const exact = await client.itemTransactions.match("match-payload", rows);
       expect(exact.kind).toBe("exact");

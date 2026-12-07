@@ -748,16 +748,41 @@ function snapshotDeclaredOptions<T extends object>(options: T, keys: Record<keyo
 }
 
 /**
- * The batch rows a caller supplied, as they stand at entry: each row is cloned
- * before any await, and its option bag keeps the caller's literal stdin-token
- * policy. A value that is not an array, or a row the clone cannot copy, stays
- * as supplied for the batch validator to refuse.
+ * True when a value is plain data that a clone copies without loss: plain
+ * objects and arrays of enumerable, string-keyed data properties over
+ * primitives. A clone drops accessors, non-enumerable and symbol-keyed
+ * properties and class prototypes, which the batch validator would judge on
+ * the supplied row.
+ */
+function isLosslessPlainData(value: unknown, seen = new Set<object>()): boolean {
+  if (typeof value === "function" || typeof value === "symbol") return false;
+  if (typeof value !== "object" || value === null) return true;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  const prototype: unknown = Object.getPrototypeOf(value);
+  const isArray = Array.isArray(value);
+  if (isArray ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) return false;
+  return Reflect.ownKeys(value).every((key) => {
+    if (typeof key === "symbol") return false;
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
+    if (isArray && key === "length") return true;
+    return "value" in descriptor && descriptor.enumerable === true && isLosslessPlainData(descriptor.value, seen);
+  });
+}
+
+/**
+ * The batch rows a caller supplied, as they stand at entry: each plain-data
+ * row is cloned before any await, and its option bag keeps the caller's
+ * literal stdin-token policy. A value that is not an array, and a row a clone
+ * would change (accessors, non-enumerable or symbol-keyed properties, class
+ * instances), stay as supplied, so the batch validator judges the row itself
+ * before its own snapshot.
  */
 function captureSuppliedRows<T>(rows: T): T {
   if (!Array.isArray(rows)) return rows;
   return rows.map((row: unknown) => {
-    // A row that is not an object is the validator's to refuse.
-    if (typeof row !== "object" || row === null) return row;
+    // A row that is not plain data is the validator's to judge as supplied.
+    if (typeof row !== "object" || row === null || !isLosslessPlainData(row)) return row;
     try {
       const clone = structuredClone(row) as BulkItemMutation;
       const supplied = row as BulkItemMutation;
@@ -902,9 +927,20 @@ export class PmClient {
         const supplied = captureSuppliedRows(candidate);
         return this.withItemTransactionContext(async identity => {
           const transactions = await import("./item-transaction.js");
-          const match = transactions.matchItemTransactionPlan(await transactions.readItemTransaction(identity.pmRoot, transactionId), supplied);
-          // The result carries the caller's own rows in the recorded order, as documented.
-          return match.kind === "mismatch" ? match : { ...match, mutations: match.order.map(index => candidate[index]!) };
+          const status = await transactions.readItemTransaction(identity.pmRoot, transactionId);
+          const match = transactions.matchItemTransactionPlan(status, supplied);
+          if (match.kind === "mismatch") return match;
+          // The result carries the caller's own rows in the recorded order, as documented, only while they still match:
+          // a row edited during the read would make a commit of the returned rows refuse.
+          const current = (() => {
+            try {
+              return transactions.matchItemTransactionPlan(status, captureSuppliedRows([...candidate]));
+            } catch {
+              return undefined;
+            }
+          })();
+          if (current?.kind !== match.kind || current.order.join() !== match.order.join()) return { kind: "mismatch", reason: "different_rows" };
+          return { ...match, mutations: match.order.map(index => candidate[index]!) };
         }, true);
       }),
       abandon,

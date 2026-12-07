@@ -2145,9 +2145,12 @@ const receipt = await client.itemTransactions.status("sync-42");
 The client's `previewItemMutations`, `commitItemMutations` and
 `itemTransactions.match` take their options and rows as supplied when called,
 before any await: each declared option is read once (a getter on an options
-class is kept, and a method stays bound to its object), and each row is
-copied, so a caller that edits or reuses its rows or options while the call is
-pending changes nothing it judges. Every refusal arrives as a rejection of the
+class is kept, and a method stays bound to its object), and each plain-data
+row is copied, so a caller that edits or reuses its rows or options while the
+call is pending changes nothing it judges. A row a copy would change (one with
+accessors, non-enumerable or symbol-keyed properties, or class instances) is
+left as supplied, so the batch validator judges the row itself, as it does for
+a direct SDK call. Every refusal arrives as a rejection of the
 returned promise, never a synchronous throw: an option whose read throws
 rejects the call with that error, so a batch never runs without a control its
 caller declared, and missing options or malformed rows are refused by the
@@ -2384,7 +2387,7 @@ by an earlier call or by the interrupted part of the same attempt, reports
 | --- | --- |
 | `applied` | This attempt created the item. |
 | `reapplied` | This attempt restored the step's own creation after its delete compensation. |
-| `recovered` | The current item's first entry (after any delete that a later create or import replaced) is a create carrying this step's apply marker, written before this call, and the item is live when this call inspects it, or when a peer restored it between inspection and the re-apply or while the re-apply read its history. A replacement another writer created or imported after deleting the step's item is that writer's item: `adopted`, or a conflict under `refuse`. The re-apply judges ownership from the same read as the item it finds, so an item a peer created or imported in the meantime is a late occupant, never `recovered` or `adopted`. A resume that finds the step's creation compensated re-applies it and reports `reapplied`. |
+| `recovered` | The current item's first entry (after any delete that a later create or import replaced) is a create carrying this step's apply marker, written before this call, and the item is live when this call inspects it, or when a peer restored it after inspection: before the re-apply, while the re-apply read its history, or before the row's uniqueness check found it holding the key. A replacement another writer created or imported after deleting the step's item is that writer's item: `adopted`, or a conflict under `refuse`. The re-apply judges ownership from the same read as the item it finds, so an item a peer created or imported in the meantime is a late occupant, never `recovered` or `adopted`. A resume that finds the step's creation compensated re-applies it and reports `reapplied`. |
 | `adopted` | An existing item that no history ties to the step was accepted (`createConflict: "adopt"`). |
 
 `createConflict` decides what a create row does with an existing item it did
@@ -2441,9 +2444,16 @@ other controls refuses with `transaction_plan_mismatch` before any write; its
 (spellings that normalize alike, such as `pm-` and `PM`, are the same prefix)
 refuses with the same code and `details` naming the `recorded` and `current`
 prefix when an unfinished journal resumes, whatever its rows, since a create,
-update or close row's id can name another item under another prefix. It also
-refuses any create write that runs after the prefix changed while the batch
-runs; the batch's other rows are not rechecked. A committed journal replays its
+update or close row's id can name another item under another prefix. A journal
+recorded before the prefix was retained has no prefix to compare, so it
+resumes under the current prefix: do not rely on this check to protect such a
+resume. The check also refuses a create write that runs after the prefix
+changed while the batch runs, when the change lands before the check reads the
+settings. The check and the create read the settings separately, so a change
+landing between those reads goes unseen and the create uses the new prefix,
+the race of a settings write against a single store write tracked by
+[pm-kl19](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-kl19.toon).
+The batch's other rows are not rechecked. A committed journal replays its
 stored results under any prefix, since a replay resolves no id. Abandoning locates
 created items under the recorded prefix, so an interrupted batch can still be
 rolled back after a prefix change. The writer records the prefix in its
@@ -2582,7 +2592,9 @@ otherwise be refused with `transaction_plan_mismatch`.
 compares a candidate with the retained plan by operation, target and payload
 and returns `exact` or `reordered` with the candidate's own rows in the
 recorded order, ready to commit under the same id, or `mismatch` with
-`different_rows` or `no_plan`:
+`different_rows` or `no_plan`. The client's `match` judges the rows as
+supplied when called, and returns them only if they still match when the
+journal read completes; a row edited during the read gives `different_rows`:
 
 ```ts
 // One read supplies both the recorded controls and the row match.
