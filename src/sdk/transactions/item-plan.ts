@@ -50,8 +50,10 @@ export interface ItemTransactionPlanRow {
   /** The row as the journal retains it. Recovery values are outside history redaction. */
   mutation: BulkItemMutation;
   /**
-   * `completed` once the journal records the row's outcome, `started` once its
-   * apply began without a recorded outcome, otherwise `pending`. A compensated
+   * `completed` once the journal records the row's outcome, `started` once the
+   * journal durably admitted the row for apply without recording an outcome
+   * (the apply may not have run, so a caller cannot infer that it did),
+   * otherwise `pending`. A compensated
    * or abandoned attempt reports every row pending: its rows were rolled back.
    */
   state: ItemTransactionPlanRowState;
@@ -78,10 +80,11 @@ export interface ItemTransactionPlan {
 }
 
 /**
- * Comparison of a candidate batch with a retained plan. `exact` and
- * `reordered` return the candidate's own rows in the recorded order, ready to
- * commit under the same transaction id; `mismatch` names why they are not the
- * recorded plan.
+ * Comparison of a candidate batch with a retained plan's rows. `exact` and
+ * `reordered` return the candidate's own rows in the recorded order;
+ * `mismatch` names why they are not the recorded plan. A match compares rows
+ * only: committing them still needs a journal that is not retired, under its
+ * recorded controls and prefix.
  */
 export type ItemTransactionPlanMatch =
   | { kind: "exact"; mutations: BulkItemMutation[]; order: number[] }

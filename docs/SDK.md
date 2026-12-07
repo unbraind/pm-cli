@@ -2370,7 +2370,7 @@ by an earlier call or by the interrupted part of the same attempt, reports
 | --- | --- |
 | `applied` | This attempt created the item. |
 | `reapplied` | This attempt restored the step's own creation after its delete compensation. |
-| `recovered` | The stream's first entry is a create carrying this step's apply marker, written before this call. |
+| `recovered` | The item's first entry is a create carrying this step's apply marker, written before this call, and the item is live when this call inspects it. A resume that finds the step's creation compensated re-applies it and reports `reapplied`. |
 | `adopted` | An existing item that no history ties to the step was accepted (`createConflict: "adopt"`). |
 
 `createConflict` decides what a create row does with an existing item it did
@@ -2384,7 +2384,10 @@ way the occupant and its history stay byte-identical, and the journal ends
 the item is still its own (see below) leaves it `compensating`. `previewItemMutations` accepts the same option and
 `createCompensation`, and the CLI and MCP dry runs pass both through, so a dry
 run refuses what the commit refuses and simulates recovering an interrupted
-journal by its recorded policy. The simulation runs on the disposable staged
+journal. A preview does not load the journal's controls: pass the recorded
+`createCompensation` and `createConflict` (from `status().plan`), since a
+preview under others refuses with `transaction_plan_mismatch` as the commit
+would. The simulation runs on the disposable staged
 copy: the workspace journal stays interrupted until a commit resumes it or
 `abandon` retires it. A create row always judges the identity create will write:
 its id normalized under the `id_prefix` the batch recorded, not whatever the
@@ -2433,8 +2436,12 @@ which runs under the coordinator lock for every journal except a compensated
 attempt, receives a detached copy of the recorded data and the journal's
 `status`, and may be async.
 
-Ownership is decided only from positive proof. A started create whose id
-another writer took is left alone during rollback only when that stream opens
+Ownership is decided only from positive proof, judged on the item the id holds
+now: a `create` or `import` that follows a `delete` starts a new item at the
+same id, while a `restore` continues the item it restores. So another writer's
+replacement of the step's deleted item is never `recovered`, and rollback
+leaves it alone. A started create whose id
+another writer took is left alone during rollback only when that item opens
 with the other writer's `create` or an `import` of a new item, carries no entry of this step, and ends in
 the state the item holds; a stream that opens with anything else proves no
 origin, and the rollback fails closed with `transaction_partial_mutation`. The
@@ -2471,8 +2478,10 @@ ends in that delete is a re-apply interrupted between its item write and its
 history append: resuming and abandoning both refuse with
 `transaction_partial_mutation` instead of reporting it recovered or
 compensated. Any
-other absent id with history refuses before any row writes with
-`transaction_create_reserved`; its `details` carry `disposition:
+other absent id with history that inspection finds refuses before any row
+writes with `transaction_create_reserved`; one that appears after inspection
+refuses at that row's create, after earlier rows may have written, which
+rollback then compensates. Either way its `details` carry `disposition:
 "successor_id_required"` and `created_by_step`, and its next steps name
 supersession under a new transaction id with a successor item id. A plan
 with two create rows for the same id re-applies only through the first: an

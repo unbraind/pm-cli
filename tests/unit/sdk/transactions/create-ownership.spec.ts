@@ -804,7 +804,7 @@ describe("transaction create ownership (GH-1827)", () => {
       await expect(client.commitItemMutations({ transactionId: "import-race", createConflict: "refuse", createCompensation: "delete", mutations: [
         { op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } },
         { op: "create", id: "beta", options: { title: "Beta", type: "Task" } },
-      ] })).rejects.toThrow();
+      ] })).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-beta" } });
       expect((await readItemTransaction(pmPath, "import-race"))?.journal.status).toBe("compensated");
       await expect(client.get("alpha")).rejects.toThrow();
       expect((await client.get("beta")).item.title).toBe("Imported by peer");
@@ -815,6 +815,25 @@ describe("transaction create ownership (GH-1827)", () => {
       const at = { nowIso: "2026-11-16T00:00:00.000Z", author: "peer", op: "import", after: imported };
       expect(verifyHistoryEntries([createHistoryEntry({ ...at, before: { metadata: {} as never, body: "" } })], imported).ok).toBe(true);
       expect(verifyHistoryEntries([createHistoryEntry({ ...at, before: importedDocument("pm-gamma", "Live") as never })], imported).ok).toBe(false);
+    });
+  });
+
+  it("judges an item another writer imported over the step's deleted creation as theirs, under either policy", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const batch = { transactionId: "replaced", createConflict: "refuse" as const, mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations({ ...batch, onTransition: (event) => {
+        if (event.transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      await new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true }).delete("alpha", { force: true });
+      await importItem(pmPath, "pm-alpha", "Foreign import");
+      const replaced = await readFile(historyPath(pmPath, "pm-alpha"), "utf8");
+      // The stream still opens with the step's create, but the item the id holds now is the import.
+      await expect(client.commitItemMutations(batch)).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-alpha" } });
+      expect((await readItemTransaction(pmPath, "replaced"))?.journal.status).toBe("compensated");
+      expect(await readFile(historyPath(pmPath, "pm-alpha"), "utf8")).toBe(replaced);
+      expect(Object.values((await client.commitItemMutations({ ...batch, transactionId: "replaced-adopt", createConflict: "adopt" })).results)).toEqual([{ id: "pm-alpha", op: "create", disposition: "adopted" }]);
+      expect((await client.get("alpha")).item.title).toBe("Foreign import");
     });
   });
 

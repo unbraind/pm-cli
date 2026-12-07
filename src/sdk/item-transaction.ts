@@ -787,8 +787,20 @@ function isRecordedItemState(snapshot: CreateTargetSnapshot, history: readonly H
 
 /** True when a stream opens with this step's own create: create opens a stream exclusively, so its genesis names the creator. */
 function isOwnGenesis(history: readonly HistoryEntry[], applyMarker: string): boolean {
-  const genesis = history[0];
+  const genesis = currentIncarnation(history)[0];
   return genesis?.op === "create" && isOwnApplyEntry(genesis, applyMarker);
+}
+
+/**
+ * The entries of the item an id holds now. A create or import that follows a
+ * delete starts a new item at the same id (another writer's replacement of a
+ * deleted item); a restore continues the item it restores. Ownership, markers
+ * and closure are judged on this item, while the canonical verifier still
+ * judges the whole stream.
+ */
+function currentIncarnation(history: readonly HistoryEntry[]): readonly HistoryEntry[] {
+  const start = history.reduce((latest, entry, index) => (entry.op === "create" || entry.op === "import") && history[index - 1]?.op === "delete" ? index : latest, 0);
+  return history.slice(start);
 }
 
 /**
@@ -980,7 +992,7 @@ function createReservedError(config: BulkMutationStepConfig, proof: CreateHistor
 /** Refuse a retry while a creation's latest closure belongs to this transaction's compensation. */
 function assertCreateNotClosedByCompensation(config: BulkMutationStepConfig, snapshot: LocatedItemSnapshot, history: readonly HistoryEntry[]): void {
   const reason = `Compensated: interrupted bulk transaction ${config.transactionId}`;
-  const latestClose = history.filter((entry) => entry.op === "close").at(-1);
+  const latestClose = currentIncarnation(history).filter((entry) => entry.op === "close").at(-1);
   const compensated = latestClose?.patch.some((change) =>
     change.op === "add" || change.op === "replace"
       ? change.path === "/metadata/close_reason" && change.value === reason
@@ -1106,10 +1118,12 @@ function buildCreateStep(
  * state, so neither is mistaken for an untouched item.
  */
 function isUntouchedForeignItem(snapshot: CreateTargetSnapshot, history: readonly HistoryEntry[], applyMarker: string): boolean {
-  // Another writer's stream starts from no item: a create, or an import of a new item. The canonical verifier checks
+  // Another writer's item starts from no item: a create, or an import of a new item. The canonical verifier checks
   // the first entry against the empty document and never bridges it, so an import that rewrote a live document fails.
-  const genesis = history[0]?.op;
-  return (genesis === "create" || genesis === "import") && !history.some((entry) => isOwnApplyEntry(entry, applyMarker)) && isRecordedItemState(snapshot, history);
+  // An item another writer created over this step's deleted one carries none of the step's entries.
+  const item = currentIncarnation(history);
+  const genesis = item[0]?.op;
+  return (genesis === "create" || genesis === "import") && !item.some((entry) => isOwnApplyEntry(entry, applyMarker)) && isRecordedItemState(snapshot, history);
 }
 
 /** Whether an item's history ends in its deletion: read beside a live item, a write stopped before its history append. */
@@ -1129,7 +1143,8 @@ async function compensateCreatedItem(config: BulkMutationStepConfig, id: string,
   }
   const applyMarker = bulkHistoryMarker(config.transactionId, stepId, "apply");
   const compensationMarker = bulkHistoryMarker(config.transactionId, stepId, "compensate");
-  const latestMarker = history.filter(entry => isStepMarkerMessage(entry.message, applyMarker) || entry.message === compensationMarker).at(-1);
+  // Markers count only on the item the id holds now: another writer's replacement of a deleted item is not the step's.
+  const latestMarker = currentIncarnation(history).filter(entry => isStepMarkerMessage(entry.message, applyMarker) || entry.message === compensationMarker).at(-1);
   if (latestMarker?.message === compensationMarker) {
     // Done only when the item is the state history last recorded: an item live after its compensation delete is an interrupted re-apply.
     if (!isRecordedItemState(snapshot, history)) throw partialMutationError(config, snapshot.id, stepId);

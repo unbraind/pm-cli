@@ -860,7 +860,9 @@ expose the transaction safety controls. Each create row's result reports a
 replay of a batch committed before dispositions existed, which returns its
 stored results unchanged (a resume re-inspects every row, so its create
 results report what that call found);
-`--create-conflict refuse` stops the batch with `transaction_create_conflict`
+`--create-conflict` defaults to `adopt`: a create row whose id another item
+already holds accepts that item as it is, without applying the row's create
+fields to it, and reports `adopted`. `--create-conflict refuse` stops the batch with `transaction_create_conflict`
 instead of adopting an existing item this batch did not create (judged by a
 marker match on the item's history, which a foreign create copying the step's
 marker can imitate until coordinator-only apply attribution lands), and `--dry-run`

@@ -144,7 +144,10 @@ describe("typed item-batch replay plan (GH-1828)", () => {
       await expect(client.commitItemMutations({ transactionId: "edited", mutations: fetched, onTransition: interruptAt("prepared") })).rejects.toThrow("Crash");
       await rewriteJournal(pmPath, "edited", (journal) => edit(journal.recoveryData));
       const status = await client.itemTransactions.status("edited");
-      expect(status?.plan?.createConflict).toBe(createConflict);
+      // A plan that cannot be typed is withheld, never the journal that retains it.
+      expect(status?.journal.status).toBe("applying");
+      if (createConflict === undefined) expect(status?.plan).toBeUndefined();
+      else expect(status?.plan?.createConflict).toBe(createConflict);
     });
   });
 });

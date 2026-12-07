@@ -724,7 +724,8 @@ export async function commitWorkspaceTransaction(
     const existing = await loadJournal(pmRoot, transactionId, stepIds);
     if (existing?.status === "abandoned" || existing?.abandonment !== undefined) throw retiredTransaction(existing);
     // The adapter judges a detached copy, so a check cannot rewrite the plan the journal persists, and an async check is awaited.
-    if (existing !== undefined && existing.status !== "compensated") await options.assertRecordedRecoveryData?.(structuredClone(existing.recoveryData), { status: existing.status });
+    // The check captured for this call runs, even if the caller's options object changed while the call waited.
+    if (existing !== undefined && existing.status !== "compensated") await stableOptions.assertRecordedRecoveryData?.(structuredClone(existing.recoveryData), { status: existing.status });
     const recovered = existing !== undefined;
     if (existing?.status === "committed")
       return {
