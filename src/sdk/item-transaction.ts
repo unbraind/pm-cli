@@ -845,7 +845,7 @@ async function createRowCanonicalId(config: Pick<BulkMutationStepConfig, "pmRoot
  * workspace no longer uses, so it resolves the row as the version that wrote
  * it did (resolveLegacyCreateIdentity).
  */
-async function resolveCreateIdentity(config: BulkMutationStepConfig, rawId: string, stepId: string): Promise<CreateHistoryProof & { target: string | undefined }> {
+async function resolveCreateIdentity(config: BulkMutationStepConfig, rawId: string, stepId: string): Promise<CreateHistoryProof & { target: string | undefined; snapshot?: CreateTargetSnapshot }> {
   const id = await createRowCanonicalId(config, rawId);
   if (id === undefined) return { ...(await readCreateHistoryProof(config, id, stepId)), target: id };
   const written = rawId.trim().replace(/^#/u, "");
@@ -865,19 +865,23 @@ async function resolveCreateIdentity(config: BulkMutationStepConfig, rawId: stri
  * id) can only adopt or refuse an existing item. It judges the first of its
  * canonical spelling and the store's later lookup spellings (the row id as
  * written, then its normalized spelling) that holds a live item, as the
- * store's lookup found it before the identity was recorded; a spelling whose
- * history outlived its item decides only when none holds a live item.
+ * store's lookup found it before the identity was recorded, and returns the
+ * item it read so the decision judges that read. Only when no spelling holds
+ * a live item are the absent spellings' histories read: one that outlived its
+ * item refuses as reserved.
  */
-async function resolveFreshCreateIdentity(config: BulkMutationStepConfig, spellings: readonly string[], canonical: string, stepId: string): Promise<CreateHistoryProof & { target: string }> {
-  const proof = { ...(await readCreateHistoryProof(config, canonical, stepId)), target: canonical };
-  if (EXPLICIT_ITEM_ID_PATTERN.test(canonical)) return proof;
-  const retained: Array<CreateHistoryProof & { target: string }> = [];
-  for (const target of [canonical, ...new Set(spellings.filter((spelling) => spelling !== canonical && isSingleFileItemId(spelling)))]) {
-    const exact = target === canonical ? proof : { ...(await readCreateHistoryProof(config, target, stepId)), target };
-    if (await readExactItemSnapshot(config.pmRoot, target) !== undefined) return exact;
-    if (exact.history.length > 0) retained.push(exact);
+async function resolveFreshCreateIdentity(config: BulkMutationStepConfig, spellings: readonly string[], canonical: string, stepId: string): Promise<CreateHistoryProof & { target: string; snapshot?: CreateTargetSnapshot }> {
+  if (EXPLICIT_ITEM_ID_PATTERN.test(canonical)) return { ...(await readCreateHistoryProof(config, canonical, stepId)), target: canonical };
+  const targets = [canonical, ...new Set(spellings.filter((spelling) => spelling !== canonical && isSingleFileItemId(spelling)))];
+  for (const target of targets) {
+    const snapshot = await readExactItemSnapshot(config.pmRoot, target);
+    if (snapshot !== undefined) return { ...(await readCreateHistoryProof(config, target, stepId)), target, snapshot };
   }
-  return retained[0] ?? proof;
+  for (const target of targets) {
+    const proof = await readCreateHistoryProof(config, target, stepId);
+    if (proof.history.length > 0) return { ...proof, target };
+  }
+  return { id: canonical, history: [], owned: false, target: canonical };
 }
 
 /**
@@ -937,10 +941,15 @@ async function readCompensationTarget(config: BulkMutationStepConfig, rawId: str
   return read();
 }
 
-/** Locate the item at the identity a create row writes; an id create would refuse names no item. */
+/**
+ * Locate the item at the identity a create row writes; an id create would
+ * refuse names no item. Where choosing the identity already read its live
+ * item, that read is the one judged, so a spelling a peer deletes in between
+ * is not reported in place of the live one the choice skipped.
+ */
 async function readCreateTarget(config: BulkMutationStepConfig, rawId: string, stepId: string): Promise<{ id: string | undefined; proof: CreateHistoryProof; snapshot: CreateTargetSnapshot | undefined }> {
-  const { target: id, ...proof } = await resolveCreateIdentity(config, rawId, stepId);
-  return { id, proof, snapshot: id === undefined ? undefined : await readExactItemSnapshot(config.pmRoot, id) };
+  const { target: id, snapshot, ...proof } = await resolveCreateIdentity(config, rawId, stepId);
+  return { id, proof, snapshot: id === undefined ? undefined : snapshot ?? await readExactItemSnapshot(config.pmRoot, id) };
 }
 
 /** Refuse to resume or replay a batch under an id_prefix other than the one its plan recorded. */

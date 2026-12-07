@@ -2401,9 +2401,10 @@ refusal; an id the store can hold but create would not accept for a new item,
 such as an imported dotted id, still names the item stored there. Such a row can
 only adopt or refuse, so it judges the first of its canonical, written and
 normalized spellings that holds a live item (`legacy.1.2` imported without the
-prefix, named `legacy.1.2` or `LEGACY.1.2`). Only when none does, a spelling
-whose history outlived its item refuses as `transaction_create_reserved`; with
-nothing at any spelling the row reaches create's usage refusal. An item
+prefix, named `legacy.1.2` or `LEGACY.1.2`), and judges the item that choice
+read. Only when none does are the spellings' histories read: one that outlived
+its item refuses as `transaction_create_reserved`, and with nothing at any
+spelling the row reaches create's usage refusal. An item
 whose history ends in its deletion while the store holds it (a write stopped
 before its history append) is refused with `transaction_partial_mutation`
 whoever created it, after a second read. When
@@ -2485,10 +2486,14 @@ the spelling the current prefix gives a vanished id refuses with
 
 After a delete compensation the id's history stays as a tombstone, so a plain
 create can never reuse it. An exact retry re-applies the create instead: when
-the id's history opens with the step's own create, every entry belongs to the
-same transaction, and the newest entry is the step's compensation delete, the
+the id's history opens with the step's own create, every entry carries this
+transaction's marker prefix (`bulk-item-transaction <transactionId> `) in its
+message or step context, and the newest entry is the step's compensation
+delete, the
 step restores the version its create produced under the same apply marker,
-appending history and removing nothing. That delete must carry the
+appending history and removing nothing. The prefix is a text match, not
+attribution: a write whose message copies it passes, and only that delete is
+checked for attribution. That delete must carry the
 `transaction_compensation` attribution only a coordinator-owned compensation
 writes, so an ordinary delete that repeats the marker text does not qualify.
 The locked restore rechecks the exact history bytes, so a writer that lands in

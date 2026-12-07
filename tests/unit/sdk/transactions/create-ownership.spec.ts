@@ -944,6 +944,9 @@ describe("transaction create ownership (GH-1827)", () => {
       const preview = await client.previewItemMutations({ transactionId: "tombstoned", mutations: rows });
       expect(preview.records.map((record) => [record.id, record.execution, record.item.title])).toEqual([["legacy.1.2", "adopted", "Live import"]]);
       expect(Object.values((await client.commitItemMutations({ transactionId: "tombstoned", mutations: rows })).results)).toEqual([{ id: "legacy.1.2", op: "create", disposition: "adopted" }]);
+      // The absent spelling's history is read only when no spelling holds a live item, so damage there blocks nothing.
+      await appendFile(historyPath(pmPath, "LEGACY.1.2"), "{not json\n");
+      expect(Object.values((await client.commitItemMutations({ transactionId: "tombstone-damaged", mutations: rows })).results)).toEqual([{ id: "legacy.1.2", op: "create", disposition: "adopted" }]);
     });
   });
 
@@ -1074,6 +1077,22 @@ describe("transaction create ownership (GH-1827)", () => {
       options.onTransition = () => undefined;
       await expect(pending).rejects.toThrow("Crash");
       expect((await readItemTransaction(pmPath, "observer"))?.journal.status).not.toBe("committed");
+    });
+  });
+
+  it("keeps the create-conflict policy a client call was given when the caller reuses its options object", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "alpha", title: "Peer item", type: "Task", author: "peer" });
+      const rows = [{ op: "create", id: "alpha", options: { title: "Row", type: "Task" } }] satisfies BulkItemMutation[];
+      for (const call of ["preview", "commit"] as const) {
+        const options: { transactionId: string; mutations: BulkItemMutation[]; createConflict: "adopt" | "refuse" } = { transactionId: `client-${call}`, mutations: rows, createConflict: "refuse" };
+        const pending = call === "preview" ? client.previewItemMutations(options) : client.commitItemMutations(options);
+        // Swapped while the client resolves its tracker: the call still refuses the peer's item as asked.
+        options.createConflict = "adopt";
+        await expect(pending).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-alpha" } });
+      }
+      expect((await client.itemTransactions.status("client-commit"))?.plan?.createConflict).toBe("refuse");
     });
   });
 
@@ -1363,6 +1382,8 @@ describe("recorded batch controls (GH-1827)", () => {
         details: { transaction_id: "strict-resume", recorded: { createCompensation: "delete", createConflict: "refuse" }, supplied: { createCompensation: "close", createConflict: "adopt" } },
       } });
       await expect(client.commitItemMutations({ ...strict, createCompensation: "close" })).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch" } });
+      // Only the conflict policy differs: without its comparison this retry would adopt the peer's item.
+      await expect(client.commitItemMutations({ ...strict, createConflict: "adopt" })).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch", details: { recorded: { createConflict: "refuse" }, supplied: { createCompensation: "delete", createConflict: "adopt" } } } });
       await expect(previewItemMutations({ pmRoot: pmPath, author: "importer", transactionId: strict.transactionId, mutations: strict.mutations })).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch" } });
       expect((await client.itemTransactions.status("strict-resume"))?.journal.status).toBe("applying");
       await expect(client.commitItemMutations(strict)).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-alpha" } });

@@ -798,12 +798,16 @@ export class PmClient {
 
   /** Validate a batch in disposable state and return normalized staged records under this host's identity. */
   previewItemMutations(options: Pick<CommitItemMutationsOptions, "transactionId" | "mutations" | "createCompensation" | "createConflict">): Promise<ItemMutationPreviewValidation> {
-    return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).previewItemMutations({ ...options, ...identity }), true);
+    // The controls supplied at entry, before the context awaits: a caller that reuses its options object cannot swap them.
+    const supplied = { ...options };
+    return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).previewItemMutations({ ...supplied, ...identity }), true);
   }
 
   /** Commit or replay a batch using the bound tracker and author, without per-call root overrides. */
   commitItemMutations(options: Omit<CommitItemMutationsOptions, "pmRoot" | "author">): Promise<CommitItemMutationsResult> {
-    return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).commitItemMutations({ ...options, ...identity }));
+    // As for a preview: the controls, observer and lock values supplied at entry decide the whole batch.
+    const supplied = { ...options };
+    return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).commitItemMutations({ ...supplied, ...identity }));
   }
 
   /**
