@@ -18,7 +18,7 @@ import {
 } from "../core/item/parse.js";
 import { EXIT_CODE, PM_REQUIRED_SUBDIRS, SETTINGS_DEFAULTS, SETTINGS_FILENAME } from "../core/shared/constants.js";
 import { resolveItemTypeRegistry } from "../core/item/type-registry.js";
-import { listAllItemMetadataLight, locateExactItem, readLocatedItem, runWithExactItemLookup } from "../core/store/item-store.js";
+import { listAllItemMetadataLight, locateExactItem, locateItem, readLocatedItem, runWithExactItemLookup } from "../core/store/item-store.js";
 import { assertInitializedTracker } from "../core/store/tracker-preflight.js";
 import { runWithItemMutationPrecondition, type OwnedTransactionCompensation } from "../core/store/item-mutation-precondition.js";
 import { activeCoordinatorStep } from "../core/store/transaction-coordinator-scope.js";
@@ -762,6 +762,15 @@ interface CreateTargetSnapshot extends LocatedItemSnapshot {
   document: ItemDocument;
 }
 
+/** The storage id the store's lookup resolves a raw id to now, as `get` resolves it; undefined when none answers. */
+async function locateStorageId(pmRoot: string, rawId: string): Promise<string | undefined> {
+  return runInActiveExtensionScope(pmRoot, async () => {
+    const settings = await readSettings(pmRoot);
+    const typeToFolder = resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()).type_to_folder;
+    return (await locateItem(pmRoot, rawId, settings.id_prefix, settings.item_format, typeToFolder))?.id;
+  });
+}
+
 /**
  * Read the live item stored under exactly this id. Store lookups fall back to
  * other spellings of a missing id, so a probe that lands on another item reads
@@ -842,7 +851,7 @@ async function resolveCreateIdentity(config: BulkMutationStepConfig, rawId: stri
   const written = rawId.trim().replace(/^#/u, "");
   // Another stream at the exact spelling is read only for a legacy journal, which could have created there, or for a
   // row whose canonical id create refuses (an imported dotted id), which can only adopt or refuse an existing item.
-  if (!config.legacyIdentity.value) return resolveFreshCreateIdentity(config, written, id, stepId);
+  if (!config.legacyIdentity.value) return resolveFreshCreateIdentity(config, [written, normalizeRawItemId(rawId)], id, stepId);
   // The store's lookup order, even where two spellings differ only in case: the trimmed row id as written, then the
   // canonical id, then the normalized spelling. A spelling that names no single storage file is skipped; a stored id
   // create would not accept (dotted, uppercase) is not.
@@ -854,14 +863,18 @@ async function resolveCreateIdentity(config: BulkMutationStepConfig, rawId: stri
  * Resolve a fresh create row to its canonical id. Create writes only an id its
  * grammar accepts, so a row whose canonical id it refuses (an imported dotted
  * id) can only adopt or refuse an existing item: where the canonical spelling
- * holds no item and no history, it judges the item stored at the row's written
- * spelling, as the store's lookup found it before the identity was recorded.
+ * holds no item and no history, it judges the first of the store's later
+ * lookup spellings (the row id as written, then its normalized spelling) that
+ * does, as the store's lookup found it before the identity was recorded.
  */
-async function resolveFreshCreateIdentity(config: BulkMutationStepConfig, written: string, canonical: string, stepId: string): Promise<CreateHistoryProof & { target: string }> {
+async function resolveFreshCreateIdentity(config: BulkMutationStepConfig, spellings: readonly string[], canonical: string, stepId: string): Promise<CreateHistoryProof & { target: string }> {
   const proof = { ...(await readCreateHistoryProof(config, canonical, stepId)), target: canonical };
-  if (EXPLICIT_ITEM_ID_PATTERN.test(canonical) || written === canonical || !isSingleFileItemId(written) || proof.history.length > 0 || await readExactItemSnapshot(config.pmRoot, canonical) !== undefined) return proof;
-  const exact = await readCreateHistoryProof(config, written, stepId);
-  return exact.history.length > 0 || await readExactItemSnapshot(config.pmRoot, written) !== undefined ? { ...exact, target: written } : proof;
+  if (EXPLICIT_ITEM_ID_PATTERN.test(canonical) || proof.history.length > 0 || await readExactItemSnapshot(config.pmRoot, canonical) !== undefined) return proof;
+  for (const target of new Set(spellings.filter((spelling) => spelling !== canonical && isSingleFileItemId(spelling)))) {
+    const exact = await readCreateHistoryProof(config, target, stepId);
+    if (exact.history.length > 0 || await readExactItemSnapshot(config.pmRoot, target) !== undefined) return { ...exact, target };
+  }
+  return proof;
 }
 
 /**
@@ -1857,8 +1870,10 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
     const warnings: ItemMutationPreviewValidation["warnings"] = [];
     const records: ItemMutationStagedRecord[] = [];
     const applied = new Set<number>();
-    // The storage id each create row's inspection judged, until the row writes its own identity.
-    const storageIds = new Map<number, string>();
+    // The storage id each row targeted: what a create row's inspection judged until it writes its own identity, and
+    // what any other row's lookup reached when it applied (or was found applied), before later rows wrote.
+    const storageIds = new Map<number, string | undefined>();
+    const recordLocatedTarget = async (index: number, rawId: string) => { storageIds.set(index, await locateStorageId(stagedRoot, rawId)); };
     await runWithPreviewMutationGuards(guards, () => runWithActiveExtensions({ path: stagedRoot, noExtensions: true }, async () => {
       setActiveExtensionRegistrations(registrations);
       // The staged copy passed the special-file guards, and reading it runs no source hooks.
@@ -1871,13 +1886,19 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
         }, onCreateTarget: (storageId) => { storageIds.set(index, storageId); } }, mutation, index);
         const staged: WorkspaceTransactionStep = {
           ...step,
-          inspect: () => validateMutationOperation(mutation, index, () => step.inspect()),
+          inspect: () => validateMutationOperation(mutation, index, async () => {
+            const inspection = await step.inspect();
+            if (mutation.op !== "create" && inspection.state === "applied") await recordLocatedTarget(index, mutation.id);
+            return inspection;
+          }),
           prepareCompensation: () => validateMutationOperation(mutation, index, async () => step.prepareCompensation?.()),
           apply: () => validateMutationOperation(mutation, index, async () => {
             const outcome = await step.apply();
             applied.add(index);
-            // A write names its own identity; an id an earlier attempt's inspection judged no longer describes the row.
-            storageIds.delete(index);
+            // A create's write names its own identity, so an id an earlier attempt's inspection judged no longer
+            // describes the row; any other row records the item its lookup reached, before a later row writes.
+            if (mutation.op === "create") storageIds.delete(index);
+            else await recordLocatedTarget(index, mutation.id);
             return outcome;
           }),
         };
@@ -1893,12 +1914,9 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
       if (validated) for (const [index, mutation] of mutations.entries()) {
         // Read the identity the staged step reported: a raw row id can name another item.
         const outcome = staged.results[deriveStepId(mutation, index)] as unknown as BulkItemMutationOutcome;
-        // A create row's record is read at exactly the identity it judged or wrote. Any other row resolves its own id
-        // through the store's lookup, as its apply did, so an embedded id apart from the file name still finds it.
-        const storageId = mutation.op === "create" ? storageIds.get(index) ?? outcome.id : undefined;
-        const item = (storageId === undefined
-          ? await runGet(mutation.id, { path: stagedRoot }, { full: true })
-          : await runWithExactItemLookup(stagedRoot, storageId, () => runGet(storageId, { path: stagedRoot }, { full: true }))).item;
+        // Each record is read at exactly the storage id its row targeted; a create row that wrote reports that identity.
+        const storageId = storageIds.get(index) ?? outcome.id;
+        const item = (await runWithExactItemLookup(stagedRoot, storageId, () => runGet(storageId, { path: stagedRoot }, { full: true }))).item;
         records.push({ index, id: String(item.id), op: mutation.op, execution: applied.has(index) ? "applied" : "adopted", item, commit_time_fields: previewClockFields(item) });
       }
     }));

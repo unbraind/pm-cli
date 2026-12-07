@@ -2392,15 +2392,17 @@ copy: the workspace journal stays interrupted until a commit resumes it or
 `abandon` retires it. A create row always judges the identity create will write:
 its id normalized under the `id_prefix` the batch recorded, not whatever the
 raw id resolves to, and the dry run reports the record at exactly that storage id (the
-one inspection judged, or the one the row wrote). Any other row's record is read by
-the row's own id through the store's lookup, as its apply resolved it. A row
+one inspection judged, or the one the row wrote). Any other row's record is read at
+the storage id its own id resolved to when it applied, so a later row that
+writes another spelling of the same id does not change which item it reports. A row
 id that create refuses before normalizing (empty, or a placeholder token such
 as `none`) names no identity, so the row reaches create and gets its usage
 refusal; an id the store can hold but create would not accept for a new item,
 such as an imported dotted id, still names the item stored there. Such a row can
 only adopt or refuse, so where its canonical id holds no item and no history it
-judges the item stored at its written spelling (`legacy.1.2` imported without
-the prefix); with neither present it reaches create's usage refusal. An item
+judges the item stored at its written spelling, then at its normalized spelling
+(`legacy.1.2` imported without the prefix, named `legacy.1.2` or `LEGACY.1.2`);
+with none present it reaches create's usage refusal. An item
 whose history ends in its deletion while the store holds it (a write stopped
 before its history append) is refused with `transaction_partial_mutation`
 whoever created it, after a second read. When

@@ -791,6 +791,20 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("previews an update by the item it changed though a later row creates the id's canonical spelling", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await importItem(pmPath, "alpha", "Imported");
+      // The update reaches the import through the normalized spelling; the create then writes pm-alpha, which a lookup
+      // of the same row id would reach first on a case-sensitive filesystem.
+      const preview = await client.previewItemMutations({ transactionId: "later-create", mutations: [
+        { op: "update", id: "ALPHA", options: { title: "Updated" } },
+        { op: "create", id: "ALPHA", options: { title: "Row", type: "Task" } },
+      ] });
+      expect(preview.records.map((record) => [record.id, record.execution, record.item.title])).toEqual([["alpha", "applied", "Updated"], ["pm-alpha", "applied", "Row"]]);
+    });
+  });
+
   it("previews a fresh attempt's create by the identity it wrote, not one the finished legacy rollback judged", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -896,7 +910,9 @@ describe("transaction create ownership (GH-1827)", () => {
       expect(preview.records.map((record) => [record.id, record.execution, record.item.title])).toEqual([["legacy.1.2", "adopted", "Imported"]]);
       expect(Object.values((await client.commitItemMutations({ transactionId: "dotted", mutations: rows })).results)).toEqual([{ id: "legacy.1.2", op: "create", disposition: "adopted" }]);
       await expect(client.commitItemMutations({ transactionId: "dotted-strict", createConflict: "refuse", mutations: rows })).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "legacy.1.2" } });
-      // With neither spelling present, the row reaches create and gets its usage refusal.
+      // The normalized spelling is the store's next lookup spelling after the one as written.
+      expect(Object.values((await client.commitItemMutations({ transactionId: "dotted-upper", mutations: [{ op: "create", id: "LEGACY.1.2", options: { title: "Row", type: "Task" } }] })).results)).toEqual([{ id: "legacy.1.2", op: "create", disposition: "adopted" }]);
+      // With no spelling present, the row reaches create and gets its usage refusal.
       await expect(client.commitItemMutations({ transactionId: "dotted-absent", mutations: [{ op: "create", id: "other.1.2", options: { title: "Row", type: "Task" } }] })).rejects.toThrow("letters, numbers, and dashes");
       expect(await readFile(historyPath(pmPath, "legacy.1.2"), "utf8")).toContain("Imported");
     });
