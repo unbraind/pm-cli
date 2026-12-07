@@ -959,10 +959,12 @@ export class PmClient {
         return this.withItemTransactionContext(async identity => {
           const transactions = await import("./item-transaction.js");
           const status = await transactions.readItemTransaction(identity.pmRoot, transactionId);
-          const match = transactions.matchItemTransactionPlan(status, supplied);
+          return { transactions, status, match: transactions.matchItemTransactionPlan(status, supplied) };
+        }, true).then(({ transactions, status, match }): ItemTransactionPlanMatch => {
           if (match.kind === "mismatch") return match;
-          // The result carries the caller's own rows in the recorded order, as documented, only while they still match:
-          // a row edited during the read would make a commit of the returned rows refuse.
+          // The result carries the caller's own rows in the recorded order, as documented, only while they still match
+          // once the whole call, extension teardown included, has finished: a row edited meanwhile would make a commit of
+          // the returned rows refuse.
           const current = (() => {
             try {
               return transactions.matchItemTransactionPlan(status, captureSuppliedRows([...candidate]));
@@ -972,7 +974,7 @@ export class PmClient {
           })();
           if (current?.kind !== match.kind || current.order.join() !== match.order.join()) return { kind: "mismatch", reason: "different_rows" };
           return { ...match, mutations: match.order.map(index => candidate[index]!) };
-        }, true);
+        });
       }),
       abandon,
       supersede: (transactionId, newId, options) => abandon(transactionId, { ...options, supersededBy: newId }),

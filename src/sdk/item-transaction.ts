@@ -1355,7 +1355,9 @@ function isUntouchedForeignItem(snapshot: CreateTargetSnapshot, history: readonl
 
 /** Whether an item's history ends in its deletion: read beside a live item, a write stopped before its history append. */
 function isRecordedDeletedWhileLive(history: readonly HistoryEntry[]): boolean {
-  return history.at(-1)?.op === "delete";
+  // Judged by the latest entry that changed the item, as currentIncarnation judges a tombstone: an audit such as
+  // history_redact changes nothing and cannot hide a recorded delete.
+  return history.filter((entry) => entry.before_hash !== entry.after_hash).at(-1)?.op === "delete";
 }
 
 /** Prove ownership and recheck the locked record before retiring a transaction-created item. */

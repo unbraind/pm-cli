@@ -589,23 +589,23 @@ describe("transaction create ownership (GH-1827)", () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
       const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
-      const mutations: BulkItemMutation[] = [{ op: "create", id: "PM-Alpha", options: { title: "Alpha", type: "Task" } }];
+      const mutations: BulkItemMutation[] = [{ op: "create", id: "Legacy.1", options: { title: "Alpha", type: "Task" } }];
       await legacyJournal(pmPath, client, "legacy-case", mutations, "prepared");
-      // Two live items another writer holds: the row's exact spelling, then its canonical id.
-      await importItem(pmPath, "PM-Alpha", "Upper");
-      await peer.create({ id: "pm-alpha", title: "Lower", type: "Task" });
+      // Two live items another writer holds, at names that stay apart on any filesystem: the row's exact spelling, then its canonical id.
+      await importItem(pmPath, "Legacy.1", "Exact");
+      await importItem(pmPath, "pm-legacy.1", "Canonical");
       const proofs = await import("../../../../src/sdk/history-read.js");
       const read = proofs.readHistoryEntries;
       let raced = false;
-      // The legacy resolver reads PM-Alpha and then its ownership history; the peer deletes it right after that read.
+      // The legacy resolver reads Legacy.1 and then its ownership history; the peer deletes it right after that read.
       vi.spyOn(proofs, "readHistoryEntries").mockImplementation(async (...args) => {
         const entries = await read(...args);
-        if (!raced && args[1] === "PM-Alpha") { raced = true; await peer.delete("PM-Alpha", { force: true }); }
+        if (!raced && args[1] === "Legacy.1") { raced = true; await peer.delete("Legacy.1", { force: true }); }
         return entries;
       });
       const outcome = await client.commitItemMutations({ transactionId: "legacy-case", mutations }).then((committed) => Object.values(committed.results), (error: unknown) => (error as { context?: { code?: string } }).context?.code);
       expect(raced).toBe(true);
-      expect(outcome).toEqual([{ id: "PM-Alpha", op: "create", disposition: "adopted" }]);
+      expect(outcome).toEqual([{ id: "Legacy.1", op: "create", disposition: "adopted" }]);
     });
   });
 
@@ -1794,6 +1794,25 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
     });
   });
 
+  it("refuses another writer's item whose recorded delete a later redaction audit follows while its file is back", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      await peer.create({ id: "alpha", title: "Peer secret", type: "Task" });
+      const itemFile = getItemPath(pmPath, "Task", "pm-alpha", "toon");
+      const bytes = await readFile(itemFile);
+      // The peer deletes the item and redacts its history (an audit that changes no state); the file then comes back unrecorded.
+      await peer.delete("alpha", { force: true });
+      await expect(peer.historyRedact("pm-alpha", { literal: ["secret"] })).resolves.toMatchObject({ changed: true });
+      await writeFile(itemFile, bytes);
+      for (const policy of ["adopt", "refuse"] as const) {
+        await expect(client.commitItemMutations({ transactionId: `audited-delete-${policy}`, createConflict: policy, mutations: [
+          { op: "create", id: "alpha", options: { title: "Row", type: "Task" } },
+        ] })).rejects.toMatchObject({ context: { code: "transaction_partial_mutation" } });
+      }
+    });
+  });
+
   it("recovers a peer-restored own item before judging the row's uniqueness key", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -2171,6 +2190,27 @@ describe("caller options read at entry (GH-1827)", () => {
       const exact = await client.itemTransactions.match("match-payload", rows);
       expect(exact.kind).toBe("exact");
       expect(exact.kind === "mismatch" ? undefined : exact.mutations[0]).toBe(rows[0]);
+    });
+  });
+
+  it("returns match rows only if they still match once the call's extension teardown finishes", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer" });
+      const recorded = (): BulkItemMutation[] => [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }];
+      await expect(new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true }).commitItemMutations({ transactionId: "match-teardown", mutations: recorded(), onTransition: (event) => {
+        if (event.transition === "prepared") throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      const rows = recorded();
+      const loader = await import("../../../../src/core/extensions/loader.js");
+      const deactivate = loader.deactivateExtensions;
+      let edited = false;
+      // The caller edits its row while the call tears its extensions down, after the journal read.
+      vi.spyOn(loader, "deactivateExtensions").mockImplementation(async (...args) => {
+        if (!edited) { edited = true; (rows[0] as { options: { title: string } }).options.title = "Edited"; }
+        return deactivate(...args);
+      });
+      expect(await client.itemTransactions.match("match-teardown", rows)).toEqual({ kind: "mismatch", reason: "different_rows" });
+      expect(edited).toBe(true);
     });
   });
 

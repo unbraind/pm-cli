@@ -2153,8 +2153,8 @@ call is pending changes nothing a preview or commit judges or writes from a
 copied row; an object
 two fields share is copied once, as shared, and a null-prototype object keeps
 its null prototype, so the validator judges the shape supplied. `match` alone checks the rows again
-when its journal read completes, so a copied row edited during that read gives
-`different_rows`, as described below. A row a copy would change (one with accessors,
+when the call completes, so a copied row whose edit changes its operation,
+target or payload gives `different_rows`, as described below. A row a copy would change (one with accessors,
 non-enumerable or symbol-keyed properties, class instances, a proxy or a
 cycle) is left as supplied, so the batch validator judges the
 row itself, as it does for a direct SDK call, and an edit to it while the call
@@ -2603,9 +2603,10 @@ and returns `exact` or `reordered` with the candidate's own rows in the
 recorded order, ready to commit under the same id, or `mismatch` with
 `different_rows` or `no_plan`. The client's `match` judges the rows as
 supplied when called, and returns them only if they still match when the
-journal read completes; a copied row edited during the read gives
-`different_rows` (a row left as supplied, such as a class instance, is read by
-both checks, so an edit during the read can be judged):
+call completes, extension teardown included; a copied row whose edit changes
+its operation, target or payload gives `different_rows` (a row left as
+supplied, such as a class instance, is read by both checks, so an edit during
+the read can be judged):
 
 ```ts
 // One read supplies both the recorded controls and the row match.
