@@ -514,6 +514,97 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("restores an update's own item when a prefix change mid-batch stops a later create", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "target", title: "Original", type: "Task" });
+      await expect(client.commitItemMutations({ transactionId: "mid-prefix", mutations: [
+        { op: "update", id: "target", options: { title: "Imported" } },
+        { op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } },
+      ], onTransition: async (event) => {
+        if (event.transition === "step_recorded" && event.stepId?.startsWith("1-update")) await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      } })).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch" } });
+      expect((await readItemTransaction(pmPath, "mid-prefix"))?.journal.status).toBe("compensated");
+      expect((await client.get("pm-target")).item.title).toBe("Original");
+    });
+  });
+
+  /** Interrupt a create batch, then rewrite its journal as a pm version before the prefix was retained wrote it. */
+  async function legacyJournal(pmPath: string, client: PmClient, transactionId: string, mutations: BulkItemMutation[], at: string, extra: Partial<Parameters<PmClient["commitItemMutations"]>[0]> = {}): Promise<void> {
+    await expect(client.commitItemMutations({ transactionId, mutations, ...extra, onTransition: (event) => {
+      if (event.transition === at) throw new WorkspaceTransactionInterruptedError("Crash");
+    } })).rejects.toThrow("Crash");
+    const journal = JSON.parse(await readFile(journalPath(pmPath, transactionId), "utf8")) as { recoveryData: Record<string, unknown>; results: Record<string, Record<string, unknown>> };
+    delete journal.recoveryData.idPrefix;
+    for (const result of Object.values(journal.results)) delete result.disposition;
+    await writeFile(journalPath(pmPath, transactionId), JSON.stringify(journal));
+  }
+
+  it("starts the fresh attempt after finishing a legacy journal's rollback under the current prefix", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const batch = { transactionId: "legacy-rollback", createCompensation: "delete" as const, mutations: [
+        { op: "create", id: "pm-alpha", options: { title: "Alpha", type: "Task" } },
+        { op: "update", id: "pm-missing", options: { title: "Fails" } },
+      ] satisfies BulkItemMutation[] };
+      await legacyJournal(pmPath, client, batch.transactionId, batch.mutations, "step_compensating", { createCompensation: "delete" });
+      expect((await readItemTransaction(pmPath, "legacy-rollback"))?.journal.status).toBe("compensating");
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      // The resume finishes the legacy rollback (deleting pm-alpha), then starts a fresh attempt, interrupted after its create.
+      await expect(client.commitItemMutations({ ...batch, onTransition: (event) => {
+        if (event.transition === "step_applied" && event.attempt === 2) throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      expect((await readItemTransaction(pmPath, "legacy-rollback"))?.journal).toMatchObject({ status: "applying", recoveryData: { idPrefix: "task-" } });
+      expect((await client.get("task-pm-alpha")).item.title).toBe("Alpha");
+      // Abandoning the fresh attempt finds what it created under the prefix its journal records.
+      expect((await client.itemTransactions.abandon("legacy-rollback", { reason: "Re-plan" })).journal.status).toBe("abandoned");
+      for (const id of ["pm-alpha", "task-pm-alpha"]) await expect(client.get(id)).rejects.toThrow();
+    });
+  });
+
+  it("keeps a legacy journal's completed adoption of the item at the row's exact spelling", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "alpha", title: "Existing", type: "Task", author: "peer" });
+      const rows: BulkItemMutation[] = [{ op: "create", id: "pm-alpha", options: { title: "Imported", type: "Task" } }];
+      await legacyJournal(pmPath, client, "legacy-adopt", rows, "committing");
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      const committed = await client.commitItemMutations({ transactionId: "legacy-adopt", mutations: rows });
+      expect(committed.status).toBe("committed");
+      expect(Object.values(committed.results).map((result) => result.id)).toEqual(["pm-alpha"]);
+      await expect(client.get("task-pm-alpha")).rejects.toThrow();
+    });
+  });
+
+  it("rolls back a legacy journal's own create although the canonical id's unrelated history is unreadable", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await legacyJournal(pmPath, client, "legacy-unreadable", [{ op: "create", id: "pm-alpha", options: { title: "Alpha", type: "Task" } }], "step_applied");
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      await client.create({ id: "pm-alpha", title: "Unrelated", type: "Task", author: "peer" });
+      await appendFile(historyPath(pmPath, "task-pm-alpha"), "<<<<<<< HEAD\n");
+      expect((await client.itemTransactions.abandon("legacy-unreadable", { reason: "Re-plan" })).journal.status).toBe("abandoned");
+      expect((await client.get("pm-alpha")).item.status).toBe("closed");
+    });
+  });
+
+  it("resolves a legacy create to its canonical id when neither spelling holds an item, and refuses when the exact spelling's history is unreadable", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const rows = (id: string): BulkItemMutation[] => [{ op: "create", id, options: { title: "Fresh", type: "Task" } }];
+      await legacyJournal(pmPath, client, "legacy-fresh", rows("pm-fresh"), "prepared");
+      await client.create({ id: "gone", title: "Unrelated", type: "Task", author: "peer" });
+      await client.delete("pm-gone", { force: true, author: "peer" });
+      await appendFile(historyPath(pmPath, "pm-gone"), "<<<<<<< HEAD\n");
+      await legacyJournal(pmPath, client, "legacy-blocked", rows("pm-gone"), "prepared");
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      expect(Object.values((await client.commitItemMutations({ transactionId: "legacy-fresh", mutations: rows("pm-fresh") })).results)).toEqual([{ id: "task-pm-fresh", op: "create", disposition: "applied" }]);
+      // The unreadable stream at the exact spelling could be this step's own create, so the row is not resolved past it.
+      await expect(client.commitItemMutations({ transactionId: "legacy-blocked", mutations: rows("pm-gone") })).rejects.toThrow();
+      await expect(client.get("task-pm-gone")).rejects.toThrow();
+    });
+  });
+
   it("refuses to recover an owned create whose item history does not record", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });

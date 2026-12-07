@@ -546,7 +546,8 @@ async function prepareRestoreCompensation(
   }
   const history = await readHistoryEntries(path.join(pmRoot, "history", `${snapshot.id}.jsonl`), snapshot.id);
   if (history.length === 0) throw new PmCliError(`Bulk ${mutation.op} target ${mutation.id} has no restorable history`, EXIT_CODE.NOT_FOUND);
-  return { target_updated_at: snapshot.updatedAt, target_version: String(historyVersionOffset(history) + history.length), target_history_hash: hashHistoryStream(history), target_history_length: history.length };
+  // The resolved storage id, so rollback restores this item even if the row's id later resolves elsewhere.
+  return { target_id: snapshot.id, target_updated_at: snapshot.updatedAt, target_version: String(historyVersionOffset(history) + history.length), target_history_hash: hashHistoryStream(history), target_history_length: history.length };
 }
 
 /** Preserve recovery data instead of overwriting changes whose ownership cannot be proved. */
@@ -649,7 +650,9 @@ async function compensateByRestore(
     return;
   }
   const target = receipt.target_updated_at;
-  const current = await readItemSnapshot(config.pmRoot, itemId);
+  // A receipt that recorded the storage id restores exactly that item; an older receipt resolves the row id as it did.
+  const recordedId = typeof receipt.target_id === "string" ? receipt.target_id : undefined;
+  const current = recordedId === undefined ? await readItemSnapshot(config.pmRoot, itemId) : await readExactItemSnapshot(config.pmRoot, recordedId);
   if (current === undefined) return;
   const { history, assertOwnedUnderLock } = await readOwnershipHistory(config.pmRoot, current.id);
   const expectedHistory = receipt.target_history_hash;
@@ -662,7 +665,7 @@ async function compensateByRestore(
     if (!await isUpdateMarkerApplied(config.pmRoot, current.id, config.transactionId, stepId)) throw partialMutationError(config, current.id, stepId);
   }
   const applyRestore = () => restore(
-    itemId,
+    recordedId ?? itemId,
     typeof receipt.target_version === "string" ? receipt.target_version : target,
     {
       force: true,
@@ -672,9 +675,11 @@ async function compensateByRestore(
     { pmRoot: config.pmRoot },
   );
   // Ownership is proven, so guards and workflow policies judge this rollback without being able to wedge it (pm-wb6ktl).
-  await runWithItemMutationPrecondition({ pmRoot: config.pmRoot, id: current.id, validate: (document) => {
-    assertOwnedUnderLock(document, () => partialMutationError(config, current.id, stepId));
-  }, compensation: ownedCompensation(config, itemId, stepId, "restore", journalBound) }, applyRestore);
+  const refuse = () => partialMutationError(config, current.id, stepId);
+  const condition = { pmRoot: config.pmRoot, id: current.id, validate: (document: ItemDocument) => assertOwnedUnderLock(document, refuse), compensation: ownedCompensation(config, itemId, stepId, "restore", journalBound) };
+  // A recorded storage id also refuses a restore the store would resolve to another spelling once that id vanished.
+  if (recordedId === undefined) await runWithItemMutationPrecondition(condition, applyRestore);
+  else await runWithProvenItemPrecondition(condition, refuse, applyRestore);
 }
 
 /** What one SDK-built transaction step may undo: registered only by buildStepForMutation. */
@@ -735,13 +740,16 @@ interface CreateTargetSnapshot extends LocatedItemSnapshot {
  * as absent: an unrelated item never stands in for a create's identity.
  */
 async function readExactItemSnapshot(pmRoot: string, id: string): Promise<CreateTargetSnapshot | undefined> {
-  const settings = await readSettings(pmRoot);
-  const typeToFolder = resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()).type_to_folder;
-  const located = await locateExactItem(pmRoot, id, settings.item_format, typeToFolder);
-  if (located === null) return undefined;
-  const { document } = await readLocatedItem(located, { schema: settings.schema });
-  const metadata = document.metadata as ItemDocument["metadata"] & { claim_principal?: string };
-  return { id, itemHash: hashDocument(document), closedAt: metadata.closed_at, updatedAt: metadata.updated_at, assignee: metadata.assignee, claimPrincipal: metadata.claim_principal, document };
+  // Read as `get` does, with the workspace's extensions active, so extension types and fields resolve.
+  return runInActiveExtensionScope(pmRoot, async () => {
+    const settings = await readSettings(pmRoot);
+    const typeToFolder = resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()).type_to_folder;
+    const located = await locateExactItem(pmRoot, id, settings.item_format, typeToFolder);
+    if (located === null) return undefined;
+    const { document } = await readLocatedItem(located, { schema: settings.schema });
+    const metadata = document.metadata as ItemDocument["metadata"] & { claim_principal?: string };
+    return { id, itemHash: hashDocument(document), closedAt: metadata.closed_at, updatedAt: metadata.updated_at, assignee: metadata.assignee, claimPrincipal: metadata.claim_principal, document };
+  });
 }
 
 /**
@@ -775,21 +783,43 @@ async function createRowCanonicalId(config: Pick<BulkMutationStepConfig, "pmRoot
 }
 
 /**
- * Decide the identity a create row writes and read its ownership proof. It is
- * the row id normalized under the batch's prefix, unless the row's exact
- * spelling names a stream this step's own create opened: a journal recorded
- * before the prefix was retained may have created it under a prefix the
- * workspace no longer uses. Only this step's own genesis redirects the row, so
- * another writer's item under that spelling never does.
+ * Decide the identity a create row writes and read its ownership proof: the
+ * row id normalized under the batch's prefix. A journal recorded before the
+ * prefix was retained may have created or adopted an item under a prefix the
+ * workspace no longer uses, so it resolves the row as the version that wrote
+ * it did (resolveLegacyCreateIdentity).
  */
 async function resolveCreateIdentity(config: BulkMutationStepConfig, rawId: string, stepId: string): Promise<CreateHistoryProof & { target: string | undefined }> {
   const id = await createRowCanonicalId(config, rawId);
-  const proof = await readCreateHistoryProof(config, id, stepId);
   const spelled = normalizeRawItemId(rawId);
   // Another stream at the exact spelling is read only for a legacy journal, which could have created there.
-  if (proof.owned || !config.legacyIdentity.value || spelled === id || !EXPLICIT_ITEM_ID_PATTERN.test(spelled)) return { ...proof, target: id };
-  const spelledProof = await readCreateHistoryProof(config, spelled, stepId);
-  return spelledProof.owned ? { ...spelledProof, target: spelled } : { ...proof, target: id };
+  if (!config.legacyIdentity.value || spelled === id || !EXPLICIT_ITEM_ID_PATTERN.test(spelled)) return { ...(await readCreateHistoryProof(config, id, stepId)), target: id };
+  // An explicit spelling under a normalized prefix is explicit too, so the canonical id is defined here.
+  return resolveLegacyCreateIdentity(config, [spelled, id!], stepId);
+}
+
+/**
+ * Resolve a create row of a journal recorded before the prefix was retained
+ * the way the pm version that wrote it located items: the row's exact spelling
+ * before its canonical id. The stream this step's own create opened wins; else
+ * a live item, which that version's inspection recovered or adopted; else the
+ * canonical id. Each candidate is read on its own, so an unreadable stream at
+ * one blocks nothing when another proves the step's create, and an unreadable
+ * candidate that nothing else outranks refuses instead of being skipped.
+ */
+async function resolveLegacyCreateIdentity(config: BulkMutationStepConfig, candidates: readonly [string, string], stepId: string): Promise<CreateHistoryProof & { target: string }> {
+  const probes: Array<{ target: string; live: boolean; proof?: CreateHistoryProof; error?: unknown }> = [];
+  for (const target of candidates) {
+    const live = await readExactItemSnapshot(config.pmRoot, target) !== undefined;
+    try {
+      probes.push({ target, live, proof: await readCreateHistoryProof(config, target, stepId) });
+    } catch (error) {
+      probes.push({ target, live, error });
+    }
+  }
+  const chosen = probes.find((probe) => probe.proof?.owned) ?? probes.find((probe) => probe.live) ?? probes.find((probe) => probe.proof === undefined) ?? probes[1]!;
+  if (chosen.proof === undefined) throw chosen.error;
+  return { ...chosen.proof, target: chosen.target };
 }
 
 /**
@@ -1765,7 +1795,11 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
         coordinatorOwnedSteps.set(staged, coordinatorOwnedSteps.get(step)!);
         return staged;
       });
-      const staged = await commitWorkspaceTransaction({ ...identity, pmRoot: stagedRoot, steps, assertRecordedRecoveryData: (recorded, journal) => { legacyIdentity.value = assertRecordedItemControls(identity.transactionId, recorded, journal, { createCompensation, createConflict, idPrefix }); }, onTransition: ({ transition }) => { if (transition === "committed") validated = true; } });
+      const staged = await commitWorkspaceTransaction({ ...identity, pmRoot: stagedRoot, steps, assertRecordedRecoveryData: (recorded, journal) => { legacyIdentity.value = assertRecordedItemControls(identity.transactionId, recorded, journal, { createCompensation, createConflict, idPrefix }); }, onTransition: ({ transition }) => {
+        // As in a commit, a fresh attempt resolves rows under the prefix its journal records.
+        if (transition === "prepared") legacyIdentity.value = false;
+        if (transition === "committed") validated = true;
+      } });
       if (validated) for (const [index, mutation] of mutations.entries()) {
         // Read the identity the staged step reported: a raw row id can name another item.
         const outcome = staged.results[deriveStepId(mutation, index)] as unknown as BulkItemMutationOutcome;
@@ -1875,9 +1909,11 @@ export async function commitItemMutations(
     ...(options.lockWaitMs === undefined
       ? {}
       : { lockWaitMs: options.lockWaitMs }),
-    ...(options.onTransition === undefined
-      ? {}
-      : { onTransition: options.onTransition }),
+    // A fresh attempt's journal records this call's prefix, so its steps stop resolving rows as a legacy journal did.
+    onTransition: (event) => {
+      if (event.transition === "prepared") legacyIdentity.value = false;
+      return options.onTransition?.(event);
+    },
   });
   const results: Record<string, BulkItemMutationOutcome> = {};
   for (const [index, mutation] of mutations.entries()) {

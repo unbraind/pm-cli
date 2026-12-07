@@ -1784,7 +1784,12 @@ Updates stamp a
 durable history marker for applied-detection and are compensated by restoring
 the captured pre-mutation version; closes treat an already-terminal target as
 applied and are likewise compensated by version restore; releases restore the
-prior claim when a later step fails. The journal step identity includes a
+prior claim when a later step fails. A version-restore receipt records the
+storage id the row changed, and rollback restores exactly that item, refusing
+with `transaction_partial_mutation` a restore the store would resolve to
+another spelling once that id vanished. So a prefix change while the batch
+runs cannot point the rollback at another item. A receipt recorded before the
+id was retained restores the row's id as rollback resolves it. The journal step identity includes a
 canonical mutation fingerprint, so reusing a transaction id with changed
 payload fails before new work. A stable
 `transactionId` makes interrupted batches resumable across processes and
@@ -2393,11 +2398,16 @@ rolled back after a prefix change. Step ids name only the rows, so without
 this check a retry that omits `createConflict: "refuse"` would adopt the items
 the strict batch refuses. A journal recorded before the controls existed keeps
 resuming by its step ids, and one recorded before the prefix was retained
-resolves its create ids under the current prefix, or under the row's exact
-spelling when that stream opens with the step's own create. Only such a
-journal reads the stream at a row's exact spelling. A fresh batch, a batch
-recorded with its prefix, and the retry of a compensated attempt (which starts
-afresh under the current controls and prefix) read only the canonical id.
+resolves each create row as the pm version that wrote it located items: the
+row's exact spelling before its canonical id under the current prefix. The
+stream the step's own create opened wins, then a live item (which that
+version recovered or adopted), then the canonical id. Each candidate is read
+on its own, so an unreadable stream at one refuses only when no other
+candidate outranks it. Only such a journal reads the stream at a row's exact
+spelling. A fresh batch, a batch recorded with its prefix, and the retry of a
+compensated attempt read only the canonical id. A compensated attempt's retry
+starts afresh under the current controls and prefix, including when a resume
+first finishes a legacy journal's rollback.
 Custom adapters get the same check through
 `commitWorkspaceTransaction`'s `assertRecordedRecoveryData(recorded, journal)`,
 which runs under the coordinator lock for every journal except a compensated

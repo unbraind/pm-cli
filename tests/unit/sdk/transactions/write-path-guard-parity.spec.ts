@@ -344,7 +344,7 @@ describe("transaction rollbacks under refusing guards and policies (pm-wb6ktl)",
       const marker = (await readHistoryEntries(path.join(context.pmPath, "history", "pm-own.jsonl"), "pm-own"))[0]!.message!;
       const stepId = marker.split(" ")[2]!;
       const step = _testOnlyItemTransaction.buildCreateStep(
-        { ...config, transactionId: "tx-own", createCompensation: "close", uniqueIndex: undefined as never },
+        { ...config, transactionId: "tx-own", createCompensation: "close", legacyIdentity: { value: false }, uniqueIndex: undefined as never },
         { op: "create", id: "pm-own", options: { title: "Own", type: "Task" } },
         stepId,
       );
