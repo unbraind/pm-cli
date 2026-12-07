@@ -2391,16 +2391,24 @@ would. The simulation runs on the disposable staged
 copy: the workspace journal stays interrupted until a commit resumes it or
 `abandon` retires it. A create row always judges the identity create will write:
 its id normalized under the `id_prefix` the batch recorded, not whatever the
-raw id resolves to, and the dry run reports the record at exactly that storage id. A row
+raw id resolves to, and the dry run reports the record at exactly that storage id (the
+one inspection judged, or the one the row wrote). Any other row's record is read by
+the row's own id through the store's lookup, as its apply resolved it. A row
 id that create refuses before normalizing (empty, or a placeholder token such
 as `none`) names no identity, so the row reaches create and gets its usage
 refusal; an id the store can hold but create would not accept for a new item,
-such as an imported dotted id, still names the item stored there. An item
+such as an imported dotted id, still names the item stored there. Such a row can
+only adopt or refuse, so where its canonical id holds no item and no history it
+judges the item stored at its written spelling (`legacy.1.2` imported without
+the prefix); with neither present it reaches create's usage refusal. An item
 whose history ends in its deletion while the store holds it (a write stopped
 before its history append) is refused with `transaction_partial_mutation`
 whoever created it, after a second read. When
 another writer creates and deletes the id between inspection and the create,
 the row refuses with `transaction_create_reserved` under either policy.
+Inspection reads items as `get` does, so in a tracker without its settings file
+a row refuses with `tracker_not_initialized` instead of adopting or rolling back
+the files left there.
 
 The journal records `createConflict`, `createCompensation` and the workspace
 `id_prefix` with its rows. Resuming, compensating or replaying a journal under
@@ -2414,7 +2422,11 @@ refuses any create write that runs after the prefix changed while the batch
 runs; the batch's other rows are not rechecked. A committed journal replays its
 stored results under any prefix, since a replay resolves no id. Abandoning locates
 created items under the recorded prefix, so an interrupted batch can still be
-rolled back after a prefix change. Step ids name only the rows, so without
+rolled back after a prefix change. The writer records the prefix in its
+normalized spelling; a journal holding any other recorded spelling (an empty
+string would normalize to `pm-`) is damaged, so it has no `plan`, a resume
+refuses with `transaction_plan_mismatch` and `abandon` refuses with
+`transaction_recovery_plan_missing`. Step ids name only the rows, so without
 this check a retry that omits `createConflict: "refuse"` would adopt the items
 the strict batch refuses. A journal recorded before the controls existed keeps
 resuming by its step ids, and one recorded before the prefix was retained
@@ -2422,18 +2434,22 @@ resolves each create row as the pm version that wrote it located items: the
 row's exact spelling as written, then its canonical id under the current
 prefix, then its normalized spelling, skipping a spelling that names no single
 storage file. The
-stream the step's own create opened wins, then a live item (which that
-version recovered or adopted), then the canonical id. Each candidate is read
-on its own, so an unreadable stream at one refuses only when no other
-candidate outranks it. Only such a journal reads the stream at a row's exact
-spelling. A fresh batch, a batch recorded with its prefix, and the retry of a
-compensated attempt read only the canonical id. A compensated attempt's retry
+stream the step's own create opened wins, then the first candidate in that
+order that holds a live item (which that version recovered or adopted) or an
+unreadable stream, then the canonical id. Each candidate is read on its own, so
+an unreadable stream refuses unless another candidate proves the step's own
+create; a live item at a later spelling does not outrank it, since that version
+reached the earlier spelling first. Only such a journal reads the stream at a
+row's exact spelling for an id create can write. A fresh batch, a batch
+recorded with its prefix, and the retry of a compensated attempt read only the
+canonical id, apart from a row whose canonical id create refuses (above). A compensated attempt's retry
 starts afresh under the current controls and prefix, including when a resume
 first finishes a legacy journal's rollback.
 Custom adapters get the same check through
 `commitWorkspaceTransaction`'s `assertRecordedRecoveryData(recorded, journal)`,
 which runs under the coordinator lock for every journal except a compensated
-attempt, receives a detached copy of the recorded data and the journal's
+attempt and a retired one (an abandoned journal, or one whose abandonment
+began, refuses with `transaction_abandoned` before the check runs), receives a detached copy of the recorded data and the journal's
 `status`, and may be async.
 
 Ownership is decided only from positive proof, judged on the item the id holds
@@ -2495,10 +2511,13 @@ exact retry after a delete compensation refuses with
 `status()` returns `plan` beside the journal: a versioned
 (`kind: "item-mutations"`, `version: 1`) view of the retained controls
 (`createCompensation`, `createConflict`, and `idPrefix` when the journal
-recorded one) and rows. Each row carries its `index`, opaque `stepId`, `outcomeKey`, the
+recorded one; a journal recorded before `createConflict` was retained reads as
+`adopt`) and rows. Each row carries its `index`, opaque `stepId`, `outcomeKey`, the
 journaled `mutation`, and its `state` (`pending`, `started` or `completed`;
-every row is `pending` after a rollback). A legacy or foreign journal, or rows
-that no longer reproduce the journaled step ids, have no `plan`.
+every row is `pending` after a rollback). A journal without supported item
+recovery data (written by another adapter, or before item recovery data
+existed), one whose rows no longer reproduce the journaled step ids, or one
+that records a prefix in other than its normalized spelling, has no `plan`.
 
 A source that returns the same rows in another order on a retry would
 otherwise be refused with `transaction_plan_mismatch`.
@@ -2511,8 +2530,9 @@ recorded order, ready to commit under the same id, or `mismatch` with
 `different_rows` or `no_plan`:
 
 ```ts
+// One read supplies both the recorded controls and the row match.
 const status = await client.itemTransactions.status("sync-42");
-const match = await client.itemTransactions.match("sync-42", refetched);
+const match = matchItemTransactionPlan(status, refetched);
 // An abandoned journal, or one whose retirement began, keeps its plan but never commits again.
 const retired = status?.journal.status === "abandoned" || status?.journal.abandonment !== undefined;
 if (match.kind !== "mismatch" && status?.plan !== undefined && !retired) {
@@ -2526,11 +2546,14 @@ controls refuses with `transaction_plan_mismatch`. A retired journal refuses
 with `transaction_abandoned`, so commit its rows under a new transaction id.
 
 Every write an owned compensation makes (the create's close or delete, and an
-update's restore) records `context.transaction_compensation` with the
+update's restore bound to the history its receipt recorded) records
+`context.transaction_compensation` with the
 `transaction_id`, `step_id` and the guard or policy refusals it `overridden`
 (an empty list when none). An ordinary write under the same id never carries
 it, so a consumer tells an SDK compensation from a local deletion by this
-structure, not by the history message.
+structure, not by the history message. An update receipt written before
+receipts recorded `target_history_hash` restores without that attribution;
+only its compensation marker in the history message identifies that restore.
 
 ### Actor-aware mutation guards
 

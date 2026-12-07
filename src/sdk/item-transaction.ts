@@ -19,6 +19,7 @@ import {
 import { EXIT_CODE, PM_REQUIRED_SUBDIRS, SETTINGS_DEFAULTS, SETTINGS_FILENAME } from "../core/shared/constants.js";
 import { resolveItemTypeRegistry } from "../core/item/type-registry.js";
 import { listAllItemMetadataLight, locateExactItem, readLocatedItem, runWithExactItemLookup } from "../core/store/item-store.js";
+import { assertInitializedTracker } from "../core/store/tracker-preflight.js";
 import { runWithItemMutationPrecondition, type OwnedTransactionCompensation } from "../core/store/item-mutation-precondition.js";
 import { activeCoordinatorStep } from "../core/store/transaction-coordinator-scope.js";
 import { hashDocument, hashHistoryStream } from "../core/history/history.js";
@@ -769,6 +770,8 @@ interface CreateTargetSnapshot extends LocatedItemSnapshot {
 async function readExactItemSnapshot(pmRoot: string, id: string): Promise<CreateTargetSnapshot | undefined> {
   // Read as `get` does, with the workspace's extensions active, so extension types and fields resolve.
   return runInActiveExtensionScope(pmRoot, async () => {
+    // As `get` does: an uninitialized tracker's leftover files are not items, so nothing adopts or rolls them back.
+    await assertInitializedTracker(pmRoot);
     const settings = await readSettings(pmRoot);
     const typeToFolder = resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()).type_to_folder;
     const located = await locateExactItem(pmRoot, id, settings.item_format, typeToFolder);
@@ -835,14 +838,30 @@ async function createRowCanonicalId(config: Pick<BulkMutationStepConfig, "pmRoot
  */
 async function resolveCreateIdentity(config: BulkMutationStepConfig, rawId: string, stepId: string): Promise<CreateHistoryProof & { target: string | undefined }> {
   const id = await createRowCanonicalId(config, rawId);
-  // Another stream at the exact spelling is read only for a legacy journal, which could have created there.
-  if (id === undefined || !config.legacyIdentity.value) return { ...(await readCreateHistoryProof(config, id, stepId)), target: id };
+  if (id === undefined) return { ...(await readCreateHistoryProof(config, id, stepId)), target: id };
+  const written = rawId.trim().replace(/^#/u, "");
+  // Another stream at the exact spelling is read only for a legacy journal, which could have created there, or for a
+  // row whose canonical id create refuses (an imported dotted id), which can only adopt or refuse an existing item.
+  if (!config.legacyIdentity.value) return resolveFreshCreateIdentity(config, written, id, stepId);
   // The store's lookup order, even where two spellings differ only in case: the trimmed row id as written, then the
   // canonical id, then the normalized spelling. A spelling that names no single storage file is skipped; a stored id
   // create would not accept (dotted, uppercase) is not.
-  const written = rawId.trim().replace(/^#/u, "");
   const candidates = [...new Set([written, id, normalizeRawItemId(rawId)])].filter(isSingleFileItemId);
   return resolveLegacyCreateIdentity(config, candidates, id, stepId);
+}
+
+/**
+ * Resolve a fresh create row to its canonical id. Create writes only an id its
+ * grammar accepts, so a row whose canonical id it refuses (an imported dotted
+ * id) can only adopt or refuse an existing item: where the canonical spelling
+ * holds no item and no history, it judges the item stored at the row's written
+ * spelling, as the store's lookup found it before the identity was recorded.
+ */
+async function resolveFreshCreateIdentity(config: BulkMutationStepConfig, written: string, canonical: string, stepId: string): Promise<CreateHistoryProof & { target: string }> {
+  const proof = { ...(await readCreateHistoryProof(config, canonical, stepId)), target: canonical };
+  if (EXPLICIT_ITEM_ID_PATTERN.test(canonical) || written === canonical || !isSingleFileItemId(written) || proof.history.length > 0 || await readExactItemSnapshot(config.pmRoot, canonical) !== undefined) return proof;
+  const exact = await readCreateHistoryProof(config, written, stepId);
+  return exact.history.length > 0 || await readExactItemSnapshot(config.pmRoot, written) !== undefined ? { ...exact, target: written } : proof;
 }
 
 /**
@@ -1838,7 +1857,7 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
     const warnings: ItemMutationPreviewValidation["warnings"] = [];
     const records: ItemMutationStagedRecord[] = [];
     const applied = new Set<number>();
-    // The storage id each create row's inspection judged; any other row's outcome names its stored item.
+    // The storage id each create row's inspection judged, until the row writes its own identity.
     const storageIds = new Map<number, string>();
     await runWithPreviewMutationGuards(guards, () => runWithActiveExtensions({ path: stagedRoot, noExtensions: true }, async () => {
       setActiveExtensionRegistrations(registrations);
@@ -1857,6 +1876,8 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
           apply: () => validateMutationOperation(mutation, index, async () => {
             const outcome = await step.apply();
             applied.add(index);
+            // A write names its own identity; an id an earlier attempt's inspection judged no longer describes the row.
+            storageIds.delete(index);
             return outcome;
           }),
         };
@@ -1872,8 +1893,12 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
       if (validated) for (const [index, mutation] of mutations.entries()) {
         // Read the identity the staged step reported: a raw row id can name another item.
         const outcome = staged.results[deriveStepId(mutation, index)] as unknown as BulkItemMutationOutcome;
-        const storageId = storageIds.get(index) ?? outcome.id;
-        const item = (await runWithExactItemLookup(stagedRoot, storageId, () => runGet(storageId, { path: stagedRoot }, { full: true }))).item;
+        // A create row's record is read at exactly the identity it judged or wrote. Any other row resolves its own id
+        // through the store's lookup, as its apply did, so an embedded id apart from the file name still finds it.
+        const storageId = mutation.op === "create" ? storageIds.get(index) ?? outcome.id : undefined;
+        const item = (storageId === undefined
+          ? await runGet(mutation.id, { path: stagedRoot }, { full: true })
+          : await runWithExactItemLookup(stagedRoot, storageId, () => runGet(storageId, { path: stagedRoot }, { full: true }))).item;
         records.push({ index, id: String(item.id), op: mutation.op, execution: applied.has(index) ? "applied" : "adopted", item, commit_time_fields: previewClockFields(item) });
       }
     }));
@@ -1954,8 +1979,9 @@ export async function commitItemMutations(
   const mutations = snapshotBulkMutations(options.mutations);
   const createCompensation = resolveCreateCompensation(options.createCompensation);
   const createConflict = resolveCreateConflict(options.createConflict);
-  // The observer supplied at entry, before any wait: a caller that reuses its options object cannot swap it mid-batch.
-  const onTransition = options.onTransition;
+  // The observer and lock controls supplied at entry, before any wait: a caller that reuses its options object cannot
+  // swap them mid-batch.
+  const { onTransition, lockTtlSeconds, lockWaitMs } = options;
   // Create ids resolve under one recorded prefix for the whole life of the batch, recovery included.
   const idPrefix = normalizePrefix((await readSettings(identity.pmRoot)).id_prefix);
   const legacyIdentity = { value: false };
@@ -1975,12 +2001,8 @@ export async function commitItemMutations(
     // Recovery values remain in interrupted and abandoned journals; history redaction does not rewrite this plan.
     recoveryData: JSON.parse(JSON.stringify({ kind: "item-mutations-v1", mutations, createCompensation, createConflict, idPrefix })) as WorkspaceTransactionJsonValue,
     assertRecordedRecoveryData: (recorded, journal) => { legacyIdentity.value = assertRecordedItemControls(identity.transactionId, recorded, journal, { createCompensation, createConflict, idPrefix }); },
-    ...(options.lockTtlSeconds === undefined
-      ? {}
-      : { lockTtlSeconds: options.lockTtlSeconds }),
-    ...(options.lockWaitMs === undefined
-      ? {}
-      : { lockWaitMs: options.lockWaitMs }),
+    ...(lockTtlSeconds === undefined ? {} : { lockTtlSeconds }),
+    ...(lockWaitMs === undefined ? {} : { lockWaitMs }),
     // A fresh attempt's journal records this call's prefix, so its steps stop resolving rows as a legacy journal did.
     onTransition: (event) => {
       if (event.transition === "prepared") legacyIdentity.value = false;

@@ -7,6 +7,7 @@
  * interpreting adapter-owned recovery JSON or the syntax of step ids.
  */
 import crypto from "node:crypto";
+import { normalizePrefix } from "../../core/item/id.js";
 import { stableStringify } from "../../core/shared/serialization.js";
 import type { BulkItemMutation } from "../item-transaction.js";
 import type { WorkspaceTransactionJournal } from "../workspace-transaction.js";
@@ -115,7 +116,8 @@ export function readItemRecoveryData(data: unknown): ItemRecoveryData | undefine
   if ((createCompensation !== "close" && createCompensation !== "delete") || (createConflict !== "adopt" && createConflict !== "refuse")) return undefined;
   if (!Object.hasOwn(data, "idPrefix")) return { mutations: data.mutations, createCompensation, createConflict };
   const { idPrefix } = data;
-  return typeof idPrefix === "string" ? { mutations: data.mutations, createCompensation, createConflict, idPrefix } : undefined;
+  // The writer records the normalized prefix; any other spelling (an empty string normalizes to pm-) is damage.
+  return typeof idPrefix === "string" && normalizePrefix(idPrefix) === idPrefix ? { mutations: data.mutations, createCompensation, createConflict, idPrefix } : undefined;
 }
 
 /**

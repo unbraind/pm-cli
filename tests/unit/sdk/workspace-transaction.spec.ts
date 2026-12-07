@@ -51,11 +51,17 @@ describe("workspace SDK transactions", () => {
       await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "recorded-check", author: "agent", recoveryData, steps: [createTestStep("one", state, [])], onTransition: ({ transition }) => {
         if (transition === "prepared") throw new WorkspaceTransactionInterruptedError("crash");
       } })).rejects.toThrow("crash");
-      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "recorded-check", author: "agent", recoveryData, steps: [createTestStep("one", state, [])],
-        assertRecordedRecoveryData: async () => { await Promise.resolve(); throw new Error("Recorded controls differ"); } })).rejects.toThrow("Recorded controls differ");
+      const interrupted = await readFile(journal, "utf8");
+      // Each retry supplies other recovery data: the check judges the journal's retained data, never the retry's input.
+      const retryData = { kind: "fixture", rows: [9] };
+      const judged: unknown[] = [];
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "recorded-check", author: "agent", recoveryData: retryData, steps: [createTestStep("one", state, [])],
+        assertRecordedRecoveryData: async (recorded) => { judged.push(structuredClone(recorded)); await Promise.resolve(); throw new Error("Recorded controls differ"); } })).rejects.toThrow("Recorded controls differ");
       expect(state.value).toBe(0);
-      const committed = await commitWorkspaceTransaction({ pmRoot, transactionId: "recorded-check", author: "agent", recoveryData, steps: [createTestStep("one", state, [])],
-        assertRecordedRecoveryData: (recorded) => { ((recorded as { rows: number[] }).rows).sort(); } });
+      expect(await readFile(journal, "utf8")).toBe(interrupted);
+      const committed = await commitWorkspaceTransaction({ pmRoot, transactionId: "recorded-check", author: "agent", recoveryData: retryData, steps: [createTestStep("one", state, [])],
+        assertRecordedRecoveryData: (recorded) => { judged.push(structuredClone(recorded)); ((recorded as { rows: number[] }).rows).sort(); } });
+      expect(judged).toEqual([recoveryData, recoveryData]);
       expect(committed.status).toBe("committed");
       expect(JSON.parse(await readFile(journal, "utf8")).recoveryData).toEqual({ kind: "fixture", rows: [3, 1, 2] });
     } finally { await rm(pmRoot, { recursive: true, force: true }); }
