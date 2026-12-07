@@ -998,9 +998,9 @@ describe("transaction create ownership (GH-1827)", () => {
         if (lookups === 2) await rm(getItemPath(pmPath, "Task", "alpha", "toon"));
         return locate(...args);
       });
-      const snapshot = await _testOnlyItemTransaction.readItemSnapshot(pmPath, "alpha");
+      // The lookup chose the written spelling, whose exact read now finds no file: the snapshot never switches to pm-alpha.
+      await expect(_testOnlyItemTransaction.readItemSnapshot(pmPath, "alpha")).resolves.toBeUndefined();
       expect(lookups).toBeGreaterThanOrEqual(2);
-      expect(snapshot === undefined || snapshot.storageId === snapshot.id).toBe(true);
     });
   });
 
@@ -1041,6 +1041,37 @@ describe("transaction create ownership (GH-1827)", () => {
       expect(Object.values((await client.commitItemMutations({ transactionId: "hash-finalize", mutations: [{ op: "finalize", id: "##Beta", set: { assignee: "finisher" } }] })).results)).toEqual([{ id: "#Beta", op: "finalize" }]);
       expect((await client.get("##Beta")).item.assignee).toBe("finisher");
       expect((await client.get("beta")).item.assignee).toBeUndefined();
+    });
+  });
+
+  it("refuses a finalize row whose target a peer deleted before apply, never writing a file named by its operand", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      await importItem(pmPath, "#Beta", "Hash import");
+      await client.create({ id: "beta", title: "Peer beta", type: "Task", author: "peer" });
+      // `#Beta` reaches pm-beta through the lookup; once pm-beta is gone the row names nothing, not the import.
+      await injectBeforeApply(pmPath, "finalize-gone", "1-finalize", async () => { await peer.delete("beta", { force: true }); });
+      await expect(client.commitItemMutations({ transactionId: "finalize-gone", mutations: [{ op: "finalize", id: "#Beta", set: { assignee: "finisher" } }] })).rejects.toMatchObject({ exitCode: 3 });
+      expect((await client.get("##Beta")).item.assignee).toBeUndefined();
+    });
+  });
+
+  it("refuses a strict row's late occupant as a create conflict under strict duplicate detection, keeping the similarity refusal for another id", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const settings = await readSettings(pmPath);
+      await writeSettings(pmPath, { ...settings, governance: { ...settings.governance, preset: "custom", duplicate_detection_mode: "strict" } });
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      const row = (transactionId: string, id: string) => ({ transactionId, createConflict: "refuse" as const, mutations: [
+        { op: "create", id, options: { title: "Quarterly sync of the billing ledger", type: "Task" } },
+      ] satisfies BulkItemMutation[] });
+      await injectBeforeApply(pmPath, "similar-occupant", "1-create-alpha", async () => {
+        await peer.create({ id: "alpha", title: "Quarterly sync of the billing ledger", type: "Task" });
+      });
+      await expect(client.commitItemMutations(row("similar-occupant", "alpha"))).rejects.toMatchObject({ context: { code: "transaction_create_conflict" } });
+      vi.restoreAllMocks();
+      await expect(client.commitItemMutations(row("similar-elsewhere", "gamma"))).rejects.toMatchObject({ context: { code: "likely_duplicate" } });
     });
   });
 
@@ -1565,6 +1596,27 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
     });
   });
 
+  it.each(["before", "after"] as const)("refuses a strict re-apply's late peer import as a create conflict when it lands %s the re-apply reads its history", async (moment) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await expect(client.commitItemMutations({ ...plan("refuse"), onTransition: failAt("step_recorded") })).rejects.toThrow("Downstream fault");
+      const reads = await import("../../../../src/core/history/read.js");
+      const read = reads.readHistorySnapshot;
+      let raced = false;
+      // The import lands inside the re-apply itself, after apply's reads proved the tombstone the step's own.
+      vi.spyOn(reads, "readHistorySnapshot").mockImplementation(async (...args) => {
+        const reapplying = !raced && args[1] === "pm-alpha" && (new Error().stack ?? "").includes("reapplyCompensatedCreate");
+        if (reapplying && moment === "before") { raced = true; await importItem(pmPath, "pm-alpha", "Imported by peer"); }
+        const snapshot = await read(...args);
+        if (reapplying && moment === "after") { raced = true; await importItem(pmPath, "pm-alpha", "Imported by peer"); }
+        return snapshot;
+      });
+      await expect(client.commitItemMutations(plan("refuse"))).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-alpha" } });
+      expect(raced).toBe(true);
+      expect((await client.get("alpha")).item.title).toBe("Imported by peer");
+    });
+  });
+
   it("recovers a peer-restored own item before judging the row's uniqueness key", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -1611,11 +1663,52 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
   });
 });
 
+describe("caller options read at entry (GH-1827)", () => {
+  it("keeps a createConflict a caller's options class declares as a getter", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "alpha", title: "Peer item", type: "Task", author: "peer" });
+      class StrictBatch {
+        readonly transactionId = "getter-strict";
+        readonly mutations: BulkItemMutation[] = [{ op: "create", id: "alpha", options: { title: "Row", type: "Task" } }];
+        get createConflict(): "refuse" { return "refuse"; }
+      }
+      await expect(client.previewItemMutations(new StrictBatch())).rejects.toMatchObject({ context: { code: "transaction_create_conflict" } });
+      await expect(client.commitItemMutations(new StrictBatch())).rejects.toMatchObject({ context: { code: "transaction_create_conflict" } });
+    });
+  });
+
+  it("matches the candidate rows supplied at entry, before the journal read", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const rows: BulkItemMutation[] = [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }];
+      await expect(client.commitItemMutations({ transactionId: "match-entry", mutations: rows, onTransition: (event) => {
+        if (event.transition === "prepared") throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      const pending = client.itemTransactions.match("match-entry", rows);
+      rows.push({ op: "create", id: "beta", options: { title: "Beta", type: "Task" } });
+      expect((await pending).kind).toBe("exact");
+    });
+  });
+});
+
 describe("recorded batch controls (GH-1827)", () => {
   const strict = { transactionId: "strict-resume", createCompensation: "delete" as const, createConflict: "refuse" as const, mutations: [
     { op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } },
   ] satisfies BulkItemMutation[] };
   const interrupt = (event: WorkspaceTransactionTransitionContext) => { if (event.transition === "prepared") throw new WorkspaceTransactionInterruptedError("Crash"); };
+
+  it("offers only a replay under the recorded controls when a committed strict batch is replayed under others", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.commitItemMutations(strict);
+      const refusal = await client.commitItemMutations({ transactionId: strict.transactionId, mutations: strict.mutations, createCompensation: "delete" }).then(() => undefined, (error: unknown) => error as { context?: { code?: string; required?: string; nextSteps?: string[] } });
+      expect(refusal?.context?.code).toBe("transaction_plan_mismatch");
+      // The coordinator refuses to abandon a committed journal, so the refusal never offers it.
+      expect(refusal?.context?.required).toMatch(/^Replay the committed transaction/u);
+      expect(refusal?.context?.nextSteps?.join(" ")).not.toContain("abandon");
+    });
+  });
 
   it("resumes a strict batch only under the controls its journal recorded", async () => {
     await withTempPmPath(async ({ pmPath }) => {

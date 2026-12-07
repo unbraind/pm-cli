@@ -67,6 +67,27 @@ describe("workspace SDK transactions", () => {
     } finally { await rm(pmRoot, { recursive: true, force: true }); }
   });
 
+  it("runs a recorded recovery-data check that an adapter class declares as a method", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "class-check", author: "agent", recoveryData: { kind: "fixture" }, steps: [createTestStep("one", state, [])], onTransition: ({ transition }) => {
+        if (transition === "prepared") throw new WorkspaceTransactionInterruptedError("crash");
+      } })).rejects.toThrow("crash");
+      class AdapterOptions {
+        readonly pmRoot = pmRoot;
+        readonly transactionId = "class-check";
+        readonly author = "agent";
+        readonly steps = [createTestStep("one", state, [])];
+        readonly refusal = "Recorded controls differ";
+        // A prototype method, which an object spread of the options would not copy; it reads its own instance.
+        assertRecordedRecoveryData(): void { throw new Error(this.refusal); }
+      }
+      await expect(commitWorkspaceTransaction(new AdapterOptions())).rejects.toThrow("Recorded controls differ");
+      expect(state.value).toBe(0);
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
   it("compensates a started partial effect even while inspection still reports pending", async () => {
     const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
     let value = "original";

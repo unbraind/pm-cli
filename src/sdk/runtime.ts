@@ -727,6 +727,25 @@ function splitFullClientMutationOptions(
   return { fullChangedFields: true, options };
 }
 
+type ClientCommitItemMutationsOptions = Omit<CommitItemMutationsOptions, "pmRoot" | "author">;
+type ClientPreviewItemMutationsOptions = Pick<CommitItemMutationsOptions, "transactionId" | "mutations" | "createCompensation" | "createConflict">;
+const PREVIEW_ITEM_MUTATION_KEYS = { transactionId: true, mutations: true, createCompensation: true, createConflict: true } as const satisfies Record<keyof ClientPreviewItemMutationsOptions, true>;
+const COMMIT_ITEM_MUTATION_KEYS = { ...PREVIEW_ITEM_MUTATION_KEYS, lockTtlSeconds: true, lockWaitMs: true, onTransition: true } as const satisfies Record<keyof ClientCommitItemMutationsOptions, true>;
+
+/**
+ * Read each declared option once at entry, before any await. A spread copies
+ * own enumerable properties only, so it would drop a field a class declares as
+ * a getter or method; a method stays bound to the caller's object.
+ */
+function snapshotDeclaredOptions<T extends object>(options: T, keys: Record<keyof T, true>): T {
+  const snapshot: Partial<T> = {};
+  for (const key of Object.keys(keys) as Array<keyof T>) {
+    const value = options[key];
+    if (value !== undefined) snapshot[key] = typeof value === "function" ? value.bind(options) : value;
+  }
+  return snapshot as T;
+}
+
 /**
  * Programmatic pm client for custom tools, CI jobs, bots, and embedded runtimes.
  *
@@ -799,14 +818,14 @@ export class PmClient {
   /** Validate a batch in disposable state and return normalized staged records under this host's identity. */
   previewItemMutations(options: Pick<CommitItemMutationsOptions, "transactionId" | "mutations" | "createCompensation" | "createConflict">): Promise<ItemMutationPreviewValidation> {
     // The controls supplied at entry, before the context awaits: a caller that reuses its options object cannot swap them.
-    const supplied = { ...options };
+    const supplied = snapshotDeclaredOptions(options, PREVIEW_ITEM_MUTATION_KEYS);
     return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).previewItemMutations({ ...supplied, ...identity }), true);
   }
 
   /** Commit or replay a batch using the bound tracker and author, without per-call root overrides. */
   commitItemMutations(options: Omit<CommitItemMutationsOptions, "pmRoot" | "author">): Promise<CommitItemMutationsResult> {
     // As for a preview: the controls, observer and lock values supplied at entry decide the whole batch.
-    const supplied = { ...options };
+    const supplied = snapshotDeclaredOptions(options, COMMIT_ITEM_MUTATION_KEYS);
     return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).commitItemMutations({ ...supplied, ...identity }));
   }
 
@@ -827,10 +846,14 @@ export class PmClient {
     const abandon = (transactionId: string, options: Omit<AbandonItemTransactionOptions, "pmRoot" | "author" | "transactionId">) => this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).abandonItemTransaction({ ...options, ...identity, transactionId }));
     return {
       status: transactionId => this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).readItemTransaction(identity.pmRoot, transactionId), true),
-      match: (transactionId, mutations) => this.withItemTransactionContext(async identity => {
-        const transactions = await import("./item-transaction.js");
-        return transactions.matchItemTransactionPlan(await transactions.readItemTransaction(identity.pmRoot, transactionId), mutations);
-      }, true),
+      match: (transactionId, mutations) => {
+        // The candidate rows supplied at entry, before the journal read awaits, as a commit takes them.
+        const candidate = [...mutations];
+        return this.withItemTransactionContext(async identity => {
+          const transactions = await import("./item-transaction.js");
+          return transactions.matchItemTransactionPlan(await transactions.readItemTransaction(identity.pmRoot, transactionId), candidate);
+        }, true);
+      },
       abandon,
       supersede: (transactionId, newId, options) => abandon(transactionId, { ...options, supersededBy: newId }),
     };

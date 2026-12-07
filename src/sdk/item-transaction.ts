@@ -1138,22 +1138,41 @@ function inspectExistingCreateTarget(config: BulkMutationStepConfig, snapshot: C
   return { state: "applied", result: { id: String(snapshot.document.metadata.id), op: "create", disposition: proof.owned ? "recovered" : "adopted" } };
 }
 
+/** Refusals a peer's item landing at a create row's id after inspection can surface as, before the create's own id check. */
+const LATE_OCCUPANT_REFUSALS = new Set(["likely_duplicate", "upsert_key_conflict", "transaction_create_reserved"]);
+
 /**
- * Judge a create row's uniqueness key before it writes. A strict row refuses
- * another writer's item at its id as a create conflict first, since the key
- * guard would find that item; a different item holding the key still refuses
- * as a key conflict.
+ * Another writer changed a create row's id after inspection: return the typed
+ * refusal inspection would have made. Under `refuse`, another writer's live
+ * item at the row's id is the create conflict, whichever check met it first: a
+ * similarity refusal (allowing a duplicate could not free the id), the key
+ * guard, or a re-apply's ownership check. A similar item or key holder at
+ * another id, and an absent id that history reserves, keep their own refusal.
  */
-async function assertCreateKeyFree(
-  config: BulkMutationStepConfig,
-  mutation: BulkItemCreateMutation,
-  stepId: string,
-  current: Awaited<ReturnType<typeof readRecordedCreateTarget>> | undefined,
-): Promise<void> {
+async function translateLateCreateRefusal(config: BulkMutationStepConfig, mutation: BulkItemCreateMutation, stepId: string, id: string | undefined, error: unknown): Promise<unknown> {
+  const code = error instanceof PmCliError ? String(error.context?.code) : undefined;
+  if (code === "item_identity_reserved") return Object.assign(createReservedError(config, await readCreateHistoryProof(config, id, stepId), stepId), { cause: error });
+  if (config.createConflict !== "refuse") return error;
+  if (code !== "item_already_exists") {
+    if (!LATE_OCCUPANT_REFUSALS.has(String(code))) return error;
+    const target = await readRecordedCreateTarget(config, mutation.id, stepId);
+    if (target.snapshot === undefined || target.proof.owned) return error;
+  }
+  return Object.assign(createConflictError(config, id!, stepId), { cause: error });
+}
+
+/**
+ * Judge a create row's uniqueness key before it writes. Under `refuse`, a key
+ * conflict that another writer's item at the row's own id raised is the create
+ * conflict; a different item holding the key still refuses as a key conflict.
+ */
+async function assertCreateKeyFree(config: BulkMutationStepConfig, mutation: BulkItemCreateMutation, stepId: string, id: string | undefined): Promise<void> {
   if (mutation.unique === undefined) return;
-  const target = config.createConflict === "refuse" ? current ?? await readRecordedCreateTarget(config, mutation.id, stepId) : undefined;
-  if (target?.snapshot !== undefined) throw createConflictError(config, target.snapshot.id, stepId);
-  await assertUniqueKeyFree(config.uniqueIndex, mutation.unique);
+  try {
+    await assertUniqueKeyFree(config.uniqueIndex, mutation.unique);
+  } catch (error: unknown) {
+    throw await translateLateCreateRefusal(config, mutation, stepId, id, error);
+  }
 }
 
 /** Build the workspace-transaction step for one item creation. */
@@ -1186,11 +1205,13 @@ function buildCreateStep(
       // A peer that restored the step's own item after inspection left it live in the same incarnation: it is judged as
       // inspection judges a live item, before any uniqueness guard that would find the item itself.
       if (current?.proof.owned === true && current.snapshot !== undefined) return inspectExistingCreateTarget(config, current.snapshot, current.proof, stepId).result as WorkspaceTransactionJsonValue;
-      await assertCreateKeyFree(config, mutation, stepId, current);
+      await assertCreateKeyFree(config, mutation, stepId, id);
       // Only this step's own creation that is still absent is restored. Any other writer's item, including one a peer
       // created or imported at the id after inspection, reaches create, which refuses it as a late occupant.
       if (current?.proof.owned === true) {
-        const reapplied = await reapplyCompensatedCreate(config, current.id!, stepId);
+        const reapplied = await reapplyCompensatedCreate(config, current.id!, stepId).catch(async (error: unknown) => {
+          throw await translateLateCreateRefusal(config, mutation, stepId, current.id, error);
+        });
         await config.uniqueIndex.recordCreate(reapplied);
         return { id: String(reapplied.id), op: "create", disposition: "reapplied" };
       }
@@ -1205,11 +1226,7 @@ function buildCreateStep(
           { pmRoot: config.pmRoot },
         );
       } catch (error: unknown) {
-        // Another writer changed the id after inspection: report the typed refusal inspection would have made.
-        const code = error instanceof PmCliError ? String(error.context?.code) : undefined;
-        if (code === "item_identity_reserved") throw Object.assign(createReservedError(config, await readCreateHistoryProof(config, id, stepId), stepId), { cause: error });
-        if (code === "item_already_exists" && config.createConflict === "refuse") throw Object.assign(createConflictError(config, id!, stepId), { cause: error });
-        throw error;
+        throw await translateLateCreateRefusal(config, mutation, stepId, id, error);
       }
       const createdItem = created.item as Record<string, unknown>;
       config.onCreateWarnings?.(String(createdItem.id), created.warnings);
@@ -1321,7 +1338,7 @@ function buildUpdateStep(
       let currentMatch = match;
       const updated = await runWithItemMutationPrecondition({
             pmRoot: config.pmRoot,
-            id: await storageItemId(config.pmRoot, mutation.id),
+            id: (await targetStorageId(config.pmRoot, mutation.id)) ?? mutation.id,
             validate: (document) => { if (currentMatch !== undefined) assertUpsertMatchCurrent(document, mutation.id, currentMatch); },
             committed: (document) => {
               if (match !== undefined) currentMatch = { key: match.key, value: structuredClone((document.metadata as Record<string, unknown>)[match.key]) };
@@ -1341,11 +1358,12 @@ function buildUpdateStep(
 /**
  * The storage id a row's write reaches, as the store's lookup resolves the row
  * id: its history, applied marker and receipt live there, also where a damaged
- * document's embedded id names another file. An absent item keeps the row id,
- * so the write gives the store's own refusal.
+ * document's embedded id names another file. Undefined when the lookup locates
+ * nothing, so the write looks the row id up itself and gives the store's own
+ * refusal, never probing the operand as a file name.
  */
-async function storageItemId(pmRoot: string, id: string): Promise<string> {
-  return (await readItemSnapshot(pmRoot, id))?.storageId ?? id;
+async function targetStorageId(pmRoot: string, id: string): Promise<string | undefined> {
+  return (await readItemSnapshot(pmRoot, id))?.storageId;
 }
 
 /**
@@ -1373,8 +1391,14 @@ function buildFinalizeStep(
       return prepareRestoreCompensation(config.pmRoot, mutation);
     },
     async apply(): Promise<WorkspaceTransactionJsonValue> {
-      const id = await storageItemId(config.pmRoot, mutation.id);
+      const storageId = await targetStorageId(config.pmRoot, mutation.id);
+      const id = storageId ?? mutation.id;
       const { match } = mutation;
+      const write = () => applyItemFinalization({
+        pmRoot: config.pmRoot, id, author: config.author, message: marker, force: mutation.force,
+        ...(mutation.set === undefined ? {} : { set: mutation.set }),
+        ...(mutation.unset === undefined ? {} : { unset: mutation.unset }),
+      });
       // The store write bypasses action dispatch, so it opens the extension scope an update row's dispatch would.
       // Activation stays outside the step's attribution scope: only the finalization write carries the marker.
       const finalized = await runInActiveExtensionScope(config.pmRoot, () => runWithItemMutationPrecondition({
@@ -1384,11 +1408,7 @@ function buildFinalizeStep(
         validate: (document) => { if (match !== undefined) assertUpsertMatchCurrent(document, mutation.id, match); },
         historyContext: { item_transaction_step: marker },
       // The write resolves exactly the storage id the row reached, never another item a fallback spelling of it names.
-      }, () => runWithExactItemLookup(config.pmRoot, id, () => applyItemFinalization({
-        pmRoot: config.pmRoot, id, author: config.author, message: marker, force: mutation.force,
-        ...(mutation.set === undefined ? {} : { set: mutation.set }),
-        ...(mutation.unset === undefined ? {} : { unset: mutation.unset }),
-      }))));
+      }, () => storageId === undefined ? write() : runWithExactItemLookup(config.pmRoot, storageId, write)));
       config.uniqueIndex.invalidate();
       // The outcome names the written item's own id, as an update row's does.
       return { id: String(finalized.item.id), op: mutation.op };
@@ -2033,14 +2053,18 @@ function assertRecordedItemControls(
     throw idPrefixChangedError(transactionId, controls.idPrefix, supplied.idPrefix);
   }
   const recordedControls = controls === undefined ? null : { createCompensation: controls.createCompensation, createConflict: controls.createConflict };
+  // A committed journal cannot be abandoned, so its only way forward is a replay under the recorded controls.
+  const committed = journal.status === "committed";
   throw new PmCliError(`Item transaction ${transactionId} was recorded with other item controls than this call supplies.`, EXIT_CODE.CONFLICT, {
     code: "transaction_plan_mismatch",
     details: { transaction_id: transactionId, recorded: recordedControls, supplied: { createCompensation: supplied.createCompensation, createConflict: supplied.createConflict } },
-    required: "Resume or replay the transaction with the controls its journal recorded, or abandon it before committing a changed plan under a new transaction id.",
+    required: committed
+      ? "Replay the committed transaction with the controls its journal recorded, or commit a changed plan under a new transaction id."
+      : "Resume or replay the transaction with the controls its journal recorded, or abandon it before committing a changed plan under a new transaction id.",
     why: "The controls decide whether creates adopt or refuse existing items and how rollback retires created items, so resuming under other controls would apply a plan the journal never recorded. Nothing was written.",
     nextSteps: [
       `Read client.itemTransactions.status(${JSON.stringify(transactionId)}).plan for the recorded createCompensation and createConflict, and pass them again (on the CLI, repeat --create-conflict).`,
-      `Or retire it with client.itemTransactions.abandon(${JSON.stringify(transactionId)}, { reason }) before committing the changed plan under a new transaction id.`,
+      ...(committed ? [] : [`Or retire it with client.itemTransactions.abandon(${JSON.stringify(transactionId)}, { reason }) before committing the changed plan under a new transaction id.`]),
     ],
   });
 }

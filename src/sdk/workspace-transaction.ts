@@ -701,6 +701,9 @@ export async function commitWorkspaceTransaction(
   });
   if (new Set(stepIds).size !== stepIds.length)
     throw new TypeError("Workspace transaction step ids must be unique");
+  // Read before the lock wait and bound to the caller's object: the spread below copies own enumerable properties only,
+  // so it would drop a check an adapter class declares as a method.
+  const assertRecordedRecoveryData = options.assertRecordedRecoveryData?.bind(options);
   const stableOptions: CommitWorkspaceTransactionOptions = {
     ...options,
     pmRoot,
@@ -725,7 +728,7 @@ export async function commitWorkspaceTransaction(
     if (existing?.status === "abandoned" || existing?.abandonment !== undefined) throw retiredTransaction(existing);
     // The adapter judges a detached copy, so a check cannot rewrite the plan the journal persists, and an async check is awaited.
     // The check captured for this call runs, even if the caller's options object changed while the call waited.
-    if (existing !== undefined && existing.status !== "compensated") await stableOptions.assertRecordedRecoveryData?.(structuredClone(existing.recoveryData), { status: existing.status });
+    if (existing !== undefined && existing.status !== "compensated") await assertRecordedRecoveryData?.(structuredClone(existing.recoveryData), { status: existing.status });
     const recovered = existing !== undefined;
     if (existing?.status === "committed")
       return {

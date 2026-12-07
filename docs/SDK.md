@@ -2380,7 +2380,11 @@ by an earlier call or by the interrupted part of the same attempt, reports
 not create. `adopt` (the default) accepts it without writing and reports
 `adopted`. `refuse` stops the batch with `transaction_create_conflict`. An
 occupant found during inspection stops it before any row writes. An occupant
-that another writer creates or imports after inspection refuses that row's create; rows
+that another writer creates or imports after inspection refuses that row's create
+(under `refuse` with `transaction_create_conflict`, also where the occupant
+first meets strict duplicate detection, the row's key guard or a re-apply's
+ownership check; a similar item or key holder at another id, and an absent id
+that history reserves, keep their own refusal); rows
 the batch already applied are compensated, and their history stays. Either
 way the occupant and its history stay byte-identical, and the journal ends
 `compensated` once that rollback succeeds. A row whose rollback cannot prove
@@ -2435,8 +2439,12 @@ string would normalize to `pm-`) is damaged, so it has no `plan`, a resume
 refuses with `transaction_plan_mismatch` and `abandon` refuses with
 `transaction_recovery_plan_missing`. Step ids name only the rows, so without
 this check a retry that omits `createConflict: "refuse"` would adopt the items
-the strict batch refuses. A journal recorded before the controls existed keeps
-resuming by its step ids, and one recorded before the prefix was retained
+the strict batch refuses. A journal recorded without item recovery data keeps
+resuming by its step ids. A journal that records `createCompensation` but no
+`createConflict` reads as `adopt`, so a retry under `createConflict: "refuse"`
+refuses with `transaction_plan_mismatch` before any write. A committed journal
+cannot be abandoned, so that refusal offers only a replay under the recorded
+controls. One recorded before the prefix was retained
 resolves each create row as the pm version that wrote it located items: the
 row's exact spelling as written, then its canonical id under the current
 prefix, then its normalized spelling, skipping a spelling that names no single
@@ -2495,7 +2503,8 @@ its document projects. Inspection reads the target and its storage id from
 one lookup, looks for the row's applied marker in that same stream, and a
 finalization writes exactly that storage id, never another item a fallback
 spelling of it names (a stripped leading `#`), as an update, close or release
-row's write reaches the item its own lookup reaches. A target the lookup does
+row's write reaches the item its own lookup reaches; a finalize target that is
+gone by apply is looked up by its row id, which gives the store's refusal. A target the lookup does
 not locate is absent, with `get`'s refusal for a malformed operand; the operand
 is never probed as a file name. Where the embedded id names that same file (a case
 alias of the row's spelling on a case-insensitive filesystem), the receipt
