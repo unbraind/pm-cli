@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { appendFile, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -269,7 +269,7 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
-  it("refuses a re-apply that the store would resolve to another writer's tombstone under a changed prefix", async () => {
+  it("starts a compensated batch's retry afresh under a changed prefix and refuses the canonical id another writer's tombstone reserves", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
       const batch = { transactionId: "peer-tombstone", createCompensation: "delete" as const, mutations: [{ op: "create", id: "pm-alpha", options: { title: "Alpha", type: "Task" } }] satisfies BulkItemMutation[] };
@@ -278,7 +278,7 @@ describe("transaction create ownership (GH-1827)", () => {
       await client.create({ id: "pm-alpha", title: "Peer item", type: "Task", author: "peer" });
       await client.delete("task-pm-alpha", { force: true, author: "peer" });
       const peerHistory = await readFile(historyPath(pmPath, "task-pm-alpha"), "utf8");
-      await expect(client.commitItemMutations(batch)).rejects.toMatchObject({ context: { code: "transaction_create_reserved", item_id: "pm-alpha" } });
+      await expect(client.commitItemMutations(batch)).rejects.toMatchObject({ context: { code: "transaction_create_reserved", item_id: "task-pm-alpha" } });
       expect(await readFile(historyPath(pmPath, "task-pm-alpha"), "utf8")).toBe(peerHistory);
       for (const id of ["task-pm-alpha", "pm-alpha"]) await expect(client.get(id)).rejects.toThrow();
     });
@@ -440,6 +440,53 @@ describe("transaction create ownership (GH-1827)", () => {
       await client.commitItemMutations({ transactionId: "close-only", mutations: rows });
       await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
       expect(await client.commitItemMutations({ transactionId: "close-only", mutations: rows })).toMatchObject({ status: "committed", recovered: true });
+    });
+  });
+
+  it("refuses a resume after a prefix change even when the journal's retained rows were emptied", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const rows: BulkItemMutation[] = [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }];
+      await expect(client.commitItemMutations({ transactionId: "emptied", mutations: rows, onTransition: (event) => {
+        if (event.transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      const journal = JSON.parse(await readFile(journalPath(pmPath, "emptied"), "utf8")) as { recoveryData: { mutations: unknown[] } };
+      journal.recoveryData.mutations = [];
+      await writeFile(journalPath(pmPath, "emptied"), JSON.stringify(journal));
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      // The supplied create row, which the coordinator matches to the journal's step id, decides that the prefix matters.
+      await expect(client.commitItemMutations({ transactionId: "emptied", mutations: rows })).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch" } });
+      await expect(client.get("task-alpha")).rejects.toThrow();
+    });
+  });
+
+  it("lets a rollback close unblock a dependent stored under the fallback spelling of its target", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await expect(client.commitItemMutations({ transactionId: "unblock", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }], onTransition: (event) => {
+        if (event.transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      // A dependent whose id is the spelling pm-alpha resolves to under the prefix the workspace changes to.
+      await client.create({ id: "next-pm-alpha", title: "Dependent", type: "Task", author: "peer" });
+      await client.update("pm-next-pm-alpha", { status: "blocked", blockedBy: "pm-alpha", blockedReason: "waiting", author: "peer" });
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "pm-next-" });
+      expect((await client.itemTransactions.abandon("unblock", { reason: "Re-plan" })).journal.status).toBe("abandoned");
+      expect((await client.get("pm-alpha")).item.status).toBe("closed");
+      expect((await client.get("pm-next-pm-alpha")).item.status).not.toBe("blocked");
+    });
+  });
+
+  it("adopts a fresh batch's canonical item without reading another item's history at the row's exact spelling", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "alpha", title: "Unrelated", type: "Task", author: "peer" });
+      await client.delete("pm-alpha", { force: true, author: "peer" });
+      // The unrelated deleted item's retained history is unreadable (a merge left conflict markers in it).
+      await appendFile(historyPath(pmPath, "pm-alpha"), "<<<<<<< HEAD\n");
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      await client.create({ id: "pm-alpha", title: "Live item", type: "Task", author: "peer" });
+      expect(Object.values((await client.commitItemMutations({ transactionId: "fresh", mutations: [{ op: "create", id: "pm-alpha", options: { title: "Imported", type: "Task" } }] })).results))
+        .toEqual([{ id: "task-pm-alpha", op: "create", disposition: "adopted" }]);
     });
   });
 

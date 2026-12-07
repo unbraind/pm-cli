@@ -874,6 +874,7 @@ describe("SDK bulk item-mutation transactions (GH-613)", () => {
         author: "bulk-agent",
         transactionId: "bulk-idempotent-compensation",
         createCompensation: "close" as const,
+        legacyIdentity: { value: false },
       };
       const missingStep = _testOnlyItemTransaction.buildCreateStep(
         config,

@@ -2346,9 +2346,10 @@ deliberately copies a step's marker (its transaction id and payload-bound step
 id) is indistinguishable from the step's own until creation attribution is
 coordinator-only, tracked by
 [pm-ze28j4](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-ze28j4.toon).
-Every create outcome of a batch committed with this release carries a
-`disposition`; replaying a batch committed before it returns the stored
-results, which have none:
+Every create step this release completes reports a `disposition`. A create
+step that an earlier pm version completed keeps its stored result, which has
+none, whether a replay of a committed batch or a resume of an interrupted
+journal returns it:
 
 | Disposition | Meaning |
 | --- | --- |
@@ -2363,8 +2364,9 @@ not create. `adopt` (the default) accepts it without writing and reports
 occupant found during inspection stops it before any row writes. An occupant
 that another writer creates after inspection refuses that row's create; rows
 the batch already applied are compensated, and their history stays. Either
-way the occupant and its history stay byte-identical and the journal ends
-`compensated`. `previewItemMutations` accepts the same option and
+way the occupant and its history stay byte-identical, and the journal ends
+`compensated` once that rollback succeeds. A row whose rollback cannot prove
+the item is still its own (see below) leaves it `compensating`. `previewItemMutations` accepts the same option and
 `createCompensation`, and the CLI and MCP dry runs pass both through, so a dry
 run refuses what the commit refuses and simulates recovering an interrupted
 journal by its recorded policy. The simulation runs on the disposable staged
@@ -2392,7 +2394,12 @@ this check a retry that omits `createConflict: "refuse"` would adopt the items
 the strict batch refuses. A journal recorded before the controls existed keeps
 resuming by its step ids, and one recorded before the prefix was retained
 resolves its create ids under the current prefix, or under the row's exact
-spelling when that stream opens with the step's own create. Custom adapters get the same check through
+spelling when that stream opens with the step's own create. Only such a
+journal reads the stream at a row's exact spelling. A fresh batch, a batch
+recorded with its prefix, and the retry of a compensated attempt (which starts
+afresh under the current controls and prefix) read only the canonical id.
+Whether the batch has create rows is judged from the rows the call supplies,
+which the coordinator matches to the journal's step ids. Custom adapters get the same check through
 `commitWorkspaceTransaction`'s `assertRecordedRecoveryData(recorded)`, which
 runs under the coordinator lock for every journal except a compensated attempt,
 receives a detached copy of the recorded data, and may be async.

@@ -6,10 +6,10 @@ status: open
 priority: 3
 tags[5]: "area:sdk",attribution,hardening,history,transactions
 created_at: "2026-12-06T20:59:47.251Z"
-updated_at: "2026-12-06T20:59:47.251Z"
+updated_at: "2026-12-07T00:59:08.862Z"
 author: "harness:claude-code"
 estimated_minutes: 180
-acceptance_criteria: "Create and restore history entries written by a coordinator-owned item-batch step carry a structured apply attribution (transaction id and step id) that no public caller option can set; Create ownership (recovered) and re-apply proofs require that attribution, and a genesis whose message alone repeats the marker is treated as another writer's; Message-only history written before the attribution existed is handled conservatively and documented; A spec proves an ordinary create carrying a batch's exact apply marker is refused under createConflict refuse"
+acceptance_criteria: "Create and restore history entries written by a coordinator-owned item-batch step carry a structured apply attribution (transaction id and step id) that no public caller option can set; Create ownership (recovered) and re-apply proofs require that attribution, and a genesis whose message alone repeats the marker is treated as another writer's; Message-only history written before the attribution existed is handled conservatively and documented; A spec proves an ordinary create carrying a batch's exact apply marker is refused under createConflict refuse; Create ownership evidence survives history compaction, either because the compaction baseline keeps the step's apply attribution or because compaction refuses a stream an unfinished item-batch journal still has to judge"
 parent: pm-o2kc
 risk: low
 confidence: high
@@ -19,4 +19,6 @@ dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-eqlsg9,related,"2026-12-06T20:59:47.251Z","harness:claude-code","cli:create:dep",detected
   pm-gh1827,discovered_from,"2026-12-06T20:59:47.251Z","harness:claude-code","cli:create:dep",detected
   pm-gh1829,related,"2026-12-06T20:59:47.251Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-07T00:59:08.862Z","harness:claude-code","CodeRabbit on PR #1831 (verified in src/sdk/history-compact.ts): history-compact replaces the pruned prefix, genesis included, with a history_compact_baseline entry whose message is the compaction's and which carries neither the step marker nor any apply attribution. Compaction takes no transaction lock and reads no item-batch journal. If a batch stops after step_applied and the created item's stream is compacted before the batch resumes or is abandoned, the step no longer recognizes its own create: rollback refuses with transaction_partial_mutation and leaves the journal compensating, and a resume adopts or refuses the item as another writer's. This fails closed (nothing is overwritten), but it strands the batch. The structured attribution this item adds has to survive compaction, or compaction has to defer to the unfinished journal."
 body: ""

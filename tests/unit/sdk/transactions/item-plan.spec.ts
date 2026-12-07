@@ -43,7 +43,8 @@ describe("typed item-batch replay plan (GH-1828)", () => {
         rows: fetched.map((mutation, index) => ({ index, stepId: status!.journal.stepIds[index], outcomeKey: `${index + 1}-${mutation.op}-${mutation.id}`, mutation, state: "pending" })),
       });
       const refetched = [fetched[1]!, fetched[2]!, fetched[0]!];
-      await expect(client.commitItemMutations({ transactionId: "fetch", mutations: refetched })).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch" } });
+      // The recorded controls, so the refusal can only come from the row order.
+      await expect(client.commitItemMutations({ transactionId: "fetch", createCompensation: "delete", createConflict: "refuse", mutations: refetched })).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch" } });
       const match = await client.itemTransactions.match("fetch", refetched);
       expect(match).toEqual({ kind: "reordered", order: [2, 0, 1], mutations: [refetched[2], refetched[0], refetched[1]] });
       expect(match.kind !== "mismatch" && match.mutations[0]).toBe(refetched[2]);
