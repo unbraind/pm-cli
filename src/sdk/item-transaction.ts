@@ -1032,7 +1032,8 @@ function inspectExistingCreateTarget(config: BulkMutationStepConfig, snapshot: C
   // A strict batch refuses another writer's item before judging its closure: reopening it would not make it this step's.
   if (!proof.owned && config.createConflict === "refuse") throw createConflictError(config, snapshot.id, stepId);
   if (snapshot.closedAt !== undefined) assertCreateNotClosedByCompensation(config, snapshot, proof.history);
-  return { state: "applied", result: { id: snapshot.id, op: "create", disposition: proof.owned ? "recovered" : "adopted" } };
+  // The outcome names the stored item's own id: on a case-insensitive filesystem the probe spelling can differ from it.
+  return { state: "applied", result: { id: String(snapshot.document.metadata.id), op: "create", disposition: proof.owned ? "recovered" : "adopted" } };
 }
 
 /** Build the workspace-transaction step for one item creation. */

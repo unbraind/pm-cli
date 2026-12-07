@@ -1,4 +1,4 @@
-import { appendFile, link, readFile, readdir, writeFile } from "node:fs/promises";
+import { appendFile, link, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -36,6 +36,12 @@ async function importItem(pmPath: string, id: string, title: string): Promise<vo
     pmRoot: pmPath, id, itemPath: getItemPath(pmPath, "Task", id, "toon"), document: importedDocument(id, title) as never,
     author: "peer", message: "Import", settings: await readSettings(pmPath), conflictWarningPrefix: "spec_import_lock_conflict",
   })).resolves.toMatchObject({ committed: true });
+}
+
+/** Make `alias` name `target`'s file as a case-insensitive filesystem does, unless this filesystem already does. */
+async function aliasCaseInsensitively(target: string, alias: string): Promise<void> {
+  if (await stat(alias).then(() => true, () => false)) return;
+  await link(target, alias);
 }
 
 /** Run `inject` once, after inspection and before the apply of the row whose step id starts with `prefix`. */
@@ -732,13 +738,27 @@ describe("transaction create ownership (GH-1827)", () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
       await legacyJournal(pmPath, client, "legacy-alias", [{ op: "create", id: "PM-ALPHA", options: { title: "Alpha", type: "Task" } }], "step_applied", { createCompensation: "delete" });
-      // Emulate a case-insensitive filesystem: the written spelling names the same item file and stream.
-      await link(path.join(pmPath, "tasks", "pm-alpha.toon"), path.join(pmPath, "tasks", "PM-ALPHA.toon"));
-      await link(historyPath(pmPath, "pm-alpha"), historyPath(pmPath, "PM-ALPHA"));
+      // The written spelling names the same item file and stream, as on a case-insensitive filesystem.
+      await aliasCaseInsensitively(path.join(pmPath, "tasks", "pm-alpha.toon"), path.join(pmPath, "tasks", "PM-ALPHA.toon"));
+      await aliasCaseInsensitively(historyPath(pmPath, "pm-alpha"), historyPath(pmPath, "PM-ALPHA"));
       expect((await client.itemTransactions.abandon("legacy-alias", { reason: "Re-plan" })).journal.status).toBe("abandoned");
       await expect(readFile(path.join(pmPath, "tasks", "pm-alpha.toon"))).rejects.toMatchObject({ code: "ENOENT" });
       // The compensation delete carries the attribution a later exact retry needs to re-apply it.
       expect((await readHistoryEntries(historyPath(pmPath, "pm-alpha"), "pm-alpha")).at(-1)).toMatchObject({ op: "delete", context: { transaction_compensation: { transaction_id: "legacy-alias" } } });
+    });
+  });
+
+  it("reports the stored item's own id when a legacy row adopts it through a spelling that aliases it", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "alpha", title: "Peer item", type: "Task", author: "peer" });
+      await aliasCaseInsensitively(path.join(pmPath, "tasks", "pm-alpha.toon"), path.join(pmPath, "tasks", "PM-ALPHA.toon"));
+      await aliasCaseInsensitively(historyPath(pmPath, "pm-alpha"), historyPath(pmPath, "PM-ALPHA"));
+      const rows: BulkItemMutation[] = [{ op: "create", id: "PM-ALPHA", options: { title: "Row", type: "Task" } }];
+      await legacyJournal(pmPath, client, "legacy-adopt-alias", rows, "prepared");
+      const preview = await client.previewItemMutations({ transactionId: "legacy-adopt-alias", mutations: rows });
+      expect(preview.records.map((record) => record.id)).toEqual(["pm-alpha"]);
+      expect(Object.values((await client.commitItemMutations({ transactionId: "legacy-adopt-alias", mutations: rows })).results)).toEqual([{ id: "pm-alpha", op: "create", disposition: "adopted" }]);
     });
   });
 
