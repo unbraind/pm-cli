@@ -250,13 +250,23 @@ export function getItemFormatFromPath(itemPath: string): ItemFormat | null {
 
 /** Constrain stream identifiers to a single portable filename before any read or rewrite. */
 export function getHistoryPath(pmRoot: string, id: string): string {
-  if (!/^(?!\.{1,2}$)[^/\\:\0]+$/.test(id)) {
+  if (!isSingleFileItemId(id)) {
     throw new PmCliError(
       "Invalid history item id: expected a single filename.",
       EXIT_CODE.USAGE,
     );
   }
   return path.join(pmRoot, "history", `${id}.jsonl`);
+}
+
+/**
+ * Whether an id names exactly one file in a storage directory: no path
+ * separator, drive or NUL character, and not a relative directory name. This
+ * is the store's rule for ids it already holds, which imports can preserve,
+ * and is wider than the grammar create accepts for a new id.
+ */
+export function isSingleFileItemId(id: string): boolean {
+  return /^(?!\.{1,2}$)[^/\\:\0]+$/.test(id);
 }
 
 /** Implements get lock path for the public runtime surface of this module. */

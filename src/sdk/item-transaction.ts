@@ -23,11 +23,12 @@ import { runWithItemMutationPrecondition, type OwnedTransactionCompensation } fr
 import { activeCoordinatorStep } from "../core/store/transaction-coordinator-scope.js";
 import { hashDocument, hashHistoryStream } from "../core/history/history.js";
 import { historyVersionOffset } from "../core/history/version-address.js";
-import { EXPLICIT_ITEM_ID_PATTERN, normalizeItemId, normalizePrefix, normalizeRawItemId } from "../core/item/id.js";
+import { normalizeItemId, normalizePrefix, normalizeRawItemId } from "../core/item/id.js";
+import { isPlaceholderReferenceToken } from "../core/item/parent-reference-policy.js";
 import { isConfigurationOnlySettingsRead, readSettings } from "../core/store/settings.js";
 import { DEFAULT_RUNTIME_SCHEMA_FILE_PATHS, filePathForSchemaSection, loadRuntimeSchemaFromOptionalFiles, normalizeRuntimeSchemaSettings } from "../core/schema/runtime-schema.js";
 import { validateSettings } from "../core/store/settings-validator.js";
-import { getHistoryPath, resolveWorkspaceRoot } from "../core/store/paths.js";
+import { getHistoryPath, isSingleFileItemId, resolveWorkspaceRoot } from "../core/store/paths.js";
 import { getSessionStatePath } from "../core/session/session-state.js";
 import { PmCliError } from "../core/shared/errors.js";
 import type { HistoryEntry, ItemDocument, ItemTypeDefinition, PmSettings } from "../types/index.js";
@@ -554,7 +555,7 @@ async function prepareRestoreCompensation(
 /** A receipt's recorded storage id, if any; a damaged journal's id never reaches a storage path. */
 function readReceiptTargetId(value: unknown, transactionId: string, stepId: string): string | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== "string" || !EXPLICIT_ITEM_ID_PATTERN.test(value)) throw invalidReceiptError(transactionId, stepId);
+  if (typeof value !== "string" || !isSingleFileItemId(value)) throw invalidReceiptError(transactionId, stepId);
   return value;
 }
 
@@ -793,13 +794,18 @@ function isOwnGenesis(history: readonly HistoryEntry[], applyMarker: string): bo
 
 /**
  * Resolve the identity a create row's explicit id names, as create normalizes
- * it under the batch's recorded prefix. An id create would refuse names no
- * identity: no history is read for it, so a malformed id never reaches a path
- * outside the history directory and create reports its own usage refusal.
+ * it under the batch's recorded prefix. An empty id or a placeholder token,
+ * which create refuses before normalizing, names no identity, and neither does
+ * an id that names no single storage file: no item or history is read for
+ * them, so create reports its own usage refusal. An id the store can hold but
+ * create's grammar refuses for a new item, such as an imported dotted id,
+ * still names the item stored there.
  */
 async function createRowCanonicalId(config: Pick<BulkMutationStepConfig, "pmRoot" | "idPrefix">, id: string): Promise<string | undefined> {
-  const canonical = normalizeItemId(id.trim(), config.idPrefix ?? (await readSettings(config.pmRoot)).id_prefix);
-  return EXPLICIT_ITEM_ID_PATTERN.test(canonical) ? canonical : undefined;
+  const trimmed = id.trim();
+  if (trimmed.length === 0 || isPlaceholderReferenceToken(trimmed)) return undefined;
+  const canonical = normalizeItemId(trimmed, config.idPrefix ?? (await readSettings(config.pmRoot)).id_prefix);
+  return isSingleFileItemId(canonical) ? canonical : undefined;
 }
 
 /**
@@ -813,13 +819,12 @@ async function resolveCreateIdentity(config: BulkMutationStepConfig, rawId: stri
   const id = await createRowCanonicalId(config, rawId);
   const spelled = normalizeRawItemId(rawId);
   // Another stream at the exact spelling is read only for a legacy journal, which could have created there.
-  if (!config.legacyIdentity.value || spelled === id || !EXPLICIT_ITEM_ID_PATTERN.test(spelled)) return { ...(await readCreateHistoryProof(config, id, stepId)), target: id };
+  if (id === undefined || !config.legacyIdentity.value || spelled === id) return { ...(await readCreateHistoryProof(config, id, stepId)), target: id };
   // The store's lookup order: the trimmed row id as written, then the canonical id, then the normalized spelling. A
-  // spelling that is not a well-formed id (uppercase, say) names no storage file and is skipped. An explicit spelling
-  // under a normalized prefix is explicit too, so the canonical id is defined here.
+  // spelling that names no single storage file is skipped; a stored id create would not accept (dotted, uppercase) is not.
   const written = rawId.trim().replace(/^#/u, "");
-  const candidates = [...new Set([written, id!, spelled])].filter((candidate) => EXPLICIT_ITEM_ID_PATTERN.test(candidate));
-  return resolveLegacyCreateIdentity(config, candidates, id!, stepId);
+  const candidates = [...new Set([written, id, spelled])].filter(isSingleFileItemId);
+  return resolveLegacyCreateIdentity(config, candidates, id, stepId);
 }
 
 /**
@@ -855,8 +860,9 @@ async function resolveLegacyCreateIdentity(config: BulkMutationStepConfig, candi
  */
 async function readRecordedCreateTarget(config: BulkMutationStepConfig, rawId: string, stepId: string): ReturnType<typeof readCreateTarget> {
   const first = await readCreateTarget(config, rawId, stepId);
-  // Only an owned item's disposition depends on its recorded state; another writer's is adopted or refused as it is.
-  if (first.snapshot === undefined || !first.proof.owned || isRecordedItemState(first.snapshot, first.proof.history)) return first;
+  // Only an owned item's disposition depends on its recorded state; another writer's is adopted or refused as it is,
+  // unless its history records it as deleted while the store holds it, which no disposition may claim.
+  if (first.snapshot === undefined || !isRecordedDeletedWhileLive(first.proof.history) && (!first.proof.owned || isRecordedItemState(first.snapshot, first.proof.history))) return first;
   return readCreateTarget(config, rawId, stepId);
 }
 
@@ -1017,9 +1023,10 @@ async function reapplyCompensatedCreate(config: BulkMutationStepConfig, id: stri
  * partial write that no disposition may claim.
  */
 function inspectExistingCreateTarget(config: BulkMutationStepConfig, snapshot: CreateTargetSnapshot, proof: CreateHistoryProof, stepId: string): WorkspaceTransactionStepInspection {
-  // The store holds an item its history records as deleted (a re-apply stopped between its item write and its history
-  // append), an item history does not record, or a later write started from such a state: no disposition may claim it.
-  if (proof.owned && (proof.history.at(-1)?.op === "delete" || !isRecordedItemState(snapshot, proof.history))) throw partialMutationError(config, snapshot.id, stepId);
+  // The store holds an item its history records as deleted (a re-apply or a peer's restore stopped between its item
+  // write and its history append), whoever created it; or this step's own item that history does not record, or a
+  // later write started from such a state: no disposition may claim it.
+  if (isRecordedDeletedWhileLive(proof.history) || proof.owned && !isRecordedItemState(snapshot, proof.history)) throw partialMutationError(config, snapshot.id, stepId);
   // A strict batch refuses another writer's item before judging its closure: reopening it would not make it this step's.
   if (!proof.owned && config.createConflict === "refuse") throw createConflictError(config, snapshot.id, stepId);
   if (snapshot.closedAt !== undefined) assertCreateNotClosedByCompensation(config, snapshot, proof.history);
@@ -1096,7 +1103,15 @@ function buildCreateStep(
  * state, so neither is mistaken for an untouched item.
  */
 function isUntouchedForeignItem(snapshot: CreateTargetSnapshot, history: readonly HistoryEntry[], applyMarker: string): boolean {
-  return history[0]?.op === "create" && !history.some((entry) => isOwnApplyEntry(entry, applyMarker)) && isRecordedItemState(snapshot, history);
+  // Another writer's stream starts from no item: a create, or an import of a new item. The canonical verifier checks
+  // the first entry against the empty document and never bridges it, so an import that rewrote a live document fails.
+  const genesis = history[0]?.op;
+  return (genesis === "create" || genesis === "import") && !history.some((entry) => isOwnApplyEntry(entry, applyMarker)) && isRecordedItemState(snapshot, history);
+}
+
+/** Whether an item's history ends in its deletion: read beside a live item, a write stopped before its history append. */
+function isRecordedDeletedWhileLive(history: readonly HistoryEntry[]): boolean {
+  return history.at(-1)?.op === "delete";
 }
 
 /** Prove ownership and recheck the locked record before retiring a transaction-created item. */

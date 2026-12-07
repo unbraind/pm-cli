@@ -1788,8 +1788,12 @@ prior claim when a later step fails. A version-restore receipt records the
 storage id the row changed, and rollback restores exactly that item, refusing
 with `transaction_partial_mutation` a restore the store would resolve to
 another spelling once that id vanished. So a prefix change while the batch
-runs cannot point the rollback at another item. A receipt recorded before the
-id was retained restores the row's id as rollback resolves it. The journal step identity includes a
+runs cannot point the rollback at another item. The recorded id may be any id
+the store holds, including an imported one create would not accept for a new
+item; a damaged journal whose recorded id names no single storage file refuses
+rollback with `transaction_journal_invalid` before any path is built from it.
+A receipt recorded before the id was retained restores the row's id as
+rollback resolves it. The journal step identity includes a
 canonical mutation fingerprint, so reusing a transaction id with changed
 payload fails before new work. A stable
 `transactionId` makes interrupted batches resumable across processes and
@@ -2369,7 +2373,7 @@ by an earlier call or by the interrupted part of the same attempt, reports
 not create. `adopt` (the default) accepts it without writing and reports
 `adopted`. `refuse` stops the batch with `transaction_create_conflict`. An
 occupant found during inspection stops it before any row writes. An occupant
-that another writer creates after inspection refuses that row's create; rows
+that another writer creates or imports after inspection refuses that row's create; rows
 the batch already applied are compensated, and their history stays. Either
 way the occupant and its history stay byte-identical, and the journal ends
 `compensated` once that rollback succeeds. A row whose rollback cannot prove
@@ -2380,7 +2384,14 @@ journal by its recorded policy. The simulation runs on the disposable staged
 copy: the workspace journal stays interrupted until a commit resumes it or
 `abandon` retires it. A create row always judges the identity create will write:
 its id normalized under the `id_prefix` the batch recorded, not whatever the
-raw id resolves to, and the dry run reports the record at that identity. When
+raw id resolves to, and the dry run reports the record at that identity. A row
+id that create refuses before normalizing (empty, or a placeholder token such
+as `none`) names no identity, so the row reaches create and gets its usage
+refusal; an id the store can hold but create would not accept for a new item,
+such as an imported dotted id, still names the item stored there. An item
+whose history ends in its deletion while the store holds it (a write stopped
+before its history append) is refused with `transaction_partial_mutation`
+whoever created it, after a second read. When
 another writer creates and deletes the id between inspection and the create,
 the row refuses with `transaction_create_reserved` under either policy.
 
@@ -2401,7 +2412,9 @@ this check a retry that omits `createConflict: "refuse"` would adopt the items
 the strict batch refuses. A journal recorded before the controls existed keeps
 resuming by its step ids, and one recorded before the prefix was retained
 resolves each create row as the pm version that wrote it located items: the
-row's exact spelling before its canonical id under the current prefix. The
+row's exact spelling as written, then its canonical id under the current
+prefix, then its normalized spelling, skipping a spelling that names no single
+storage file. The
 stream the step's own create opened wins, then a live item (which that
 version recovered or adopted), then the canonical id. Each candidate is read
 on its own, so an unreadable stream at one refuses only when no other
@@ -2418,7 +2431,7 @@ attempt, receives a detached copy of the recorded data and the journal's
 
 Ownership is decided only from positive proof. A started create whose id
 another writer took is left alone during rollback only when that stream opens
-with the other writer's `create`, carries no entry of this step, and ends in
+with the other writer's `create` or an `import` of a new item, carries no entry of this step, and ends in
 the state the item holds; a stream that opens with anything else proves no
 origin, and the rollback fails closed with `transaction_partial_mutation`. The
 same refusal applies whenever history does not record the item's state: the
@@ -2426,7 +2439,8 @@ item differs from the newest entry's state, or an entry starts from a state its
 predecessor did not produce, which is what a later write leaves after a store
 write that landed without its history event. The canonical history verifier
 judges both, so entries recorded under another hash algorithm or item-hash
-epoch still chain. A create row reads the item stored under exactly its
+epoch still chain. It checks the first entry against the empty document, so an
+`import` that rewrote a live document proves no origin. A create row reads the item stored under exactly its
 identity; another item that answers to a fallback spelling of a deleted id
 never stands in for it. Such an item is never reported
 `recovered` and never treated as already rolled back, closed or not.
