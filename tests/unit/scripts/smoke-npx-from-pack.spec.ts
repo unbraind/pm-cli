@@ -15,13 +15,11 @@ beforeEach(() => {
   vi.doMock("cross-spawn", async () => {
     const { execFileSync } = await import("node:child_process");
     return {
-      default: {
-        sync: (command: string, args: string[], options: object) => ({
-          status: 0,
-          stdout: execFileSync(command, args, options),
-          stderr: "",
-        }),
-      },
+      spawnSync: (command: string, args: string[], options: object) => ({
+        status: 0,
+        stdout: execFileSync(command, args, options),
+        stderr: "",
+      }),
     };
   });
 });
@@ -34,14 +32,12 @@ it.each([false, true])(
   async (spawnError) => {
     mockFs();
     vi.doMock("cross-spawn", () => ({
-      default: {
-        sync: () => ({
-          status: 3,
-          error: spawnError ? new Error("process creation failed") : undefined,
-          stdout: "retained stdout",
-          stderr: "retained stderr",
-        }),
-      },
+      spawnSync: () => ({
+        status: 3,
+        error: spawnError ? new Error("process creation failed") : undefined,
+        stdout: "retained stdout",
+        stderr: "retained stderr",
+      }),
     }));
     process.argv = ["node", SCRIPT_ABS];
     await expect(harness.importModule(SCRIPT)).rejects.toMatchObject({
@@ -322,13 +318,11 @@ describe("smoke-npx-from-pack", () => {
     const execFileSync = buildExecFileSync({});
     vi.doMock("node:child_process", () => ({ execFileSync }));
     vi.doMock("cross-spawn", () => ({
-      default: {
-        sync: (command: string, args: string[], options: object) => ({
-          status: 0,
-          stdout: execFileSync(command, args, options),
-          stderr: baseCommand(command) === "bun" && args[0] === "add" ? bunStderr : "",
-        }),
-      },
+      spawnSync: (command: string, args: string[], options: object) => ({
+        status: 0,
+        stdout: execFileSync(command, args, options),
+        stderr: baseCommand(command) === "bun" && args[0] === "add" ? bunStderr : "",
+      }),
     }));
     vi.spyOn(console, "log").mockImplementation(() => {});
     process.argv = ["node", SCRIPT_ABS];
