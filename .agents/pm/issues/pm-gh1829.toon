@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[5]: "area:sdk",compensation,"gh:1829",import,transactions
 created_at: "2026-12-06T18:25:04.006Z"
-updated_at: "2026-12-07T12:53:38.461Z"
+updated_at: "2026-12-07T15:22:01.440Z"
 closed_at: "2026-12-06T20:01:02.704Z"
 completed_at: "2026-12-06T20:01:02.704Z"
 author: "harness:claude-code"
@@ -46,8 +46,8 @@ close_reason: An exact retry re-applies the step's own compensated create; any o
 contract_change:
   api: commitItemMutations exact retry after a delete compensation
   before: "An exact retry of a batch whose create was compensated by delete was refused by create with item_identity_reserved, because the tombstone reserved the id."
-  after: "The exact retry (same transactionId and rows) re-applies the step's own create from its retained history and reports disposition reapplied. It still refuses with transaction_create_reserved, before any write, when another writer's history reserves the id, when the batch has two create rows for the same id (it re-applies only through the first), and when an interrupted compensation removed the item without appending its delete."
-  migrate: "Retry a delete-compensated batch with the same transactionId and rows instead of choosing a successor id. Handle transaction_create_reserved by superseding under a new transaction id with a successor item id, as its next steps name."
+  after: "The exact retry (same transactionId and rows) re-applies the step's own create from its retained history and reports disposition reapplied. It refuses with transaction_create_reserved when another writer's history reserves the id, when the batch has two create rows for the same id (it re-applies only through the first), when an interrupted compensation removed the item without appending its delete, and when the delete compensation was recorded before structured attribution existed (it carries no transaction_compensation). Inspection refuses before any write. A reservation another writer leaves after inspection refuses that row at apply, and the rows the attempt already applied are compensated."
+  migrate: "Retry a delete-compensated batch with the same transactionId and rows instead of choosing a successor id. Handle transaction_create_reserved, including for a delete compensation recorded by an earlier pm version, by superseding under a new transaction id with a successor item id, as its next steps name."
 escape_class: production_defect
 gate_evidence:
   disposition: gate_added

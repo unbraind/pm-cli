@@ -1173,6 +1173,40 @@ async function translateLateCreateRefusal(config: BulkMutationStepConfig, mutati
 }
 
 /**
+ * Re-apply the step's own compensated create. When the re-apply refuses, a
+ * fresh read of the item and its history decides: the step's own item that a
+ * peer restored while the re-apply read its history is live and judged as
+ * inspection judges it (`recovered`), never reported as a reservation of the
+ * id it holds; any other state keeps the re-apply's translated refusal.
+ */
+async function reapplyOwnCreate(config: BulkMutationStepConfig, mutation: BulkItemCreateMutation, id: string, stepId: string): Promise<WorkspaceTransactionJsonValue> {
+  let reapplied: Record<string, unknown>;
+  try {
+    reapplied = await reapplyCompensatedCreate(config, id, stepId);
+  } catch (error: unknown) {
+    const fresh = await readRecordedCreateTarget(config, mutation.id, stepId);
+    if (fresh.proof.owned && fresh.snapshot !== undefined) {
+      const recovered = inspectExistingCreateTarget(config, fresh.snapshot, fresh.proof, stepId).result as WorkspaceTransactionJsonValue;
+      // The item is live again under this step, so later keyed rows must see it.
+      config.uniqueIndex.invalidate();
+      return recovered;
+    }
+    throw await translateLateCreateRefusal(config, mutation, stepId, id, error);
+  }
+  await config.uniqueIndex.recordCreate(reapplied);
+  return { id: String(reapplied.id), op: "create", disposition: "reapplied" };
+}
+
+/**
+ * Under `refuse`, another writer's item that apply's own resolution of a
+ * create row found is refused as inspection refuses it, before create meets
+ * an id it cannot write (an imported dotted id) or the key guard meets it.
+ */
+function assertNoForeignOccupant(config: BulkMutationStepConfig, resolved: { owned: boolean; snapshot?: CreateTargetSnapshot }, stepId: string): void {
+  if (config.createConflict === "refuse" && !resolved.owned && resolved.snapshot !== undefined) throw createConflictError(config, resolved.snapshot.id, stepId);
+}
+
+/**
  * Judge a create row's uniqueness key before it writes. Under `refuse`, a key
  * conflict that another writer's item at the row's own id raised is the create
  * conflict; a different item holding the key still refuses as a key conflict.
@@ -1209,23 +1243,19 @@ function buildCreateStep(
     },
     async apply(): Promise<WorkspaceTransactionJsonValue> {
       await assertBatchIdPrefix(config);
-      const { target: id, owned } = await resolveCreateIdentity(config, mutation.id, stepId);
+      const resolved = await resolveCreateIdentity(config, mutation.id, stepId);
+      const { target: id, owned } = resolved;
       // A re-apply acts on what one read of the target and its history shows: a peer that wrote after the first read is
       // judged by that read, never by the ownership the first read proved.
       const current = owned ? await readRecordedCreateTarget(config, mutation.id, stepId) : undefined;
       // A peer that restored the step's own item after inspection left it live in the same incarnation: it is judged as
       // inspection judges a live item, before any uniqueness guard that would find the item itself.
       if (current?.proof.owned === true && current.snapshot !== undefined) return inspectExistingCreateTarget(config, current.snapshot, current.proof, stepId).result as WorkspaceTransactionJsonValue;
+      assertNoForeignOccupant(config, resolved, stepId);
       await assertCreateKeyFree(config, mutation, stepId, id);
       // Only this step's own creation that is still absent is restored. Any other writer's item, including one a peer
       // created or imported at the id after inspection, reaches create, which refuses it as a late occupant.
-      if (current?.proof.owned === true) {
-        const reapplied = await reapplyCompensatedCreate(config, current.id!, stepId).catch(async (error: unknown) => {
-          throw await translateLateCreateRefusal(config, mutation, stepId, current.id, error);
-        });
-        await config.uniqueIndex.recordCreate(reapplied);
-        return { id: String(reapplied.id), op: "create", disposition: "reapplied" };
-      }
+      if (current?.proof.owned === true) return reapplyOwnCreate(config, mutation, current.id!, stepId);
       let created: Awaited<ReturnType<typeof create>>;
       try {
         created = await create(

@@ -755,32 +755,40 @@ function snapshotDeclaredOptions<T extends object>(options: T, keys: Record<keyo
  */
 function captureSuppliedRows<T>(rows: T): T {
   if (!Array.isArray(rows)) return rows;
-  return rows.map((row: BulkItemMutation) => {
-    let clone: BulkItemMutation;
+  return rows.map((row: unknown) => {
+    // A row that is not an object is the validator's to refuse.
+    if (typeof row !== "object" || row === null) return row;
     try {
-      clone = structuredClone(row);
+      const clone = structuredClone(row) as BulkItemMutation;
+      const supplied = row as BulkItemMutation;
+      if (supplied.op !== "finalize" && clone.op !== "finalize" && supplied.options !== undefined && clone.options !== undefined) transferMutationStdinTokenPolicy(supplied.options, clone.options);
+      return clone;
     } catch {
       return row;
     }
-    if (row.op !== "finalize" && clone.op !== "finalize" && row.options !== undefined && clone.options !== undefined) transferMutationStdinTokenPolicy(row.options, clone.options);
-    return clone;
   }) as T;
 }
 
 /**
  * Item-batch options as supplied at entry: the declared controls and a clone of
- * each row. Options that are not an object, or whose read throws, are left to
- * the call, which refuses or rethrows them as a rejection rather than a
- * synchronous throw.
+ * each row. Options that are not an object are the call's to refuse. A read
+ * that throws propagates, so the caller's rejection carries it: retrying with
+ * the raw object would drop a control its class declares, such as a strict
+ * `createConflict`.
  */
 function captureItemMutationOptions<T extends { mutations: readonly BulkItemMutation[] }>(options: T, keys: Record<keyof T, true>): T {
   if (typeof options !== "object" || options === null) return options;
+  const snapshot = snapshotDeclaredOptions(options, keys);
+  if (snapshot.mutations !== undefined) snapshot.mutations = captureSuppliedRows(snapshot.mutations);
+  return snapshot;
+}
+
+/** Run a call whose entry capture may throw, so the caller always receives a promise that rejects instead. */
+function rejectOnThrow<T>(call: () => Promise<T>): Promise<T> {
   try {
-    const snapshot = snapshotDeclaredOptions(options, keys);
-    if (snapshot.mutations !== undefined) snapshot.mutations = captureSuppliedRows(snapshot.mutations);
-    return snapshot;
-  } catch {
-    return options;
+    return call();
+  } catch (error: unknown) {
+    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
   }
 }
 
@@ -856,15 +864,19 @@ export class PmClient {
   /** Validate a batch in disposable state and return normalized staged records under this host's identity. */
   previewItemMutations(options: Pick<CommitItemMutationsOptions, "transactionId" | "mutations" | "createCompensation" | "createConflict">): Promise<ItemMutationPreviewValidation> {
     // The controls supplied at entry, before the context awaits: a caller that reuses its options object cannot swap them.
-    const supplied = captureItemMutationOptions(options, PREVIEW_ITEM_MUTATION_KEYS);
-    return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).previewItemMutations({ ...supplied, ...identity }), true);
+    return rejectOnThrow(() => {
+      const supplied = captureItemMutationOptions(options, PREVIEW_ITEM_MUTATION_KEYS);
+      return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).previewItemMutations({ ...supplied, ...identity }), true);
+    });
   }
 
   /** Commit or replay a batch using the bound tracker and author, without per-call root overrides. */
   commitItemMutations(options: Omit<CommitItemMutationsOptions, "pmRoot" | "author">): Promise<CommitItemMutationsResult> {
     // As for a preview: the controls, observer and lock values supplied at entry decide the whole batch.
-    const supplied = captureItemMutationOptions(options, COMMIT_ITEM_MUTATION_KEYS);
-    return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).commitItemMutations({ ...supplied, ...identity }));
+    return rejectOnThrow(() => {
+      const supplied = captureItemMutationOptions(options, COMMIT_ITEM_MUTATION_KEYS);
+      return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).commitItemMutations({ ...supplied, ...identity }));
+    });
   }
 
   /**
@@ -884,7 +896,7 @@ export class PmClient {
     const abandon = (transactionId: string, options: Omit<AbandonItemTransactionOptions, "pmRoot" | "author" | "transactionId">) => this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).abandonItemTransaction({ ...options, ...identity, transactionId }));
     return {
       status: transactionId => this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).readItemTransaction(identity.pmRoot, transactionId), true),
-      match: (transactionId, mutations) => {
+      match: (transactionId, mutations) => rejectOnThrow(() => {
         // The candidate rows and their payloads as supplied at entry, before the journal read awaits, as a commit takes them.
         const candidate = Array.isArray(mutations) ? [...mutations] : mutations;
         const supplied = captureSuppliedRows(candidate);
@@ -894,7 +906,7 @@ export class PmClient {
           // The result carries the caller's own rows in the recorded order, as documented.
           return match.kind === "mismatch" ? match : { ...match, mutations: match.order.map(index => candidate[index]!) };
         }, true);
-      },
+      }),
       abandon,
       supersede: (transactionId, newId, options) => abandon(transactionId, { ...options, supersededBy: newId }),
     };

@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[6]: agent-ux,"area:sdk",compensation,"gh:1828",import,transactions
 created_at: "2026-12-06T18:25:08.565Z"
-updated_at: "2026-12-07T10:01:03.740Z"
+updated_at: "2026-12-07T15:22:00.436Z"
 closed_at: "2026-12-06T20:01:03.500Z"
 completed_at: "2026-12-06T20:01:03.500Z"
 author: "harness:claude-code"
@@ -15,8 +15,8 @@ acceptance_criteria: "Item transaction status returns a typed, versioned plan pa
 parent: pm-o2kc
 risk: low
 confidence: high
-resolution: "readItemTransaction, client.itemTransactions.status and abandon or supersede receipts include plan (kind item-mutations, version 1, controls, rows with index, stepId, outcomeKey, mutation and state), withheld for foreign, malformed or non-reproducing recovery data. client.itemTransactions.match and matchItemTransactionPlan return exact, reordered with the caller's rows in recorded order, or mismatch with a reason. Plan parsing and compensation recovery read the retained controls through one reader. Every owned compensation write records transaction_compensation with an empty overridden list when nothing was overridden."
-expected_result: A consumer recovers an interrupted batch's recorded order from a typed plan and tells an SDK compensation from an ordinary write by structured history alone.
+resolution: "readItemTransaction, client.itemTransactions.status and abandon or supersede receipts include plan (kind item-mutations, version 1, controls, rows with index, stepId, outcomeKey, mutation and state), withheld for foreign, malformed or non-reproducing recovery data. client.itemTransactions.match and matchItemTransactionPlan return exact, reordered with the caller's rows in recorded order, or mismatch with a reason. Plan parsing and compensation recovery read the retained controls through one reader. Every owned compensation write bound to immutable history records transaction_compensation with an empty overridden list when nothing was overridden. A restore from a legacy update receipt that records only a timestamp is not history-bound and carries no transaction_compensation, so it is identified by its compensation message alone."
+expected_result: "A consumer recovers an interrupted batch's recorded order from a typed plan and tells an SDK compensation from an ordinary write by structured history alone, except a restore from a legacy timestamp-only update receipt, whose compensation message is the only record."
 actual_result: "item-plan.spec.ts (14 specs) and the type tests pass: reordered and duplicate rows recover their recorded order, row states and mismatch reasons are reported, a legacy journal abandons under adopt, and attribution is present on owned compensations and absent on an ordinary delete."
 dependencies[8]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1597,related,"2026-12-06T18:25:08.565Z","harness:claude-code","cli:create:dep",detected
@@ -50,6 +50,6 @@ close_reason: "Item transaction status exposes a typed versioned plan with an or
 contract_change:
   api: "itemTransactions.status().plan, itemTransactions.match, matchItemTransactionPlan, transaction_compensation history context"
   before: "status() exposed only the journal, whose recoveryData is adapter-owned JSON with opaque step ids, and a compensation's attribution lived only in its history message text."
-  after: "status() returns a versioned typed plan (recorded controls and ordered rows with their state), match reorders a candidate into the recorded order, and owned create and delete compensations and history-bound restores carry structured transaction_compensation context."
-  migrate: "Read status().plan and call itemTransactions.match instead of parsing journal.recoveryData or step ids, and read transaction_compensation from history context instead of parsing compensation messages."
+  after: "status() returns a versioned typed plan (recorded controls and ordered rows with their state), match reorders a candidate into the recorded order, and owned create and delete compensations and history-bound restores carry structured transaction_compensation context. A restore from a legacy update receipt that records only a timestamp carries none."
+  migrate: "Read status().plan and call itemTransactions.match instead of parsing journal.recoveryData or step ids. Read transaction_compensation from history context where it is present, and keep parsing the compensation message as the fallback for a legacy restore without it."
 body: ""

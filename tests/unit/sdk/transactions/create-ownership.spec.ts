@@ -1626,6 +1626,27 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
     });
   });
 
+  it.each(["adopt", "refuse"] as const)("recovers the step's own item a peer restores while the re-apply reads its history, under %s", async (policy) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      await expect(client.commitItemMutations({ ...plan(policy), onTransition: failAt("step_recorded") })).rejects.toThrow("Downstream fault");
+      const reads = await import("../../../../src/core/history/read.js");
+      const read = reads.readHistorySnapshot;
+      let raced = false;
+      // Apply's reads proved the tombstone the step's own; the peer restores the item just before the re-apply's own read.
+      vi.spyOn(reads, "readHistorySnapshot").mockImplementation(async (...args) => {
+        const stack = new Error().stack ?? "";
+        if (!raced && args[1] === "pm-alpha" && stack.includes("reapplyCompensatedCreate") && !stack.includes("runRestore")) { raced = true; await peer.restore("alpha", "1"); }
+        return read(...args);
+      });
+      const committed = await client.commitItemMutations(plan(policy));
+      expect(raced).toBe(true);
+      expect(Object.values(committed.results)).toContainEqual({ id: "pm-alpha", op: "create", disposition: "recovered" });
+      expect((await client.get("alpha")).item.title).toBe("Alpha");
+    });
+  });
+
   it("recovers a peer-restored own item before judging the row's uniqueness key", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -1676,6 +1697,18 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
     });
   });
 
+  it("refuses a strict row's late dotted-id import as a create conflict, as inspection does", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      // create cannot write a dotted id, so only apply's own resolution of the row can find the import.
+      await injectBeforeApply(pmPath, "dotted-occupant", "1-create-", async () => { await importItem(pmPath, "Legacy.1", "Imported"); });
+      await expect(client.commitItemMutations({ transactionId: "dotted-occupant", createConflict: "refuse", mutations: [
+        { op: "create", id: "Legacy.1", options: { title: "Row", type: "Task" } },
+      ] })).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "Legacy.1" } });
+      expect((await client.get("Legacy.1")).item.title).toBe("Imported");
+    });
+  });
+
   it("refuses the re-apply when another writer lands between inspection and apply", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -1713,17 +1746,40 @@ describe("caller options read at entry (GH-1827)", () => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
       let outcomes: Promise<unknown>[] = [];
       expect(() => {
-        outcomes = [client.previewItemMutations(undefined as never), client.commitItemMutations(undefined as never), client.itemTransactions.match("none", undefined as never)]
+        outcomes = [
+          client.previewItemMutations(undefined as never), client.commitItemMutations(undefined as never), client.itemTransactions.match("none", undefined as never),
+          // A row decoded as null is the validator's to refuse, through the returned promise.
+          client.itemTransactions.match("none", [null] as never), client.commitItemMutations({ transactionId: "null-row", mutations: [null] as never }),
+        ]
           .map(call => call.then(() => "resolved", (error: unknown) => error));
       }).not.toThrow();
       for (const outcome of await Promise.all(outcomes)) expect(outcome).toBeInstanceOf(Error);
     });
   });
 
-  it("leaves options it cannot copy to the call, which rejects them as before", async () => {
+  it("rejects a strict policy its options class cannot read, never committing under the default adopt", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
-      // A read that throws at entry is read again by the call, which rejects with the caller's own error.
+      await client.create({ id: "alpha", title: "Peer item", type: "Task", author: "peer" });
+      class UnreadablePolicy {
+        readonly transactionId = "unreadable-policy";
+        readonly mutations: BulkItemMutation[] = [{ op: "create", id: "alpha", options: { title: "Row", type: "Task" } }];
+        get createConflict(): "refuse" { throw new Error("Policy unavailable"); }
+      }
+      await expect(client.previewItemMutations(new UnreadablePolicy())).rejects.toThrow("Policy unavailable");
+      await expect(client.commitItemMutations(new UnreadablePolicy())).rejects.toThrow("Policy unavailable");
+      expect(await client.itemTransactions.status("unreadable-policy")).toBeUndefined();
+      // A read that throws a non-error value still rejects with an Error carrying it.
+      class TextPolicy extends UnreadablePolicy {
+        override get createConflict(): "refuse" { throw "Policy text"; }
+      }
+      await expect(client.commitItemMutations(new TextPolicy())).rejects.toThrow(new Error("Policy text"));
+    });
+  });
+
+  it("rejects options it cannot read with the caller's own error, and leaves rows it cannot copy to the validator", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
       const unreadable = { get transactionId(): string { throw new Error("Unreadable options"); }, mutations: [] };
       await expect(client.commitItemMutations(unreadable as never)).rejects.toThrow("Unreadable options");
       await expect(client.previewItemMutations({ transactionId: "no-rows" } as never)).rejects.toBeInstanceOf(Error);
