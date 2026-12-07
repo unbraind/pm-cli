@@ -153,38 +153,66 @@ export async function locateItem(
   const entries = Object.entries(typeToFolder) as Array<[ItemType, string]>;
   const searchOrder = resolveItemFormatSearchOrder(preferredFormat);
   for (const candidateId of candidateIds) {
-    const matches = new Map<string, LocatedItem>();
-    for (const [type] of entries) {
-      for (const itemFormat of searchOrder) {
-        const itemPath = getItemPath(
-          pmRoot,
+    const match = await locateStorageId(pmRoot, candidateId, entries, searchOrder, typeToFolder);
+    if (match) return match;
+  }
+  return null;
+}
+
+/**
+ * Locate exactly one storage id, without the prefix and spelling fallbacks of
+ * `locateItem`: a missing id is null even when another item answers to one of
+ * its other spellings.
+ */
+export async function locateExactItem(
+  pmRoot: string,
+  id: string,
+  preferredFormat?: ItemFormat,
+  typeToFolder: Record<string, string> = TYPE_TO_FOLDER,
+): Promise<LocatedItem | null> {
+  const entries = Object.entries(typeToFolder) as Array<[ItemType, string]>;
+  return locateStorageId(pmRoot, id, entries, resolveItemFormatSearchOrder(preferredFormat), typeToFolder);
+}
+
+/** Probe one storage id across type folders and formats, refusing an id stored more than once. */
+async function locateStorageId(
+  pmRoot: string,
+  candidateId: string,
+  entries: Array<[ItemType, string]>,
+  searchOrder: readonly ItemFormat[],
+  typeToFolder: Record<string, string>,
+): Promise<LocatedItem | null> {
+  const matches = new Map<string, LocatedItem>();
+  for (const [type] of entries) {
+    for (const itemFormat of searchOrder) {
+      const itemPath = getItemPath(
+        pmRoot,
+        type,
+        candidateId,
+        itemFormat,
+        typeToFolder,
+      );
+      if (await fileExists(itemPath)) {
+        matches.set(itemPath, matches.get(itemPath) ?? {
+          id: candidateId,
           type,
-          candidateId,
-          itemFormat,
-          typeToFolder,
-        );
-        if (await fileExists(itemPath)) {
-          matches.set(itemPath, matches.get(itemPath) ?? {
-            id: candidateId,
-            type,
-            itemPath,
-            item_format: itemFormat,
-          });
-        }
+          itemPath,
+          item_format: itemFormat,
+        });
       }
     }
-    if (matches.size > 1) {
-      const paths = [...matches.keys()].map((itemPath) =>
-        path.relative(pmRoot, itemPath).split(path.sep).join("/"),
-      ).sort();
-      throw new PmCliError(
-        `Item ${candidateId} has ambiguous identity across ${paths.join(", ")}. Preserve both documents and inspect pm ops validate --check-storage-integrity before resolving the collision.`,
-        EXIT_CODE.CONFLICT,
-        { code: "item_identity_ambiguous", item_id: candidateId, paths },
-      );
-    }
-    for (const match of matches.values()) return match;
   }
+  if (matches.size > 1) {
+    const paths = [...matches.keys()].map((itemPath) =>
+      path.relative(pmRoot, itemPath).split(path.sep).join("/"),
+    ).sort();
+    throw new PmCliError(
+      `Item ${candidateId} has ambiguous identity across ${paths.join(", ")}. Preserve both documents and inspect pm ops validate --check-storage-integrity before resolving the collision.`,
+      EXIT_CODE.CONFLICT,
+      { code: "item_identity_ambiguous", item_id: candidateId, paths },
+    );
+  }
+  for (const match of matches.values()) return match;
   return null;
 }
 

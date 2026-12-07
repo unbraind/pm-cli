@@ -42,6 +42,25 @@ function createTestStep(
 }
 
 describe("workspace SDK transactions", () => {
+  it("awaits an async recorded recovery-data check and hands it a detached copy", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    const journal = path.join(pmRoot, "transactions", "sdk", "recorded-check.json");
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      const recoveryData = { kind: "fixture", rows: [3, 1, 2] };
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "recorded-check", author: "agent", recoveryData, steps: [createTestStep("one", state, [])], onTransition: ({ transition }) => {
+        if (transition === "prepared") throw new WorkspaceTransactionInterruptedError("crash");
+      } })).rejects.toThrow("crash");
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "recorded-check", author: "agent", recoveryData, steps: [createTestStep("one", state, [])],
+        assertRecordedRecoveryData: async () => { await Promise.resolve(); throw new Error("Recorded controls differ"); } })).rejects.toThrow("Recorded controls differ");
+      expect(state.value).toBe(0);
+      const committed = await commitWorkspaceTransaction({ pmRoot, transactionId: "recorded-check", author: "agent", recoveryData, steps: [createTestStep("one", state, [])],
+        assertRecordedRecoveryData: (recorded) => { ((recorded as { rows: number[] }).rows).sort(); } });
+      expect(committed.status).toBe("committed");
+      expect(JSON.parse(await readFile(journal, "utf8")).recoveryData).toEqual({ kind: "fixture", rows: [3, 1, 2] });
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
   it("compensates a started partial effect even while inspection still reports pending", async () => {
     const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
     let value = "original";

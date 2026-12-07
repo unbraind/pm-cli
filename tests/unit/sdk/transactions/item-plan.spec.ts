@@ -91,7 +91,9 @@ describe("typed item-batch replay plan (GH-1828)", () => {
       expect(await client.itemTransactions.match("plan", changed)).toEqual({ kind: "mismatch", reason: "different_rows" });
       expect(await client.itemTransactions.match("plan", fetched.slice(0, 2))).toEqual({ kind: "mismatch", reason: "different_rows" });
       expect(await client.itemTransactions.match("unknown", fetched)).toEqual({ kind: "mismatch", reason: "no_plan" });
-      expect(() => matchItemTransactionPlan(undefined, [])).toThrow("at least one mutation");
+      // A refetch that returns no rows is a mismatch, not a usage error.
+      expect(matchItemTransactionPlan(undefined, [])).toEqual({ kind: "mismatch", reason: "no_plan" });
+      expect(await client.itemTransactions.match("plan", [])).toEqual({ kind: "mismatch", reason: "different_rows" });
       await rewriteJournal(pmPath, "plan", (journal) => { delete journal.recoveryData; });
       const legacy = await client.itemTransactions.status("plan");
       expect(legacy?.journal.status).toBe("applying");

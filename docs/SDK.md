@@ -1767,9 +1767,12 @@ bulk sync), `commitItemMutations` wraps the coordinator so callers describe
 the mutations instead of hand-writing a step array. The helper wires the
 crash-consistency contract for you: creates use their resolved stable `id` as
 the idempotency key and are compensated by closing the item (or deleting it
-with `createCompensation: "delete"`). Inspection proves ownership from
+with `createCompensation: "delete"`). Inspection decides ownership from
 immutable history: an existing item counts as the row's own create only when
-its history opens with that transaction step's create, and every create outcome
+its history opens with a create carrying that transaction step's marker (a
+marker match, which a create copying the marker can imitate until
+[pm-ze28j4](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-ze28j4.toon)
+lands), and every create outcome
 reports a `disposition` (see [Create ownership](#item-transaction-create-ownership)). A retry refuses
 with `transaction_create_compensated` while a creation's latest closure belongs
 to compensation, even if its close prose was edited. Review its immutable history
@@ -2363,8 +2366,10 @@ the batch already applied are compensated, and their history stays. Either
 way the occupant and its history stay byte-identical and the journal ends
 `compensated`. `previewItemMutations` accepts the same option and
 `createCompensation`, and the CLI and MCP dry runs pass both through, so a dry
-run refuses what the commit refuses and recovers an interrupted journal by its
-recorded policy. A create row always judges the identity create will write:
+run refuses what the commit refuses and simulates recovering an interrupted
+journal by its recorded policy. The simulation runs on the disposable staged
+copy: the workspace journal stays interrupted until a commit resumes it or
+`abandon` retires it. A create row always judges the identity create will write:
 its id normalized under the `id_prefix` the batch recorded, not whatever the
 raw id resolves to, and the dry run reports the record at that identity. When
 another writer creates and deletes the id between inspection and the create,
@@ -2373,11 +2378,14 @@ the row refuses with `transaction_create_reserved` under either policy.
 The journal records `createConflict`, `createCompensation` and the workspace
 `id_prefix` with its rows. Resuming, compensating or replaying a journal under
 other controls refuses with `transaction_plan_mismatch` before any write; its
-`details` name the `recorded` and `supplied` controls. A changed `id_prefix`
+`details` name the `recorded` and `supplied` controls. In a batch with create
+rows, a changed `id_prefix`
 (spellings that normalize alike, such as `pm-` and `PM`, are the same prefix)
 refuses with the same code and `details` naming the `recorded` and `current`
-prefix, both on resume and when the prefix changes while the batch runs, since
-a create row's id names another item under another prefix. Abandoning locates
+prefix, both on resume and for any create write that runs after the prefix
+changed while the batch runs (a batch whose remaining rows write no create
+finishes under the new prefix), since a create row's id names another item
+under another prefix. Abandoning locates
 created items under the recorded prefix, so an interrupted batch can still be
 rolled back after a prefix change. Step ids name only the rows, so without
 this check a retry that omits `createConflict: "refuse"` would adopt the items
@@ -2386,7 +2394,8 @@ resuming by its step ids, and one recorded before the prefix was retained
 resolves its create ids under the current prefix, or under the row's exact
 spelling when that stream opens with the step's own create. Custom adapters get the same check through
 `commitWorkspaceTransaction`'s `assertRecordedRecoveryData(recorded)`, which
-runs under the coordinator lock for every journal except a compensated attempt.
+runs under the coordinator lock for every journal except a compensated attempt,
+receives a detached copy of the recorded data, and may be async.
 
 Ownership is decided only from positive proof. A started create whose id
 another writer took is left alone during rollback only when that stream opens
@@ -2446,7 +2455,9 @@ that no longer reproduce the journaled step ids, have no `plan`.
 
 A source that returns the same rows in another order on a retry would
 otherwise be refused with `transaction_plan_mismatch`.
-`client.itemTransactions.match(id, mutations)` (or `matchItemTransactionPlan`)
+`client.itemTransactions.match(id, mutations)` (or
+`matchItemTransactionPlan(status, mutations)` with a status read by
+`readItemTransaction`)
 compares a candidate with the retained plan by operation, target and payload
 and returns `exact` or `reordered` with the candidate's own rows in the
 recorded order, ready to commit under the same id, or `mismatch` with

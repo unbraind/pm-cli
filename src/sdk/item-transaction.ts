@@ -18,7 +18,7 @@ import {
 } from "../core/item/parse.js";
 import { EXIT_CODE, PM_REQUIRED_SUBDIRS, SETTINGS_DEFAULTS, SETTINGS_FILENAME } from "../core/shared/constants.js";
 import { resolveItemTypeRegistry } from "../core/item/type-registry.js";
-import { listAllItemMetadataLight, locateItem, readLocatedItem } from "../core/store/item-store.js";
+import { listAllItemMetadataLight, locateExactItem, readLocatedItem } from "../core/store/item-store.js";
 import { runWithItemMutationPrecondition, type OwnedTransactionCompensation } from "../core/store/item-mutation-precondition.js";
 import { activeCoordinatorStep } from "../core/store/transaction-coordinator-scope.js";
 import { hashDocument, hashHistoryStream } from "../core/history/history.js";
@@ -596,7 +596,8 @@ async function readOwnershipHistory(pmRoot: string, id: string): Promise<{ histo
       try {
         // The stream is byte-identical to the proof (never decoded text; a stream absent at proof time has no captured
         // bytes, so the comparison throws), and the locked document is the state its newest entry produced.
-        owned = readFileSync(historyPath).equals(snapshot.raw_bytes!) && hashDocument(document) === snapshot.entries.at(-1)!.after_hash;
+        // The canonical verifier compares the document in the newest entry's hash algorithm and item-hash epoch.
+        owned = readFileSync(historyPath).equals(snapshot.raw_bytes!) && verifyHistoryEntries(snapshot.entries, document).ok;
       } catch (cause: unknown) {
         // An unreadable or vanished stream is the same typed refusal, keeping the filesystem error as its cause.
         throw Object.assign(refusal(), { cause });
@@ -724,8 +725,8 @@ interface CreateTargetSnapshot extends LocatedItemSnapshot {
 async function readExactItemSnapshot(pmRoot: string, id: string): Promise<CreateTargetSnapshot | undefined> {
   const settings = await readSettings(pmRoot);
   const typeToFolder = resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()).type_to_folder;
-  const located = await locateItem(pmRoot, id, settings.id_prefix, settings.item_format, typeToFolder);
-  if (located?.id !== id) return undefined;
+  const located = await locateExactItem(pmRoot, id, settings.item_format, typeToFolder);
+  if (located === null) return undefined;
   const { document } = await readLocatedItem(located, { schema: settings.schema });
   const metadata = document.metadata as ItemDocument["metadata"] & { claim_principal?: string };
   return { id, itemHash: hashDocument(document), closedAt: metadata.closed_at, updatedAt: metadata.updated_at, assignee: metadata.assignee, claimPrincipal: metadata.claim_principal, document };
@@ -951,10 +952,10 @@ function inspectExistingCreateTarget(config: BulkMutationStepConfig, snapshot: C
   // The store holds an item its history records as deleted (a re-apply stopped between its item write and its history
   // append), an item history does not record, or a later write started from such a state: no disposition may claim it.
   if (proof.owned && (proof.history.at(-1)?.op === "delete" || !isRecordedItemState(snapshot, proof.history))) throw partialMutationError(config, snapshot.id, stepId);
+  // A strict batch refuses another writer's item before judging its closure: reopening it would not make it this step's.
+  if (!proof.owned && config.createConflict === "refuse") throw createConflictError(config, snapshot.id, stepId);
   if (snapshot.closedAt !== undefined) assertCreateNotClosedByCompensation(config, snapshot, proof.history);
-  if (proof.owned) return { state: "applied", result: { id: snapshot.id, op: "create", disposition: "recovered" } };
-  if (config.createConflict === "refuse") throw createConflictError(config, snapshot.id, stepId);
-  return { state: "applied", result: { id: snapshot.id, op: "create", disposition: "adopted" } };
+  return { state: "applied", result: { id: snapshot.id, op: "create", disposition: proof.owned ? "recovered" : "adopted" } };
 }
 
 /** Build the workspace-transaction step for one item creation. */
@@ -1780,8 +1781,10 @@ function assertRecordedItemControls(
   if (recorded === undefined) return;
   const controls = readItemRecoveryData(recorded);
   if (controls?.createConflict === supplied.createConflict && controls.createCompensation === supplied.createCompensation) {
-    // A journal recorded before the prefix was retained resolves under the current one, as it always did.
+    // A journal recorded before the prefix was retained resolves under the current one, as it always did, and
+    // a batch without create rows names every target by an id the prefix does not rewrite.
     if (controls.idPrefix === undefined || normalizePrefix(controls.idPrefix) === supplied.idPrefix) return;
+    if (!controls.mutations.some((row) => (row as { op?: unknown } | null)?.op === "create")) return;
     throw idPrefixChangedError(transactionId, controls.idPrefix, supplied.idPrefix);
   }
   const recordedControls = controls === undefined ? null : { createCompensation: controls.createCompensation, createConflict: controls.createConflict };
@@ -2001,11 +2004,14 @@ export async function readItemTransaction(pmRoot: string, transactionId: string)
  * order (GH-1828). A source that returns the same rows in another order on a
  * retry gets `reordered` with its own rows in the recorded order, ready to
  * commit under the same transaction id; changed, added or removed rows, or a
- * journal without a typed plan, are a `mismatch`. The candidate is validated
- * like a commit's batch, and nothing is written.
+ * journal without a typed plan, are a `mismatch`, and so is a candidate with
+ * no rows. A non-empty candidate is validated like a commit's batch, and
+ * nothing is written.
  */
 export function matchItemTransactionPlan(status: ItemTransactionStatus | undefined, mutations: readonly BulkItemMutation[]): ItemTransactionPlanMatch {
   const candidate = [...mutations];
+  // A source that returns no rows names no plan row; only a non-empty candidate is validated like a batch.
+  if (candidate.length === 0) return matchPlanRows(status?.plan, [], []);
   return matchPlanRows(status?.plan, snapshotBulkMutations(candidate), candidate);
 }
 

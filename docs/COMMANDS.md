@@ -861,8 +861,10 @@ replay of a batch committed before dispositions existed, which returns its
 stored results unchanged;
 `--create-conflict refuse` stops the batch with `transaction_create_conflict`
 instead of adopting an existing item this batch did not create, and `--dry-run`
-previews the same refusal and recovers an interrupted journal under the
-recorded `--create-compensation`. A journal records both controls: resuming or
+previews the same refusal and simulates recovering an interrupted journal under
+the recorded `--create-compensation` on its disposable staged copy (the
+workspace journal stays interrupted until a commit resumes it or it is
+abandoned). A journal records both controls: resuming or
 replaying it with other values refuses with `transaction_plan_mismatch`, so
 repeat `--create-conflict` and `--create-compensation` with the recorded values.
 The equivalent MCP surface is `pm_mutate`.

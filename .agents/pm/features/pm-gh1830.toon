@@ -1,15 +1,15 @@
 id: pm-gh1830
 title: "GH-1830: the SDK has no workspace-bound, budgeted exact history snapshot for a selected stream, so a consumer reading one entry still materializes the whole raw stream"
-description: "Reported in GH-1830 by the pm-web consumer (pm-web#380). The public history readers take a filesystem path (readHistorySnapshot(path, id), readHistoryEntries(path, id) in src/core/history/read.ts), accept no byte or event ceiling, and return the whole raw byte array, decoded text and parsed records: a 10,001-entry synthetic stream yields 10,911,091 source bytes to a caller that wants one row or would refuse at 10,000 events. PmClient exposes no history read bound to its workspace, so a consumer must know the tracker layout and open files itself. Producer paging for backward display traversal is pm-gh1679; the native backend ports and conformance are pm-dukrxcnriykr and pm-9kbcf0zm4dg4."
+description: "Reported in GH-1830 by the pm-web consumer (pm-web#380). The public history readers take a filesystem path and accept no byte or event ceiling: readHistorySnapshot(path, id) in src/core/history/read.ts returns the whole raw byte array, decoded text and parsed records, and readHistoryEntries(path, id) in src/sdk/history-read.ts materializes that same full snapshot but returns only the parsed records. A 10,001-entry synthetic stream yields 10,911,091 source bytes to a caller that wants one row or would refuse at 10,000 events. PmClient exposes no history read bound to its workspace, so a consumer must know the tracker layout and open files itself. Producer paging for backward display traversal is pm-gh1679; the native backend ports and conformance are pm-dukrxcnriykr and pm-9kbcf0zm4dg4."
 type: Feature
 status: open
 priority: 2
 tags[6]: "area:sdk",budgets,"gh:1830",history,pm-web,scale
 created_at: "2026-12-06T19:37:51.617Z"
-updated_at: "2026-12-06T19:38:06.705Z"
+updated_at: "2026-12-07T00:39:14.969Z"
 author: "harness:claude-code"
 estimated_minutes: 300
-acceptance_criteria: "A read-only operation on the host-bound client returns an exact history snapshot or window for one selected stream or a bounded selected set without the caller naming a filesystem path; Total byte and event budgets are judged before authoritative data is materialized, and an over-budget stream yields a typed refusal or a receipt reporting the source work actually done; The result keeps physical versions, complete entries for prefix hashing, a stable high-water mark, and explicit missing, retained and rewritten boundaries; A refusal advances no consumer cursor and never creates or repairs an absent stream; Specs cover a concurrent append, a rewritten or lost prefix, an absent stream and an oversized stream, with a measurement that separates retained output from bytes scanned or materialized"
+acceptance_criteria: "A read-only operation on the host-bound client returns an exact history snapshot or window for one selected stream or a bounded selected set without the caller naming a filesystem path; The result keeps physical versions, complete entries for prefix hashing, a stable high-water mark, and explicit missing, retained and rewritten boundaries; A refusal advances no consumer cursor and never creates or repairs an absent stream; Specs cover a concurrent append, a rewritten or lost prefix, an absent stream and an oversized stream, with a measurement that separates retained output from bytes scanned or materialized; Total byte and event budgets are judged before authoritative data is materialized, and an over-budget stream is refused with a typed refusal before its records are read into memory, the refusal reporting the bytes and events inspected to reach that decision"
 parent: pm-9rgaal
 risk: medium
 confidence: medium

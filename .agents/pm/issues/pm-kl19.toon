@@ -6,10 +6,10 @@ status: open
 priority: 2
 tags[6]: "area:history","area:schema","area:sdk",gh-issue,migration,workspace
 created_at: "2026-07-13T22:19:48.147Z"
-updated_at: "2026-07-26T05:57:26.338Z"
+updated_at: "2026-12-07T00:40:05.182Z"
 author: codex-root
 estimated_minutes: 480
-acceptance_criteria: "SDK exposes typed plan/apply/verify primitives and CLI is a thin adapter; dry-run lists every id and reference rewrite with collision detection; apply is locked, resumable, crash-safe, and fully audited; history verification and every parent, blocker, dependency, plan link, cursor, and derived index remain consistent; packed temp-workspace tests cover collisions, partial failure, resume, custom prefixes, closed history, and rollback guidance"
+acceptance_criteria: "SDK exposes typed plan/apply/verify primitives and CLI is a thin adapter; dry-run lists every id and reference rewrite with collision detection; apply is locked, resumable, crash-safe, and fully audited; history verification and every parent, blocker, dependency, plan link, cursor, and derived index remain consistent; packed temp-workspace tests cover collisions, partial failure, resume, custom prefixes, closed history, and rollback guidance; A prefix change is fenced against in-flight item writes, so a write that resolved its id under the previous prefix refuses instead of landing on another spelling under the new one"
 parent: pm-8jdc
 risk: high
 confidence: medium
@@ -20,12 +20,13 @@ expected_result: "A dry-run-first SDK and CLI migration plans and applies an ato
 actual_result: Changing id_prefix for an established workspace requires error-prone direct tracker file edits that can break history hashes and leave stale references.
 component: workspace identity schema and migration engine
 customer_impact: "Long-lived or federated projects cannot safely rename their identity namespace, blocking reorganization, imports, mergers, and VCS-like workflows."
-dependencies[5]{id,kind,created_at,author,source_kind}:
-  pm-3mna,related,"2026-07-13T22:19:48.147Z",null,null
-  pm-4a7m,related,"2026-07-13T22:19:48.147Z",null,null
-  pm-96h7,related,"2026-07-13T22:19:48.147Z",null,null
-  pm-hib1,related,"2026-07-13T22:19:48.147Z",null,null
-  pm-8jdc,implements,"2026-07-26T05:57:26.062Z",null,null
-comments[1]{created_at,author,text}:
+dependencies[5]{id,kind,created_at}:
+  pm-3mna,related,"2026-07-13T22:19:48.147Z"
+  pm-4a7m,related,"2026-07-13T22:19:48.147Z"
+  pm-96h7,related,"2026-07-13T22:19:48.147Z"
+  pm-hib1,related,"2026-07-13T22:19:48.147Z"
+  pm-8jdc,implements,"2026-07-26T05:57:26.062Z"
+comments[2]{created_at,author,text}:
   "2026-07-13T22:19:48.147Z",codex-root,"Duplicate check 2026-07-14: all-status searches for GH-548, id_prefix rename, workspace prefix migration, and prefix reference rewrite found no canonical item. GitHub issue #548 is canonical external evidence; this item is deliberately left open and unclaimed."
+  "2026-12-07T00:40:05.182Z","harness:claude-code","PR #1831 (item-batch create ownership) deferred this race here. The batch binds each create and rollback write to the identity it proved, and refuses a write the store would resolve to the fallback spelling under the current prefix. Both the wrapper and the store read id_prefix from settings.json without a lock held against settings writes. A prefix change landing between those two reads (pm- to task-) lets the store resolve the row to a task-pm-<id> document that neither guard covers. Fixing it here means a settings fence every item write takes (or an id resolution done once under the item lock), not another per-call check: per-call checks only move the window."
 body: "GitHub: https://github.com/unbraind/pm-cli/issues/548\n\nThis is backlog tracking only in the current immutable-history/read implementation lane. It belongs to the existing schema-evolution program rather than a new migration subsystem."

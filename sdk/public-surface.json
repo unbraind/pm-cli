@@ -3727,6 +3727,13 @@
       ],
       "package_version": "2026.12.6",
       "reason": "Additive optional idPrefix on ItemTransactionPlan and createCompensation on the bound PmClient.previewItemMutations (PR #1831 review round three)"
+    },
+    {
+      "changes": [
+        "signature ./sdk:CommitWorkspaceTransactionOptions"
+      ],
+      "package_version": "2026.12.6",
+      "reason": "assertRecordedRecoveryData may return a promise, which the coordinator awaits (PR #1831 review round seven); widening a callback's return type accepts every existing callback"
     }
   ],
   "entrypoints": {
@@ -6671,7 +6678,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "CommitWorkspaceTransactionOptions",
-          "signature": "export interface CommitWorkspaceTransactionOptions { pmRoot: string; transactionId: string; author: string; steps: readonly WorkspaceTransactionStep[]; recoveryData?: WorkspaceTransactionJsonValue; assertRecordedRecoveryData?(recorded: WorkspaceTransactionJsonValue | undefined): void; lockTtlSeconds?: number; lockWaitMs?: number; onTransition?(context: WorkspaceTransactionTransitionContext): void | Promise<void>; }"
+          "signature": "export interface CommitWorkspaceTransactionOptions { pmRoot: string; transactionId: string; author: string; steps: readonly WorkspaceTransactionStep[]; recoveryData?: WorkspaceTransactionJsonValue; assertRecordedRecoveryData?(recorded: WorkspaceTransactionJsonValue | undefined): void | Promise<void>; lockTtlSeconds?: number; lockWaitMs?: number; onTransition?(context: WorkspaceTransactionTransitionContext): void | Promise<void>; }"
         },
         {
           "classification": "advanced_export",

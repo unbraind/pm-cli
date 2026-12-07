@@ -382,6 +382,67 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("abandons a create whose deleted item's fallback spelling is stored ambiguously", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await expect(client.commitItemMutations({ transactionId: "ambiguous-fallback", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }], onTransition: (event) => {
+        if (event.transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      await client.delete("pm-alpha", { force: true, author: "peer" });
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      await client.create({ id: "pm-alpha", title: "Unrelated item", type: "Task", author: "peer" });
+      // The unrelated identity is stored twice, which a fallback lookup refuses as ambiguous.
+      await writeFile(path.join(pmPath, "tasks", "task-pm-alpha.md"), "duplicate");
+      expect((await client.itemTransactions.abandon("ambiguous-fallback", { reason: "Re-plan" })).journal.status).toBe("abandoned");
+    });
+  });
+
+  it("re-applies a create whose own compensation delete was recorded under another hash algorithm", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const store = await import("../../../../src/core/store/item-store.js");
+      const hashing = await import("../../../../src/core/history/history.js");
+      const { verifyHistoryEntries } = await import("../../../../src/sdk/history-read.js");
+      const batch = { transactionId: "sha512-delete", createCompensation: "delete" as const, mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] satisfies BulkItemMutation[] };
+      let created: Awaited<ReturnType<typeof store.readLocatedItem>>["document"] | undefined;
+      await expect(client.commitItemMutations({ ...batch, onTransition: async (event) => {
+        if (event.transition === "step_applied") created = (await store.readLocatedItem((await store.locateItem(pmPath, "pm-alpha"))!)).document;
+        if (event.transition === "step_recorded") throw new Error("Downstream fault");
+      } })).rejects.toThrow("Downstream fault");
+      const entries = (await readFile(historyPath(pmPath, "pm-alpha"), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(entries.map((entry) => entry.op)).toEqual(["create", "delete"]);
+      // The compensation delete as a writer recording SHA-512 digests stores it.
+      const version = (entries[1]!.item_hash_version ?? 3) as 3;
+      const { record_hash: _recordHash, record_hash_version: _recordVersion, ...deletion } = entries[1]!;
+      entries[1] = hashing.sealHistoryRecord({ ...deletion, hash_algorithm: "sha512", before_hash: hashing.hashDocumentForVersion(created!, version, "sha512"), after_hash: hashing.hashDocumentForVersion({ metadata: {}, body: "" } as never, version, "sha512") } as never) as unknown as Record<string, unknown>;
+      await writeFile(historyPath(pmPath, "pm-alpha"), `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+      expect(verifyHistoryEntries(entries as never).ok).toBe(true);
+      expect(Object.values((await client.commitItemMutations(batch)).results)).toEqual([{ id: "pm-alpha", op: "create", disposition: "reapplied" }]);
+      expect((await client.get("alpha")).item.title).toBe("Alpha");
+    });
+  });
+
+  it("refuses another step's compensation-closed item with the strict conflict, not the reopen advice", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await expect(client.commitItemMutations({ transactionId: "replanned", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }], onTransition: failAt("step_recorded") })).rejects.toThrow("Downstream fault");
+      expect((await client.get("alpha")).item.status).toBe("closed");
+      await expect(client.commitItemMutations({ transactionId: "replanned", createConflict: "refuse", mutations: [{ op: "create", id: "alpha", options: { title: "Changed title", type: "Task" } }] }))
+        .rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-alpha" } });
+    });
+  });
+
+  it("replays a committed batch without create rows after the workspace prefix changes", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "alpha", title: "Alpha", type: "Task" });
+      const rows: BulkItemMutation[] = [{ op: "close", id: "pm-alpha", reason: "Done" }];
+      await client.commitItemMutations({ transactionId: "close-only", mutations: rows });
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      expect(await client.commitItemMutations({ transactionId: "close-only", mutations: rows })).toMatchObject({ status: "committed", recovered: true });
+    });
+  });
+
   it("refuses to recover an owned create whose item history does not record", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -414,6 +475,13 @@ describe("transaction create ownership (GH-1827)", () => {
         { op: "create", id: "chained", options: { title: "Imported", type: "Task" } },
       ] })).rejects.toThrow(/compensation failed/u);
       expect((await readItemTransaction(pmPath, "broken-chain"))?.journal.status).toBe("compensating");
+      const peerHistory = await readFile(historyPath(pmPath, "pm-chained"), "utf8");
+      // Resuming the same plan reopens the compensating journal and still refuses the unresolved row.
+      await expect(commitItemMutations({ pmRoot: pmPath, transactionId: "broken-chain", author: "importer", mutations: [
+        { op: "create", id: "chained", options: { title: "Imported", type: "Task" } },
+      ] })).rejects.toThrow();
+      expect((await readItemTransaction(pmPath, "broken-chain"))?.journal.status).toBe("compensating");
+      expect(await readFile(historyPath(pmPath, "pm-chained"), "utf8")).toBe(peerHistory);
       expect((await client.get("chained")).item.title).toBe("Recorded peer edit");
     });
   });
