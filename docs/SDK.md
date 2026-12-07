@@ -2351,16 +2351,18 @@ deliberately copies a step's marker (its transaction id and payload-bound step
 id) is indistinguishable from the step's own until creation attribution is
 coordinator-only, tracked by
 [pm-ze28j4](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-ze28j4.toon).
-Every create step this release completes reports a `disposition`. A create
-step that an earlier pm version completed keeps its stored result, which has
-none, whether a replay of a committed batch or a resume of an interrupted
-journal returns it:
+Every create outcome carries a `disposition`, except in a replay of a batch
+committed before dispositions existed, which returns its stored results
+unchanged. A resume re-inspects every row of the interrupted journal, so each
+create result reports what that call found: a create written before the call,
+by an earlier call or by the interrupted part of the same attempt, reports
+`recovered`, whatever it reported then:
 
 | Disposition | Meaning |
 | --- | --- |
 | `applied` | This attempt created the item. |
 | `reapplied` | This attempt restored the step's own creation after its delete compensation. |
-| `recovered` | The stream's first entry is a create carrying this step's apply marker, written before this attempt. |
+| `recovered` | The stream's first entry is a create carrying this step's apply marker, written before this call. |
 | `adopted` | An existing item that no history ties to the step was accepted (`createConflict: "adopt"`). |
 
 `createConflict` decides what a create row does with an existing item it did

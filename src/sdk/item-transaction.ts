@@ -413,7 +413,7 @@ export interface BulkItemMutationOutcome {
   id: string;
   /** Operation the batch applied for this item. */
   op: BulkItemMutation["op"];
-  /** Create rows only; absent on other operations and on create steps a pm version without dispositions completed, whose stored results a replay or resume returns unchanged. */
+  /** Create rows only; absent on other operations and in a replay of a batch committed before dispositions existed. A resume re-inspects every row and reports what it found. */
   disposition?: BulkItemCreateDisposition;
 }
 
@@ -551,6 +551,26 @@ async function prepareRestoreCompensation(
 }
 
 /** Preserve recovery data instead of overwriting changes whose ownership cannot be proved. */
+/** A receipt's recorded storage id, if any; a damaged journal's id never reaches a storage path. */
+function readReceiptTargetId(value: unknown, transactionId: string, stepId: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || !EXPLICIT_ITEM_ID_PATTERN.test(value)) throw invalidReceiptError(transactionId, stepId);
+  return value;
+}
+
+/** Refuse a compensation receipt whose recorded storage id names no single item, as corrupt journal data. */
+function invalidReceiptError(transactionId: string, stepId: string): PmCliError {
+  return new PmCliError(`Workspace transaction ${transactionId} journal is invalid (step ${stepId} compensation receipt names no valid item id)`, EXIT_CODE.CONFLICT, {
+    code: "transaction_journal_invalid",
+    required: "A valid durable journal is required before transaction recovery can continue.",
+    why: "The receipt's recorded storage id is not a well-formed item id, so it cannot name the item this step changed, and rollback never probes storage paths with it.",
+    nextSteps: [
+      "Preserve the journal and inspect its integrity or restore a verified backup before retrying.",
+      "Do not switch to a new transaction id to bypass an unreadable journal; previously applied work may remain.",
+    ],
+  });
+}
+
 function partialMutationError(config: { transactionId: string }, itemId: string, stepId: string): PmCliError {
   return new PmCliError(`Transaction ${config.transactionId} cannot safely compensate incomplete step ${stepId}; review item ${itemId} history before recovery.`, EXIT_CODE.CONFLICT, {
     code: "transaction_partial_mutation", item_id: itemId,
@@ -651,7 +671,7 @@ async function compensateByRestore(
   }
   const target = receipt.target_updated_at;
   // A receipt that recorded the storage id restores exactly that item; an older receipt resolves the row id as it did.
-  const recordedId = typeof receipt.target_id === "string" ? receipt.target_id : undefined;
+  const recordedId = readReceiptTargetId(receipt.target_id, config.transactionId, stepId);
   const current = recordedId === undefined ? await readItemSnapshot(config.pmRoot, itemId) : await readExactItemSnapshot(config.pmRoot, recordedId);
   if (current === undefined) return;
   const { history, assertOwnedUnderLock } = await readOwnershipHistory(config.pmRoot, current.id);
@@ -794,8 +814,12 @@ async function resolveCreateIdentity(config: BulkMutationStepConfig, rawId: stri
   const spelled = normalizeRawItemId(rawId);
   // Another stream at the exact spelling is read only for a legacy journal, which could have created there.
   if (!config.legacyIdentity.value || spelled === id || !EXPLICIT_ITEM_ID_PATTERN.test(spelled)) return { ...(await readCreateHistoryProof(config, id, stepId)), target: id };
-  // An explicit spelling under a normalized prefix is explicit too, so the canonical id is defined here.
-  return resolveLegacyCreateIdentity(config, [spelled, id!], stepId);
+  // The store's lookup order: the trimmed row id as written, then the canonical id, then the normalized spelling. A
+  // spelling that is not a well-formed id (uppercase, say) names no storage file and is skipped. An explicit spelling
+  // under a normalized prefix is explicit too, so the canonical id is defined here.
+  const written = rawId.trim().replace(/^#/u, "");
+  const candidates = [...new Set([written, id!, spelled])].filter((candidate) => EXPLICIT_ITEM_ID_PATTERN.test(candidate));
+  return resolveLegacyCreateIdentity(config, candidates, id!, stepId);
 }
 
 /**
@@ -807,17 +831,18 @@ async function resolveCreateIdentity(config: BulkMutationStepConfig, rawId: stri
  * one blocks nothing when another proves the step's create, and an unreadable
  * candidate that nothing else outranks refuses instead of being skipped.
  */
-async function resolveLegacyCreateIdentity(config: BulkMutationStepConfig, candidates: readonly [string, string], stepId: string): Promise<CreateHistoryProof & { target: string }> {
+async function resolveLegacyCreateIdentity(config: BulkMutationStepConfig, candidates: readonly string[], canonical: string, stepId: string): Promise<CreateHistoryProof & { target: string }> {
   const probes: Array<{ target: string; live: boolean; proof?: CreateHistoryProof; error?: unknown }> = [];
   for (const target of candidates) {
-    const live = await readExactItemSnapshot(config.pmRoot, target) !== undefined;
     try {
+      const live = await readExactItemSnapshot(config.pmRoot, target) !== undefined;
       probes.push({ target, live, proof: await readCreateHistoryProof(config, target, stepId) });
     } catch (error) {
-      probes.push({ target, live, error });
+      probes.push({ target, live: false, error });
     }
   }
-  const chosen = probes.find((probe) => probe.proof?.owned) ?? probes.find((probe) => probe.live) ?? probes.find((probe) => probe.proof === undefined) ?? probes[1]!;
+  // An unreadable candidate refuses only where lookup order reaches it before any live item.
+  const chosen = probes.find((probe) => probe.proof?.owned) ?? probes.find((probe) => probe.live || probe.proof === undefined) ?? probes.find((probe) => probe.target === canonical)!;
   if (chosen.proof === undefined) throw chosen.error;
   return { ...chosen.proof, target: chosen.target };
 }

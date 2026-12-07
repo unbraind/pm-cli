@@ -856,9 +856,10 @@ edits change a derived id; pass the original id explicitly to replay them when
 the resolved plan is unchanged. `--create-compensation close|delete`,
 `--create-conflict adopt|refuse`, `--lock-ttl-seconds`, and `--lock-wait-ms`
 expose the transaction safety controls. Each create row's result reports a
-`disposition` (`applied`, `reapplied`, `recovered` or `adopted`), except a
-create step that a pm version without dispositions completed: a replay or a
-resume of that journal returns the step's stored result unchanged;
+`disposition` (`applied`, `reapplied`, `recovered` or `adopted`), except in a
+replay of a batch committed before dispositions existed, which returns its
+stored results unchanged (a resume re-inspects every row, so its create
+results report what that call found);
 `--create-conflict refuse` stops the batch with `transaction_create_conflict`
 instead of adopting an existing item this batch did not create, and `--dry-run`
 previews the same refusal and simulates recovering an interrupted journal under

@@ -605,6 +605,49 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("refuses a rollback receipt whose recorded storage id is not a well-formed item id", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "target", title: "Original", type: "Task" });
+      for (const [transactionId, damaged] of [["path-id", "../escape"], ["number-id", 7]] as const) {
+        await expect(client.commitItemMutations({ transactionId, mutations: [{ op: "update", id: "target", options: { title: `Imported ${transactionId}` } }], onTransition: (event) => {
+          if (event.transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash");
+        } })).rejects.toThrow("Crash");
+        const journal = JSON.parse(await readFile(journalPath(pmPath, transactionId), "utf8")) as { compensationData: Record<string, Record<string, unknown>> };
+        for (const receipt of Object.values(journal.compensationData)) receipt.target_id = damaged;
+        await writeFile(journalPath(pmPath, transactionId), JSON.stringify(journal));
+        await expect(client.itemTransactions.abandon(transactionId, { reason: "Re-plan" })).rejects.toMatchObject({ context: { code: "transaction_journal_invalid" } });
+        expect((await readItemTransaction(pmPath, transactionId))?.journal.status).toBe("compensating");
+        await client.update("target", { title: "Original" });
+      }
+    });
+  });
+
+  it("resolves a legacy mixed-case create row in the store's lookup order", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "alpha", title: "Old prefix item", type: "Task", author: "peer" });
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      await client.create({ id: "pm-alpha", title: "Canonical item", type: "Task", author: "peer" });
+      const rows: BulkItemMutation[] = [{ op: "create", id: "PM-ALPHA", options: { title: "Imported", type: "Task" } }];
+      await legacyJournal(pmPath, client, "legacy-case", rows, "prepared");
+      // The written spelling is not a storage id, so the canonical id comes before the lowercase spelling, as the store looks.
+      expect(Object.values((await client.commitItemMutations({ transactionId: "legacy-case", mutations: rows })).results)).toEqual([{ id: "task-pm-alpha", op: "create", disposition: "adopted" }]);
+    });
+  });
+
+  it("rolls back a legacy journal's own create although the canonical id is stored ambiguously", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await legacyJournal(pmPath, client, "legacy-ambiguous", [{ op: "create", id: "pm-alpha", options: { title: "Alpha", type: "Task" } }], "step_applied");
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      await client.create({ id: "pm-alpha", title: "Unrelated", type: "Task", author: "peer" });
+      await writeFile(path.join(pmPath, "tasks", "task-pm-alpha.md"), "duplicate");
+      expect((await client.itemTransactions.abandon("legacy-ambiguous", { reason: "Re-plan" })).journal.status).toBe("abandoned");
+      expect((await client.get("pm-alpha")).item.status).toBe("closed");
+    });
+  });
+
   it("refuses to recover an owned create whose item history does not record", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });

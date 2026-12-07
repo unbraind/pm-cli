@@ -868,7 +868,7 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
   {
     code: "transaction_journal_invalid",
     exit_code: 4,
-    sources: ["sdk/workspace-transaction.ts"],
+    sources: ["sdk/item-transaction.ts", "sdk/workspace-transaction.ts"],
   },
   {
     code: "transaction_partial_mutation",
