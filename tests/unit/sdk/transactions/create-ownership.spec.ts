@@ -308,6 +308,80 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("abandons a create whose item was deleted while another item answers to its fallback spelling", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await expect(client.commitItemMutations({ transactionId: "exact-read", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }], onTransition: (event) => {
+        if (event.transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      await client.delete("pm-alpha", { force: true, author: "peer" });
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      await client.create({ id: "pm-alpha", title: "Unrelated item", type: "Task", author: "peer" });
+      const itemFile = path.join(pmPath, "tasks", "task-pm-alpha.toon");
+      // The unrelated item holds a state its own history does not record, which a rollback must never judge as this create's.
+      await writeFile(itemFile, (await readFile(itemFile, "utf8")).replace("Unrelated item", "Unrecorded write"));
+      expect((await client.itemTransactions.abandon("exact-read", { reason: "Re-plan" })).journal.status).toBe("abandoned");
+      expect((await client.get("task-pm-alpha")).item.title).toBe("Unrecorded write");
+    });
+  });
+
+  it("rolls back a started create whose peer item another ordinary write changed between rollback's item and history reads", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
+      const core = await import("../../../../src/core/history/read.js");
+      const proofs = await import("../../../../src/sdk/history-read.js");
+      const snapshot = core.readHistorySnapshot;
+      // Ownership proofs read through the original reader, so only the rollback's own history read is intercepted.
+      vi.spyOn(proofs, "readHistoryEntries").mockImplementation(async (historyFile, id) => (await snapshot(historyFile, id)).entries);
+      let armed = false;
+      let raced = false;
+      vi.spyOn(core, "readHistorySnapshot").mockImplementation(async (...args) => {
+        if (armed && !raced && args[1] === "pm-taken") {
+          raced = true;
+          await client.update("taken", { title: "Peer edit", author: "peer" });
+        }
+        return snapshot(...args);
+      });
+      await injectBeforeApply(pmPath, "rollback-race", "1-create-taken", async () => {
+        await client.create({ id: "taken", title: "Peer item", type: "Task", author: "peer" });
+        armed = true;
+      });
+      await expect(commitItemMutations({ pmRoot: pmPath, transactionId: "rollback-race", author: "importer", mutations: [
+        { op: "create", id: "taken", options: { title: "Imported", type: "Task" } },
+      ] })).rejects.toMatchObject({ context: { code: "item_already_exists" } });
+      expect(raced).toBe(true);
+      expect((await readItemTransaction(pmPath, "rollback-race"))?.journal.status).toBe("compensated");
+      expect((await client.get("taken")).item.title).toBe("Peer edit");
+    });
+  });
+
+  it("recovers an owned create whose later recorded write used another history hash algorithm", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const batch = { transactionId: "mixed-hash", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations({ ...batch, onTransition: (event) => {
+        if (event.transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      const store = await import("../../../../src/core/store/item-store.js");
+      const hashing = await import("../../../../src/core/history/history.js");
+      const { verifyHistoryEntries } = await import("../../../../src/sdk/history-read.js");
+      const readDocument = async () => (await store.readLocatedItem((await store.locateItem(pmPath, "pm-alpha"))!)).document;
+      const before = await readDocument();
+      await client.update("alpha", { title: "Peer edit", author: "peer" });
+      const after = await readDocument();
+      const entries = (await readFile(historyPath(pmPath, "pm-alpha"), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+      // The peer's write as a writer recording SHA-512 digests stores it.
+      const version = (entries.at(-1)!.item_hash_version ?? 3) as 3;
+      const { record_hash: _recordHash, ...peer } = entries.at(-1)!;
+      const rewritten: Record<string, unknown> = { ...peer, hash_algorithm: "sha512", before_hash: hashing.hashDocumentForVersion(before, version, "sha512"), after_hash: hashing.hashDocumentForVersion(after, version, "sha512") };
+      if (_recordHash !== undefined) rewritten.record_hash = hashing.hashHistoryRecord(rewritten as never);
+      entries[entries.length - 1] = rewritten;
+      await writeFile(historyPath(pmPath, "pm-alpha"), `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+      expect(verifyHistoryEntries(entries as never, after).ok).toBe(true);
+      expect(Object.values((await client.commitItemMutations(batch)).results)).toEqual([{ id: "pm-alpha", op: "create", disposition: "recovered" }]);
+    });
+  });
+
   it("refuses to recover an owned create whose item history does not record", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });

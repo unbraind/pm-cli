@@ -2396,11 +2396,15 @@ origin, and the rollback fails closed with `transaction_partial_mutation`. The
 same refusal applies whenever history does not record the item's state: the
 item differs from the newest entry's state, or an entry starts from a state its
 predecessor did not produce, which is what a later write leaves after a store
-write that landed without its history event. Such an item is never reported
+write that landed without its history event. The canonical history verifier
+judges both, so entries recorded under another hash algorithm or item-hash
+epoch still chain. A create row reads the item stored under exactly its
+identity; another item that answers to a fallback spelling of a deleted id
+never stands in for it. Such an item is never reported
 `recovered` and never treated as already rolled back, closed or not.
-Inspection reads history and item without the item lock, so it judges a second
-read before refusing a pair that an ordinary write landing in between made
-disagree. Every rollback and re-apply write is checked under the item lock
+Inspection and rollback read history and item without the item lock, so they
+judge a second read before refusing a pair that an ordinary write landing in
+between made disagree. Every rollback and re-apply write is checked under the item lock
 against the proven state at the proven id, and a write that the store resolves
 to the spelling the current prefix gives a vanished or deleted id refuses
 instead of reaching a different item (`transaction_partial_mutation` for a

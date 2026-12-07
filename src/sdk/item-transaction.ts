@@ -18,7 +18,7 @@ import {
 } from "../core/item/parse.js";
 import { EXIT_CODE, PM_REQUIRED_SUBDIRS, SETTINGS_DEFAULTS, SETTINGS_FILENAME } from "../core/shared/constants.js";
 import { resolveItemTypeRegistry } from "../core/item/type-registry.js";
-import { listAllItemMetadataLight } from "../core/store/item-store.js";
+import { listAllItemMetadataLight, locateItem, readLocatedItem } from "../core/store/item-store.js";
 import { runWithItemMutationPrecondition, type OwnedTransactionCompensation } from "../core/store/item-mutation-precondition.js";
 import { activeCoordinatorStep } from "../core/store/transaction-coordinator-scope.js";
 import { hashDocument, hashHistoryStream } from "../core/history/history.js";
@@ -33,7 +33,7 @@ import { PmCliError } from "../core/shared/errors.js";
 import type { HistoryEntry, ItemDocument, ItemTypeDefinition, PmSettings } from "../types/index.js";
 import { stableUpsertValue, type ItemMutationUpsertCandidate } from "./structured-mutations.js";
 import { assertMutationOptionValueTypes } from "./lifecycle/mutation-option-validation.js";
-import { readHistoryEntries } from "./history-read.js";
+import { readHistoryEntries, verifyHistoryEntries } from "./history-read.js";
 import { readHistorySnapshot } from "../core/history/read.js";
 import { applyItemFinalization, assertValidItemFinalization, isJournalValue } from "./transactions/item-finalization.js";
 import { deriveOutcomeKey, deriveStepId, matchPlanRows, parseItemTransactionPlan, readItemRecoveryData, type ItemTransactionPlan, type ItemTransactionPlanMatch } from "./transactions/item-plan.js";
@@ -711,22 +711,37 @@ function isOwnApplyEntry(entry: HistoryEntry, applyMarker: string): boolean {
   return isStepMarkerMessage(entry.message, applyMarker) || entry.context?.item_transaction_step === applyMarker;
 }
 
-/**
- * True when every entry starts from the state its predecessor produced. A
- * store write that landed without its history event breaks this at the next
- * recorded write, which starts from a state history never recorded.
- */
-function isContinuousHistory(history: readonly HistoryEntry[]): boolean {
-  return history.every((entry, index) => index === 0 || entry.before_hash === history[index - 1]!.after_hash);
+/** A create target's located fields and the exact document stored under its id. */
+interface CreateTargetSnapshot extends LocatedItemSnapshot {
+  document: ItemDocument;
 }
 
 /**
- * True when an item is the state its history last recorded and every entry
- * chains to its predecessor: no write to it landed without its history event.
- * A legacy item without history has nothing to contradict.
+ * Read the live item stored under exactly this id. Store lookups fall back to
+ * other spellings of a missing id, so a probe that lands on another item reads
+ * as absent: an unrelated item never stands in for a create's identity.
  */
-function isRecordedItemState(snapshot: LocatedItemSnapshot, history: readonly HistoryEntry[]): boolean {
-  return history.length === 0 || (isContinuousHistory(history) && snapshot.itemHash === history.at(-1)!.after_hash);
+async function readExactItemSnapshot(pmRoot: string, id: string): Promise<CreateTargetSnapshot | undefined> {
+  const settings = await readSettings(pmRoot);
+  const typeToFolder = resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()).type_to_folder;
+  const located = await locateItem(pmRoot, id, settings.id_prefix, settings.item_format, typeToFolder);
+  if (located?.id !== id) return undefined;
+  const { document } = await readLocatedItem(located, { schema: settings.schema });
+  const metadata = document.metadata as ItemDocument["metadata"] & { claim_principal?: string };
+  return { id, itemHash: hashDocument(document), closedAt: metadata.closed_at, updatedAt: metadata.updated_at, assignee: metadata.assignee, claimPrincipal: metadata.claim_principal, document };
+}
+
+/**
+ * True when an item is the state its history records: the stream verifies as
+ * one chain and the item equals its newest state. The canonical verifier
+ * judges both, so entries written under another hash algorithm or item-hash
+ * epoch still chain and the item is compared in the newest entry's format. A
+ * store write that landed without its history event, or a later write that
+ * started from such a state, fails it. An item without history has nothing to
+ * contradict.
+ */
+function isRecordedItemState(snapshot: CreateTargetSnapshot, history: readonly HistoryEntry[]): boolean {
+  return history.length === 0 || verifyHistoryEntries([...history], snapshot.document).ok;
 }
 
 /** True when a stream opens with this step's own create: create opens a stream exclusively, so its genesis names the creator. */
@@ -771,14 +786,31 @@ async function resolveCreateIdentity(config: BulkMutationStepConfig, rawId: stri
  */
 async function readRecordedCreateTarget(config: BulkMutationStepConfig, rawId: string, stepId: string): ReturnType<typeof readCreateTarget> {
   const first = await readCreateTarget(config, rawId, stepId);
-  if (first.snapshot === undefined || isRecordedItemState(first.snapshot, first.proof.history)) return first;
+  // Only an owned item's disposition depends on its recorded state; another writer's is adopted or refused as it is.
+  if (first.snapshot === undefined || !first.proof.owned || isRecordedItemState(first.snapshot, first.proof.history)) return first;
   return readCreateTarget(config, rawId, stepId);
 }
 
+/**
+ * Read a rollback's target and its ownership history as one pair. They are
+ * read one after the other without the item lock, so an ordinary write landing
+ * in between makes them disagree; only a second pair that still disagrees is
+ * an unrecorded state. The locked validator keeps the accepted read's bytes.
+ */
+async function readCompensationTarget(config: BulkMutationStepConfig, rawId: string, stepId: string) {
+  const read = async () => {
+    const { snapshot } = await readCreateTarget(config, rawId, stepId);
+    return snapshot === undefined ? undefined : { snapshot, ...(await readOwnershipHistory(config.pmRoot, snapshot.id)) };
+  };
+  const first = await read();
+  if (first === undefined || isRecordedItemState(first.snapshot, first.history)) return first;
+  return read();
+}
+
 /** Locate the item at the identity a create row writes; an id create would refuse names no item. */
-async function readCreateTarget(config: BulkMutationStepConfig, rawId: string, stepId: string): Promise<{ id: string | undefined; proof: CreateHistoryProof; snapshot: LocatedItemSnapshot | undefined }> {
+async function readCreateTarget(config: BulkMutationStepConfig, rawId: string, stepId: string): Promise<{ id: string | undefined; proof: CreateHistoryProof; snapshot: CreateTargetSnapshot | undefined }> {
   const { target: id, ...proof } = await resolveCreateIdentity(config, rawId, stepId);
-  return { id, proof, snapshot: id === undefined ? undefined : await readItemSnapshot(config.pmRoot, id) };
+  return { id, proof, snapshot: id === undefined ? undefined : await readExactItemSnapshot(config.pmRoot, id) };
 }
 
 /** Refuse to resume or replay a batch under an id_prefix other than the one its plan recorded. */
@@ -915,7 +947,7 @@ async function reapplyCompensatedCreate(config: BulkMutationStepConfig, id: stri
  * createConflict policy, and an item its own history records as deleted is a
  * partial write that no disposition may claim.
  */
-function inspectExistingCreateTarget(config: BulkMutationStepConfig, snapshot: LocatedItemSnapshot, proof: CreateHistoryProof, stepId: string): WorkspaceTransactionStepInspection {
+function inspectExistingCreateTarget(config: BulkMutationStepConfig, snapshot: CreateTargetSnapshot, proof: CreateHistoryProof, stepId: string): WorkspaceTransactionStepInspection {
   // The store holds an item its history records as deleted (a re-apply stopped between its item write and its history
   // append), an item history does not record, or a later write started from such a state: no disposition may claim it.
   if (proof.owned && (proof.history.at(-1)?.op === "delete" || !isRecordedItemState(snapshot, proof.history))) throw partialMutationError(config, snapshot.id, stepId);
@@ -994,15 +1026,15 @@ function buildCreateStep(
  * write and its history append leaves a document that differs from that
  * state, so neither is mistaken for an untouched item.
  */
-function isUntouchedForeignItem(snapshot: LocatedItemSnapshot, history: readonly HistoryEntry[], applyMarker: string): boolean {
+function isUntouchedForeignItem(snapshot: CreateTargetSnapshot, history: readonly HistoryEntry[], applyMarker: string): boolean {
   return history[0]?.op === "create" && !history.some((entry) => isOwnApplyEntry(entry, applyMarker)) && isRecordedItemState(snapshot, history);
 }
 
 /** Prove ownership and recheck the locked record before retiring a transaction-created item. */
 async function compensateCreatedItem(config: BulkMutationStepConfig, id: string, stepId: string): Promise<void> {
-  const { snapshot } = await readCreateTarget(config, id, stepId);
-  if (snapshot === undefined) return;
-  const { history, assertOwnedUnderLock } = await readOwnershipHistory(config.pmRoot, snapshot.id);
+  const target = await readCompensationTarget(config, id, stepId);
+  if (target === undefined) return;
+  const { snapshot, history, assertOwnedUnderLock } = target;
   // A closed item is already retired only when no write to it landed without its history event.
   if (config.createCompensation === "close" && snapshot.closedAt !== undefined) {
     if (!isRecordedItemState(snapshot, history)) throw partialMutationError(config, snapshot.id, stepId);
