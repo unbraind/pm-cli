@@ -203,15 +203,15 @@ function createUniqueKeyIndex(
   };
 }
 
+/** Ids of the items that hold a create row's upsert key value, from the batch's scan under the writer lock. */
+async function uniqueKeyHolders(index: UniqueKeyIndex, unique: BulkItemUniqueKey): Promise<string[]> {
+  return (await index.lookup(unique.key)).get(stableUpsertValue(unique.value)) ?? [];
+}
+
 /** Refuse a planned create whose upsert key now collides with an item another writer created after planning. */
-async function assertUniqueKeyFree(
-  index: UniqueKeyIndex,
-  unique: BulkItemUniqueKey,
-): Promise<void> {
+function uniqueKeyConflictError(unique: BulkItemUniqueKey, existing: readonly string[]): PmCliError {
   const stable = stableUpsertValue(unique.value);
-  const existing = (await index.lookup(unique.key)).get(stable) ?? [];
-  if (existing.length === 0) return;
-  throw new PmCliError(
+  return new PmCliError(
     `Upsert key "${unique.key}" value ${JSON.stringify(stable)} now matches existing item ${existing.join(", ")}; the plan was resolved before it existed.`,
     EXIT_CODE.CONFLICT,
     {
@@ -1207,34 +1207,31 @@ function assertNoForeignOccupant(config: BulkMutationStepConfig, resolved: { own
 }
 
 /**
- * Judge a create row's uniqueness key before it writes. When the key holder is
- * the step's own item that a peer restored after apply read the row, it is
- * judged as inspection judges it and its result returned. Under `refuse`, a
- * key conflict that another writer's item at the row's own id raised is the
- * create conflict; a different item holding the key still refuses as a key
- * conflict.
+ * Judge a create row's uniqueness key before it writes. When the only key
+ * holder is the step's own item that a peer restored after apply read the
+ * row, it is judged as inspection judges it and its result returned; a key
+ * another item holds keeps its refusal. Under `refuse`, a key conflict that
+ * another writer's item at the row's own id raised is the create conflict.
  */
 async function assertCreateKeyFree(config: BulkMutationStepConfig, mutation: BulkItemCreateMutation, stepId: string, id: string | undefined): Promise<WorkspaceTransactionJsonValue | undefined> {
   if (mutation.unique === undefined) return undefined;
-  try {
-    await assertUniqueKeyFree(config.uniqueIndex, mutation.unique);
-    return undefined;
-  } catch (error: unknown) {
-    const recovered = await recoverOwnLiveItem(config, mutation, stepId);
-    if (recovered !== undefined) return recovered;
-    throw await translateLateCreateRefusal(config, mutation, stepId, id, error);
-  }
+  const holders = await uniqueKeyHolders(config.uniqueIndex, mutation.unique);
+  if (holders.length === 0) return undefined;
+  const recovered = await recoverOwnLiveItem(config, mutation, stepId, (ownId) => holders.every((holder) => holder === ownId));
+  if (recovered !== undefined) return recovered;
+  throw await translateLateCreateRefusal(config, mutation, stepId, id, uniqueKeyConflictError(mutation.unique, holders));
 }
 
 /**
  * After a refusal, read the row's target and its history afresh: the step's
  * own live item (a peer restored it after apply's earlier reads) is judged as
- * inspection judges it, `recovered`; any other state returns undefined so the
- * refusal stands.
+ * inspection judges it, `recovered`, when `accounts` accepts its id as the
+ * refusal's whole cause; any other state returns undefined so the refusal
+ * stands.
  */
-async function recoverOwnLiveItem(config: BulkMutationStepConfig, mutation: BulkItemCreateMutation, stepId: string): Promise<WorkspaceTransactionJsonValue | undefined> {
+async function recoverOwnLiveItem(config: BulkMutationStepConfig, mutation: BulkItemCreateMutation, stepId: string, accounts: (ownId: string) => boolean = () => true): Promise<WorkspaceTransactionJsonValue | undefined> {
   const fresh = await readRecordedCreateTarget(config, mutation.id, stepId);
-  if (!fresh.proof.owned || fresh.snapshot === undefined) return undefined;
+  if (!fresh.proof.owned || fresh.snapshot === undefined || !accounts(fresh.snapshot.id)) return undefined;
   const recovered = inspectExistingCreateTarget(config, fresh.snapshot, fresh.proof, stepId).result as WorkspaceTransactionJsonValue;
   // The item is live again under this step, so later keyed rows must see it.
   config.uniqueIndex.invalidate();

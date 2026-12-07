@@ -1667,6 +1667,29 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
     });
   });
 
+  it.each(["adopt", "refuse"] as const)("keeps the key conflict another item raised when a peer restores the step's own item after the scan, under %s", async (policy) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      const keyed = () => ({ ...plan(policy), mutations: plan(policy).mutations.map((row, index) => index === 0 ? { ...row, unique: { key: "title", value: "Alpha" } } : row) });
+      await expect(client.commitItemMutations({ ...keyed(), onTransition: failAt("step_recorded") })).rejects.toThrow("Downstream fault");
+      // Another item now holds the key; the scan finds only it, and the peer restores the step's own item afterwards.
+      await peer.create({ id: "gamma", title: "Alpha", type: "Task" });
+      const store = await import("../../../../src/core/store/item-store.js");
+      const list = store.listAllItemMetadataLight;
+      let raced = false;
+      vi.spyOn(store, "listAllItemMetadataLight").mockImplementation(async (...args) => {
+        // The stack is read before the listing awaits, while the key guard is still on it.
+        const keyScan = !raced && (new Error().stack ?? "").includes("assertCreateKeyFree");
+        const items = await list(...args);
+        if (keyScan) { raced = true; await peer.restore("alpha", "1"); }
+        return items;
+      });
+      await expect(client.commitItemMutations(keyed())).rejects.toMatchObject({ context: { code: "upsert_key_conflict" } });
+      expect(raced).toBe(true);
+    });
+  });
+
   it("recovers a peer-restored own item before judging the row's uniqueness key", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -1809,6 +1832,14 @@ describe("caller options read at entry (GH-1827)", () => {
         override get createConflict(): "refuse" { throw "Policy text"; }
       }
       await expect(client.commitItemMutations(new TextPolicy())).rejects.toThrow(new Error("Policy text"));
+      // A thrown value without a string conversion still rejects, carrying the value as its cause.
+      const opaque = Object.create(null) as object;
+      class OpaquePolicy extends UnreadablePolicy {
+        override get createConflict(): "refuse" { throw opaque; }
+      }
+      const rejection = await client.commitItemMutations(new OpaquePolicy()).then(() => undefined, (error: unknown) => error as Error);
+      expect(rejection).toBeInstanceOf(Error);
+      expect(rejection?.cause).toBe(opaque);
     });
   });
 
@@ -1856,6 +1887,8 @@ describe("caller options read at entry (GH-1827)", () => {
         "plain array": () => ({ op: "finalize", id: "alpha", unset: ["estimate"] }),
         "subclassed array": () => ({ op: "finalize", id: "alpha", unset: subclassedUnset }),
         "symbol key": () => Object.assign(create({}), { [Symbol("tag")]: true }),
+        // A clone would turn the null-prototype set into an ordinary object the validator accepts.
+        "null prototype": () => ({ op: "finalize", id: "alpha", set: Object.assign(Object.create(null) as Record<string, string>, { title: "Changed" }) }),
         // A proxy reads as plain data, but a clone of it throws: the row stays as supplied.
         proxy: () => new Proxy(create({}), {}),
       };
@@ -1865,6 +1898,20 @@ describe("caller options read at entry (GH-1827)", () => {
         const direct = await outcome(previewItemMutations({ pmRoot: pmPath, author: "importer", transactionId: "variants", mutations: [row()] }));
         expect({ name, outcome: viaClient }).toEqual({ name, outcome: direct });
       }
+    });
+  });
+
+  it("copies a plain row whose fields share one array, so an edit while pending changes nothing it writes", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "alpha", title: "Alpha", type: "Task", assignee: "importer" });
+      const shared = ["assignee"];
+      const pending = client.commitItemMutations({ transactionId: "shared-array", mutations: [{ op: "finalize", id: "alpha", set: { tags: shared }, unset: shared }] });
+      shared.splice(0, 1, "estimate");
+      await pending;
+      const item = (await client.get("alpha")).item as { assignee?: string; tags?: string[] };
+      expect(item.assignee).toBeUndefined();
+      expect(item.tags).toEqual(["assignee"]);
     });
   });
 

@@ -2147,10 +2147,11 @@ The client's `previewItemMutations`, `commitItemMutations` and
 before any await: each declared option is read once (a getter on an options
 class is kept, and a method stays bound to its object), and each plain-data
 row is copied, so a caller that edits or reuses its rows or options while the
-call is pending changes nothing it judges. A row a copy would change (one with
-accessors, non-enumerable or symbol-keyed properties, or class instances) is
-left as supplied, so the batch validator judges the row itself, as it does for
-a direct SDK call. Every refusal arrives as a rejection of the
+call is pending changes nothing it judges; an object two fields share is
+copied once, as shared. A row a copy would change (one with accessors,
+non-enumerable or symbol-keyed properties, null-prototype objects, class
+instances or a cycle) is left as supplied, so the batch validator judges the
+row itself, as it does for a direct SDK call. Every refusal arrives as a rejection of the
 returned promise, never a synchronous throw: an option whose read throws
 rejects the call with that error, so a batch never runs without a control its
 caller declared, and missing options or malformed rows are refused by the
@@ -2387,7 +2388,7 @@ by an earlier call or by the interrupted part of the same attempt, reports
 | --- | --- |
 | `applied` | This attempt created the item. |
 | `reapplied` | This attempt restored the step's own creation after its delete compensation. |
-| `recovered` | The current item's first entry (after any delete that a later create or import replaced) is a create carrying this step's apply marker, written before this call, and the item is live when this call inspects it, or when a peer restored it after inspection: before the re-apply, while the re-apply read its history, or before the row's uniqueness check found it holding the key. A replacement another writer created or imported after deleting the step's item is that writer's item: `adopted`, or a conflict under `refuse`. The re-apply judges ownership from the same read as the item it finds, so an item a peer created or imported in the meantime is a late occupant, never `recovered` or `adopted`. A resume that finds the step's creation compensated re-applies it and reports `reapplied`. |
+| `recovered` | The current item's first entry (after any delete that a later create or import replaced) is a create carrying this step's apply marker, written before this call, and the item is live when this call inspects it, or when a peer restored it after inspection: before the re-apply, while the re-apply read its history, or before the row's uniqueness check found it as the key's only holder (a key another item holds keeps `upsert_key_conflict`). A replacement another writer created or imported after deleting the step's item is that writer's item: `adopted`, or a conflict under `refuse`. The re-apply judges ownership from the same read as the item it finds, so an item a peer created or imported in the meantime is a late occupant, never `recovered` or `adopted`. A resume that finds the step's creation compensated re-applies it and reports `reapplied`. |
 | `adopted` | An existing item that no history ties to the step was accepted (`createConflict: "adopt"`). |
 
 `createConflict` decides what a create row does with an existing item it did

@@ -748,26 +748,29 @@ function snapshotDeclaredOptions<T extends object>(options: T, keys: Record<keyo
 }
 
 /**
- * True when a value is plain data that a clone copies without loss: plain
+ * True when a value is plain data that a clone copies without loss: ordinary
  * objects and arrays of enumerable, string-keyed data properties over
- * primitives. A clone drops accessors, non-enumerable and symbol-keyed
- * properties and class prototypes, which the batch validator would judge on
- * the supplied row.
+ * primitives, where one object may appear more than once. A clone drops
+ * accessors, non-enumerable and symbol-keyed properties and prototypes (a
+ * null-prototype object becomes an ordinary one), and the batch validator
+ * judges those on the supplied row. A cycle is left to it as well.
  */
-function isLosslessPlainData(value: unknown, seen = new Set<object>()): boolean {
+function isLosslessPlainData(value: unknown, ancestors = new Set<object>()): boolean {
   if (typeof value === "function" || typeof value === "symbol") return false;
   if (typeof value !== "object" || value === null) return true;
-  if (seen.has(value)) return false;
-  seen.add(value);
   const prototype: unknown = Object.getPrototypeOf(value);
   const isArray = Array.isArray(value);
-  if (isArray ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) return false;
-  return Reflect.ownKeys(value).every((key) => {
+  if (ancestors.has(value) || prototype !== (isArray ? Array.prototype : Object.prototype)) return false;
+  ancestors.add(value);
+  const lossless = Reflect.ownKeys(value).every((key) => {
     if (typeof key === "symbol") return false;
     const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
     if (isArray && key === "length") return true;
-    return "value" in descriptor && descriptor.enumerable === true && isLosslessPlainData(descriptor.value, seen);
+    return "value" in descriptor && descriptor.enumerable === true && isLosslessPlainData(descriptor.value, ancestors);
   });
+  // Only an ancestor makes a cycle: an object shared by two fields is copied, and the clone shares it too.
+  ancestors.delete(value);
+  return lossless;
 }
 
 /**
@@ -813,8 +816,21 @@ function rejectOnThrow<T>(call: () => Promise<T>): Promise<T> {
   try {
     return call();
   } catch (error: unknown) {
-    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    return Promise.reject(asRejectionError(error));
   }
+}
+
+/** The error a capture failure rejects with: the thrown error itself, or one that carries a thrown non-error value as its cause. */
+function asRejectionError(error: unknown): Error {
+  if (error instanceof Error) return error;
+  let text: string;
+  try {
+    text = String(error);
+  } catch {
+    // A value without a string conversion (a null-prototype object) still rejects.
+    text = "Item mutation options threw a value that is not an Error";
+  }
+  return new Error(text, { cause: error });
 }
 
 /**
