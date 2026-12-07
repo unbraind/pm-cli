@@ -2074,7 +2074,8 @@ Records that match nothing carry a `unique` guard that `commitItemMutations`
 re-checks under the writer lock and refuses with `upsert_key_conflict` when a
 concurrent writer created the key value after planning (a retried row whose own
 item a peer restored is judged `recovered` before that check, which would find
-the item itself); matched records become
+the item itself, and a `createConflict: "refuse"` row refuses another writer's
+item at its own id with `transaction_create_conflict` before it); matched records become
 updates carrying a `match` guard checked against the locked target document,
 after acquiring its item lock. It refuses with `upsert_match_changed` when the
 target's key changed in between, including changes made by ordinary item updates.
@@ -2492,8 +2493,11 @@ storage id: an update, close or finalize receipt records the storage id the
 store's lookup resolved, which keys the item's history, not the embedded id
 its document projects. Inspection reads the target and its storage id from
 one lookup, looks for the row's applied marker in that same stream, and a
-finalization writes at that storage id, as an update, close or release row's
-write does. Where the embedded id names that same file (a case
+finalization writes exactly that storage id, never another item a fallback
+spelling of it names (a stripped leading `#`), as an update, close or release
+row's write reaches the item its own lookup reaches. A target the lookup does
+not locate is absent, with `get`'s refusal for a malformed operand; the operand
+is never probed as a file name. Where the embedded id names that same file (a case
 alias of the row's spelling on a case-insensitive filesystem), the receipt
 records the embedded id, which restore accepts. Restore refuses a document
 whose embedded id names another file, so such a rollback stays `compensating`

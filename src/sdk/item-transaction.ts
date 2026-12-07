@@ -467,10 +467,15 @@ async function readItemSnapshot(
   id: string,
 ): Promise<LocatedItemSnapshot | undefined> {
   // One lookup names the file and the document is read exactly there, so a peer that deletes or restores another
-  // spelling in between cannot pair one file's document with another file's id. With nothing located, the exact read of
-  // the operand gives `get`'s refusal for a missing or malformed id.
-  const lookedUp = (await locateStorageId(pmRoot, id)) ?? id;
+  // spelling in between cannot pair one file's document with another file's id.
+  const lookedUp = await locateStorageId(pmRoot, id);
   try {
+    if (lookedUp === undefined) {
+      // `get` refuses a missing or malformed id through the same lookup, never probing the operand as a file name. An
+      // item a peer stored after the lookup reads as absent, the state the lookup saw.
+      await get(id, {}, { pmRoot });
+      return undefined;
+    }
     const located = await runWithExactItemLookup(pmRoot, lookedUp, () => get(lookedUp, {}, { pmRoot }));
     const item = located.item as {
       id: string;
@@ -1133,6 +1138,24 @@ function inspectExistingCreateTarget(config: BulkMutationStepConfig, snapshot: C
   return { state: "applied", result: { id: String(snapshot.document.metadata.id), op: "create", disposition: proof.owned ? "recovered" : "adopted" } };
 }
 
+/**
+ * Judge a create row's uniqueness key before it writes. A strict row refuses
+ * another writer's item at its id as a create conflict first, since the key
+ * guard would find that item; a different item holding the key still refuses
+ * as a key conflict.
+ */
+async function assertCreateKeyFree(
+  config: BulkMutationStepConfig,
+  mutation: BulkItemCreateMutation,
+  stepId: string,
+  current: Awaited<ReturnType<typeof readRecordedCreateTarget>> | undefined,
+): Promise<void> {
+  if (mutation.unique === undefined) return;
+  const target = config.createConflict === "refuse" ? current ?? await readRecordedCreateTarget(config, mutation.id, stepId) : undefined;
+  if (target?.snapshot !== undefined) throw createConflictError(config, target.snapshot.id, stepId);
+  await assertUniqueKeyFree(config.uniqueIndex, mutation.unique);
+}
+
 /** Build the workspace-transaction step for one item creation. */
 function buildCreateStep(
   config: BulkMutationStepConfig,
@@ -1163,9 +1186,7 @@ function buildCreateStep(
       // A peer that restored the step's own item after inspection left it live in the same incarnation: it is judged as
       // inspection judges a live item, before any uniqueness guard that would find the item itself.
       if (current?.proof.owned === true && current.snapshot !== undefined) return inspectExistingCreateTarget(config, current.snapshot, current.proof, stepId).result as WorkspaceTransactionJsonValue;
-      if (mutation.unique !== undefined) {
-        await assertUniqueKeyFree(config.uniqueIndex, mutation.unique);
-      }
+      await assertCreateKeyFree(config, mutation, stepId, current);
       // Only this step's own creation that is still absent is restored. Any other writer's item, including one a peer
       // created or imported at the id after inspection, reaches create, which refuses it as a late occupant.
       if (current?.proof.owned === true) {
@@ -1362,11 +1383,12 @@ function buildFinalizeStep(
         // A finalization is one locked write, so the guard judges exactly the document it is about to change.
         validate: (document) => { if (match !== undefined) assertUpsertMatchCurrent(document, mutation.id, match); },
         historyContext: { item_transaction_step: marker },
-      }, () => applyItemFinalization({
+      // The write resolves exactly the storage id the row reached, never another item a fallback spelling of it names.
+      }, () => runWithExactItemLookup(config.pmRoot, id, () => applyItemFinalization({
         pmRoot: config.pmRoot, id, author: config.author, message: marker, force: mutation.force,
         ...(mutation.set === undefined ? {} : { set: mutation.set }),
         ...(mutation.unset === undefined ? {} : { unset: mutation.unset }),
-      })));
+      }))));
       config.uniqueIndex.invalidate();
       // The outcome names the written item's own id, as an update row's does.
       return { id: String(finalized.item.id), op: mutation.op };

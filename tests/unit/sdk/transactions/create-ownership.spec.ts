@@ -1004,6 +1004,46 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("never probes an unresolved operand as a file name when reading a release target", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await importItem(pmPath, "#Beta", "Hash import");
+      // The store's lookup strips the shorthand, so `#Beta` names no item; the import answers to `##Beta`.
+      expect((await client.get("##Beta")).item.title).toBe("Hash import");
+      await expect(_testOnlyItemTransaction.readItemSnapshot(pmPath, "#Beta")).resolves.toBeUndefined();
+      await expect(client.commitItemMutations({ transactionId: "hash-release", mutations: [{ op: "release", id: "#Beta" }] })).rejects.toMatchObject({ exitCode: 3 });
+    });
+  });
+
+  it("reads an item a peer stores after the target lookup as absent, the state the lookup saw", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const store = await import("../../../../src/core/store/item-store.js");
+      const locate = store.locateItem;
+      let lookups = 0;
+      vi.spyOn(store, "locateItem").mockImplementation(async (...args) => {
+        lookups += 1;
+        if (lookups > 1) return locate(...args);
+        // The target lookup misses; the peer's item is in place before `get` reads.
+        await importItem(pmPath, "pm-alpha", "Stored by peer");
+        return null;
+      });
+      await expect(_testOnlyItemTransaction.readItemSnapshot(pmPath, "alpha")).resolves.toBeUndefined();
+      expect(lookups).toBeGreaterThan(1);
+    });
+  });
+
+  it("finalizes exactly the storage id the row reached, never an item a fallback spelling of it names", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await importItem(pmPath, "#Beta", "Hash import");
+      await client.create({ id: "beta", title: "Peer beta", type: "Task", author: "peer" });
+      // `##Beta` reaches the import stored as `#Beta`; a lookup of that storage id that strips its `#` reaches pm-beta.
+      expect(Object.values((await client.commitItemMutations({ transactionId: "hash-finalize", mutations: [{ op: "finalize", id: "##Beta", set: { assignee: "finisher" } }] })).results)).toEqual([{ id: "#Beta", op: "finalize" }]);
+      expect((await client.get("##Beta")).item.assignee).toBe("finisher");
+      expect((await client.get("beta")).item.assignee).toBeUndefined();
+    });
+  });
+
   it("refuses a bare shorthand create row instead of adopting an item stored at the bare prefix", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -1537,6 +1577,21 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
         { id: "pm-alpha", op: "create", disposition: "recovered" },
         { id: "pm-beta", op: "create", disposition: "applied" },
       ]);
+    });
+  });
+
+  it("refuses a keyed strict row's late occupant as a create conflict, and another key holder as a key conflict", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      const keyed = (transactionId: string, id: string) => ({ transactionId, createConflict: "refuse" as const, mutations: [
+        { op: "create", id, options: { title: "Alpha", type: "Task" }, unique: { key: "title", value: "Alpha" } },
+      ] satisfies BulkItemMutation[] });
+      await injectBeforeApply(pmPath, "keyed-occupant", "1-create-alpha", async () => { await peer.create({ id: "alpha", title: "Alpha", type: "Task" }); });
+      await expect(client.commitItemMutations(keyed("keyed-occupant", "alpha"))).rejects.toMatchObject({ context: { code: "transaction_create_conflict" } });
+      vi.restoreAllMocks();
+      // The peer's item holds the key for a row at a free id.
+      await expect(client.commitItemMutations(keyed("keyed-holder", "gamma"))).rejects.toMatchObject({ context: { code: "upsert_key_conflict" } });
     });
   });
 
