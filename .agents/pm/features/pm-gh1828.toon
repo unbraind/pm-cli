@@ -6,12 +6,12 @@ status: closed
 priority: 2
 tags[6]: agent-ux,"area:sdk",compensation,"gh:1828",import,transactions
 created_at: "2026-12-06T18:25:08.565Z"
-updated_at: "2026-12-07T15:22:00.436Z"
+updated_at: "2026-12-07T18:08:21.615Z"
 closed_at: "2026-12-06T20:01:03.500Z"
 completed_at: "2026-12-06T20:01:03.500Z"
 author: "harness:claude-code"
 estimated_minutes: 240
-acceptance_criteria: "Item transaction status returns a typed, versioned plan parsed from the retained recovery data: create compensation and the ordered rows with their step ids and outcome keys, or no plan for a legacy or foreign journal; A public matcher compares a candidate batch with a retained plan and returns exact, reordered with the recorded order, or mismatch, without reading private modules or parsing step id syntax; the host-bound client exposes it; Specs prove an ordinary delete carries no such attribution and a compensated delete does, and that a reordered identical batch is recovered in its recorded order; Every history entry written by an owned create or delete compensation and by an owned restore compensation carries transaction_compensation with the transaction id and step id, with an empty overridden list when nothing was overridden"
+acceptance_criteria: "Item transaction status returns a typed, versioned plan parsed from the retained recovery data: create compensation and the ordered rows with their step ids and outcome keys, or no plan for a legacy or foreign journal; A public matcher compares a candidate batch with a retained plan and returns exact, reordered with the recorded order, or mismatch, without reading private modules or parsing step id syntax; the host-bound client exposes it; Specs prove an ordinary delete carries no such attribution and a compensated delete does, and that a reordered identical batch is recovered in its recorded order; Every history entry written by an owned create or delete compensation and by an owned restore compensation bound to immutable history carries transaction_compensation with the transaction id and step id, with an empty overridden list when nothing was overridden, while a restore from a legacy timestamp-only update receipt carries none"
 parent: pm-o2kc
 risk: low
 confidence: high
@@ -46,7 +46,7 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   node scripts/run-tests.mjs test tests/unit/sdk/transactions/item-plan.spec.ts,project,600,"harness:claude-code","2026-12-06T18:53:20.402Z",local_mutation,feat/item-transaction-create-ownership
 docs[1]{path,scope,note}:
   docs/SDK.md,project,Item transaction create ownership; typed replay plan and compensation attribution
-close_reason: "Item transaction status exposes a typed versioned plan with an order-insensitive matcher, and every owned compensation write carries structured attribution"
+close_reason: "Item transaction status exposes a typed versioned plan with an order-insensitive matcher, and every owned compensation write bound to immutable history carries structured attribution (a restore from a legacy timestamp-only update receipt carries none)"
 contract_change:
   api: "itemTransactions.status().plan, itemTransactions.match, matchItemTransactionPlan, transaction_compensation history context"
   before: "status() exposed only the journal, whose recoveryData is adapter-owned JSON with opaque step ids, and a compensation's attribution lived only in its history message text."

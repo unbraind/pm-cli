@@ -993,7 +993,11 @@ async function readCompensationTarget(config: BulkMutationStepConfig, rawId: str
  */
 async function readCreateTarget(config: BulkMutationStepConfig, rawId: string, stepId: string): Promise<{ id: string | undefined; proof: CreateHistoryProof; snapshot: CreateTargetSnapshot | undefined }> {
   const { target: id, snapshot, ...proof } = await resolveCreateIdentity(config, rawId, stepId);
-  return { id, proof, snapshot: id === undefined ? undefined : snapshot ?? await readExactItemSnapshot(config.pmRoot, id) };
+  const live = id === undefined ? undefined : snapshot ?? await readExactItemSnapshot(config.pmRoot, id);
+  // Ownership read before the item may describe an incarnation a peer replaced in between (a delete, then an import of
+  // identical content that the earlier history still verifies). An owned live item's history is read again after it,
+  // so ownership speaks for the item that was read.
+  return { id, proof: live !== undefined && proof.owned ? await readCreateHistoryProof(config, id, stepId) : proof, snapshot: live };
 }
 
 /** Refuse to resume or replay a batch under an id_prefix other than the one its plan recorded. */
@@ -1143,17 +1147,16 @@ function inspectExistingCreateTarget(config: BulkMutationStepConfig, snapshot: C
   return { state: "applied", result: { id: String(snapshot.document.metadata.id), op: "create", disposition: proof.owned ? "recovered" : "adopted" } };
 }
 
-/** Refusals a peer's item landing at a create row's id after inspection can surface as, before the create's own id check. */
-const LATE_OCCUPANT_REFUSALS = new Set(["likely_duplicate", "upsert_key_conflict", "transaction_create_reserved"]);
-
 /**
- * A refusal a late occupant may have caused: a typed one above, or an untyped
- * conflict from a store check that met the occupant without a code of its own,
- * such as a restore whose history changed while it waited for the item lock.
- * Only a fresh read that finds another writer's live item decides.
+ * A refusal a late occupant may have caused. A peer's item at a create row's
+ * id can surface as any store refusal, typed or not: strict duplicate
+ * detection, the key guard, a re-apply's ownership check, restore's history
+ * drift under its lock, or create's refusal of an imported id it cannot
+ * write. So every pm refusal qualifies, and only a fresh read that finds
+ * another writer's live item at the row's id decides.
  */
-function isLateOccupantCandidate(error: unknown, code: unknown): boolean {
-  return LATE_OCCUPANT_REFUSALS.has(String(code)) || error instanceof PmCliError && error.exitCode === EXIT_CODE.CONFLICT && code === undefined;
+function isLateOccupantCandidate(error: unknown): boolean {
+  return error instanceof PmCliError;
 }
 
 /**
@@ -1170,7 +1173,7 @@ async function translateLateCreateRefusal(config: BulkMutationStepConfig, mutati
   if (config.createConflict !== "refuse") return error;
   // The create's own id check refused exactly the id it was writing.
   if (code === "item_already_exists") return Object.assign(createConflictError(config, id!, stepId), { cause: error });
-  if (!isLateOccupantCandidate(error, code)) return error;
+  if (!isLateOccupantCandidate(error)) return error;
   const target = await readRecordedCreateTarget(config, mutation.id, stepId);
   if (target.snapshot === undefined || target.proof.owned) return error;
   // Named as inspection names an occupant it refuses: the item the row's lookup found, which may sit at another spelling.
@@ -1268,7 +1271,12 @@ function buildCreateStep(
       const current = owned ? await readRecordedCreateTarget(config, mutation.id, stepId) : undefined;
       // A peer that restored the step's own item after inspection left it live in the same incarnation: it is judged as
       // inspection judges a live item, before any uniqueness guard that would find the item itself.
-      if (current?.proof.owned === true && current.snapshot !== undefined) return inspectExistingCreateTarget(config, current.snapshot, current.proof, stepId).result as WorkspaceTransactionJsonValue;
+      if (current?.proof.owned === true && current.snapshot !== undefined) {
+        const recovered = inspectExistingCreateTarget(config, current.snapshot, current.proof, stepId).result as WorkspaceTransactionJsonValue;
+        // The item is live again under this step, so a scan an earlier keyed row cached must see it.
+        config.uniqueIndex.invalidate();
+        return recovered;
+      }
       assertNoForeignOccupant(config, resolved, stepId);
       const keyHolderRecovered = await assertCreateKeyFree(config, mutation, stepId, id);
       if (keyHolderRecovered !== undefined) return keyHolderRecovered;

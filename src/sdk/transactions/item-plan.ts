@@ -172,15 +172,20 @@ export function matchPlanRows(
 ): ItemTransactionPlanMatch {
   if (plan === undefined) return { kind: "mismatch", reason: "no_plan" };
   if (snapshots.length !== plan.rows.length) return { kind: "mismatch", reason: "different_rows" };
-  const available = new Map<string, number[]>();
+  // Each identity's candidate positions in occurrence order, consumed through a cursor: duplicate rows stay linear.
+  const available = new Map<string, { indexes: number[]; next: number }>();
   for (const [index, snapshot] of snapshots.entries()) {
     const identity = stepIdentity(snapshot);
-    available.set(identity, [...(available.get(identity) ?? []), index]);
+    const bucket = available.get(identity);
+    if (bucket === undefined) available.set(identity, { indexes: [index], next: 0 });
+    else bucket.indexes.push(index);
   }
   const order: number[] = [];
   for (const row of plan.rows) {
-    const index = available.get(stepIdentity(row.mutation))?.shift();
-    if (index === undefined) return { kind: "mismatch", reason: "different_rows" };
+    const bucket = available.get(stepIdentity(row.mutation));
+    const index = bucket?.indexes[bucket.next];
+    if (bucket === undefined || index === undefined) return { kind: "mismatch", reason: "different_rows" };
+    bucket.next += 1;
     order.push(index);
   }
   const mutations = order.map((index) => candidate[index]!);

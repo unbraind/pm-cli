@@ -1787,7 +1787,9 @@ durable history marker for applied-detection and are compensated by restoring
 the captured pre-mutation version; closes treat an already-terminal target as
 applied and are likewise compensated by version restore; releases restore the
 prior claim when a later step fails. A version-restore receipt records the
-storage id the row changed, and rollback restores exactly that item: the
+storage id the row changed, and rollback restores exactly that item (a target
+already absent when rollback reads it, such as one a peer deleted, is not
+restored, and the step counts as compensated): the
 restore resolves that storage id alone, never another item the store's lookup
 would reach from the same operand (a prefix spelling, a stripped leading `#`,
 a lowercased spelling), and a peer write to it after rollback read it refuses
@@ -2147,8 +2149,10 @@ The client's `previewItemMutations`, `commitItemMutations` and
 before any await: each declared option is read once (a getter on an options
 class is kept, and a method stays bound to its object), and each plain-data
 row is copied, so a caller that edits or reuses its rows or options while the
-call is pending changes nothing it judges; an object two fields share is
-copied once, as shared. A row a copy would change (one with accessors,
+call is pending changes nothing a preview or commit judges or writes; an object
+two fields share is copied once, as shared. `match` alone checks the rows again
+when its journal read completes, so a row edited during that read gives
+`different_rows`, as described below. A row a copy would change (one with accessors,
 non-enumerable or symbol-keyed properties, null-prototype objects, class
 instances or a cycle) is left as supplied, so the batch validator judges the
 row itself, as it does for a direct SDK call. Every refusal arrives as a rejection of the

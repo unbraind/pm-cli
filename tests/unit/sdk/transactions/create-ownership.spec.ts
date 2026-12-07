@@ -15,6 +15,7 @@ import {
 } from "../../../../src/sdk/index.js";
 import { createHistoryEntry } from "../../../../src/core/history/history.js";
 import { getItemPath } from "../../../../src/core/store/paths.js";
+import { locateExactItem, readLocatedItem } from "../../../../src/core/store/item-store.js";
 import { _testOnlyItemTransaction } from "../../../../src/sdk/item-transaction.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { readHistoryEntries, verifyHistoryEntries } from "../../../../src/sdk/history-read.js";
@@ -1749,6 +1750,70 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
         { op: "create", id: "Legacy.1", options: { title: "Row", type: "Task" } },
       ] })).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "Legacy.1" } });
       expect((await client.get("Legacy.1")).item.title).toBe("Imported");
+    });
+  });
+
+  it("refuses a strict row's late dotted-id import that does not hold the row's key as a create conflict", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const store = await import("../../../../src/core/store/item-store.js");
+      const list = store.listAllItemMetadataLight;
+      let raced = false;
+      // The import lands before the key scan lists items, under another title, so only create meets it.
+      vi.spyOn(store, "listAllItemMetadataLight").mockImplementation(async (...args) => {
+        if (!raced && (new Error().stack ?? "").includes("assertCreateKeyFree")) { raced = true; await importItem(pmPath, "Legacy.1", "Other"); }
+        return list(...args);
+      });
+      await expect(client.commitItemMutations({ transactionId: "dotted-unkeyed-occupant", createConflict: "refuse", mutations: [
+        { op: "create", id: "Legacy.1", options: { title: "Alpha", type: "Task" }, unique: { key: "title", value: "Alpha" } },
+      ] })).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "Legacy.1" } });
+      expect(raced).toBe(true);
+    });
+  });
+
+  it("lets a later keyed row see the step's own item a peer restored before apply recovered it", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      const batch = { transactionId: "stale-scan", createCompensation: "delete" as const, mutations: [
+        { op: "create", id: "gamma", options: { title: "Gamma", type: "Task" }, unique: { key: "title", value: "Gamma" } },
+        { op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } },
+        { op: "create", id: "delta", options: { title: "Alpha", type: "Task" }, unique: { key: "title", value: "Alpha" } },
+      ] satisfies BulkItemMutation[] };
+      // The first attempt's delta row meets alpha's key, so the batch compensates gamma and alpha.
+      await expect(client.commitItemMutations(batch)).rejects.toMatchObject({ context: { code: "upsert_key_conflict" } });
+      // On the retry gamma's key guard caches the title scan while alpha is absent; the peer then restores alpha.
+      await injectBeforeApply(pmPath, "stale-scan", "2-create-alpha", async () => { await peer.restore("alpha", "1"); });
+      await expect(client.commitItemMutations(batch)).rejects.toMatchObject({ context: { code: "upsert_key_conflict" } });
+      await expect(client.get("delta")).rejects.toThrow();
+    });
+  });
+
+  it.each(["adopt", "refuse"] as const)("never reports a replacement imported with identical content between the ownership and item reads as recovered, under %s", async (policy) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      const batch = { transactionId: "identical-replacement", createConflict: policy, mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations({ ...batch, onTransition: failAt("step_applied", new WorkspaceTransactionInterruptedError("Crash")) })).rejects.toThrow("Crash");
+      const settings = await readSettings(pmPath);
+      const located = await locateExactItem(pmPath, "pm-alpha", settings.item_format, { Task: "tasks" });
+      const captured = (await readLocatedItem(located!, { schema: settings.schema })).document;
+      const store = await import("../../../../src/core/store/item-store.js");
+      const locate = store.locateExactItem;
+      let raced = false;
+      // After the resume reads the step's history and before it reads the item, a peer deletes the item and imports an identical one.
+      vi.spyOn(store, "locateExactItem").mockImplementation(async (...args) => {
+        if (!raced && args[1] === "pm-alpha" && (new Error().stack ?? "").includes("readCreateTarget")) {
+          raced = true;
+          await peer.delete("alpha", { force: true });
+          await expect(commitImportedItem({ pmRoot: pmPath, id: "pm-alpha", itemPath: getItemPath(pmPath, "Task", "pm-alpha", "toon"), document: captured as never,
+            author: "peer", message: "Import", settings: await readSettings(pmPath), conflictWarningPrefix: "spec_import_lock_conflict" })).resolves.toMatchObject({ committed: true });
+        }
+        return locate(...args);
+      });
+      const outcome = await client.commitItemMutations(batch).then((committed) => Object.values(committed.results), (error: unknown) => (error as { context?: { code?: string } }).context?.code);
+      expect(raced).toBe(true);
+      expect(outcome).toEqual(policy === "adopt" ? [{ id: "pm-alpha", op: "create", disposition: "adopted" }] : "transaction_create_conflict");
     });
   });
 
