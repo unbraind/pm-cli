@@ -95,11 +95,12 @@ export interface CommitWorkspaceTransactionOptions {
    * Adapter check of the recovery data an existing journal recorded. It runs
    * under the coordinator lock before this call resumes, compensates or
    * replays the journal; a compensated attempt starts afresh with this call's
-   * recovery data and is not checked. It receives a detached copy and may be
-   * async. Throw or reject to refuse controls that differ from the recorded
-   * ones, which leaves the journal unchanged.
+   * recovery data and is not checked. It receives a detached copy and the
+   * journal's status (a `committed` journal only replays its stored results),
+   * and may be async. Throw or reject to refuse controls that differ from the
+   * recorded ones, which leaves the journal unchanged.
    */
-  assertRecordedRecoveryData?(recorded: WorkspaceTransactionJsonValue | undefined): void | Promise<void>;
+  assertRecordedRecoveryData?(recorded: WorkspaceTransactionJsonValue | undefined, journal: { status: WorkspaceTransactionJournalStatus }): void | Promise<void>;
   /** Lock lifetime in seconds; size this above the longest expected attempt. */
   lockTtlSeconds?: number;
   /** Maximum time to wait for the transaction coordinator lock. */
@@ -723,7 +724,7 @@ export async function commitWorkspaceTransaction(
     const existing = await loadJournal(pmRoot, transactionId, stepIds);
     if (existing?.status === "abandoned" || existing?.abandonment !== undefined) throw retiredTransaction(existing);
     // The adapter judges a detached copy, so a check cannot rewrite the plan the journal persists, and an async check is awaited.
-    if (existing !== undefined && existing.status !== "compensated") await options.assertRecordedRecoveryData?.(structuredClone(existing.recoveryData));
+    if (existing !== undefined && existing.status !== "compensated") await options.assertRecordedRecoveryData?.(structuredClone(existing.recoveryData), { status: existing.status });
     const recovered = existing !== undefined;
     if (existing?.status === "committed")
       return {

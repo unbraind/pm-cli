@@ -2380,14 +2380,14 @@ the row refuses with `transaction_create_reserved` under either policy.
 The journal records `createConflict`, `createCompensation` and the workspace
 `id_prefix` with its rows. Resuming, compensating or replaying a journal under
 other controls refuses with `transaction_plan_mismatch` before any write; its
-`details` name the `recorded` and `supplied` controls. In a batch with create
-rows, a changed `id_prefix`
+`details` name the `recorded` and `supplied` controls. A changed `id_prefix`
 (spellings that normalize alike, such as `pm-` and `PM`, are the same prefix)
 refuses with the same code and `details` naming the `recorded` and `current`
-prefix, both on resume and for any create write that runs after the prefix
-changed while the batch runs (a batch whose remaining rows write no create
-finishes under the new prefix), since a create row's id names another item
-under another prefix. Abandoning locates
+prefix when an unfinished journal resumes, whatever its rows, since a create,
+update or close row's id can name another item under another prefix. It also
+refuses any create write that runs after the prefix changed while the batch
+runs; the batch's other rows are not rechecked. A committed journal replays its
+stored results under any prefix, since a replay resolves no id. Abandoning locates
 created items under the recorded prefix, so an interrupted batch can still be
 rolled back after a prefix change. Step ids name only the rows, so without
 this check a retry that omits `createConflict: "refuse"` would adopt the items
@@ -2398,11 +2398,11 @@ spelling when that stream opens with the step's own create. Only such a
 journal reads the stream at a row's exact spelling. A fresh batch, a batch
 recorded with its prefix, and the retry of a compensated attempt (which starts
 afresh under the current controls and prefix) read only the canonical id.
-Whether the batch has create rows is judged from the rows the call supplies,
-which the coordinator matches to the journal's step ids. Custom adapters get the same check through
-`commitWorkspaceTransaction`'s `assertRecordedRecoveryData(recorded)`, which
-runs under the coordinator lock for every journal except a compensated attempt,
-receives a detached copy of the recorded data, and may be async.
+Custom adapters get the same check through
+`commitWorkspaceTransaction`'s `assertRecordedRecoveryData(recorded, journal)`,
+which runs under the coordinator lock for every journal except a compensated
+attempt, receives a detached copy of the recorded data and the journal's
+`status`, and may be async.
 
 Ownership is decided only from positive proof. A started create whose id
 another writer took is left alone during rollback only when that stream opens

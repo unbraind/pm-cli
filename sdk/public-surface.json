@@ -3734,6 +3734,13 @@
       ],
       "package_version": "2026.12.6",
       "reason": "assertRecordedRecoveryData may return a promise, which the coordinator awaits (PR #1831 review round seven); widening a callback's return type accepts every existing callback"
+    },
+    {
+      "changes": [
+        "signature ./sdk:CommitWorkspaceTransactionOptions"
+      ],
+      "package_version": "2026.12.6",
+      "reason": "assertRecordedRecoveryData also receives the journal's status, so an adapter can let a committed journal's replay outlive a prefix change (PR #1831 review); an existing one-parameter hook still type-checks"
     }
   ],
   "entrypoints": {
@@ -6678,7 +6685,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "CommitWorkspaceTransactionOptions",
-          "signature": "export interface CommitWorkspaceTransactionOptions { pmRoot: string; transactionId: string; author: string; steps: readonly WorkspaceTransactionStep[]; recoveryData?: WorkspaceTransactionJsonValue; assertRecordedRecoveryData?(recorded: WorkspaceTransactionJsonValue | undefined): void | Promise<void>; lockTtlSeconds?: number; lockWaitMs?: number; onTransition?(context: WorkspaceTransactionTransitionContext): void | Promise<void>; }"
+          "signature": "export interface CommitWorkspaceTransactionOptions { pmRoot: string; transactionId: string; author: string; steps: readonly WorkspaceTransactionStep[]; recoveryData?: WorkspaceTransactionJsonValue; assertRecordedRecoveryData?(recorded: WorkspaceTransactionJsonValue | undefined, journal: { status: WorkspaceTransactionJournalStatus; }): void | Promise<void>; lockTtlSeconds?: number; lockWaitMs?: number; onTransition?(context: WorkspaceTransactionTransitionContext): void | Promise<void>; }"
         },
         {
           "classification": "advanced_export",

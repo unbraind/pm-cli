@@ -432,14 +432,38 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
-  it("replays a committed batch without create rows after the workspace prefix changes", async () => {
+  it("replays committed batches with and without create rows after the workspace prefix changes", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
       await client.create({ id: "alpha", title: "Alpha", type: "Task" });
-      const rows: BulkItemMutation[] = [{ op: "close", id: "pm-alpha", reason: "Done" }];
-      await client.commitItemMutations({ transactionId: "close-only", mutations: rows });
+      const closeRows: BulkItemMutation[] = [{ op: "close", id: "pm-alpha", reason: "Done" }];
+      const createRows: BulkItemMutation[] = [{ op: "create", id: "beta", options: { title: "Beta", type: "Task" } }];
+      await client.commitItemMutations({ transactionId: "close-only", mutations: closeRows });
+      await client.commitItemMutations({ transactionId: "create-batch", mutations: createRows });
       await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
-      expect(await client.commitItemMutations({ transactionId: "close-only", mutations: rows })).toMatchObject({ status: "committed", recovered: true });
+      expect(await client.commitItemMutations({ transactionId: "close-only", mutations: closeRows })).toMatchObject({ status: "committed", recovered: true });
+      // A replay resolves no id: it returns the receipt the batch committed under its recorded prefix.
+      const replayed = await client.commitItemMutations({ transactionId: "create-batch", mutations: createRows });
+      expect(replayed).toMatchObject({ status: "committed", recovered: true });
+      expect(Object.values(replayed.results)).toEqual([{ id: "pm-beta", op: "create", disposition: "applied" }]);
+      await expect(client.get("task-beta")).rejects.toThrow();
+    });
+  });
+
+  it("refuses to resume an unfinished update batch after a prefix change would point its row at another item", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "alpha", title: "Alpha", type: "Task" });
+      const rows: BulkItemMutation[] = [{ op: "update", id: "alpha", options: { title: "Imported title" } }];
+      await expect(client.commitItemMutations({ transactionId: "update-resume", mutations: rows, onTransition: (event) => {
+        if (event.transition === "prepared") throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      await client.create({ id: "alpha", title: "Another item", type: "Task", author: "peer" });
+      const before = await readFile(historyPath(pmPath, "task-alpha"), "utf8");
+      await expect(client.commitItemMutations({ transactionId: "update-resume", mutations: rows })).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch" } });
+      expect(await readFile(historyPath(pmPath, "task-alpha"), "utf8")).toBe(before);
+      expect((await client.get("pm-alpha")).item.title).toBe("Alpha");
     });
   });
 

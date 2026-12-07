@@ -828,11 +828,6 @@ async function readCreateTarget(config: BulkMutationStepConfig, rawId: string, s
 }
 
 /** Refuse to resume or replay a batch under an id_prefix other than the one its plan recorded. */
-/** Whether a validated batch writes any create, the only rows whose target the workspace prefix rewrites. */
-function hasCreateRows(mutations: readonly BulkItemMutation[]): boolean {
-  return mutations.some((mutation) => mutation.op === "create");
-}
-
 function idPrefixChangedError(transactionId: string, recorded: string, current: string): PmCliError {
   return new PmCliError(`Item transaction ${transactionId} resolved its create ids under id_prefix ${JSON.stringify(recorded)}, but the workspace now uses ${JSON.stringify(current)}.`, EXIT_CODE.CONFLICT, {
     code: "transaction_plan_mismatch",
@@ -1770,7 +1765,7 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
         coordinatorOwnedSteps.set(staged, coordinatorOwnedSteps.get(step)!);
         return staged;
       });
-      const staged = await commitWorkspaceTransaction({ ...identity, pmRoot: stagedRoot, steps, assertRecordedRecoveryData: (recorded) => { legacyIdentity.value = assertRecordedItemControls(identity.transactionId, recorded, { createCompensation, createConflict, idPrefix, createRows: hasCreateRows(mutations) }); }, onTransition: ({ transition }) => { if (transition === "committed") validated = true; } });
+      const staged = await commitWorkspaceTransaction({ ...identity, pmRoot: stagedRoot, steps, assertRecordedRecoveryData: (recorded, journal) => { legacyIdentity.value = assertRecordedItemControls(identity.transactionId, recorded, journal, { createCompensation, createConflict, idPrefix }); }, onTransition: ({ transition }) => { if (transition === "committed") validated = true; } });
       if (validated) for (const [index, mutation] of mutations.entries()) {
         // Read the identity the staged step reported: a raw row id can name another item.
         const outcome = staged.results[deriveStepId(mutation, index)] as unknown as BulkItemMutationOutcome;
@@ -1795,7 +1790,8 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
 function assertRecordedItemControls(
   transactionId: string,
   recorded: WorkspaceTransactionJsonValue | undefined,
-  supplied: { createCompensation: "close" | "delete"; createConflict: "adopt" | "refuse"; idPrefix: string; createRows: boolean },
+  journal: { status: WorkspaceTransactionJournal["status"] },
+  supplied: { createCompensation: "close" | "delete"; createConflict: "adopt" | "refuse"; idPrefix: string },
 ): boolean {
   // Returns whether the journal predates the retained prefix, so its creates may live under the rows' exact spellings.
   if (recorded === undefined) return true;
@@ -1803,9 +1799,9 @@ function assertRecordedItemControls(
   if (controls?.createConflict === supplied.createConflict && controls.createCompensation === supplied.createCompensation) {
     // A journal recorded before the prefix was retained resolves under the current one, as it always did.
     if (controls.idPrefix === undefined) return true;
-    // The supplied rows, which the coordinator matches to the journal's step ids, decide whether the batch has creates:
-    // without one, every target is named by an id the prefix does not rewrite.
-    if (normalizePrefix(controls.idPrefix) === supplied.idPrefix || !supplied.createRows) return false;
+    // Every row kind can name its target by an id the prefix rewrites, so only a committed journal, which replays its
+    // stored results and resolves no id, outlives a prefix change.
+    if (normalizePrefix(controls.idPrefix) === supplied.idPrefix || journal.status === "committed") return false;
     throw idPrefixChangedError(transactionId, controls.idPrefix, supplied.idPrefix);
   }
   const recordedControls = controls === undefined ? null : { createCompensation: controls.createCompensation, createConflict: controls.createConflict };
@@ -1872,7 +1868,7 @@ export async function commitItemMutations(
     ),
     // Recovery values remain in interrupted and abandoned journals; history redaction does not rewrite this plan.
     recoveryData: JSON.parse(JSON.stringify({ kind: "item-mutations-v1", mutations, createCompensation, createConflict, idPrefix })) as WorkspaceTransactionJsonValue,
-    assertRecordedRecoveryData: (recorded) => { legacyIdentity.value = assertRecordedItemControls(identity.transactionId, recorded, { createCompensation, createConflict, idPrefix, createRows: hasCreateRows(mutations) }); },
+    assertRecordedRecoveryData: (recorded, journal) => { legacyIdentity.value = assertRecordedItemControls(identity.transactionId, recorded, journal, { createCompensation, createConflict, idPrefix }); },
     ...(options.lockTtlSeconds === undefined
       ? {}
       : { lockTtlSeconds: options.lockTtlSeconds }),
