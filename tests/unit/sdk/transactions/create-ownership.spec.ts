@@ -932,6 +932,40 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("adopts the live item at the written spelling before the canonical one, as the store's lookup reaches it", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await importItem(pmPath, "legacy.1.2", "Written spelling");
+      await importItem(pmPath, "pm-legacy.1.2", "Canonical spelling");
+      const rows = [{ op: "create", id: "legacy.1.2", options: { title: "Row", type: "Task" } }] satisfies BulkItemMutation[];
+      expect((await client.get("legacy.1.2")).item.title).toBe("Written spelling");
+      expect(Object.values((await client.commitItemMutations({ transactionId: "written-first", mutations: rows })).results)).toEqual([{ id: "legacy.1.2", op: "create", disposition: "adopted" }]);
+    });
+  });
+
+  it("holds an update's rollback at the storage id its receipt names, not another file its embedded id names", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "other", title: "Other", type: "Task", author: "peer" });
+      // An import stored at pm-alpha whose recorded document names pm-other: history and store agree with each other.
+      await expect(commitImportedItem({
+        pmRoot: pmPath, id: "pm-alpha", itemPath: getItemPath(pmPath, "Task", "pm-alpha", "toon"), document: importedDocument("pm-other", "Alpha") as never,
+        author: "peer", message: "Import", settings: await readSettings(pmPath), conflictWarningPrefix: "spec_import_lock_conflict",
+      })).resolves.toMatchObject({ committed: true });
+      const otherBefore = await readFile(historyPath(pmPath, "pm-other"), "utf8");
+      // The update appends to pm-alpha's stream, so its receipt names pm-alpha. Restore refuses a document whose embedded
+      // id names another file, so the rollback stays resumable instead of skipping the restore or touching pm-other.
+      await expect(client.commitItemMutations({ transactionId: "damaged-update", mutations: [
+        { op: "update", id: "alpha", options: { title: "Changed" } },
+        { op: "update", id: "missing", options: { title: "Fails" } },
+      ] })).rejects.toThrow("compensation failed");
+      const journal = (await readItemTransaction(pmPath, "damaged-update"))?.journal;
+      expect(journal?.status).toBe("compensating");
+      expect(Object.values(journal?.compensationData ?? {})).toEqual([expect.objectContaining({ target_id: "pm-alpha" })]);
+      expect(await readFile(historyPath(pmPath, "pm-other"), "utf8")).toBe(otherBefore);
+    });
+  });
+
   it.runIf(caseSensitiveFs)("adopts a live item at a later lookup spelling over an earlier spelling whose item was deleted", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -1052,7 +1086,7 @@ describe("transaction create ownership (GH-1827)", () => {
   // An id the store can hold is judged by its own stream, since an import may have stored an item there, and a canonical
   // id create refuses also by the stream at the row's written spelling; an id that names no single storage file reads
   // nothing.
-  it.each([["bad_id", ["pm-bad_id.jsonl", "bad_id.jsonl"]], ["pm-a/../../escape", []]] as const)("leaves create id %s to create's own usage refusal, reading only a stream inside the history directory", async (id, streams) => {
+  it.each([["bad_id", ["bad_id.jsonl", "pm-bad_id.jsonl"]], ["pm-a/../../escape", []]] as const)("leaves create id %s to create's own usage refusal, reading only a stream inside the history directory", async (id, streams) => {
     await withTempPmPath(async ({ pmPath }) => {
       const historyRead = await import("../../../../src/core/history/read.js");
       const reads = vi.spyOn(historyRead, "readHistoryEntries");
@@ -1297,6 +1331,11 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
         if (event.transition === "step_compensated" && event.stepId?.startsWith("2-") === true) throw new WorkspaceTransactionInterruptedError("Crash during compensation");
       } })).rejects.toThrow();
       expect((await client.itemTransactions.status("delete-retry"))?.journal.status).toBe("compensating");
+      // The interruption came after row 2's compensation and before row 1's: beta is deleted by its marker, alpha is live.
+      await expect(client.get("beta")).rejects.toThrow();
+      const betaHistory = (await readFile(historyPath(pmPath, "pm-beta"), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as { op: string; message: string });
+      expect(betaHistory.at(-1)).toMatchObject({ op: "delete", message: expect.stringMatching(/^bulk-item-transaction delete-retry 2-create-beta-\w+ compensate$/u) });
+      expect((await client.get("alpha")).item.title).toBe("Alpha");
       const retried = await client.commitItemMutations(plan());
       expect(Object.values(retried.results).map((outcome) => outcome.disposition)).toEqual(["reapplied", "reapplied"]);
     });
@@ -1350,6 +1389,21 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
     });
   });
 
+  it("recovers the step's own item that a peer restored between inspection and the re-apply", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await expect(client.commitItemMutations({ ...plan(), onTransition: failAt("step_recorded") })).rejects.toThrow("Downstream fault");
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      // A restore continues the step's own item, so the live item is recovered rather than refused as reserved.
+      await injectBeforeApply(pmPath, "delete-retry", "1-create-alpha", async () => { await peer.restore("alpha", "1"); });
+      expect(Object.values((await client.commitItemMutations(plan())).results)).toEqual([
+        { id: "pm-alpha", op: "create", disposition: "recovered" },
+        { id: "pm-beta", op: "create", disposition: "applied" },
+      ]);
+      expect((await client.get("alpha")).item.title).toBe("Alpha");
+    });
+  });
+
   it("refuses the re-apply when another writer lands between inspection and apply", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -1385,6 +1439,7 @@ describe("recorded batch controls (GH-1827)", () => {
       // Only the conflict policy differs: without its comparison this retry would adopt the peer's item.
       await expect(client.commitItemMutations({ ...strict, createConflict: "adopt" })).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch", details: { recorded: { createConflict: "refuse" }, supplied: { createCompensation: "delete", createConflict: "adopt" } } } });
       await expect(previewItemMutations({ pmRoot: pmPath, author: "importer", transactionId: strict.transactionId, mutations: strict.mutations })).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch" } });
+      await expect(previewItemMutations({ pmRoot: pmPath, author: "importer", transactionId: strict.transactionId, mutations: strict.mutations, createCompensation: "delete", createConflict: "adopt" })).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch" } });
       expect((await client.itemTransactions.status("strict-resume"))?.journal.status).toBe("applying");
       await expect(client.commitItemMutations(strict)).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-alpha" } });
       expect((await client.itemTransactions.status("strict-resume"))?.journal.status).toBe("compensated");

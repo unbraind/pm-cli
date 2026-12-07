@@ -198,6 +198,8 @@ describe("transaction-owned finalization step (GH-1656)", () => {
       await writeSettings(pmPath, { ...settings, schema: { ...settings.schema, unknown_field_policy: "reject" } });
       const client = new PmClient({ pmRoot: pmPath });
       await client.commitItemMutations({ transactionId: "seed-extension", mutations: [{ op: "finalize", id: (await client.create({ id: "sourced", title: "Sourced", type: "Task" })).item.id, set: { sourceIssue: 7 } }] });
+      // The seed stored the registered field, so adoption below judges an item that carries it.
+      expect((await client.get("sourced")).item).toMatchObject({ sourceIssue: 7 });
       // The create step reads its target with the workspace's extensions active, as get does.
       const committed = await commitItemMutations({ pmRoot: pmPath, author, transactionId: "adopt-extension", mutations: [{ op: "create", id: "sourced", options: { title: "Imported", type: "Task" } }] });
       expect(Object.values(committed.results)).toEqual([{ id: "pm-sourced", op: "create", disposition: "adopted" }]);

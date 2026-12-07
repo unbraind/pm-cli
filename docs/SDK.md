@@ -2370,7 +2370,7 @@ by an earlier call or by the interrupted part of the same attempt, reports
 | --- | --- |
 | `applied` | This attempt created the item. |
 | `reapplied` | This attempt restored the step's own creation after its delete compensation. |
-| `recovered` | The item's first entry is a create carrying this step's apply marker, written before this call, and the item is live when this call inspects it. A resume that finds the step's creation compensated re-applies it and reports `reapplied`. |
+| `recovered` | The item's first entry is a create carrying this step's apply marker, written before this call, and the item is live when this call inspects it, or when a peer restored it between inspection and the re-apply. A resume that finds the step's creation compensated re-applies it and reports `reapplied`. |
 | `adopted` | An existing item that no history ties to the step was accepted (`createConflict: "adopt"`). |
 
 `createConflict` decides what a create row does with an existing item it did
@@ -2399,10 +2399,10 @@ id that create refuses before normalizing (empty, or a placeholder token such
 as `none`) names no identity, so the row reaches create and gets its usage
 refusal; an id the store can hold but create would not accept for a new item,
 such as an imported dotted id, still names the item stored there. Such a row can
-only adopt or refuse, so it judges the first of its canonical, written and
-normalized spellings that holds a live item (`legacy.1.2` imported without the
-prefix, named `legacy.1.2` or `LEGACY.1.2`), and judges the item that choice
-read. Only when none does are the spellings' histories read: one that outlived
+only adopt or refuse, so it judges the first spelling in the store's lookup
+order (as written, canonical, normalized) that holds a live item, the item
+`get` of the row id reaches (`legacy.1.2` imported without the prefix, named
+`legacy.1.2` or `LEGACY.1.2`), and judges the item that choice read. Only when none does are the spellings' histories read: one that outlived
 its item refuses as `transaction_create_reserved`, and with nothing at any
 spelling the row reaches create's usage refusal. An item
 whose history ends in its deletion while the store holds it (a write stopped
@@ -2454,7 +2454,9 @@ Custom adapters get the same check through
 which runs under the coordinator lock for every journal except a compensated
 attempt and a retired one (an abandoned journal, or one whose abandonment
 began, refuses with `transaction_abandoned` before the check runs), receives a detached copy of the recorded data and the journal's
-`status`, and may be async.
+`status`, and may be async. It is a commit option only: `abandonWorkspaceTransaction`
+and `itemTransactions.abandon` do not accept it, since abandoning compensates
+the recorded plan whatever controls a caller holds.
 
 Ownership is decided only from positive proof, judged on the item the id holds
 now: a `create` or `import` that follows a `delete` starts a new item at the
@@ -2480,7 +2482,11 @@ judge a second read before refusing a pair that an ordinary write landing in
 between made disagree. Every rollback and re-apply write is checked under the item lock
 against the proven state at the proven id. A version restore (an update, close
 or finalize rollback, or a create's re-apply) resolves exactly the proven
-storage id. A create rollback's delete or close that the store resolves to
+storage id: an update, close or finalize receipt records the storage id the
+store's lookup resolved, which keys the item's history, not the embedded id
+its document projects. Restore refuses a document whose embedded id names
+another file, so such a rollback stays `compensating` instead of skipping the
+restore. A create rollback's delete or close that the store resolves to
 the spelling the current prefix gives a vanished id refuses with
 `transaction_partial_mutation` instead of reaching a different item.
 

@@ -449,7 +449,10 @@ export interface CommitItemMutationsResult {
 }
 
 interface LocatedItemSnapshot {
+  /** The item's own id, as `get` projects it; outcomes name it. */
   id: string;
+  /** The storage id the store's lookup resolved, which keys the item's history and its exact rollback. */
+  storageId: string;
   /** Current revision, equal to the newest history entry's after_hash when the two agree. */
   itemHash: string | undefined;
   closedAt: string | undefined;
@@ -472,8 +475,12 @@ async function readItemSnapshot(
       assignee?: string;
       claim_principal?: string;
     };
+    // The lookup `get` just answered resolves the storage id, which keys the item's history and its exact rollback; a
+    // damaged store can hold the embedded id `get` projects apart from it.
+    const storageId = (await locateStorageId(pmRoot, id))!;
     return {
       id: item.id,
+      storageId,
       itemHash: located.item_hash,
       closedAt: item.closed_at,
       updatedAt: item.updated_at,
@@ -553,10 +560,11 @@ async function prepareRestoreCompensation(
       EXIT_CODE.NOT_FOUND,
     );
   }
-  const history = await readHistoryEntries(path.join(pmRoot, "history", `${snapshot.id}.jsonl`), snapshot.id);
+  // The store keys the item's history by its storage id, and rollback restores exactly that id, even if the row's id
+  // later resolves elsewhere or the item's embedded id names another file.
+  const history = await readHistoryEntries(getHistoryPath(pmRoot, snapshot.storageId), snapshot.storageId);
   if (history.length === 0) throw new PmCliError(`Bulk ${mutation.op} target ${mutation.id} has no restorable history`, EXIT_CODE.NOT_FOUND);
-  // The resolved storage id, so rollback restores this item even if the row's id later resolves elsewhere.
-  return { target_id: snapshot.id, target_updated_at: snapshot.updatedAt, target_version: String(historyVersionOffset(history) + history.length), target_history_hash: hashHistoryStream(history), target_history_length: history.length };
+  return { target_id: snapshot.storageId, target_updated_at: snapshot.updatedAt, target_version: String(historyVersionOffset(history) + history.length), target_history_hash: hashHistoryStream(history), target_history_length: history.length };
 }
 
 /** Preserve recovery data instead of overwriting changes whose ownership cannot be proved. */
@@ -787,7 +795,7 @@ async function readExactItemSnapshot(pmRoot: string, id: string): Promise<Create
     if (located === null) return undefined;
     const { document } = await readLocatedItem(located, { schema: settings.schema });
     const metadata = document.metadata as ItemDocument["metadata"] & { claim_principal?: string };
-    return { id, itemHash: hashDocument(document), closedAt: metadata.closed_at, updatedAt: metadata.updated_at, assignee: metadata.assignee, claimPrincipal: metadata.claim_principal, document };
+    return { id, storageId: id, itemHash: hashDocument(document), closedAt: metadata.closed_at, updatedAt: metadata.updated_at, assignee: metadata.assignee, claimPrincipal: metadata.claim_principal, document };
   });
 }
 
@@ -851,28 +859,26 @@ async function resolveCreateIdentity(config: BulkMutationStepConfig, rawId: stri
   const written = rawId.trim().replace(/^#/u, "");
   // Another stream at the exact spelling is read only for a legacy journal, which could have created there, or for a
   // row whose canonical id create refuses (an imported dotted id), which can only adopt or refuse an existing item.
-  if (!config.legacyIdentity.value) return resolveFreshCreateIdentity(config, [written, normalizeRawItemId(rawId)], id, stepId);
   // The store's lookup order, even where two spellings differ only in case: the trimmed row id as written, then the
   // canonical id, then the normalized spelling. A spelling that names no single storage file is skipped; a stored id
   // create would not accept (dotted, uppercase) is not.
   const candidates = [...new Set([written, id, normalizeRawItemId(rawId)])].filter(isSingleFileItemId);
+  if (!config.legacyIdentity.value) return resolveFreshCreateIdentity(config, candidates, id, stepId);
   return resolveLegacyCreateIdentity(config, candidates, id, stepId);
 }
 
 /**
  * Resolve a fresh create row to its canonical id. Create writes only an id its
  * grammar accepts, so a row whose canonical id it refuses (an imported dotted
- * id) can only adopt or refuse an existing item. It judges the first of its
- * canonical spelling and the store's later lookup spellings (the row id as
- * written, then its normalized spelling) that holds a live item, as the
- * store's lookup found it before the identity was recorded, and returns the
- * item it read so the decision judges that read. Only when no spelling holds
- * a live item are the absent spellings' histories read: one that outlived its
- * item refuses as reserved.
+ * id) can only adopt or refuse an existing item. It judges the first of the
+ * store's lookup spellings (the row id as written, the canonical id, then the
+ * normalized spelling) that holds a live item, the item `get` of the row id
+ * reaches, and returns the item it read so the decision judges that read.
+ * Only when no spelling holds a live item are their histories read: one that
+ * outlived its item refuses as reserved.
  */
-async function resolveFreshCreateIdentity(config: BulkMutationStepConfig, spellings: readonly string[], canonical: string, stepId: string): Promise<CreateHistoryProof & { target: string; snapshot?: CreateTargetSnapshot }> {
+async function resolveFreshCreateIdentity(config: BulkMutationStepConfig, targets: readonly string[], canonical: string, stepId: string): Promise<CreateHistoryProof & { target: string; snapshot?: CreateTargetSnapshot }> {
   if (EXPLICIT_ITEM_ID_PATTERN.test(canonical)) return { ...(await readCreateHistoryProof(config, canonical, stepId)), target: canonical };
-  const targets = [canonical, ...new Set(spellings.filter((spelling) => spelling !== canonical && isSingleFileItemId(spelling)))];
   for (const target of targets) {
     const snapshot = await readExactItemSnapshot(config.pmRoot, target);
     if (snapshot !== undefined) return { ...(await readCreateHistoryProof(config, target, stepId)), target, snapshot };
@@ -1128,6 +1134,10 @@ function buildCreateStep(
       const { target: id, owned } = await resolveCreateIdentity(config, mutation.id, stepId);
       // Only this step's own creation is restored; any other writer's identity reaches create, which refuses it.
       if (owned) {
+        // A peer that restored the step's own item after inspection left it live in the same incarnation: it is judged
+        // as inspection judges a live item, so only an item still absent is re-applied.
+        const current = await readRecordedCreateTarget(config, mutation.id, stepId);
+        if (current.snapshot !== undefined) return inspectExistingCreateTarget(config, current.snapshot, current.proof, stepId).result as WorkspaceTransactionJsonValue;
         const reapplied = await reapplyCompensatedCreate(config, id!, stepId);
         await config.uniqueIndex.recordCreate(reapplied);
         return { id: String(reapplied.id), op: "create", disposition: "reapplied" };

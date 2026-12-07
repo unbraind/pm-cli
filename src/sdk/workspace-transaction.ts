@@ -777,7 +777,7 @@ export function workspaceTransactionPlanDigest(journal: Pick<WorkspaceTransactio
 }
 
 /** Explicit recovery request; the adapter reconstructs compensation from the retained original plan under the coordinator lock. */
-export interface AbandonWorkspaceTransactionOptions extends Omit<CommitWorkspaceTransactionOptions, "steps" | "recoveryData"> {
+export interface AbandonWorkspaceTransactionOptions extends Omit<CommitWorkspaceTransactionOptions, "steps" | "recoveryData" | "assertRecordedRecoveryData"> {
   /** Required human-readable recovery rationale. */
   reason: string;
   /** Optional fresh identity chosen by the caller for its replacement plan; this does not reserve it. */

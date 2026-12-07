@@ -3741,6 +3741,13 @@
       ],
       "package_version": "2026.12.6",
       "reason": "assertRecordedRecoveryData also receives the journal's status, so an adapter can let a committed journal's replay outlive a prefix change (PR #1831 review); an existing one-parameter hook still type-checks"
+    },
+    {
+      "changes": [
+        "signature ./sdk:AbandonWorkspaceTransactionOptions"
+      ],
+      "package_version": "2026.12.6",
+      "reason": "assertRecordedRecoveryData on abandon options exists only on this unmerged branch (absent from main and every release) and abandon never called it"
     }
   ],
   "entrypoints": {
@@ -3877,7 +3884,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "AbandonWorkspaceTransactionOptions",
-          "signature": "export interface AbandonWorkspaceTransactionOptions extends Omit<CommitWorkspaceTransactionOptions, \"steps\" | \"recoveryData\"> { reason: string; supersededBy?: string; resolveSteps(journal: WorkspaceTransactionJournal): readonly WorkspaceTransactionStep[]; }"
+          "signature": "export interface AbandonWorkspaceTransactionOptions extends Omit<CommitWorkspaceTransactionOptions, \"steps\" | \"recoveryData\" | \"assertRecordedRecoveryData\"> { reason: string; supersededBy?: string; resolveSteps(journal: WorkspaceTransactionJournal): readonly WorkspaceTransactionStep[]; }"
         },
         {
           "classification": "supported",
