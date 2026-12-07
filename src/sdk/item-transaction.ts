@@ -469,6 +469,9 @@ async function readItemSnapshot(
   // One lookup names the file and the document is read exactly there, so a peer that deletes or restores another
   // spelling in between cannot pair one file's document with another file's id.
   const lookedUp = await locateStorageId(pmRoot, id);
+  // The store's lookup also answers an operand with directory parts; a batch target is one item file name, whose
+  // history and markers live beside it, so such an operand is refused before any read.
+  if (lookedUp !== undefined && !isSingleFileItemId(lookedUp)) throw new PmCliError("Invalid item id: expected a single filename.", EXIT_CODE.USAGE);
   try {
     if (lookedUp === undefined) {
       // `get` refuses a missing or malformed id through the same lookup, never probing the operand as a file name. An
@@ -532,10 +535,7 @@ async function isUpdateMarkerApplied(
   transactionId: string,
   stepId: string,
 ): Promise<boolean> {
-  const entries = await readHistoryEntries(
-    path.join(pmRoot, "history", `${canonicalId}.jsonl`),
-    canonicalId,
-  );
+  const entries = await readHistoryEntries(getHistoryPath(pmRoot, canonicalId), canonicalId);
   const applyMarker = bulkHistoryMarker(transactionId, stepId, "apply");
   const compensateMarker = bulkHistoryMarker(
     transactionId,
@@ -640,7 +640,7 @@ function hasOwnedCompensationEffects(
  * hash, refuses the rollback instead of granting it on stale history.
  */
 async function readOwnershipHistory(pmRoot: string, id: string): Promise<{ history: HistoryEntry[]; assertOwnedUnderLock: (document: ItemDocument, refusal: () => PmCliError) => void }> {
-  const historyPath = path.join(pmRoot, "history", `${id}.jsonl`);
+  const historyPath = getHistoryPath(pmRoot, id);
   const snapshot = await readHistorySnapshot(historyPath, id);
   return {
     history: snapshot.entries,
@@ -1142,6 +1142,16 @@ function inspectExistingCreateTarget(config: BulkMutationStepConfig, snapshot: C
 const LATE_OCCUPANT_REFUSALS = new Set(["likely_duplicate", "upsert_key_conflict", "transaction_create_reserved"]);
 
 /**
+ * A refusal a late occupant may have caused: a typed one above, or an untyped
+ * conflict from a store check that met the occupant without a code of its own,
+ * such as a restore whose history changed while it waited for the item lock.
+ * Only a fresh read that finds another writer's live item decides.
+ */
+function isLateOccupantCandidate(error: unknown, code: unknown): boolean {
+  return LATE_OCCUPANT_REFUSALS.has(String(code)) || error instanceof PmCliError && error.exitCode === EXIT_CODE.CONFLICT && code === undefined;
+}
+
+/**
  * Another writer changed a create row's id after inspection: return the typed
  * refusal inspection would have made. Under `refuse`, another writer's live
  * item at the row's id is the create conflict, whichever check met it first: a
@@ -1150,15 +1160,16 @@ const LATE_OCCUPANT_REFUSALS = new Set(["likely_duplicate", "upsert_key_conflict
  * another id, and an absent id that history reserves, keep their own refusal.
  */
 async function translateLateCreateRefusal(config: BulkMutationStepConfig, mutation: BulkItemCreateMutation, stepId: string, id: string | undefined, error: unknown): Promise<unknown> {
-  const code = error instanceof PmCliError ? String(error.context?.code) : undefined;
+  const code = error instanceof PmCliError ? error.context?.code : undefined;
   if (code === "item_identity_reserved") return Object.assign(createReservedError(config, await readCreateHistoryProof(config, id, stepId), stepId), { cause: error });
   if (config.createConflict !== "refuse") return error;
-  if (code !== "item_already_exists") {
-    if (!LATE_OCCUPANT_REFUSALS.has(String(code))) return error;
-    const target = await readRecordedCreateTarget(config, mutation.id, stepId);
-    if (target.snapshot === undefined || target.proof.owned) return error;
-  }
-  return Object.assign(createConflictError(config, id!, stepId), { cause: error });
+  // The create's own id check refused exactly the id it was writing.
+  if (code === "item_already_exists") return Object.assign(createConflictError(config, id!, stepId), { cause: error });
+  if (!isLateOccupantCandidate(error, code)) return error;
+  const target = await readRecordedCreateTarget(config, mutation.id, stepId);
+  if (target.snapshot === undefined || target.proof.owned) return error;
+  // Named as inspection names an occupant it refuses: the item the row's lookup found, which may sit at another spelling.
+  return Object.assign(createConflictError(config, target.snapshot.id, stepId), { cause: error });
 }
 
 /**

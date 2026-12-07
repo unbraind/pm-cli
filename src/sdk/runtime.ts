@@ -427,6 +427,7 @@ export {
 } from "../core/item/item-format-version.js";
 
 export { parseTags } from "../core/item/parse.js";
+import { transferMutationStdinTokenPolicy } from "../core/item/parse.js";
 
 export { isTerminalStatus,normalizeStatusInput } from "../core/item/status.js";
 
@@ -747,6 +748,43 @@ function snapshotDeclaredOptions<T extends object>(options: T, keys: Record<keyo
 }
 
 /**
+ * The batch rows a caller supplied, as they stand at entry: each row is cloned
+ * before any await, and its option bag keeps the caller's literal stdin-token
+ * policy. A value that is not an array, or a row the clone cannot copy, stays
+ * as supplied for the batch validator to refuse.
+ */
+function captureSuppliedRows<T>(rows: T): T {
+  if (!Array.isArray(rows)) return rows;
+  return rows.map((row: BulkItemMutation) => {
+    let clone: BulkItemMutation;
+    try {
+      clone = structuredClone(row);
+    } catch {
+      return row;
+    }
+    if (row.op !== "finalize" && clone.op !== "finalize" && row.options !== undefined && clone.options !== undefined) transferMutationStdinTokenPolicy(row.options, clone.options);
+    return clone;
+  }) as T;
+}
+
+/**
+ * Item-batch options as supplied at entry: the declared controls and a clone of
+ * each row. Options that are not an object, or whose read throws, are left to
+ * the call, which refuses or rethrows them as a rejection rather than a
+ * synchronous throw.
+ */
+function captureItemMutationOptions<T extends { mutations: readonly BulkItemMutation[] }>(options: T, keys: Record<keyof T, true>): T {
+  if (typeof options !== "object" || options === null) return options;
+  try {
+    const snapshot = snapshotDeclaredOptions(options, keys);
+    if (snapshot.mutations !== undefined) snapshot.mutations = captureSuppliedRows(snapshot.mutations);
+    return snapshot;
+  } catch {
+    return options;
+  }
+}
+
+/**
  * Programmatic pm client for custom tools, CI jobs, bots, and embedded runtimes.
  *
  * Extension registries are request-local, so calls that resolve workspaces from
@@ -818,14 +856,14 @@ export class PmClient {
   /** Validate a batch in disposable state and return normalized staged records under this host's identity. */
   previewItemMutations(options: Pick<CommitItemMutationsOptions, "transactionId" | "mutations" | "createCompensation" | "createConflict">): Promise<ItemMutationPreviewValidation> {
     // The controls supplied at entry, before the context awaits: a caller that reuses its options object cannot swap them.
-    const supplied = snapshotDeclaredOptions(options, PREVIEW_ITEM_MUTATION_KEYS);
+    const supplied = captureItemMutationOptions(options, PREVIEW_ITEM_MUTATION_KEYS);
     return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).previewItemMutations({ ...supplied, ...identity }), true);
   }
 
   /** Commit or replay a batch using the bound tracker and author, without per-call root overrides. */
   commitItemMutations(options: Omit<CommitItemMutationsOptions, "pmRoot" | "author">): Promise<CommitItemMutationsResult> {
     // As for a preview: the controls, observer and lock values supplied at entry decide the whole batch.
-    const supplied = snapshotDeclaredOptions(options, COMMIT_ITEM_MUTATION_KEYS);
+    const supplied = captureItemMutationOptions(options, COMMIT_ITEM_MUTATION_KEYS);
     return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).commitItemMutations({ ...supplied, ...identity }));
   }
 
@@ -847,11 +885,14 @@ export class PmClient {
     return {
       status: transactionId => this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).readItemTransaction(identity.pmRoot, transactionId), true),
       match: (transactionId, mutations) => {
-        // The candidate rows supplied at entry, before the journal read awaits, as a commit takes them.
-        const candidate = [...mutations];
+        // The candidate rows and their payloads as supplied at entry, before the journal read awaits, as a commit takes them.
+        const candidate = Array.isArray(mutations) ? [...mutations] : mutations;
+        const supplied = captureSuppliedRows(candidate);
         return this.withItemTransactionContext(async identity => {
           const transactions = await import("./item-transaction.js");
-          return transactions.matchItemTransactionPlan(await transactions.readItemTransaction(identity.pmRoot, transactionId), candidate);
+          const match = transactions.matchItemTransactionPlan(await transactions.readItemTransaction(identity.pmRoot, transactionId), supplied);
+          // The result carries the caller's own rows in the recorded order, as documented.
+          return match.kind === "mismatch" ? match : { ...match, mutations: match.order.map(index => candidate[index]!) };
         }, true);
       },
       abandon,

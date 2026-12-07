@@ -2142,6 +2142,14 @@ await client.commitItemMutations(plan);
 const receipt = await client.itemTransactions.status("sync-42");
 ```
 
+The client's `previewItemMutations`, `commitItemMutations` and
+`itemTransactions.match` take their options and rows as supplied when called,
+before any await: each declared option is read once (a getter on an options
+class is kept, and a method stays bound to its object), and each row is
+copied, so a caller that edits or reuses its rows or options while the call is
+pending changes nothing it judges. Missing or unreadable options reject the
+returned promise rather than throwing.
+
 Preview and status setup use configuration-only source reads, so activation
 does not open optional schema files before preview validates their storage.
 
@@ -2382,8 +2390,9 @@ not create. `adopt` (the default) accepts it without writing and reports
 occupant found during inspection stops it before any row writes. An occupant
 that another writer creates or imports after inspection refuses that row's create
 (under `refuse` with `transaction_create_conflict`, also where the occupant
-first meets strict duplicate detection, the row's key guard or a re-apply's
-ownership check; a similar item or key holder at another id, and an absent id
+first meets strict duplicate detection, the row's key guard, or a re-apply's
+ownership check or restore, and naming the item the row's lookup found, as
+inspection does; a similar item or key holder at another id, and an absent id
 that history reserves, keep their own refusal); rows
 the batch already applied are compensated, and their history stays. Either
 way the occupant and its history stay byte-identical, and the journal ends
@@ -2506,7 +2515,8 @@ spelling of it names (a stripped leading `#`), as an update, close or release
 row's write reaches the item its own lookup reaches; a finalize target that is
 gone by apply is looked up by its row id, which gives the store's refusal. A target the lookup does
 not locate is absent, with `get`'s refusal for a malformed operand; the operand
-is never probed as a file name. Where the embedded id names that same file (a case
+is never probed as a file name, and one the lookup resolves through directory
+parts is refused as an invalid item id before any history read. Where the embedded id names that same file (a case
 alias of the row's spelling on a case-insensitive filesystem), the receipt
 records the embedded id, which restore accepts. Restore refuses a document
 whose embedded id names another file, so such a rollback stays `compensating`
