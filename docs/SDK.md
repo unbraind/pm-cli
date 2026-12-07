@@ -1773,7 +1773,9 @@ its history opens with a create carrying that transaction step's marker (a
 marker match, which a create copying the marker can imitate until
 [pm-ze28j4](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-ze28j4.toon)
 lands), and every create outcome
-reports a `disposition` (see [Create ownership](#item-transaction-create-ownership)). A retry refuses
+reports a `disposition`, except in a replay of a batch committed before
+dispositions existed, which returns its stored results unchanged (see
+[Create ownership](#item-transaction-create-ownership)). A retry refuses
 with `transaction_create_compensated` while a creation's latest closure belongs
 to compensation, even if its close prose was edited. Review its immutable history
 and explicitly reopen it before retrying; the SDK preserves later lifecycle
@@ -1785,10 +1787,12 @@ durable history marker for applied-detection and are compensated by restoring
 the captured pre-mutation version; closes treat an already-terminal target as
 applied and are likewise compensated by version restore; releases restore the
 prior claim when a later step fails. A version-restore receipt records the
-storage id the row changed, and rollback restores exactly that item, refusing
-with `transaction_partial_mutation` a restore the store would resolve to
-another spelling once that id vanished. So a prefix change while the batch
-runs cannot point the rollback at another item. The recorded id may be any id
+storage id the row changed, and rollback restores exactly that item: the
+restore resolves that storage id alone, never another item the store's lookup
+would reach from the same operand (a prefix spelling, a stripped leading `#`,
+a lowercased spelling), and a peer write to it after rollback read it refuses
+with `transaction_partial_mutation`. So a prefix change while the batch runs
+cannot point the rollback at another item. The recorded id may be any id
 the store holds, including an imported one create would not accept for a new
 item; a damaged journal whose recorded id names no single storage file refuses
 rollback with `transaction_journal_invalid` before any path is built from it.
@@ -2384,7 +2388,7 @@ journal by its recorded policy. The simulation runs on the disposable staged
 copy: the workspace journal stays interrupted until a commit resumes it or
 `abandon` retires it. A create row always judges the identity create will write:
 its id normalized under the `id_prefix` the batch recorded, not whatever the
-raw id resolves to, and the dry run reports the record at that identity. A row
+raw id resolves to, and the dry run reports the record at exactly that storage id. A row
 id that create refuses before normalizing (empty, or a placeholder token such
 as `none`) names no identity, so the row reaches create and gets its usage
 refusal; an id the store can hold but create would not accept for a new item,
@@ -2447,10 +2451,11 @@ never stands in for it. Such an item is never reported
 Inspection and rollback read history and item without the item lock, so they
 judge a second read before refusing a pair that an ordinary write landing in
 between made disagree. Every rollback and re-apply write is checked under the item lock
-against the proven state at the proven id, and a write that the store resolves
-to the spelling the current prefix gives a vanished or deleted id refuses
-instead of reaching a different item (`transaction_partial_mutation` for a
-rollback, `transaction_create_reserved` for a re-apply).
+against the proven state at the proven id. A version restore (an update, close
+or finalize rollback, or a create's re-apply) resolves exactly the proven
+storage id. A create rollback's delete or close that the store resolves to
+the spelling the current prefix gives a vanished id refuses with
+`transaction_partial_mutation` instead of reaching a different item.
 
 After a delete compensation the id's history stays as a tombstone, so a plain
 create can never reuse it. An exact retry re-applies the create instead: when
@@ -2499,14 +2504,17 @@ recorded order, ready to commit under the same id, or `mismatch` with
 ```ts
 const status = await client.itemTransactions.status("sync-42");
 const match = await client.itemTransactions.match("sync-42", refetched);
-if (match.kind !== "mismatch" && status?.plan !== undefined) {
+// An abandoned journal, or one whose retirement began, keeps its plan but never commits again.
+const retired = status?.journal.status === "abandoned" || status?.journal.abandonment !== undefined;
+if (match.kind !== "mismatch" && status?.plan !== undefined && !retired) {
   const { createCompensation, createConflict } = status.plan;
   await client.commitItemMutations({ transactionId: "sync-42", mutations: match.mutations, createCompensation, createConflict });
 }
 ```
 
 Pass the recorded controls with the matched rows: a resume under other
-controls refuses with `transaction_plan_mismatch`.
+controls refuses with `transaction_plan_mismatch`. A retired journal refuses
+with `transaction_abandoned`, so commit its rows under a new transaction id.
 
 Every write an owned compensation makes (the create's close or delete, and an
 update's restore) records `context.transaction_compensation` with the

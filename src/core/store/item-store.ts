@@ -3,6 +3,7 @@
  *
  * Reads and writes tracker storage with format-aware helpers for Item Store.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs/promises";
 import { buildDeletedItemError } from "../history/tombstone.js";
 import { normalizeHistoryOperationForWrite } from "../history/operation-contract.js";
@@ -138,6 +139,7 @@ export async function locateItem(
   preferredFormat?: ItemFormat,
   typeToFolder: Record<string, string> = TYPE_TO_FOLDER,
 ): Promise<LocatedItem | null> {
+  if (isExactItemLookup(pmRoot, rawId)) return locateExactItem(pmRoot, rawId, preferredFormat, typeToFolder);
   const trimmedRawId = rawId.trim();
   const exactRawId = trimmedRawId.startsWith("#")
     ? trimmedRawId.slice(1)
@@ -157,6 +159,25 @@ export async function locateItem(
     if (match) return match;
   }
   return null;
+}
+
+const exactLookups = new AsyncLocalStorage<ReadonlyArray<{ pmRoot: string; id: string }>>();
+
+/**
+ * Run `operation` with `id` resolved as exactly that storage id. Inside it,
+ * every store lookup of that operand in `pmRoot` (the item and its history
+ * subject) skips the prefix and spelling fallbacks, so a writer that proved
+ * which stored item it means (transaction rollback, a re-apply, a staged
+ * preview read) never reaches another item that answers to the same operand.
+ */
+export function runWithExactItemLookup<T>(pmRoot: string, id: string, operation: () => Promise<T>): Promise<T> {
+  return exactLookups.run([...(exactLookups.getStore() ?? []), { pmRoot: path.resolve(pmRoot), id }], operation);
+}
+
+/** Whether a lookup of `rawId` in `pmRoot` runs inside `runWithExactItemLookup` for exactly that operand. */
+export function isExactItemLookup(pmRoot: string, rawId: string): boolean {
+  const root = path.resolve(pmRoot);
+  return (exactLookups.getStore() ?? []).some((scope) => scope.pmRoot === root && scope.id === rawId);
 }
 
 /**

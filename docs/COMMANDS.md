@@ -861,7 +861,9 @@ replay of a batch committed before dispositions existed, which returns its
 stored results unchanged (a resume re-inspects every row, so its create
 results report what that call found);
 `--create-conflict refuse` stops the batch with `transaction_create_conflict`
-instead of adopting an existing item this batch did not create, and `--dry-run`
+instead of adopting an existing item this batch did not create (judged by a
+marker match on the item's history, which a foreign create copying the step's
+marker can imitate until coordinator-only apply attribution lands), and `--dry-run`
 previews the same refusal and simulates recovering an interrupted journal under
 the recorded `--create-compensation` on its disposable staged copy (the
 workspace journal stays interrupted until a commit resumes it or it is

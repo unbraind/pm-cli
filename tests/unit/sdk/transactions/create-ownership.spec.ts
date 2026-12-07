@@ -697,6 +697,47 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("rolls back an update to exactly the recorded storage id, never another item the store's lookup reaches from it", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await importItem(pmPath, "#Beta", "Original hash item");
+      await importItem(pmPath, "beta", "Peer item");
+      await client.update("beta", { title: "Peer edit", author: "peer" });
+      const peerHistory = await readFile(historyPath(pmPath, "beta"), "utf8");
+      // The row's lookup strips one leading # and finds the item stored as #Beta; a lookup of #Beta itself reaches beta.
+      await expect(client.commitItemMutations({ transactionId: "hash-update", mutations: [{ op: "update", id: "##Beta", options: { title: "Changed" } }], onTransition: (event) => {
+        if (event.transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      expect((await client.itemTransactions.abandon("hash-update", { reason: "Re-plan" })).journal.status).toBe("abandoned");
+      expect((await client.get("##Beta")).item).toMatchObject({ id: "#Beta", title: "Original hash item" });
+      expect(await readFile(historyPath(pmPath, "beta"), "utf8")).toBe(peerHistory);
+    });
+  });
+
+  it("resolves a legacy create row by its written spelling first though it differs from the canonical id only in case", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await importItem(pmPath, "PM-Alpha", "Imported mixed case");
+      const rows: BulkItemMutation[] = [{ op: "create", id: "PM-Alpha", options: { title: "Row", type: "Task" } }];
+      await legacyJournal(pmPath, client, "legacy-case-only", rows, "prepared");
+      expect(Object.values((await client.commitItemMutations({ transactionId: "legacy-case-only", mutations: rows })).results)).toEqual([{ id: "PM-Alpha", op: "create", disposition: "adopted" }]);
+      await expect(readFile(historyPath(pmPath, "pm-alpha"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    });
+  });
+
+  it("reports the staged record at exactly the storage id a legacy create row adopted", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await importItem(pmPath, "#Beta", "Imported hash item");
+      await importItem(pmPath, "beta", "Peer item");
+      const rows: BulkItemMutation[] = [{ op: "create", id: "##Beta", options: { title: "Row", type: "Task" } }];
+      await legacyJournal(pmPath, client, "legacy-hash", rows, "prepared");
+      const preview = await client.previewItemMutations({ transactionId: "legacy-hash", mutations: rows });
+      expect(preview.records.map((record) => [record.id, record.item.title])).toEqual([["#Beta", "Imported hash item"]]);
+      expect(Object.values((await client.commitItemMutations({ transactionId: "legacy-hash", mutations: rows })).results)).toEqual([{ id: "#Beta", op: "create", disposition: "adopted" }]);
+    });
+  });
+
   it.each(["adopt", "refuse"] as const)("refuses a placeholder create row as create does, though its normalized id is live, under %s", async (createConflict) => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -958,10 +999,14 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
         if (event.transition === "compensating") throw new WorkspaceTransactionInterruptedError("Crash");
       } })).rejects.toThrow("Crash");
       expect((await client.itemTransactions.status("delete-retry"))?.journal.status).toBe("compensating");
+      const source = async () => Promise.all([journalPath(pmPath, "delete-retry"), historyPath(pmPath, "pm-alpha"), historyPath(pmPath, "pm-beta")].map((file) => readFile(file, "utf8").catch(() => "absent")));
+      const before = await source();
       const preview = { pmRoot: pmPath, author: "importer", transactionId: "delete-retry", mutations: plan().mutations };
       await expect(previewItemMutations(preview)).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch", details: { recorded: { createCompensation: "delete" } } } });
       const staged = await previewItemMutations({ ...preview, createCompensation: "delete" });
       expect(staged.records.map((record) => record.execution)).toEqual(["applied", "applied"]);
+      // Recovery ran only in the staged copy: the source journal and both streams are byte-identical before the retry.
+      expect(await source()).toEqual(before);
       const committed = await client.commitItemMutations(plan());
       expect(Object.values(committed.results).map((result) => (result as { disposition?: string }).disposition)).toEqual(["reapplied", "reapplied"]);
     });

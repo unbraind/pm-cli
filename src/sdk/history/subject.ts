@@ -8,7 +8,7 @@ import { pathExists } from "../../core/fs/fs-utils.js";
 import { normalizeItemId, normalizeRawItemId } from "../../core/item/id.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
-import { locateItem } from "../../core/store/item-store.js";
+import { isExactItemLookup, locateItem } from "../../core/store/item-store.js";
 import { getHistoryPath } from "../../core/store/paths.js";
 import type { PmSettings } from "../../types/index.js";
 import { getActiveExtensionRegistrations } from "../../core/extensions/index.js";
@@ -65,8 +65,10 @@ export async function resolveHistorySubject(
 
   const normalizedId = normalizeItemId(id, settings.id_prefix);
   const rawNormalizedId = normalizeRawItemId(id);
-  const candidateIds =
-    normalizedId === rawNormalizedId
+  // A caller that proved the storage id reads only that stream (runWithExactItemLookup).
+  const candidateIds = isExactItemLookup(pmRoot, id)
+    ? [id]
+    : normalizedId === rawNormalizedId
       ? [normalizedId]
       : [normalizedId, rawNormalizedId];
   for (const candidateId of candidateIds) {

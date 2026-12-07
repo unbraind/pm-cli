@@ -18,7 +18,7 @@ import {
 } from "../core/item/parse.js";
 import { EXIT_CODE, PM_REQUIRED_SUBDIRS, SETTINGS_DEFAULTS, SETTINGS_FILENAME } from "../core/shared/constants.js";
 import { resolveItemTypeRegistry } from "../core/item/type-registry.js";
-import { listAllItemMetadataLight, locateExactItem, readLocatedItem } from "../core/store/item-store.js";
+import { listAllItemMetadataLight, locateExactItem, readLocatedItem, runWithExactItemLookup } from "../core/store/item-store.js";
 import { runWithItemMutationPrecondition, type OwnedTransactionCompensation } from "../core/store/item-mutation-precondition.js";
 import { activeCoordinatorStep } from "../core/store/transaction-coordinator-scope.js";
 import { hashDocument, hashHistoryStream } from "../core/history/history.js";
@@ -698,9 +698,8 @@ async function compensateByRestore(
   // Ownership is proven, so guards and workflow policies judge this rollback without being able to wedge it (pm-wb6ktl).
   const refuse = () => partialMutationError(config, current.id, stepId);
   const condition = { pmRoot: config.pmRoot, id: current.id, validate: (document: ItemDocument) => assertOwnedUnderLock(document, refuse), compensation: ownedCompensation(config, itemId, stepId, "restore", journalBound) };
-  // A recorded storage id also refuses a restore the store would resolve to another spelling once that id vanished.
-  if (recordedId === undefined) await runWithItemMutationPrecondition(condition, applyRestore);
-  else await runWithProvenItemPrecondition(condition, refuse, applyRestore);
+  // A recorded storage id is restored exactly: no other item answering to the same operand stands in for it.
+  await runWithItemMutationPrecondition(condition, recordedId === undefined ? applyRestore : () => runWithExactItemLookup(config.pmRoot, recordedId, applyRestore));
 }
 
 /** What one SDK-built transaction step may undo: registered only by buildStepForMutation. */
@@ -817,13 +816,13 @@ async function createRowCanonicalId(config: Pick<BulkMutationStepConfig, "pmRoot
  */
 async function resolveCreateIdentity(config: BulkMutationStepConfig, rawId: string, stepId: string): Promise<CreateHistoryProof & { target: string | undefined }> {
   const id = await createRowCanonicalId(config, rawId);
-  const spelled = normalizeRawItemId(rawId);
   // Another stream at the exact spelling is read only for a legacy journal, which could have created there.
-  if (id === undefined || !config.legacyIdentity.value || spelled === id) return { ...(await readCreateHistoryProof(config, id, stepId)), target: id };
-  // The store's lookup order: the trimmed row id as written, then the canonical id, then the normalized spelling. A
-  // spelling that names no single storage file is skipped; a stored id create would not accept (dotted, uppercase) is not.
+  if (id === undefined || !config.legacyIdentity.value) return { ...(await readCreateHistoryProof(config, id, stepId)), target: id };
+  // The store's lookup order, even where two spellings differ only in case: the trimmed row id as written, then the
+  // canonical id, then the normalized spelling. A spelling that names no single storage file is skipped; a stored id
+  // create would not accept (dotted, uppercase) is not.
   const written = rawId.trim().replace(/^#/u, "");
-  const candidates = [...new Set([written, id, spelled])].filter(isSingleFileItemId);
+  const candidates = [...new Set([written, id, normalizeRawItemId(rawId)])].filter(isSingleFileItemId);
   return resolveLegacyCreateIdentity(config, candidates, id, stepId);
 }
 
@@ -1009,10 +1008,11 @@ async function reapplyCompensatedCreate(config: BulkMutationStepConfig, id: stri
   const refuse = () => createReservedError(config, proof, stepId);
   // Inspection judged an earlier read; a writer that landed since is refused here and again under the lock.
   if (!isReappliableCompensatedCreate(config, proof, stepId)) throw refuse();
-  const restored = await runWithProvenItemPrecondition({ pmRoot: config.pmRoot, id, validate: (document) => assertOwnedUnderLock(document, refuse) }, refuse, () => restore(id, String(historyVersionOffset(history) + 1), {
+  // The restore resolves exactly the proven id, so no item answering to another spelling of it stands in for it.
+  const restored = await runWithItemMutationPrecondition({ pmRoot: config.pmRoot, id, validate: (document) => assertOwnedUnderLock(document, refuse) }, () => runWithExactItemLookup(config.pmRoot, id, () => restore(id, String(historyVersionOffset(history) + 1), {
     author: config.author,
     message: bulkHistoryMarker(config.transactionId, stepId, "apply"),
-  }, { pmRoot: config.pmRoot }));
+  }, { pmRoot: config.pmRoot })));
   return restored.item as unknown as Record<string, unknown>;
 }
 
@@ -1843,7 +1843,7 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
       if (validated) for (const [index, mutation] of mutations.entries()) {
         // Read the identity the staged step reported: a raw row id can name another item.
         const outcome = staged.results[deriveStepId(mutation, index)] as unknown as BulkItemMutationOutcome;
-        const item = (await runGet(outcome.id, { path: stagedRoot }, { full: true })).item;
+        const item = (await runWithExactItemLookup(stagedRoot, outcome.id, () => runGet(outcome.id, { path: stagedRoot }, { full: true }))).item;
         records.push({ index, id: String(item.id), op: mutation.op, execution: applied.has(index) ? "applied" : "adopted", item, commit_time_fields: previewClockFields(item) });
       }
     }));
