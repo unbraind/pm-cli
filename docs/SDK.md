@@ -2150,11 +2150,12 @@ before any await: each declared option is read once (a getter on an options
 class is kept, and a method stays bound to its object), and each plain-data
 row is copied, so a caller that edits or reuses its rows or options while the
 call is pending changes nothing a preview or commit judges or writes; an object
-two fields share is copied once, as shared. `match` alone checks the rows again
+two fields share is copied once, as shared, and a null-prototype object keeps
+its null prototype, so the validator judges the shape supplied. `match` alone checks the rows again
 when its journal read completes, so a row edited during that read gives
 `different_rows`, as described below. A row a copy would change (one with accessors,
-non-enumerable or symbol-keyed properties, null-prototype objects, class
-instances or a cycle) is left as supplied, so the batch validator judges the
+non-enumerable or symbol-keyed properties, class instances, a proxy or a
+cycle) is left as supplied, so the batch validator judges the
 row itself, as it does for a direct SDK call. Every refusal arrives as a rejection of the
 returned promise, never a synchronous throw: an option whose read throws
 rejects the call with that error, so a batch never runs without a control its

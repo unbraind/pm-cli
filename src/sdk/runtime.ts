@@ -749,18 +749,20 @@ function snapshotDeclaredOptions<T extends object>(options: T, keys: Record<keyo
 
 /**
  * True when a value is plain data that a clone copies without loss: ordinary
- * objects and arrays of enumerable, string-keyed data properties over
- * primitives, where one object may appear more than once. A clone drops
- * accessors, non-enumerable and symbol-keyed properties and prototypes (a
- * null-prototype object becomes an ordinary one), and the batch validator
- * judges those on the supplied row. A cycle is left to it as well.
+ * or null-prototype objects and arrays of enumerable, string-keyed data
+ * properties over primitives, where one object may appear more than once (a
+ * null prototype is restored on the clone). A clone drops accessors,
+ * non-enumerable and symbol-keyed properties and other prototypes, and the
+ * batch validator judges those on the supplied row. A cycle is left to it as
+ * well.
  */
 function isLosslessPlainData(value: unknown, ancestors = new Set<object>()): boolean {
   if (typeof value === "function" || typeof value === "symbol") return false;
   if (typeof value !== "object" || value === null) return true;
   const prototype: unknown = Object.getPrototypeOf(value);
   const isArray = Array.isArray(value);
-  if (ancestors.has(value) || prototype !== (isArray ? Array.prototype : Object.prototype)) return false;
+  const plainPrototype = isArray ? prototype === Array.prototype : prototype === Object.prototype || prototype === null;
+  if (ancestors.has(value) || !plainPrototype) return false;
   ancestors.add(value);
   const lossless = Reflect.ownKeys(value).every((key) => {
     if (typeof key === "symbol") return false;
@@ -774,12 +776,24 @@ function isLosslessPlainData(value: unknown, ancestors = new Set<object>()): boo
 }
 
 /**
+ * Give a clone of lossless plain data the null prototypes its original had: a
+ * structured clone makes every object ordinary, and the batch validator must
+ * judge the shape the caller supplied.
+ */
+function restoreNullPrototypes(original: unknown, clone: unknown, seen = new Set<object>()): void {
+  if (typeof original !== "object" || original === null || seen.has(original)) return;
+  seen.add(original);
+  if (Object.getPrototypeOf(original) === null) Object.setPrototypeOf(clone, null);
+  for (const key of Object.keys(original)) restoreNullPrototypes((original as Record<string, unknown>)[key], (clone as Record<string, unknown>)[key], seen);
+}
+
+/**
  * The batch rows a caller supplied, as they stand at entry: each plain-data
- * row is cloned before any await, and its option bag keeps the caller's
- * literal stdin-token policy. A value that is not an array, and a row a clone
- * would change (accessors, non-enumerable or symbol-keyed properties, class
- * instances), stay as supplied, so the batch validator judges the row itself
- * before its own snapshot.
+ * row is cloned before any await, keeping its null prototypes, and its option
+ * bag keeps the caller's literal stdin-token policy. A value that is not an
+ * array, and a row a clone would change (accessors, non-enumerable or
+ * symbol-keyed properties, class instances), stay as supplied, so the batch
+ * validator judges the row itself before its own snapshot.
  */
 function captureSuppliedRows<T>(rows: T): T {
   if (!Array.isArray(rows)) return rows;
@@ -788,6 +802,7 @@ function captureSuppliedRows<T>(rows: T): T {
     if (typeof row !== "object" || row === null || !isLosslessPlainData(row)) return row;
     try {
       const clone = structuredClone(row) as BulkItemMutation;
+      restoreNullPrototypes(row, clone);
       const supplied = row as BulkItemMutation;
       if (supplied.op !== "finalize" && clone.op !== "finalize" && supplied.options !== undefined && clone.options !== undefined) transferMutationStdinTokenPolicy(supplied.options, clone.options);
       return clone;
@@ -822,12 +837,12 @@ function rejectOnThrow<T>(call: () => Promise<T>): Promise<T> {
 
 /** The error a capture failure rejects with: the thrown error itself, or one that carries a thrown non-error value as its cause. */
 function asRejectionError(error: unknown): Error {
-  if (error instanceof Error) return error;
   let text: string;
   try {
+    if (error instanceof Error) return error;
     text = String(error);
   } catch {
-    // A value without a string conversion (a null-prototype object) still rejects.
+    // A value no check can read (a revoked proxy) or without a string conversion (a null-prototype object) still rejects.
     text = "Item mutation options threw a value that is not an Error";
   }
   return new Error(text, { cause: error });

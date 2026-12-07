@@ -585,6 +585,30 @@ describe("transaction create ownership (GH-1827)", () => {
     await writeFile(journalPath(pmPath, transactionId), JSON.stringify(journal));
   }
 
+  it("adopts the live item a legacy resume chose although a peer deletes it right after the resolver reads it", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      const mutations: BulkItemMutation[] = [{ op: "create", id: "PM-Alpha", options: { title: "Alpha", type: "Task" } }];
+      await legacyJournal(pmPath, client, "legacy-case", mutations, "prepared");
+      // Two live items another writer holds: the row's exact spelling, then its canonical id.
+      await importItem(pmPath, "PM-Alpha", "Upper");
+      await peer.create({ id: "pm-alpha", title: "Lower", type: "Task" });
+      const proofs = await import("../../../../src/sdk/history-read.js");
+      const read = proofs.readHistoryEntries;
+      let raced = false;
+      // The legacy resolver reads PM-Alpha and then its ownership history; the peer deletes it right after that read.
+      vi.spyOn(proofs, "readHistoryEntries").mockImplementation(async (...args) => {
+        const entries = await read(...args);
+        if (!raced && args[1] === "PM-Alpha") { raced = true; await peer.delete("PM-Alpha", { force: true }); }
+        return entries;
+      });
+      const outcome = await client.commitItemMutations({ transactionId: "legacy-case", mutations }).then((committed) => Object.values(committed.results), (error: unknown) => (error as { context?: { code?: string } }).context?.code);
+      expect(raced).toBe(true);
+      expect(outcome).toEqual([{ id: "PM-Alpha", op: "create", disposition: "adopted" }]);
+    });
+  });
+
   it("starts the fresh attempt after finishing a legacy journal's rollback under the current prefix", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -1905,6 +1929,17 @@ describe("caller options read at entry (GH-1827)", () => {
       const rejection = await client.commitItemMutations(new OpaquePolicy()).then(() => undefined, (error: unknown) => error as Error);
       expect(rejection).toBeInstanceOf(Error);
       expect(rejection?.cause).toBe(opaque);
+      // A thrown value that even an instanceof check cannot read (a revoked proxy) still rejects both calls.
+      const revocable = Proxy.revocable({}, {});
+      revocable.revoke();
+      class RevokedPolicy extends UnreadablePolicy {
+        override get createConflict(): "refuse" { throw revocable.proxy; }
+      }
+      let revoked: Promise<unknown>[] = [];
+      expect(() => { revoked = [client.previewItemMutations(new RevokedPolicy()), client.commitItemMutations(new RevokedPolicy())].map((call) => call.then(() => undefined, (error: unknown) => error)); }).not.toThrow();
+      // Compared by identity: a matcher would itself touch the revoked proxy.
+      for (const outcome of await Promise.all(revoked)) expect(outcome instanceof Error && outcome.cause === revocable.proxy).toBe(true);
+      expect(await client.itemTransactions.status("unreadable-policy")).toBeUndefined();
     });
   });
 
@@ -1952,7 +1987,7 @@ describe("caller options read at entry (GH-1827)", () => {
         "plain array": () => ({ op: "finalize", id: "alpha", unset: ["estimate"] }),
         "subclassed array": () => ({ op: "finalize", id: "alpha", unset: subclassedUnset }),
         "symbol key": () => Object.assign(create({}), { [Symbol("tag")]: true }),
-        // A clone would turn the null-prototype set into an ordinary object the validator accepts.
+        // The copy keeps the null prototype, so the validator judges the shape supplied.
         "null prototype": () => ({ op: "finalize", id: "alpha", set: Object.assign(Object.create(null) as Record<string, string>, { title: "Changed" }) }),
         // A proxy reads as plain data, but a clone of it throws: the row stays as supplied.
         proxy: () => new Proxy(create({}), {}),
@@ -1977,6 +2012,26 @@ describe("caller options read at entry (GH-1827)", () => {
       const item = (await client.get("alpha")).item as { assignee?: string; tags?: string[] };
       expect(item.assignee).toBeUndefined();
       expect(item.tags).toEqual(["assignee"]);
+    });
+  });
+
+  it("copies null-prototype options at entry, so neither a commit nor a match judges an edit made while pending", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const options = (title: string) => Object.assign(Object.create(null) as Record<string, string>, { title, type: "Task" });
+      const created = options("Original");
+      const pending = client.commitItemMutations({ transactionId: "null-options", mutations: [{ op: "create", id: "alpha", options: created as never }] });
+      created.title = "Edited";
+      await pending;
+      expect((await client.get("alpha")).item.title).toBe("Original");
+      await expect(client.commitItemMutations({ transactionId: "null-match", mutations: [{ op: "create", id: "beta", options: options("Beta") as never }], onTransition: (event) => {
+        if (event.transition === "prepared") throw new WorkspaceTransactionInterruptedError("Crash");
+      } })).rejects.toThrow("Crash");
+      // A row that does not match when match is called is not a match because an edit made it match during the read.
+      const candidate = options("Other");
+      const matching = client.itemTransactions.match("null-match", [{ op: "create", id: "beta", options: candidate as never }]);
+      candidate.title = "Beta";
+      expect(await matching).toEqual({ kind: "mismatch", reason: "different_rows" });
     });
   });
 

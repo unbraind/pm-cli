@@ -937,12 +937,12 @@ async function resolveFreshCreateIdentity(config: BulkMutationStepConfig, target
  * one blocks nothing when another proves the step's create, and an unreadable
  * candidate that nothing else outranks refuses instead of being skipped.
  */
-async function resolveLegacyCreateIdentity(config: BulkMutationStepConfig, candidates: readonly string[], canonical: string, stepId: string): Promise<CreateHistoryProof & { target: string }> {
-  const probes: Array<{ target: string; live: boolean; proof?: CreateHistoryProof; error?: unknown }> = [];
+async function resolveLegacyCreateIdentity(config: BulkMutationStepConfig, candidates: readonly string[], canonical: string, stepId: string): Promise<CreateHistoryProof & { target: string; snapshot?: CreateTargetSnapshot }> {
+  const probes: Array<{ target: string; live: boolean; snapshot?: CreateTargetSnapshot; proof?: CreateHistoryProof; error?: unknown }> = [];
   for (const target of candidates) {
     try {
-      const live = await readExactItemSnapshot(config.pmRoot, target) !== undefined;
-      probes.push({ target, live, proof: await readCreateHistoryProof(config, target, stepId) });
+      const snapshot = await readExactItemSnapshot(config.pmRoot, target);
+      probes.push({ target, live: snapshot !== undefined, snapshot, proof: await readCreateHistoryProof(config, target, stepId) });
     } catch (error) {
       probes.push({ target, live: false, error });
     }
@@ -952,7 +952,9 @@ async function resolveLegacyCreateIdentity(config: BulkMutationStepConfig, candi
   // case-insensitive filesystem); rollback and re-apply bind to the spelling create wrote.
   const chosen = probes.find((probe) => probe.proof?.owned && EXPLICIT_ITEM_ID_PATTERN.test(probe.target)) ?? probes.find((probe) => probe.live || probe.proof === undefined) ?? probes.find((probe) => probe.target === canonical)!;
   if (chosen.proof === undefined) throw chosen.error;
-  return { ...chosen.proof, target: chosen.target };
+  // The item the choice read is the one judged, as for a fresh row: a peer deleting it afterwards must not turn a live
+  // item into a reservation its retained history alone would imply.
+  return { ...chosen.proof, target: chosen.target, ...(chosen.snapshot === undefined ? {} : { snapshot: chosen.snapshot }) };
 }
 
 /**
