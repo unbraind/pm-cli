@@ -862,19 +862,22 @@ async function resolveCreateIdentity(config: BulkMutationStepConfig, rawId: stri
 /**
  * Resolve a fresh create row to its canonical id. Create writes only an id its
  * grammar accepts, so a row whose canonical id it refuses (an imported dotted
- * id) can only adopt or refuse an existing item: where the canonical spelling
- * holds no item and no history, it judges the first of the store's later
- * lookup spellings (the row id as written, then its normalized spelling) that
- * does, as the store's lookup found it before the identity was recorded.
+ * id) can only adopt or refuse an existing item. It judges the first of its
+ * canonical spelling and the store's later lookup spellings (the row id as
+ * written, then its normalized spelling) that holds a live item, as the
+ * store's lookup found it before the identity was recorded; a spelling whose
+ * history outlived its item decides only when none holds a live item.
  */
 async function resolveFreshCreateIdentity(config: BulkMutationStepConfig, spellings: readonly string[], canonical: string, stepId: string): Promise<CreateHistoryProof & { target: string }> {
   const proof = { ...(await readCreateHistoryProof(config, canonical, stepId)), target: canonical };
-  if (EXPLICIT_ITEM_ID_PATTERN.test(canonical) || proof.history.length > 0 || await readExactItemSnapshot(config.pmRoot, canonical) !== undefined) return proof;
-  for (const target of new Set(spellings.filter((spelling) => spelling !== canonical && isSingleFileItemId(spelling)))) {
-    const exact = await readCreateHistoryProof(config, target, stepId);
-    if (exact.history.length > 0 || await readExactItemSnapshot(config.pmRoot, target) !== undefined) return { ...exact, target };
+  if (EXPLICIT_ITEM_ID_PATTERN.test(canonical)) return proof;
+  const retained: Array<CreateHistoryProof & { target: string }> = [];
+  for (const target of [canonical, ...new Set(spellings.filter((spelling) => spelling !== canonical && isSingleFileItemId(spelling)))]) {
+    const exact = target === canonical ? proof : { ...(await readCreateHistoryProof(config, target, stepId)), target };
+    if (await readExactItemSnapshot(config.pmRoot, target) !== undefined) return exact;
+    if (exact.history.length > 0) retained.push(exact);
   }
-  return proof;
+  return retained[0] ?? proof;
 }
 
 /**

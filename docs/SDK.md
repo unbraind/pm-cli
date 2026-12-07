@@ -2399,10 +2399,11 @@ id that create refuses before normalizing (empty, or a placeholder token such
 as `none`) names no identity, so the row reaches create and gets its usage
 refusal; an id the store can hold but create would not accept for a new item,
 such as an imported dotted id, still names the item stored there. Such a row can
-only adopt or refuse, so where its canonical id holds no item and no history it
-judges the item stored at its written spelling, then at its normalized spelling
-(`legacy.1.2` imported without the prefix, named `legacy.1.2` or `LEGACY.1.2`);
-with none present it reaches create's usage refusal. An item
+only adopt or refuse, so it judges the first of its canonical, written and
+normalized spellings that holds a live item (`legacy.1.2` imported without the
+prefix, named `legacy.1.2` or `LEGACY.1.2`). Only when none does, a spelling
+whose history outlived its item refuses as `transaction_create_reserved`; with
+nothing at any spelling the row reaches create's usage refusal. An item
 whose history ends in its deletion while the store holds it (a write stopped
 before its history append) is refused with `transaction_partial_mutation`
 whoever created it, after a second read. When

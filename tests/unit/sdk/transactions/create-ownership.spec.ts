@@ -1,4 +1,6 @@
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { appendFile, link, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -37,6 +39,15 @@ async function importItem(pmPath: string, id: string, title: string): Promise<vo
     author: "peer", message: "Import", settings: await readSettings(pmPath), conflictWarningPrefix: "spec_import_lock_conflict",
   })).resolves.toMatchObject({ committed: true });
 }
+
+/** Whether the temporary trackers live on a filesystem that keeps names differing only in case apart. */
+const caseSensitiveFs = (() => {
+  const probe = mkdtempSync(path.join(tmpdir(), "pm-case-probe-"));
+  try {
+    writeFileSync(path.join(probe, "a"), "");
+    return !existsSync(path.join(probe, "A"));
+  } finally { rmSync(probe, { recursive: true, force: true }); }
+})();
 
 /** Make `alias` name `target`'s file as a case-insensitive filesystem does, unless this filesystem already does. */
 async function aliasCaseInsensitively(target: string, alias: string): Promise<void> {
@@ -912,9 +923,27 @@ describe("transaction create ownership (GH-1827)", () => {
       await expect(client.commitItemMutations({ transactionId: "dotted-strict", createConflict: "refuse", mutations: rows })).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "legacy.1.2" } });
       // The normalized spelling is the store's next lookup spelling after the one as written.
       expect(Object.values((await client.commitItemMutations({ transactionId: "dotted-upper", mutations: [{ op: "create", id: "LEGACY.1.2", options: { title: "Row", type: "Task" } }] })).results)).toEqual([{ id: "legacy.1.2", op: "create", disposition: "adopted" }]);
+      // A spelling whose history outlived its item, with no live item at any spelling, refuses as reserved.
+      await client.delete("legacy.1.2", { force: true });
+      await expect(client.commitItemMutations({ transactionId: "dotted-deleted", mutations: rows })).rejects.toMatchObject({ context: { code: "transaction_create_reserved" } });
       // With no spelling present, the row reaches create and gets its usage refusal.
       await expect(client.commitItemMutations({ transactionId: "dotted-absent", mutations: [{ op: "create", id: "other.1.2", options: { title: "Row", type: "Task" } }] })).rejects.toThrow("letters, numbers, and dashes");
       expect(await readFile(historyPath(pmPath, "legacy.1.2"), "utf8")).toContain("Imported");
+    });
+  });
+
+  it.runIf(caseSensitiveFs)("adopts a live item at a later lookup spelling over an earlier spelling whose item was deleted", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await importItem(pmPath, "LEGACY.1.2", "Deleted import");
+      await client.delete("LEGACY.1.2", { force: true });
+      await importItem(pmPath, "legacy.1.2", "Live import");
+      // The written spelling keeps only a tombstone; the normalized spelling, which `get` reaches, holds the live item.
+      const rows = [{ op: "create", id: "LEGACY.1.2", options: { title: "Row", type: "Task" } }] satisfies BulkItemMutation[];
+      expect((await client.get("LEGACY.1.2")).item.title).toBe("Live import");
+      const preview = await client.previewItemMutations({ transactionId: "tombstoned", mutations: rows });
+      expect(preview.records.map((record) => [record.id, record.execution, record.item.title])).toEqual([["legacy.1.2", "adopted", "Live import"]]);
+      expect(Object.values((await client.commitItemMutations({ transactionId: "tombstoned", mutations: rows })).results)).toEqual([{ id: "legacy.1.2", op: "create", disposition: "adopted" }]);
     });
   });
 
