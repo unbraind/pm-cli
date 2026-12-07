@@ -6,10 +6,10 @@ status: open
 priority: 3
 tags[4]: "area:sdk",hardening,input-policy,transactions
 created_at: "2026-12-06T22:28:15.182Z"
-updated_at: "2026-12-07T18:08:23.091Z"
+updated_at: "2026-12-07T21:19:10.829Z"
 author: "harness:claude-code"
 estimated_minutes: 180
-acceptance_criteria: "The step id or the retained plan records each create and update row's input policy (CLI clear tokens and literal stdin-token fields), and rows that differ only in policy are different rows to resume, replay and match; Recovery from the retained plan applies the recorded policy, and a journal recorded before the policy was retained is handled conservatively and documented; A spec interrupts a batch with CLI-marked rows and proves that plain SDK rows with the same payload neither resume it nor match its plan; The batch validator refuses create and update option values outside the types the create and update mutations declare before any journal write, so the retained plan never returns a row its type does not allow; The SDK batch validator refuses create and update options that are not plain objects, as the structured-mutation validator does, so an array of options is refused before any journal write"
+acceptance_criteria: "The step id or the retained plan records each create and update row's input policy (CLI clear tokens and literal stdin-token fields), and rows that differ only in policy are different rows to resume, replay and match; Recovery from the retained plan applies the recorded policy, and a journal recorded before the policy was retained is handled conservatively and documented; A spec interrupts a batch with CLI-marked rows and proves that plain SDK rows with the same payload neither resume it nor match its plan; The batch validator refuses create and update option values outside the types the create and update mutations declare before any journal write, so the retained plan never returns a row its type does not allow; The SDK batch validator refuses create and update options that are not plain objects, as the structured-mutation validator does, so an array of options is refused before any journal write; A batch row carrying an own __proto__ key anywhere in its value is refused before journaling, or matching and resume compare complete key-preserving canonical rows, so two rows the step identity serializer cannot tell apart never match as one plan"
 parent: pm-o2kc
 risk: low
 confidence: high
@@ -18,7 +18,8 @@ dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1827,related,"2026-12-06T22:28:15.182Z","harness:claude-code","cli:create:dep",detected
   pm-gh1828,discovered_from,"2026-12-06T22:28:15.182Z","harness:claude-code","cli:create:dep",detected
   pm-ze28j4,related,"2026-12-06T22:28:15.182Z","harness:claude-code","cli:create:dep",detected
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2026-12-07T10:36:58.920Z","harness:claude-code","Found in the PR 1831 review (CodeRabbit on 88eca3062): the batch validator checks a create or update row's options only for being an object (and estimatedMinutes), so a JavaScript caller can journal an ill-typed value such as a numeric title, and status().plan returns it in a row typed as the create mutation. Each operation still refuses it when it applies. The plan docs now say option values read back as journaled."
   "2026-12-07T18:08:23.091Z","harness:claude-code","Correction to the earlier comment, found by CodeRabbit on PR 1831: the SDK batch validator does not check that a create or update row's options are an object at all. It only type-checks estimatedMinutes, so an array of options passes it. The separate structured-mutation validator does check the options shape. This item covers both gaps: the options shape in the batch validator and the types of the option values."
+  "2026-12-07T21:19:10.025Z","harness:claude-code","Found by Codex on PR 1831 (review of 089bfb4e1): the step identity serializer (stableStringify through sortObjectKeys) rebuilds objects by assignment, so a row value's own JSON __proto__ key is dropped from the fingerprint. An update whose files match guard carries an own __proto__ key and a retry without it produce the same step id, and matchItemTransactionPlan returns exact although the lock-held guard tells the two values apart. Rows carrying an own __proto__ key belong to the row input policy this item owns: refuse them before journaling, or compare complete key-preserving canonical rows in matching and resume validation while step ids stay journal identifiers."
 body: ""

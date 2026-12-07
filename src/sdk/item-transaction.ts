@@ -679,14 +679,12 @@ async function readOwnershipHistory(pmRoot: string, id: string): Promise<{ histo
  * other item's lock; judging the other item against the proof would not, since
  * every tombstone hashes alike.
  */
-async function runWithProvenItemPrecondition<T>(condition: Parameters<typeof runWithItemMutationPrecondition>[0] & { committed?: never }, refusal: () => PmCliError, write: () => Promise<T>): Promise<T> {
+async function runWithProvenItemPrecondition<T>(condition: Parameters<typeof runWithItemMutationPrecondition>[0], refusal: () => PmCliError, write: () => Promise<T>): Promise<T> {
   const fallback = normalizeItemId(condition.id, (await readSettings(condition.pmRoot)).id_prefix);
   if (fallback === condition.id) return runWithItemMutationPrecondition(condition, write);
-  // Only the primary write can resolve to the fallback spelling, and it writes first. Once it commits at the proven id,
-  // later writes in the scope are its own side effects, such as a close unblocking a dependent stored under that spelling.
-  let primaryCommitted = false;
-  const proven = { ...condition, committed: () => { primaryCommitted = true; } };
-  return runWithItemMutationPrecondition({ pmRoot: condition.pmRoot, id: fallback, validate: () => { if (!primaryCommitted) throw refusal(); } }, () => runWithItemMutationPrecondition(proven, write));
+  // A rollback writes its proven item and nothing else (a rollback close does not auto-unblock dependents), so every
+  // write in the scope that reaches the fallback spelling is refused.
+  return runWithItemMutationPrecondition({ pmRoot: condition.pmRoot, id: fallback, validate: () => { throw refusal(); } }, () => runWithItemMutationPrecondition(condition, write));
 }
 
 /** Idempotently restore an item to its captured pre-mutation version. */

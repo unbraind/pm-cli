@@ -1767,7 +1767,10 @@ bulk sync), `commitItemMutations` wraps the coordinator so callers describe
 the mutations instead of hand-writing a step array. The helper wires the
 crash-consistency contract for you: creates use their resolved stable `id` as
 the idempotency key and are compensated by closing the item (or deleting it
-with `createCompensation: "delete"`). Inspection decides ownership from
+with `createCompensation: "delete"`). A rollback close completes no work, so it
+skips close validation and does not auto-unblock the items the compensated
+item blocks: those may be other writers' items, and keep it as a closed
+blocker. Inspection decides ownership from
 immutable history: an existing item counts as the row's own create only when
 its history opens with a create carrying that transaction step's marker (a
 marker match, which a create copying the marker can imitate until

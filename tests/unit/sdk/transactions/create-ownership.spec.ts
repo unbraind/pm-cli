@@ -529,7 +529,7 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
-  it("lets a rollback close unblock a dependent stored under the fallback spelling of its target", async () => {
+  it("leaves a dependent stored under the fallback spelling of a rollback target blocked and unwritten", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
       await expect(client.commitItemMutations({ transactionId: "unblock", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }], onTransition: (event) => {
@@ -539,9 +539,12 @@ describe("transaction create ownership (GH-1827)", () => {
       await client.create({ id: "next-pm-alpha", title: "Dependent", type: "Task", author: "peer" });
       await client.update("pm-next-pm-alpha", { status: "blocked", blockedBy: "pm-alpha", blockedReason: "waiting", author: "peer" });
       await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "pm-next-" });
+      const dependent = await readFile(historyPath(pmPath, "pm-next-pm-alpha"), "utf8");
       expect((await client.itemTransactions.abandon("unblock", { reason: "Re-plan" })).journal.status).toBe("abandoned");
       expect((await client.get("pm-alpha")).item.status).toBe("closed");
-      expect((await client.get("pm-next-pm-alpha")).item.status).not.toBe("blocked");
+      // A rollback close completes no work, so it writes nothing to another writer's dependent of the retired item.
+      expect((await client.get("pm-next-pm-alpha")).item.status).toBe("blocked");
+      expect(await readFile(historyPath(pmPath, "pm-next-pm-alpha"), "utf8")).toBe(dependent);
     });
   });
 
@@ -1955,6 +1958,28 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
       if (path === "retry") await expect(client.commitItemMutations(batch)).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-alpha" } });
       else expect((await client.itemTransactions.abandon("redacted-replacement", { reason: "Re-plan" })).journal.status).toBe("abandoned");
       expect((await client.get("alpha")).item).toMatchObject({ title: "Imported", status: "open" });
+    });
+  });
+
+  it("leaves another writer's item blocked by a compensated create untouched when the rollback closes it", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      const betaFile = getItemPath(pmPath, "Task", "pm-beta", "toon");
+      let before: { item: string; history: string } | undefined;
+      // After row 2's inspection the peer creates beta, blocked only by the batch's alpha; beta is captured as the peer left it.
+      await injectBeforeApply(pmPath, "blocked-occupant", "2-create-beta", async () => {
+        await peer.create({ id: "beta", title: "Peer", type: "Task", status: "blocked", blockedBy: "pm-alpha", blockedReason: "waiting" });
+        before = { item: await readFile(betaFile, "utf8"), history: await readFile(historyPath(pmPath, "pm-beta"), "utf8") };
+      });
+      await expect(client.commitItemMutations({ transactionId: "blocked-occupant", createConflict: "refuse", mutations: [
+        { op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } },
+        { op: "create", id: "beta", options: { title: "Beta", type: "Task" } },
+      ] })).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-beta" } });
+      expect((await client.get("alpha")).item.status).toBe("closed");
+      expect(before).toBeDefined();
+      expect({ item: await readFile(betaFile, "utf8"), history: await readFile(historyPath(pmPath, "pm-beta"), "utf8") }).toEqual(before);
+      expect((await client.get("beta")).item.status).toBe("blocked");
     });
   });
 
