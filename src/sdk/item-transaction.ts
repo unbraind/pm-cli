@@ -279,6 +279,13 @@ interface BulkMutationStepConfig {
   uniqueIndex: UniqueKeyIndex;
   /** Collect the lifecycle's advisory facts when running a disposable preview. */
   onCreateWarnings?: (id: string, warnings: readonly string[]) => void;
+  /**
+   * Receives the storage id of an existing item a create row's inspection
+   * judged. The outcome names the item's embedded id, which a damaged store
+   * can hold apart from its storage id; a staged preview reads the record by
+   * this one.
+   */
+  onCreateTarget?: (storageId: string) => void;
 }
 
 /** One atomic item update inside a bulk mutation batch. */
@@ -1065,7 +1072,9 @@ function buildCreateStep(
         if (proof.history.length > 0 && !isReappliableCompensatedCreate(config, proof, stepId)) throw createReservedError(config, proof, stepId);
         return { state: "pending" };
       }
-      return inspectExistingCreateTarget(config, snapshot, proof, stepId);
+      const inspection = inspectExistingCreateTarget(config, snapshot, proof, stepId);
+      config.onCreateTarget?.(snapshot.id);
+      return inspection;
     },
     async apply(): Promise<WorkspaceTransactionJsonValue> {
       if (mutation.unique !== undefined) {
@@ -1829,6 +1838,8 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
     const warnings: ItemMutationPreviewValidation["warnings"] = [];
     const records: ItemMutationStagedRecord[] = [];
     const applied = new Set<number>();
+    // The storage id each create row's inspection judged; any other row's outcome names its stored item.
+    const storageIds = new Map<number, string>();
     await runWithPreviewMutationGuards(guards, () => runWithActiveExtensions({ path: stagedRoot, noExtensions: true }, async () => {
       setActiveExtensionRegistrations(registrations);
       // The staged copy passed the special-file guards, and reading it runs no source hooks.
@@ -1838,7 +1849,7 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
       const steps = mutations.map((mutation, index) => {
         const step = buildStepForMutation({ ...config, onCreateWarnings: (id, messages) => {
           if (messages.length > 0) warnings.push({ index, id, op: "create", warnings: messages });
-        } }, mutation, index);
+        }, onCreateTarget: (storageId) => { storageIds.set(index, storageId); } }, mutation, index);
         const staged: WorkspaceTransactionStep = {
           ...step,
           inspect: () => validateMutationOperation(mutation, index, () => step.inspect()),
@@ -1861,7 +1872,8 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
       if (validated) for (const [index, mutation] of mutations.entries()) {
         // Read the identity the staged step reported: a raw row id can name another item.
         const outcome = staged.results[deriveStepId(mutation, index)] as unknown as BulkItemMutationOutcome;
-        const item = (await runWithExactItemLookup(stagedRoot, outcome.id, () => runGet(outcome.id, { path: stagedRoot }, { full: true }))).item;
+        const storageId = storageIds.get(index) ?? outcome.id;
+        const item = (await runWithExactItemLookup(stagedRoot, storageId, () => runGet(storageId, { path: stagedRoot }, { full: true }))).item;
         records.push({ index, id: String(item.id), op: mutation.op, execution: applied.has(index) ? "applied" : "adopted", item, commit_time_fields: previewClockFields(item) });
       }
     }));
@@ -1942,6 +1954,8 @@ export async function commitItemMutations(
   const mutations = snapshotBulkMutations(options.mutations);
   const createCompensation = resolveCreateCompensation(options.createCompensation);
   const createConflict = resolveCreateConflict(options.createConflict);
+  // The observer supplied at entry, before any wait: a caller that reuses its options object cannot swap it mid-batch.
+  const onTransition = options.onTransition;
   // Create ids resolve under one recorded prefix for the whole life of the batch, recovery included.
   const idPrefix = normalizePrefix((await readSettings(identity.pmRoot)).id_prefix);
   const legacyIdentity = { value: false };
@@ -1970,7 +1984,7 @@ export async function commitItemMutations(
     // A fresh attempt's journal records this call's prefix, so its steps stop resolving rows as a legacy journal did.
     onTransition: (event) => {
       if (event.transition === "prepared") legacyIdentity.value = false;
-      return options.onTransition?.(event);
+      return onTransition?.(event);
     },
   });
   const results: Record<string, BulkItemMutationOutcome> = {};

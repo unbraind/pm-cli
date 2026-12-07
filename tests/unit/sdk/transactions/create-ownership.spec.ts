@@ -762,6 +762,23 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("previews an adopted item by its storage id when its embedded id differs from it", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "alpha", title: "Peer item", type: "Task", author: "peer" });
+      const itemFile = path.join(pmPath, "tasks", "pm-alpha.toon");
+      const stored = await readFile(itemFile, "utf8");
+      const damaged = stored.replace(/^(\s*id:\s*)pm-alpha$/mu, "$1PM-ALPHA");
+      expect(damaged).not.toBe(stored);
+      await writeFile(itemFile, damaged);
+      const rows = [{ op: "create", id: "alpha", options: { title: "Row", type: "Task" } }] satisfies BulkItemMutation[];
+      // The outcome names the embedded id; the staged record is read from the file the row's identity names.
+      const preview = await client.previewItemMutations({ transactionId: "embedded", mutations: rows });
+      expect(preview.records.map((record) => [record.id, record.item.title])).toEqual([["PM-ALPHA", "Peer item"]]);
+      expect(Object.values((await client.commitItemMutations({ transactionId: "embedded", mutations: rows })).results)).toEqual([{ id: "PM-ALPHA", op: "create", disposition: "adopted" }]);
+    });
+  });
+
   it("resolves a legacy create row by its written spelling first though it differs from the canonical id only in case", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -950,6 +967,19 @@ describe("transaction create ownership (GH-1827)", () => {
       // Control: a well-formed id is judged by its history through the same reader.
       await commitItemMutations({ pmRoot: pmPath, transactionId: "well-formed", author: "importer", mutations: [{ op: "create", id: "good-id", options: { title: "Good", type: "Task" } }] });
       expect(reads).toHaveBeenCalledWith(path.join(pmPath, "history", "pm-good-id.jsonl"), "pm-good-id");
+    });
+  });
+
+  it("keeps calling the transition observer supplied at entry when the caller reuses its options object", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const options: Parameters<typeof commitItemMutations>[0] = { pmRoot: pmPath, transactionId: "observer", author: "importer", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }], onTransition: (event) => {
+        if (event.transition === "committing") throw new WorkspaceTransactionInterruptedError("Crash");
+      } };
+      const pending = commitItemMutations(options);
+      // Swapped while the batch waits for storage: the batch still interrupts as its entry observer asked.
+      options.onTransition = () => undefined;
+      await expect(pending).rejects.toThrow("Crash");
+      expect((await readItemTransaction(pmPath, "observer"))?.journal.status).not.toBe("committed");
     });
   });
 
