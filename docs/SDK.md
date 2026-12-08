@@ -2614,8 +2614,10 @@ otherwise be refused with `transaction_plan_mismatch`.
 `matchItemTransactionPlan(status, mutations)` with a status read by
 `readItemTransaction`)
 compares a candidate with the retained plan by operation, target and payload
-(judged against the journal's recorded step ids, which a commit enforces, so
-editing or reordering the returned `plan.rows` changes no match)
+(judged against the journal's recorded step ids, which a commit enforces, as
+the status was read, so editing or reordering its `plan.rows` or
+`journal.stepIds` changes no match; a status built elsewhere is judged by the
+step ids it carries)
 and returns `exact` or `reordered` with the candidate's own rows in the
 recorded order, ready to commit under the same id, or `mismatch` with
 `different_rows` or `no_plan`. The client's `match` judges the rows as

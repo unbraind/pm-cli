@@ -572,6 +572,8 @@ describe("SDK bulk item-mutation transactions (GH-613)", () => {
       const seen: string[] = [];
       // A callable observer with metadata under the name bind: binding it must not call that property.
       const observer = Object.assign(({ transition }: WorkspaceTransactionTransitionContext): void => { seen.push(transition); }, { bind: "telemetry metadata" });
+      // Nor its name, which Function.prototype.bind reads.
+      Object.defineProperty(observer, "name", { get: () => { throw new Error("name read"); } });
       await expect(commitItemMutations({ pmRoot: context.pmPath, transactionId: "observer-bind-batch", author: "bulk-agent", mutations: [{ op: "update", id: target, options: { title: "Observed" } }], onTransition: observer }))
         .resolves.toMatchObject({ status: "committed" });
       await expect(commitItemCompletion({ pmRoot: context.pmPath, transactionId: "observer-bind-completion", author: "bulk-agent", id: target, reason: "Observed completion", onTransition: observer }))

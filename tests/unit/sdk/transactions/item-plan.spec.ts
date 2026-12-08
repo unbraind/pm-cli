@@ -97,6 +97,21 @@ describe("typed item-batch replay plan (GH-1828)", () => {
     });
   });
 
+  it("matches by the step ids a status was read with, whatever order a caller left them in", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await expect(client.commitItemMutations({ transactionId: "reordered-ids", mutations: fetched, onTransition: interruptAt("prepared") })).rejects.toThrow("Crash");
+      const status = (await readItemTransaction(pmPath, "reordered-ids"))!;
+      const recorded = [...status.journal.stepIds];
+      // The caller sorts the returned step ids for display.
+      (status.journal.stepIds as string[]).reverse();
+      expect(matchItemTransactionPlan(status, fetched)).toMatchObject({ kind: "exact", order: [0, 1, 2] });
+      expect(matchItemTransactionPlan(status, [...fetched].reverse())).toMatchObject({ kind: "reordered", order: [2, 1, 0] });
+      // A status this SDK did not read is judged by the step ids it carries.
+      expect(matchItemTransactionPlan({ ...status, journal: { ...status.journal, stepIds: recorded } }, fetched)).toMatchObject({ kind: "exact", order: [0, 1, 2] });
+    });
+  });
+
   it("matches identical duplicate rows in either order", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });

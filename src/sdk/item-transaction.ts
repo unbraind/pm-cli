@@ -918,6 +918,8 @@ async function createRowCanonicalId(config: Pick<BulkMutationStepConfig, "pmRoot
  * it did (resolveLegacyCreateIdentity).
  */
 async function resolveCreateIdentity(config: BulkMutationStepConfig, rawId: string, stepId: string): Promise<CreateHistoryProof & { target: string | undefined; snapshot?: CreateTargetSnapshot }> {
+  // As `get` does, before any history read: an uninitialized tracker's leftover streams are no item's history.
+  await assertInitializedTracker(config.pmRoot);
   const id = await createRowCanonicalId(config, rawId);
   if (id === undefined) return { ...(await readCreateHistoryProof(config, id, stepId)), target: id };
   const written = rawId.trim().replace(/^#/u, "");
@@ -1161,7 +1163,10 @@ async function reapplyCompensatedCreate(config: BulkMutationStepConfig, id: stri
     author: config.author,
     message: bulkHistoryMarker(config.transactionId, stepId, "apply"),
   }, { pmRoot: config.pmRoot })));
-  return restored.item as unknown as Record<string, unknown>;
+  const item = restored.item as unknown as Record<string, unknown>;
+  // A re-application writes, so its policy warnings reach a preview's row as a fresh create's do.
+  config.onCreateWarnings?.(String(item.id), restored.warnings);
+  return item;
 }
 
 /**
@@ -2376,9 +2381,18 @@ export interface ItemTransactionStatus {
 }
 
 /** Pair a journal with its digest and, when the retained rows reproduce it, its typed plan. */
+/**
+ * The ordered step ids each status was read with, kept apart from the returned
+ * journal, which its reader can edit (sorting it for display, say): plan
+ * matching judges a status by what its journal recorded.
+ */
+const recordedStepIds = new WeakMap<ItemTransactionStatus, readonly string[]>();
+
 function itemTransactionStatus(journal: WorkspaceTransactionJournal): ItemTransactionStatus {
   const plan = parseItemTransactionPlan(journal, assertValidBulkMutations);
-  return { journal, planDigest: workspaceTransactionPlanDigest(journal), ...(plan === undefined ? {} : { plan }) };
+  const status: ItemTransactionStatus = { journal, planDigest: workspaceTransactionPlanDigest(journal), ...(plan === undefined ? {} : { plan }) };
+  recordedStepIds.set(status, [...journal.stepIds]);
+  return status;
 }
 
 /** Read a retained item-batch journal without touching private storage paths or mutating state. */
@@ -2398,9 +2412,11 @@ export async function readItemTransaction(pmRoot: string, transactionId: string)
  */
 export function matchItemTransactionPlan(status: ItemTransactionStatus | undefined, mutations: readonly BulkItemMutation[]): ItemTransactionPlanMatch {
   const candidate = [...mutations];
+  // A status this SDK read is judged by the step ids it was read with; one built elsewhere, by the ids it carries.
+  const recorded = status === undefined ? undefined : { ...status, journal: { stepIds: recordedStepIds.get(status) ?? status.journal.stepIds } };
   // A source that returns no rows names no plan row; only a non-empty candidate is validated like a batch.
-  if (candidate.length === 0) return matchPlanRows(status, [], []);
-  return matchPlanRows(status, snapshotBulkMutations(candidate), candidate);
+  if (candidate.length === 0) return matchPlanRows(recorded, [], []);
+  return matchPlanRows(recorded, snapshotBulkMutations(candidate), candidate);
 }
 
 /** Host-independent recovery parameters for an interrupted item batch. */

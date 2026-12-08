@@ -1912,8 +1912,10 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
       // The first attempt's delta row meets alpha's key, so the batch compensates gamma and alpha.
       await expect(client.commitItemMutations(batch)).rejects.toMatchObject({ context: { code: "upsert_key_conflict" } });
       // On the retry gamma's key guard caches the title scan while alpha is absent; the peer then restores alpha.
-      await injectBeforeApply(pmPath, "stale-scan", "2-create-alpha", async () => { await peer.restore("alpha", "1"); });
+      let restored = false;
+      await injectBeforeApply(pmPath, "stale-scan", "2-create-alpha", async () => { await peer.restore("alpha", "1"); restored = true; });
       await expect(client.commitItemMutations(batch)).rejects.toMatchObject({ context: { code: "upsert_key_conflict" } });
+      expect(restored).toBe(true);
       await expect(client.get("delta")).rejects.toThrow();
     });
   });
@@ -1950,8 +1952,43 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
       ] satisfies BulkItemMutation[] };
       await expect(client.commitItemMutations(batch)).rejects.toMatchObject({ context: { code: "upsert_key_conflict" } });
       // The peer restores alpha before gamma's key guard scans, so the scan holds alpha when inspection recovers it.
-      await injectBeforeApply(pmPath, "scanned-holder", "1-create-gamma", async () => { await peer.restore("alpha", "1"); });
+      let restored = false;
+      await injectBeforeApply(pmPath, "scanned-holder", "1-create-gamma", async () => { await peer.restore("alpha", "1"); restored = true; });
       await expect(client.commitItemMutations(batch)).rejects.toMatchObject({ context: { code: "upsert_key_conflict" }, message: expect.stringContaining("matches existing item pm-alpha; the plan") });
+      expect(restored).toBe(true);
+    });
+  });
+
+  it("leaves a row nested too deeply to walk to the batch validator", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      let deep: Record<string, unknown> = {};
+      for (let level = 0; level < 20000; level += 1) deep = { next: deep };
+      // The direct SDK refuses the unsupported key without walking its value; the client must not overflow first.
+      await expect(client.commitItemMutations({ transactionId: "deep-row", mutations: [{ op: "finalize", id: "alpha", bogus: deep } as never] })).rejects.toThrow("has unsupported keys: bogus");
+    });
+  });
+
+  it("refuses an uninitialized tracker before reading a create's leftover history", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await rm(path.join(pmPath, "settings.json"));
+      await writeFile(path.join(pmPath, "history", "pm-alpha.jsonl"), "<<<<<<< HEAD\n{}\n=======\n{}\n>>>>>>> other\n");
+      await expect(client.commitItemMutations({ transactionId: "uninitialized", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] }))
+        .rejects.toMatchObject({ context: { code: "tracker_not_initialized" } });
+    });
+  });
+
+  it("reports a re-applied create's restore warnings on its preview row", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const batch = { transactionId: "reapply-warnings", createCompensation: "delete" as const, mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations({ ...batch, onTransition: failAt("step_recorded") })).rejects.toThrow("Downstream fault");
+      await client.workflowPolicy("policy-put", "restore-evidence", { definition: {
+        id: "restore-evidence", effect: "refuse", subject: { operations: ["restore"] }, rule: { kind: "require_fields", fields: ["body"] },
+      } });
+      await client.workflowPolicy("policy-mode", "advise");
+      await expect(client.previewItemMutations(batch)).resolves.toMatchObject({ warnings: [{ index: 0, id: "pm-alpha", op: "create", warnings: expect.arrayContaining(["workflow_policy:warn:restore-evidence:require_fields"]) }] });
     });
   });
 
@@ -2315,6 +2352,7 @@ describe("caller options read at entry (GH-1827)", () => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
       const seen: string[] = [];
       const onTransition = Object.assign(({ transition }: WorkspaceTransactionTransitionContext): void => { seen.push(transition); }, { bind: "metadata" });
+      Object.defineProperty(onTransition, "name", { get: () => { throw new Error("name read"); } });
       await expect(client.commitItemMutations({ transactionId: "client-bind-property", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }], onTransition }))
         .resolves.toMatchObject({ status: "committed" });
       expect(seen).toContain("committed");

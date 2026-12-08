@@ -152,10 +152,11 @@ export function asRecordClone(value: unknown): Record<string, unknown> {
 }
 
 /**
- * Bind a caller-supplied function to the object it was read from through
- * `Function.prototype.bind`, so a property named `bind` on the function itself
- * is never called in its place.
+ * Call a caller-supplied function with the object it was read from as `this`,
+ * through a wrapper that reads nothing from the function: neither a `bind`
+ * property of its own nor the `name` and `length` that
+ * `Function.prototype.bind` reads, whose getters may throw.
  */
 export function bindToReceiver<T extends (...args: never[]) => unknown>(method: T, receiver: unknown): T {
-  return Function.prototype.bind.call(method, receiver) as T;
+  return ((...args: Parameters<T>) => Reflect.apply(method, receiver, args)) as unknown as T;
 }

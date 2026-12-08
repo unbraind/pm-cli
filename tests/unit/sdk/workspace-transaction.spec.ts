@@ -169,6 +169,9 @@ describe("workspace SDK transactions", () => {
       const seen: string[] = [];
       const onTransition = Object.assign(({ transition }: { transition: string }): void => { seen.push(transition); }, { bind: "metadata" });
       const assertRecordedRecoveryData = Object.assign((): void => { seen.push("checked"); }, { bind: "metadata" });
+      // Binding reads nothing from the callbacks, not even the name and length Function.prototype.bind reads.
+      Object.defineProperty(onTransition, "name", { get: () => { throw new Error("name read"); } });
+      Object.defineProperty(assertRecordedRecoveryData, "name", { get: () => { throw new Error("name read"); } });
       await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "bind-property", author: "agent", steps: [createTestStep("one", state, [])], onTransition, assertRecordedRecoveryData }))
         .resolves.toMatchObject({ status: "committed", recovered: true });
       expect(seen).toContain("checked");

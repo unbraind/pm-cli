@@ -804,9 +804,10 @@ function captureSuppliedRows<T>(rows: T): T {
   // The rows the array's iterator yields, as the batch's own snapshot reads them, never through a map method the
   // caller's array may override.
   return [...(rows as unknown[])].map((row: unknown) => {
-    // A row that is not plain data is the validator's to judge as supplied.
-    if (typeof row !== "object" || row === null || !isLosslessPlainData(row)) return row;
+    if (typeof row !== "object" || row === null) return row;
     try {
+      // A row that is not plain data, or one nested too deeply to walk, is the validator's to judge as supplied.
+      if (!isLosslessPlainData(row)) return row;
       const clone = structuredClone(row) as BulkItemMutation;
       restoreNullPrototypes(row, clone);
       const supplied = row as BulkItemMutation;
