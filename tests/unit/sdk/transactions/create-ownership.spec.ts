@@ -276,10 +276,42 @@ describe("transaction create ownership (GH-1827)", () => {
         }
         return read(...args);
       });
-      await client.commitItemMutations(batch).catch(() => undefined);
+      // The resume finishes, recovering the update its marker records instead of applying it again.
+      await expect(client.commitItemMutations(batch)).resolves.toMatchObject({ status: "committed", recovered: true });
       vi.restoreAllMocks();
       expect(raced).toBe(true);
       expect((await client.get("alpha")).item.title).toBe("Peer");
+    });
+  });
+
+  it("looks a resume's target up afresh when the exact item it located vanishes, so an applied fallback is not re-applied", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      await client.commitItemMutations({ transactionId: "seed-alpha", mutations: [{ op: "create", id: "alpha", options: { title: "Original", type: "Task" } }] });
+      const batch = { transactionId: "vanishing-exact", mutations: [{ op: "update", id: "alpha", options: { title: "Batch" } }] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations({ ...batch, onTransition: failAt("step_applied", new WorkspaceTransactionInterruptedError("Crash")) })).rejects.toThrow("Crash");
+      // The peer edits pm-alpha, and a separate item lands stored exactly as alpha, which the row id now reaches first.
+      await peer.update("pm-alpha", { title: "Peer" });
+      const stored = await readFile(path.join(pmPath, "tasks", "pm-alpha.toon"), "utf8");
+      await writeFile(path.join(pmPath, "tasks", "alpha.toon"), stored.replace("id: pm-alpha", "id: alpha").replace("title: Peer", "title: Separate"));
+      const runtime = await import("../../../../src/sdk/runtime.js");
+      const read = runtime.get;
+      let raced = false;
+      let reads = 0;
+      // On the inspection just before apply, after the lookup located alpha and before its exact read, the peer deletes it.
+      vi.spyOn(runtime, "get").mockImplementation(async (...args: Parameters<typeof read>) => {
+        if (!raced && args[0] === "alpha" && (new Error().stack ?? "").includes("readItemSnapshot") && ++reads === 2) {
+          raced = true;
+          await rm(path.join(pmPath, "tasks", "alpha.toon"));
+        }
+        return read(...args);
+      });
+      // The resume finishes, recovering the update its marker records instead of applying it again.
+      await expect(client.commitItemMutations(batch)).resolves.toMatchObject({ status: "committed", recovered: true });
+      vi.restoreAllMocks();
+      expect(raced).toBe(true);
+      expect((await client.get("pm-alpha")).item.title).toBe("Peer");
     });
   });
 
@@ -1038,7 +1070,7 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
-  it("reads an update target's document and storage id from one lookup", async () => {
+  it("reads an update target's document and storage id from one lookup, and looks it up afresh when that file vanishes", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       await importItem(pmPath, "alpha", "Written spelling");
       await importItem(pmPath, "pm-alpha", "Canonical spelling");
@@ -1052,9 +1084,10 @@ describe("transaction create ownership (GH-1827)", () => {
         if (lookups === 2) await rm(getItemPath(pmPath, "Task", "alpha", "toon"));
         return locate(...args);
       });
-      // The lookup chose the written spelling, whose exact read now finds no file: the snapshot never switches to pm-alpha.
-      await expect(_testOnlyItemTransaction.readItemSnapshot(pmPath, "alpha")).resolves.toBeUndefined();
-      expect(lookups).toBeGreaterThanOrEqual(2);
+      // The lookup chose the written spelling, whose exact read now finds no file. The snapshot never pairs that read with
+      // pm-alpha's file: a fresh lookup reaches pm-alpha, and its document and storage id come from that one lookup.
+      await expect(_testOnlyItemTransaction.readItemSnapshot(pmPath, "alpha")).resolves.toMatchObject({ id: "pm-alpha", storageId: "pm-alpha" });
+      expect(lookups).toBeGreaterThanOrEqual(3);
     });
   });
 

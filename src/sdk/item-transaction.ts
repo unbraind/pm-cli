@@ -522,7 +522,10 @@ async function readItemSnapshot(
     };
   } catch (error) {
     if (error instanceof PmCliError && error.exitCode === EXIT_CODE.NOT_FOUND) {
-      return undefined;
+      // A missed lookup that `get` confirms is absence. A located file that vanished before its read is not: the operand
+      // may now reach another item (a fallback spelling) whose applied marker a row judged absent would skip, so it is
+      // looked up afresh.
+      return lookedUp === undefined ? undefined : await readItemSnapshot(pmRoot, id);
     }
     throw error;
   }
@@ -2189,7 +2192,7 @@ function assertRecordedItemControls(
       ]
       : [`Keep the journal: read client.itemTransactions.status(${JSON.stringify(transactionId)}).journal.recoveryData (it has no typed plan), restore a verified copy of the journal, and resume it or finish abandoning it before committing the plan under a new transaction id, since the rows it started may still own items.`]
     : [
-      `Read client.itemTransactions.status(${JSON.stringify(transactionId)}).plan for the recorded createCompensation and createConflict, and pass them again (on the CLI, repeat --create-compensation and --create-conflict with the recorded values).`,
+      `Read client.itemTransactions.status(${JSON.stringify(transactionId)}).plan (or its journal.recoveryData, for a journal without a typed plan) for the recorded createCompensation and createConflict, and pass them again (on the CLI, repeat --create-compensation and --create-conflict with the recorded values).`,
       ...(committed ? [] : [`Or retire it with client.itemTransactions.abandon(${JSON.stringify(transactionId)}, { reason }) before committing the changed plan under a new transaction id.`]),
     ];
   throw new PmCliError(`Item transaction ${transactionId} was recorded with other item controls than this call supplies.`, EXIT_CODE.CONFLICT, {

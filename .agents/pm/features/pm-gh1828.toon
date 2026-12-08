@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[6]: agent-ux,"area:sdk",compensation,"gh:1828",import,transactions
 created_at: "2026-12-06T18:25:08.565Z"
-updated_at: "2026-12-07T18:08:21.615Z"
+updated_at: "2026-12-08T06:04:43.341Z"
 closed_at: "2026-12-06T20:01:03.500Z"
 completed_at: "2026-12-06T20:01:03.500Z"
 author: "harness:claude-code"
@@ -50,6 +50,6 @@ close_reason: "Item transaction status exposes a typed versioned plan with an or
 contract_change:
   api: "itemTransactions.status().plan, itemTransactions.match, matchItemTransactionPlan, transaction_compensation history context"
   before: "status() exposed only the journal, whose recoveryData is adapter-owned JSON with opaque step ids, and a compensation's attribution lived only in its history message text."
-  after: "status() returns a versioned typed plan (recorded controls and ordered rows with their state), match reorders a candidate into the recorded order, and owned create and delete compensations and history-bound restores carry structured transaction_compensation context. A restore from a legacy update receipt that records only a timestamp carries none."
-  migrate: "Read status().plan and call itemTransactions.match instead of parsing journal.recoveryData or step ids. Read transaction_compensation from history context where it is present, and keep parsing the compensation message as the fallback for a legacy restore without it."
+  after: "status() returns a versioned typed plan (recorded controls and ordered rows with their state), match reorders a candidate into the recorded order, and owned create and delete compensations and history-bound restores carry structured transaction_compensation context. A restore from a legacy update receipt that records only a timestamp carries none"
+  migrate: "Read status().plan when it is present and call itemTransactions.match instead of parsing journal.recoveryData or step ids. A journal the plan cannot represent (such as one with an update row journaled without options) has no plan, and match returns no_plan for it; the SDK guide lists those journals. Read transaction_compensation from history context where it is present, and keep parsing the compensation message as the fallback for a legacy restore without it."
 body: ""
