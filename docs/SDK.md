@@ -2446,9 +2446,11 @@ journal without a typed plan from `status().journal.recoveryData`, which the
 `transaction_plan_mismatch` refusal also names), since a preview under others
 refuses with `transaction_plan_mismatch` as the commit would. The simulation runs on the disposable staged
 copy: the workspace journal stays interrupted until a commit resumes it or
-`abandon` retires it. A create row always judges the identity create will write:
+`abandon` retires it. A create row judges the identity create will write:
 its id normalized under the `id_prefix` the batch recorded, not whatever the
-raw id resolves to, and the dry run reports the record at exactly that storage id (the
+raw id resolves to (an unfinished journal recorded before the prefix was
+retained resolves its rows as the version that wrote it did, described
+below), and the dry run reports the record at exactly that storage id (the
 one inspection judged, or the one the row wrote). Any other row's record is read at
 the storage id its own id resolved to when it applied, so a later row that
 writes another spelling of the same id does not change which item it reports. A row
@@ -2533,8 +2535,9 @@ the recorded plan whatever controls a caller holds.
 Ownership is decided only from positive proof, judged on the item the id holds
 now: a `create` or `import` that follows a `delete` starts a new item at the
 same id, while a `restore` continues the item it restores. So another writer's
-replacement of the step's deleted item is never `recovered`, and rollback
-leaves it alone. A started create whose id
+replacement of the step's deleted item is not `recovered`, and rollback
+leaves it alone, unless the replacement's create copies the step's apply
+marker, which ownership judged by that marker cannot tell apart. A started create whose id
 another writer took is left alone during rollback only when that item opens
 with the other writer's `create` or an `import` of a new item, carries no entry of this step, and ends in
 the state the item holds; a stream that opens with anything else proves no
