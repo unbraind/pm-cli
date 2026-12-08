@@ -577,13 +577,14 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
-  /** Interrupt a create batch, then rewrite its journal as a pm version before the prefix was retained wrote it. */
+  /** Interrupt a create batch, then rewrite its journal as the previous pm version wrote it: createCompensation without createConflict or idPrefix. */
   async function legacyJournal(pmPath: string, client: PmClient, transactionId: string, mutations: BulkItemMutation[], at: string, extra: Partial<Parameters<PmClient["commitItemMutations"]>[0]> = {}): Promise<void> {
     await expect(client.commitItemMutations({ transactionId, mutations, ...extra, onTransition: (event) => {
       if (event.transition === at) throw new WorkspaceTransactionInterruptedError("Crash");
     } })).rejects.toThrow("Crash");
     const journal = JSON.parse(await readFile(journalPath(pmPath, transactionId), "utf8")) as { recoveryData: Record<string, unknown>; results: Record<string, Record<string, unknown>> };
     delete journal.recoveryData.idPrefix;
+    delete journal.recoveryData.createConflict;
     for (const result of Object.values(journal.results)) delete result.disposition;
     await writeFile(journalPath(pmPath, transactionId), JSON.stringify(journal));
   }
@@ -2239,6 +2240,26 @@ describe("caller options read at entry (GH-1827)", () => {
     });
   });
 
+  it("captures every row of an array whose own map method skips rows", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true }).create({ id: "beta", title: "Peer", type: "Task" });
+      class FirstRowOnly<T> extends Array<T> {
+        // A map that hands back only the first row; the array's iterator still yields every row.
+        override map<U>(callback: (value: T, index: number, array: T[]) => U): U[] { return [callback(this[0]!, 0, this)]; }
+      }
+      const rows = FirstRowOnly.from<BulkItemMutation>([
+        { op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } },
+        { op: "create", id: "beta", options: { title: "Beta", type: "Task" } },
+      ]);
+      await expect(client.previewItemMutations({ transactionId: "first-row-only", createConflict: "refuse", mutations: rows }))
+        .rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-beta" } });
+      await expect(client.commitItemMutations({ transactionId: "first-row-only", createConflict: "refuse", mutations: rows }))
+        .rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-beta" } });
+      await expect(client.get("alpha")).rejects.toMatchObject({ context: { code: "item_not_found" } });
+    });
+  });
+
   it("keeps a createConflict a caller's options class declares as a getter", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -2294,7 +2315,10 @@ describe("recorded batch controls (GH-1827)", () => {
         code: "transaction_plan_mismatch",
         details: { transaction_id: "strict-resume", recorded: { createCompensation: "delete", createConflict: "refuse" }, supplied: { createCompensation: "close", createConflict: "adopt" } },
       } });
-      await expect(client.commitItemMutations({ ...strict, createCompensation: "close" })).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch" } });
+      // Only the compensation policy differs: the guidance names the CLI flag for each recorded control.
+      await expect(client.commitItemMutations({ ...strict, createCompensation: "close" })).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch", nextSteps: [
+        expect.stringContaining("repeat --create-compensation and --create-conflict with the recorded values"), expect.any(String),
+      ] } });
       // Only the conflict policy differs: without its comparison this retry would adopt the peer's item.
       await expect(client.commitItemMutations({ ...strict, createConflict: "adopt" })).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch", details: { recorded: { createConflict: "refuse" }, supplied: { createCompensation: "delete", createConflict: "adopt" } } } });
       await expect(previewItemMutations({ pmRoot: pmPath, author: "importer", transactionId: strict.transactionId, mutations: strict.mutations })).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch" } });

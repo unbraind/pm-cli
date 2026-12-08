@@ -57,6 +57,20 @@ describe("typed item-batch replay plan (GH-1828)", () => {
     });
   });
 
+  it("keeps a journal readable without a plan when a retained row is nested too deeply to copy", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await expect(client.commitItemMutations({ transactionId: "deep", mutations: fetched, onTransition: interruptAt("prepared") })).rejects.toThrow("Crash");
+      // Valid JSON that a structured clone refuses (RangeError): the coordinator still reads the journal.
+      let nested: unknown = "title";
+      for (let depth = 0; depth < 6000; depth += 1) nested = [nested];
+      await rewriteJournal(pmPath, "deep", (journal) => { (journal.recoveryData.mutations as Array<{ options: Record<string, unknown> }>)[0]!.options.title = nested; });
+      const status = await client.itemTransactions.status("deep");
+      expect(status?.journal.status).toBe("applying");
+      expect(status?.plan).toBeUndefined();
+    });
+  });
+
   it("matches identical duplicate rows in either order", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });

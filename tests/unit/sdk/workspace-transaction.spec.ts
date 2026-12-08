@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   WorkspaceTransactionInterruptedError,
   commitWorkspaceTransaction,
+  type CommitWorkspaceTransactionOptions,
   type WorkspaceTransactionJsonValue,
   type WorkspaceTransactionStep,
   type WorkspaceTransactionStepState,
@@ -85,6 +86,38 @@ describe("workspace SDK transactions", () => {
       }
       await expect(commitWorkspaceTransaction(new AdapterOptions())).rejects.toThrow("Recorded controls differ");
       expect(state.value).toBe(0);
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
+  it("reads each option once and keeps an observer an adapter class declares as a method", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "read-once", author: "agent", recoveryData: { kind: "fixture" }, steps: [createTestStep("one", state, [])], onTransition: ({ transition }) => {
+        if (transition === "prepared") throw new WorkspaceTransactionInterruptedError("crash");
+      } })).rejects.toThrow("crash");
+      let reads = 0;
+      const seen: string[] = [];
+      class AdapterOptions {
+        readonly pmRoot = pmRoot;
+        readonly transactionId = "read-once";
+        readonly author = "agent";
+        readonly steps = [createTestStep("one", state, [])];
+        constructor() {
+          // An own enumerable getter, which an options spread reads again: its second read throws.
+          Object.defineProperty(this, "assertRecordedRecoveryData", { enumerable: true, get: () => {
+            reads += 1;
+            if (reads > 1) throw new Error("Check read twice");
+            return () => undefined;
+          } });
+        }
+
+        // A prototype method, which an options spread would not copy.
+        onTransition({ transition }: { transition: string }): void { seen.push(transition); }
+      }
+      await expect(commitWorkspaceTransaction(new AdapterOptions() as unknown as CommitWorkspaceTransactionOptions)).resolves.toMatchObject({ status: "committed", recovered: true });
+      expect(reads).toBe(1);
+      expect(seen).toContain("committed");
     } finally { await rm(pmRoot, { recursive: true, force: true }); }
   });
 

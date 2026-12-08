@@ -2158,7 +2158,7 @@ function assertRecordedItemControls(
       : "Resume or replay the transaction with the controls its journal recorded, or abandon it before committing a changed plan under a new transaction id.",
     why: "The controls decide whether creates adopt or refuse existing items and how rollback retires created items, so resuming under other controls would apply a plan the journal never recorded. Nothing was written.",
     nextSteps: [
-      `Read client.itemTransactions.status(${JSON.stringify(transactionId)}).plan for the recorded createCompensation and createConflict, and pass them again (on the CLI, repeat --create-conflict).`,
+      `Read client.itemTransactions.status(${JSON.stringify(transactionId)}).plan for the recorded createCompensation and createConflict, and pass them again (on the CLI, repeat --create-compensation and --create-conflict with the recorded values).`,
       ...(committed ? [] : [`Or retire it with client.itemTransactions.abandon(${JSON.stringify(transactionId)}, { reason }) before committing the changed plan under a new transaction id.`]),
     ],
   });

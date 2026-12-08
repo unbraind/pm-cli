@@ -797,7 +797,9 @@ function restoreNullPrototypes(original: unknown, clone: unknown, seen = new Set
  */
 function captureSuppliedRows<T>(rows: T): T {
   if (!Array.isArray(rows)) return rows;
-  return rows.map((row: unknown) => {
+  // The rows the array's iterator yields, as the batch's own snapshot reads them, never through a map method the
+  // caller's array may override.
+  return [...(rows as unknown[])].map((row: unknown) => {
     // A row that is not plain data is the validator's to judge as supplied.
     if (typeof row !== "object" || row === null || !isLosslessPlainData(row)) return row;
     try {

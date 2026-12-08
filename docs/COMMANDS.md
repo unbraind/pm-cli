@@ -855,11 +855,13 @@ resume and may accept a new plan under the same transaction id. Formatting-only
 edits change a derived id; pass the original id explicitly to replay them when
 the resolved plan is unchanged. `--create-compensation close|delete`,
 `--create-conflict adopt|refuse`, `--lock-ttl-seconds`, and `--lock-wait-ms`
-expose the transaction safety controls. Each create row's result reports a
-`disposition` (`applied`, `reapplied`, `recovered` or `adopted`), except in a
-replay of a batch committed before dispositions existed, which returns its
-stored results unchanged (a resume re-inspects every row, so its create
-results report what that call found);
+expose the transaction safety controls. Each create row's result in the
+committed output's `results` map, keyed by step id, reports a `disposition`
+(`applied`, `reapplied`, `recovered` or `adopted`), except in a replay of a
+batch committed before dispositions existed, which returns its stored results
+unchanged (a resume re-inspects every row, so its create results report what
+that call found). The input-ordered `rows` receipt carries no disposition, and
+a `--dry-run` preview returns neither `results` nor a disposition;
 `--create-conflict` defaults to `adopt`: a create row whose id another item
 already holds accepts that item as it is, without applying the row's create
 fields to it, and reports `adopted`. `--create-conflict refuse` stops the batch with `transaction_create_conflict`

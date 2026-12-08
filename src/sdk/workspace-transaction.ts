@@ -701,17 +701,19 @@ export async function commitWorkspaceTransaction(
   });
   if (new Set(stepIds).size !== stepIds.length)
     throw new TypeError("Workspace transaction step ids must be unique");
-  // Read before the lock wait and bound to the caller's object: the spread below copies own enumerable properties only,
-  // so it would drop a check an adapter class declares as a method.
-  const assertRecordedRecoveryData = options.assertRecordedRecoveryData?.bind(options);
+  // Every declared option is read once, before the lock wait, and a callback stays bound to the caller's object, so a
+  // getter is never read twice and a check or observer an adapter class declares as a method is kept.
+  const { assertRecordedRecoveryData: recordedCheck, onTransition, recoveryData } = options;
+  const assertRecordedRecoveryData = recordedCheck?.bind(options);
   const stableOptions: CommitWorkspaceTransactionOptions = {
-    ...options,
     pmRoot,
     transactionId,
     author,
     steps,
     lockTtlSeconds,
     lockWaitMs,
+    ...(recoveryData === undefined ? {} : { recoveryData }),
+    ...(onTransition === undefined ? {} : { onTransition: onTransition.bind(options) }),
   };
 
   const release = await acquireLock(

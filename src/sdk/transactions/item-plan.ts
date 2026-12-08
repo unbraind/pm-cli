@@ -132,9 +132,14 @@ export function parseItemTransactionPlan(
   const recorded = readItemRecoveryData(journal.recoveryData);
   if (recorded === undefined) return undefined;
   const { mutations: rows, ...controls } = recorded;
-  const mutations = structuredClone(rows) as unknown as BulkItemMutation[];
+  let mutations: BulkItemMutation[];
+  let stepIds: string[];
+  // A damaged journal can retain rows its reader parses but a clone or the step id serializer cannot walk, such as
+  // deeply nested arrays; the journal stays readable without a plan.
   try {
+    mutations = structuredClone(rows) as unknown as BulkItemMutation[];
     assertValidRows(mutations);
+    stepIds = mutations.map((mutation, index) => deriveStepId(mutation, index));
   } catch {
     return undefined;
   }
@@ -143,7 +148,6 @@ export function parseItemTransactionPlan(
     const { options } = mutation as { options?: unknown };
     return mutation.op === "create" || mutation.op === "update" ? !isRecord(options) : options !== undefined && !isRecord(options);
   })) return undefined;
-  const stepIds = mutations.map((mutation, index) => deriveStepId(mutation, index));
   if (stepIds.length !== journal.stepIds.length || stepIds.some((stepId, index) => stepId !== journal.stepIds[index])) return undefined;
   const rolledBack = journal.status === "compensated" || journal.status === "abandoned";
   const completed = new Set(rolledBack ? [] : journal.completedStepIds);

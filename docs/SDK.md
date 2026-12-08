@@ -2160,8 +2160,12 @@ when the call completes, so a copied row whose edit changes its operation,
 target or payload gives `different_rows`, as described below. A row a copy would change (one with accessors,
 non-enumerable or symbol-keyed properties, class instances, a proxy or a
 cycle) is left as supplied, so the batch validator judges the
-row itself, as it does for a direct SDK call, and an edit to it while the call
-is pending can reach what it judges, as it can for a direct call. Every refusal arrives as a rejection of the
+row itself, as it does for a direct SDK call. A direct `commitItemMutations` or
+`previewItemMutations` call copies every row before its first await, but the
+client hands such a row on only after its own setup, so an edit to it (or to
+an accessor's backing value) while a client call is pending can reach what it
+judges; fixing those rows at entry is tracked by
+[pm-yp5lim](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-yp5lim.toon). Every refusal arrives as a rejection of the
 returned promise, never a synchronous throw: an option whose read throws
 rejects the call with that error, so a batch never runs without a control its
 caller declared, and missing options or malformed rows are refused by the

@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[5]: "area:sdk",correctness,"gh:1827",import,transactions
 created_at: "2026-12-06T18:24:50.524Z"
-updated_at: "2026-12-07T15:22:02.700Z"
+updated_at: "2026-12-07T23:36:34.485Z"
 closed_at: "2026-12-06T20:00:54.070Z"
 completed_at: "2026-12-06T20:00:54.070Z"
 author: "harness:claude-code"
@@ -63,8 +63,8 @@ close_reason: Create rows decide ownership from the history genesis and report a
 contract_change:
   api: commitItemMutations create results and the createConflict option
   before: "A create row reported { id, op: \"create\" } whether the batch wrote the item or found an existing item at its id, so another writer's item read as the row's own committed create."
-  after: "Each create result carries disposition applied, reapplied, recovered or adopted, except in a replay of a batch committed before dispositions existed, which returns its stored results unchanged. createConflict: \"refuse\" stops the batch with transaction_create_conflict instead of adopting another writer's item, and a resume under controls other than the recorded ones refuses with transaction_plan_mismatch."
-  migrate: "Count only applied and reapplied creates as new writes and treat adopted as an existing item. A create result without disposition comes from a batch committed by an earlier pm version and does not say whether that batch wrote the item. Pass createConflict: \"refuse\" to stop on a foreign item, and resume with the createCompensation and createConflict that status().plan reports."
+  after: "Each create result carries disposition applied, reapplied, recovered or adopted, except in a replay of a batch committed before dispositions existed, which returns its stored results unchanged. createConflict: \"refuse\" stops the batch with transaction_create_conflict instead of adopting another writer's item, and a resume under controls other than the recorded ones refuses with transaction_plan_mismatch"
+  migrate: "Count applied and reapplied creates as new writes once per transaction id: a replay of a committed transaction returns its stored results, dispositions included, and writes nothing. Treat adopted as an existing item. A create result without disposition comes from a batch committed by an earlier pm version and does not say whether that batch wrote the item. Pass createConflict: \"refuse\" to stop on a foreign item, and resume with the createCompensation and createConflict that status().plan reports."
 escape_class: production_defect
 gate_evidence:
   disposition: gate_added
