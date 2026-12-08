@@ -2405,6 +2405,10 @@ by an earlier call or by the interrupted part of the same attempt, reports
 | `recovered` | The current item's first entry (after any delete that a later create or import replaced) is a create carrying this step's apply marker, written before this call, and the item is live when this call inspects it, or when a peer restored it after inspection: before the re-apply, while the re-apply read its history, or before the row's uniqueness check found it as the key's only holder, judged by the file each holder was read from (a key another item holds keeps `upsert_key_conflict`, even one whose damaged document embeds the step's id). A replacement another writer created or imported after deleting the step's item is that writer's item: `adopted`, or a conflict under `refuse`. The re-apply judges ownership from the same read as the item it finds, so an item a peer created or imported in the meantime is a late occupant, never `recovered` or `adopted`. A resume that finds the step's creation compensated re-applies it and reports `reapplied`. |
 | `adopted` | An existing item that no history ties to the step was accepted (`createConflict: "adopt"`). |
 
+Ownership is judged by that marker: another writer whose item's history opens
+with a copy of the step's apply marker is reported `recovered`, and is not
+refused under `createConflict: "refuse"`.
+
 `createConflict` decides what a create row does with an existing item it did
 not create. `adopt` (the default) accepts it without writing and reports
 `adopted`. `refuse` stops the batch with `transaction_create_conflict`. An
@@ -2426,9 +2430,10 @@ the item is still its own (see below) leaves it `compensating`. `previewItemMuta
 run refuses what the commit's staged ownership and control checks refuse and
 simulates recovering an interrupted journal (an extension write hook, which a
 preview suppresses, can still refuse the commit). A preview does not load the journal's controls: pass the recorded
-`createCompensation` and `createConflict` (from `status().plan`), since a
-preview under others refuses with `transaction_plan_mismatch` as the commit
-would. The simulation runs on the disposable staged
+`createCompensation` and `createConflict` (from `status().plan`, or for a
+journal without a typed plan from `status().journal.recoveryData`, which the
+`transaction_plan_mismatch` refusal also names), since a preview under others
+refuses with `transaction_plan_mismatch` as the commit would. The simulation runs on the disposable staged
 copy: the workspace journal stays interrupted until a commit resumes it or
 `abandon` retires it. A create row always judges the identity create will write:
 its id normalized under the `id_prefix` the batch recorded, not whatever the

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readdir } from "node:fs/promises";
 import {
   _testOnlyItemTransaction,
+  PmClient,
   WorkspaceTransactionInterruptedError,
   buildItemCompletionMutations,
   commitItemCompletion,
@@ -579,6 +580,20 @@ describe("SDK bulk item-mutation transactions (GH-613)", () => {
       await expect(commitItemCompletion({ pmRoot: context.pmPath, transactionId: "observer-bind-completion", author: "bulk-agent", id: target, reason: "Observed completion", onTransition: observer }))
         .resolves.toMatchObject({ status: "committed" });
       expect(seen.filter((transition) => transition === "committed")).toHaveLength(2);
+    });
+  });
+
+  it("treats a null transition observer as absent in every item-batch entry", async () => {
+    await withTempPmPath(async (context) => {
+      const target = createSeedItem(context, "observer-null");
+      const absent = { onTransition: null } as unknown as { onTransition?: undefined };
+      const client = new PmClient({ pmRoot: context.pmPath, author: "bulk-agent", noExtensions: true });
+      await expect(commitItemMutations({ pmRoot: context.pmPath, transactionId: "observer-null-batch", author: "bulk-agent", mutations: [{ op: "update", id: target, options: { title: "Null observer" } }], ...absent }))
+        .resolves.toMatchObject({ status: "committed" });
+      await expect(client.commitItemMutations({ transactionId: "observer-null-client", mutations: [{ op: "update", id: target, options: { title: "Null observer again" } }], ...absent }))
+        .resolves.toMatchObject({ status: "committed" });
+      await expect(commitItemCompletion({ pmRoot: context.pmPath, transactionId: "observer-null-completion", author: "bulk-agent", id: target, reason: "Null observer completion", ...absent }))
+        .resolves.toMatchObject({ status: "committed" });
     });
   });
 

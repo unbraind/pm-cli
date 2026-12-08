@@ -179,6 +179,17 @@ describe("workspace SDK transactions", () => {
     } finally { await rm(pmRoot, { recursive: true, force: true }); }
   });
 
+  it("treats a null observer and a null recorded check as absent, as an optional call does", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      const absent = { onTransition: null, assertRecordedRecoveryData: null } as unknown as { onTransition?: undefined; assertRecordedRecoveryData?: undefined };
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "null-callbacks", author: "agent", steps: [createTestStep("one", state, [])], ...absent }))
+        .resolves.toMatchObject({ status: "committed" });
+      expect(state.value).toBe(1);
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
   it("compensates a started partial effect even while inspection still reports pending", async () => {
     const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
     let value = "original";

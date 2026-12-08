@@ -33,7 +33,7 @@ import { getHistoryPath, isSingleFileItemId, resolveWorkspaceRoot } from "../cor
 import { getSessionStatePath } from "../core/session/session-state.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { renderPmCommand } from "./command-line.js";
-import { bindToReceiver } from "../core/shared/primitives.js";
+import { bindOptionalToReceiver } from "../core/shared/primitives.js";
 import type { HistoryEntry, ItemDocument, ItemTypeDefinition, PmSettings } from "../types/index.js";
 import { stableUpsertValue, type ItemMutationUpsertCandidate } from "./structured-mutations.js";
 import { assertMutationOptionValueTypes } from "./lifecycle/mutation-option-validation.js";
@@ -2293,7 +2293,7 @@ export async function commitItemMutations(
   // swap them mid-batch. The observer stays bound to the caller's object, as the client and the coordinator bind it,
   // so one an options class declares as a method keeps its `this`.
   const { lockTtlSeconds, lockWaitMs, onTransition: observer } = options;
-  const onTransition = observer === undefined ? undefined : bindToReceiver(observer, options);
+  const onTransition = bindOptionalToReceiver(observer, options);
   // Create ids resolve under one recorded prefix for the whole life of the batch, recovery included.
   const idPrefix = normalizePrefix((await readSettings(identity.pmRoot)).id_prefix);
   const legacyIdentity = { value: false };
@@ -2409,7 +2409,7 @@ export function commitItemCompletion(
 ): Promise<CommitItemMutationsResult> {
   // Bound to the caller's object: the batch receives a new options object, so it could not bind the observer itself.
   const observer = options.onTransition;
-  const onTransition = observer === undefined ? undefined : bindToReceiver(observer, options);
+  const onTransition = bindOptionalToReceiver(observer, options);
   return commitItemMutations({
     pmRoot: options.pmRoot,
     transactionId: options.transactionId,

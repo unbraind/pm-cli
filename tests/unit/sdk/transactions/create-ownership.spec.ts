@@ -398,6 +398,11 @@ describe("transaction create ownership (GH-1827)", () => {
       await expect(client.commitItemMutations(batch)).rejects.toBe(releaseError);
       vi.restoreAllMocks();
       expect((await client.itemTransactions.status("reapply-release"))?.journal.status).toBe("compensated");
+      // The rollback removed the item the restore wrote, with an attributed compensation delete.
+      expect(existsSync(path.join(pmPath, "tasks", "pm-alpha.toon"))).toBe(false);
+      const entries = await readHistoryEntries(historyPath(pmPath, "pm-alpha"), "pm-alpha");
+      expect(entries.map((entry) => entry.op)).toEqual(["create", "delete", "restore", "delete"]);
+      expect(entries.at(-1)).toMatchObject({ op: "delete", context: { transaction_compensation: { transaction_id: "reapply-release" } } });
     });
   });
 
