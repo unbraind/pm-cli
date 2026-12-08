@@ -165,17 +165,21 @@ export function parseItemTransactionPlan(
 }
 
 /**
- * Match validated candidate rows to a plan by operation, target and payload,
- * ignoring their order. `snapshots` are the validated copies the coordinator
- * would journal; `candidate` holds the caller's own rows at the same indexes.
+ * Match validated candidate rows to a journal with a typed plan by operation,
+ * target and payload, ignoring their order. They are judged against the
+ * journal's recorded step ids, which the coordinator enforces, never against
+ * the plan's rows, which are a view its reader can edit. `snapshots` are the
+ * validated copies the coordinator would journal; `candidate` holds the
+ * caller's own rows at the same indexes.
  */
 export function matchPlanRows(
-  plan: ItemTransactionPlan | undefined,
+  status: { plan?: ItemTransactionPlan; journal: { stepIds: readonly string[] } } | undefined,
   snapshots: readonly BulkItemMutation[],
   candidate: readonly BulkItemMutation[],
 ): ItemTransactionPlanMatch {
-  if (plan === undefined) return { kind: "mismatch", reason: "no_plan" };
-  if (snapshots.length !== plan.rows.length) return { kind: "mismatch", reason: "different_rows" };
+  if (status?.plan === undefined) return { kind: "mismatch", reason: "no_plan" };
+  const recorded = status.journal.stepIds;
+  if (snapshots.length !== recorded.length) return { kind: "mismatch", reason: "different_rows" };
   // Each identity's candidate positions in occurrence order, consumed through a cursor: duplicate rows stay linear.
   const available = new Map<string, { indexes: number[]; next: number }>();
   for (const [index, snapshot] of snapshots.entries()) {
@@ -185,9 +189,9 @@ export function matchPlanRows(
     else bucket.indexes.push(index);
   }
   const order: number[] = [];
-  // In recorded order whatever order a caller left the returned plan's rows in, such as sorted for display.
-  for (const row of [...plan.rows].sort((left, right) => left.index - right.index)) {
-    const bucket = available.get(stepIdentity(row.mutation));
+  // Each recorded step id is its position, then the position-free identity a candidate row derives.
+  for (const stepId of recorded) {
+    const bucket = available.get(stepId.slice(stepId.indexOf("-") + 1));
     const index = bucket?.indexes[bucket.next];
     if (bucket === undefined || index === undefined) return { kind: "mismatch", reason: "different_rows" };
     bucket.next += 1;

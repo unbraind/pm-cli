@@ -34,7 +34,7 @@ import { pathExists } from "../core/fs/fs-utils.js";
 import type { GlobalOptions } from "../core/shared/command-types.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
-import { asRecordClone } from "../core/shared/primitives.js";
+import { asRecordClone, bindToReceiver } from "../core/shared/primitives.js";
 import { HOISTED_ACTION_OPTION_KEYS, lifecycleAliasOptions, readDispatchSubcommand } from "./runtime-input.js";
 import { assertMutationOptionBag } from "./runtime/mutation-value-validation.js";
 export { withCliMutationInput, withLiteralMutationInput } from "./lifecycle/cli-input.js";
@@ -742,7 +742,7 @@ function snapshotDeclaredOptions<T extends object>(options: T, keys: Record<keyo
   const snapshot: Partial<T> = {};
   for (const key of Object.keys(keys) as Array<keyof T>) {
     const value = options[key];
-    if (value !== undefined) snapshot[key] = typeof value === "function" ? value.bind(options) : value;
+    if (value !== undefined) snapshot[key] = typeof value === "function" ? bindToReceiver(value as (...args: never[]) => unknown, options) as T[keyof T] : value;
   }
   return snapshot as T;
 }
@@ -754,11 +754,14 @@ function snapshotDeclaredOptions<T extends object>(options: T, keys: Record<keyo
  * null prototype is restored on the clone). A clone drops accessors,
  * non-enumerable and symbol-keyed properties and other prototypes, and the
  * batch validator judges those on the supplied row. A cycle is left to it as
- * well.
+ * well. An object already proven is not walked again, so data that shares
+ * objects along many paths costs one visit per object.
  */
-function isLosslessPlainData(value: unknown, ancestors = new Set<object>()): boolean {
+function isLosslessPlainData(value: unknown, ancestors = new Set<object>(), proven = new Set<object>()): boolean {
   if (typeof value === "function" || typeof value === "symbol") return false;
   if (typeof value !== "object" || value === null) return true;
+  // A proven object's whole subtree was walked without meeting it again, so reaching it from elsewhere is no cycle.
+  if (proven.has(value)) return true;
   const prototype: unknown = Object.getPrototypeOf(value);
   const isArray = Array.isArray(value);
   const plainPrototype = isArray ? prototype === Array.prototype : prototype === Object.prototype || prototype === null;
@@ -768,10 +771,11 @@ function isLosslessPlainData(value: unknown, ancestors = new Set<object>()): boo
     if (typeof key === "symbol") return false;
     const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
     if (isArray && key === "length") return true;
-    return "value" in descriptor && descriptor.enumerable === true && isLosslessPlainData(descriptor.value, ancestors);
+    return "value" in descriptor && descriptor.enumerable === true && isLosslessPlainData(descriptor.value, ancestors, proven);
   });
   // Only an ancestor makes a cycle: an object shared by two fields is copied, and the clone shares it too.
   ancestors.delete(value);
+  if (lossless) proven.add(value);
   return lossless;
 }
 

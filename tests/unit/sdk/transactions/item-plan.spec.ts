@@ -84,6 +84,19 @@ describe("typed item-batch replay plan (GH-1828)", () => {
     });
   });
 
+  it("matches against the journal's step ids, not the plan rows a caller edited", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await expect(client.commitItemMutations({ transactionId: "edited-view", mutations: fetched, onTransition: interruptAt("prepared") })).rejects.toThrow("Crash");
+      const status = await readItemTransaction(pmPath, "edited-view");
+      // The caller edits the title of the first row in the plan it received.
+      (status!.plan!.rows[0]!.mutation as { options: { title: string } }).options.title = "Edited title";
+      const edited = fetched.map((mutation, index) => index === 0 ? { ...mutation, options: { ...mutation.options, title: "Edited title" } } as BulkItemMutation : mutation);
+      expect(matchItemTransactionPlan(status, fetched)).toMatchObject({ kind: "exact", order: [0, 1, 2] });
+      expect(matchItemTransactionPlan(status, edited)).toEqual({ kind: "mismatch", reason: "different_rows" });
+    });
+  });
+
   it("matches identical duplicate rows in either order", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });

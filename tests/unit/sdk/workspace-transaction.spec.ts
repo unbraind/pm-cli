@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   WorkspaceTransactionInterruptedError,
   commitWorkspaceTransaction,
@@ -106,6 +106,27 @@ describe("workspace SDK transactions", () => {
     } finally { await rm(pmRoot, { recursive: true, force: true }); }
   });
 
+  it("waits for an async recorded check before a committed replay returns, and rejects with its refusal", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      await commitWorkspaceTransaction({ pmRoot, transactionId: "async-committed", author: "agent", recoveryData: { kind: "fixture" }, steps: [createTestStep("one", state, [])] });
+      let refuse: (error: Error) => void = () => undefined;
+      let checking = false;
+      const replay = commitWorkspaceTransaction({ pmRoot, transactionId: "async-committed", author: "agent", steps: [createTestStep("one", state, [])], assertRecordedRecoveryData: () => {
+        checking = true;
+        return new Promise<void>((_resolve, reject) => { refuse = reject; });
+      } });
+      let settled = false;
+      void replay.then(() => { settled = true; }, () => { settled = true; });
+      await vi.waitFor(() => { expect(checking).toBe(true); });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(settled).toBe(false);
+      refuse(new Error("Recorded controls differ"));
+      await expect(replay).rejects.toThrow("Recorded controls differ");
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
   it("reads each option once and keeps an observer an adapter class declares as a method", async () => {
     const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
     try {
@@ -134,6 +155,23 @@ describe("workspace SDK transactions", () => {
       }
       await expect(commitWorkspaceTransaction(new AdapterOptions() as unknown as CommitWorkspaceTransactionOptions)).resolves.toMatchObject({ status: "committed", recovered: true });
       expect(reads).toBe(1);
+      expect(seen).toContain("committed");
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
+  it("calls an observer and a recorded check that carry their own bind property", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "bind-property", author: "agent", recoveryData: { kind: "fixture" }, steps: [createTestStep("one", state, [])], onTransition: ({ transition }) => {
+        if (transition === "prepared") throw new WorkspaceTransactionInterruptedError("crash");
+      } })).rejects.toThrow("crash");
+      const seen: string[] = [];
+      const onTransition = Object.assign(({ transition }: { transition: string }): void => { seen.push(transition); }, { bind: "metadata" });
+      const assertRecordedRecoveryData = Object.assign((): void => { seen.push("checked"); }, { bind: "metadata" });
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "bind-property", author: "agent", steps: [createTestStep("one", state, [])], onTransition, assertRecordedRecoveryData }))
+        .resolves.toMatchObject({ status: "committed", recovered: true });
+      expect(seen).toContain("checked");
       expect(seen).toContain("committed");
     } finally { await rm(pmRoot, { recursive: true, force: true }); }
   });

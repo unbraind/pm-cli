@@ -150,3 +150,12 @@ export function asRecordClone(value: unknown): Record<string, unknown> {
     ? ({ ...value } as Record<string, unknown>)
     : {};
 }
+
+/**
+ * Bind a caller-supplied function to the object it was read from through
+ * `Function.prototype.bind`, so a property named `bind` on the function itself
+ * is never called in its place.
+ */
+export function bindToReceiver<T extends (...args: never[]) => unknown>(method: T, receiver: unknown): T {
+  return Function.prototype.bind.call(method, receiver) as T;
+}

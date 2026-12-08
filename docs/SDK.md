@@ -2589,7 +2589,9 @@ exact retry after a delete compensation refuses with
 
 ### Typed replay plan and compensation attribution
 
-`status()` returns `plan` beside the journal: a versioned
+`status()` returns `plan` beside the journal when it can represent the
+journal's rows (it is optional: check it before reading its controls; the
+journals without one are listed below): a versioned
 (`kind: "item-mutations"`, `version: 1`) view of the retained controls
 (`createCompensation`, `createConflict`, and `idPrefix` when the journal
 recorded one; a journal recorded before `createConflict` was retained reads as
@@ -2600,8 +2602,11 @@ commit runs, and each create and update row carries an options object; option
 values are judged by each operation when it applies, as on a fresh commit, so
 an ill-typed value a JavaScript caller journaled reads back as recorded. A
 journal without supported item recovery data (written by another adapter, or before item recovery data
-existed), one whose rows no longer reproduce the journaled step ids, or one
-that records a prefix in other than its normalized spelling, has no `plan`.
+existed), one whose rows no longer reproduce the journaled step ids, one
+with a row the plan does not represent (such as an update row without an
+options object, which a JavaScript caller can journal), or one that records a
+prefix in other than its normalized spelling, has no `plan`, and `match`
+returns `no_plan` for it.
 
 A source that returns the same rows in another order on a retry would
 otherwise be refused with `transaction_plan_mismatch`.
@@ -2609,6 +2614,8 @@ otherwise be refused with `transaction_plan_mismatch`.
 `matchItemTransactionPlan(status, mutations)` with a status read by
 `readItemTransaction`)
 compares a candidate with the retained plan by operation, target and payload
+(judged against the journal's recorded step ids, which a commit enforces, so
+editing or reordering the returned `plan.rows` changes no match)
 and returns `exact` or `reordered` with the candidate's own rows in the
 recorded order, ready to commit under the same id, or `mismatch` with
 `different_rows` or `no_plan`. The client's `match` judges the rows as

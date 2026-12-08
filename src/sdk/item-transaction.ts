@@ -32,6 +32,8 @@ import { validateSettings } from "../core/store/settings-validator.js";
 import { getHistoryPath, isSingleFileItemId, resolveWorkspaceRoot } from "../core/store/paths.js";
 import { getSessionStatePath } from "../core/session/session-state.js";
 import { PmCliError } from "../core/shared/errors.js";
+import { renderPmCommand } from "./command-line.js";
+import { bindToReceiver } from "../core/shared/primitives.js";
 import type { HistoryEntry, ItemDocument, ItemTypeDefinition, PmSettings } from "../types/index.js";
 import { stableUpsertValue, type ItemMutationUpsertCandidate } from "./structured-mutations.js";
 import { assertMutationOptionValueTypes } from "./lifecycle/mutation-option-validation.js";
@@ -171,8 +173,13 @@ async function listUpsertKeyHolders(
 interface UniqueKeyIndex {
   /** Existing key holders per canonical key value. */
   lookup(key: string): Promise<Map<string, UniqueKeyHolder[]>>;
-  /** Advance cached scans from the created item's metadata without another project scan. */
-  recordCreate(item: Readonly<Record<string, unknown>>): Promise<void>;
+  /**
+   * Advance cached scans from a live item's metadata without another project
+   * scan: an item the step created, stored at the id it records, or one it
+   * accepted without writing (adopted or recovered), which a peer may have
+   * written after a scan and is added only where that scan lacks it.
+   */
+  recordCreate(item: Readonly<Record<string, unknown>>, storageId?: string): Promise<void>;
   /** Drop cached scans after a step may have changed existing key values. */
   invalidate(): void;
 }
@@ -198,14 +205,16 @@ function createUniqueKeyIndex(
       scans.set(key, pending);
       return pending;
     },
-    async recordCreate(item) {
+    async recordCreate(item, storageId = String(item.id)) {
       for (const [key, pending] of scans) {
         const value = item[key];
         if (value == null) continue;
         const byValue = await pending;
         const stable = stableUpsertValue(value);
-        // A created item is stored at the id it records.
-        byValue.set(stable, [...(byValue.get(stable) ?? []), { id: String(item.id), storageId: String(item.id) }]);
+        const holders = byValue.get(stable) ?? [];
+        // Holders are compared by the file each was read from, as the key guard compares them.
+        if (holders.some((holder) => holder.storageId === storageId)) continue;
+        byValue.set(stable, [...holders, { id: String(item.id), storageId }]);
       }
     },
     invalidate() {
@@ -1021,15 +1030,19 @@ async function readCreateTarget(config: BulkMutationStepConfig, rawId: string, s
   return { id, proof: reread ? await readCreateHistoryProof(config, id, stepId) : proof, snapshot: live };
 }
 
-/** Refuse to resume or replay a batch under an id_prefix other than the one its plan recorded. */
-function idPrefixChangedError(transactionId: string, recorded: string, current: string): PmCliError {
+/**
+ * Refuse to resume or replay a batch under an id_prefix other than the one its
+ * plan recorded. `pmRoot` is the caller's tracker, never a preview's staged
+ * copy, so the recovery command changes the tracker the retry runs against.
+ */
+function idPrefixChangedError(pmRoot: string, transactionId: string, recorded: string, current: string): PmCliError {
   return new PmCliError(`Item transaction ${transactionId} resolved its create ids under id_prefix ${JSON.stringify(recorded)}, but the workspace now uses ${JSON.stringify(current)}.`, EXIT_CODE.CONFLICT, {
     code: "transaction_plan_mismatch",
     details: { transaction_id: transactionId, recorded: { idPrefix: recorded }, current: { idPrefix: current } },
     required: "Resume the transaction under the id_prefix it recorded, or abandon it and commit the batch under a new transaction id.",
     why: "A create row's id names a different item under another prefix, so resuming would create or recover items the recorded plan does not name. Abandoning locates the created items under the recorded prefix.",
     nextSteps: [
-      `Run pm config project set id_prefix ${JSON.stringify(recorded)} and retry the same transaction.`,
+      `Run ${renderPmCommand(["--pm-path", pmRoot, "config", "project", "set", "id_prefix", recorded])} and retry the same transaction.`,
       `Or retire it with client.itemTransactions.abandon(${JSON.stringify(transactionId)}, { reason }) before committing under a new transaction id.`,
     ],
   });
@@ -1043,7 +1056,8 @@ function idPrefixChangedError(transactionId: string, recorded: string, current: 
 async function assertBatchIdPrefix(config: BulkMutationStepConfig): Promise<void> {
   const current = normalizePrefix((await readSettings(config.pmRoot)).id_prefix);
   // Commit and preview record the prefix before any step applies; only legacy recovery lacks one, and recovery never applies.
-  if (current !== normalizePrefix(config.idPrefix)) throw idPrefixChangedError(config.transactionId, config.idPrefix!, current);
+  // Only a commit can meet a change here: nothing writes a preview's staged copy, so config.pmRoot is the caller's tracker.
+  if (current !== normalizePrefix(config.idPrefix)) throw idPrefixChangedError(config.pmRoot, config.transactionId, config.idPrefix!, current);
 }
 
 /**
@@ -1284,6 +1298,9 @@ function buildCreateStep(
         return { state: "pending" };
       }
       const inspection = inspectExistingCreateTarget(config, snapshot, proof, stepId);
+      // The coordinator inspects each step just before its apply, so a key scan an earlier row cached may predate this
+      // live item (a peer's restore, say), and a later keyed row must still meet it.
+      await config.uniqueIndex.recordCreate(snapshot.document.metadata as Readonly<Record<string, unknown>>, snapshot.id);
       config.onCreateTarget?.(snapshot.id);
       return inspection;
     },
@@ -2102,7 +2119,7 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
         coordinatorOwnedSteps.set(staged, coordinatorOwnedSteps.get(step)!);
         return staged;
       });
-      const staged = await commitWorkspaceTransaction({ ...identity, pmRoot: stagedRoot, steps, assertRecordedRecoveryData: (recorded, journal) => { legacyIdentity.value = assertRecordedItemControls(identity.transactionId, recorded, journal, { createCompensation, createConflict, idPrefix }); }, onTransition: ({ transition }) => {
+      const staged = await commitWorkspaceTransaction({ ...identity, pmRoot: stagedRoot, steps, assertRecordedRecoveryData: (recorded, journal) => { legacyIdentity.value = assertRecordedItemControls(identity, recorded, journal, { createCompensation, createConflict, idPrefix }); }, onTransition: ({ transition }) => {
         // As in a commit, a fresh attempt resolves rows under the prefix its journal records.
         if (transition === "prepared") legacyIdentity.value = false;
         if (transition === "committed") validated = true;
@@ -2131,11 +2148,12 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
  * data predates the controls; its step ids alone decide, as before.
  */
 function assertRecordedItemControls(
-  transactionId: string,
+  identity: { pmRoot: string; transactionId: string },
   recorded: WorkspaceTransactionJsonValue | undefined,
   journal: { status: WorkspaceTransactionJournal["status"] },
   supplied: { createCompensation: "close" | "delete"; createConflict: "adopt" | "refuse"; idPrefix: string },
 ): boolean {
+  const { transactionId } = identity;
   // Returns whether the journal predates the retained prefix, so its creates may live under the rows' exact spellings.
   if (recorded === undefined) return true;
   const controls = readItemRecoveryData(recorded);
@@ -2145,7 +2163,7 @@ function assertRecordedItemControls(
     // Every row kind can name its target by an id the prefix rewrites, so only a committed journal, which replays its
     // stored results and resolves no id, outlives a prefix change.
     if (normalizePrefix(controls.idPrefix) === supplied.idPrefix || journal.status === "committed") return false;
-    throw idPrefixChangedError(transactionId, controls.idPrefix, supplied.idPrefix);
+    throw idPrefixChangedError(identity.pmRoot, identity.transactionId, controls.idPrefix, supplied.idPrefix);
   }
   const recordedControls = controls === undefined ? null : { createCompensation: controls.createCompensation, createConflict: controls.createConflict };
   // A committed journal cannot be abandoned, so its only way forward is a replay under the recorded controls.
@@ -2200,8 +2218,8 @@ export async function commitItemMutations(
   // The observer and lock controls supplied at entry, before any wait: a caller that reuses its options object cannot
   // swap them mid-batch. The observer stays bound to the caller's object, as the client and the coordinator bind it,
   // so one an options class declares as a method keeps its `this`.
-  const { lockTtlSeconds, lockWaitMs } = options;
-  const onTransition = options.onTransition?.bind(options);
+  const { lockTtlSeconds, lockWaitMs, onTransition: observer } = options;
+  const onTransition = observer === undefined ? undefined : bindToReceiver(observer, options);
   // Create ids resolve under one recorded prefix for the whole life of the batch, recovery included.
   const idPrefix = normalizePrefix((await readSettings(identity.pmRoot)).id_prefix);
   const legacyIdentity = { value: false };
@@ -2220,7 +2238,7 @@ export async function commitItemMutations(
     ),
     // Recovery values remain in interrupted and abandoned journals; history redaction does not rewrite this plan.
     recoveryData: JSON.parse(JSON.stringify({ kind: "item-mutations-v1", mutations, createCompensation, createConflict, idPrefix })) as WorkspaceTransactionJsonValue,
-    assertRecordedRecoveryData: (recorded, journal) => { legacyIdentity.value = assertRecordedItemControls(identity.transactionId, recorded, journal, { createCompensation, createConflict, idPrefix }); },
+    assertRecordedRecoveryData: (recorded, journal) => { legacyIdentity.value = assertRecordedItemControls(identity, recorded, journal, { createCompensation, createConflict, idPrefix }); },
     ...(lockTtlSeconds === undefined ? {} : { lockTtlSeconds }),
     ...(lockWaitMs === undefined ? {} : { lockWaitMs }),
     // A fresh attempt's journal records this call's prefix, so its steps stop resolving rows as a legacy journal did.
@@ -2316,7 +2334,8 @@ export function commitItemCompletion(
   options: CommitItemCompletionOptions,
 ): Promise<CommitItemMutationsResult> {
   // Bound to the caller's object: the batch receives a new options object, so it could not bind the observer itself.
-  const onTransition = options.onTransition?.bind(options);
+  const observer = options.onTransition;
+  const onTransition = observer === undefined ? undefined : bindToReceiver(observer, options);
   return commitItemMutations({
     pmRoot: options.pmRoot,
     transactionId: options.transactionId,
@@ -2380,8 +2399,8 @@ export async function readItemTransaction(pmRoot: string, transactionId: string)
 export function matchItemTransactionPlan(status: ItemTransactionStatus | undefined, mutations: readonly BulkItemMutation[]): ItemTransactionPlanMatch {
   const candidate = [...mutations];
   // A source that returns no rows names no plan row; only a non-empty candidate is validated like a batch.
-  if (candidate.length === 0) return matchPlanRows(status?.plan, [], []);
-  return matchPlanRows(status?.plan, snapshotBulkMutations(candidate), candidate);
+  if (candidate.length === 0) return matchPlanRows(status, [], []);
+  return matchPlanRows(status, snapshotBulkMutations(candidate), candidate);
 }
 
 /** Host-independent recovery parameters for an interrupted item batch. */

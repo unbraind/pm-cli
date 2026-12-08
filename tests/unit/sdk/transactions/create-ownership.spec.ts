@@ -20,6 +20,7 @@ import { _testOnlyItemTransaction } from "../../../../src/sdk/item-transaction.j
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { readHistoryEntries, verifyHistoryEntries } from "../../../../src/sdk/history-read.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
+import { renderPmCommand } from "../../../../src/sdk/command-line.js";
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -241,7 +242,9 @@ describe("transaction create ownership (GH-1827)", () => {
       } })).rejects.toThrow("Crash");
       await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
       expect((await client.itemTransactions.status("recorded-prefix"))?.plan?.idPrefix).toBe("pm-");
-      const changed = { context: { code: "transaction_plan_mismatch", details: { recorded: { idPrefix: "pm-" }, current: { idPrefix: "task-" } } } };
+      // The recovery command selects the caller's tracker, never a preview's staged copy, whatever directory it runs in.
+      const restore = `Run ${renderPmCommand(["--pm-path", pmPath, "config", "project", "set", "id_prefix", "pm-"])} and retry the same transaction.`;
+      const changed = { context: { code: "transaction_plan_mismatch", details: { recorded: { idPrefix: "pm-" }, current: { idPrefix: "task-" } }, nextSteps: [restore, expect.any(String)] } };
       await expect(client.commitItemMutations(batch)).rejects.toMatchObject(changed);
       await expect(client.previewItemMutations(batch)).rejects.toMatchObject(changed);
       await expect(client.get("task-alpha")).rejects.toThrow();
@@ -1915,6 +1918,58 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
     });
   });
 
+  it("lets a later keyed row see the step's own item a peer restored before inspection recovered it", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      const batch = { transactionId: "stale-inspection-scan", createCompensation: "delete" as const, mutations: [
+        { op: "create", id: "gamma", options: { title: "Gamma", type: "Task" }, unique: { key: "title", value: "Gamma" } },
+        { op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } },
+        { op: "create", id: "delta", options: { title: "Alpha", type: "Task" }, unique: { key: "title", value: "Alpha" } },
+      ] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations(batch)).rejects.toMatchObject({ context: { code: "upsert_key_conflict" } });
+      // On the retry gamma's key guard caches the title scan while alpha is absent; the peer restores alpha once gamma is
+      // recorded, so the coordinator's inspection recovers alpha and its apply never runs.
+      let restored = false;
+      await expect(client.commitItemMutations({ ...batch, onTransition: async ({ transition, stepId }) => {
+        if (!restored && transition === "step_recorded" && stepId?.startsWith("1-create-gamma")) { restored = true; await peer.restore("alpha", "1"); }
+      } })).rejects.toMatchObject({ context: { code: "upsert_key_conflict" } });
+      expect(restored).toBe(true);
+      await expect(client.get("delta")).rejects.toThrow();
+    });
+  });
+
+  it("names a recovered key holder once when the scan already held it", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      const batch = { transactionId: "scanned-holder", createCompensation: "delete" as const, mutations: [
+        { op: "create", id: "gamma", options: { title: "Gamma", type: "Task" }, unique: { key: "title", value: "Gamma" } },
+        { op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } },
+        { op: "create", id: "delta", options: { title: "Alpha", type: "Task" }, unique: { key: "title", value: "Alpha" } },
+      ] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations(batch)).rejects.toMatchObject({ context: { code: "upsert_key_conflict" } });
+      // The peer restores alpha before gamma's key guard scans, so the scan holds alpha when inspection recovers it.
+      await injectBeforeApply(pmPath, "scanned-holder", "1-create-gamma", async () => { await peer.restore("alpha", "1"); });
+      await expect(client.commitItemMutations(batch)).rejects.toMatchObject({ context: { code: "upsert_key_conflict" }, message: expect.stringContaining("matches existing item pm-alpha; the plan") });
+    });
+  });
+
+  it("checks an object that rows share along many paths once", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const leaf = { note: "shared" };
+      let shared: Record<string, unknown> = leaf;
+      // Sixteen levels that each point twice at the level below: 2^16 paths reach the leaf.
+      for (let level = 0; level < 16; level += 1) shared = { left: shared, right: shared };
+      const ownKeys = vi.spyOn(Reflect, "ownKeys");
+      try {
+        await client.previewItemMutations({ transactionId: "shared-graph", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task", graph: shared } as never }] }).catch(() => undefined);
+        expect(ownKeys.mock.calls.filter(([target]) => target === leaf).length).toBeLessThan(10);
+      } finally { ownKeys.mockRestore(); }
+    });
+  });
+
   it.each(["adopt", "refuse"] as const)("never reports a replacement imported with identical content between the ownership and item reads as recovered, under %s", async (policy) => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -2252,6 +2307,17 @@ describe("caller options read at entry (GH-1827)", () => {
         options.createConflict = "adopt";
         await expect(pending).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-alpha" } });
       }
+    });
+  });
+
+  it("binds a client batch's observer that carries its own bind property", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const seen: string[] = [];
+      const onTransition = Object.assign(({ transition }: WorkspaceTransactionTransitionContext): void => { seen.push(transition); }, { bind: "metadata" });
+      await expect(client.commitItemMutations({ transactionId: "client-bind-property", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }], onTransition }))
+        .resolves.toMatchObject({ status: "committed" });
+      expect(seen).toContain("committed");
     });
   });
 

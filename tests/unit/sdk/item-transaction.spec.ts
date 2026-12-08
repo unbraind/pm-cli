@@ -566,6 +566,20 @@ describe("SDK bulk item-mutation transactions (GH-613)", () => {
     });
   });
 
+  it("calls a transition observer that carries its own bind property", async () => {
+    await withTempPmPath(async (context) => {
+      const target = createSeedItem(context, "observer-bind-property");
+      const seen: string[] = [];
+      // A callable observer with metadata under the name bind: binding it must not call that property.
+      const observer = Object.assign(({ transition }: WorkspaceTransactionTransitionContext): void => { seen.push(transition); }, { bind: "telemetry metadata" });
+      await expect(commitItemMutations({ pmRoot: context.pmPath, transactionId: "observer-bind-batch", author: "bulk-agent", mutations: [{ op: "update", id: target, options: { title: "Observed" } }], onTransition: observer }))
+        .resolves.toMatchObject({ status: "committed" });
+      await expect(commitItemCompletion({ pmRoot: context.pmPath, transactionId: "observer-bind-completion", author: "bulk-agent", id: target, reason: "Observed completion", onTransition: observer }))
+        .resolves.toMatchObject({ status: "committed" });
+      expect(seen.filter((transition) => transition === "committed")).toHaveLength(2);
+    });
+  });
+
   it("records evidence, closes, and releases one claimed item atomically", async () => {
     await withTempPmPath(async (context) => {
       const target = createSeedItem(context, "atomic-completion");
@@ -903,6 +917,8 @@ describe("SDK bulk item-mutation transactions (GH-613)", () => {
         transactionId: "bulk-idempotent-compensation",
         createCompensation: "close" as const,
         legacyIdentity: { value: false },
+        // No row here is keyed, so the batch's key index never scans.
+        uniqueIndex: { lookup: async () => new Map(), recordCreate: async () => undefined, invalidate: () => undefined },
       };
       const missingStep = _testOnlyItemTransaction.buildCreateStep(
         config,

@@ -14,6 +14,7 @@ import { isFileMissingError, writeFileAtomic } from "../core/fs/fs-utils.js";
 import { nowIso } from "../core/shared/time.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
+import { bindToReceiver } from "../core/shared/primitives.js";
 import { runAsCoordinatorCompensation } from "../core/store/transaction-coordinator-scope.js";
 
 /** Durable state reported by a transaction step inspection. */
@@ -724,7 +725,7 @@ export async function commitWorkspaceTransaction(
   // Every declared option is read once, before the lock wait, and a callback stays bound to the caller's object, so a
   // getter is never read twice and a check or observer an adapter class declares as a method is kept.
   const { assertRecordedRecoveryData: recordedCheck, onTransition, recoveryData } = options;
-  const assertRecordedRecoveryData = recordedCheck?.bind(options);
+  const assertRecordedRecoveryData = recordedCheck === undefined ? undefined : bindToReceiver(recordedCheck, options);
   const stableOptions: CommitWorkspaceTransactionOptions = {
     pmRoot,
     transactionId,
@@ -733,7 +734,7 @@ export async function commitWorkspaceTransaction(
     lockTtlSeconds,
     lockWaitMs,
     ...(recoveryData === undefined ? {} : { recoveryData }),
-    ...(onTransition === undefined ? {} : { onTransition: onTransition.bind(options) }),
+    ...(onTransition === undefined ? {} : { onTransition: bindToReceiver(onTransition, options) }),
   };
 
   const release = await acquireLock(
