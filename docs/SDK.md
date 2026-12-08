@@ -2555,7 +2555,9 @@ epoch still chain. It checks the first entry against the empty document, so an
 `import` that rewrote a live document proves no origin. A create row whose id
 create can write reads the item stored under exactly its identity, the
 canonical id create writes; another item that answers to a fallback spelling
-of that id, live or deleted, never stands in for it. This is a change from
+of that id, live or deleted, does not stand in for it, except in an unfinished
+journal recorded before the prefix was retained, which resolves its rows as
+the version that wrote it did (described above). This is a change from
 earlier pm versions, which adopted the item `get` of the row id reached: an
 item stored under another spelling of the row id (imported without the
 prefix, such as `alpha` where create writes `pm-alpha`, or created under an
