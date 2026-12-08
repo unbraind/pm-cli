@@ -6,14 +6,16 @@ status: open
 priority: 4
 tags[3]: "area:sdk",hardening,transactions
 created_at: "2026-12-06T23:02:09.701Z"
-updated_at: "2026-12-06T23:02:09.701Z"
+updated_at: "2026-12-08T19:56:23.658Z"
 author: "harness:claude-code"
 estimated_minutes: 120
-acceptance_criteria: "An exact retry of a delete-compensated batch with two create rows for one id re-applies the first row and adopts the item for the second, with the dispositions reapplied and adopted; A tombstone whose own genesis belongs to another transaction, or to a step outside this plan, still refuses with transaction_create_reserved; A spec covers the duplicate-row retry and the outside-plan refusal"
+acceptance_criteria: "An exact retry of a delete-compensated batch with two create rows for one id re-applies the first row and adopts the item for the second, with the dispositions reapplied and adopted; A tombstone whose own genesis belongs to another transaction, or to a step outside this plan, still refuses with transaction_create_reserved; A spec covers the duplicate-row retry and the outside-plan refusal; A resumed batch inspects an admitted update row against the storage id its journal recorded, keeping the recorded result when that item's history shows the update and refusing recovery when it cannot, so a later create row that made the row id resolve to another item never rebinds the update"
 parent: pm-o2kc
 risk: low
 confidence: high
 expected_result: Retrying an exactly repeated batch never refuses an id that the batch itself created and rolled back.
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1829,discovered_from,"2026-12-06T23:02:09.701Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-08T19:56:23.657Z","harness:claude-code","PR 1831 review (CodeRabbit): a batch that updates a row id and then creates the same row id can rebind the update on resume. On a case-sensitive filesystem with an imported alpha, an update of ALPHA writes alpha and the following create of ALPHA writes pm-alpha. If the attempt stops at the create step, the retry's update inspection resolves ALPHA to pm-alpha, judges the wrong history stream, and discovery discards the journaled update result, so the coordinator applies the update again to pm-alpha. Inspection should judge the admitted update at the storage id its receipt recorded. It needs two rows naming the same id and is left under the PR's stopping rule for duplicate rows."
 body: ""

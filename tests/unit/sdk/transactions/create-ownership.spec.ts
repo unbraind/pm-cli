@@ -15,7 +15,8 @@ import {
 } from "../../../../src/sdk/index.js";
 import { createHistoryEntry } from "../../../../src/core/history/history.js";
 import { getItemPath } from "../../../../src/core/store/paths.js";
-import { locateExactItem, readLocatedItem } from "../../../../src/core/store/item-store.js";
+import { createMutationGuardSdk, locateExactItem, locateItem, readLocatedItem, runWithExactItemLookup } from "../../../../src/core/store/item-store.js";
+import { resolveItemTypeRegistry } from "../../../../src/core/item/type-registry.js";
 import { _testOnlyItemTransaction } from "../../../../src/sdk/item-transaction.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { readHistoryEntries, verifyHistoryEntries } from "../../../../src/sdk/history-read.js";
@@ -1009,6 +1010,25 @@ describe("transaction create ownership (GH-1827)", () => {
       await client.commitItemMutations({ transactionId: "hash-parent", mutations: rows });
       expect((await client.get("##Beta")).item).toMatchObject({ id: "#Beta", parent: "pm-beta" });
       expect((await client.get("pm-beta")).item.parent).toBeUndefined();
+    });
+  });
+
+  it("lets a mutation guard resolve its own operands normally inside an exact write scope", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      await importItem(pmPath, "#Beta", "Hash item");
+      await importItem(pmPath, "beta", "Peer item");
+      const settings = await readSettings(pmPath);
+      const typeToFolder = resolveItemTypeRegistry(settings, []).type_to_folder;
+      const guardSdk = createMutationGuardSdk({ pmRoot: pmPath, settings, typeToFolder });
+      const standalone = await guardSdk.get("#Beta");
+      // The scope pins the write's lookup of #Beta to its file; a guard's read of the same spelling resolves as it would
+      // for a standalone write, reaching beta.
+      const scoped = await runWithExactItemLookup(pmPath, "#Beta", async () => ({
+        write: (await locateItem(pmPath, "#Beta", settings.id_prefix, settings.item_format, typeToFolder))?.id,
+        guard: (await guardSdk.get("#Beta"))?.item.id,
+      }));
+      expect(standalone?.item.id).toBe("beta");
+      expect(scoped).toEqual({ write: "#Beta", guard: "beta" });
     });
   });
 

@@ -119,6 +119,17 @@ describe("SDK bulk item-mutation transactions (GH-613)", () => {
     });
   });
 
+  it("names every existing holder of a key value a planned create collides with", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, author: "peer", noExtensions: true });
+      // Two items already share the value, so the key scan collects both into one bucket.
+      for (const id of ["holder-one", "holder-two"]) await client.create({ id, title: id, type: "Task", description: "Shared" });
+      await expect(commitItemMutations({ pmRoot: context.pmPath, transactionId: "two-holders", author: "bulk-agent", mutations: [
+        { op: "create", id: "pm-third", options: { title: "Third", type: "Task", description: "Shared" }, unique: { key: "description", value: "Shared" } },
+      ] })).rejects.toMatchObject({ context: { code: "upsert_key_conflict" }, message: expect.stringMatching(/pm-holder-one, pm-holder-two|pm-holder-two, pm-holder-one/u) });
+    });
+  });
+
   it.each(["into", "away", "created"] as const)("refreshes unique-key scans after an intervening update: %s", async (mode) => {
     await withTempPmPath(async (context) => {
       const target = mode === "created" ? "pm-scan-first" : createSeedItem(context, "Existing scan target");

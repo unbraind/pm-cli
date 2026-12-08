@@ -418,13 +418,15 @@ export function createMutationGuardSdk(params: {
 }): ExtensionMutationGuardSdk {
   return {
     async get(id) {
-      const located = await locateItem(
+      // A guard resolves its own operands as a standalone write's guard does: an exact lookup scope pins only the
+      // write it was opened for, never a read the guard makes of another spelling.
+      const located = await exactLookups.exit(() => locateItem(
         params.pmRoot,
         id,
         params.settings.id_prefix,
         params.settings.item_format,
         params.typeToFolder,
-      );
+      ));
       if (!located) return null;
       const { document } = await readLocatedItem(located, {
         schema: params.settings.schema,

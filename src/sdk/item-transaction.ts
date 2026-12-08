@@ -195,7 +195,10 @@ function createUniqueKeyIndex(
     const byValue = new Map<string, UniqueKeyHolder[]>();
     for (const { id, storageId, value } of await listUpsertKeyHolders(pmRoot, settings, schemaContext, key)) {
       const stable = stableUpsertValue(value);
-      byValue.set(stable, [...(byValue.get(stable) ?? []), { id, storageId }]);
+      // Built in place: no caller sees a bucket before the scan returns, so it grows in one pass.
+      const bucket = byValue.get(stable);
+      if (bucket === undefined) byValue.set(stable, [{ id, storageId }]);
+      else bucket.push({ id, storageId });
     }
     return byValue;
   };
