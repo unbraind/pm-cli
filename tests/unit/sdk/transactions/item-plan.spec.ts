@@ -61,13 +61,26 @@ describe("typed item-batch replay plan (GH-1828)", () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
       await expect(client.commitItemMutations({ transactionId: "deep", mutations: fetched, onTransition: interruptAt("prepared") })).rejects.toThrow("Crash");
-      // Valid JSON that a structured clone refuses (RangeError): the coordinator still reads the journal.
-      let nested: unknown = "title";
-      for (let depth = 0; depth < 6000; depth += 1) nested = [nested];
-      await rewriteJournal(pmPath, "deep", (journal) => { (journal.recoveryData.mutations as Array<{ options: Record<string, unknown> }>)[0]!.options.title = nested; });
+      // Valid JSON that a structured clone refuses (RangeError) and that JSON.stringify cannot write on every Node
+      // version: the nested text replaces a placeholder in the shallow journal, and the coordinator still parses it.
+      await rewriteJournal(pmPath, "deep", (journal) => { (journal.recoveryData.mutations as Array<{ options: Record<string, unknown> }>)[0]!.options.title = "DEEP_TITLE"; });
+      const nested = `${"[".repeat(6000)}"title"${"]".repeat(6000)}`;
+      await writeFile(journalPath(pmPath, "deep"), (await readFile(journalPath(pmPath, "deep"), "utf8")).replace('"DEEP_TITLE"', nested));
       const status = await client.itemTransactions.status("deep");
       expect(status?.journal.status).toBe("applying");
       expect(status?.plan).toBeUndefined();
+    });
+  });
+
+  it("matches in recorded order although a caller reordered the plan rows it received", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await expect(client.commitItemMutations({ transactionId: "sorted", mutations: fetched, onTransition: interruptAt("prepared") })).rejects.toThrow("Crash");
+      const status = await readItemTransaction(pmPath, "sorted");
+      // The caller reverses the returned rows, for example to display the newest first.
+      status!.plan!.rows.reverse();
+      expect(matchItemTransactionPlan(status, fetched)).toMatchObject({ kind: "exact", order: [0, 1, 2] });
+      expect(matchItemTransactionPlan(status, [...fetched].reverse())).toMatchObject({ kind: "reordered", order: [2, 1, 0] });
     });
   });
 

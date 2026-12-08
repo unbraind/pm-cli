@@ -255,6 +255,26 @@ function hasValidAbandonment(journal: Partial<WorkspaceTransactionJournal>): boo
     (retirement.supersededBy === undefined || (typeof retirement.supersededBy === "string" && TRANSACTION_ID_PATTERN.test(retirement.supersededBy) && retirement.supersededBy !== journal.transactionId));
 }
 
+/**
+ * A detached copy of parsed journal JSON, made without recursion: a damaged
+ * journal can hold a value its reader parses but that structuredClone, which
+ * recurses, cannot copy. Own `__proto__` keys stay data properties.
+ */
+function copyParsedJson<T>(value: T): T {
+  const root: { value?: unknown } = {};
+  const pending: Array<[Record<string, unknown>, Record<string, unknown>]> = [[{ value }, root]];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const [source, target] = next;
+    for (const key of Object.keys(source)) {
+      const child = source[key];
+      const copy = typeof child === "object" && child !== null ? (Array.isArray(child) ? [] : {}) : child;
+      Object.defineProperty(target, key, { value: copy, enumerable: true, writable: true, configurable: true });
+      if (copy !== child) pending.push([child as Record<string, unknown>, copy as Record<string, unknown>]);
+    }
+  }
+  return root.value as T;
+}
+
 function createResultMap(
   source?: Record<string, WorkspaceTransactionJsonValue>,
 ): Record<string, WorkspaceTransactionJsonValue> {
@@ -730,7 +750,7 @@ export async function commitWorkspaceTransaction(
     if (existing?.status === "abandoned" || existing?.abandonment !== undefined) throw retiredTransaction(existing);
     // The adapter judges a detached copy, so a check cannot rewrite the plan the journal persists, and an async check is awaited.
     // The check captured for this call runs, even if the caller's options object changed while the call waited.
-    if (existing !== undefined && existing.status !== "compensated") await assertRecordedRecoveryData?.(structuredClone(existing.recoveryData), { status: existing.status });
+    if (existing !== undefined && existing.status !== "compensated") await assertRecordedRecoveryData?.(copyParsedJson(existing.recoveryData), { status: existing.status });
     const recovered = existing !== undefined;
     if (existing?.status === "committed")
       return {
@@ -806,7 +826,7 @@ export async function abandonWorkspaceTransaction(options: AbandonWorkspaceTrans
     if (journal.status === "committed") throw new PmCliError(`Transaction ${identity.transactionId} is committed and cannot be abandoned`, EXIT_CODE.CONFLICT, { code: "transaction_committed", required: "Plan a separate explicit corrective mutation.", why: "Recovery cannot silently undo committed work." });
     if (journal.abandonment !== undefined && journal.abandonment.supersededBy !== supersededBy) throw retiredTransaction(journal);
     if (journal.status === "abandoned") return journal;
-    const steps = options.resolveSteps(structuredClone(journal));
+    const steps = options.resolveSteps(copyParsedJson(journal));
     if (JSON.stringify(steps.map(step => step.id)) !== JSON.stringify(journal.stepIds)) throw journalPlanMismatch(identity.transactionId);
     if (journal.abandonment === undefined) {
       if (supersededBy !== undefined && await loadJournal(identity.pmRoot, supersededBy) !== undefined) throw new PmCliError(`Replacement transaction ${supersededBy} already exists`, EXIT_CODE.CONFLICT);

@@ -455,7 +455,7 @@ export interface CommitItemMutationsResult {
   status: "committed";
   /** Whether an interrupted journal was resumed. */
   recovered: boolean;
-  /** One outcome per mutation, keyed by the derived transaction step id. */
+  /** One outcome per mutation, keyed by its outcome key (`<position>-<op>-<target>`), which omits the step id's payload fingerprint. */
   results: Record<string, BulkItemMutationOutcome>;
 }
 
@@ -1100,7 +1100,7 @@ function createReservedError(config: BulkMutationStepConfig, proof: CreateHistor
     details: { transaction_id: config.transactionId, step_id: stepId, disposition: "successor_id_required", created_by_step: proof.owned },
     required: "Create the item under a successor id in a re-planned batch, after retiring this transaction id.",
     why: proof.owned
-      ? "This step created the id, but its history also holds writes outside this transaction, so restoring the step's creation could undo another writer's decision. Tombstones and history are never removed."
+      ? "This step created the id, but its retained history does not prove that only this step's own rollback deleted it: a write outside this transaction, or a delete without the rollback attribution a coordinator records (as an earlier pm version wrote it), means restoring the step's creation could undo another writer's decision. Tombstones and history are never removed."
       : "Another writer created this id and it was deleted. A deleted id stays reserved by its history, and tombstones are never removed.",
     nextSteps: [
       `Run pm history ${proof.id} to review the retained writes.`,
@@ -2198,8 +2198,10 @@ export async function commitItemMutations(
   const createCompensation = resolveCreateCompensation(options.createCompensation);
   const createConflict = resolveCreateConflict(options.createConflict);
   // The observer and lock controls supplied at entry, before any wait: a caller that reuses its options object cannot
-  // swap them mid-batch.
-  const { onTransition, lockTtlSeconds, lockWaitMs } = options;
+  // swap them mid-batch. The observer stays bound to the caller's object, as the client and the coordinator bind it,
+  // so one an options class declares as a method keeps its `this`.
+  const { lockTtlSeconds, lockWaitMs } = options;
+  const onTransition = options.onTransition?.bind(options);
   // Create ids resolve under one recorded prefix for the whole life of the batch, recovery included.
   const idPrefix = normalizePrefix((await readSettings(identity.pmRoot)).id_prefix);
   const legacyIdentity = { value: false };
@@ -2313,6 +2315,8 @@ export function buildItemCompletionMutations(
 export function commitItemCompletion(
   options: CommitItemCompletionOptions,
 ): Promise<CommitItemMutationsResult> {
+  // Bound to the caller's object: the batch receives a new options object, so it could not bind the observer itself.
+  const onTransition = options.onTransition?.bind(options);
   return commitItemMutations({
     pmRoot: options.pmRoot,
     transactionId: options.transactionId,
@@ -2324,9 +2328,7 @@ export function commitItemCompletion(
     ...(options.lockWaitMs === undefined
       ? {}
       : { lockWaitMs: options.lockWaitMs }),
-    ...(options.onTransition === undefined
-      ? {}
-      : { onTransition: options.onTransition }),
+    ...(onTransition === undefined ? {} : { onTransition }),
   });
 }
 

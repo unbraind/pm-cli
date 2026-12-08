@@ -2240,6 +2240,21 @@ describe("caller options read at entry (GH-1827)", () => {
     });
   });
 
+  it("captures the controls of a function passed as options when called", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true }).create({ id: "alpha", title: "Peer", type: "Task" });
+      const callable = (): BulkItemMutation[] => [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }];
+      for (const call of ["preview", "commit"] as const) {
+        // A function carrying the declared fields, whose strict control the caller relaxes right after the call starts.
+        const options = Object.assign(() => undefined, { transactionId: `callable-${call}`, mutations: callable(), createConflict: "refuse" as "refuse" | "adopt" });
+        const pending = call === "preview" ? client.previewItemMutations(options) : client.commitItemMutations(options);
+        options.createConflict = "adopt";
+        await expect(pending).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-alpha" } });
+      }
+    });
+  });
+
   it("captures every row of an array whose own map method skips rows", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });

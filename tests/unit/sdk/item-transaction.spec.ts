@@ -538,6 +538,34 @@ describe("SDK bulk item-mutation transactions (GH-613)", () => {
     });
   });
 
+  it("calls a transition observer an options class declares as a method with its own object", async () => {
+    await withTempPmPath(async (context) => {
+      const target = createSeedItem(context, "bound-observer");
+      const seen: string[] = [];
+      class BatchOptions {
+        readonly pmRoot = context.pmPath;
+        readonly transactionId = "bound-observer-batch";
+        readonly author = "bulk-agent";
+        readonly mutations: BulkItemMutation[] = [{ op: "update", id: target, options: { title: "Observed" } }];
+        // A prototype method that reads its own instance.
+        onTransition({ transition }: WorkspaceTransactionTransitionContext): void { seen.push(`${this.transactionId}:${transition}`); }
+      }
+      await expect(commitItemMutations(new BatchOptions())).resolves.toMatchObject({ status: "committed" });
+      expect(seen).toContain("bound-observer-batch:committed");
+      class CompletionOptions {
+        readonly pmRoot = context.pmPath;
+        readonly transactionId = "bound-observer-completion";
+        readonly author = "bulk-agent";
+        readonly id = target;
+        readonly reason = "Observed completion";
+        // Reads a field only the caller's object has, not the batch options built from it.
+        onTransition({ transition }: WorkspaceTransactionTransitionContext): void { seen.push(`${this.reason}:${transition}`); }
+      }
+      await expect(commitItemCompletion(new CompletionOptions())).resolves.toMatchObject({ status: "committed" });
+      expect(seen).toContain("Observed completion:committed");
+    });
+  });
+
   it("records evidence, closes, and releases one claimed item atomically", async () => {
     await withTempPmPath(async (context) => {
       const target = createSeedItem(context, "atomic-completion");

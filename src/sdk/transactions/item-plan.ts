@@ -185,7 +185,8 @@ export function matchPlanRows(
     else bucket.indexes.push(index);
   }
   const order: number[] = [];
-  for (const row of plan.rows) {
+  // In recorded order whatever order a caller left the returned plan's rows in, such as sorted for display.
+  for (const row of [...plan.rows].sort((left, right) => left.index - right.index)) {
     const bucket = available.get(stepIdentity(row.mutation));
     const index = bucket?.indexes[bucket.next];
     if (bucket === undefined || index === undefined) return { kind: "mismatch", reason: "different_rows" };

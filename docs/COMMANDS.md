@@ -856,7 +856,8 @@ edits change a derived id; pass the original id explicitly to replay them when
 the resolved plan is unchanged. `--create-compensation close|delete`,
 `--create-conflict adopt|refuse`, `--lock-ttl-seconds`, and `--lock-wait-ms`
 expose the transaction safety controls. Each create row's result in the
-committed output's `results` map, keyed by step id, reports a `disposition`
+committed output's `results` map, keyed by outcome key (`<position>-<op>-<target>`,
+such as `1-create-alpha`, without the step id's payload fingerprint), reports a `disposition`
 (`applied`, `reapplied`, `recovered` or `adopted`), except in a replay of a
 batch committed before dispositions existed, which returns its stored results
 unchanged (a resume re-inspects every row, so its create results report what

@@ -89,6 +89,23 @@ describe("workspace SDK transactions", () => {
     } finally { await rm(pmRoot, { recursive: true, force: true }); }
   });
 
+  it("replays a committed journal whose recovery data is nested too deeply to clone", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      await commitWorkspaceTransaction({ pmRoot, transactionId: "deep-replay", author: "agent", recoveryData: { kind: "fixture", none: null, deep: "DEEP" }, steps: [createTestStep("one", state, [])] });
+      // Valid JSON that structuredClone refuses (RangeError), written as text since JSON.stringify cannot write it on every Node.
+      const journalFile = path.join(pmRoot, "transactions", "sdk", "deep-replay.json");
+      await writeFile(journalFile, (await readFile(journalFile, "utf8")).replace('"DEEP"', `${"[".repeat(6000)}0${"]".repeat(6000)}`));
+      const seen: unknown[] = [];
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "deep-replay", author: "agent", steps: [createTestStep("one", state, [])], assertRecordedRecoveryData: (recorded) => {
+        const { kind, none } = recorded as { kind: string; none: null };
+        seen.push(kind, none);
+      } })).resolves.toMatchObject({ status: "committed", recovered: true });
+      expect(seen).toEqual(["fixture", null]);
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
   it("reads each option once and keeps an observer an adapter class declares as a method", async () => {
     const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
     try {

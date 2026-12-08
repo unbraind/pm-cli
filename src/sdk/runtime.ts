@@ -816,13 +816,15 @@ function captureSuppliedRows<T>(rows: T): T {
 
 /**
  * Item-batch options as supplied at entry: the declared controls and a clone of
- * each row. Options that are not an object are the call's to refuse. A read
+ * each row. Options that are neither an object nor a function are the call's
+ * to refuse. A read
  * that throws propagates, so the caller's rejection carries it: retrying with
  * the raw object would drop a control its class declares, such as a strict
  * `createConflict`.
  */
 function captureItemMutationOptions<T extends { mutations: readonly BulkItemMutation[] }>(options: T, keys: Record<keyof T, true>): T {
-  if (typeof options !== "object" || options === null) return options;
+  // A function carrying the declared fields as properties satisfies the options type, so it is captured like an object.
+  if ((typeof options !== "object" && typeof options !== "function") || options === null) return options;
   const snapshot = snapshotDeclaredOptions(options, keys);
   if (snapshot.mutations !== undefined) snapshot.mutations = captureSuppliedRows(snapshot.mutations);
   return snapshot;

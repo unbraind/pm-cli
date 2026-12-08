@@ -1885,7 +1885,7 @@ const result = await commitItemMutations({
     { op: "close", id: "pm-c3d4", reason: "Resolved upstream in Jira" },
   ],
 });
-// result.results is keyed by derived step id: { "1-create-jira-1042": { id, op }, ... }
+// result.results is keyed by outcome key (position, op, target): { "1-create-jira-1042": { id, op, disposition }, ... }
 ```
 
 `commitWorkspaceTransaction` remains the escape hatch for arbitrary domains
@@ -2527,9 +2527,12 @@ its history records, unless that history records it deleted while the store
 holds it, which refuses with `transaction_partial_mutation` under either policy. The canonical history verifier
 judges both, so entries recorded under another hash algorithm or item-hash
 epoch still chain. It checks the first entry against the empty document, so an
-`import` that rewrote a live document proves no origin. A create row reads the item stored under exactly its
-identity; another item that answers to a fallback spelling of a deleted id
-never stands in for it. Such an item is never reported
+`import` that rewrote a live document proves no origin. A create row whose id
+create can write reads the item stored under exactly its identity; another
+item that answers to a fallback spelling of a deleted id never stands in for
+it. A row whose id create cannot write (an imported dotted id) judges the
+first spelling that holds a live item, as described above, before any
+spelling's history. Such an item is never reported
 `recovered` and never treated as already rolled back, closed or not.
 Inspection and rollback read history and item without the item lock, so they
 judge a second read before refusing a pair that an ordinary write landing in
