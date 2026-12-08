@@ -1979,6 +1979,18 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
     });
   });
 
+  it("refuses an uninitialized tracker before an update row's lookup meets leftover files", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.commitItemMutations({ transactionId: "seed", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] });
+      // The same id stored in two formats is ambiguous in an initialized tracker, and no item at all in an uninitialized one.
+      await writeFile(path.join(pmPath, "tasks", "pm-alpha.json"), await readFile(path.join(pmPath, "tasks", "pm-alpha.toon"), "utf8"));
+      await rm(path.join(pmPath, "settings.json"));
+      await expect(client.commitItemMutations({ transactionId: "uninitialized-update", mutations: [{ op: "update", id: "alpha", options: { title: "Changed" } }] }))
+        .rejects.toMatchObject({ context: { code: "tracker_not_initialized" } });
+    });
+  });
+
   it("reports a re-applied create's restore warnings on its preview row", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -2002,7 +2014,9 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
       const ownKeys = vi.spyOn(Reflect, "ownKeys");
       try {
         await client.previewItemMutations({ transactionId: "shared-graph", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task", graph: shared } as never }] }).catch(() => undefined);
-        expect(ownKeys.mock.calls.filter(([target]) => target === leaf).length).toBeLessThan(10);
+        const leafVisits = ownKeys.mock.calls.filter(([target]) => target === leaf).length;
+        expect(leafVisits).toBeGreaterThan(0);
+        expect(leafVisits).toBeLessThan(10);
       } finally { ownKeys.mockRestore(); }
     });
   });

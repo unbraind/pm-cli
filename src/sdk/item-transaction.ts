@@ -486,6 +486,8 @@ async function readItemSnapshot(
   pmRoot: string,
   id: string,
 ): Promise<LocatedItemSnapshot | undefined> {
+  // As `get` does, before any lookup: an uninitialized tracker's leftover files are no items, not even ambiguous ones.
+  await assertInitializedTracker(pmRoot);
   // One lookup names the file and the document is read exactly there, so a peer that deletes or restores another
   // spelling in between cannot pair one file's document with another file's id.
   const lookedUp = await locateStorageId(pmRoot, id);
@@ -2173,6 +2175,18 @@ function assertRecordedItemControls(
   const recordedControls = controls === undefined ? null : { createCompensation: controls.createCompensation, createConflict: controls.createConflict };
   // A committed journal cannot be abandoned, so its only way forward is a replay under the recorded controls.
   const committed = journal.status === "committed";
+  // Recorded controls this version cannot read (a damaged or hand-edited journal) give the typed plan nothing to show,
+  // so the guidance names the journal itself.
+  const unreadable = recordedControls === null;
+  const nextSteps = unreadable
+    ? [
+      `Keep the journal: read client.itemTransactions.status(${JSON.stringify(transactionId)}).journal.recoveryData (it has no typed plan) and restore a verified copy of the journal before retrying.`,
+      "Or commit the plan under a new transaction id.",
+    ]
+    : [
+      `Read client.itemTransactions.status(${JSON.stringify(transactionId)}).plan for the recorded createCompensation and createConflict, and pass them again (on the CLI, repeat --create-compensation and --create-conflict with the recorded values).`,
+      ...(committed ? [] : [`Or retire it with client.itemTransactions.abandon(${JSON.stringify(transactionId)}, { reason }) before committing the changed plan under a new transaction id.`]),
+    ];
   throw new PmCliError(`Item transaction ${transactionId} was recorded with other item controls than this call supplies.`, EXIT_CODE.CONFLICT, {
     code: "transaction_plan_mismatch",
     details: { transaction_id: transactionId, recorded: recordedControls, supplied: { createCompensation: supplied.createCompensation, createConflict: supplied.createConflict } },
@@ -2180,10 +2194,7 @@ function assertRecordedItemControls(
       ? "Replay the committed transaction with the controls its journal recorded, or commit a changed plan under a new transaction id."
       : "Resume or replay the transaction with the controls its journal recorded, or abandon it before committing a changed plan under a new transaction id.",
     why: "The controls decide whether creates adopt or refuse existing items and how rollback retires created items, so resuming under other controls would apply a plan the journal never recorded. Nothing was written.",
-    nextSteps: [
-      `Read client.itemTransactions.status(${JSON.stringify(transactionId)}).plan for the recorded createCompensation and createConflict, and pass them again (on the CLI, repeat --create-compensation and --create-conflict with the recorded values).`,
-      ...(committed ? [] : [`Or retire it with client.itemTransactions.abandon(${JSON.stringify(transactionId)}, { reason }) before committing the changed plan under a new transaction id.`]),
-    ],
+    nextSteps,
   });
 }
 

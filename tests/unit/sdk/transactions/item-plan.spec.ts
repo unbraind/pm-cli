@@ -112,6 +112,20 @@ describe("typed item-batch replay plan (GH-1828)", () => {
     });
   });
 
+  it("names the journal, not the absent plan, when its recorded controls are unreadable", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.commitItemMutations({ transactionId: "unreadable-controls", mutations: fetched });
+      await rewriteJournal(pmPath, "unreadable-controls", (journal) => { journal.recoveryData.createConflict = null; });
+      expect((await readItemTransaction(pmPath, "unreadable-controls"))?.plan).toBeUndefined();
+      await expect(client.commitItemMutations({ transactionId: "unreadable-controls", mutations: fetched })).rejects.toMatchObject({ context: {
+        code: "transaction_plan_mismatch",
+        details: { recorded: null },
+        nextSteps: [expect.stringContaining(".journal.recoveryData (it has no typed plan) and restore a verified copy"), "Or commit the plan under a new transaction id."],
+      } });
+    });
+  });
+
   it("matches identical duplicate rows in either order", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });

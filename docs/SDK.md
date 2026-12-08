@@ -2496,9 +2496,13 @@ create; a live item at a later spelling does not outrank it, since that version
 reached the earlier spelling first. Only such a journal reads the stream at a
 row's exact spelling for an id create can write. A fresh batch, a batch
 recorded with its prefix, and the retry of a compensated attempt read only the
-canonical id, apart from a row whose canonical id create refuses (above). A compensated attempt's retry
-starts afresh under the current controls and prefix, including when a resume
-first finishes a legacy journal's rollback.
+canonical id, apart from a row whose canonical id create refuses (above). Only
+a call that finds the journal already compensated may supply other controls:
+its retry starts afresh under the current controls and prefix. A call that
+finds the rollback still pending must supply the recorded controls, which
+decide how the rollback retires created items, and the attempt it starts after
+finishing that rollback (including a legacy journal's) runs under them and the
+current prefix.
 Custom adapters get the same check through
 `commitWorkspaceTransaction`'s `assertRecordedRecoveryData(recorded, journal)`,
 which runs under the coordinator lock for every journal except a compensated

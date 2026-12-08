@@ -96,7 +96,9 @@ export interface CommitWorkspaceTransactionOptions {
    * Adapter check of the recovery data an existing journal recorded. It runs
    * under the coordinator lock before this call resumes, compensates or
    * replays the journal; a compensated attempt starts afresh with this call's
-   * recovery data and is not checked. It receives a detached copy and the
+   * recovery data and is not checked, and a retired journal (abandoned, or one
+   * whose abandonment began, even while still compensating) refuses with
+   * `transaction_abandoned` before the check runs. It receives a detached copy and the
    * journal's status (a `committed` journal only replays its stored results),
    * and may be async. Throw or reject to refuse controls that differ from the
    * recorded ones, which leaves the journal unchanged.
