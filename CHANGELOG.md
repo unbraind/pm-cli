@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.8 - 2026-12-08
+
+### Dependencies
+
+- Bump the dev-dependencies group across 1 directory with 8 updates
+
 ## 2026.12.7 - 2026-12-07
 
 ### Changed (SDK contract)
