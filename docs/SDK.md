@@ -1534,8 +1534,10 @@ or a peer write before the restore reads the item's history refuse with
 waits for the item lock surfaces instead as restore's own history-changed
 conflict, which has no code of its own. Either way the peer's write stands,
 the surfaced `AggregateError` retains both failures and the journal keeps
-recovery data. A receipt that records its target's storage id without a
-restore point is damaged and refuses with `transaction_journal_invalid`. Repeated compensation recognizes
+recovery data. A receipt that records its target's storage id without the
+restore point or history fingerprint written beside it is damaged and refuses
+with `transaction_journal_invalid`, never falling back to the timestamp check
+kept for older receipts. Repeated compensation recognizes
 its durable marker even when a peer adds context afterward. Legacy timestamp
 receipts remain supported, with ambiguous partial effects refused.
 

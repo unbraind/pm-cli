@@ -628,15 +628,15 @@ function readReceiptTargetId(value: unknown, transactionId: string, stepId: stri
 /**
  * Refuse a damaged compensation receipt as corrupt journal data: a recorded
  * storage id that names no single item, or one recorded without the restore
- * point pm always writes beside it.
+ * point and history fingerprint pm always writes beside it.
  */
 function invalidReceiptError(transactionId: string, stepId: string, problem: "target_id" | "restore_point" = "target_id"): PmCliError {
   const restorePoint = problem === "restore_point";
-  return new PmCliError(`Workspace transaction ${transactionId} journal is invalid (step ${stepId} compensation receipt ${restorePoint ? "names its target but records no restore point" : "names no valid item id"})`, EXIT_CODE.CONFLICT, {
+  return new PmCliError(`Workspace transaction ${transactionId} journal is invalid (step ${stepId} compensation receipt ${restorePoint ? "names its target but lacks the restore point or history fingerprint recorded beside it" : "names no valid item id"})`, EXIT_CODE.CONFLICT, {
     code: "transaction_journal_invalid",
     required: "A valid durable journal is required before transaction recovery can continue.",
     why: restorePoint
-      ? "pm records a target's storage id together with its restore point, so a receipt with one and not the other is damaged, and treating it as an empty rollback would leave the step's write in place."
+      ? "pm records a target's storage id together with its restore point and the history fingerprint that binds it, so a receipt with the id but without either is damaged. Treating it as an empty rollback would leave the step's write in place, and the timestamp check kept for receipts older than the fingerprint could restore over a peer's later edit."
       : "The receipt's recorded storage id is not a well-formed item id, so it cannot name the item this step changed, and rollback never probes storage paths with it.",
     nextSteps: [
       "Preserve the journal and inspect its integrity or restore a verified backup before retrying.",
@@ -730,16 +730,18 @@ async function runWithProvenItemPrecondition<T>(condition: Parameters<typeof run
 /**
  * A restore receipt's fields, or undefined when it captured nothing to undo.
  * The recorded storage id is judged first, so a damaged receipt is refused
- * as corrupt journal data, never mistaken for an empty rollback: only a
- * legacy receipt without a recorded target may lack a restore point.
+ * as corrupt journal data, never mistaken for an empty rollback or a legacy
+ * receipt: pm writes the storage id only beside a restore point and history
+ * fingerprint, so only a receipt without a recorded target may lack either.
  */
 function readRestoreReceipt(data: WorkspaceTransactionJsonValue | undefined, transactionId: string, stepId: string): { receipt: Record<string, WorkspaceTransactionJsonValue>; recordedId: string | undefined; target: string } | undefined {
   const receipt = data !== null && typeof data === "object" && !Array.isArray(data) ? data : undefined;
   if (receipt === undefined) return undefined;
   const recordedId = readReceiptTargetId(receipt.target_id, transactionId, stepId);
-  if (typeof receipt.target_updated_at === "string") return { receipt, recordedId, target: receipt.target_updated_at };
-  if (recordedId !== undefined) throw invalidReceiptError(transactionId, stepId, "restore_point");
-  return undefined;
+  if (recordedId !== undefined && (typeof receipt.target_updated_at !== "string" || typeof receipt.target_history_hash !== "string")) {
+    throw invalidReceiptError(transactionId, stepId, "restore_point");
+  }
+  return typeof receipt.target_updated_at === "string" ? { receipt, recordedId, target: receipt.target_updated_at } : undefined;
 }
 
 /** Idempotently restore an item to its captured pre-mutation version. */
@@ -1277,9 +1279,10 @@ async function translateLateCreateRefusal(config: BulkMutationStepConfig, mutati
     if (target.snapshot !== undefined && !target.proof.owned) return Object.assign(createConflictError(config, target.snapshot.id, stepId), { cause: error });
   }
   if (code === "item_identity_reserved") {
-    // A reservation needs a history stream at the id to reserve it.
+    // A reservation needs a history stream at the id that blocks this step: this step's own re-appliable tombstone
+    // reserves nothing from it, so a refusal raised beside that tombstone (a guard's own) stays as raised.
     const proof = await readCreateHistoryProof(config, id, stepId);
-    if (proof.history.length > 0) return Object.assign(createReservedError(config, proof, stepId), { cause: error });
+    if (proof.history.length > 0 && !isReappliableCompensatedCreate(config, proof, stepId)) return Object.assign(createReservedError(config, proof, stepId), { cause: error });
   }
   return error;
 }

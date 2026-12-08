@@ -384,6 +384,10 @@ describe("transaction create ownership (GH-1827)", () => {
       // pm writes target_id beside target_updated_at, so either receipt is damaged, whether or not its id is well formed.
       await expect(_testOnlyItemTransaction.compensateByRestore(config, "pm-alpha", "1-update-alpha", { target_id: "pm-alpha" })).rejects.toMatchObject(invalid);
       await expect(_testOnlyItemTransaction.compensateByRestore(config, "pm-alpha", "1-update-alpha", { target_id: "../escape" })).rejects.toMatchObject(invalid);
+      // A receipt that keeps its target and timestamp but lost its history fingerprint is damaged too: the timestamp
+      // check kept for older receipts would accept the item's current state without proving who wrote it.
+      const updatedAt = String((await client.get("pm-alpha")).item.updated_at);
+      await expect(_testOnlyItemTransaction.compensateByRestore(config, "pm-alpha", "1-update-alpha", { target_id: "pm-alpha", target_updated_at: updatedAt })).rejects.toMatchObject(invalid);
       // A legacy receipt without a recorded target and without a restore point captured nothing to undo.
       await expect(_testOnlyItemTransaction.compensateByRestore(config, "pm-alpha", "1-update-alpha", {})).resolves.toBeUndefined();
     });
@@ -411,6 +415,22 @@ describe("transaction create ownership (GH-1827)", () => {
       // A file at the create's id that the store locates but cannot decode: only a vanished file is looked up afresh.
       await writeFile(path.join(pmPath, "tasks", "pm-alpha.toon"), Buffer.from([0xff, 0xfe, 0x00]));
       await expect(client.commitItemMutations({ transactionId: "undecodable-target", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] })).rejects.toMatchObject({ context: { code: "item_document_encoding_invalid" } });
+    });
+  });
+
+  it("keeps a guard's reservation-coded refusal of a re-apply beside this step's own tombstone", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const batch = { transactionId: "reapply-guard", createCompensation: "delete" as const, mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations({ ...batch, onTransition: failAt("step_recorded") })).rejects.toThrow("Downstream fault");
+      const runtime = await import("../../../../src/sdk/runtime.js");
+      // The re-apply's restore is refused by a guard for an unrelated reference, under the store's reservation code.
+      const refusal = new PmCliError("External reference EXT-3 is reserved.", EXIT_CODE.CONFLICT, { code: "item_identity_reserved", required: "Release the external reference first." });
+      vi.spyOn(runtime, "restore").mockRejectedValueOnce(refusal);
+      await expect(client.commitItemMutations(batch)).rejects.toBe(refusal);
+      vi.restoreAllMocks();
+      const entries = await readHistoryEntries(historyPath(pmPath, "pm-alpha"), "pm-alpha");
+      expect(entries.map((entry) => entry.op)).toEqual(["create", "delete"]);
     });
   });
 
