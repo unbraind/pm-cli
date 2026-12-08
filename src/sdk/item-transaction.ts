@@ -1523,8 +1523,8 @@ function buildUpdateStep(
       return prepareRestoreCompensation(config.pmRoot, mutation);
     },
     async apply(): Promise<WorkspaceTransactionJsonValue> {
-      const applyUpdate = () => update(
-        mutation.id,
+      const applyUpdate = (id: string) => update(
+        id,
         mergeTransactionMutationOptions(mutation.options, {
           author: config.author,
           message: bulkHistoryMarker(config.transactionId, stepId, "apply"),
@@ -1533,15 +1533,18 @@ function buildUpdateStep(
       );
       const match = mutation.match;
       let currentMatch = match;
+      const storageId = await targetStorageId(config.pmRoot, mutation.id);
       const updated = await runWithItemMutationPrecondition({
             pmRoot: config.pmRoot,
-            id: (await targetStorageId(config.pmRoot, mutation.id)) ?? mutation.id,
+            id: storageId ?? mutation.id,
             validate: (document) => { if (currentMatch !== undefined) assertUpsertMatchCurrent(document, mutation.id, currentMatch); },
             committed: (document) => {
               if (match !== undefined) currentMatch = { key: match.key, value: structuredClone((document.metadata as Record<string, unknown>)[match.key]) };
             },
             historyContext: { item_transaction_step: bulkHistoryMarker(config.transactionId, stepId, "apply") },
-          }, applyUpdate);
+          // An update that sets the close status routes to close, which looks its located id up again, so the write
+          // stays on the storage id the guard and the receipt name.
+          }, () => writeAtStorageTarget(config.pmRoot, storageId, mutation.id, applyUpdate));
       const updatedItem = updated.item as Record<string, unknown>;
       config.uniqueIndex.invalidate();
       return { id: String(updatedItem.id), op: "update" };
@@ -1572,7 +1575,11 @@ async function targetStorageId(pmRoot: string, id: string): Promise<string | und
  * the command reports the missing item as usual.
  */
 async function writeExactStorageTarget<T>(pmRoot: string, rowId: string, write: (id: string) => Promise<T>): Promise<T> {
-  const storageId = await targetStorageId(pmRoot, rowId);
+  return writeAtStorageTarget(pmRoot, await targetStorageId(pmRoot, rowId), rowId, write);
+}
+
+/** Run a write at a storage id already resolved for the row, under the exact lookup scope; the row id when none was found. */
+function writeAtStorageTarget<T>(pmRoot: string, storageId: string | undefined, rowId: string, write: (id: string) => Promise<T>): Promise<T> {
   return storageId === undefined ? write(rowId) : runWithExactItemLookup(pmRoot, storageId, () => write(storageId));
 }
 

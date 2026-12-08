@@ -122,6 +122,30 @@ describe("workspace SDK transactions", () => {
     } finally { await rm(pmRoot, { recursive: true, force: true }); }
   });
 
+  it("reads an extension's recorded check once, so an accessor cannot withdraw it after it was judged", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "extension-accessor", author: "agent", recoveryData: { kind: "fixture" }, steps: [createTestStep("one", state, [])], onTransition: ({ transition }) => {
+        if (transition === "prepared") throw new WorkspaceTransactionInterruptedError("crash");
+      } })).rejects.toThrow("crash");
+      const journal = path.join(pmRoot, "transactions", "sdk", "extension-accessor.json");
+      const interrupted = await readFile(journal, "utf8");
+      let reads = 0;
+      const options = { transactionId: "extension-accessor", author: "agent", steps: [createTestStep("one", state, [])] };
+      // An own enumerable accessor that offers a refusing check on its first read only.
+      Object.defineProperty(options, "assertRecordedRecoveryData", { enumerable: true, get: () => {
+        reads += 1;
+        return reads === 1 ? () => { throw new Error("Recorded controls differ"); } : undefined;
+      } });
+      const sdk = createExtensionCommandSdk(pmRoot, new PmClient({ pmRoot, noExtensions: true }));
+      await expect(sdk.commitWorkspaceTransaction(options)).rejects.toThrow("Recorded controls differ");
+      expect(reads).toBe(1);
+      expect(state.value).toBe(0);
+      expect(await readFile(journal, "utf8")).toBe(interrupted);
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
   it("replays a committed journal whose recovery data is nested too deeply to clone", async () => {
     const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
     try {

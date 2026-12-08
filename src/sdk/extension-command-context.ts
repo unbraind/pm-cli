@@ -43,13 +43,14 @@ import { commitWorkspaceTransaction, type CommitWorkspaceTransactionOptions } fr
  * callbacks are read from the extension's own object, own or inherited, and
  * stay bound to it, as the direct coordinator reads them: a spread copies own
  * fields only, so a class instance's recovery check would be dropped and a
- * resumed attempt would run steps the check refuses.
+ * resumed attempt would run steps the check refuses. Each declared field is
+ * read exactly once, so an accessor cannot hand the coordinator a different
+ * value from the one this function judged.
  */
 function hostRootedTransactionOptions(options: Omit<CommitWorkspaceTransactionOptions, "pmRoot">, pmRoot: string): CommitWorkspaceTransactionOptions {
   // The coordinator treats an undefined field as absent, so each is forwarded as read.
   const { transactionId, author, steps, recoveryData, lockTtlSeconds, lockWaitMs } = options;
   return {
-    ...options,
     pmRoot,
     transactionId,
     author,

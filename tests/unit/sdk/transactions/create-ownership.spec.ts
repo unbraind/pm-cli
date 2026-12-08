@@ -997,6 +997,20 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("keeps an update that routes to close on exactly the item a hash-spelled row reaches", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await importItem(pmPath, "#Beta", "Hash item");
+      await importItem(pmPath, "beta", "Peer item");
+      const peerHistory = await readFile(historyPath(pmPath, "beta"), "utf8");
+      // Setting the close status routes the update to close, which looks the located #Beta up again.
+      await client.commitItemMutations({ transactionId: "hash-update-close", mutations: [{ op: "update", id: "##Beta", options: { status: "closed", closeReason: "Done" } }] });
+      expect((await client.get("##Beta")).item).toMatchObject({ id: "#Beta", status: "closed" });
+      expect((await client.get("beta")).item).toMatchObject({ id: "beta", status: "open" });
+      expect(await readFile(historyPath(pmPath, "beta"), "utf8")).toBe(peerHistory);
+    });
+  });
+
   it("rolls back an update of an item whose stored id normalizes to no storage file", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
