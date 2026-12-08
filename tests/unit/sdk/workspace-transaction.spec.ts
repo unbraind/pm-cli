@@ -146,6 +146,24 @@ describe("workspace SDK transactions", () => {
     } finally { await rm(pmRoot, { recursive: true, force: true }); }
   });
 
+  it("rejects the injected SDK's returned promise when reading an extension's transaction option throws", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      class AdapterOptions {
+        readonly transactionId = "extension-unreadable";
+        readonly author = "agent";
+        readonly steps = [createTestStep("one", state, [])];
+        get lockTtlSeconds(): number { throw new Error("TTL unavailable"); }
+      }
+      const sdk = createExtensionCommandSdk(pmRoot, new PmClient({ pmRoot, noExtensions: true }));
+      let call: Promise<unknown> | undefined;
+      expect(() => { call = sdk.commitWorkspaceTransaction(new AdapterOptions()); }).not.toThrow();
+      await expect(call).rejects.toThrow("TTL unavailable");
+      expect(state.value).toBe(0);
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
   it("replays a committed journal whose recovery data is nested too deeply to clone", async () => {
     const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
     try {

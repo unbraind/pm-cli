@@ -5,6 +5,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { realpathSync } from "node:fs";
 import path from "node:path";
+import { types as nodeTypes } from "node:util";
 import { describeUnknownError, createExtensionCommandError } from "./error-runtime.js";
 import { capturePmCommandScope, resolvePmCommandScopeArgs } from "./command-line.js";
 import {
@@ -848,11 +849,15 @@ function rejectOnThrow<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
-/** The error a capture failure rejects with: the thrown error itself, or one that carries a thrown non-error value as its cause. */
+/**
+ * The error a capture failure rejects with: the thrown error itself, or one
+ * that carries a thrown non-error value as its cause. An error from another
+ * realm (a VM context) fails `instanceof Error` here and is still the error.
+ */
 function asRejectionError(error: unknown): Error {
   let text: string;
   try {
-    if (error instanceof Error) return error;
+    if (nodeTypes.isNativeError(error) || error instanceof Error) return error as Error;
     text = String(error);
   } catch {
     // A value no check can read (a revoked proxy) or without a string conversion (a null-prototype object) still rejects.

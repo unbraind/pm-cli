@@ -1523,8 +1523,8 @@ function buildUpdateStep(
       return prepareRestoreCompensation(config.pmRoot, mutation);
     },
     async apply(): Promise<WorkspaceTransactionJsonValue> {
-      const applyUpdate = (id: string) => update(
-        id,
+      const applyUpdate = () => update(
+        mutation.id,
         mergeTransactionMutationOptions(mutation.options, {
           author: config.author,
           message: bulkHistoryMarker(config.transactionId, stepId, "apply"),
@@ -1544,7 +1544,7 @@ function buildUpdateStep(
             historyContext: { item_transaction_step: bulkHistoryMarker(config.transactionId, stepId, "apply") },
           // An update that sets the close status routes to close, which looks its located id up again, so the write
           // stays on the storage id the guard and the receipt name.
-          }, () => writeAtStorageTarget(config.pmRoot, storageId, mutation.id, applyUpdate));
+          }, () => writeAtStorageTarget(config.pmRoot, storageId, applyUpdate));
       const updatedItem = updated.item as Record<string, unknown>;
       config.uniqueIndex.invalidate();
       return { id: String(updatedItem.id), op: "update" };
@@ -1568,19 +1568,22 @@ async function targetStorageId(pmRoot: string, id: string): Promise<string | und
 
 /**
  * Run a lifecycle write against exactly the storage id a row's lookup reaches,
- * which inspection judges and the receipt records. Close locates its operand,
- * then writes under the located id, and that second lookup may normalize the
- * id again (a stored `#Beta` reaches `beta`); the exact scope keeps both on
- * the row's item. A row whose lookup finds nothing keeps its own operand, so
- * the command reports the missing item as usual.
+ * which inspection judges and the receipt records. Close (and an update that
+ * routes to close) locates its operand, then writes under the located id, and
+ * that second lookup may normalize the id again (a stored `#Beta` reaches
+ * `beta`); the exact scope pins a lookup of the storage id to that file. The
+ * write keeps the row's own operand, so its first lookup and every check that
+ * reads the operand (a self-parent check, say) see what the row wrote. A row
+ * whose lookup finds nothing runs unscoped, and the command reports the
+ * missing item as usual.
  */
-async function writeExactStorageTarget<T>(pmRoot: string, rowId: string, write: (id: string) => Promise<T>): Promise<T> {
-  return writeAtStorageTarget(pmRoot, await targetStorageId(pmRoot, rowId), rowId, write);
+async function writeExactStorageTarget<T>(pmRoot: string, rowId: string, write: () => Promise<T>): Promise<T> {
+  return writeAtStorageTarget(pmRoot, await targetStorageId(pmRoot, rowId), write);
 }
 
-/** Run a write at a storage id already resolved for the row, under the exact lookup scope; the row id when none was found. */
-function writeAtStorageTarget<T>(pmRoot: string, storageId: string | undefined, rowId: string, write: (id: string) => Promise<T>): Promise<T> {
-  return storageId === undefined ? write(rowId) : runWithExactItemLookup(pmRoot, storageId, () => write(storageId));
+/** Run a write under the exact lookup scope of a storage id already resolved for the row; unscoped when none was found. */
+function writeAtStorageTarget<T>(pmRoot: string, storageId: string | undefined, write: () => Promise<T>): Promise<T> {
+  return storageId === undefined ? write() : runWithExactItemLookup(pmRoot, storageId, write);
 }
 
 /**
@@ -1670,8 +1673,8 @@ function buildCloseStep(
       return prepareRestoreCompensation(config.pmRoot, mutation);
     },
     async apply(): Promise<WorkspaceTransactionJsonValue> {
-      const closed = await writeExactStorageTarget(config.pmRoot, mutation.id, (id) => close(
-        id,
+      const closed = await writeExactStorageTarget(config.pmRoot, mutation.id, () => close(
+        mutation.id,
         mutation.reason,
         mergeTransactionMutationOptions(mutation.options, {
           author: config.author,

@@ -1532,9 +1532,11 @@ effects and preserves peer-only changes. Mixed ownership, rewritten receipts,
 or a peer write before the restore reads the item's history refuse with
 `transaction_partial_mutation`. A peer write that lands while the restore
 waits for the item lock surfaces instead as restore's own history-changed
-conflict, which has no code of its own. Either way the peer's write stands,
-the surfaced `AggregateError` retains both failures and the journal keeps
-recovery data. A receipt that records its target's storage id without the
+conflict, which has no code of its own. Either way the peer's write stands
+and the journal keeps recovery data. When the refusal follows a failure of the
+same call's apply or inspection, the surfaced `AggregateError` retains both
+failures; abandoning, or resuming a journal that is already compensating,
+rejects with the compensation's refusal itself. A receipt that records its target's storage id without the
 restore point or history fingerprint written beside it is damaged and refuses
 with `transaction_journal_invalid`, never falling back to the timestamp check
 kept for older receipts. Repeated compensation recognizes
@@ -2175,7 +2177,8 @@ an accessor's backing value) while a client call is pending can reach what it
 judges; fixing those rows at entry is tracked by
 [pm-yp5lim](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-yp5lim.toon). Every refusal arrives as a rejection of the
 returned promise, never a synchronous throw: an option whose read throws
-rejects the call with that error, so a batch never runs without a control its
+rejects the call with that error (a thrown value that is not an error arrives
+as an `Error` whose `cause` is that value), so a batch never runs without a control its
 caller declared, and missing options or malformed rows are refused by the
 batch validator.
 
@@ -2547,9 +2550,15 @@ holds it, which refuses with `transaction_partial_mutation` under either policy.
 judges both, so entries recorded under another hash algorithm or item-hash
 epoch still chain. It checks the first entry against the empty document, so an
 `import` that rewrote a live document proves no origin. A create row whose id
-create can write reads the item stored under exactly its identity; another
-item that answers to a fallback spelling of a deleted id never stands in for
-it. A row whose id create cannot write (an imported dotted id) judges the
+create can write reads the item stored under exactly its identity, the
+canonical id create writes; another item that answers to a fallback spelling
+of that id, live or deleted, never stands in for it. This is a change from
+earlier pm versions, which adopted the item `get` of the row id reached: an
+item stored under another spelling of the row id (imported without the
+prefix, such as `alpha` where create writes `pm-alpha`, or created under an
+earlier prefix) is no longer adopted or refused, and the row creates the
+canonical id beside it. Address such an item with an update or finalize row,
+which still resolves the row id as `get` does. A row whose id create cannot write (an imported dotted id) judges the
 first spelling that holds a live item, as described above, before any
 spelling's history. Such an item is never reported
 `recovered` and never treated as already rolled back, closed or not.

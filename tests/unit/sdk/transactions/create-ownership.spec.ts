@@ -20,6 +20,7 @@ import { _testOnlyItemTransaction } from "../../../../src/sdk/item-transaction.j
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { readHistoryEntries, verifyHistoryEntries } from "../../../../src/sdk/history-read.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
+import { runInNewContext } from "node:vm";
 import { renderPmCommand } from "../../../../src/sdk/command-line.js";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
 import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
@@ -994,6 +995,20 @@ describe("transaction create ownership (GH-1827)", () => {
       expect(hashItem.assignee).toBeUndefined();
       expect((await client.get("beta")).item).toMatchObject({ id: "beta", status: "open", assignee: "agent-x" });
       expect(await readFile(historyPath(pmPath, "beta"), "utf8")).toBe(peerHistory);
+    });
+  });
+
+  it("judges a hash-spelled update's parent against the row's own operand, so a distinct item may be its parent", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await importItem(pmPath, "#Beta", "Hash item");
+      await client.create({ id: "beta", title: "Parent", type: "Task", author: "peer" });
+      // pm-beta is another item: the row's operand ##Beta reaches #Beta, while #Beta itself would normalize to pm-beta.
+      const rows: BulkItemMutation[] = [{ op: "update", id: "##Beta", options: { parent: "pm-beta" } }];
+      await expect(client.previewItemMutations({ transactionId: "hash-parent", mutations: rows })).resolves.toBeDefined();
+      await client.commitItemMutations({ transactionId: "hash-parent", mutations: rows });
+      expect((await client.get("##Beta")).item).toMatchObject({ id: "#Beta", parent: "pm-beta" });
+      expect((await client.get("pm-beta")).item.parent).toBeUndefined();
     });
   });
 
@@ -2444,6 +2459,12 @@ describe("caller options read at entry (GH-1827)", () => {
         override get createConflict(): "refuse" { throw "Policy text"; }
       }
       await expect(client.commitItemMutations(new TextPolicy())).rejects.toThrow(new Error("Policy text"));
+      // An error from another realm fails instanceof Error here, and still rejects as itself.
+      const foreign = runInNewContext("new TypeError('Foreign policy')") as Error;
+      class ForeignPolicy extends UnreadablePolicy {
+        override get createConflict(): "refuse" { throw foreign; }
+      }
+      await expect(client.commitItemMutations(new ForeignPolicy())).rejects.toBe(foreign);
       // A thrown value without a string conversion still rejects, carrying the value as its cause.
       const opaque = Object.create(null) as object;
       class OpaquePolicy extends UnreadablePolicy {

@@ -6,7 +6,7 @@
 
 - GH-1828: item transaction status exposes a typed ordered replay plan, and every owned compensation carries structured attribution in history: status() exposed only the journal, whose recoveryData is adapter-owned JSON with opaque step ids, and a compensation's attribution lived only in its history message text. → status() returns a versioned typed plan (recorded controls and ordered rows with their state), match reorders a candidate into the recorded order, and owned create and delete compensations and history-bound restores carry structured transaction_compensation context. A restore from a legacy update receipt that records only a timestamp carries none. Migrate: Read status().plan when it is present and call itemTransactions.match instead of parsing journal.recoveryData or step ids. A journal the plan cannot represent (such as one with an update row journaled without options) has no plan, and match returns no_plan for it; the SDK guide lists those journals. Read transaction_compensation from history context where it is present, and keep parsing the compensation message as the fallback for a legacy restore without it. ([pm-gh1828](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/features/pm-gh1828.toon))
 - GH-1829: an exact retry of a batch whose create was compensated by delete is refused because the tombstone reserves the id: An exact retry of a batch whose create was compensated by delete was refused by create with item_identity_reserved, because the tombstone reserved the id. → The exact retry (same transactionId and rows) re-applies the step's own create from its retained history and reports disposition reapplied. It refuses with transaction_create_reserved when another writer's history reserves the id, when the batch has two create rows for the same id (it re-applies only through the first), when an interrupted compensation removed the item without appending its delete, and when the delete compensation was recorded before structured attribution existed (it carries no transaction_compensation). Inspection refuses before any write. A reservation another writer leaves after inspection refuses that row at apply, and the rows the attempt already applied are compensated.. Migrate: Retry a delete-compensated batch with the same transactionId and rows instead of choosing a successor id. Handle transaction_create_reserved, including for a delete compensation recorded by an earlier pm version, by superseding under a new transaction id with a successor item id, as its next steps name. ([pm-gh1829](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1829.toon))
-- GH-1827: an SDK transaction create reports a foreign existing item as its own committed create: A create row reported { id, op: "create" } whether the batch wrote the item or found an existing item at its id, so another writer's item read as the row's own committed create. → Each create result carries disposition applied, reapplied, recovered or adopted, except in a replay of a batch committed before dispositions existed, which returns its stored results unchanged. createConflict: "refuse" stops the batch with transaction_create_conflict instead of adopting another writer's item, and a resume under controls other than the recorded ones refuses with transaction_plan_mismatch. Migrate: Count a create as written by the transaction when its result is applied, reapplied or recovered, once per transaction id and row: recovered means the current item's history opens with this transaction step's create marker, which an earlier call of the same transaction writes. The current item's history starts at its own create or import, and a restore continues it: a replacement another writer creates or imports after a delete starts its own, so it is never recovered even though the stream before it opens with the marker (ownership is judged by that marker, so another writer that copies it is judged the same way), and a replay of a committed transaction returns its stored results and writes nothing. Treat adopted as an existing item. A create result without disposition comes from a batch committed by an earlier pm version and does not say whether that batch wrote the item. Pass createConflict: "refuse" to stop on a foreign item (one whose current history does not open with the step's marker), and resume with the createCompensation and createConflict that status().plan reports, or that status().journal.recoveryData records for a journal without a typed plan. ([pm-gh1827](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1827.toon))
+- GH-1827: an SDK transaction create reports a foreign existing item as its own committed create: A create row reported { id, op: "create" } whether the batch wrote the item or found an existing item at its id, so another writer's item read as the row's own committed create. → Each create result carries disposition applied, reapplied, recovered or adopted, except in a replay of a batch committed before dispositions existed, which returns its stored results unchanged. createConflict: "refuse" stops the batch with transaction_create_conflict instead of adopting another writer's item, and a resume under controls other than the recorded ones refuses with transaction_plan_mismatch. Migrate: Count a create as written by the transaction when its result is applied, reapplied or recovered, once per transaction id and row: recovered means the current item's history opens with this transaction step's create marker, which an earlier call of the same transaction writes. The current item's history starts at its own create or import, and a restore continues it: a replacement another writer creates or imports after a delete starts its own, so it is never recovered even though the stream before it opens with the marker (ownership is judged by that marker, so another writer that copies it is judged the same way), and a replay of a committed transaction returns its stored results and writes nothing. Treat adopted as an existing item. A create result without disposition comes from a batch committed by an earlier pm version and does not say whether that batch wrote the item. Pass createConflict: "refuse" to stop on a foreign item (one whose current history does not open with the step's marker), and resume with the createCompensation and createConflict that status().plan reports, or that status().journal.recoveryData records for a journal without a typed plan. A create row whose id create can write judges only the item stored under that canonical id: an item stored under another spelling of the row id (imported without the prefix, or created under an earlier prefix) is no longer adopted, so the row creates the canonical id beside it. Address such an item with an update or finalize row, which still resolves the row id as get does. ([pm-gh1827](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1827.toon))
 
 ## 2026.12.8 - 2026-12-08
 
@@ -4397,6 +4397,57 @@
 ### Other
 
 - Release @unbrained/pm-cli after 2026.5.4 ([pm-0rjf](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-0rjf.toon))
+
+## [2026.5.5] - 2026-05-05
+
+### Added
+- Added mixed-frontmatter compatibility coverage to the release gate so previous-version `json_markdown` workspaces with YAML wrappers before JSON item data are migrated in a temp project before release.
+- Added `--repair` to bundled install scripts to clear stale global `pm` shims before reinstalling from the npm registry.
+
+### Changed
+- Hardened release post-publish verification so npm/npx/bunx checks run from a clean temp directory and fail the release workflow if package execution does not converge.
+- Hardened the daily auto-release pipeline so `.agents/pm`-only tracker commits are ignored for publish eligibility, preventing post-release tracker closure from creating a package-only release.
+- Hardened the Sentry/telemetry release gate so GitHub runners use portable token-based Sentry API checks instead of host-local wrappers, with clearer captured-output diagnostics on gate failures.
+- Documented npm registry installs as the supported global update path and added recovery guidance for broken git-sourced global installs.
+
+### Fixed
+- Fixed item-format migration to ignore leading YAML wrappers before JSON front matter, continue past unreadable item files with deterministic warnings, and avoid writing `item_format` settings before migration completes.
+
+## [2026.5.4] - 2026-05-04
+
+### Changed
+- Relaxed release workflow npx/bunx post-publish checks to emit warnings instead of hard-failing the pipeline when registry/executor convergence lags, while keeping npm publication metadata as a blocking verification gate.
+
+## [2026.5.3-8] - 2026-05-03
+
+### Changed
+- Updated release workflow npx verification to run the explicit package binary command (`npx @unbrained/pm-cli@<version> pm --version`) to avoid npm exec binary resolution drift on GitHub-hosted runners.
+
+## [2026.5.3-7] - 2026-05-03
+
+### Changed
+- Updated release post-publish verification commands to execute the package `pm` binary explicitly (`npm exec --package ... -- pm --version` and `bunx ... pm --version`) and parse terminal line output robustly.
+
+## [2026.5.3-6] - 2026-05-03
+
+### Changed
+- Added npm/npx/bunx propagation retries to release publication verification so post-publish checks wait for registry availability instead of failing immediately on transient 404 windows.
+
+## [2026.5.3-5] - 2026-05-03
+
+### Changed
+- Hardened release workflow reliability gating so Sentry threshold checks are skipped when the runner does not provide the `sentry` CLI binary, preventing false-negative publish blocks on GitHub-hosted runners.
+
+## [2026.5.3-4] - 2026-05-03
+
+### Changed
+- Relaxed tag release version policy guard in `.github/workflows/release.yml` to validate tag/version consistency without blocking same-day retry tags when a previous tag run failed before npm publication.
+- Hardened `scripts/release/run-release-pipeline.mjs` same-day retry version resolution so local retry cuts always advance beyond the currently checked-out package version when npm has not yet observed failed prior tags.
+
+## [2026.5.3-3] - 2026-05-03
+
+### Fixed
+- Relaxed release compatibility health evaluation so compatibility gating only blocks on failing health checks, not warning-only health states, preventing false negatives on GitHub-hosted release runs.
 
 ## 2026.5.3-2 - 2026-05-04
 

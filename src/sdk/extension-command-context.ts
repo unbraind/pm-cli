@@ -235,7 +235,8 @@ export function createExtensionCommandSdk(
         log.append({ ...event, expectedVersion: log.version }),
       );
     },
-    commitWorkspaceTransaction: (options) =>
+    // Async, so an option whose read throws rejects the returned promise rather than throwing at the call.
+    commitWorkspaceTransaction: async (options) =>
       commitWorkspaceTransaction(hostRootedTransactionOptions(options, pmRoot)),
     /** Normalize one locked proposal, preserve sparse source fields, and return an opt-in inline preview. */
     mutateWorkspaceSettings: async (options) => {
