@@ -31,6 +31,11 @@ void [optionalPrefix, optionalPlan, omittedPrefix, omittedPlan];
 void client.commitItemMutations({ transactionId: "id", mutations, createConflict: "merge" });
 declare const committed: CommitItemMutationsResult;
 const disposition: BulkItemCreateDisposition | undefined = committed.results["1-create-x"]?.disposition;
+// The result exposes exactly the four dispositions, and omission stays valid for receipts recorded before them.
+type ResultDisposition = NonNullable<CommitItemMutationsResult["results"][string]>["disposition"];
+type ExactlyEqual<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+const exactDispositions: ExactlyEqual<ResultDisposition, "applied" | "reapplied" | "recovered" | "adopted" | undefined> = true;
+void exactDispositions;
 declare const receipt: ItemTransactionStatus;
 const plan: ItemTransactionPlan | undefined = receipt.plan;
 const match: Promise<ItemTransactionPlanMatch> = client.itemTransactions.match("id", mutations);

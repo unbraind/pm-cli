@@ -174,10 +174,14 @@ describe("workspace SDK transactions", () => {
       await writeFile(journalFile, (await readFile(journalFile, "utf8")).replace('"DEEP"', `${"[".repeat(6000)}0${"]".repeat(6000)}`));
       const seen: unknown[] = [];
       await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "deep-replay", author: "agent", steps: [createTestStep("one", state, [])], assertRecordedRecoveryData: (recorded) => {
-        const { kind, none } = recorded as { kind: string; none: null };
-        seen.push(kind, none);
+        const { kind, none, deep } = recorded as { kind: string; none: null; deep: unknown };
+        // Walk the whole subtree iteratively: a copy that dropped or truncated it would not reach the terminal 0.
+        let depth = 0;
+        let node = deep;
+        while (Array.isArray(node) && node.length === 1) { node = node[0]; depth += 1; }
+        seen.push(kind, none, depth, node);
       } })).resolves.toMatchObject({ status: "committed", recovered: true });
-      expect(seen).toEqual(["fixture", null]);
+      expect(seen).toEqual(["fixture", null, 6000, 0]);
     } finally { await rm(pmRoot, { recursive: true, force: true }); }
   });
 
@@ -261,6 +265,10 @@ describe("workspace SDK transactions", () => {
       const absent = { onTransition: null, assertRecordedRecoveryData: null } as unknown as { onTransition?: undefined; assertRecordedRecoveryData?: undefined };
       await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "null-callbacks", author: "agent", steps: [createTestStep("one", state, [])], ...absent }))
         .resolves.toMatchObject({ status: "committed" });
+      expect(state.value).toBe(1);
+      // A replay is where the recorded check runs: a null one must still be skipped rather than called.
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "null-callbacks", author: "agent", steps: [createTestStep("one", state, [])], ...absent }))
+        .resolves.toMatchObject({ status: "committed", recovered: true });
       expect(state.value).toBe(1);
     } finally { await rm(pmRoot, { recursive: true, force: true }); }
   });
