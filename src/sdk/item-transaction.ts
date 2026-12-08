@@ -413,10 +413,14 @@ export interface CommitItemMutationsOptions {
    * What a create row does when its id already holds an item that immutable
    * history does not prove this transaction step created: `adopt` (default)
    * accepts it without writing and reports the outcome as `adopted`; `refuse`
-   * stops the batch with `transaction_create_conflict`, leaving the existing
-   * item and its history untouched (GH-1827). An occupant found during
+   * stops the batch with `transaction_create_conflict`, and the refused row
+   * writes nothing to the existing item (GH-1827). An occupant found during
    * inspection stops it before any step writes; one that appears later stops
-   * at its row, and the rows the attempt already applied are compensated.
+   * at its row, and the coordinator then attempts to compensate the rows the
+   * attempt already applied (the journal ends `compensated` only once that
+   * rollback succeeds). An occupant no earlier row changed keeps its item and
+   * history untouched; one an earlier row of the attempt wrote is rolled back
+   * with that row.
    */
   createConflict?: "adopt" | "refuse";
   /** Lock lifetime in seconds; size this above the longest expected attempt. */
@@ -1122,7 +1126,7 @@ function createConflictError(config: BulkMutationStepConfig, id: string, stepId:
     item_id: id,
     details: { transaction_id: config.transactionId, step_id: stepId },
     required: "Choose a different id for this create, or plan an update of the existing item, then commit the batch under a new transaction id.",
-    why: "The batch refuses existing items it did not create (createConflict refuse). The item's history does not open with this transaction step's create, so adopting it would report a create the transaction never performed. This step wrote nothing to the item, and rows the attempt already applied are compensated.",
+    why: "The batch refuses existing items it did not create (createConflict refuse). The item's history does not open with this transaction step's create, so adopting it would report a create the transaction never performed. This step wrote nothing to the item. The coordinator then attempts to compensate the rows the attempt already applied, and the transaction status reports whether that rollback finished.",
     nextSteps: [`Run pm history ${id} to review the existing item before re-planning the batch.`],
   });
 }

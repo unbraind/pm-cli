@@ -2415,10 +2415,12 @@ first meets strict duplicate detection, the row's key guard, or a re-apply's
 ownership check or restore, or when apply's own resolution of the row finds it,
 as for an imported id create cannot write, and naming the item the row's
 lookup found, as inspection does; a similar item or key holder at another id, and an absent id
-that history reserves, keep their own refusal); rows
-the batch already applied are compensated, and their history stays. Either
-way the occupant and its history stay byte-identical, and the journal ends
-`compensated` once that rollback succeeds. A row whose rollback cannot prove
+that history reserves, keep their own refusal); the coordinator then rolls
+back the rows the batch already applied, and their history stays. Either way
+the refused row writes nothing: an occupant no earlier row of the attempt
+changed stays byte-identical with its history, one an earlier row wrote is
+rolled back with that row, and the journal ends `compensated` once that
+rollback succeeds. A row whose rollback cannot prove
 the item is still its own (see below) leaves it `compensating`. `previewItemMutations` accepts the same option and
 `createCompensation`, and the CLI and MCP dry runs pass both through, so a dry
 run refuses what the commit's staged ownership and control checks refuse and
