@@ -55,7 +55,9 @@ export interface ItemTransactionPlanRow {
    * journal durably admitted the row for apply without recording an outcome
    * (the apply may not have run, so a caller cannot infer that it did),
    * otherwise `pending`. A compensated
-   * or abandoned attempt reports every row pending: its rows were rolled back.
+   * or abandoned attempt reports every row pending, whether or not it ran: its
+   * applied rows were rolled back, and a row that adopted an existing item left
+   * that item as it was.
    */
   state: ItemTransactionPlanRowState;
 }

@@ -18,7 +18,7 @@ import {
 } from "../core/item/parse.js";
 import { EXIT_CODE, PM_REQUIRED_SUBDIRS, SETTINGS_DEFAULTS, SETTINGS_FILENAME } from "../core/shared/constants.js";
 import { resolveItemTypeRegistry } from "../core/item/type-registry.js";
-import { listAllItemStorageLight, locateExactItem, locateItem, readLocatedItem, runWithExactItemLookup } from "../core/store/item-store.js";
+import { listAllItemStorageLight, locateExactItem, locateItem, readLocatedItem, runWithExactItemLookup, type LocatedItem } from "../core/store/item-store.js";
 import { assertInitializedTracker } from "../core/store/tracker-preflight.js";
 import { runWithItemMutationPrecondition, type OwnedTransactionCompensation } from "../core/store/item-mutation-precondition.js";
 import { activeCoordinatorStep } from "../core/store/transaction-coordinator-scope.js";
@@ -490,7 +490,8 @@ async function readItemSnapshot(
   await assertInitializedTracker(pmRoot);
   // One lookup names the file and the document is read exactly there, so a peer that deletes or restores another
   // spelling in between cannot pair one file's document with another file's id.
-  const lookedUp = await locateStorageId(pmRoot, id);
+  const lookedUpFile = await locateItemFile(pmRoot, id);
+  const lookedUp = lookedUpFile?.id;
   // The store's lookup also answers an operand with directory parts; a batch target is one item file name, whose
   // history and markers live beside it, so such an operand is refused before any read.
   if (lookedUp !== undefined && !isSingleFileItemId(lookedUp)) throw new PmCliError("Invalid item id: expected a single filename.", EXIT_CODE.USAGE);
@@ -526,6 +527,12 @@ async function readItemSnapshot(
       // may now reach another item (a fallback spelling) whose applied marker a row judged absent would skip, so it is
       // looked up afresh.
       return lookedUp === undefined ? undefined : await readItemSnapshot(pmRoot, id);
+    }
+    // The located file can also vanish between the store's existence probe and opening it, which surfaces as a raw
+    // ENOENT for exactly that path. Only that path is looked up afresh: any other filesystem error is no lost target.
+    // `fs.access` follows links, so each further pass again needs a peer write.
+    if (lookedUpFile !== undefined && isFileMissingError(error) && path.resolve(String((error as NodeJS.ErrnoException).path)) === path.resolve(lookedUpFile.itemPath)) {
+      return await readItemSnapshot(pmRoot, id);
     }
     throw error;
   }
@@ -834,10 +841,15 @@ async function isSameFile(left: string, right: string): Promise<boolean> {
 
 /** The storage id the store's lookup resolves a raw id to now, as `get` resolves it; undefined when none answers. */
 async function locateStorageId(pmRoot: string, rawId: string): Promise<string | undefined> {
+  return (await locateItemFile(pmRoot, rawId))?.id;
+}
+
+/** Locate the file the store's lookup reaches for an operand, with the workspace's extensions active as `get` has them. */
+async function locateItemFile(pmRoot: string, rawId: string): Promise<LocatedItem | undefined> {
   return runInActiveExtensionScope(pmRoot, async () => {
     const settings = await readSettings(pmRoot);
     const typeToFolder = resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()).type_to_folder;
-    return (await locateItem(pmRoot, rawId, settings.id_prefix, settings.item_format, typeToFolder))?.id;
+    return (await locateItem(pmRoot, rawId, settings.id_prefix, settings.item_format, typeToFolder)) ?? undefined;
   });
 }
 

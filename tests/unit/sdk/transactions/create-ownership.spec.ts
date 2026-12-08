@@ -315,6 +315,37 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("looks a resume's target up afresh when the located file vanishes between the store's probe and its open", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      await client.commitItemMutations({ transactionId: "seed-alpha", mutations: [{ op: "create", id: "alpha", options: { title: "Original", type: "Task" } }] });
+      const batch = { transactionId: "vanishing-open", mutations: [{ op: "update", id: "alpha", options: { title: "Batch" } }] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations({ ...batch, onTransition: failAt("step_applied", new WorkspaceTransactionInterruptedError("Crash")) })).rejects.toThrow("Crash");
+      await peer.update("pm-alpha", { title: "Peer" });
+      const alphaPath = path.join(pmPath, "tasks", "alpha.toon");
+      const stored = await readFile(path.join(pmPath, "tasks", "pm-alpha.toon"), "utf8");
+      await writeFile(alphaPath, stored.replace("id: pm-alpha", "id: alpha").replace("title: Peer", "title: Separate"));
+      const fsPromises = (await import("node:fs/promises")).default;
+      const open = fsPromises.readFile.bind(fsPromises);
+      let raced = false;
+      let reads = 0;
+      // On the inspection just before apply, after the store's probe found alpha and before it opens the file, the peer
+      // deletes it: the open fails with a raw ENOENT for that exact path.
+      vi.spyOn(fsPromises, "readFile").mockImplementation((async (...args: Parameters<typeof open>) => {
+        if (!raced && args[0] === alphaPath && (new Error().stack ?? "").includes("readItemSnapshot") && ++reads === 2) {
+          raced = true;
+          await rm(alphaPath);
+        }
+        return open(...args);
+      }) as typeof fsPromises.readFile);
+      await expect(client.commitItemMutations(batch)).resolves.toMatchObject({ status: "committed", recovered: true });
+      vi.restoreAllMocks();
+      expect(raced).toBe(true);
+      expect((await client.get("pm-alpha")).item.title).toBe("Peer");
+    });
+  });
+
   it("treats prefix spellings that normalize alike as the recorded prefix", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -2170,11 +2201,12 @@ describe("batch target ids (GH-1827)", () => {
       // A second directory entry for the same item file, with no history stream of its own: not a case alias.
       await link(path.join(pmPath, "tasks", "pm-alpha.toon"), path.join(pmPath, "tasks", "old-alpha.toon"));
       expect((await _testOnlyItemTransaction.readItemSnapshot(pmPath, "old-alpha"))?.storageId).toBe("old-alpha");
-      const outcome = await client.commitItemMutations({ transactionId: "hard-link", mutations: [{ op: "update", id: "old-alpha", options: { title: "Changed" } }], onTransition: failAt("step_recorded") }).then(() => "committed", (error: unknown) => (error as Error).message);
-      const status = await client.itemTransactions.status("hard-link");
-      // The rollback judges the stream the update wrote: it never reports compensated while the update stands.
-      if (status?.journal.status === "compensated") expect((await client.get("old-alpha")).item.title).toBe("Alpha");
-      expect(outcome).not.toBe("committed");
+      // The name has no history of its own, so the row refuses before it writes anything.
+      await expect(client.commitItemMutations({ transactionId: "hard-link", mutations: [{ op: "update", id: "old-alpha", options: { title: "Changed" } }], onTransition: failAt("step_recorded") })).rejects.toThrow("Bulk update target old-alpha has no restorable history");
+      expect((await client.itemTransactions.status("hard-link"))?.journal.status).toBe("compensated");
+      expect((await client.get("pm-alpha")).item.title).toBe("Alpha");
+      expect((await client.get("old-alpha")).item.title).toBe("Alpha");
+      expect(await readdir(path.join(pmPath, "history"))).toEqual(["pm-alpha.jsonl"]);
     });
   });
 
