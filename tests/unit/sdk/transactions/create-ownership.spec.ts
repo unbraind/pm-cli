@@ -368,9 +368,12 @@ describe("transaction create ownership (GH-1827)", () => {
         }
         return open(...args);
       }) as typeof fsPromises.readFile);
-      await expect(client.commitItemMutations(batch)).resolves.toMatchObject({ status: "committed", recovered: true });
+      const committed = await client.commitItemMutations(batch);
       vi.restoreAllMocks();
       expect(raced).toBe(true);
+      // The journal resumed, and the row judged the moved item its own creation rather than adopting a foreign one.
+      expect(committed).toMatchObject({ status: "committed", recovered: true });
+      expect(Object.values(committed.results)).toEqual([{ id: "pm-alpha", op: "create", disposition: "recovered" }]);
       expect((await client.get("pm-alpha")).item.type).toBe("Feature");
     });
   });
@@ -972,6 +975,28 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("closes and releases exactly the item a hash-spelled row reaches, never another item the located id normalizes to", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      for (const [id, title] of [["#Beta", "Hash item"], ["beta", "Peer item"]]) {
+        const document = importedDocument(id, title);
+        await expect(commitImportedItem({
+          pmRoot: pmPath, id, itemPath: getItemPath(pmPath, "Task", id, "toon"), document: { ...document, metadata: { ...document.metadata, assignee: "agent-x" } } as never,
+          author: "peer", message: "Import", settings: await readSettings(pmPath), conflictWarningPrefix: "spec_import_lock_conflict",
+        })).resolves.toMatchObject({ committed: true });
+      }
+      const peerHistory = await readFile(historyPath(pmPath, "beta"), "utf8");
+      // The row's lookup strips one leading # and reaches #Beta; a second lookup of #Beta itself would reach beta.
+      await client.commitItemMutations({ transactionId: "hash-release", mutations: [{ op: "release", id: "##Beta", options: { force: true } }] });
+      await client.commitItemMutations({ transactionId: "hash-close", mutations: [{ op: "close", id: "##Beta", reason: "Done" }] });
+      const hashItem = (await client.get("##Beta")).item;
+      expect(hashItem).toMatchObject({ id: "#Beta", status: "closed" });
+      expect(hashItem.assignee).toBeUndefined();
+      expect((await client.get("beta")).item).toMatchObject({ id: "beta", status: "open", assignee: "agent-x" });
+      expect(await readFile(historyPath(pmPath, "beta"), "utf8")).toBe(peerHistory);
+    });
+  });
+
   it("rolls back an update of an item whose stored id normalizes to no storage file", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -1285,6 +1310,19 @@ describe("transaction create ownership (GH-1827)", () => {
       await injectBeforeApply(pmPath, "finalize-gone", "1-finalize", async () => { await peer.delete("beta", { force: true }); });
       await expect(client.commitItemMutations({ transactionId: "finalize-gone", mutations: [{ op: "finalize", id: "#Beta", set: { assignee: "finisher" } }] })).rejects.toMatchObject({ exitCode: 3 });
       expect((await client.get("##Beta")).item.assignee).toBeUndefined();
+    });
+  });
+
+  it("refuses a close row whose target a peer deleted before apply, never closing an item its operand names only by normalization", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      await importItem(pmPath, "#Beta", "Hash import");
+      await client.create({ id: "beta", title: "Peer beta", type: "Task", author: "peer" });
+      // `#Beta` reaches pm-beta through the lookup; once pm-beta is gone the row's lookup finds nothing and close keeps its operand.
+      await injectBeforeApply(pmPath, "close-gone", "1-close", async () => { await peer.delete("beta", { force: true }); });
+      await expect(client.commitItemMutations({ transactionId: "close-gone", mutations: [{ op: "close", id: "#Beta", reason: "Done" }] })).rejects.toMatchObject({ exitCode: 3 });
+      expect((await client.get("##Beta")).item.status).toBe("open");
     });
   });
 
@@ -1618,7 +1656,14 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
       } })).rejects.toThrow("Crash");
       expect((await client.get("alpha")).item.title).toBe("Alpha");
       // Inspection and the rollback both refuse to claim the live item: neither reports it recovered nor compensated.
-      if (action === "resume") await expect(client.commitItemMutations(plan())).rejects.toThrow(/compensation failed: PmCliError: Transaction delete-retry cannot safely compensate incomplete step 1-create-alpha-/u);
+      if (action === "resume") {
+        const resumed = await client.commitItemMutations(plan()).then(() => undefined, (error: unknown) => error);
+        expect(resumed).toBeInstanceOf(AggregateError);
+        expect(String((resumed as AggregateError).message)).toMatch(/compensation failed: PmCliError: Transaction delete-retry cannot safely compensate incomplete step 1-create-alpha-/u);
+        // The aggregate carries no code of its own; each refusal it holds does.
+        expect((resumed as { context?: unknown }).context).toBeUndefined();
+        expect((resumed as AggregateError).errors.map((error) => (error as { context?: { code?: string } }).context?.code)).toEqual(["transaction_partial_mutation", "transaction_partial_mutation"]);
+      }
       else await expect(client.itemTransactions.abandon("delete-retry", { reason: "Re-plan" })).rejects.toMatchObject({ context: { code: "transaction_partial_mutation", item_id: "pm-alpha" } });
       expect((await client.get("alpha")).item.title).toBe("Alpha");
       expect(await readFile(historyPath(pmPath, "pm-alpha"), "utf8")).toBe(compensated);

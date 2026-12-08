@@ -1801,8 +1801,10 @@ already absent when rollback reads it, such as one a peer deleted, is not
 restored, and the step counts as compensated): the
 restore resolves that storage id alone, never another item the store's lookup
 would reach from the same operand (a prefix spelling, a stripped leading `#`,
-a lowercased spelling), and a peer write to it after rollback read it refuses
-with `transaction_partial_mutation`. So a prefix change while the batch runs
+a lowercased spelling). A peer write to it after rollback read it is never
+overwritten: it refuses with `transaction_partial_mutation`, or, when it lands
+while the restore waits for the item lock, surfaces as restore's own
+history-changed conflict, which has no code of its own. So a prefix change while the batch runs
 cannot point the rollback at another item. The recorded id may be any id
 the store holds, including an imported one create would not accept for a new
 item; a damaged journal whose recorded id names no single storage file refuses
@@ -2589,9 +2591,11 @@ writes, so an ordinary delete that repeats the marker text does not qualify.
 The locked restore rechecks the exact history bytes, so a writer that lands in
 between refuses the re-apply. An item that is live while its history still
 ends in that delete is a re-apply interrupted between its item write and its
-history append: resuming and abandoning both refuse with
-`transaction_partial_mutation` instead of reporting it recovered or
-compensated. Any
+history append: neither resuming nor abandoning reports it recovered or
+compensated. Abandoning refuses with `transaction_partial_mutation`. Resuming
+rejects with an `AggregateError` that has no code of its own; its `errors`
+hold the inspection's and the rollback's `transaction_partial_mutation`
+refusals. Any
 other absent id with history that inspection finds refuses before any row
 writes with `transaction_create_reserved`; one that appears after inspection
 refuses at that row's create, after earlier rows may have written, which

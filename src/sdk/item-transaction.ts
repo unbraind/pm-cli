@@ -1564,6 +1564,19 @@ async function targetStorageId(pmRoot: string, id: string): Promise<string | und
 }
 
 /**
+ * Run a lifecycle write against exactly the storage id a row's lookup reaches,
+ * which inspection judges and the receipt records. Close locates its operand,
+ * then writes under the located id, and that second lookup may normalize the
+ * id again (a stored `#Beta` reaches `beta`); the exact scope keeps both on
+ * the row's item. A row whose lookup finds nothing keeps its own operand, so
+ * the command reports the missing item as usual.
+ */
+async function writeExactStorageTarget<T>(pmRoot: string, rowId: string, write: (id: string) => Promise<T>): Promise<T> {
+  const storageId = await targetStorageId(pmRoot, rowId);
+  return storageId === undefined ? write(rowId) : runWithExactItemLookup(pmRoot, storageId, () => write(storageId));
+}
+
+/**
  * Build the workspace-transaction step for one finalization. It carries the
  * update step's contract: a captured restore target, an apply marker in the
  * event's message and context, and marker-based inspection. The event is
@@ -1650,15 +1663,15 @@ function buildCloseStep(
       return prepareRestoreCompensation(config.pmRoot, mutation);
     },
     async apply(): Promise<WorkspaceTransactionJsonValue> {
-      const closed = await close(
-        mutation.id,
+      const closed = await writeExactStorageTarget(config.pmRoot, mutation.id, (id) => close(
+        id,
         mutation.reason,
         mergeTransactionMutationOptions(mutation.options, {
           author: config.author,
           message: bulkHistoryMarker(config.transactionId, stepId, "apply"),
         }),
         { pmRoot: config.pmRoot },
-      );
+      ));
       const closedItem = closed.item as Record<string, unknown>;
       config.uniqueIndex.invalidate();
       return { id: String(closedItem.id), op: "close" };
@@ -1704,6 +1717,7 @@ function buildReleaseStep(
       return prepareRestoreCompensation(config.pmRoot, mutation);
     },
     async apply(): Promise<WorkspaceTransactionJsonValue> {
+      // Release writes under its own operand with one lookup, so it already reaches the item inspection judged.
       const released = await release(
         mutation.id,
         mergeTransactionMutationOptions(mutation.options, {

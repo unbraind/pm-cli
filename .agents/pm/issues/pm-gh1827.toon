@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[5]: "area:sdk",correctness,"gh:1827",import,transactions
 created_at: "2026-12-06T18:24:50.524Z"
-updated_at: "2026-12-08T12:48:18.093Z"
+updated_at: "2026-12-08T16:05:15.277Z"
 closed_at: "2026-12-06T20:00:54.070Z"
 completed_at: "2026-12-06T20:00:54.070Z"
 author: "harness:claude-code"
@@ -64,7 +64,7 @@ contract_change:
   api: commitItemMutations create results and the createConflict option
   before: "A create row reported { id, op: \"create\" } whether the batch wrote the item or found an existing item at its id, so another writer's item read as the row's own committed create."
   after: "Each create result carries disposition applied, reapplied, recovered or adopted, except in a replay of a batch committed before dispositions existed, which returns its stored results unchanged. createConflict: \"refuse\" stops the batch with transaction_create_conflict instead of adopting another writer's item, and a resume under controls other than the recorded ones refuses with transaction_plan_mismatch"
-  migrate: "Count a create as written by the transaction when its result is applied, reapplied or recovered, once per transaction id and row: recovered means the item's history opens with this transaction step's create marker, which an earlier call of the same transaction writes (ownership is judged by that marker, so another writer that copies it is judged the same way), and a replay of a committed transaction returns its stored results and writes nothing. Treat adopted as an existing item. A create result without disposition comes from a batch committed by an earlier pm version and does not say whether that batch wrote the item. Pass createConflict: \"refuse\" to stop on a foreign item (one whose history does not open with the step's marker), and resume with the createCompensation and createConflict that status().plan reports, or that status().journal.recoveryData records for a journal without a typed plan."
+  migrate: "Count a create as written by the transaction when its result is applied, reapplied or recovered, once per transaction id and row: recovered means the current item's history opens with this transaction step's create marker, which an earlier call of the same transaction writes. The current item's history starts at its own create or import, and a restore continues it: a replacement another writer creates or imports after a delete starts its own, so it is never recovered even though the stream before it opens with the marker (ownership is judged by that marker, so another writer that copies it is judged the same way), and a replay of a committed transaction returns its stored results and writes nothing. Treat adopted as an existing item. A create result without disposition comes from a batch committed by an earlier pm version and does not say whether that batch wrote the item. Pass createConflict: \"refuse\" to stop on a foreign item (one whose current history does not open with the step's marker), and resume with the createCompensation and createConflict that status().plan reports, or that status().journal.recoveryData records for a journal without a typed plan."
 escape_class: production_defect
 gate_evidence:
   disposition: gate_added

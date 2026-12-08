@@ -10,6 +10,8 @@ import {
   type WorkspaceTransactionStep,
   type WorkspaceTransactionStepState,
 } from "../../../src/sdk/workspace-transaction.js";
+import { createExtensionCommandSdk } from "../../../src/sdk/extension-command-context.js";
+import { PmClient } from "../../../src/sdk/runtime.js";
 
 interface TestStepState {
   state: WorkspaceTransactionStepState;
@@ -86,6 +88,37 @@ describe("workspace SDK transactions", () => {
       }
       await expect(commitWorkspaceTransaction(new AdapterOptions())).rejects.toThrow("Recorded controls differ");
       expect(state.value).toBe(0);
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
+  it("keeps an adapter class's recorded check and observer when an extension commits through the injected SDK", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      // An interrupted attempt leaves a prepared journal, whose recorded data the resume's check judges.
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "extension-class-check", author: "agent", recoveryData: { kind: "fixture" }, steps: [createTestStep("one", state, [])], onTransition: ({ transition }) => {
+        if (transition === "prepared") throw new WorkspaceTransactionInterruptedError("crash");
+      } })).rejects.toThrow("crash");
+      class AdapterOptions {
+        readonly transactionId = "extension-class-check";
+        readonly author = "agent";
+        readonly steps = [createTestStep("one", state, [])];
+        readonly lockTtlSeconds = 30;
+        readonly lockWaitMs = 1000;
+        readonly seen: string[] = [];
+        refusal: string | undefined = "Recorded controls differ";
+        // Prototype methods, which a spread of the options would drop; each reads its own instance.
+        assertRecordedRecoveryData(): void { if (this.refusal !== undefined) throw new Error(this.refusal); }
+        onTransition({ transition }: { transition: string }): void { this.seen.push(transition); }
+      }
+      const adapter = new AdapterOptions();
+      const sdk = createExtensionCommandSdk(pmRoot, new PmClient({ pmRoot, noExtensions: true }));
+      await expect(sdk.commitWorkspaceTransaction(adapter)).rejects.toThrow("Recorded controls differ");
+      expect(state.value).toBe(0);
+      adapter.refusal = undefined;
+      await expect(sdk.commitWorkspaceTransaction(adapter)).resolves.toMatchObject({ status: "committed" });
+      expect(state.value).toBe(1);
+      expect(adapter.seen).toContain("committed");
     } finally { await rm(pmRoot, { recursive: true, force: true }); }
   });
 

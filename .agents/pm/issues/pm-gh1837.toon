@@ -1,0 +1,24 @@
+id: pm-gh1837
+title: "GH-1837: the linked-test force-kill timer can SIGKILL a reassigned process group after the test's own group has exited"
+description: "Reported in GH-1837 and confirmed in source on 2026.12.8. When a linked test times out, the runner in src/sdk/test/execution.ts sends SIGTERM to the test's process group and arms a force-kill timer that calls killProcessTree. On POSIX, killProcessTree in src/core/shared/process-tree.ts sends SIGKILL to the negative pid without checking that the group is still the one the runner started, and consults its alive callback only on the fallback path. The timer is cleared on the child's close event, or after the pipe-grace timeout that starts when the leader exits. A descendant that left the group with setsid but still holds the stdout or stderr pipe delays close past the force deadline, so the timer can fire after every member of the original group has exited, and if the PGID has been reassigned it kills an unrelated process group. The pm-rust port reproduced the window with a recording double against the 2026.11.18 SDK."
+type: Issue
+status: open
+priority: 1
+tags[5]: "area:sdk","gh:1837",linked-tests,process-lifecycle,safety
+created_at: "2026-12-08T15:50:48.177Z"
+updated_at: "2026-12-08T15:50:52.475Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: A regression with a reassigned-identity process double proves the force timer never signals after the original group ended; A positive control proves a live descendant that stays in the group is still killed at the force deadline; Windows termination through taskkill with the tree flag is unchanged
+parent: pm-dj98
+risk: high
+confidence: high
+severity: high
+expected_result: "The force-kill escalation never signals a process group after the runner has observed that the group ended, while a live descendant that stays in the group is still killed at the force deadline."
+actual_result: "The force-kill timer sends SIGKILL to the original PGID unconditionally, so it can fire after the group exited and hit a process group that reused the id."
+component: sdk/test
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-dzrj,related,"2026-12-08T15:50:48.177Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-08T15:50:52.475Z","harness:claude-code","Duplicate check: pm search for the linked-test force kill, process group SIGKILL and timeout paths found no open item. The closed linked-test anti-hang work hardened the termination path but never bound the escalation to the group's liveness. Linked as related only, since that work is closed and nothing blocks."
+body: ""
