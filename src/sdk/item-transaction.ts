@@ -496,10 +496,12 @@ async function readItemSnapshot(
   if (lookedUp !== undefined && !isSingleFileItemId(lookedUp)) throw new PmCliError("Invalid item id: expected a single filename.", EXIT_CODE.USAGE);
   try {
     if (lookedUp === undefined) {
-      // `get` refuses a missing or malformed id through the same lookup, never probing the operand as a file name. An
-      // item a peer stored after the lookup reads as absent, the state the lookup saw.
+      // `get` refuses a missing or malformed id through the same lookup, never probing the operand as a file name.
       await get(id, {}, { pmRoot });
-      return undefined;
+      // `get` found an item a peer stored after the lookup. A row judged absent would skip its applied marker and could
+      // re-apply over the peer's edit, so the item is read through a fresh lookup instead; each further pass needs
+      // another peer write between two reads.
+      return await readItemSnapshot(pmRoot, id);
     }
     const located = await runWithExactItemLookup(pmRoot, lookedUp, () => get(lookedUp, {}, { pmRoot }));
     const item = located.item as {
@@ -2176,13 +2178,16 @@ function assertRecordedItemControls(
   // A committed journal cannot be abandoned, so its only way forward is a replay under the recorded controls.
   const committed = journal.status === "committed";
   // Recorded controls this version cannot read (a damaged or hand-edited journal) give the typed plan nothing to show,
-  // so the guidance names the journal itself.
+  // so the guidance names the journal itself. An unfinished journal's started rows may still own items its later
+  // rollback retires, so a replacement waits until the repaired journal is resumed or abandoned.
   const unreadable = recordedControls === null;
   const nextSteps = unreadable
-    ? [
-      `Keep the journal: read client.itemTransactions.status(${JSON.stringify(transactionId)}).journal.recoveryData (it has no typed plan) and restore a verified copy of the journal before retrying.`,
-      "Or commit the plan under a new transaction id.",
-    ]
+    ? committed
+      ? [
+        `Keep the journal: read client.itemTransactions.status(${JSON.stringify(transactionId)}).journal.recoveryData (it has no typed plan) and restore a verified copy of the journal before retrying.`,
+        "Or commit the plan under a new transaction id.",
+      ]
+      : [`Keep the journal: read client.itemTransactions.status(${JSON.stringify(transactionId)}).journal.recoveryData (it has no typed plan), restore a verified copy of the journal, and resume it or finish abandoning it before committing the plan under a new transaction id, since the rows it started may still own items.`]
     : [
       `Read client.itemTransactions.status(${JSON.stringify(transactionId)}).plan for the recorded createCompensation and createConflict, and pass them again (on the CLI, repeat --create-compensation and --create-conflict with the recorded values).`,
       ...(committed ? [] : [`Or retire it with client.itemTransactions.abandon(${JSON.stringify(transactionId)}, { reason }) before committing the changed plan under a new transaction id.`]),

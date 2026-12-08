@@ -126,6 +126,20 @@ describe("typed item-batch replay plan (GH-1828)", () => {
     });
   });
 
+  it("offers no replacement transaction while a journal with unreadable controls is unfinished", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await expect(client.commitItemMutations({ transactionId: "unfinished-unreadable", createCompensation: "delete", mutations: fetched, onTransition: interruptAt("step_recorded") })).rejects.toThrow("Crash");
+      await rewriteJournal(pmPath, "unfinished-unreadable", (journal) => { journal.recoveryData.createConflict = null; });
+      // A replacement that adopted the rows' items could see them deleted when the repaired journal is abandoned.
+      await expect(client.commitItemMutations({ transactionId: "unfinished-unreadable", mutations: fetched })).rejects.toMatchObject({ context: {
+        code: "transaction_plan_mismatch",
+        details: { recorded: null },
+        nextSteps: [expect.stringContaining("restore a verified copy of the journal, and resume it or finish abandoning it before committing the plan under a new transaction id")],
+      } });
+    });
+  });
+
   it("matches identical duplicate rows in either order", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });

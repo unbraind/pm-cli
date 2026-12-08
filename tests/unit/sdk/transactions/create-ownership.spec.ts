@@ -254,6 +254,35 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("reads an item that reappears between a resume's target lookup and its read, so an applied update is not re-applied", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      await client.commitItemMutations({ transactionId: "seed-alpha", mutations: [{ op: "create", id: "alpha", options: { title: "Original", type: "Task" } }] });
+      const batch = { transactionId: "reappearing-target", mutations: [{ op: "update", id: "alpha", options: { title: "Batch" } }] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations({ ...batch, onTransition: failAt("step_applied", new WorkspaceTransactionInterruptedError("Crash")) })).rejects.toThrow("Crash");
+      await peer.delete("alpha", { force: true });
+      const runtime = await import("../../../../src/sdk/runtime.js");
+      const read = runtime.get;
+      let raced = false;
+      let reads = 0;
+      // The coordinator inspects the row twice: in its discovery pass and just before applying it. After the second
+      // lookup misses alpha and before its read, the peer restores the updated alpha and edits it.
+      vi.spyOn(runtime, "get").mockImplementation(async (...args: Parameters<typeof read>) => {
+        if (!raced && args[0] === "alpha" && (new Error().stack ?? "").includes("readItemSnapshot") && ++reads === 2) {
+          raced = true;
+          await peer.restore("alpha", "2");
+          await peer.update("alpha", { title: "Peer" });
+        }
+        return read(...args);
+      });
+      await client.commitItemMutations(batch).catch(() => undefined);
+      vi.restoreAllMocks();
+      expect(raced).toBe(true);
+      expect((await client.get("alpha")).item.title).toBe("Peer");
+    });
+  });
+
   it("treats prefix spellings that normalize alike as the recorded prefix", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -271,15 +300,8 @@ describe("transaction create ownership (GH-1827)", () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
       const batch = (id: string) => ({ transactionId: `legacy-${id}`, mutations: [{ op: "create", id, options: { title: "Explicit", type: "Task" } }] satisfies BulkItemMutation[] });
-      for (const id of ["pm-alpha", "pm-beta"]) {
-        await expect(client.commitItemMutations({ ...batch(id), onTransition: (event) => {
-          if (event.transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash");
-        } })).rejects.toThrow("Crash");
-        // A journal written before the batch retained its prefix.
-        const journal = JSON.parse(await readFile(journalPath(pmPath, `legacy-${id}`), "utf8")) as { recoveryData: Record<string, unknown> };
-        delete journal.recoveryData.idPrefix;
-        await writeFile(journalPath(pmPath, `legacy-${id}`), JSON.stringify(journal));
-      }
+      // Journals written before the batch retained its prefix (or createConflict and dispositions).
+      for (const id of ["pm-alpha", "pm-beta"]) await legacyJournal(pmPath, client, `legacy-${id}`, batch(id).mutations, "step_applied");
       await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
       expect(Object.values((await client.commitItemMutations(batch("pm-alpha"))).results)).toEqual([{ id: "pm-alpha", op: "create", disposition: "recovered" }]);
       expect((await client.itemTransactions.abandon("legacy-pm-beta", { reason: "Re-plan" })).journal.status).toBe("abandoned");
@@ -1047,7 +1069,7 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
-  it("reads an item a peer stores after the target lookup as absent, the state the lookup saw", async () => {
+  it("reads an item a peer stores after the target lookup through a fresh lookup, never as absent", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const store = await import("../../../../src/core/store/item-store.js");
       const locate = store.locateItem;
@@ -1059,7 +1081,8 @@ describe("transaction create ownership (GH-1827)", () => {
         await importItem(pmPath, "pm-alpha", "Stored by peer");
         return null;
       });
-      await expect(_testOnlyItemTransaction.readItemSnapshot(pmPath, "alpha")).resolves.toBeUndefined();
+      // A row judged absent would skip its applied marker; the fresh lookup names the file the item is read from.
+      await expect(_testOnlyItemTransaction.readItemSnapshot(pmPath, "alpha")).resolves.toMatchObject({ id: "pm-alpha", storageId: "pm-alpha" });
       expect(lookups).toBeGreaterThan(1);
     });
   });

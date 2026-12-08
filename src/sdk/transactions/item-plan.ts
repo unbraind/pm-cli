@@ -84,8 +84,11 @@ export interface ItemTransactionPlan {
  * Comparison of a candidate batch with a retained plan's rows. `exact` and
  * `reordered` return the candidate's own rows in the recorded order;
  * `mismatch` names why they are not the recorded plan. A match compares rows
- * only: committing them still needs a journal that is not retired, under its
- * recorded controls and prefix.
+ * only: committing them still needs a journal that is not retired. An
+ * unfinished journal resumes under its recorded controls and prefix; a
+ * committed one replays under its recorded controls whatever the current
+ * prefix, since it resolves no id; a compensated one starts a new attempt
+ * under the controls and prefix the call supplies.
  */
 export type ItemTransactionPlanMatch =
   | { kind: "exact"; mutations: BulkItemMutation[]; order: number[] }
