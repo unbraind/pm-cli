@@ -1529,9 +1529,13 @@ compensation and attribute every internal write in immutable history. New
 receipts bind the history fingerprint, integer prefix length and exact version, so writes sharing
 one timestamp remain distinguishable. Recovery restores exclusively owned
 effects and preserves peer-only changes. Mixed ownership, rewritten receipts,
-or a peer write before the restore lock refuse with
-`transaction_partial_mutation`; the surfaced `AggregateError` retains both
-failures and the journal keeps recovery data. Repeated compensation recognizes
+or a peer write before the restore reads the item's history refuse with
+`transaction_partial_mutation`. A peer write that lands while the restore
+waits for the item lock surfaces instead as restore's own history-changed
+conflict, which has no code of its own. Either way the peer's write stands,
+the surfaced `AggregateError` retains both failures and the journal keeps
+recovery data. A receipt that records its target's storage id without a
+restore point is damaged and refuses with `transaction_journal_invalid`. Repeated compensation recognizes
 its durable marker even when a peer adds context afterward. Legacy timestamp
 receipts remain supported, with ambiguous partial effects refused.
 

@@ -625,12 +625,19 @@ function readReceiptTargetId(value: unknown, transactionId: string, stepId: stri
   return value;
 }
 
-/** Refuse a compensation receipt whose recorded storage id names no single item, as corrupt journal data. */
-function invalidReceiptError(transactionId: string, stepId: string): PmCliError {
-  return new PmCliError(`Workspace transaction ${transactionId} journal is invalid (step ${stepId} compensation receipt names no valid item id)`, EXIT_CODE.CONFLICT, {
+/**
+ * Refuse a damaged compensation receipt as corrupt journal data: a recorded
+ * storage id that names no single item, or one recorded without the restore
+ * point pm always writes beside it.
+ */
+function invalidReceiptError(transactionId: string, stepId: string, problem: "target_id" | "restore_point" = "target_id"): PmCliError {
+  const restorePoint = problem === "restore_point";
+  return new PmCliError(`Workspace transaction ${transactionId} journal is invalid (step ${stepId} compensation receipt ${restorePoint ? "names its target but records no restore point" : "names no valid item id"})`, EXIT_CODE.CONFLICT, {
     code: "transaction_journal_invalid",
     required: "A valid durable journal is required before transaction recovery can continue.",
-    why: "The receipt's recorded storage id is not a well-formed item id, so it cannot name the item this step changed, and rollback never probes storage paths with it.",
+    why: restorePoint
+      ? "pm records a target's storage id together with its restore point, so a receipt with one and not the other is damaged, and treating it as an empty rollback would leave the step's write in place."
+      : "The receipt's recorded storage id is not a well-formed item id, so it cannot name the item this step changed, and rollback never probes storage paths with it.",
     nextSteps: [
       "Preserve the journal and inspect its integrity or restore a verified backup before retrying.",
       "Do not switch to a new transaction id to bypass an unreadable journal; previously applied work may remain.",
@@ -720,6 +727,21 @@ async function runWithProvenItemPrecondition<T>(condition: Parameters<typeof run
   return runWithItemMutationPrecondition({ pmRoot: condition.pmRoot, id: fallback, validate: () => { throw refusal(); } }, () => runWithItemMutationPrecondition(condition, write));
 }
 
+/**
+ * A restore receipt's fields, or undefined when it captured nothing to undo.
+ * The recorded storage id is judged first, so a damaged receipt is refused
+ * as corrupt journal data, never mistaken for an empty rollback: only a
+ * legacy receipt without a recorded target may lack a restore point.
+ */
+function readRestoreReceipt(data: WorkspaceTransactionJsonValue | undefined, transactionId: string, stepId: string): { receipt: Record<string, WorkspaceTransactionJsonValue>; recordedId: string | undefined; target: string } | undefined {
+  const receipt = data !== null && typeof data === "object" && !Array.isArray(data) ? data : undefined;
+  if (receipt === undefined) return undefined;
+  const recordedId = readReceiptTargetId(receipt.target_id, transactionId, stepId);
+  if (typeof receipt.target_updated_at === "string") return { receipt, recordedId, target: receipt.target_updated_at };
+  if (recordedId !== undefined) throw invalidReceiptError(transactionId, stepId, "restore_point");
+  return undefined;
+}
+
 /** Idempotently restore an item to its captured pre-mutation version. */
 async function compensateByRestore(
   config: { pmRoot: string; author: string; transactionId: string },
@@ -727,16 +749,10 @@ async function compensateByRestore(
   stepId: string,
   data: WorkspaceTransactionJsonValue | undefined,
 ): Promise<void> {
-  const receipt =
-    data !== null && typeof data === "object" && !Array.isArray(data)
-      ? data
-      : undefined;
-  if (receipt === undefined || typeof receipt.target_updated_at !== "string") {
-    return;
-  }
-  const target = receipt.target_updated_at;
+  const read = readRestoreReceipt(data, config.transactionId, stepId);
+  if (read === undefined) return;
   // A receipt that recorded the storage id restores exactly that item; an older receipt resolves the row id as it did.
-  const recordedId = readReceiptTargetId(receipt.target_id, config.transactionId, stepId);
+  const { receipt, recordedId, target } = read;
   const current = recordedId === undefined ? await readItemSnapshot(config.pmRoot, itemId) : await readExactItemSnapshot(config.pmRoot, recordedId);
   if (current === undefined) return;
   const { history, assertOwnedUnderLock } = await readOwnershipHistory(config.pmRoot, current.id);
@@ -1247,20 +1263,24 @@ function isLateOccupantCandidate(error: unknown): boolean {
  * similarity refusal (allowing a duplicate could not free the id), the key
  * guard, a re-apply's ownership check, or a reservation an item came back
  * after. A similar item or key holder at another id, and an absent id that
- * history reserves, keep their own refusal.
+ * history reserves, keep their own refusal. Only state decides: a refusal's
+ * code is no proof, since an extension guard may refuse with the same code for
+ * its own reason, and such a refusal stays as raised.
  */
 async function translateLateCreateRefusal(config: BulkMutationStepConfig, mutation: BulkItemCreateMutation, stepId: string, id: string | undefined, error: unknown): Promise<unknown> {
   const code = error instanceof PmCliError ? error.context?.code : undefined;
   const strict = config.createConflict === "refuse";
-  // The create's own id check refused exactly the id it was writing.
-  if (strict && code === "item_already_exists") return Object.assign(createConflictError(config, id!, stepId), { cause: error });
   if (strict && isLateOccupantCandidate(error)) {
     const target = await readRecordedCreateTarget(config, mutation.id, stepId);
     // Named as inspection names an occupant it refuses: the item the row's lookup found, which may sit at another
     // spelling. This holds for a reservation too, when a peer brought an item back after create found the id empty.
     if (target.snapshot !== undefined && !target.proof.owned) return Object.assign(createConflictError(config, target.snapshot.id, stepId), { cause: error });
   }
-  if (code === "item_identity_reserved") return Object.assign(createReservedError(config, await readCreateHistoryProof(config, id, stepId), stepId), { cause: error });
+  if (code === "item_identity_reserved") {
+    // A reservation needs a history stream at the id to reserve it.
+    const proof = await readCreateHistoryProof(config, id, stepId);
+    if (proof.history.length > 0) return Object.assign(createReservedError(config, proof, stepId), { cause: error });
+  }
   return error;
 }
 

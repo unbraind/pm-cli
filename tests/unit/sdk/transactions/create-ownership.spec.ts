@@ -21,6 +21,8 @@ import { readSettings, writeSettings } from "../../../../src/core/store/settings
 import { readHistoryEntries, verifyHistoryEntries } from "../../../../src/sdk/history-read.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 import { renderPmCommand } from "../../../../src/sdk/command-line.js";
+import { PmCliError } from "../../../../src/core/shared/errors.js";
+import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -370,6 +372,36 @@ describe("transaction create ownership (GH-1827)", () => {
       vi.restoreAllMocks();
       expect(raced).toBe(true);
       expect((await client.get("pm-alpha")).item.type).toBe("Feature");
+    });
+  });
+
+  it("refuses a damaged receipt that names its target without a restore point instead of rolling back nothing", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "alpha", title: "Alpha", type: "Task" });
+      const config = { pmRoot: pmPath, author: "importer", transactionId: "damaged-receipt" };
+      const invalid = { context: { code: "transaction_journal_invalid" } };
+      // pm writes target_id beside target_updated_at, so either receipt is damaged, whether or not its id is well formed.
+      await expect(_testOnlyItemTransaction.compensateByRestore(config, "pm-alpha", "1-update-alpha", { target_id: "pm-alpha" })).rejects.toMatchObject(invalid);
+      await expect(_testOnlyItemTransaction.compensateByRestore(config, "pm-alpha", "1-update-alpha", { target_id: "../escape" })).rejects.toMatchObject(invalid);
+      // A legacy receipt without a recorded target and without a restore point captured nothing to undo.
+      await expect(_testOnlyItemTransaction.compensateByRestore(config, "pm-alpha", "1-update-alpha", {})).resolves.toBeUndefined();
+    });
+  });
+
+  it("keeps a guard's refusal that reuses a store refusal code when no occupant or history backs it", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const runtime = await import("../../../../src/sdk/runtime.js");
+      // An extension guard refuses the create for its own reason, under a code the store also uses; pm-alpha stays unused.
+      const duplicateReference = new PmCliError("External reference EXT-1 already belongs to pm-other.", EXIT_CODE.CONFLICT, { code: "item_already_exists", required: "Use another external reference." });
+      const reservedReference = new PmCliError("External reference EXT-2 is reserved.", EXIT_CODE.CONFLICT, { code: "item_identity_reserved", required: "Release the external reference first." });
+      for (const [createConflict, refusal] of [["refuse", duplicateReference], ["adopt", reservedReference]] as const) {
+        vi.spyOn(runtime, "create").mockRejectedValueOnce(refusal);
+        await expect(client.commitItemMutations({ transactionId: `guard-${createConflict}`, createConflict, mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] })).rejects.toBe(refusal);
+        vi.restoreAllMocks();
+      }
+      expect(existsSync(path.join(pmPath, "tasks", "pm-alpha.toon"))).toBe(false);
     });
   });
 
