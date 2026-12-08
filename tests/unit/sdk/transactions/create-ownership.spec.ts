@@ -172,14 +172,16 @@ describe("transaction create ownership (GH-1827)", () => {
     await withTempPmPath(async ({ pmPath }) => {
       const fsUtils = await import("../../../../src/core/fs/fs-utils.js");
       const write = fsUtils.writeFileAtomic;
+      const diskError = new Error("Disk full");
       vi.spyOn(fsUtils, "writeFileAtomic").mockImplementation(async (...args) => {
-        if (String(args[0]).endsWith(path.join("tasks", "pm-disk.toon"))) throw new Error("Disk full");
+        if (String(args[0]).endsWith(path.join("tasks", "pm-disk.toon"))) throw diskError;
         return write(...args);
       });
       for (const createConflict of ["adopt", "refuse"] as const) {
+        // The very error the write raised, never a wrapper that only repeats its message.
         await expect(commitItemMutations({ pmRoot: pmPath, transactionId: `disk-${createConflict}`, author: "importer", createConflict, mutations: [
           { op: "create", id: "disk", options: { title: "Disk", type: "Task" } },
-        ] })).rejects.toThrow("Disk full");
+        ] })).rejects.toBe(diskError);
         expect((await readItemTransaction(pmPath, `disk-${createConflict}`))?.journal.status).toBe("compensated");
       }
     });
@@ -2053,6 +2055,21 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
       for (let level = 0; level < 20000; level += 1) deep = { next: deep };
       // The direct SDK refuses the unsupported key without walking its value; the client must not overflow first.
       await expect(client.commitItemMutations({ transactionId: "deep-row", mutations: [{ op: "finalize", id: "alpha", bogus: deep } as never] })).rejects.toThrow("has unsupported keys: bogus");
+    });
+  });
+
+  it("leaves a row whose clone would keep a platform slot instead of its own options to the batch validator", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      await client.create({ id: "alpha", title: "Alpha", type: "Task" });
+      // A Date given a plain prototype passes the prototype and descriptor checks, but its structured clone is a bare Date
+      // that drops every own option: validating the clone would adopt the occupied id instead of refusing the estimate.
+      const options = Object.assign(Object.setPrototypeOf(new Date(0), Object.prototype) as object, { title: "Alpha", type: "Task", estimatedMinutes: 7 });
+      const mutations = [{ op: "create", id: "alpha", options }] as unknown as BulkItemMutation[];
+      const refusal = { context: { code: "mutation_option_value_invalid" } };
+      await expect(commitItemMutations({ pmRoot: pmPath, author: "importer", transactionId: "slot-direct", mutations })).rejects.toMatchObject(refusal);
+      await expect(client.commitItemMutations({ transactionId: "slot-client", mutations })).rejects.toMatchObject(refusal);
+      expect(await client.itemTransactions.status("slot-client")).toBeUndefined();
     });
   });
 

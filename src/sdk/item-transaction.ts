@@ -636,7 +636,7 @@ function partialMutationError(config: { transactionId: string }, itemId: string,
   return new PmCliError(`Transaction ${config.transactionId} cannot safely compensate incomplete step ${stepId}; review item ${itemId} history before recovery.`, EXIT_CODE.CONFLICT, {
     code: "transaction_partial_mutation", item_id: itemId,
     required: "Reconcile the item's partial or intervening changes before resuming this transaction.",
-    why: "The retained history does not prove exclusive ownership of the changes to undo. The journal remains compensating instead of claiming a rollback or overwriting another writer.",
+    why: "The retained history does not prove exclusive ownership of the item's changes, so the step neither claims nor undoes them instead of overwriting another writer. The transaction status reports where the journal stands.",
     nextSteps: [`Run pm history ${itemId} and inspect this transaction's retained compensation data before explicitly restoring or reconciling the item.`],
   });
 }

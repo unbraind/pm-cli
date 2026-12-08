@@ -796,8 +796,9 @@ function restoreNullPrototypes(original: unknown, clone: unknown, seen = new Set
  * row is cloned before any await, keeping its null prototypes, and its option
  * bag keeps the caller's literal stdin-token policy. A value that is not an
  * array, and a row a clone would change (accessors, non-enumerable or
- * symbol-keyed properties, class instances), stay as supplied, so the batch
- * validator judges the row itself before its own snapshot.
+ * symbol-keyed properties, class instances, or an object whose platform slot
+ * the clone keeps instead of its own properties), stay as supplied, so the
+ * batch validator judges the row itself before its own snapshot.
  */
 function captureSuppliedRows<T>(rows: T): T {
   if (!Array.isArray(rows)) return rows;
@@ -809,6 +810,9 @@ function captureSuppliedRows<T>(rows: T): T {
       // A row that is not plain data, or one nested too deeply to walk, is the validator's to judge as supplied.
       if (!isLosslessPlainData(row)) return row;
       const clone = structuredClone(row) as BulkItemMutation;
+      // An object carrying a platform slot (a Date or Map given a plain prototype) clones by that slot and drops its own
+      // properties: such a clone is no plain data, and the validator judges the row as supplied instead.
+      if (!isLosslessPlainData(clone)) return row;
       restoreNullPrototypes(row, clone);
       const supplied = row as BulkItemMutation;
       if (supplied.op !== "finalize" && clone.op !== "finalize" && supplied.options !== undefined && clone.options !== undefined) transferMutationStdinTokenPolicy(supplied.options, clone.options);
