@@ -532,14 +532,20 @@ async function readItemSnapshot(
       // looked up afresh.
       return lookedUp === undefined ? undefined : await readItemSnapshot(pmRoot, id);
     }
-    // The located file can also vanish between the store's existence probe and opening it, which surfaces as a raw
-    // ENOENT for exactly that path. Only that path is looked up afresh: any other filesystem error is no lost target.
-    // `fs.access` follows links, so each further pass again needs a peer write.
-    if (lookedUpFile !== undefined && isFileMissingError(error) && path.resolve(String((error as NodeJS.ErrnoException).path)) === path.resolve(lookedUpFile.itemPath)) {
-      return await readItemSnapshot(pmRoot, id);
-    }
+    if (lookedUpFile !== undefined && isLostLocatedFile(error, lookedUpFile)) return await readItemSnapshot(pmRoot, id);
     throw error;
   }
+}
+
+/**
+ * True when opening the file a lookup located failed because that exact file
+ * is gone: a peer deleted it, or moved it with a type change, between the
+ * store's existence probe and the open. Only that path counts, so any other
+ * filesystem error is no lost target; `fs.access` follows links, so each
+ * further lookup again needs a peer write.
+ */
+function isLostLocatedFile(error: unknown, located: Pick<LocatedItem, "itemPath">): boolean {
+  return isFileMissingError(error) && path.resolve(String((error as NodeJS.ErrnoException).path)) === path.resolve(located.itemPath);
 }
 
 /** Build the durable history-message marker for one bulk mutation phase. */
@@ -869,11 +875,22 @@ async function readExactItemSnapshot(pmRoot: string, id: string): Promise<Create
     await assertInitializedTracker(pmRoot);
     const settings = await readSettings(pmRoot);
     const typeToFolder = resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()).type_to_folder;
-    const located = await locateExactItem(pmRoot, id, settings.item_format, typeToFolder);
-    if (located === null) return undefined;
-    const { document } = await readLocatedItem(located, { schema: settings.schema });
-    const metadata = document.metadata as ItemDocument["metadata"] & { claim_principal?: string };
-    return { id, storageId: id, itemHash: hashDocument(document), closedAt: metadata.closed_at, updatedAt: metadata.updated_at, assignee: metadata.assignee, claimPrincipal: metadata.claim_principal, document };
+    const readOnce = async (): Promise<CreateTargetSnapshot | undefined> => {
+      const located = await locateExactItem(pmRoot, id, settings.item_format, typeToFolder);
+      if (located === null) return undefined;
+      let document: ItemDocument;
+      try {
+        ({ document } = await readLocatedItem(located, { schema: settings.schema }));
+      } catch (error: unknown) {
+        // A peer's delete or type change moved the located file before its open: the id is looked up afresh, so a
+        // recorded item is judged where it now lives instead of failing the step into a rollback.
+        if (isLostLocatedFile(error, located)) return readOnce();
+        throw error;
+      }
+      const metadata = document.metadata as ItemDocument["metadata"] & { claim_principal?: string };
+      return { id, storageId: id, itemHash: hashDocument(document), closedAt: metadata.closed_at, updatedAt: metadata.updated_at, assignee: metadata.assignee, claimPrincipal: metadata.claim_principal, document };
+    };
+    return readOnce();
   });
 }
 
@@ -1175,8 +1192,9 @@ function assertCreateNotClosedByCompensation(config: BulkMutationStepConfig, sna
  * marker. The locked write rechecks the exact history bytes the proof read, so
  * a writer that lands in between refuses the restore (GH-1829).
  */
-async function reapplyCompensatedCreate(config: BulkMutationStepConfig, id: string, stepId: string): Promise<Record<string, unknown>> {
+async function reapplyCompensatedCreate(config: BulkMutationStepConfig, id: string, stepId: string, attempt = { readLength: Number.POSITIVE_INFINITY }): Promise<Record<string, unknown>> {
   const { history, assertOwnedUnderLock } = await readOwnershipHistory(config.pmRoot, id);
+  attempt.readLength = history.length;
   const proof: CreateHistoryProof = { id, history, owned: isOwnGenesis(history, bulkHistoryMarker(config.transactionId, stepId, "apply")) };
   const refuse = () => createReservedError(config, proof, stepId);
   // Inspection judged an earlier read; a writer that landed since is refused here and again under the lock.
@@ -1251,19 +1269,35 @@ async function translateLateCreateRefusal(config: BulkMutationStepConfig, mutati
  * fresh read of the item and its history decides: the step's own item that a
  * peer restored while the re-apply read its history is live and judged as
  * inspection judges it (`recovered`), never reported as a reservation of the
- * id it holds; any other state keeps the re-apply's translated refusal.
+ * id it holds; any other state keeps the re-apply's translated refusal. A
+ * failure after this call's own restore landed is no peer's restore: it
+ * propagates unchanged, as any create's failure after its write does.
  */
 async function reapplyOwnCreate(config: BulkMutationStepConfig, mutation: BulkItemCreateMutation, id: string, stepId: string): Promise<WorkspaceTransactionJsonValue> {
   let reapplied: Record<string, unknown>;
+  // Until the re-apply has read the history, no entry can count as written after that read.
+  const attempt = { readLength: Number.POSITIVE_INFINITY };
   try {
-    reapplied = await reapplyCompensatedCreate(config, id, stepId);
+    reapplied = await reapplyCompensatedCreate(config, id, stepId, attempt);
   } catch (error: unknown) {
+    if (await ownRestoreLandedSince(config, id, stepId, attempt.readLength)) throw error;
     const recovered = await recoverOwnLiveItem(config, mutation, stepId);
     if (recovered !== undefined) return recovered;
     throw await translateLateCreateRefusal(config, mutation, stepId, id, error);
   }
   await config.uniqueIndex.recordCreate(reapplied);
   return { id: String(reapplied.id), op: "create", disposition: "reapplied" };
+}
+
+/**
+ * True when a restore carrying this step's apply marker was appended after the
+ * re-apply read `readLength` entries: only this call writes that marker under
+ * the workspace lock, so its restore landed before the failure.
+ */
+async function ownRestoreLandedSince(config: BulkMutationStepConfig, id: string, stepId: string, readLength: number): Promise<boolean> {
+  const applyMarker = bulkHistoryMarker(config.transactionId, stepId, "apply");
+  const history = (await readHistorySnapshot(getHistoryPath(config.pmRoot, id), id)).entries;
+  return history.slice(readLength).some((entry) => entry.op === "restore" && isOwnApplyEntry(entry, applyMarker));
 }
 
 /**

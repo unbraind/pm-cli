@@ -348,6 +348,59 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("judges a resumed create's own item where a peer's type change moved it between the store's probe and its open", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const peer = new PmClient({ pmRoot: pmPath, author: "peer", noExtensions: true });
+      const batch = { transactionId: "moved-create", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations({ ...batch, onTransition: failAt("step_applied", new WorkspaceTransactionInterruptedError("Crash")) })).rejects.toThrow("Crash");
+      const taskPath = path.join(pmPath, "tasks", "pm-alpha.toon");
+      const fsPromises = (await import("node:fs/promises")).default;
+      const open = fsPromises.readFile.bind(fsPromises);
+      let raced = false;
+      // After the exact lookup found the Task file and before its open, the peer makes the item a Feature, which moves it.
+      vi.spyOn(fsPromises, "readFile").mockImplementation((async (...args: Parameters<typeof open>) => {
+        if (!raced && args[0] === taskPath && (new Error().stack ?? "").includes("readRecordedCreateTarget")) {
+          raced = true;
+          await peer.update("pm-alpha", { type: "Feature" });
+        }
+        return open(...args);
+      }) as typeof fsPromises.readFile);
+      await expect(client.commitItemMutations(batch)).resolves.toMatchObject({ status: "committed", recovered: true });
+      vi.restoreAllMocks();
+      expect(raced).toBe(true);
+      expect((await client.get("pm-alpha")).item.type).toBe("Feature");
+    });
+  });
+
+  it("propagates a create target's read failure that is not a lost file unchanged", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      // A file at the create's id that the store locates but cannot decode: only a vanished file is looked up afresh.
+      await writeFile(path.join(pmPath, "tasks", "pm-alpha.toon"), Buffer.from([0xff, 0xfe, 0x00]));
+      await expect(client.commitItemMutations({ transactionId: "undecodable-target", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] })).rejects.toMatchObject({ context: { code: "item_document_encoding_invalid" } });
+    });
+  });
+
+  it("propagates a failure after a re-apply's own restore landed instead of reporting it as a peer's restore", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const batch = { transactionId: "reapply-release", createCompensation: "delete" as const, mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations({ ...batch, onTransition: failAt("step_recorded") })).rejects.toThrow("Downstream fault");
+      const runtime = await import("../../../../src/sdk/runtime.js");
+      const restoreItem = runtime.restore;
+      const releaseError = new Error("Lock release failed");
+      // The restore writes the item and its apply-marked history entry, then its lock release rejects.
+      vi.spyOn(runtime, "restore").mockImplementation(async (...args: Parameters<typeof restoreItem>) => {
+        await restoreItem(...args);
+        throw releaseError;
+      });
+      await expect(client.commitItemMutations(batch)).rejects.toBe(releaseError);
+      vi.restoreAllMocks();
+      expect((await client.itemTransactions.status("reapply-release"))?.journal.status).toBe("compensated");
+    });
+  });
+
   it("treats prefix spellings that normalize alike as the recorded prefix", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
