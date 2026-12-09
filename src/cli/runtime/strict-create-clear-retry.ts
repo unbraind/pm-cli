@@ -13,10 +13,10 @@
  * visible exactly once (a template's unset, a repeated clear), input read from
  * stdin, an option value that looks like an option (the parser may hand it to
  * a global option first), an `--unset` of a global option such as `--author`
- * (the replacement would leave the create options), an `--unset` naming
- * anything but core fields (a schema field may store the cleared value under
- * another name), or an argument holding a control character (text output
- * flattens it). The typed recovery still names the missing options.
+ * (the replacement would leave the create options), an `--unset` whose
+ * value is not exactly one core field (a schema field may store the cleared
+ * value under another name, or hold a comma in its own name), or an argument
+ * holding a control character (text output flattens it). The typed recovery still names the missing options.
  */
 import type { PmCliErrorRecoveryPayload } from "../../sdk/runtime-primitives.js";
 import { canonicalizeCommandOptionKey, isLegacyNoneToken, STRICT_REQUIRED_SCALAR_CLEARED_REASON } from "../../sdk/runtime-primitives.js";
@@ -158,21 +158,18 @@ interface VisibleClear {
  * legacy-none value on the option's own flag is one; so is an `--unset` whose
  * whole value is one core field. `null` marks a token that touches, or may
  * touch, a cleared option in a way an in-place edit cannot repair: a concrete
- * value, a comma list naming a cleared field (a schema field's own name may
- * hold a comma), or an `--unset` of anything but core fields (a schema field
- * may store the cleared value under another name).
+ * value, or an `--unset` whose whole value is not one core field (a comma list
+ * or a schema field name, which may store the cleared value under another
+ * name or hold a comma itself).
  */
 function visibleClear(token: OptionToken, clearedKeys: ReadonlyMap<string, string>): VisibleClear | null | undefined {
   if (token.spelling === "--unset") {
     if (token.value === undefined) return null;
+    // Any other value may name a schema field: one that stores the cleared value under another name, or whose
+    // own name holds a comma (the create parser resolves the whole name before splitting a list).
     const definition = resolveCreateCoreUnsetField(token.value);
-    if (definition !== undefined) return clearedKeys.has(definition.optionKey) ? { token, key: definition.optionKey } : undefined;
-    // A name that is not a core field may be a schema field storing the cleared value under another name.
-    const ambiguous = token.value.split(",").some((entry) => {
-      const key = resolveCreateCoreUnsetField(entry)?.optionKey;
-      return key === undefined || clearedKeys.has(key);
-    });
-    return ambiguous ? null : undefined;
+    if (definition === undefined) return null;
+    return clearedKeys.has(definition.optionKey) ? { token, key: definition.optionKey } : undefined;
   }
   const key = canonicalizeCommandOptionKey("create", token.spelling);
   if (key === undefined || !clearedKeys.has(key)) return undefined;

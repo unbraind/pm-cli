@@ -173,7 +173,7 @@ export function withoutDeferredRuntimeRequirements(
 export interface RuntimeClearConstraints {
   /** Options a create schema field requires in every create mode, so progressive mode does not relax them. */
   requiredInEveryMode: ReadonlySet<string>;
-  /** Options a storage-required schema field holds; `withoutDeferredRuntimeRequirements` keeps those required under a deferral. */
+  /** Options a schema field keeps required under a deferral: it is storage-required, or reads the option but stores another key (`withoutDeferredRuntimeRequirements`). */
   undeferrable: ReadonlySet<string>;
 }
 
@@ -184,7 +184,8 @@ function createOptionMetadataKey(optionKey: string): string {
 
 /**
  * Read which cleared options the runtime schema keeps required: a field that
- * stores the same metadata key and is required on create applies in both
+ * stores the same metadata key, or reads the option itself, and is required
+ * on create applies in both
  * modes, and one marked `required` cannot be deferred either. `commands` only
  * controls flag exposure, so a storage-required field counts whichever
  * commands expose it; `required_on_create` binds only create-exposed fields.
@@ -200,12 +201,15 @@ export function resolveRuntimeClearConstraints(
     const metadataKey = createOptionMetadataKey(optionKey);
     const holders = runtimeFields.filter(
       (definition) =>
-        definition.metadata_key === metadataKey &&
+        // A field binds the cleared option when it stores the same metadata key, or reads the option itself
+        // (a field keyed `deadline` that stores another key still reads `--deadline`; validate reports the collision).
+        (definition.metadata_key === metadataKey || resolveCandidateOptionKeys(definition).includes(optionKey)) &&
         (definition.required === true || definition.commands.includes("create")) &&
         shouldRequireFieldOnCreate(definition, itemTypeName),
     );
     if (holders.length > 0) requiredInEveryMode.add(optionKey);
-    if (holders.some((definition) => definition.required === true)) undeferrable.add(optionKey);
+    // A deferral exempts only a field that stores the deferred key and is not storage-required (withoutDeferredRuntimeRequirements).
+    if (holders.some((definition) => definition.required === true || definition.metadata_key !== metadataKey)) undeferrable.add(optionKey);
   }
   return { requiredInEveryMode, undeferrable };
 }

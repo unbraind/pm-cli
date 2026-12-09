@@ -162,8 +162,9 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
     }
     // A legacy-none global option keeps its own flag in place, so its neighbours parse as before.
     expect(retryArgs(["create", "--regression", "--author", "none", "Probe"], ["--author"])).toEqual(["create", "--regression", "--author", "<value>", "Probe"]);
-    // An unrelated comma list leaves the retry available.
-    expect(retryArgs(["create", "--unset", "goal,parent", "--deadline", "none"], ["--deadline"])).toEqual(["create", "--unset", "goal,parent", "--deadline", "<value>"]);
+    // An unrelated core unset leaves the retry available; a comma list may be one schema field's name, so it does not.
+    expect(retryArgs(["create", "--unset", "goal", "--deadline", "none"], ["--deadline"])).toEqual(["create", "--unset", "goal", "--deadline", "<value>"]);
+    expect(repairStrictCreateClearRecovery(["create", "--unset", "goal,parent", "--deadline", "none"], REASON, recoveryFor("--deadline"))?.suggested_retry_args).toBeUndefined();
   });
 
   it("leaves every other refusal's recovery alone", () => {

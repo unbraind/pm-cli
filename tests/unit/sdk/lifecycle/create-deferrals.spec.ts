@@ -407,10 +407,12 @@ describe("strict create deferrals (GH-1713)", () => {
       // A create requirement binds only a create-exposed field.
       { key: "result_note", metadata_key: "actual_result", cli_flag: "result-note", type: "string", commands: ["update"], required_on_create: true },
       { key: "outcome_note", metadata_key: "expected_result", cli_flag: "outcome-note", type: "string" },
+      // A field that reads the cleared option itself binds it in every mode, and a deferral of that option does not exempt a field storing another key.
+      { key: "assignee", metadata_key: "external_assignee", type: "string", commands: ["create"], required_on_create: true },
     ] } as never);
-    const issue = resolveRuntimeClearConstraints(["deadline", "estimatedMinutes", "goal", "actualResult", "expectedResult"], registry.definitions, "Issue");
-    expect([...issue.requiredInEveryMode]).toEqual(["deadline", "estimatedMinutes", "goal"]);
-    expect([...issue.undeferrable]).toEqual(["estimatedMinutes", "goal"]);
+    const issue = resolveRuntimeClearConstraints(["deadline", "estimatedMinutes", "goal", "actualResult", "expectedResult", "assignee"], registry.definitions, "Issue");
+    expect([...issue.requiredInEveryMode]).toEqual(["deadline", "estimatedMinutes", "goal", "assignee"]);
+    expect([...issue.undeferrable]).toEqual(["estimatedMinutes", "goal", "assignee"]);
     // A type-scoped requirement does not apply to another type.
     const task = resolveRuntimeClearConstraints(["deadline", "estimatedMinutes"], registry.definitions, "Task");
     expect([...task.requiredInEveryMode]).toEqual(["deadline"]);
