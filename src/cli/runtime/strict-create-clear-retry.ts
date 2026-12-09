@@ -15,7 +15,8 @@
  * a global option first), an `--unset` of a global option such as `--author`
  * (the replacement would leave the create options), an `--unset` whose
  * value is not exactly one core field (a schema field may store the cleared
- * value under another name, or hold a comma in its own name). A retry whose
+ * value under another name, or hold a comma in its own name), or an argument
+ * that already holds the `<value>` placeholder. A retry whose
  * copyable line could not replay every byte (a control character, or cmd.exe
  * quoting on Windows) keeps only `suggested_retry_args`. The typed recovery still names the missing options.
  */
@@ -207,6 +208,8 @@ function movesToAnotherParser(clear: VisibleClear, clearedKeys: ReadonlyMap<stri
 
 /** Rebuild a create invocation with each cleared option's clear replaced in place; undefined when that cannot be done safely. */
 function rebuildCreateInvocation(argv: readonly string[], missingFlags: readonly string[]): string[] | undefined {
+  // A caller's own "<value>" would be indistinguishable from the operand the caller is asked to fill in.
+  if (argv.some((arg) => arg.includes(VALUE_PLACEHOLDER))) return undefined;
   const clearedKeys = parseBootstrapCommandName([...argv]) === "create" ? resolveClearedKeys(missingFlags) : undefined;
   const grammar = createFlagGrammar();
   const tokens = clearedKeys === undefined ? undefined : scanCreateOptionTokens(argv, grammar);
@@ -246,7 +249,7 @@ export function repairStrictCreateClearRecovery(
   if (rebuilt === undefined) return recovery;
   const retry = [...scopePrefix!, ...rebuilt];
   // The exact argv always; the copyable line only when it replays every byte the caller does not fill in
-  // (the placeholder is theirs to replace), tracker prefix included.
+  // (the placeholder, which no original argument holds, is theirs to replace), tracker prefix included.
   const copyable = isCopyableRetryArgv(retry.map((arg) => arg.replaceAll(VALUE_PLACEHOLDER, "value")));
   return { ...recovery, ...(copyable ? { suggested_retry: renderPmCommand(retry) } : {}), suggested_retry_args: retry };
 }

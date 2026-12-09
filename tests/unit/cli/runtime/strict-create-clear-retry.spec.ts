@@ -152,6 +152,9 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
       // A schema field (here `due`) may store the cleared value under another name, so leaving its unset could drop the value.
       [["create", "--unset", "due", "--deadline", "none"], ["--deadline"]],
       [["create", "--unset=goal,due", "--deadline", "none"], ["--deadline"]],
+      // A caller's own "<value>" could not be told apart from the operand to fill in.
+      [["create", "--body", "<value>", "--unset", "deadline"], ["--deadline"]],
+      [["create", "--deadline", "none", "Use <value> here"], ["--deadline"]],
     ];
     for (const [argv, flags] of cases) {
       const recovery = recoveryFor(...flags);
