@@ -1,0 +1,109 @@
+/**
+ * GH-1838: under the strict preset, a create that clears a required scalar
+ * (`--deadline none`, `--unset deadline`) is refused with a recovery that names
+ * the option itself. The suggested retry replaces the clear with a placeholder
+ * and never appends --unset, so filling in the placeholder is accepted.
+ */
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { runDirectDistCli } from "../../helpers/cliRunner.js";
+
+interface StrictClearRefusal {
+  code: string;
+  recovery: { missing: string[]; suggested_flags: string[]; suggested_retry: string; suggested_retry_args: string[] };
+}
+
+/** The issue's exact reproduction, with the clearing tokens left to each case. */
+function reproductionArgs(pmPath: string | undefined, clear: string[]): string[] {
+  return [
+    ...(pmPath === undefined ? [] : ["--pm-path", pmPath]),
+    "create", "--type", "Issue", "--status", "open", "--priority", "1",
+    "--title", "Probe item", "--description", "d", "--body", "b", "--acceptance-criteria", "a", "--assignee", "probe",
+    "--tags", "t", "--estimate", "5", "--file", "path=a.txt,scope=project", "--test", "command=true,scope=project",
+    "--clear-docs", "--clear-deps", "--comment", "text=c", "--clear-notes", "--clear-learnings",
+    "--message", "m", "--author", "probe", ...clear,
+  ];
+}
+
+/** A fresh strict-preset tracker, so each case's successful retry is not judged a duplicate of another's. */
+async function withStrictTracker(run: (pmPath: string, env: NodeJS.ProcessEnv) => void): Promise<void> {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "pm-strict-clear-"));
+  const pmPath = path.join(tempRoot, ".agents", "pm");
+  const env = {
+    ...process.env,
+    PM_PATH: pmPath,
+    PM_GLOBAL_PATH: path.join(tempRoot, ".pm-cli-global"),
+    PM_TELEMETRY_DISABLED: "1",
+    PM_TELEMETRY_OTEL_DISABLED: "1",
+    PM_TELEMETRY_PROMPT: "0",
+    PM_DISABLE_OLLAMA_AUTO_DEFAULTS: "1",
+    FORCE_COLOR: "0",
+  };
+  try {
+    expect(runDirectDistCli(["init", "--preset", "strict", "--pm-path", pmPath, "--json"], { env }).code).toBe(0);
+    run(pmPath, env);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+}
+
+/** Run the suggested retry with a concrete deadline in place of the placeholder and return the created item's deadline. */
+function executeRetry(retryArgs: string[], env: NodeJS.ProcessEnv): unknown {
+  const accepted = runDirectDistCli(retryArgs.map((token) => (token === "<value>" ? "2026-12-31" : token)), { env, expectJson: true });
+  expect(accepted.code, accepted.stderr).toBe(0);
+  const id = (accepted.json as { id: string }).id;
+  const shown = runDirectDistCli(["get", id, "--json"], { env, expectJson: true });
+  return (shown.json as { item: { deadline?: string } }).item.deadline;
+}
+
+describe("GH-1838 strict create recovery for a cleared required scalar", () => {
+  for (const clear of [["--deadline", "none"], ["--unset", "deadline"]]) {
+    it(`names --deadline and retries with a value for ${clear.join(" ")}, in JSON and text alike`, async () => {
+      await withStrictTracker((pmPath, env) => {
+        const refused = runDirectDistCli([...reproductionArgs(pmPath, clear), "--json"], { env });
+        expect(refused.code).toBe(2);
+        const refusal = JSON.parse(refused.stderr) as StrictClearRefusal;
+        expect(refusal.code).toBe("invalid_argument_value");
+        expect(refusal.recovery.missing).toEqual(["--deadline"]);
+        expect(refusal.recovery.suggested_flags).toEqual(["--deadline", "--create-mode progressive"]);
+        expect(refusal.recovery.suggested_retry_args).not.toContain("--unset");
+        expect(refusal.recovery.suggested_retry_args).not.toContain("none");
+        expect(refusal.recovery.suggested_retry).toContain('--deadline "<value>"');
+
+        const text = runDirectDistCli(reproductionArgs(pmPath, clear), { env });
+        expect(text.code).toBe(2);
+        expect(text.stderr).toContain("missing: --deadline\n");
+        expect(text.stderr).toContain("suggested_flags: --deadline, --create-mode progressive");
+        expect(text.stderr).toContain('For staged onboarding, retry with "--create-mode progressive".');
+        expect(text.stderr).toContain('defer it instead of clearing it: --defer deadline --defer-reason "<why>".');
+        expect(text.stderr).toContain(`suggested_retry: ${refusal.recovery.suggested_retry.replace(" --json", "")}`);
+        expect(text.stderr).not.toContain("missing: --unset");
+        expect(text.stderr).not.toContain("missing_required_fields");
+
+        expect(executeRetry(refusal.recovery.suggested_retry_args, env)).toBe("2026-12-31T00:00:00.000Z");
+      });
+    });
+  }
+
+  it("accepts the deferral the refusal offers for a value that is not known yet", async () => {
+    await withStrictTracker((pmPath, env) => {
+      const deferred = runDirectDistCli([...reproductionArgs(pmPath, ["--defer", "deadline", "--defer-reason", "<why>"]), "--json"], { env, expectJson: true });
+      expect(deferred.code, deferred.stderr).toBe(0);
+      const shown = runDirectDistCli(["get", (deferred.json as { id: string }).id, "--json"], { env, expectJson: true });
+      expect((shown.json as { item: { deferred_fields?: Array<{ field: string }> } }).item.deferred_fields?.map((entry) => entry.field)).toEqual(["deadline"]);
+    });
+  });
+
+  it("binds the environment-selected tracker into the retry", async () => {
+    await withStrictTracker((pmPath, env) => {
+      const refused = runDirectDistCli([...reproductionArgs(undefined, ["--deadline", "none"]), "--json"], { env });
+      const retry = (JSON.parse(refused.stderr) as StrictClearRefusal).recovery.suggested_retry_args;
+      // The shared mutation-retry scope names the tracker relative to the working directory.
+      expect(retry[0]).toBe("--pm-path");
+      expect(path.resolve(retry[1]!)).toBe(pmPath);
+      expect(executeRetry(retry, env)).toBe("2026-12-31T00:00:00.000Z");
+    });
+  });
+});

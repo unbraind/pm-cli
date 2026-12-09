@@ -114,6 +114,7 @@ import {
   assertNoLegacyNoneTokens,
   isLegacyNoneToken,
 } from "./legacy-none-tokens.js";
+import { strictRequiredScalarClearRefusal } from "./strict-create-clear-refusal.js";
 import {
   suggestNextLifecycleTransition,
   type LifecycleTransitionSuggestion,
@@ -995,19 +996,8 @@ function assertNoStrictRequiredOptionClears(
   if (strictRequiredClears.length === 0) {
     return;
   }
-  /* c8 ignore next -- deterministic ordering fallback only matters when required clear list contains locale ties. */
-  const requiredFlags = [
-    ...new Set(
-      strictRequiredClears.map((required) =>
-        commandOptionFlagLabel("create", required),
-      ),
-    ),
-  ].sort((left, right) => left.localeCompare(right));
-  /* c8 ignore next -- strict clear conflict envelope is covered by policy integration scenarios. */
-  throw new PmCliError(
-    `Strict create mode requires concrete values for ${requiredFlags.join(", ")}; --unset cannot satisfy a required scalar option (only repeatable options accept an explicit --clear-* empty set)`,
-    EXIT_CODE.USAGE,
-  );
+  // The refusal names each cleared option as missing, never --unset (GH-1838).
+  throw strictRequiredScalarClearRefusal(strictRequiredClears);
 }
 
 function parseTypeOptions(raw: string[] | undefined): {
