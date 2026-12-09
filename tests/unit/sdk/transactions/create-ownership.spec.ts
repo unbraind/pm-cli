@@ -460,6 +460,27 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it.each([
+    ["history", "history/pm-alpha.jsonl"],
+    ["item", "tasks/pm-alpha.toon"],
+  ] as const)("keeps a re-apply's own refusal when the %s read that would classify it fails", async (label, unreadable) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const batch = { transactionId: `reapply-unreadable-${label}`, createCompensation: "delete" as const, mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] satisfies BulkItemMutation[] };
+      await expect(client.commitItemMutations({ ...batch, onTransition: failAt("step_recorded") })).rejects.toThrow("Downstream fault");
+      const runtime = await import("../../../../src/sdk/runtime.js");
+      // A policy refuses the restore before it writes, and the file the classification reads is undecodable by then.
+      const refusal = new PmCliError("Workflow policy refused the restore.", EXIT_CODE.CONFLICT, { code: "workflow_policy_refused" });
+      vi.spyOn(runtime, "restore").mockImplementationOnce(async () => {
+        await writeFile(path.join(pmPath, unreadable), Buffer.from([0xff, 0xfe, 0x00]));
+        throw refusal;
+      });
+      const failure = await client.commitItemMutations(batch).then(() => undefined, (error: unknown) => error);
+      vi.restoreAllMocks();
+      expect(failure instanceof AggregateError ? failure.errors[0] : failure).toBe(refusal);
+    });
+  });
+
   it("propagates a failure after a re-apply's own restore landed instead of reporting it as a peer's restore", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });

@@ -1311,7 +1311,8 @@ async function reapplyOwnCreate(config: BulkMutationStepConfig, mutation: BulkIt
   try {
     reapplied = await reapplyCompensatedCreate(config, id, stepId, attempt);
   } catch (error: unknown) {
-    if (await ownRestoreLandedSince(config, id, stepId, attempt.readLength)) throw error;
+    // An unreadable history proves nothing either way: the outcome is unknown, so the re-apply's refusal propagates.
+    if (await ownRestoreLandedSince(config, id, stepId, attempt.readLength).catch(() => true)) throw error;
     const recovered = await recoverOwnLiveItem(config, mutation, stepId);
     if (recovered !== undefined) return recovered;
     throw await translateLateCreateRefusal(config, mutation, stepId, id, error);
@@ -1361,12 +1362,13 @@ async function assertCreateKeyFree(config: BulkMutationStepConfig, mutation: Bul
  * After a refusal, read the row's target and its history afresh: the step's
  * own live item (a peer restored it after apply's earlier reads) is judged as
  * inspection judges it, `recovered`, when `accounts` accepts its id as the
- * refusal's whole cause; any other state returns undefined so the refusal
- * stands.
+ * refusal's whole cause; any other state, or a read that fails, returns
+ * undefined so the refusal stands.
  */
 async function recoverOwnLiveItem(config: BulkMutationStepConfig, mutation: BulkItemCreateMutation, stepId: string, accounts: (ownId: string) => boolean = () => true): Promise<WorkspaceTransactionJsonValue | undefined> {
-  const fresh = await readRecordedCreateTarget(config, mutation.id, stepId);
-  if (!fresh.proof.owned || fresh.snapshot === undefined || !accounts(fresh.snapshot.id)) return undefined;
+  // A read that fails proves no recovery, so the refusal stands; a judgement of a state the read did prove still refuses.
+  const fresh = await readRecordedCreateTarget(config, mutation.id, stepId).catch(() => undefined);
+  if (fresh === undefined || !fresh.proof.owned || fresh.snapshot === undefined || !accounts(fresh.snapshot.id)) return undefined;
   const recovered = inspectExistingCreateTarget(config, fresh.snapshot, fresh.proof, stepId).result as WorkspaceTransactionJsonValue;
   // The item is live again under this step, so later keyed rows must see it.
   config.uniqueIndex.invalidate();
