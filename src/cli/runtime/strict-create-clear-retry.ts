@@ -43,7 +43,7 @@ interface OptionToken {
   width: 1 | 2;
 }
 
-/** Value arity of every global and create flag spelling, from the invocation contracts the parity gate checks against the parser. */
+/** Value arity of every global and create flag spelling (long, alias and short), from the invocation contracts the parity gate checks against the parser. */
 function createFlagArities(): Map<string, FlagArity> {
   const rows = [
     ...enrichCliFlagInvocationContracts("", GLOBAL_FLAG_CONTRACTS),
@@ -52,7 +52,7 @@ function createFlagArities(): Map<string, FlagArity> {
   return new Map(
     rows.flatMap((row) => {
       const arity: FlagArity = !row.takes_value ? "none" : row.value_required ? "required" : "optional";
-      return [row.flag, ...(row.aliases ?? [])].map((flag) => [flag, arity] as const);
+      return [row.flag, ...(row.aliases ?? []), ...(row.short === undefined ? [] : [row.short])].map((flag) => [flag, arity] as const);
     }),
   );
 }

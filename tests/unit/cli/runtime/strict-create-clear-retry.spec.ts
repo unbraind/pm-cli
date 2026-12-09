@@ -91,6 +91,8 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
     expect(retryArgs(["create", "--title", "--deadline", "--deadline", "none"], ["--deadline"])).toEqual(["create", "--title", "--deadline", "--deadline", "<value>"]);
     expect(retryArgs(["create", "--regression", "--deadline", "none"], ["--deadline"])).toEqual(["create", "--regression", "--deadline", "<value>"]);
     expect(retryArgs(["create", "--regression", "yes", "-", "--deadline", "none"], ["--deadline"])).toEqual(["create", "--regression", "yes", "-", "--deadline", "<value>"]);
+    // Declared short spellings read their values like the long ones.
+    expect(retryArgs(["create", "-t", "Probe", "-p", "1", "--unset", "deadline"], ["--deadline"])).toEqual(["create", "-t", "Probe", "-p", "1", "--deadline", "<value>"]);
   });
 
   it("binds an environment-selected tracker, and offers no retry when that selection cannot be made binding", () => {
@@ -103,6 +105,7 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
       [["update", "pm-one", "--deadline", "none"], ["--deadline"]],
       [["create", "--mystery", "x", "--deadline", "none"], ["--deadline"]],
       [["create", "-x", "--deadline", "none"], ["--deadline"]],
+      [["create", "-tProbe", "--deadline", "none"], ["--deadline"]],
       [["create", "--json=true", "--deadline", "none"], ["--deadline"]],
       // Input the argv does not show can clear the option too.
       [["create", "--stdin-json"], ["--deadline"]],
