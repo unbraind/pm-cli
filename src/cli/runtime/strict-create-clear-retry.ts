@@ -12,8 +12,9 @@
  * not reproduce the invocation or its edit is ambiguous: a clear that is not
  * visible exactly once (a template's unset, a repeated clear), input read from
  * stdin, an option value that looks like an option (the parser may hand it to
- * a global option first), or a comma list that may name a schema field. The
- * typed recovery still names the missing options.
+ * a global option first), an `--unset` of a global option such as `--author`
+ * (the replacement would leave the create options), or a comma list that may
+ * name a schema field. The typed recovery still names the missing options.
  */
 import type { PmCliErrorRecoveryPayload } from "../../sdk/runtime-primitives.js";
 import { canonicalizeCommandOptionKey, isLegacyNoneToken, STRICT_REQUIRED_SCALAR_CLEARED_REASON } from "../../sdk/runtime-primitives.js";
@@ -40,6 +41,8 @@ type FlagArity = "none" | "required" | "optional";
 interface FlagGrammar {
   arity: FlagArity;
   readsStdin: boolean;
+  /** A program-level option, which the parser takes out of the argv before the create options are read. */
+  global: boolean;
 }
 
 /** One option token of the invocation: where it sits, how it was spelled, and the value it took. */
@@ -54,6 +57,7 @@ interface OptionToken {
 
 /** Arity and stdin capability of every global and create flag spelling (long, alias and short), from the invocation contracts the parity gate checks against the parser. */
 function createFlagGrammar(): Map<string, FlagGrammar> {
+  const globals = new Set(GLOBAL_FLAG_CONTRACTS.map((row) => row.flag));
   const rows = [
     ...enrichCliFlagInvocationContracts("", GLOBAL_FLAG_CONTRACTS),
     ...enrichCliFlagInvocationContracts("create", resolveSubcommandFlagContractsForCommand("create")),
@@ -63,6 +67,7 @@ function createFlagGrammar(): Map<string, FlagGrammar> {
       const grammar: FlagGrammar = {
         arity: !row.takes_value ? "none" : row.value_required ? "required" : "optional",
         readsStdin: row.input_sources.includes("stdin"),
+        global: globals.has(row.flag),
       };
       return [row.flag, ...(row.aliases ?? []), ...(row.short === undefined ? [] : [row.short])].map((flag) => [flag, grammar] as const);
     }),
@@ -105,8 +110,7 @@ function isUnreplayableOption(option: OptionToken, grammar: FlagGrammar): boolea
 }
 
 /** Read every option token before a bare `--`, which ends the options; undefined when one cannot be read or replayed. */
-function scanCreateOptionTokens(argv: readonly string[]): OptionToken[] | undefined {
-  const grammar = createFlagGrammar();
+function scanCreateOptionTokens(argv: readonly string[], grammar: ReadonlyMap<string, FlagGrammar>): OptionToken[] | undefined {
   const tokens: OptionToken[] = [];
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]!;
@@ -187,12 +191,24 @@ function clearReplacement({ token, key }: VisibleClear, clearedKeys: ReadonlyMap
   return token.attached ? [`${token.spelling}=${VALUE_PLACEHOLDER}`] : [token.spelling, VALUE_PLACEHOLDER];
 }
 
+/**
+ * Whether replacing an `--unset` with this option would move it to another
+ * parser: a program-level option leaves the create options, so the tokens
+ * around it would parse differently (an optional-value flag before it would
+ * take a positional title). A legacy-none operand keeps its own flag in place.
+ */
+function movesToAnotherParser(clear: VisibleClear, clearedKeys: ReadonlyMap<string, string>, grammar: ReadonlyMap<string, FlagGrammar>): boolean {
+  return clear.token.spelling === "--unset" && grammar.get(clearedKeys.get(clear.key)!)?.global === true;
+}
+
 /** Rebuild a create invocation with each cleared option's clear replaced in place; undefined when that cannot be done safely. */
 function rebuildCreateInvocation(argv: readonly string[], missingFlags: readonly string[]): string[] | undefined {
   const clearedKeys = parseBootstrapCommandName([...argv]) === "create" ? resolveClearedKeys(missingFlags) : undefined;
-  const tokens = clearedKeys === undefined ? undefined : scanCreateOptionTokens(argv);
+  const grammar = createFlagGrammar();
+  const tokens = clearedKeys === undefined ? undefined : scanCreateOptionTokens(argv, grammar);
   const clears = tokens === undefined ? undefined : locateClears(tokens, clearedKeys!);
   if (clears === undefined) return undefined;
+  if (clears.some((clear) => movesToAnotherParser(clear, clearedKeys!, grammar))) return undefined;
   const replacements = new Map(clears.map((clear) => [clear.token.index, clear] as const));
   const rebuilt: string[] = [];
   for (let index = 0; index < argv.length; index += 1) {

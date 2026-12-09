@@ -23,6 +23,8 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
     expect(refusal.context).toMatchObject({
       code: "invalid_argument_value",
       reason: REASON,
+      // The cleared option owns the refusal surface in every output mode.
+      flag: "--deadline",
     });
     expect(refusal.context?.recovery).toEqual(recoveryFor("--deadline", "--estimate"));
     expect(refusal.context?.nextSteps).toEqual([
@@ -65,6 +67,7 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
       'For staged onboarding, retry with createMode: "progressive".',
     ]);
     expect(JSON.stringify(refusal.context)).not.toContain("--");
+    expect(refusal.context?.flag).toBeUndefined();
   });
 
   it("replaces a legacy none operand in place, keeping tracker scope and every other token", () => {
@@ -129,6 +132,8 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
       [["create", "--title", "--deadline", "--deadline", "none"], ["--deadline"]],
       [["create", "--body", "--json", "--unset", "deadline", "--deadline", "none"], ["--deadline"]],
       [["create", "-p", "-1", "--deadline", "none"], ["--deadline"]],
+      // A global option leaves the create options, so an --unset replaced by it would reparse its neighbours.
+      [["create", "--regression", "--unset", "author", "Probe"], ["--author"]],
       [["create", "--template", "imported", "--deadline", "none"], ["--deadline"]],
       [["create", "--template=imported"], ["--deadline"]],
       [["create", "--title", "Probe"], ["--deadline"]],
@@ -148,6 +153,8 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
       const recovery = recoveryFor(...flags);
       expect(repairStrictCreateClearRecovery(argv, REASON, recovery), argv.join(" ")).toBe(recovery);
     }
+    // A legacy-none global option keeps its own flag in place, so its neighbours parse as before.
+    expect(retryArgs(["create", "--regression", "--author", "none", "Probe"], ["--author"])).toEqual(["create", "--regression", "--author", "<value>", "Probe"]);
     // An unrelated comma list leaves the retry available.
     expect(retryArgs(["create", "--unset", "goal,parent", "--deadline", "none"], ["--deadline"])).toEqual(["create", "--unset", "goal,parent", "--deadline", "<value>"]);
   });

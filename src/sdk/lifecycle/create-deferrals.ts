@@ -183,9 +183,11 @@ function createOptionMetadataKey(optionKey: string): string {
 }
 
 /**
- * Read which cleared options the runtime schema keeps required: a create
- * schema field that stores the same metadata key and is required on create
- * applies in both modes, and one marked `required` cannot be deferred either.
+ * Read which cleared options the runtime schema keeps required: a field that
+ * stores the same metadata key and is required on create applies in both
+ * modes, and one marked `required` cannot be deferred either. `commands` only
+ * controls flag exposure, so a storage-required field counts whichever
+ * commands expose it; `required_on_create` binds only create-exposed fields.
  */
 export function resolveRuntimeClearConstraints(
   optionKeys: readonly string[],
@@ -197,7 +199,10 @@ export function resolveRuntimeClearConstraints(
   for (const optionKey of optionKeys) {
     const metadataKey = createOptionMetadataKey(optionKey);
     const holders = runtimeFields.filter(
-      (definition) => definition.commands.includes("create") && definition.metadata_key === metadataKey && shouldRequireFieldOnCreate(definition, itemTypeName),
+      (definition) =>
+        definition.metadata_key === metadataKey &&
+        (definition.required === true || definition.commands.includes("create")) &&
+        shouldRequireFieldOnCreate(definition, itemTypeName),
     );
     if (holders.length > 0) requiredInEveryMode.add(optionKey);
     if (holders.some((definition) => definition.required === true)) undeferrable.add(optionKey);

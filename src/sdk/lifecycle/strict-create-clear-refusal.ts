@@ -78,6 +78,8 @@ export function strictRequiredScalarClearRefusal(input: StrictRequiredScalarClea
     {
       code: "invalid_argument_value",
       reason: STRICT_REQUIRED_SCALAR_CLEARED_REASON,
+      // The cleared option owns the refusal surface, even when --explain adds argv that also holds --unset.
+      ...(input.audience === "cli" ? { flag: names[0] } : {}),
       required: `Provide a concrete value for ${names.join(", ")}; strict create mode does not accept a cleared required option.`,
       nextSteps: clearRefusalNextSteps(cleared, input),
       // One key for the missing options (pm-3rjo): the generic `missing` every refusal reader takes the surface from.

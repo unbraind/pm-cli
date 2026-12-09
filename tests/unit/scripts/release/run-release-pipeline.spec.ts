@@ -1061,6 +1061,20 @@ describe("run-release-pipeline", () => {
       expect(fs.readFileSync(changelogPath, "utf8")).toBe(committed);
     });
 
+    it("treats a successful render that wrote nothing as an empty section and leaves no changelog behind", async () => {
+      const root = await harness.createTempRoot("pm-pipeline-silentrender-");
+      fs.mkdirSync(path.join(root, "packages"), { recursive: true });
+      fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: "2026.6.13" }), "utf8");
+      mockUtils(baseGitMock((_command: string, args: string[]) =>
+        args.includes("changelog") && args.includes("generate") ? { status: 0, stdout: "", stderr: "" } : undefined), root);
+      const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+      const mod = await harness.importModuleStable<PipelineModule>(SCRIPT);
+      process.argv = ["node", "x", "--json", "--telemetry-mode", "off"];
+      mod.runPipeline();
+      expect(JSON.parse(String(stdoutSpy.mock.calls.at(-1)?.[0] ?? "{}")).reason).toBe("empty_generated_changelog_section_for_target_version");
+      expect(fs.existsSync(path.join(root, "CHANGELOG.md"))).toBe(false);
+    });
+
     it("reports a failed render's own status when it wrote nothing and no changelog was committed", async () => {
       const root = await harness.createTempRoot("pm-pipeline-norender-");
       fs.mkdirSync(path.join(root, "packages"), { recursive: true });
