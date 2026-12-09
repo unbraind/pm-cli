@@ -1490,7 +1490,9 @@ async function compensateCreatedItem(config: BulkMutationStepConfig, id: string,
     return;
   }
   // A create refused because another writer took the id meanwhile wrote nothing, so it has nothing to undo (GH-1827).
-  if (latestMarker === undefined && isUntouchedForeignItem(snapshot, history, applyMarker)) return;
+  // A legacy journal recorded no prefix, so its row resolves under today's: an untouched item there does not show the
+  // started row wrote nothing, and its rollback refuses as it did before.
+  if (latestMarker === undefined && !config.legacyIdentity.value && isUntouchedForeignItem(snapshot, history, applyMarker)) return;
   if (latestMarker === undefined || !history.every(entry => isTransactionHistoryEntry(entry, config.transactionId))) throw partialMutationError(config, snapshot.id, stepId);
   const refusal = () => partialMutationError(config, snapshot.id, stepId);
   await runWithProvenItemPrecondition({ pmRoot: config.pmRoot, id: snapshot.id, validate: document => {

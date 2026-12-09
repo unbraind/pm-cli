@@ -886,6 +886,24 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("refuses to abandon a legacy started create whose row now names another writer's untouched item", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const rows = [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] satisfies BulkItemMutation[];
+      await legacyJournal(pmPath, client, "legacy-foreign", rows, "step_applied", { createCompensation: "delete" });
+      expect((await client.get("pm-alpha")).item.title).toBe("Alpha");
+      await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
+      await client.create({ id: "task-alpha", title: "Peer", type: "Task", author: "peer" });
+      // The journal recorded no prefix, so its row resolves under task-: an untouched item there does not show that the
+      // started row wrote nothing, and the step's own pm-alpha is still live.
+      const refusal = await client.itemTransactions.abandon("legacy-foreign", { reason: "Re-plan" }).catch((error: unknown) => error);
+      expect(JSON.stringify(refusal)).toContain("transaction_partial_mutation");
+      expect((await readItemTransaction(pmPath, "legacy-foreign"))?.journal.status).not.toBe("abandoned");
+      expect((await client.get("pm-alpha")).item.title).toBe("Alpha");
+      expect((await client.get("task-alpha")).item.title).toBe("Peer");
+    });
+  });
+
   it("keeps a legacy journal's completed adoption of the item at the row's exact spelling", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
