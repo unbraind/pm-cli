@@ -1003,7 +1003,7 @@ describe("run-release-pipeline", () => {
         fs.writeFileSync(changelogPath, committed, "utf8");
         const renders: string[][] = [];
         vi.resetModules();
-        mockUtils(baseGitMock((_command: string, args: string[]) => {
+        const run = baseGitMock((_command: string, args: string[]) => {
           if (args.includes("changelog") && args.includes("generate")) {
             renders.push(args);
             if (options.failRender) throw new Error("FAIL:3:render failed");
@@ -1011,7 +1011,8 @@ describe("run-release-pipeline", () => {
           }
           if (options.failBump && args[0] === "version") throw new Error("FAIL:1:npm version failed");
           return undefined;
-        }), root);
+        });
+        mockUtils(run, root);
         vi.spyOn(process.stdout, "write").mockImplementation(() => true);
         const mod = await harness.importModuleStable<PipelineModule>(SCRIPT);
         process.argv = ["node", "x", "--json", "--telemetry-mode", "off", ...(options.argv ?? [])];
@@ -1021,7 +1022,8 @@ describe("run-release-pipeline", () => {
         } catch (error) {
           thrown = error;
         }
-        return { renders, thrown };
+        const previewCall = run.mock.calls.find((call) => (call[1] as string[]).includes("--check-preview"));
+        return { renders, thrown, globalRoot: (previewCall?.[2] as { env?: Record<string, string> } | undefined)?.env?.PM_GLOBAL_PATH };
       };
 
       // The preview names the tracked file, whose git history keeps item-less tagged sections, and never writes it.
@@ -1032,6 +1034,9 @@ describe("run-release-pipeline", () => {
       expect(render).toEqual(expect.arrayContaining(["--json", "--check-preview", "--release-version", "2026.6.15"]));
       expect(empty.thrown).toBeUndefined();
       expect(fs.readFileSync(changelogPath, "utf8")).toBe(committed);
+      // A maintainer's global extensions (an output_format formatter) stay out of the preview; its empty root is removed.
+      expect(empty.globalRoot).toMatch(/pm-cli-release-global-/u);
+      expect(fs.existsSync(empty.globalRoot!)).toBe(false);
 
       for (const [stdout, message] of [
         ["not json", "FAIL:1:pm-changelog returned an unreadable changelog preview"],
@@ -1044,6 +1049,7 @@ describe("run-release-pipeline", () => {
 
       const failedRender = await runCut("", { failRender: true });
       expect(String(failedRender.thrown)).toContain("render failed");
+      expect(fs.existsSync(failedRender.globalRoot!)).toBe(false);
       expect(fs.readFileSync(changelogPath, "utf8")).toBe(committed);
 
       const rendered = "# Changelog\n\n## 2026.6.15 - 2026-06-15\n\n- thing\n";

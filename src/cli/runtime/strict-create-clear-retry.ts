@@ -245,7 +245,8 @@ export function repairStrictCreateClearRecovery(
   scopePrefix: readonly string[] | null = [],
 ): PmCliErrorRecoveryPayload | undefined {
   if (reason !== STRICT_CREATE_CLEAR_REFUSAL_REASON || recovery?.missing === undefined || recovery.missing.length === 0) return recovery;
-  const rebuilt = scopePrefix === null ? undefined : rebuildCreateInvocation(argv, recovery.missing);
+  // The tracker prefix is caller data too: a "<value>" in it could not be told apart from the operand to fill in.
+  const rebuilt = scopePrefix === null || scopePrefix.some((arg) => arg.includes(VALUE_PLACEHOLDER)) ? undefined : rebuildCreateInvocation(argv, recovery.missing);
   if (rebuilt === undefined) return recovery;
   const retry = [...scopePrefix!, ...rebuilt];
   // The exact argv always; the copyable line only when it replays every byte the caller does not fill in

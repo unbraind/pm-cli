@@ -999,7 +999,7 @@ exit "\${NPM_STATUS}"
     // The cut renders the tracked file, whose committed history keeps the
     // published sections of item-less tagged releases (a staging path has
     // none), through the read-only preview, and writes it only after the bump.
-    expect(pipelineSource).toMatch(/"--output",\s*changelogPath,[^]*?"--check-preview",\s*\], \{ capture: true, maxBuffer: CHANGELOG_PREVIEW_MAX_BUFFER \}\)/u);
+    expect(pipelineSource).toMatch(/"--output",\s*changelogPath,[^]*?"--check-preview",\s*\], \{ capture: true, maxBuffer: CHANGELOG_PREVIEW_MAX_BUFFER, env: \{ PM_GLOBAL_PATH: globalRoot \} \}\)/u);
     expect(pipelineSource).not.toContain('mkdtempSync(path.join(tmpdir(), "pm-cli-release-"))');
     expect(pipelineSource).toMatch(/"apply"\]\);\s*writeFileSync\(changelogPath, generatedChangelog, "utf8"\);/u);
     expect(pipelineSource).toContain(

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { Buffer } from "node:buffer";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -20,6 +20,7 @@ import { distributionManifestPaths } from "./version-manifests.mjs";
 import { isReleaseRelevantPath } from "./release-relevance.mjs";
 import { createReleaseProvenance, parseReleaseProvenance } from "./release-tag-provenance.mjs";
 import { recordDefaultBranchAdvanced } from "./release-failure-record.mjs";
+import { registerTempCleanup } from "../temp-lifecycle.mjs";
 
 const releasePushToken = process.env.RELEASE_PUSH_TOKEN?.trim() ?? "";
 delete process.env.RELEASE_PUSH_TOKEN;
@@ -416,6 +417,33 @@ function readChangelogPreview(stdout) {
   return preview.changelog;
 }
 
+/** Render the tracked changelog through pm-changelog's read-only preview, with the given global root. */
+function renderChangelogPreview(changelogPath, targetVersion, globalRoot) {
+  return runCommand(process.execPath, [
+    "dist/cli.js",
+    "--json",
+    "changelog",
+    "generate",
+    "--output",
+    changelogPath,
+    "--title",
+    "Changelog",
+    "--mode",
+    "replace",
+    "--release-version",
+    targetVersion,
+    "--date-from-version",
+    "--all-release-tags",
+    "--status",
+    "closed",
+    "--exclude-tag",
+    "changelog-exclude",
+    "--item-url-base",
+    "https://github.com/unbraind/pm-cli/blob/main/.agents/pm",
+    "--check-preview",
+  ], { capture: true, maxBuffer: CHANGELOG_PREVIEW_MAX_BUFFER, env: { PM_GLOBAL_PATH: globalRoot } });
+}
+
 /**
  * Generate the canonical dated changelog before the release tag exists.
  * pm-changelog keeps the published section of a release no tracker item
@@ -433,29 +461,18 @@ function readChangelogPreview(stdout) {
 function prepareReleaseChangelog(params) {
   const changelogPath = path.join(repoRoot, "CHANGELOG.md");
   runCommand(process.execPath, ["dist/cli.js", "install", "npm:pm-changelog", "--project"]);
-  const preview = runCommand(process.execPath, [
-    "dist/cli.js",
-    "--json",
-    "changelog",
-    "generate",
-    "--output",
-    changelogPath,
-    "--title",
-    "Changelog",
-    "--mode",
-    "replace",
-    "--release-version",
-    params.targetVersion,
-    "--date-from-version",
-    "--all-release-tags",
-    "--status",
-    "closed",
-    "--exclude-tag",
-    "changelog-exclude",
-    "--item-url-base",
-    "https://github.com/unbraind/pm-cli/blob/main/.agents/pm",
-    "--check-preview",
-  ], { capture: true, maxBuffer: CHANGELOG_PREVIEW_MAX_BUFFER });
+  // An empty global root keeps a maintainer's global extensions (an output_format
+  // formatter could wrap the JSON this reads) out of the render; the project's
+  // pm-changelog still loads.
+  const globalRoot = mkdtempSync(path.join(tmpdir(), "pm-cli-release-global-"));
+  const releaseGlobalRoot = registerTempCleanup(globalRoot);
+  let preview;
+  try {
+    preview = renderChangelogPreview(changelogPath, params.targetVersion, globalRoot);
+  } finally {
+    releaseGlobalRoot();
+    rmSync(globalRoot, { recursive: true, force: true });
+  }
   const generatedChangelog = readChangelogPreview(preview.stdout);
   if (!extractGeneratedChangelogSection(generatedChangelog, params.targetVersion)) {
     const retainedChangelogPath = path.join(tmpdir(), `pm-cli-empty-release-changelog-${params.targetVersion.replaceAll(".", "-")}.md`);

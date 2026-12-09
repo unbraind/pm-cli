@@ -160,6 +160,9 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
       const recovery = recoveryFor(...flags);
       expect(repairStrictCreateClearRecovery(argv, REASON, recovery), argv.join(" ")).toBe(recovery);
     }
+    // An environment-selected tracker path holding the placeholder is ambiguous in the same way.
+    const scoped = recoveryFor("--deadline");
+    expect(repairStrictCreateClearRecovery(["create", "--deadline", "none"], REASON, scoped, ["--pm-path", "team-<value>/.agents/pm"])).toBe(scoped);
     // A legacy-none global option keeps its own flag in place, so its neighbours parse as before.
     expect(retryArgs(["create", "--regression", "--author", "none", "Probe"], ["--author"])).toEqual(["create", "--regression", "--author", "<value>", "Probe"]);
     // An unrelated core unset leaves the retry available; a comma list may be one schema field's name, so it does not.
