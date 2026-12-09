@@ -13,7 +13,9 @@
 import { DEFERRABLE_ITEM_FIELDS } from "../../core/item/deferred-fields.js";
 import { mutationOptionLabel, type MutationInputAudience } from "../../core/item/literal-mutation-input.js";
 import { commandOptionFlagLabel } from "../../core/item/type-registry.js";
-import { EXIT_CODE, PmCliError } from "../runtime-primitives.js";
+// Core error primitives, not the runtime-primitives seam, which re-exports this module.
+import { EXIT_CODE } from "../../core/shared/constants.js";
+import { PmCliError } from "../../core/shared/errors.js";
 
 /** Typed reason the CLI retry owner dispatches on; the code stays `invalid_argument_value` for existing consumers. */
 export const STRICT_REQUIRED_SCALAR_CLEARED_REASON = "strict_required_scalar_cleared";

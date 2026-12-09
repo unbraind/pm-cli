@@ -1,7 +1,8 @@
 /**
  * GH-1838: the strict-create refusal for a cleared required scalar retries as
  * the caller's own invocation with each clear replaced in place by its option
- * and a placeholder value, never by appending --unset or moving a token.
+ * and a placeholder value (attached for an --unset), never by appending
+ * --unset or moving a token.
  */
 import { describe, expect, it } from "vitest";
 import { repairStrictCreateClearRecovery, STRICT_CREATE_CLEAR_REFUSAL_REASON } from "../../../../src/cli/runtime/strict-create-clear-retry.js";
@@ -73,26 +74,27 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
     expect(retryArgs(["create", "--assignee", "none", "--deadline", "none"], ["--assignee", "--deadline"])).toEqual(["create", "--assignee", "<value>", "--deadline", "<value>"]);
   });
 
-  it("replaces the --unset that cleared the option with the option, where it was typed", () => {
-    expect(retryArgs(["create", "--unset", "deadline", "--json"], ["--deadline"])).toEqual(["create", "--deadline", "<value>", "--json"]);
+  it("replaces the --unset that cleared the option with the attached option, where it was typed", () => {
+    expect(retryArgs(["create", "--unset", "deadline", "--json"], ["--deadline"])).toEqual(["create", "--deadline=<value>", "--json"]);
     expect(retryArgs(["create", "--unset=deadline"], ["--deadline"])).toEqual(["create", "--deadline=<value>"]);
-    expect(retryArgs(["create", "--unset", "estimated_minutes"], ["--estimate"])).toEqual(["create", "--estimate", "<value>"]);
-    expect(retryArgs(["create", "--unset", "deadline", "--unset", "estimate"], ["--deadline", "--estimate"])).toEqual(["create", "--deadline", "<value>", "--estimate", "<value>"]);
+    expect(retryArgs(["create", "--unset", "estimated_minutes"], ["--estimate"])).toEqual(["create", "--estimate=<value>"]);
+    expect(retryArgs(["create", "--unset", "deadline", "--unset", "estimate"], ["--deadline", "--estimate"])).toEqual(["create", "--deadline=<value>", "--estimate=<value>"]);
     // Another field's --unset stays as typed.
-    expect(retryArgs(["create", "--unset", "goal", "--unset", "deadline"], ["--deadline"])).toEqual(["create", "--unset", "goal", "--deadline", "<value>"]);
+    expect(retryArgs(["create", "--unset", "goal", "--unset", "deadline"], ["--deadline"])).toEqual(["create", "--unset", "goal", "--deadline=<value>"]);
   });
 
   it("keeps how every other token parses: an optional-value flag still leaves the positional title alone", () => {
     expect(retryArgs(["create", "--regression", "--unset", "deadline", "Probe", "--type", "Issue"], ["--deadline"])).toEqual([
-      "create", "--regression", "--deadline", "<value>", "Probe", "--type", "Issue",
+      "create", "--regression", "--deadline=<value>", "Probe", "--type", "Issue",
     ]);
-    expect(retryArgs(["create", "--unset", "deadline", "--", "--title"], ["--deadline"])).toEqual(["create", "--deadline", "<value>", "--", "--title"]);
-    // A required value is taken whatever it looks like; an optional one only when it does not look like an option.
-    expect(retryArgs(["create", "--title", "--deadline", "--deadline", "none"], ["--deadline"])).toEqual(["create", "--title", "--deadline", "--deadline", "<value>"]);
+    // The attached value cannot take the title, even for a variadic option.
+    expect(retryArgs(["create", "--unset", "tags", "Positional title"], ["--tags"])).toEqual(["create", "--tags=<value>", "Positional title"]);
+    expect(retryArgs(["create", "--unset", "deadline", "--", "--title"], ["--deadline"])).toEqual(["create", "--deadline=<value>", "--", "--title"]);
+    // An optional value is taken only when it does not look like an option.
     expect(retryArgs(["create", "--regression", "--deadline", "none"], ["--deadline"])).toEqual(["create", "--regression", "--deadline", "<value>"]);
     expect(retryArgs(["create", "--regression", "yes", "-", "--deadline", "none"], ["--deadline"])).toEqual(["create", "--regression", "yes", "-", "--deadline", "<value>"]);
     // Declared short spellings read their values like the long ones.
-    expect(retryArgs(["create", "-t", "Probe", "-p", "1", "--unset", "deadline"], ["--deadline"])).toEqual(["create", "-t", "Probe", "-p", "1", "--deadline", "<value>"]);
+    expect(retryArgs(["create", "-t", "Probe", "-p", "1", "--unset", "deadline"], ["--deadline"])).toEqual(["create", "-t", "Probe", "-p", "1", "--deadline=<value>"]);
   });
 
   it("binds an environment-selected tracker, and offers no retry when that selection cannot be made binding", () => {
@@ -107,8 +109,16 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
       [["create", "-x", "--deadline", "none"], ["--deadline"]],
       [["create", "-tProbe", "--deadline", "none"], ["--deadline"]],
       [["create", "--json=true", "--deadline", "none"], ["--deadline"]],
-      // Input the argv does not show can clear the option too.
+      // Input the argv does not show can clear the option too, and stdin cannot be replayed.
       [["create", "--stdin-json"], ["--deadline"]],
+      [["create", "--body", "-", "--deadline", "none"], ["--deadline"]],
+      [["create", "--body-file", "-", "--deadline", "none"], ["--deadline"]],
+      [["create", "--description=-", "--deadline", "none"], ["--deadline"]],
+      [["create", "--type-option", "-", "--unset", "deadline"], ["--deadline"]],
+      // A value that looks like an option may go to a global option first.
+      [["create", "--title", "--deadline", "--deadline", "none"], ["--deadline"]],
+      [["create", "--body", "--json", "--unset", "deadline", "--deadline", "none"], ["--deadline"]],
+      [["create", "-p", "-1", "--deadline", "none"], ["--deadline"]],
       [["create", "--template", "imported", "--deadline", "none"], ["--deadline"]],
       [["create", "--template=imported"], ["--deadline"]],
       [["create", "--title", "Probe"], ["--deadline"]],

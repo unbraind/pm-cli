@@ -50,9 +50,14 @@ async function withStrictTracker(run: (pmPath: string, env: NodeJS.ProcessEnv) =
   }
 }
 
+/** Put a concrete value where the retry holds the placeholder, as a separate or attached operand. */
+function fillPlaceholder(retryArgs: string[], value: string): string[] {
+  return retryArgs.map((token) => token.replace("<value>", value));
+}
+
 /** Run the suggested retry with a concrete deadline in place of the placeholder and return the created item's deadline. */
 function executeRetry(retryArgs: string[], env: NodeJS.ProcessEnv): unknown {
-  const accepted = runDirectDistCli(retryArgs.map((token) => (token === "<value>" ? "2026-12-31" : token)), { env, expectJson: true });
+  const accepted = runDirectDistCli(fillPlaceholder(retryArgs, "2026-12-31"), { env, expectJson: true });
   expect(accepted.code, accepted.stderr).toBe(0);
   const id = (accepted.json as { id: string }).id;
   const shown = runDirectDistCli(["get", id, "--json"], { env, expectJson: true });
@@ -60,7 +65,11 @@ function executeRetry(retryArgs: string[], env: NodeJS.ProcessEnv): unknown {
 }
 
 describe("GH-1838 strict create recovery for a cleared required scalar", () => {
-  for (const clear of [["--deadline", "none"], ["--unset", "deadline"]]) {
+  const spellings: Array<[string[], string[]]> = [
+    [["--deadline", "none"], ["--deadline", "<value>"]],
+    [["--unset", "deadline"], ["--deadline=<value>"]],
+  ];
+  for (const [clear, replacement] of spellings) {
     it(`names --deadline and retries with a value for ${clear.join(" ")}, in JSON and text alike`, async () => {
       await withStrictTracker((pmPath, env) => {
         const refused = runDirectDistCli([...reproductionArgs(pmPath, clear), "--json"], { env });
@@ -71,7 +80,8 @@ describe("GH-1838 strict create recovery for a cleared required scalar", () => {
         expect(refusal.recovery.suggested_flags).toEqual(["--deadline", "--create-mode progressive"]);
         expect(refusal.recovery.suggested_retry_args).not.toContain("--unset");
         expect(refusal.recovery.suggested_retry_args).not.toContain("none");
-        expect(refusal.recovery.suggested_retry).toContain('--deadline "<value>"');
+        const args = refusal.recovery.suggested_retry_args;
+        expect(args.slice(args.length - 1 - replacement.length, -1)).toEqual(replacement);
 
         const text = runDirectDistCli(reproductionArgs(pmPath, clear), { env });
         expect(text.code).toBe(2);
@@ -96,11 +106,28 @@ describe("GH-1838 strict create recovery for a cleared required scalar", () => {
       const refused = runDirectDistCli([...args, "--json"], { env });
       expect(refused.code).toBe(2);
       const retry = (JSON.parse(refused.stderr) as StrictClearRefusal).recovery.suggested_retry_args;
-      expect(retry.slice(-5)).toEqual(["--regression", "--deadline", "<value>", "Positional probe", "--json"]);
-      const accepted = runDirectDistCli(retry.map((token) => (token === "<value>" ? "2026-12-31" : token)), { env, expectJson: true });
+      expect(retry.slice(-4)).toEqual(["--regression", "--deadline=<value>", "Positional probe", "--json"]);
+      const accepted = runDirectDistCli(fillPlaceholder(retry, "2026-12-31"), { env, expectJson: true });
       expect(accepted.code, accepted.stderr).toBe(0);
       const shown = runDirectDistCli(["get", (accepted.json as { id: string }).id, "--json"], { env, expectJson: true });
       expect((shown.json as { item: { title: string; deadline?: string } }).item).toMatchObject({ title: "Positional probe", deadline: "2026-12-31T00:00:00.000Z" });
+    });
+  });
+
+  it("keeps a positional title after a cleared variadic option such as --tags", async () => {
+    await withStrictTracker((pmPath, env) => {
+      const args = reproductionArgs(pmPath, ["--deadline", "2026-12-31", "--unset", "tags", "Tag probe"]);
+      args.splice(args.indexOf("--title"), 2);
+      args.splice(args.indexOf("--tags"), 2);
+      const refused = runDirectDistCli([...args, "--json"], { env });
+      expect(refused.code).toBe(2);
+      const refusal = JSON.parse(refused.stderr) as StrictClearRefusal;
+      expect(refusal.recovery.missing).toEqual(["--tags"]);
+      expect(refusal.recovery.suggested_retry_args.slice(-3)).toEqual(["--tags=<value>", "Tag probe", "--json"]);
+      const accepted = runDirectDistCli(fillPlaceholder(refusal.recovery.suggested_retry_args, "imported"), { env, expectJson: true });
+      expect(accepted.code, accepted.stderr).toBe(0);
+      const shown = runDirectDistCli(["get", (accepted.json as { id: string }).id, "--json"], { env, expectJson: true });
+      expect((shown.json as { item: { title: string; tags: string[] } }).item).toMatchObject({ title: "Tag probe", tags: ["imported"] });
     });
   });
 

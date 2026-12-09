@@ -1002,7 +1002,7 @@ exit "\${NPM_STATUS}"
     expect(pipelineSource).not.toContain('mkdtempSync(path.join(tmpdir(), "pm-cli-release-"))');
     // The committed bytes come back before anything can exit the process; the
     // render replaces them only after the version bump succeeded.
-    expect(pipelineSource).toMatch(/\} finally \{\s*writeFileSync\(changelogPath, committedChangelog, "utf8"\);\s*\}/u);
+    expect(pipelineSource).toMatch(/\} finally \{\s*restoreCommittedChangelog\(changelogPath, committedChangelog\);\s*\}/u);
     expect(pipelineSource).toMatch(/\], \{ allowFailure: true \}\);\s*generatedChangelog = readFileSync\(changelogPath, "utf8"\);/u);
     expect(pipelineSource).toMatch(/"apply"\]\);\s*writeFileSync\(changelogPath, generatedChangelog, "utf8"\);/u);
     expect(pipelineSource).toContain(

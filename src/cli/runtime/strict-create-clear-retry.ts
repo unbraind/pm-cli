@@ -3,24 +3,24 @@
  *
  * Turns the strict-create refusal for a cleared required scalar (GH-1838) into
  * the caller's own invocation with a placeholder value for each cleared option.
- * Each clear is replaced where it was typed, token for token: a legacy
- * `none`/`null` operand becomes the placeholder, and an `--unset <field>` that
- * named only that field becomes `<flag> <placeholder>`. Nothing is removed or
- * appended, so every other token keeps the meaning the parser gave it (an
- * optional-value flag still reads the same positional title). When a clear is
- * not visible exactly once in the argv (a template's unset, a stdin document,
- * a repeated clear), or editing it could change another field's clear (a
- * comma list, which may also name a schema field), no retry is offered; the
+ * Each clear is replaced where it was typed: a legacy `none`/`null` operand
+ * becomes the placeholder, and an `--unset <field>` that named only that field
+ * becomes the attached `<flag>=<placeholder>`. Nothing else moves, and an
+ * attached value never takes a following token, so every other token keeps the
+ * meaning the parser gave it (a positional title stays the title, even after a
+ * variadic option such as `--tags`). No retry is offered when the replay could
+ * not reproduce the invocation or its edit is ambiguous: a clear that is not
+ * visible exactly once (a template's unset, a repeated clear), input read from
+ * stdin, an option value that looks like an option (the parser may hand it to
+ * a global option first), or a comma list that may name a schema field. The
  * typed recovery still names the missing options.
  */
 import type { PmCliErrorRecoveryPayload } from "../../sdk/runtime-primitives.js";
-import { canonicalizeCommandOptionKey } from "../../sdk/runtime-primitives.js";
+import { canonicalizeCommandOptionKey, isLegacyNoneToken, STRICT_REQUIRED_SCALAR_CLEARED_REASON } from "../../sdk/runtime-primitives.js";
 import { parseBootstrapCommandName } from "../../sdk/cli-bootstrap.js";
 import { GLOBAL_FLAG_CONTRACTS, resolveSubcommandFlagContractsForCommand } from "../../sdk/cli-contracts/flag-contracts.js";
 import { enrichCliFlagInvocationContracts } from "../../sdk/flag-invocation-contracts.js";
-import { isLegacyNoneToken } from "../../sdk/lifecycle/legacy-none-tokens.js";
 import { resolveCreateCoreUnsetField } from "../../sdk/lifecycle/shared-unset-fields.js";
-import { STRICT_REQUIRED_SCALAR_CLEARED_REASON } from "../../sdk/lifecycle/strict-create-clear-refusal.js";
 import { renderPmCommand } from "../argv-utils.js";
 
 /** Refusal reason whose retry this module owns: message-text inference must never rebuild one it withheld. */
@@ -28,10 +28,19 @@ export const STRICT_CREATE_CLEAR_REFUSAL_REASON = STRICT_REQUIRED_SCALAR_CLEARED
 
 const VALUE_PLACEHOLDER = "<value>";
 
-/** Options whose input the argv does not show: a template's unset or a stdin document can clear a field too. */
-const HIDDEN_INPUT_FLAGS = new Set(["--template", "--stdin-json"]);
+/** A template's unset can clear a field the argv does not show. */
+const TEMPLATE_FLAG = "--template";
+
+/** The operand that makes a stdin-capable option read stdin. */
+const STDIN_OPERAND = "-";
 
 type FlagArity = "none" | "required" | "optional";
+
+/** How each flag spelling parses: its value arity, and whether it can read stdin. */
+interface FlagGrammar {
+  arity: FlagArity;
+  readsStdin: boolean;
+}
 
 /** One option token of the invocation: where it sits, how it was spelled, and the value it took. */
 interface OptionToken {
@@ -43,16 +52,19 @@ interface OptionToken {
   width: 1 | 2;
 }
 
-/** Value arity of every global and create flag spelling (long, alias and short), from the invocation contracts the parity gate checks against the parser. */
-function createFlagArities(): Map<string, FlagArity> {
+/** Arity and stdin capability of every global and create flag spelling (long, alias and short), from the invocation contracts the parity gate checks against the parser. */
+function createFlagGrammar(): Map<string, FlagGrammar> {
   const rows = [
     ...enrichCliFlagInvocationContracts("", GLOBAL_FLAG_CONTRACTS),
     ...enrichCliFlagInvocationContracts("create", resolveSubcommandFlagContractsForCommand("create")),
   ];
   return new Map(
     rows.flatMap((row) => {
-      const arity: FlagArity = !row.takes_value ? "none" : row.value_required ? "required" : "optional";
-      return [row.flag, ...(row.aliases ?? []), ...(row.short === undefined ? [] : [row.short])].map((flag) => [flag, arity] as const);
+      const grammar: FlagGrammar = {
+        arity: !row.takes_value ? "none" : row.value_required ? "required" : "optional",
+        readsStdin: row.input_sources.includes("stdin"),
+      };
+      return [row.flag, ...(row.aliases ?? []), ...(row.short === undefined ? [] : [row.short])].map((flag) => [flag, grammar] as const);
     }),
   );
 }
@@ -61,34 +73,46 @@ function createFlagArities(): Map<string, FlagArity> {
  * Read the option at `index` the way the parser does: an attached value
  * (`--flag=value`) belongs to a value-taking flag, a required value is the
  * next token whatever it looks like, and an optional one only when it does
- * not look like an option. Undefined for a flag whose arity is unknown, since
+ * not look like an option. Undefined for a flag whose grammar is unknown, since
  * its value could be anything that follows.
  */
-function readOptionToken(argv: readonly string[], index: number, arities: ReadonlyMap<string, FlagArity>): OptionToken | undefined {
+function readOptionToken(argv: readonly string[], index: number, grammar: ReadonlyMap<string, FlagGrammar>): OptionToken | undefined {
   const token = argv[index]!;
   const separator = token.startsWith("--") ? token.indexOf("=") : -1;
   if (separator > 0) {
     const spelling = token.slice(0, separator);
-    const arity = arities.get(spelling);
+    const arity = grammar.get(spelling)?.arity;
     return arity === undefined || arity === "none" ? undefined : { index, spelling, attached: true, value: token.slice(separator + 1), width: 1 };
   }
-  const arity = arities.get(token);
+  const arity = grammar.get(token)?.arity;
   if (arity === undefined) return undefined;
   const next = argv[index + 1];
   const takesNext = arity === "required" || (arity === "optional" && next !== undefined && !next.startsWith("-"));
   return takesNext ? { index, spelling: token, attached: false, value: next, width: 2 } : { index, spelling: token, attached: false, value: undefined, width: 1 };
 }
 
-/** Read every option token before a bare `--`, which ends the options. */
+/**
+ * Whether the replay could not reproduce this option: it reads stdin (a stdin
+ * switch, or a stdin-capable option given `-`), names a template, or takes a
+ * separate value that looks like an option, which the parser may give to a
+ * global option before the create options are read.
+ */
+function isUnreplayableOption(option: OptionToken, grammar: FlagGrammar): boolean {
+  if (option.spelling === TEMPLATE_FLAG) return true;
+  if (grammar.readsStdin && (grammar.arity === "none" || option.value === STDIN_OPERAND)) return true;
+  return !option.attached && option.value !== undefined && option.value.length > 1 && option.value.startsWith("-");
+}
+
+/** Read every option token before a bare `--`, which ends the options; undefined when one cannot be read or replayed. */
 function scanCreateOptionTokens(argv: readonly string[]): OptionToken[] | undefined {
-  const arities = createFlagArities();
+  const grammar = createFlagGrammar();
   const tokens: OptionToken[] = [];
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]!;
     if (token === "--") break;
-    if (!token.startsWith("-") || token === "-") continue;
-    const option = readOptionToken(argv, index, arities);
-    if (option === undefined) return undefined;
+    if (!token.startsWith("-") || token === STDIN_OPERAND) continue;
+    const option = readOptionToken(argv, index, grammar);
+    if (option === undefined || isUnreplayableOption(option, grammar.get(option.spelling)!)) return undefined;
     tokens.push(option);
     index += option.width - 1;
   }
@@ -136,12 +160,11 @@ function visibleClear(token: OptionToken, clearedKeys: ReadonlyMap<string, strin
 }
 
 /**
- * Locate exactly one visible clear per cleared option. Undefined when the argv
- * reads input it does not show, a token touches a cleared option ambiguously,
- * or an option's clear is missing or typed more than once.
+ * Locate exactly one visible clear per cleared option. Undefined when a token
+ * touches a cleared option ambiguously, or an option's clear is missing or
+ * typed more than once.
  */
 function locateClears(tokens: readonly OptionToken[], clearedKeys: ReadonlyMap<string, string>): VisibleClear[] | undefined {
-  if (tokens.some((token) => HIDDEN_INPUT_FLAGS.has(token.spelling))) return undefined;
   const clears: VisibleClear[] = [];
   for (const token of tokens) {
     const clear = visibleClear(token, clearedKeys);
@@ -152,15 +175,15 @@ function locateClears(tokens: readonly OptionToken[], clearedKeys: ReadonlyMap<s
   return new Set(keys).size === keys.length && keys.length === clearedKeys.size ? clears : undefined;
 }
 
-/** Replace one clear with the option and its placeholder, occupying the same tokens. */
-function replaceClear(rebuilt: string[], { token, key }: VisibleClear, clearedKeys: ReadonlyMap<string, string>): void {
-  const flag = token.spelling === "--unset" ? clearedKeys.get(key)! : token.spelling;
-  if (token.attached) {
-    rebuilt[token.index] = `${flag}=${VALUE_PLACEHOLDER}`;
-  } else {
-    rebuilt[token.index] = flag;
-    rebuilt[token.index + 1] = VALUE_PLACEHOLDER;
-  }
+/**
+ * The tokens that replace one clear. A legacy-none operand keeps its flag and
+ * shape; an `--unset` becomes the attached `<flag>=<placeholder>`, because the
+ * cleared option's own grammar may differ from `--unset`'s (a variadic option
+ * would take a following positional title as another value).
+ */
+function clearReplacement({ token, key }: VisibleClear, clearedKeys: ReadonlyMap<string, string>): string[] {
+  if (token.spelling === "--unset") return [`${clearedKeys.get(key)!}=${VALUE_PLACEHOLDER}`];
+  return token.attached ? [`${token.spelling}=${VALUE_PLACEHOLDER}`] : [token.spelling, VALUE_PLACEHOLDER];
 }
 
 /** Rebuild a create invocation with each cleared option's clear replaced in place; undefined when that cannot be done safely. */
@@ -169,8 +192,17 @@ function rebuildCreateInvocation(argv: readonly string[], missingFlags: readonly
   const tokens = clearedKeys === undefined ? undefined : scanCreateOptionTokens(argv);
   const clears = tokens === undefined ? undefined : locateClears(tokens, clearedKeys!);
   if (clears === undefined) return undefined;
-  const rebuilt = [...argv];
-  for (const clear of clears) replaceClear(rebuilt, clear, clearedKeys!);
+  const replacements = new Map(clears.map((clear) => [clear.token.index, clear] as const));
+  const rebuilt: string[] = [];
+  for (let index = 0; index < argv.length; index += 1) {
+    const clear = replacements.get(index);
+    if (clear === undefined) {
+      rebuilt.push(argv[index]!);
+      continue;
+    }
+    rebuilt.push(...clearReplacement(clear, clearedKeys!));
+    index += clear.token.width - 1;
+  }
   return rebuilt;
 }
 

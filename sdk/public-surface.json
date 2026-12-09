@@ -12031,6 +12031,12 @@
         {
           "classification": "advanced_export",
           "kind": "function",
+          "name": "isLegacyNoneToken",
+          "signature": "(value: string | undefined) => boolean | calls: (value: string | undefined) => boolean"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
           "name": "isMcpRecord",
           "signature": "(value: unknown) => value is Record<string, unknown> | calls: (value: unknown) => value is Record<string, unknown>"
         },
@@ -23211,6 +23217,12 @@
           "kind": "interface",
           "name": "StorageIntegrityScanResult",
           "signature": "export interface StorageIntegrityScanResult { item_files_on_disk: number; item_ids_on_disk: number; parsed_items: number; unreadable_item_files: UnreadableItemFileRow[]; duplicate_item_ids: DuplicateItemIdRow[]; history_streams_scanned: number; history_conflict_marker_streams: HistoryStreamIntegrityRow[]; history_unparseable_streams: HistoryStreamIntegrityRow[]; resurrected_items: ResurrectedItemRow[]; history_repair_reconciliations: number; config_files_scanned: number; unparseable_config_files: UnparseableConfigRow[]; }"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "value",
+          "name": "STRICT_REQUIRED_SCALAR_CLEARED_REASON",
+          "signature": "\"strict_required_scalar_cleared\""
         },
         {
           "classification": "advanced_export",
@@ -42404,8 +42416,8 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1381,
-      "checked_values": 413,
+      "checked_functions": 1382,
+      "checked_values": 414,
       "exempt_test_seams": 15,
       "referenced_types": 1078
     },

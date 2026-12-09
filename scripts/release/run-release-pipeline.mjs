@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { Buffer } from "node:buffer";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -405,6 +405,12 @@ function maybeSkipForSameDayRelease(tagsToday, todayKey, outputJson) {
   return true;
 }
 
+/** Put the committed changelog back, or remove the render when none was committed. */
+function restoreCommittedChangelog(changelogPath, committedChangelog) {
+  if (committedChangelog === undefined) rmSync(changelogPath, { force: true });
+  else writeFileSync(changelogPath, committedChangelog, "utf8");
+}
+
 /**
  * Generate the canonical dated changelog before the release tag exists. It
  * renders over the tracked CHANGELOG.md, the file `changelog:pm:check` renders:
@@ -418,7 +424,8 @@ function maybeSkipForSameDayRelease(tagsToday, todayKey, outputJson) {
  */
 function prepareReleaseChangelog(params) {
   const changelogPath = path.join(repoRoot, "CHANGELOG.md");
-  const committedChangelog = readFileSync(changelogPath, "utf8");
+  // A first release may have no changelog yet; restoring then removes the render.
+  const committedChangelog = existsSync(changelogPath) ? readFileSync(changelogPath, "utf8") : undefined;
   runCommand(process.execPath, ["dist/cli.js", "install", "npm:pm-changelog", "--project"]);
   let rendered;
   let generatedChangelog;
@@ -448,7 +455,7 @@ function prepareReleaseChangelog(params) {
     generatedChangelog = readFileSync(changelogPath, "utf8");
     hasSection = rendered.status === 0 && ensureGeneratedReleaseSectionHasContent(params.targetVersion, changelogPath);
   } finally {
-    writeFileSync(changelogPath, committedChangelog, "utf8");
+    restoreCommittedChangelog(changelogPath, committedChangelog);
   }
   if (rendered.status !== 0) {
     fail(`pm-changelog could not render the ${params.targetVersion} changelog (exit ${rendered.status}); CHANGELOG.md is unchanged.`, rendered.status);

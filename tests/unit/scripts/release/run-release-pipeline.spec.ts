@@ -1008,6 +1008,57 @@ describe("run-release-pipeline", () => {
       process.argv = ["node", "x", "--telemetry-mode", "off"];
       mod2.runPipeline();
       expect(logSpy.mock.calls.some((c) => String(c[0]).includes("no non-empty section"))).toBe(true);
+      // No changelog was committed, so the skipped cut leaves none behind.
+      expect(fs.existsSync(path.join(root, "CHANGELOG.md"))).toBe(false);
+    });
+
+    it("renders over the tracked CHANGELOG.md and leaves the committed bytes whenever the cut does not proceed (pm-ejdwy6)", async () => {
+      const root = await harness.createTempRoot("pm-pipeline-inplace-");
+      const changelogPath = path.join(root, "CHANGELOG.md");
+      const committed = "# Changelog\n\n## 2026.6.13 - 2026-06-13\n\n### Dependencies\n\n- Bump a dependency\n";
+      fs.mkdirSync(path.join(root, "packages"), { recursive: true });
+      fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: "2026.6.13" }), "utf8");
+
+      /** One cut whose render writes `rendered` and exits `renderStatus`, optionally failing the version bump. */
+      const runCut = async (rendered: string, options: { renderStatus?: number; failBump?: boolean; argv?: string[] } = {}) => {
+        fs.writeFileSync(changelogPath, committed, "utf8");
+        const outputs: string[] = [];
+        vi.resetModules();
+        mockUtils(baseGitMock((_command: string, args: string[]) => {
+          if (args.includes("changelog") && args.includes("generate")) {
+            const outPath = args[args.indexOf("--output") + 1]!;
+            outputs.push(outPath);
+            fs.writeFileSync(outPath, rendered, "utf8");
+            return { status: options.renderStatus ?? 0, stdout: "", stderr: "" };
+          }
+          if (options.failBump && args[0] === "version") throw new Error("FAIL:1:npm version failed");
+          return undefined;
+        }), root);
+        vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+        const mod = await harness.importModuleStable<PipelineModule>(SCRIPT);
+        process.argv = ["node", "x", "--json", "--telemetry-mode", "off", ...(options.argv ?? [])];
+        let thrown: unknown;
+        try {
+          mod.runPipeline();
+        } catch (error) {
+          thrown = error;
+        }
+        return { outputs, thrown };
+      };
+
+      // The render targets the tracked file, whose git history keeps item-less tagged sections.
+      const empty = await runCut("# Changelog\n");
+      expect(empty.outputs).toEqual([changelogPath]);
+      expect(empty.thrown).toBeUndefined();
+      expect(fs.readFileSync(changelogPath, "utf8")).toBe(committed);
+
+      const failedRender = await runCut("partial", { renderStatus: 3 });
+      expect(String(failedRender.thrown)).toContain("FAIL:3:pm-changelog could not render the 2026.6.15 changelog (exit 3); CHANGELOG.md is unchanged.");
+      expect(fs.readFileSync(changelogPath, "utf8")).toBe(committed);
+
+      const failedBump = await runCut("## 2026.6.15 - 2026-06-15\n\n- thing\n", { failBump: true, argv: ["--version", "2026.6.15"] });
+      expect(String(failedBump.thrown)).toContain("npm version failed");
+      expect(fs.readFileSync(changelogPath, "utf8")).toBe(committed);
     });
 
     it("auto-runs runPipeline when imported as the CLI entrypoint", async () => {
