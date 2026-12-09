@@ -1111,6 +1111,46 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it("classifies a guard's rejection outside the row's exact lookup scope", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      await importItem(pmPath, "#Beta", "Hash item");
+      await importItem(pmPath, "beta", "Peer item");
+      const settings = await readSettings(pmPath);
+      const typeToFolder = resolveItemTypeRegistry(settings, []).type_to_folder;
+      // The guard rejects with a proxied error whose prototype trap looks up #Beta: classifying the rejection runs it.
+      await writeTestExtension({
+        root: path.join(pmPath, "extensions", "scope-reject"),
+        name: "scope-reject",
+        manifestOverrides: { capabilities: ["hooks"] },
+        entrySource: `export default {
+  activate(api) {
+    api.hooks.beforeMutation(() => {
+      throw new Proxy(new Error("denied"), { getPrototypeOf(target) { globalThis.__pmExactScopeProbe?.(); return Reflect.getPrototypeOf(target); } });
+    });
+  }
+};
+`,
+      });
+      const resolved: Array<string | undefined> = [];
+      const pending: Array<Promise<void>> = [];
+      const store = globalThis as Record<string, unknown>;
+      store.__pmExactScopeProbe = () => {
+        pending.push(locateItem(pmPath, "#Beta", settings.id_prefix, settings.item_format, typeToFolder).then((located) => { resolved.push(located?.id); }));
+      };
+      try {
+        await expect(new PmClient({ pmRoot: pmPath, author: "agent-batch" }).commitItemMutations({
+          transactionId: "reject-scope", mutations: [{ op: "update", id: "##Beta", options: { title: "Renamed" } }],
+        })).rejects.toMatchObject({ context: { code: "extension_mutation_guard_failed" } });
+      } finally {
+        delete store.__pmExactScopeProbe;
+      }
+      await Promise.all(pending);
+      expect(resolved.length).toBeGreaterThan(0);
+      expect(new Set(resolved)).toEqual(new Set(["beta"]));
+      expect((await new PmClient({ pmRoot: pmPath, author: "reader", noExtensions: true }).get("##Beta")).item.title).toBe("Hash item");
+    });
+  });
+
   it("runs the hooks and guards a batch's own reads and writes dispatch outside the row's exact lookup scope", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       await importItem(pmPath, "#Beta", "Hash item");
@@ -2812,11 +2852,18 @@ describe("caller options read at entry (GH-1827)", () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
       const seen: string[] = [];
-      const onTransition = Object.assign(({ transition }: WorkspaceTransactionTransitionContext): void => { seen.push(transition); }, { bind: "metadata" });
+      const receivers: unknown[] = [];
+      // A non-arrow observer, so the test sees the receiver the client calls it with.
+      const onTransition = Object.assign(function (this: unknown, { transition }: WorkspaceTransactionTransitionContext): void {
+        seen.push(transition);
+        receivers.push(this);
+      }, { bind: "metadata" });
       Object.defineProperty(onTransition, "name", { get: () => { throw new Error("name read"); } });
-      await expect(client.commitItemMutations({ transactionId: "client-bind-property", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }], onTransition }))
-        .resolves.toMatchObject({ status: "committed" });
+      const options = { transactionId: "client-bind-property", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] satisfies BulkItemMutation[], onTransition };
+      await expect(client.commitItemMutations(options)).resolves.toMatchObject({ status: "committed" });
       expect(seen).toContain("committed");
+      expect(receivers.length).toBeGreaterThan(0);
+      expect(receivers.every((receiver) => receiver === options)).toBe(true);
     });
   });
 

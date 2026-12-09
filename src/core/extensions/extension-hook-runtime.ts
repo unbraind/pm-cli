@@ -178,63 +178,66 @@ async function evaluateMutationGuard(
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
   try {
     // Every piece of guard code runs outside any exact write scope, as its SDK reads already do: the call, the
-    // returned value's adoption and the decision's accessors.
+    // returned value's adoption, the decision's accessors and the classification of a rejection (a proxied error's
+    // prototype trap is guard code too).
     await outsideExactItemLookup(async () => {
-      const guardPromise = Promise.resolve().then(() =>
-        entry.run({
-          pm_root: context.pm_root,
-          operation: context.operation,
-          before:
-            context.before === null
-              ? null
-              : cloneContextSnapshot(context.before),
-          after:
-            context.after === null
-              ? null
-              : cloneContextSnapshot(context.after),
-          changed_fields: [...context.changed_fields],
-          actor: cloneMutationActor(context.actor),
-          dry_run: context.dry_run,
-          ...(context.compensation === undefined ? {} : { compensation: Object.freeze({ transaction_id: context.compensation.transaction_id, step_id: context.compensation.step_id }) }),
-          sdk: context.sdk,
-        }),
-      );
-      guardPromise.catch(() => {});
-      const decision = await Promise.race([
-        guardPromise,
-        new Promise<never>((_, reject) => {
-          timeoutHandle = setTimeout(() => {
-            reject(
-              new PmCliError(
-                `Extension mutation guard ${entry.name} timed out before ${context.operation}.`,
-                EXIT_CODE.CONFLICT,
-                {
-                  code: "extension_mutation_guard_timed_out",
-                  reason: `${entry.layer}:${entry.name}`,
-                  nextSteps: [
-                    "Fix or disable the stalled extension guard, then retry the mutation.",
-                  ],
-                },
-              ),
-            );
-          }, DEFAULT_MUTATION_GUARD_TIMEOUT_MS);
-          timeoutHandle.unref?.();
-        }),
-      ]);
-      // Reading the decision runs guard code too (an accessor can throw anything), so it is normalized with the call.
-      enforceMutationGuardDecision(decision, entry, context.operation);
+      try {
+        const guardPromise = Promise.resolve().then(() =>
+          entry.run({
+            pm_root: context.pm_root,
+            operation: context.operation,
+            before:
+              context.before === null
+                ? null
+                : cloneContextSnapshot(context.before),
+            after:
+              context.after === null
+                ? null
+                : cloneContextSnapshot(context.after),
+            changed_fields: [...context.changed_fields],
+            actor: cloneMutationActor(context.actor),
+            dry_run: context.dry_run,
+            ...(context.compensation === undefined ? {} : { compensation: Object.freeze({ transaction_id: context.compensation.transaction_id, step_id: context.compensation.step_id }) }),
+            sdk: context.sdk,
+          }),
+        );
+        guardPromise.catch(() => {});
+        const decision = await Promise.race([
+          guardPromise,
+          new Promise<never>((_, reject) => {
+            timeoutHandle = setTimeout(() => {
+              reject(
+                new PmCliError(
+                  `Extension mutation guard ${entry.name} timed out before ${context.operation}.`,
+                  EXIT_CODE.CONFLICT,
+                  {
+                    code: "extension_mutation_guard_timed_out",
+                    reason: `${entry.layer}:${entry.name}`,
+                    nextSteps: [
+                      "Fix or disable the stalled extension guard, then retry the mutation.",
+                    ],
+                  },
+                ),
+              );
+            }, DEFAULT_MUTATION_GUARD_TIMEOUT_MS);
+            timeoutHandle.unref?.();
+          }),
+        ]);
+        // Reading the decision runs guard code too (an accessor can throw anything), so it is normalized with the call.
+        enforceMutationGuardDecision(decision, entry, context.operation);
+      } catch (error: unknown) {
+        if (error instanceof PmCliError) throw error;
+        throw new PmCliError(
+          `Extension mutation guard ${entry.name} failed before ${context.operation}.`,
+          EXIT_CODE.CONFLICT,
+          {
+            code: "extension_mutation_guard_failed",
+            reason: `${entry.layer}:${entry.name}`,
+            nextSteps: ["Fix or disable the failing extension guard, then retry the mutation."],
+          },
+        );
+      }
     });
-  } catch (error: unknown) {
-    if (error instanceof PmCliError) throw error;
-    throw new PmCliError(
-      `Extension mutation guard ${entry.name} failed before ${context.operation}.`,
-      EXIT_CODE.CONFLICT,
-      {
-        code: "extension_mutation_guard_failed",
-        reason: `${entry.layer}:${entry.name}`,
-        nextSteps: ["Fix or disable the failing extension guard, then retry the mutation."],
-      },
-    );
   } finally {
     clearTimeout(timeoutHandle as ReturnType<typeof setTimeout>);
   }

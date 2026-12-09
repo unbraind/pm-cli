@@ -2423,9 +2423,11 @@ history opens with an `import` carrying the marker proves no such origin.
 
 `createConflict` decides what a create row does with an existing item it did
 not create. `adopt` (the default) accepts it without writing and reports
-`adopted`, except an item whose latest closure is this transaction's
-compensation, which it refuses with `transaction_create_compensated`, as
-earlier versions did. `refuse` stops the batch with `transaction_create_conflict`. An
+`adopted`, except an item whose latest close records this transaction's
+compensation reason (`Compensated: interrupted bulk transaction <id>`), which
+it refuses with `transaction_create_compensated`, as earlier versions did. The
+check reads the recorded close reason, not who closed the item, so another
+writer's close that records the same reason is refused as well. `refuse` stops the batch with `transaction_create_conflict`. An
 occupant found during initial discovery stops it before any row writes. An occupant
 that another writer creates or imports after it (found by the inspection just
 before that row applies, or by the row's create) refuses that row's create
@@ -2668,7 +2670,10 @@ the status was read, so editing or reordering its `plan.rows` or
 step ids it carries)
 and returns `exact` or `reordered` with the candidate's own rows in the
 recorded order, ready to commit under the same id, or `mismatch` with
-`different_rows` or `no_plan`. The client's `match` judges the rows as
+`different_rows` or `no_plan`. A non-empty candidate is validated like a
+batch first, so an invalid one (two creates with the same uniqueness key, say)
+refuses with the validator's error, also against a journal without a plan:
+`no_plan` and `different_rows` describe candidates that pass validation. The client's `match` judges the rows as
 supplied when called, and returns them only if they still match when the
 call completes, extension teardown included; a copied row whose edit changes
 its operation, target or payload gives `different_rows` (a row left as

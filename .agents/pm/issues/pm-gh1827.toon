@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[5]: "area:sdk",correctness,"gh:1827",import,transactions
 created_at: "2026-12-06T18:24:50.524Z"
-updated_at: "2026-12-09T08:33:07.565Z"
+updated_at: "2026-12-09T09:27:18.156Z"
 closed_at: "2026-12-06T20:00:54.070Z"
 completed_at: "2026-12-06T20:00:54.070Z"
 author: "harness:claude-code"
@@ -18,7 +18,7 @@ confidence: high
 resolution: "The create step reads the id's history and treats an item as its own only when the stream's genesis is this step's create. Outcomes carry disposition applied, reapplied, recovered or adopted. createConflict adopt (default) reports a foreign occupant as adopted; refuse throws transaction_create_conflict during inspection and also when another writer takes the id between inspection and apply, leaving a clean compensated journal. Compensating a started create whose id another writer took now leaves the untouched foreign item alone and stays fail-closed on an unrecorded document. Malformed ids never resolve to a history path. Exposed on pm item mutate --create-conflict and MCP pm_mutate createConflict."
 expected_result: "A create row never reports a committed create for an item another writer made through pm, and a strict importer can refuse such an item before any write. Ownership is read from the step's apply marker text, so a writer that copies a batch's exact transaction and step marker into its own history message is still read as that batch until marker attribution lands (tracked on the related follow-up)."
 actual_result: "create-ownership.spec.ts (20 specs) and the CLI and MCP integration spec pass: foreign occupants read adopted or are refused with transaction_create_conflict and no writes; the full static chain and the full suite pass."
-dependencies[8]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[9]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1597,related,"2026-12-06T18:24:50.524Z","harness:claude-code","cli:create:dep",detected
   pm-9kbcf0zm4dg4,related,"2026-12-06T19:07:35.756Z","harness:claude-code","cli:update:dep",detected
   pm-chdp87,related,"2026-12-06T19:07:35.756Z","harness:claude-code","cli:update:dep",detected
@@ -27,7 +27,8 @@ dependencies[8]{id,kind,created_at,author,source_kind,author_source}:
   pm-wb6ktl,related,"2026-12-06T19:07:35.756Z","harness:claude-code","cli:update:dep",detected
   pm-y9hq,related,"2026-12-06T19:07:35.756Z","harness:claude-code","cli:update:dep",detected
   pm-ze28j4,related,"2026-12-07T07:56:20.847Z","harness:claude-code","cli:update:dep",detected
-comments[12]:
+  pm-0ki1dv,related,"2026-12-09T09:27:17.869Z","harness:claude-code","cli:update:dep",detected
+comments[13]:
   - created_at: "2026-12-06T18:25:27.414Z"
     author: "harness:claude-code"
     text: "Duplicate check: pm search for item transaction create ownership, compensation retry, replay plan and backend host selection found only closed lineage (pm-y9hq, pm-gh1597, pm-chdp87, pm-wb6ktl) and the open neighbours pm-eqlsg9 (store write and history append atomicity), pm-dukrxcnriykr and pm-9kbcf0zm4dg4 (backend ports and conformance); none covers this report."
@@ -65,6 +66,9 @@ comments[12]:
   - created_at: "2026-12-09T08:33:07.565Z"
     author: "harness:claude-code"
     text: "PR 1831 Codex review of 87cf6f0f1: (P2, recorded on pm-ze28j4) a legacy journal's started create now refuses its rollback even when this call started the row first and the late occupant is provably at its target, which is the merge base's behavior; a durable target receipt written before apply would let such a rollback finish. (P3, fixed) docs/SDK.md now limits the copied-marker exception to an opening create entry, since an opening import carrying the marker proves no origin, and documents that a legacy journal does not take the untouched-occupant rollback exemption."
+  - created_at: "2026-12-09T09:25:56.837Z"
+    author: "harness:claude-code"
+    text: "PR 1831 CodeRabbit full review of a86ddbb15 (six findings). Fixed: (1) a guard rejection is classified inside outsideExactItemLookup, so a proxied error's getPrototypeOf trap runs unpinned; the new spec fails without the change (the trap's lookup reached the pinned item) and passes with it. (2) The client bind-property spec uses a non-arrow observer and asserts its receiver is the caller's options object; it fails when the client stops binding. (3) docs/SDK.md and the createConflict JSDoc say transaction_create_compensated reads the recorded close reason, not who closed the item. (4) docs/SDK.md says match validates a non-empty candidate first, so no_plan and different_rows describe valid candidates. Recorded on pm-0ki1dv: SDK refusal prose names pm history without the caller's tracker scope (a convention shared by about two dozen hints). Declined: the direct adapter's settings read on a committed replay fires settings read hooks; read hooks observe reads, every pm entry point reads settings (a CLI replay on main included), and replay idempotence covers the batch's tracker writes."
 learnings[3]{created_at,author,text}:
   "2026-12-06T19:12:13.832Z","harness:claude-code","A create opens its history stream exclusively, so the genesis entry is the authoritative creator of an identity: ownership proofs for create rows read the genesis, never the newest entry or the current document."
   "2026-12-07T10:01:44.891Z","harness:claude-code","When one step's identity changes (embedded id to storage id), change every step's write target, applied-marker read and receipt together and test each in a damaged store: fixing only the update receipt split finalize, whose write still named the embedded id, so its rollback restored an untouched file. Read an item and the id that keys its history from one lookup."

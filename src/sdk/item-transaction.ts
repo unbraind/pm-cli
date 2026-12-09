@@ -416,8 +416,9 @@ export interface CommitItemMutationsOptions {
    * What a create row does when its id already holds an item that immutable
    * history does not prove this transaction step created: `adopt` (default)
    * accepts it without writing and reports the outcome as `adopted`, except an
-   * item whose latest closure is this transaction's compensation, which it
-   * refuses with `transaction_create_compensated`; `refuse`
+   * item whose latest close records this transaction's compensation reason
+   * (judged by that recorded reason, not by who closed it), which it refuses
+   * with `transaction_create_compensated`; `refuse`
    * stops the batch with `transaction_create_conflict`, and the refused row
    * writes nothing to the existing item (GH-1827). An occupant found during
    * initial discovery stops it before any step writes; one that appears later
