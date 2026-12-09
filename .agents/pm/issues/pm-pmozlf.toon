@@ -2,20 +2,46 @@ id: pm-pmozlf
 title: Strict create refusals advertise progressive mode and --defer without consulting workflow require_fields policies
 description: "Both strict-create refusals offer alternative routes that an enforced workflow policy can still refuse. The missing-option refusal always appends --create-mode progressive (create.ts, strict branch), and the cleared-value refusal offers progressive mode and --defer when no type policy or schema field keeps the option. When a workflow policy with require_fields for that field applies to create (docs/WORKFLOW_POLICIES.md), enforceWorkflowMutation refuses both retries, because the field stays absent. The refusals should read the applicable refusing workflow policies before offering a route that leaves the field absent. Found by Codex review round 11 on PR #1841; the cleared-value refusal's other routes are already conservative (an omitted route is safe, an offered route that then fails is the defect)."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: agent-ux,create,refusal-recovery,workflow-policies
 created_at: "2026-12-09T19:30:11.464Z"
-updated_at: "2026-12-09T19:30:11.464Z"
+updated_at: "2026-12-09T23:41:25.025Z"
+closed_at: "2026-12-09T23:41:24.888Z"
+completed_at: "2026-12-09T23:41:24.888Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "With an enforced workflow policy that requires deadline on create, neither strict-create refusal offers --create-mode progressive or --defer deadline; without such a policy the routes are unchanged; a spec executes each advertised route against a tracker with the policy."
 parent: pm-mpbb
 risk: low
 confidence: high
-expected_result: Advertised routes pass the workflow policy that applies to create.
-actual_result: Both refusals offer progressive mode (and the cleared-value refusal --defer) although an enforced require_fields policy refuses the result.
+resolution: "readCreateWorkflowFieldRequirement reads schema/policies.json only when a refusal is built; a require_fields declaration counts when enforcement and effect are both refuse unless its types, operations or statuses selector rules the create out; an unreadable registry withholds both routes"
+expected_result: "Under an enforced require_fields(deadline) policy, neither strict refusal offers --defer deadline or --create-mode progressive, and the routes it does offer succeed"
+actual_result: "The branch build offers only a concrete --deadline value under the policy and the new spec executes the withheld routes to prove workflow_policy_refused; scoped policies (types Task, statuses closed) keep the routes; main at 717e1f592 offered both routes and --defer was refused by the policy"
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-24v8le,related,"2026-12-09T19:30:11.464Z","harness:claude-code","cli:create:dep",detected
   pm-gh1838,discovered_from,"2026-12-09T19:30:11.464Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-09T22:21:53.048Z","harness:claude-code","Root cause: both strict refusals decided routes from type policy and schema fields only; enforceWorkflowMutation runs after the record is built, so a refusing require_fields policy rejected the progressive and deferred creates they advertised. Fix: sdk/lifecycle/strict-create-routes.ts reads schema/policies.json only when a refusal is built (never on the accepted path) and treats a require_fields declaration as holding an option when enforcement and effect are both refuse and nothing the request decides rules it out (type, operation create, known destination status). Tags, parents and dependency selectors count as matching because defaults, focus or packages can still supply them; an unreadable registry withholds every route. Negative control: on main 717e1f592 with policy needs-deadline enforced, the cleared --unset deadline refusal offers --defer deadline and progressive, and following --defer is refused workflow_policy_refused. The fixed build offers only a concrete value."
+files[5]{path,scope}:
+  src/sdk/lifecycle/create-deferrals.ts,project
+  src/sdk/lifecycle/strict-create-clear-refusal.ts,project
+  src/sdk/lifecycle/strict-create-routes.ts,project
+  tests/unit/cli/runtime/strict-create-clear-retry.spec.ts,project
+  tests/unit/sdk/lifecycle/strict-create-routes.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/strict-create-routes.spec.ts tests/unit/sdk/lifecycle/create-deferrals.spec.ts tests/unit/cli/runtime/strict-create-clear-retry.spec.ts,project,"harness:claude-code","2026-12-09T22:22:06.990Z",local_mutation,fix/strict-create-route-admission
+docs[3]{path,scope}:
+  docs/COMMANDS.md,project
+  docs/SDK.md,project
+  docs/WORKFLOW_POLICIES.md,project
+close_reason: Strict create refusals now read enforced require_fields workflow policies and withhold every route the policy would refuse
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_strengthened
+  gate_id: strict-create-route-admission
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/strict-create-routes.spec.ts tests/unit/sdk/lifecycle/create-deferrals.spec.ts tests/unit/cli/runtime/strict-create-clear-retry.spec.ts tests/unit/commands/lifecycle/create-command.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
+  owner: pm-pmozlf
+  negative_control: "main 717e1f592 built from git archive with policy needs-deadline (require_fields [deadline], effect refuse, policy-mode refuse): the strict --unset deadline refusal offers --defer deadline and --create-mode progressive, and following --defer is refused workflow_policy_refused; the new spec asserts neither route is offered and executes both to prove the policy refuses them."
 body: ""

@@ -8,7 +8,7 @@ import { createExtensionCommandError } from "../error-runtime.js";
 import { isLiteralMutationInput, mutationInputAudience, mutationOptionLabel, type MutationInputAudience } from "../../core/item/literal-mutation-input.js";
 import { assertMutationStringOperand, prepareNativeMutationOptions } from "../runtime/mutation-value-validation.js";
 import { enforceWorkflowMutation } from "../../core/policy/workflow-policy-store.js";
-import { assertNoCreateDeferralConflicts, buildCreateDeferredFieldEntries, deferredTemplateOverrideKeys, resolveCreateDeferrals, resolveRuntimeClearConstraints, withoutDeferredRuntimeRequirements, type RuntimeClearConstraints } from "./create-deferrals.js";
+import { assertNoCreateDeferralConflicts, buildCreateDeferredFieldEntries, resolveCreateDeferrals, resolveRuntimeClearConstraints, withoutDeferredRuntimeRequirements } from "./create-deferrals.js";
 import {
   assertNoAmbiguousBareCommaEntry,
   looksLikeStructuredKeyValueEntry,
@@ -115,6 +115,9 @@ import {
   isLegacyNoneToken,
 } from "./legacy-none-tokens.js";
 import { strictRequiredScalarClearRefusal } from "./strict-create-clear-refusal.js";
+import { readCreateWorkflowFieldRequirement, strictCreateRouteContext, type StrictCreateRouteContext } from "./strict-create-routes.js";
+import { assertNoMissingRequiredCreateOptions, CLEAR_FLAG_BY_REQUIRED_CREATE_FLAG, missingCreateOptionFlags } from "./create-missing-option-refusal.js";
+import { mergeCreateOptionsWithTemplate } from "./create-template-merge.js";
 import {
   suggestNextLifecycleTransition,
   type LifecycleTransitionSuggestion,
@@ -981,14 +984,13 @@ function assertNoDisabledCreateOptions(
   }
 }
 
-function assertNoStrictRequiredOptionClears(
+async function assertNoStrictRequiredOptionClears(
   requiredOptions: readonly string[],
   createMode: CreateMode,
   clearOptionKeys: Set<string>,
-  progressiveRequired: () => readonly string[],
   audience: MutationInputAudience,
-  runtimeConstraints: (optionKeys: readonly string[]) => RuntimeClearConstraints,
-): void {
+  routeContext: StrictCreateRouteContext,
+): Promise<void> {
   if (createMode !== "strict") {
     return;
   }
@@ -999,12 +1001,9 @@ function assertNoStrictRequiredOptionClears(
   if (strictRequiredClears.length === 0) {
     return;
   }
-  // The refusal names each cleared option as missing, never --unset, and offers only the routes that satisfy them:
-  // progressive mode where neither a type policy nor a schema field still requires them, deferral where storage allows (GH-1838).
-  const stillRequired = new Set(progressiveRequired());
-  const runtime = runtimeConstraints(strictRequiredClears);
-  const progressiveRelaxes = !strictRequiredClears.some((key) => stillRequired.has(key) || runtime.requiredInEveryMode.has(key));
-  throw strictRequiredScalarClearRefusal({ optionKeys: strictRequiredClears, audience, progressiveRelaxes, undeferrableOptionKeys: [...runtime.undeferrable] });
+  // The refusal names each cleared option as missing, never --unset, and offers only the routes the rest of the create
+  // admits: progressive mode and deferral where no type policy, schema field or workflow policy still requires the value.
+  throw strictRequiredScalarClearRefusal({ optionKeys: strictRequiredClears, audience, routes: await routeContext.routes(strictRequiredClears), template: routeContext.template });
 }
 
 function parseTypeOptions(raw: string[] | undefined): {
@@ -1126,8 +1125,8 @@ function resolveEffectiveCreateMode(
   return "progressive";
 }
 
-/** Validate explicit policy, then identify unmet strict fields using resolved identity and configured type defaults. */
-function requireCreateOptionByType(
+/** Validate explicit policy, then identify the unmet strict option keys using resolved identity and configured type defaults. */
+async function requireCreateOptionByType(
   typeDefinition: ResolvedItemTypeDefinition,
   options: CreateCommandOptions,
   createMode: CreateMode,
@@ -1135,8 +1134,8 @@ function requireCreateOptionByType(
   resolvedAuthor: string,
   deferredOptionKeys: ReadonlySet<string>,
   audience: MutationInputAudience,
-  runtimeFields: readonly RuntimeFieldDefinitionResolved[],
-): string[] {
+  routeContext: StrictCreateRouteContext,
+): Promise<string[]> {
   const typeName = typeDefinition.name;
   const optionLookup = buildCreateOptionValueLookup(options);
   const baseRequiredOptions = buildRequiredCreateOptions(
@@ -1159,14 +1158,7 @@ function requireCreateOptionByType(
     clearOptionKeys,
     typeName,
   );
-  assertNoStrictRequiredOptionClears(
-    policyState.required,
-    createMode,
-    clearOptionKeys,
-    () => resolveCommandOptionPolicyState(typeDefinition, "create", buildRequiredCreateOptions(typeDefinition, "progressive")).required,
-    audience,
-    (optionKeys) => resolveRuntimeClearConstraints(optionKeys, runtimeFields, typeName, options as Record<string, unknown>),
-  );
+  await assertNoStrictRequiredOptionClears(policyState.required, createMode, clearOptionKeys, audience, routeContext);
 
   // A configured per-type default_status satisfies a required `status` policy:
   // when --status is omitted, runCreate resolves to that default (or degrades to
@@ -1196,16 +1188,7 @@ function requireCreateOptionByType(
     }
     return hasCreateOptionValue(optionLookup, optionKey);
   };
-  const missingRequiredOptions = policyState.required.filter(
-    (required) => !satisfiesRequiredOption(required),
-  );
-  return [
-    ...new Set(
-      missingRequiredOptions.map((required) =>
-        commandOptionFlagLabel("create", required),
-      ),
-    ),
-  ].sort((left, right) => left.localeCompare(right));
+  return policyState.required.filter((required) => !satisfiesRequiredOption(required));
 }
 
 const MISSING_REQUIRED_TYPE_OPTION_PATTERN =
@@ -1379,43 +1362,6 @@ export function requireStringOption(
     throw new PmCliError(`Missing required option ${sdk ? mutationOptionLabel("sdk", flag.replace(/^--/u, "")) : flag}`, EXIT_CODE.USAGE);
   }
   return normalized;
-}
-
-function mergeCreateOptionsWithTemplate(
-  templateOptions: Record<string, unknown>,
-  explicitOptions: CreateCommandOptions,
-  runtimeFieldRegistry?: RuntimeFieldRegistry,
-): CreateCommandOptions {
-  const merged: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(templateOptions)) {
-    merged[key] = Array.isArray(value) ? [...value] : value;
-  }
-  for (const [key, value] of Object.entries(explicitOptions)) {
-    if (value !== undefined) {
-      merged[key] = Array.isArray(value) ? [...value] : value;
-    }
-  }
-  dropTemplateDefaultsForExplicitUnsets(merged, explicitOptions, runtimeFieldRegistry);
-  return transferMutationStdinTokenPolicy(explicitOptions, merged as CreateCommandOptions);
-}
-
-/**
- * Let an explicit unset, including a typed null folded into one (GH-1655),
- * override the template's default for that field. Tokens resolve exactly as the
- * unset parser resolves them, so a legacy runtime field named with a comma stays
- * one field. `rank` writes `order` and `addTags` extends `tags`, so clearing
- * either also drops that template companion. A value the caller passed is kept.
- */
-function dropTemplateDefaultsForExplicitUnsets(
-  merged: Record<string, unknown>,
-  explicitOptions: CreateCommandOptions,
-  runtimeFieldRegistry: RuntimeFieldRegistry | undefined,
-): void {
-  const keys = [...parseCreateUnsetTargets(explicitOptions.unset, runtimeFieldRegistry).optionKeys, ...deferredTemplateOverrideKeys(explicitOptions.defer, runtimeFieldRegistry?.definitions)]
-    .flatMap((key) => (key === "order" ? [key, "rank"] : key === "tags" ? [key, "addTags"] : [key]));
-  for (const key of keys) {
-    if (Reflect.get(explicitOptions, key) === undefined) Reflect.deleteProperty(merged, key);
-  }
 }
 
 function normalizeExtensionCommandPath(command: string): string {
@@ -1874,9 +1820,12 @@ async function resolveCreateTypeSelection(
   schedulePreset: ReturnType<typeof resolveScheduleCreatePreset>;
   createMode: ReturnType<typeof resolveEffectiveCreateMode>;
   warnings: string[];
+  /** The selected template and the cleared options its own unset contributes (pm-t4m959). */
+  template?: { name: string; clearedOptionKeys: ReadonlySet<string> };
 }> {
   let resolvedOptions = options;
   const warnings: string[] = [];
+  let template: { name: string; clearedOptionKeys: ReadonlySet<string> } | undefined;
   if (resolvedOptions.template !== undefined) {
     const templateName = resolvedOptions.template.trim();
     if (templateName.length === 0) {
@@ -1891,9 +1840,9 @@ async function resolveCreateTypeSelection(
       global,
       pmRoot,
     );
-    resolvedOptions = normalizeLegacyNoneCreateOptions(
-      prepareNativeMutationOptions("create", mergeCreateOptionsWithTemplate(templateOptions, resolvedOptions, resolveRuntimeFieldRegistry(settings.schema))),
-    );
+    const merge = mergeCreateOptionsWithTemplate(templateOptions, resolvedOptions, resolveRuntimeFieldRegistry(settings.schema));
+    template = { name: templateName, clearedOptionKeys: merge.templateClearedOptionKeys };
+    resolvedOptions = normalizeLegacyNoneCreateOptions(prepareNativeMutationOptions("create", merge.options));
   }
   if (resolvedOptions.type === undefined) {
     applyCreateDefaultType(resolvedOptions, settings, typeRegistry);
@@ -1980,6 +1929,7 @@ async function resolveCreateTypeSelection(
     schedulePreset,
     createMode,
     warnings,
+    template,
   };
 }
 
@@ -2256,140 +2206,6 @@ function assertNoCreateFieldUnsetConflicts(
       EXIT_CODE.USAGE,
     );
   }
-}
-
-/** Throw the aggregated `missing_required_option` error when a type's required create options and/or required type-option keys were not all supplied in one invocation. Builds a type-aware valid example and staged-onboarding next steps (a strict-mode invocation also carries a compact recovery envelope). A no-op when nothing is missing. */
-/** Truthful empty-collection alternatives for strict required create fields. */
-const CLEAR_FLAG_BY_REQUIRED_CREATE_FLAG: Readonly<Record<string, string>> = {
-  "--comment": "--clear-comments",
-  "--dep": "--clear-deps",
-  "--doc": "--clear-docs",
-  "--event": "--clear-events",
-  "--file": "--clear-files",
-  "--learning": "--clear-learnings",
-  "--note": "--clear-notes",
-  "--reminder": "--clear-reminders",
-  "--test": "--clear-tests",
-  "--type-option": "--clear-type-options",
-};
-
-function assertNoMissingRequiredCreateOptions(params: {
-  combinedMissingFlags: string[];
-  typeDefinition: ResolvedItemTypeDefinition;
-  missingRequiredCreateFlags: string[];
-  missingRequiredTypeOptionKeys: string[];
-  openStatus: string;
-  type: string;
-  createMode: ReturnType<typeof resolveEffectiveCreateMode>;
-  missingRequiredRuntimeFields: RuntimeFieldDefinitionResolved[];
-}): void {
-  const {
-    combinedMissingFlags,
-    typeDefinition,
-    missingRequiredCreateFlags,
-    missingRequiredTypeOptionKeys,
-    openStatus,
-    type,
-    createMode,
-    missingRequiredRuntimeFields,
-  } = params;
-  if (combinedMissingFlags.length === 0) {
-    return;
-  }
-  const runtimeFieldSyntax = missingRequiredRuntimeFields.map((field) => {
-    const placeholder =
-      field.type === "boolean"
-        ? "<true|false>"
-        : field.type === "array"
-          ? "<json-array>"
-          : field.type === "object"
-            ? "<json-object>"
-            : field.type === "number"
-              ? "<number>"
-              : field.type === "string_array" || field.repeatable
-                ? "<value>"
-                : "<string>";
-    return {
-      example: `--${field.cli_flag} ${placeholder}`,
-      description: `--${field.cli_flag} maps to ${field.metadata_key} (${field.type}${field.repeatable ? ", repeatable" : ""})`,
-    };
-  });
-  const nextValidExample = [
-    buildTypeSpecificCreateExample(
-      typeDefinition,
-      missingRequiredCreateFlags,
-      missingRequiredTypeOptionKeys,
-      openStatus,
-    ),
-    ...runtimeFieldSyntax.map((field) => field.example),
-  ].join(" ");
-  const nextSteps = [
-    `Run "pm create --help --type ${type}" for type-aware required option guidance.`,
-    ...combinedMissingFlags
-      .filter((flag) => flag === "--title")
-      .map(
-        () =>
-          'Title can also be passed as the first positional argument (example: pm create "Your title" --type ' +
-          type +
-          ").",
-      ),
-  ];
-  if (createMode === "strict") {
-    nextSteps.push(
-      'For staged onboarding, retry with "--create-mode progressive".',
-    );
-    if (SCHEDULE_CREATE_PRESET_TYPES.has(type)) {
-      nextSteps.push(
-        'For minimal scheduling inputs, try "--schedule-preset lightweight".',
-      );
-    }
-  }
-  if (runtimeFieldSyntax.length > 0) {
-    nextSteps.push(
-      `Required custom field formats: ${runtimeFieldSyntax.map((field) => field.description).join("; ")}.`,
-    );
-  }
-  const collectionClearFlags = [
-    ...new Set(
-      combinedMissingFlags.flatMap((flag) => {
-        const normalizedFlag = flag.split(" ", 1)[0];
-        const clearFlag = CLEAR_FLAG_BY_REQUIRED_CREATE_FLAG[normalizedFlag];
-        return clearFlag ? [clearFlag] : [];
-      }),
-    ),
-  ];
-  if (collectionClearFlags.length > 0) {
-    nextSteps.push(
-      `If the truthful value is an empty collection, use ${collectionClearFlags.join(", ")} instead of inventing metadata.`,
-    );
-  }
-  const errorMessage =
-    combinedMissingFlags.length === 1
-      ? `Missing required option ${combinedMissingFlags[0]} for type "${type}"`
-      : `Missing required options ${combinedMissingFlags.join(", ")} for type "${type}"`;
-  throw new PmCliError(errorMessage, EXIT_CODE.USAGE, {
-    code: "missing_required_option",
-    required: `Provide all required create options and type options for type "${type}" in one invocation.`,
-    examples: [
-      ...collectionClearFlags.map(
-        (flag) => `pm create --type ${type} ${flag} ...`,
-      ),
-      nextValidExample,
-    ],
-    nextSteps,
-    recovery:
-      createMode === "strict"
-        ? {
-            recovery_mode: "compact",
-            missing_required_fields: combinedMissingFlags,
-            suggested_flags: [
-              ...collectionClearFlags,
-              ...combinedMissingFlags,
-              "--create-mode progressive",
-            ],
-          }
-        : undefined,
-  });
 }
 
 /** Resolve the new item's tags: an empty list when `--unset tags` clears the field (rejecting a contradictory `--add-tags`), otherwise the parsed `--tags` merged with any additive `--add-tags`. */
@@ -2736,6 +2552,57 @@ async function writeCreatedItem(params: {
   return hookWarnings;
 }
 
+/**
+ * The route context a create hands its strict refusals: they offer only the routes the rest of this create admits,
+ * reading workflow policies only when refusing, probed with the request's type and destination status.
+ */
+function buildCreateRouteContext(params: {
+  pmRoot: string;
+  typeDefinition: ResolvedItemTypeDefinition;
+  options: CreateCommandOptions;
+  runtimeFields: readonly RuntimeFieldDefinitionResolved[];
+  statusRegistry: RuntimeStatusRegistry;
+  template: StrictCreateRouteContext["template"];
+}): StrictCreateRouteContext {
+  const { typeDefinition, options, statusRegistry } = params;
+  const type = typeDefinition.name;
+  return strictCreateRouteContext({
+    progressiveRequired: () => new Set(resolveCommandOptionPolicyState(typeDefinition, "create", buildRequiredCreateOptions(typeDefinition, "progressive")).required),
+    runtime: (optionKeys) => resolveRuntimeClearConstraints(optionKeys, params.runtimeFields, type, options as Record<string, unknown>),
+    workflow: () => readCreateWorkflowFieldRequirement(params.pmRoot, {
+      type,
+      status: options.status === undefined ? resolveCreateDefaultStatus(typeDefinition, statusRegistry) : (normalizeStatusInput(options.status, statusRegistry) ?? undefined),
+    }),
+    template: params.template,
+  });
+}
+
+/** Refuse the create for every missing required input, offering in strict mode only the routes the rest of the create admits. */
+async function refuseMissingCreateOptions(params: {
+  combinedMissingFlags: string[];
+  missingRequiredCreateOptions: readonly string[];
+  missingRequiredCreateFlags: string[];
+  missingRequiredTypeOptionKeys: string[];
+  missingRequiredRuntimeFields: RuntimeFieldDefinitionResolved[];
+  typeDefinition: ResolvedItemTypeDefinition;
+  openStatus: string;
+  createMode: CreateMode;
+  audience: MutationInputAudience;
+  routeContext: StrictCreateRouteContext;
+}): Promise<never> {
+  const { combinedMissingFlags, missingRequiredCreateFlags, typeDefinition } = params;
+  return assertNoMissingRequiredCreateOptions({
+    combinedMissingFlags,
+    type: typeDefinition.name,
+    typeExample: buildTypeSpecificCreateExample(typeDefinition, missingRequiredCreateFlags, params.missingRequiredTypeOptionKeys, params.openStatus),
+    missingRequiredRuntimeFields: params.missingRequiredRuntimeFields,
+    schedulePresetType: SCHEDULE_CREATE_PRESET_TYPES.has(typeDefinition.name),
+    audience: params.audience,
+    // Required type options and schema-field flags stay required in every create mode.
+    routes: params.createMode === "strict" ? await params.routeContext.routes(params.missingRequiredCreateOptions, combinedMissingFlags.length > missingRequiredCreateFlags.length) : undefined,
+  });
+}
+
 /** Implements run create for the public runtime surface of this module. */
 export async function runCreate(
   input: CreateOperationOptions,
@@ -2785,16 +2652,9 @@ export async function runCreate(
     parseOptionalString(resolvedOptions.author),
     settings.author_default,
   );
-  const missingRequiredCreateFlags = requireCreateOptionByType(
-    typeDefinition,
-    resolvedOptions,
-    createMode,
-    clearOptionKeys,
-    author,
-    deferrals.optionKeys,
-    audience,
-    runtimeFieldRegistry.definitions,
-  );
+  const routeContext = buildCreateRouteContext({ pmRoot, typeDefinition, options: resolvedOptions, runtimeFields: runtimeFieldRegistry.definitions, statusRegistry, template: typeSelection.template });
+  const missingRequiredCreateOptions = await requireCreateOptionByType(typeDefinition, resolvedOptions, createMode, clearOptionKeys, author, deferrals.optionKeys, audience, routeContext);
+  const missingRequiredCreateFlags = missingCreateOptionFlags(missingRequiredCreateOptions);
   const nowValue = nowIso();
 
   const dependencies = parseDependencies(
@@ -2876,16 +2736,9 @@ export async function runCreate(
       ...runtimeCreateFieldValues.missing_required_flags,
     ]),
   ].sort((left, right) => left.localeCompare(right));
-  assertNoMissingRequiredCreateOptions({
-    combinedMissingFlags,
-    typeDefinition,
-    missingRequiredCreateFlags,
-    missingRequiredTypeOptionKeys,
-    openStatus: statusRegistry.open_status,
-    type,
-    createMode,
-    missingRequiredRuntimeFields,
-  });
+  if (combinedMissingFlags.length > 0) {
+    await refuseMissingCreateOptions({ combinedMissingFlags, missingRequiredCreateOptions, missingRequiredCreateFlags, missingRequiredTypeOptionKeys, missingRequiredRuntimeFields, typeDefinition, openStatus: statusRegistry.open_status, createMode, audience, routeContext });
+  }
   assertNoInvalidTypeOptions(
     validatedTypeOptions.errors,
     type,
@@ -3365,7 +3218,6 @@ export const _testOnlyCreateCommand = {
   hasCreateOptionValue,
   loadCreateTemplateOptionsFromRuntime,
   looksLikeStructuredEntry,
-  mergeCreateOptionsWithTemplate,
   normalizeCreatePolicyOptionKey,
   normalizeDependencyKindInput,
   parseDependencies,

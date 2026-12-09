@@ -60,7 +60,7 @@ describe("independent feed boundaries", () => {
   it("uses a fixed native command on Windows without interpolating the workspace", () => {
     vi.stubGlobal("process", { ...process, platform: "win32" });
     queryRegistry("C:/fixture %literal% spaces");
-    expect(spawn).toHaveBeenCalledWith("cmd.exe", ["/d", "/s", "/c", "pnpm.cmd audit --json"], expect.objectContaining({ cwd: "C:/fixture %literal% spaces" }));
+    expect(spawn).toHaveBeenCalledWith("cmd.exe", ["/d", "/s", "/c", "pnpm.cmd audit --json"], expect.objectContaining({ cwd: "C:/fixture %literal% spaces", stdio: ["ignore", "pipe", "pipe"] }));
   });
   it.each([
     { status: 0, stdout: "not-json" },
@@ -69,6 +69,8 @@ describe("independent feed boundaries", () => {
     { status: 1, stdout: JSON.stringify({ metadata: { vulnerabilities: counts } }) },
     { status: 0, error: { code: "ETIMEDOUT" }, stdout: JSON.stringify({ metadata: { vulnerabilities: counts } }) },
     { status: 0, signal: "SIGTERM", stdout: JSON.stringify({ metadata: { vulnerabilities: counts } }) },
+    { status: null, signal: "SIGKILL", stdout: JSON.stringify({ metadata: { vulnerabilities: counts }, advisories: {} }) },
+    { status: 0 },
     { status: 0, stdout: JSON.stringify({ metadata: { vulnerabilities: counts }, advisories: [] }) },
     { status: 0, stdout: JSON.stringify({ metadata: { vulnerabilities: counts }, advisories: { hidden: {} } }) },
   ])("rejects unavailable or contradictory registry evidence", (result) => {

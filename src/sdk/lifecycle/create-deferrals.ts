@@ -178,7 +178,7 @@ export interface RuntimeClearConstraints {
 }
 
 /** The metadata key a create option stores: the deferrable field's own name, else the option key in snake case. */
-function createOptionMetadataKey(optionKey: string): string {
+export function createOptionMetadataKey(optionKey: string): string {
   return DEFERRABLE_ITEM_FIELDS.find((entry) => entry.option === optionKey)?.field ?? optionKey.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`);
 }
 

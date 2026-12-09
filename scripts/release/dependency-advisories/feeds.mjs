@@ -1,7 +1,7 @@
 /** Bounded registry and OSV evidence adapters; no severity suppressions (pm-eqxjzl). */
 // Exceptions are exact recorded waivers judged by the receipt verifier (pm-03q389).
 import assert from "node:assert/strict";
-import { runCommand } from "../utils.mjs";
+import { spawnSync } from "node:child_process";
 import { isAdvisoryId, isExactVersion, isPackageName } from "./waivers.mjs";
 
 export const OSV_ENDPOINT = "https://api.osv.dev/v1/querybatch";
@@ -25,13 +25,24 @@ export function registryAdvisory(id, entry) {
   };
 }
 
+/**
+ * Run pnpm's audit with fixed arguments. Native Windows cannot spawn a .cmd file
+ * directly, so there it runs through cmd.exe with a literal command line. This
+ * spawn stays outside the shared release command helper, which never receives a
+ * shell interpreter, so no other caller's path arguments can reach a shell
+ * through it (pm-gt7i5t).
+ */
+function spawnRegistryAudit(root) {
+  const windows = process.platform === "win32";
+  const result = spawnSync(windows ? "cmd.exe" : "pnpm", windows ? ["/d", "/s", "/c", "pnpm.cmd audit --json"] : ["audit", "--json"], {
+    cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60000,
+  });
+  return { status: result.status ?? 1, stdout: result.stdout ?? "", signal: result.signal, error_code: result.error?.code };
+}
+
 /** Preserve pnpm's all-dependency, all-severity policy and reject unknown outcomes. */
 export function queryRegistry(root) {
-  // Fixed arguments only: native Windows cannot spawn a .cmd file directly.
-  const windows = process.platform === "win32";
-  const result = runCommand(windows ? "cmd.exe" : "pnpm", windows ? ["/d", "/s", "/c", "pnpm.cmd audit --json"] : ["audit", "--json"], {
-    cwd: root, capture: true, allowFailure: true, timeout: 60000,
-  });
+  const result = spawnRegistryAudit(root);
   const report = JSON.parse(result.stdout);
   const counts = report.metadata?.vulnerabilities;
   assert.ok(counts && SEVERITIES.every((key) => Number.isSafeInteger(counts[key]) && counts[key] >= 0), "Incomplete registry audit counts");

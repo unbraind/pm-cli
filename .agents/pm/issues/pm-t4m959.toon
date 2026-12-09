@@ -2,19 +2,44 @@ id: pm-t4m959
 title: Strict create's cleared-value refusal does not say when the clear came from the selected template
 description: "When a create template supplies unset: [deadline] for a strict-required option, the strict_required_scalar_cleared refusal tells the caller to pass --deadline <value> or --defer deadline. Both still fail while the template is selected, because the template merge keeps its unset. The retry builder already withholds a retry for a template invocation, but the next steps do not name the template as the source of the clear or say to remove or override its unset. Found by Codex review round 5 on PR #1841."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags[4]: agent-ux,cli,refusal-recovery,templates
 created_at: "2026-12-09T18:07:20.812Z"
-updated_at: "2026-12-09T18:07:20.812Z"
+updated_at: "2026-12-09T23:41:26.291Z"
+closed_at: "2026-12-09T23:41:26.049Z"
+completed_at: "2026-12-09T23:41:26.049Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "A cleared-value refusal whose clear comes from the selected template names the template and the inherited unset, and its next steps lead to an invocation that succeeds (remove the template's unset, or a documented per-call override); a clear given on the command line keeps the current guidance."
 parent: pm-mpbb
 risk: low
 confidence: high
-expected_result: The refusal names the template's unset and how to lift it.
-actual_result: "The refusal offers --deadline <value> and --defer deadline, and both still fail while the template keeps its unset."
+resolution: "Moved the template merge to sdk/lifecycle/create-template-merge.ts and made it symmetric: an explicit value or deferral drops the field from the template's unset list (rank settles order, addTags settles tags); the merge reports the template's surviving clears and the refusal message and first next step name the template"
+expected_result: "With a template that unsets deadline, the strict refusal names the template, and following --deadline, --defer deadline or progressive mode with the template still selected is accepted"
+actual_result: The branch build names template no-deadline in the refusal detail and first next step and accepts all three follow-ups; a clear typed on the command keeps the plain guidance; main at 717e1f592 did not name the template and refused --deadline with Cannot combine --unset deadline with --deadline
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1838,discovered_from,"2026-12-09T18:07:20.812Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-09T22:21:53.894Z","harness:claude-code","Root cause: mergeCreateOptionsWithTemplate let an explicit unset drop a template value, but not the reverse, so a template's unset survived an explicit --deadline (refused: Cannot combine --unset deadline with --deadline) or --defer deadline (create_deferral_conflict). Fix: the merge moved to sdk/lifecycle/create-template-merge.ts and is symmetric. An explicit value or deferral drops that field from the template's unset list (rank settles order, addTags settles tags). It reports the clears the template still contributes, and the cleared-value refusal names them: the message ends 'template \"<name>\" clears --deadline', and the first next step says a value or deferral on the command overrides the template's clear. The CLI retry stays withheld for --template, since the clear is not in the argv. Negative control: on main 717e1f592 with a stored template whose options are unset [deadline], the refusal does not name the template and following --deadline is refused. The fixed build names it, and --deadline, --defer and progressive all succeed with the template selected."
+files[5]{path,scope}:
+  src/sdk/lifecycle/create-template-merge.ts,project
+  src/sdk/lifecycle/strict-create-clear-refusal.ts,project
+  src/sdk/lifecycle/strict-create-routes.ts,project
+  tests/unit/sdk/lifecycle/create-deferrals.spec.ts,project
+  tests/unit/sdk/lifecycle/strict-create-routes.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/strict-create-routes.spec.ts tests/unit/sdk/lifecycle/create-deferrals.spec.ts tests/unit/cli/runtime/strict-create-clear-retry.spec.ts,project,"harness:claude-code","2026-12-09T22:22:08.071Z",local_mutation,fix/strict-create-route-admission
+docs[2]{path,scope}:
+  docs/COMMANDS.md,project
+  docs/SDK.md,project
+close_reason: "A template's unset list is now overridable by an explicit value or deferral, and the strict cleared-value refusal names the template that cleared the field"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_strengthened
+  gate_id: strict-create-route-admission
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/strict-create-routes.spec.ts tests/unit/sdk/lifecycle/create-deferrals.spec.ts tests/unit/cli/runtime/strict-create-clear-retry.spec.ts tests/unit/commands/lifecycle/create-command.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
+  owner: pm-t4m959
+  negative_control: "main 717e1f592 built from git archive with a stored template whose options are unset [deadline]: the strict refusal does not name the template, and following its --deadline step is refused with 'Cannot combine --unset deadline with --deadline'; the new spec asserts the template is named and executes --deadline, --defer deadline and progressive with the template selected, all accepted on the branch build."
 body: ""

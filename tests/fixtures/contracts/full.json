@@ -26970,7 +26970,7 @@
         "core/telemetry/observability.ts",
         "sdk/context-intent-contracts.ts",
         "sdk/extension/command-options.ts",
-        "sdk/lifecycle/create.ts",
+        "sdk/lifecycle/create-missing-option-refusal.ts",
         "sdk/lifecycle/plan.ts"
       ],
       "stability": "stable"

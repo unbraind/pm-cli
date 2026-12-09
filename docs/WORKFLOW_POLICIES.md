@@ -1,6 +1,6 @@
 # Declarative workflow policies
 
-Tracker: [pm-mj42og](../.agents/pm/features/pm-mj42og.toon) [pm-htbetn](../.agents/pm/features/pm-htbetn.toon), [pm-khd2fd](../.agents/pm/issues/pm-khd2fd.toon), and [pm-ycv2cz](../.agents/pm/issues/pm-ycv2cz.toon).
+Tracker: [pm-mj42og](../.agents/pm/features/pm-mj42og.toon) [pm-htbetn](../.agents/pm/features/pm-htbetn.toon), [pm-khd2fd](../.agents/pm/issues/pm-khd2fd.toon), [pm-ycv2cz](../.agents/pm/issues/pm-ycv2cz.toon), and [pm-pmozlf](../.agents/pm/issues/pm-pmozlf.toon).
 
 Projects can describe their lifecycle requirements as versioned data. The SDK
 uses the same evaluator for item mutations, policy previews, and completeness
@@ -20,6 +20,15 @@ Use canonical status ids and metadata field names. `body` selects the Markdown
 body. Custom fields can use dotted paths with at most eight segments. Empty
 strings, arrays, objects, null, and absent values do not satisfy required fields;
 zero and false are meaningful values.
+
+Strict create refusals read these declarations before advertising a route that
+leaves a field absent. While enforcement is `refuse`, a `refuse` declaration
+whose `require_fields` names a field keeps the missing-option and cleared-value
+refusals from offering `--create-mode progressive` or `--defer <field>` for it,
+because the policy would refuse the record either route creates. Only `types`,
+`operations` and a `statuses` selector the create's destination status fails
+rule a declaration out; tag, parent and dependency selectors count as matching
+([pm-pmozlf](../.agents/pm/issues/pm-pmozlf.toon)).
 
 `policy-put` accepts the id once: pass it as the operand, or omit the operand
 and include `id` in the definition. When both are supplied their normalized ids

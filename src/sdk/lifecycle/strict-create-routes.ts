@@ -1,0 +1,157 @@
+/**
+ * @module sdk/lifecycle/strict-create-routes
+ *
+ * Which alternative routes a strict-create refusal may offer (pm-24v8le,
+ * pm-pmozlf). The missing-option refusal and the cleared-value refusal
+ * (GH-1838) can both point at progressive create mode and at a reasoned
+ * deferral (`--defer <field> --defer-reason "<why>"`) instead of a value. Each
+ * of those routes leaves the option absent, so it is offered only when every
+ * later stage of the same create accepts that:
+ *
+ * - progressive mode, when no type policy, schema field or enforced workflow
+ *   policy still requires the option, and the refusal names nothing that
+ *   progressive mode never relaxes (a required schema-field flag or type option);
+ * - a deferral, for a deferrable field that no schema field the deferral cannot
+ *   exempt holds and no enforced workflow policy requires.
+ *
+ * An omitted route is safe; an offered route that then fails is the defect.
+ * Workflow policies are read only when a refusal is built, never on the
+ * accepted path, and an unreadable registry withholds every route it could
+ * refuse.
+ */
+import { DEFERRABLE_ITEM_FIELDS } from "../../core/item/deferred-fields.js";
+import { mutationOptionLabel, type MutationInputAudience } from "../../core/item/literal-mutation-input.js";
+import type { WorkflowPolicy, WorkflowPolicyDocument } from "../../core/policy/workflow-policy.js";
+import { readWorkflowPolicies } from "../../core/policy/workflow-policy-store.js";
+import { createOptionMetadataKey, type RuntimeClearConstraints } from "./create-deferrals.js";
+
+/** Metadata fields enforced create-time workflow policies may require, or `unreadable` when the registry could not be read. */
+export type CreateWorkflowFieldRequirement = ReadonlySet<string> | "unreadable";
+
+/** What a refused create already decides about the record a workflow policy would judge. */
+export interface CreateWorkflowProbe {
+  /** Canonical item type name. */
+  type: string;
+  /** Destination status, or undefined when the request does not decide it yet. */
+  status: string | undefined;
+}
+
+/**
+ * Whether a declaration could apply to the create. Only the selectors the
+ * request already decides can rule it out: type, operation and a known
+ * destination status. Tags, parents and dependencies can still come from
+ * defaults, saved focus or packages, so they count as matching.
+ */
+function policyMayApplyToCreate(policy: WorkflowPolicy, probe: CreateWorkflowProbe): boolean {
+  const subject = policy.subject ?? {};
+  if (subject.types && !subject.types.some((type) => type.toLowerCase() === probe.type.toLowerCase())) return false;
+  if (subject.operations && !subject.operations.includes("create")) return false;
+  return !(subject.statuses && probe.status !== undefined && !subject.statuses.includes(probe.status));
+}
+
+/**
+ * Top-level metadata fields that enforced `require_fields` declarations which
+ * may apply to the create still demand. A dotted path names its top-level
+ * field, because the field's absence leaves the path absent too.
+ */
+export function workflowRequiredCreateFields(document: WorkflowPolicyDocument, probe: CreateWorkflowProbe): Set<string> {
+  if (document.enforcement !== "refuse") return new Set();
+  return new Set(
+    document.policies.flatMap((policy) =>
+      policy.rule.kind === "require_fields" && policy.effect === "refuse" && policyMayApplyToCreate(policy, probe)
+        ? policy.rule.fields.map((field) => field.split(".", 1)[0]!)
+        : [],
+    ),
+  );
+}
+
+/** Read the workspace workflow policies a refused create may face; a registry that cannot be read withholds every route. */
+export async function readCreateWorkflowFieldRequirement(pmRoot: string, probe: CreateWorkflowProbe): Promise<CreateWorkflowFieldRequirement> {
+  try {
+    return workflowRequiredCreateFields(await readWorkflowPolicies(pmRoot), probe);
+  } catch {
+    return "unreadable";
+  }
+}
+
+/** True when a workflow policy may refuse the create while the option stays absent. */
+function workflowHoldsOption(requirement: CreateWorkflowFieldRequirement, optionKey: string): boolean {
+  return requirement === "unreadable" || requirement.has(createOptionMetadataKey(optionKey));
+}
+
+/** What the refusal knows about how the rest of the create constrains the options it names. */
+export interface StrictCreateRouteInput {
+  /** Create option keys the refusal names as missing or cleared. */
+  optionKeys: readonly string[];
+  /** Options a type policy still requires in progressive create mode. */
+  progressiveRequired: ReadonlySet<string>;
+  /** How schema fields constrain the options (see resolveRuntimeClearConstraints). */
+  runtime: RuntimeClearConstraints;
+  /** Fields enforced workflow policies may require of this create. */
+  workflow: CreateWorkflowFieldRequirement;
+  /** True when the refusal also names inputs no create mode relaxes: a required schema-field flag or type option. */
+  alsoRequiredInEveryMode?: boolean;
+}
+
+/** The routes a strict-create refusal may offer besides a concrete value. */
+export interface StrictCreateRoutes {
+  /** Whether progressive create mode would accept every named option missing. */
+  progressiveRelaxes: boolean;
+  /** Canonical deferrable fields a reasoned deferral satisfies, in declaration order. */
+  deferFields: string[];
+}
+
+/** Decide the routes a strict-create refusal may offer for the options it names. */
+export function resolveStrictCreateRoutes(input: StrictCreateRouteInput): StrictCreateRoutes {
+  const held = (optionKey: string): boolean => workflowHoldsOption(input.workflow, optionKey);
+  const progressiveRelaxes =
+    input.alsoRequiredInEveryMode !== true &&
+    !input.optionKeys.some((optionKey) => input.progressiveRequired.has(optionKey) || input.runtime.requiredInEveryMode.has(optionKey) || held(optionKey));
+  const named = new Set(input.optionKeys);
+  const deferFields = DEFERRABLE_ITEM_FIELDS.filter(
+    (entry) => named.has(entry.option) && !input.runtime.undeferrable.has(entry.option) && !held(entry.option),
+  ).map((entry) => entry.field);
+  return { progressiveRelaxes, deferFields };
+}
+
+/** The next step offering a reasoned deferral of the fields, worded alike by both strict refusals. */
+export function strictCreateDeferralStep(deferFields: readonly string[], audience: MutationInputAudience, instead: string): string {
+  const deferral =
+    audience === "cli"
+      ? `${deferFields.map((field) => `${mutationOptionLabel(audience, "defer")} ${field}`).join(" ")} ${mutationOptionLabel(audience, "defer-reason")} "<why>"`
+      : `defer: [${deferFields.map((field) => `"${field}"`).join(", ")}], deferReason: "<why>"`;
+  return `If a value is not known yet, defer it instead of ${instead}: ${deferral}.`;
+}
+
+/** The next step offering progressive create mode, in the caller's vocabulary. */
+export function strictCreateProgressiveStep(audience: MutationInputAudience): string {
+  return audience === "cli" ? 'For staged onboarding, retry with "--create-mode progressive".' : 'For staged onboarding, retry with createMode: "progressive".';
+}
+
+/** What a create hands its strict refusals: a route decision that reads workflow policies only when called, and the template provenance of its clears. */
+export interface StrictCreateRouteContext {
+  /** Decide the routes for the named options; `alsoRequiredInEveryMode` marks other missing inputs no mode relaxes. */
+  routes: (optionKeys: readonly string[], alsoRequiredInEveryMode?: boolean) => Promise<StrictCreateRoutes>;
+  /** The selected template and the cleared options its own unset contributes. */
+  template?: { name: string; clearedOptionKeys: ReadonlySet<string> };
+}
+
+/** Build a create's route context from lazy readers of its type policy, schema fields and workflow policies. */
+export function strictCreateRouteContext(params: {
+  progressiveRequired: () => ReadonlySet<string>;
+  runtime: (optionKeys: readonly string[]) => RuntimeClearConstraints;
+  workflow: () => Promise<CreateWorkflowFieldRequirement>;
+  template?: { name: string; clearedOptionKeys: ReadonlySet<string> };
+}): StrictCreateRouteContext {
+  return {
+    routes: async (optionKeys, alsoRequiredInEveryMode) =>
+      resolveStrictCreateRoutes({
+        optionKeys,
+        progressiveRequired: params.progressiveRequired(),
+        runtime: params.runtime(optionKeys),
+        workflow: await params.workflow(),
+        alsoRequiredInEveryMode,
+      }),
+    template: params.template,
+  };
+}

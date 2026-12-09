@@ -7,10 +7,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { repairStrictCreateClearRecovery, STRICT_CREATE_CLEAR_REFUSAL_REASON } from "../../../../src/cli/runtime/strict-create-clear-retry.js";
 import { strictRequiredScalarClearRefusal } from "../../../../src/sdk/lifecycle/strict-create-clear-refusal.js";
+import { resolveStrictCreateRoutes } from "../../../../src/sdk/lifecycle/strict-create-routes.js";
 
 const REASON = STRICT_CREATE_CLEAR_REFUSAL_REASON;
 const recoveryFor = (...flags: string[]) => ({ recovery_mode: "compact", missing: flags, suggested_flags: [...flags, "--create-mode progressive"] });
-const cliRefusal = (optionKeys: string[], progressiveRelaxes = true) => strictRequiredScalarClearRefusal({ optionKeys, audience: "cli", progressiveRelaxes });
+/** The routes a create with no workflow policy admits: progressive unless a type policy keeps the options, deferral unless a schema field holds them. */
+const routes = (optionKeys: string[], progressiveRelaxes = true, undeferrable: string[] = []) =>
+  resolveStrictCreateRoutes({ optionKeys, progressiveRequired: new Set(progressiveRelaxes ? [] : optionKeys), runtime: { requiredInEveryMode: new Set(), undeferrable: new Set(undeferrable) }, workflow: new Set() });
+const cliRefusal = (optionKeys: string[], progressiveRelaxes = true) => strictRequiredScalarClearRefusal({ optionKeys, audience: "cli", routes: routes(optionKeys, progressiveRelaxes) });
 const retryArgs = (argv: string[], flags: string[], scopePrefix: readonly string[] | null = []) =>
   repairStrictCreateClearRecovery(argv, REASON, recoveryFor(...flags), scopePrefix)?.suggested_retry_args;
 
@@ -56,7 +60,7 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
   });
 
   it("offers no deferral for an option a storage-required schema field holds", () => {
-    const refusal = strictRequiredScalarClearRefusal({ optionKeys: ["deadline", "assignee"], audience: "cli", progressiveRelaxes: false, undeferrableOptionKeys: ["deadline"] });
+    const refusal = strictRequiredScalarClearRefusal({ optionKeys: ["deadline", "assignee"], audience: "cli", routes: routes(["deadline", "assignee"], false, ["deadline"]) });
     expect(refusal.context?.nextSteps).toEqual([
       'Replace the cleared value with a concrete one: --assignee "<value>" --deadline "<value>".',
       'If a value is not known yet, defer it instead of clearing it: --defer assignee --defer-reason "<why>".',
@@ -64,7 +68,7 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
   });
 
   it("names typed SDK and MCP callers' option keys instead of CLI flags", () => {
-    const refusal = strictRequiredScalarClearRefusal({ optionKeys: ["estimatedMinutes", "goal"], audience: "sdk", progressiveRelaxes: true });
+    const refusal = strictRequiredScalarClearRefusal({ optionKeys: ["estimatedMinutes", "goal"], audience: "sdk", routes: routes(["estimatedMinutes", "goal"]) });
     expect(refusal.message).toBe(
       "Strict create mode requires concrete values for estimatedMinutes, goal; unset cannot satisfy a required scalar option (only repeatable options accept an explicit empty collection)",
     );

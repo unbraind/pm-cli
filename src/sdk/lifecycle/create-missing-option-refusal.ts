@@ -1,0 +1,137 @@
+/**
+ * @module sdk/lifecycle/create-missing-option-refusal
+ *
+ * The aggregated `missing_required_option` refusal of `pm create`: every
+ * required create option, type option and schema-field flag the invocation did
+ * not supply, refused in one envelope with a type-aware example. Under strict
+ * create mode its next steps also offer the routes that leave an option absent,
+ * but only those the rest of the create admits (see strict-create-routes):
+ * progressive mode when it relaxes every missing input, and a reasoned
+ * deferral for each deferrable missing field (pm-24v8le), worded like the
+ * cleared-value refusal's.
+ */
+import { commandOptionFlagLabel } from "../../core/item/type-registry.js";
+import type { MutationInputAudience } from "../../core/item/literal-mutation-input.js";
+import type { RuntimeFieldDefinitionResolved } from "../../core/schema/runtime-schema.js";
+import { EXIT_CODE } from "../../core/shared/constants.js";
+import { PmCliError } from "../../core/shared/errors.js";
+import { strictCreateDeferralStep, strictCreateProgressiveStep, type StrictCreateRoutes } from "./strict-create-routes.js";
+
+/** Truthful empty-collection alternatives for strict required create fields. */
+export const CLEAR_FLAG_BY_REQUIRED_CREATE_FLAG: Readonly<Record<string, string>> = {
+  "--comment": "--clear-comments",
+  "--dep": "--clear-deps",
+  "--doc": "--clear-docs",
+  "--event": "--clear-events",
+  "--file": "--clear-files",
+  "--learning": "--clear-learnings",
+  "--note": "--clear-notes",
+  "--reminder": "--clear-reminders",
+  "--test": "--clear-tests",
+  "--type-option": "--clear-type-options",
+};
+
+/** The create flag labels of missing option keys, deduplicated and sorted. */
+export function missingCreateOptionFlags(optionKeys: readonly string[]): string[] {
+  return [...new Set(optionKeys.map((optionKey) => commandOptionFlagLabel("create", optionKey)))].sort((left, right) => left.localeCompare(right));
+}
+
+/** What the missing-option refusal reports. */
+export interface MissingCreateOptionsInput {
+  /** Every missing input as a flag label (create options, `--type-option key=<value>`, schema-field flags), sorted. */
+  combinedMissingFlags: string[];
+  /** Canonical item type name. */
+  type: string;
+  /** The type-aware create example for the missing create options and type options. */
+  typeExample: string;
+  /** Missing schema fields required on create, for their flag syntax. */
+  missingRequiredRuntimeFields: readonly RuntimeFieldDefinitionResolved[];
+  /** Whether the type accepts `--schedule-preset lightweight`. */
+  schedulePresetType: boolean;
+  /** Whose vocabulary the deferral and progressive steps speak (GH-1655). */
+  audience: MutationInputAudience;
+  /** The strict-mode routes the rest of the create admits; undefined outside strict mode. */
+  routes: StrictCreateRoutes | undefined;
+}
+
+/** The syntax of each missing schema-field flag, by its declared value type. */
+function runtimeFieldSyntax(fields: readonly RuntimeFieldDefinitionResolved[]): Array<{ example: string; description: string }> {
+  return fields.map((field) => {
+    const placeholder =
+      field.type === "boolean"
+        ? "<true|false>"
+        : field.type === "array"
+          ? "<json-array>"
+          : field.type === "object"
+            ? "<json-object>"
+            : field.type === "number"
+              ? "<number>"
+              : field.type === "string_array" || field.repeatable
+                ? "<value>"
+                : "<string>";
+    return {
+      example: `--${field.cli_flag} ${placeholder}`,
+      description: `--${field.cli_flag} maps to ${field.metadata_key} (${field.type}${field.repeatable ? ", repeatable" : ""})`,
+    };
+  });
+}
+
+/** The strict routes besides a value: a deferral for deferrable fields, then progressive mode (and the lightweight schedule preset that implies it) when it relaxes every missing input. */
+function strictRouteSteps(input: MissingCreateOptionsInput, routes: StrictCreateRoutes): string[] {
+  return [
+    ...(routes.deferFields.length > 0 ? [strictCreateDeferralStep(routes.deferFields, input.audience, "inventing one")] : []),
+    ...(routes.progressiveRelaxes ? [strictCreateProgressiveStep(input.audience)] : []),
+    ...(routes.progressiveRelaxes && input.schedulePresetType ? ['For minimal scheduling inputs, try "--schedule-preset lightweight".'] : []),
+  ];
+}
+
+/**
+ * Throw the aggregated `missing_required_option` error for the required create
+ * options, type options and schema-field flags one invocation did not supply.
+ * A strict-mode invocation also carries a compact recovery envelope. The
+ * caller invokes it only when something is missing, after deciding the routes.
+ */
+export function assertNoMissingRequiredCreateOptions(input: MissingCreateOptionsInput): never {
+  const { combinedMissingFlags, type, routes } = input;
+  const syntax = runtimeFieldSyntax(input.missingRequiredRuntimeFields);
+  const nextValidExample = [input.typeExample, ...syntax.map((field) => field.example)].join(" ");
+  const nextSteps = [
+    `Run "pm create --help --type ${type}" for type-aware required option guidance.`,
+    ...combinedMissingFlags
+      .filter((flag) => flag === "--title")
+      .map(() => `Title can also be passed as the first positional argument (example: pm create "Your title" --type ${type}).`),
+    ...(routes === undefined ? [] : strictRouteSteps(input, routes)),
+  ];
+  if (syntax.length > 0) {
+    nextSteps.push(`Required custom field formats: ${syntax.map((field) => field.description).join("; ")}.`);
+  }
+  const collectionClearFlags = [
+    ...new Set(
+      combinedMissingFlags.flatMap((flag) => {
+        const clearFlag = CLEAR_FLAG_BY_REQUIRED_CREATE_FLAG[flag.split(" ", 1)[0]!];
+        return clearFlag ? [clearFlag] : [];
+      }),
+    ),
+  ];
+  if (collectionClearFlags.length > 0) {
+    nextSteps.push(`If the truthful value is an empty collection, use ${collectionClearFlags.join(", ")} instead of inventing metadata.`);
+  }
+  const errorMessage =
+    combinedMissingFlags.length === 1
+      ? `Missing required option ${combinedMissingFlags[0]} for type "${type}"`
+      : `Missing required options ${combinedMissingFlags.join(", ")} for type "${type}"`;
+  throw new PmCliError(errorMessage, EXIT_CODE.USAGE, {
+    code: "missing_required_option",
+    required: `Provide all required create options and type options for type "${type}" in one invocation.`,
+    examples: [...collectionClearFlags.map((flag) => `pm create --type ${type} ${flag} ...`), nextValidExample],
+    nextSteps,
+    recovery:
+      routes === undefined
+        ? undefined
+        : {
+            recovery_mode: "compact",
+            missing_required_fields: combinedMissingFlags,
+            suggested_flags: [...collectionClearFlags, ...combinedMissingFlags, ...(routes.progressiveRelaxes ? ["--create-mode progressive"] : [])],
+          },
+  });
+}
