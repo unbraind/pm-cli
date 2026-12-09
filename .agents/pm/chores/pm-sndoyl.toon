@@ -2,11 +2,11 @@ id: pm-sndoyl
 title: "Adopt the 2026-12-07 Dependabot updates: dev dependencies (PR 1834), codeql-action 4.39.5 (PR 1833), and cross-spawn 8 behind its 7.x workspace override (PR 1835)"
 description: "Dependabot opened three PRs on 2026-12-07. PR 1834 bumps eight dev dependencies (patch and minor). PR 1833 bumps github/codeql-action to 4.39.5 in the CodeQL and Scorecard workflows. PR 1835 bumps the direct dev dependency cross-spawn from 7.1.2 to 8.0.0, but the workspace override in pnpm-workspace.yaml pins every cross-spawn to the range >=7.1.2 <8.0.0, so its lockfile still installs 7.1.2 and its green checks never exercised version 8. cross-spawn 8 is an ES module with named exports only (no default export, spawn.sync became spawnSync), requires Node 22.13, and changes Windows command handling, while scripts/smoke-npx-from-pack.mjs and scripts/release/agent-recovery-acceptance.mjs import its default export. Merging 1835 as is would declare a version that never installs, and lifting the override alone would break both scripts and the transitive consumers that need the 7.x API."
 type: Chore
-status: open
+status: in_progress
 priority: 2
 tags[4]: dependabot,dependencies,release,windows
 created_at: "2026-12-07T18:58:19.058Z"
-updated_at: "2026-12-07T18:58:19.058Z"
+updated_at: "2026-12-09T11:07:51.508Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "Dependabot PR 1834 (eight dev-dependency patch and minor updates) is merged with its lockfile installing every declared version; Dependabot PR 1833 (github/codeql-action init, analyze and upload-sarif 4.39.5) is merged after a rebase onto main with green checks; cross-spawn 8 is adopted for the direct dev dependency: both scripts import the named spawnSync export, the workspace override keeps transitive cross-spawn 7 consumers on the patched 7.x line through a version-range selector, and the lockfile installs 8.0.0 for the root importer; The Windows npm npx and Bun bunx packed acceptance and the smokes gate pass with cross-spawn 8, and Dependabot PR 1835 is closed as superseded or merged with the adopted change"
@@ -14,4 +14,6 @@ parent: pm-doxj
 risk: medium
 confidence: high
 expected_result: "No Dependabot PR is left open, and the installed cross-spawn matches what package.json declares on every platform the release smokes run on."
+comments[1]{created_at,author,text}:
+  "2026-12-09T11:07:51.508Z","harness:claude-code","Branch fix/release-unchanged-head-and-deps adopts cross-spawn 8 for the direct dev dependency: the pnpm override now selects only transitive consumers ('cross-spawn@<8': '>=7.1.2 <8.0.0'), the root importer installs 8.0.0 (verified: the named spawnSync export loads), and both scripts import the named export with the spec mocks updated. Dependabot PR 1834 merged on 2026-12-07. The codeql-action 4.39.5 bump was dropped from this branch so Dependabot PR 1833 can merge on its own after its rebase, as the acceptance criteria name; Dependabot PR 1835 is closed as superseded once this branch merges."
 body: ""
