@@ -13,8 +13,10 @@
  * visible exactly once (a template's unset, a repeated clear), input read from
  * stdin, an option value that looks like an option (the parser may hand it to
  * a global option first), an `--unset` of a global option such as `--author`
- * (the replacement would leave the create options), or a comma list that may
- * name a schema field. The typed recovery still names the missing options.
+ * (the replacement would leave the create options), an `--unset` naming
+ * anything but core fields (a schema field may store the cleared value under
+ * another name), or an argument holding a control character (text output
+ * flattens it). The typed recovery still names the missing options.
  */
 import type { PmCliErrorRecoveryPayload } from "../../sdk/runtime-primitives.js";
 import { canonicalizeCommandOptionKey, isLegacyNoneToken, STRICT_REQUIRED_SCALAR_CLEARED_REASON } from "../../sdk/runtime-primitives.js";
@@ -34,6 +36,15 @@ const TEMPLATE_FLAG = "--template";
 
 /** The operand that makes a stdin-capable option read stdin. */
 const STDIN_OPERAND = "-";
+
+/** Whether an argument holds a C0 control character or DEL, which text diagnostics replace when they render a retry. */
+function holdsControlCharacter(arg: string): boolean {
+  for (let index = 0; index < arg.length; index += 1) {
+    const code = arg.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
 
 type FlagArity = "none" | "required" | "optional";
 
@@ -145,20 +156,23 @@ interface VisibleClear {
 /**
  * The clear one option token types for a cleared option, if any. A
  * legacy-none value on the option's own flag is one; so is an `--unset` whose
- * whole value is one core field. `null` marks a token that touches a cleared
- * option in a way an in-place edit cannot repair: a concrete value, or a comma
- * list, which may name a schema field whose own name holds a comma.
+ * whole value is one core field. `null` marks a token that touches, or may
+ * touch, a cleared option in a way an in-place edit cannot repair: a concrete
+ * value, a comma list naming a cleared field (a schema field's own name may
+ * hold a comma), or an `--unset` of anything but core fields (a schema field
+ * may store the cleared value under another name).
  */
 function visibleClear(token: OptionToken, clearedKeys: ReadonlyMap<string, string>): VisibleClear | null | undefined {
   if (token.spelling === "--unset") {
     if (token.value === undefined) return null;
     const definition = resolveCreateCoreUnsetField(token.value);
     if (definition !== undefined) return clearedKeys.has(definition.optionKey) ? { token, key: definition.optionKey } : undefined;
-    const touches = token.value.split(",").some((entry) => {
+    // A name that is not a core field may be a schema field storing the cleared value under another name.
+    const ambiguous = token.value.split(",").some((entry) => {
       const key = resolveCreateCoreUnsetField(entry)?.optionKey;
-      return key !== undefined && clearedKeys.has(key);
+      return key === undefined || clearedKeys.has(key);
     });
-    return touches ? null : undefined;
+    return ambiguous ? null : undefined;
   }
   const key = canonicalizeCommandOptionKey("create", token.spelling);
   if (key === undefined || !clearedKeys.has(key)) return undefined;
@@ -204,6 +218,8 @@ function movesToAnotherParser(clear: VisibleClear, clearedKeys: ReadonlyMap<stri
 
 /** Rebuild a create invocation with each cleared option's clear replaced in place; undefined when that cannot be done safely. */
 function rebuildCreateInvocation(argv: readonly string[], missingFlags: readonly string[]): string[] | undefined {
+  // Text diagnostics flatten control characters, so a copied retry would store different bytes (pm-nfk3yc).
+  if (argv.some(holdsControlCharacter)) return undefined;
   const clearedKeys = parseBootstrapCommandName([...argv]) === "create" ? resolveClearedKeys(missingFlags) : undefined;
   const grammar = createFlagGrammar();
   const tokens = clearedKeys === undefined ? undefined : scanCreateOptionTokens(argv, grammar);

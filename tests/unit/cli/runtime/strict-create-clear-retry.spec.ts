@@ -149,6 +149,12 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
       [["create", "--assignee", "none"], ["--assignee", "--deadline"]],
       [["create", "--deadline"], ["--deadline"]],
       [["create", "--bogus-option", "none"], ["--bogus-option"]],
+      // A schema field (here `due`) may store the cleared value under another name, so leaving its unset could drop the value.
+      [["create", "--unset", "due", "--deadline", "none"], ["--deadline"]],
+      [["create", "--unset=goal,due", "--deadline", "none"], ["--deadline"]],
+      // Text output flattens a control character, so a copied retry would store different bytes.
+      [["create", "--body=a\tb", "--deadline", "none"], ["--deadline"]],
+      [["create", "--deadline", "none", "Title\nline"], ["--deadline"]],
     ];
     for (const [argv, flags] of cases) {
       const recovery = recoveryFor(...flags);
