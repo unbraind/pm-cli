@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readdir } from "node:fs/promises";
 import {
   _testOnlyItemTransaction,
+  PmClient,
   WorkspaceTransactionInterruptedError,
   buildItemCompletionMutations,
   commitItemCompletion,
@@ -115,6 +116,17 @@ describe("SDK bulk item-mutation transactions (GH-613)", () => {
         expect((await readItem(context.pmPath, target)).assignee).toBeUndefined();
         expect((await readItem(context.pmPath, "pm-lifecycle-last")).assignee).toBe("bulk-agent");
       }
+    });
+  });
+
+  it("names every existing holder of a key value a planned create collides with", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, author: "peer", noExtensions: true });
+      // Two items already share the value, so the key scan collects both into one bucket.
+      for (const id of ["holder-one", "holder-two"]) await client.create({ id, title: id, type: "Task", description: "Shared" });
+      await expect(commitItemMutations({ pmRoot: context.pmPath, transactionId: "two-holders", author: "bulk-agent", mutations: [
+        { op: "create", id: "pm-third", options: { title: "Third", type: "Task", description: "Shared" }, unique: { key: "description", value: "Shared" } },
+      ] })).rejects.toMatchObject({ context: { code: "upsert_key_conflict" }, message: expect.stringMatching(/pm-holder-one, pm-holder-two|pm-holder-two, pm-holder-one/u) });
     });
   });
 
@@ -538,6 +550,69 @@ describe("SDK bulk item-mutation transactions (GH-613)", () => {
     });
   });
 
+  it("calls a transition observer an options class declares as a method with its own object", async () => {
+    await withTempPmPath(async (context) => {
+      const target = createSeedItem(context, "bound-observer");
+      const seen: string[] = [];
+      class BatchOptions {
+        readonly pmRoot = context.pmPath;
+        readonly transactionId = "bound-observer-batch";
+        readonly author = "bulk-agent";
+        readonly mutations: BulkItemMutation[] = [{ op: "update", id: target, options: { title: "Observed" } }];
+        // A prototype method that reads its own instance.
+        onTransition({ transition }: WorkspaceTransactionTransitionContext): void { seen.push(`${this.transactionId}:${transition}`); receivers.push(this); }
+      }
+      const receivers: unknown[] = [];
+      const batchOptions = new BatchOptions();
+      await expect(commitItemMutations(batchOptions)).resolves.toMatchObject({ status: "committed" });
+      expect(seen).toContain("bound-observer-batch:committed");
+      // The observer receives the caller's own instance, not a copy that happens to carry the same transaction id.
+      expect(receivers.length).toBeGreaterThan(0);
+      expect(receivers.every((receiver) => receiver === batchOptions)).toBe(true);
+      class CompletionOptions {
+        readonly pmRoot = context.pmPath;
+        readonly transactionId = "bound-observer-completion";
+        readonly author = "bulk-agent";
+        readonly id = target;
+        readonly reason = "Observed completion";
+        // Reads a field only the caller's object has, not the batch options built from it.
+        onTransition({ transition }: WorkspaceTransactionTransitionContext): void { seen.push(`${this.reason}:${transition}`); }
+      }
+      await expect(commitItemCompletion(new CompletionOptions())).resolves.toMatchObject({ status: "committed" });
+      expect(seen).toContain("Observed completion:committed");
+    });
+  });
+
+  it("calls a transition observer that carries its own bind property", async () => {
+    await withTempPmPath(async (context) => {
+      const target = createSeedItem(context, "observer-bind-property");
+      const seen: string[] = [];
+      // A callable observer with metadata under the name bind: binding it must not call that property.
+      const observer = Object.assign(({ transition }: WorkspaceTransactionTransitionContext): void => { seen.push(transition); }, { bind: "telemetry metadata" });
+      // Nor its name, which Function.prototype.bind reads.
+      Object.defineProperty(observer, "name", { get: () => { throw new Error("name read"); } });
+      await expect(commitItemMutations({ pmRoot: context.pmPath, transactionId: "observer-bind-batch", author: "bulk-agent", mutations: [{ op: "update", id: target, options: { title: "Observed" } }], onTransition: observer }))
+        .resolves.toMatchObject({ status: "committed" });
+      await expect(commitItemCompletion({ pmRoot: context.pmPath, transactionId: "observer-bind-completion", author: "bulk-agent", id: target, reason: "Observed completion", onTransition: observer }))
+        .resolves.toMatchObject({ status: "committed" });
+      expect(seen.filter((transition) => transition === "committed")).toHaveLength(2);
+    });
+  });
+
+  it("treats a null transition observer as absent in every item-batch entry", async () => {
+    await withTempPmPath(async (context) => {
+      const target = createSeedItem(context, "observer-null");
+      const absent = { onTransition: null } as unknown as { onTransition?: undefined };
+      const client = new PmClient({ pmRoot: context.pmPath, author: "bulk-agent", noExtensions: true });
+      await expect(commitItemMutations({ pmRoot: context.pmPath, transactionId: "observer-null-batch", author: "bulk-agent", mutations: [{ op: "update", id: target, options: { title: "Null observer" } }], ...absent }))
+        .resolves.toMatchObject({ status: "committed" });
+      await expect(client.commitItemMutations({ transactionId: "observer-null-client", mutations: [{ op: "update", id: target, options: { title: "Null observer again" } }], ...absent }))
+        .resolves.toMatchObject({ status: "committed" });
+      await expect(commitItemCompletion({ pmRoot: context.pmPath, transactionId: "observer-null-completion", author: "bulk-agent", id: target, reason: "Null observer completion", ...absent }))
+        .resolves.toMatchObject({ status: "committed" });
+    });
+  });
+
   it("records evidence, closes, and releases one claimed item atomically", async () => {
     await withTempPmPath(async (context) => {
       const target = createSeedItem(context, "atomic-completion");
@@ -874,6 +949,9 @@ describe("SDK bulk item-mutation transactions (GH-613)", () => {
         author: "bulk-agent",
         transactionId: "bulk-idempotent-compensation",
         createCompensation: "close" as const,
+        legacyIdentity: { value: false },
+        // No row here is keyed, so the batch's key index never scans.
+        uniqueIndex: { lookup: async () => new Map(), recordCreate: async () => undefined, invalidate: () => undefined },
       };
       const missingStep = _testOnlyItemTransaction.buildCreateStep(
         config,

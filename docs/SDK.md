@@ -1529,9 +1529,17 @@ compensation and attribute every internal write in immutable history. New
 receipts bind the history fingerprint, integer prefix length and exact version, so writes sharing
 one timestamp remain distinguishable. Recovery restores exclusively owned
 effects and preserves peer-only changes. Mixed ownership, rewritten receipts,
-or a peer write before the restore lock refuse with
-`transaction_partial_mutation`; the surfaced `AggregateError` retains both
-failures and the journal keeps recovery data. Repeated compensation recognizes
+or a peer write before the restore reads the item's history refuse with
+`transaction_partial_mutation`. A peer write that lands while the restore
+waits for the item lock surfaces instead as restore's own history-changed
+conflict, which has no code of its own. Either way the peer's write stands
+and the journal keeps recovery data. When the refusal follows a failure of the
+same call's apply or inspection, the surfaced `AggregateError` retains both
+failures; abandoning, or resuming a journal that is already compensating,
+rejects with the compensation's refusal itself. A receipt that records its target's storage id without the
+restore point or history fingerprint written beside it is damaged and refuses
+with `transaction_journal_invalid`, never falling back to the timestamp check
+kept for older receipts. Repeated compensation recognizes
 its durable marker even when a peer adds context afterward. Legacy timestamp
 receipts remain supported, with ambiguous partial effects refused.
 
@@ -1766,8 +1774,19 @@ For the ubiquitous "commit N item mutations atomically" case (bulk import,
 bulk sync), `commitItemMutations` wraps the coordinator so callers describe
 the mutations instead of hand-writing a step array. The helper wires the
 crash-consistency contract for you: creates use their resolved stable `id` as
-the idempotency key (exists-by-id inspection) and are compensated by closing
-the item (or deleting it with `createCompensation: "delete"`). A retry refuses
+the idempotency key and are compensated by closing the item (or deleting it
+with `createCompensation: "delete"`). A rollback close completes no work, so it
+skips close validation and does not auto-unblock the items the compensated
+item blocks: those may be other writers' items, and keep it as a closed
+blocker. Inspection decides ownership from
+immutable history: an existing item counts as the row's own create only when
+its history opens with a create carrying that transaction step's marker (a
+marker match, which a create copying the marker can imitate until
+[pm-ze28j4](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-ze28j4.toon)
+lands), and every create outcome
+reports a `disposition`, except in a replay of a batch committed before
+dispositions existed, which returns its stored results unchanged (see
+[Create ownership](#item-transaction-create-ownership)). A retry refuses
 with `transaction_create_compensated` while a creation's latest closure belongs
 to compensation, even if its close prose was edited. Review its immutable history
 and explicitly reopen it before retrying; the SDK preserves later lifecycle
@@ -1778,7 +1797,22 @@ Updates stamp a
 durable history marker for applied-detection and are compensated by restoring
 the captured pre-mutation version; closes treat an already-terminal target as
 applied and are likewise compensated by version restore; releases restore the
-prior claim when a later step fails. The journal step identity includes a
+prior claim when a later step fails. A version-restore receipt records the
+storage id the row changed, and rollback restores exactly that item (a target
+already absent when rollback reads it, such as one a peer deleted, is not
+restored, and the step counts as compensated): the
+restore resolves that storage id alone, never another item the store's lookup
+would reach from the same operand (a prefix spelling, a stripped leading `#`,
+a lowercased spelling). A peer write to it after rollback read it is never
+overwritten: it refuses with `transaction_partial_mutation`, or, when it lands
+while the restore waits for the item lock, surfaces as restore's own
+history-changed conflict, which has no code of its own. So a prefix change while the batch runs
+cannot point the rollback at another item. The recorded id may be any id
+the store holds, including an imported one create would not accept for a new
+item; a damaged journal whose recorded id names no single storage file refuses
+rollback with `transaction_journal_invalid` before any path is built from it.
+A receipt recorded before the id was retained restores the row's id as
+rollback resolves it. The journal step identity includes a
 canonical mutation fingerprint, so reusing a transaction id with changed
 payload fails before new work. A stable
 `transactionId` makes interrupted batches resumable across processes and
@@ -1861,7 +1895,7 @@ const result = await commitItemMutations({
     { op: "close", id: "pm-c3d4", reason: "Resolved upstream in Jira" },
   ],
 });
-// result.results is keyed by derived step id: { "1-create-jira-1042": { id, op }, ... }
+// result.results is keyed by outcome key (position, op, target): { "1-create-jira-1042": { id, op, disposition }, ... }
 ```
 
 `commitWorkspaceTransaction` remains the escape hatch for arbitrary domains
@@ -2053,7 +2087,10 @@ Item documents also accept known core camelCase option names, including inside
 `{ item }` wrappers. Exact stored metadata keys win when both spellings appear.
 Records that match nothing carry a `unique` guard that `commitItemMutations`
 re-checks under the writer lock and refuses with `upsert_key_conflict` when a
-concurrent writer created the key value after planning; matched records become
+concurrent writer created the key value after planning (a retried row whose own
+item a peer restored is judged `recovered` before that check, which would find
+the item itself, and a `createConflict: "refuse"` row refuses another writer's
+item at its own id with `transaction_create_conflict` before it); matched records become
 updates carrying a `match` guard checked against the locked target document,
 after acquiring its item lock. It refuses with `upsert_match_changed` when the
 target's key changed in between, including changes made by ordinary item updates.
@@ -2119,6 +2156,31 @@ const preview = await client.previewItemMutations(plan);
 await client.commitItemMutations(plan);
 const receipt = await client.itemTransactions.status("sync-42");
 ```
+
+The client's `previewItemMutations`, `commitItemMutations` and
+`itemTransactions.match` take their options and rows as supplied when called,
+before any await: each declared option is read once (a getter on an options
+class is kept, and a method stays bound to its object), and each plain-data
+row is copied, so a caller that edits or reuses its rows or options while the
+call is pending changes nothing a preview or commit judges or writes from a
+copied row; an object
+two fields share is copied once, as shared, and a null-prototype object keeps
+its null prototype, so the validator judges the shape supplied. `match` alone checks the rows again
+when the call completes, so a copied row whose edit changes its operation,
+target or payload gives `different_rows`, as described below. A row a copy would change (one with accessors,
+non-enumerable or symbol-keyed properties, class instances, a proxy or a
+cycle) is left as supplied, so the batch validator judges the
+row itself, as it does for a direct SDK call. A direct `commitItemMutations` or
+`previewItemMutations` call copies every row before its first await, but the
+client hands such a row on only after its own setup, so an edit to it (or to
+an accessor's backing value) while a client call is pending can reach what it
+judges; fixing those rows at entry is tracked by
+[pm-yp5lim](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-yp5lim.toon). Every refusal arrives as a rejection of the
+returned promise, never a synchronous throw: an option whose read throws
+rejects the call with that error (a thrown value that is not an error arrives
+as an `Error` whose `cause` is that value), so a batch never runs without a control its
+caller declared, and missing options or malformed rows are refused by the
+batch validator.
 
 Preview and status setup use configuration-only source reads, so activation
 does not open optional schema files before preview validates their storage.
@@ -2325,6 +2387,328 @@ every extension hook. The caller's `beforeMutation` guards are the exception
 `dry_run: true` and the same `actor` the commit presents, so a guard denial
 surfaces at preview time. Inside a preview, the guard's `pm_root` and `sdk`
 read the disposable staged tracker. Every other hook kind stays suppressed.
+
+### Item transaction create ownership
+
+Tracked by
+[pm-gh1827](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1827.toon),
+[pm-gh1829](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1829.toon) and
+[pm-gh1828](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/features/pm-gh1828.toon)
+(tracker records excluded from npm). A create opens its item's history stream
+exclusively, and the transaction writes its step marker into that first entry,
+so history names the writer that created an id. The marker is read from that
+entry's message, and an ordinary create can store any message: a create that
+deliberately copies a step's marker (its transaction id and payload-bound step
+id) is indistinguishable from the step's own until creation attribution is
+coordinator-only, tracked by
+[pm-ze28j4](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-ze28j4.toon).
+Every create outcome carries a `disposition`, except in a replay of a batch
+committed before dispositions existed, which returns its stored results
+unchanged. A resume re-inspects every row of the interrupted journal, so each
+create result reports what that call found: a create written before the call,
+by an earlier call or by the interrupted part of the same attempt, reports
+`recovered`, whatever it reported then:
+
+| Disposition | Meaning |
+| --- | --- |
+| `applied` | This attempt created the item. |
+| `reapplied` | This attempt restored the step's own creation after its delete compensation. |
+| `recovered` | The current item's first entry (after any delete that a later create or import replaced) is a create carrying this step's apply marker, written before this call, and the item is live when this call inspects it, or when a peer restored it after inspection: before the re-apply, while the re-apply read its history, or before the row's uniqueness check found it as the key's only holder, judged by the file each holder was read from (a key another item holds keeps `upsert_key_conflict`, even one whose damaged document embeds the step's id). A replacement another writer created or imported after deleting the step's item is that writer's item: `adopted`, or a conflict under `refuse`. The re-apply judges ownership from the same read as the item it finds, so an item a peer created or imported in the meantime is a late occupant, never `recovered` or `adopted`. Both hold only while the replacement's history does not open with a `create` entry carrying a copy of the step's apply marker: one that does is reported `recovered`, at inspection and on a late re-apply, also under `refuse` (see the marker note below). An opening `import` that carries the marker is judged as another writer's item. A resume that finds the step's creation compensated re-applies it and reports `reapplied`. |
+| `adopted` | An existing item that no history ties to the step was accepted (`createConflict: "adopt"`). |
+
+Ownership is judged by that marker: another writer whose item's history opens
+with a `create` entry carrying a copy of the step's apply marker is reported
+`recovered`, and is not refused under `createConflict: "refuse"`. An item whose
+history opens with an `import` carrying the marker proves no such origin.
+
+`createConflict` decides what a create row does with an existing item it did
+not create. `adopt` (the default) accepts it without writing and reports
+`adopted`, except an item that is closed and whose latest close (since any
+delete a later create or import replaced) records this transaction's
+compensation reason (`Compensated: interrupted bulk transaction <id>`), which
+it refuses with `transaction_create_compensated`, as earlier versions did. The
+check reads the recorded close reason, not who closed the item, so another
+writer's close that records the same reason is refused as well; an item
+reopened since that close is adopted. `refuse` stops the batch with `transaction_create_conflict`. An
+occupant found during initial discovery stops it before any row writes. An occupant
+that another writer creates or imports after it (found by the inspection just
+before that row applies, or by the row's create) refuses that row's create
+(under `refuse` with `transaction_create_conflict`, also where the occupant
+first meets strict duplicate detection, the row's key guard, or a re-apply's
+ownership check or restore, or when apply's own resolution of the row finds it,
+as for an imported id create cannot write, and naming the item the row's
+lookup found, as inspection does; a similar item or key holder at another id, and an absent id
+that history reserves, keep their own refusal); the coordinator then rolls
+back the rows the batch already applied, and their history stays. Either way
+the refused row writes nothing: an occupant no earlier row of the attempt
+changed stays byte-identical with its history, one an earlier row wrote is
+rolled back with that row, and the journal ends `compensated` once that
+rollback succeeds. A row whose rollback cannot prove
+the item is still its own (see below) leaves it `compensating`. `previewItemMutations` accepts the same option and
+`createCompensation`, and the CLI and MCP dry runs pass both through, so a dry
+run refuses what the commit's staged ownership and control checks refuse and
+simulates recovering an interrupted journal (an extension write hook, which a
+preview suppresses, can still refuse the commit). A preview does not load the journal's controls: pass the recorded
+`createCompensation` and `createConflict` (from `status().plan`, or for a
+journal without a typed plan from `status().journal.recoveryData`, which the
+`transaction_plan_mismatch` refusal also names), since a preview under others
+refuses with `transaction_plan_mismatch` as the commit would. The simulation runs on the disposable staged
+copy: the workspace journal stays interrupted until a commit resumes it or
+`abandon` retires it. A create row judges the identity create will write:
+its id normalized under the `id_prefix` the batch recorded, not whatever the
+raw id resolves to (an unfinished journal recorded before the prefix was
+retained resolves its rows as the version that wrote it did, described
+below), and the dry run reports the record at exactly that storage id (the
+one inspection judged, or the one the row wrote). Any other row's record is read at
+the storage id its own id resolved to when it applied, so a later row that
+writes another spelling of the same id does not change which item it reports. A row
+id that create refuses before normalizing (empty, a bare `#` shorthand, or a
+placeholder token such as `none`) names no identity, so the row reaches create and gets its usage
+refusal; an id the store can hold but create would not accept for a new item,
+such as an imported dotted id, still names the item stored there. Such a row can
+only adopt or refuse, so it judges the first spelling in the store's lookup
+order (as written, canonical, normalized) that holds a live item, the item
+`get` of the row id reaches (`legacy.1.2` imported without the prefix, named
+`legacy.1.2` or `LEGACY.1.2`), and judges the item that choice read. Only when none does are the spellings' histories read: one that outlived
+its item refuses as `transaction_create_reserved`, and with nothing at any
+spelling the row reaches create's usage refusal. An item
+whose history ends in its deletion while the store holds it (a write stopped
+before its history append) is refused with `transaction_partial_mutation`
+whoever created it, after a second read. When
+another writer creates and deletes the id between inspection and the create,
+the row refuses with `transaction_create_reserved` under either policy.
+Inspection reads items as `get` does, so in a tracker without its settings file
+a row refuses with `tracker_not_initialized` instead of adopting or rolling back
+the files left there.
+
+The journal records `createConflict`, `createCompensation` and the workspace
+`id_prefix` with its rows. Resuming, compensating or replaying a journal under
+other controls refuses with `transaction_plan_mismatch` before any write; its
+`details` name the `recorded` and `supplied` controls. A changed `id_prefix`
+(spellings that normalize alike, such as `pm-` and `PM`, are the same prefix)
+refuses with the same code and `details` naming the `recorded` and `current`
+prefix when an unfinished journal resumes, whatever its rows, since a create,
+update or close row's id can name another item under another prefix. A journal
+recorded before the prefix was retained has no prefix to compare, so it
+resumes under the current prefix: do not rely on this check to protect such a
+resume. The check also refuses a create write that runs after the prefix
+changed while the batch runs, when the change lands before the check reads the
+settings. The check and the create read the settings separately, so a change
+landing between those reads goes unseen and the create uses the new prefix,
+the race of a settings write against a single store write tracked by
+[pm-kl19](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-kl19.toon).
+The batch's other rows are not rechecked. A committed journal replays its
+stored results under any prefix, since a replay resolves no id. Abandoning locates
+created items under the recorded prefix, so an interrupted batch can still be
+rolled back after a prefix change. The writer records the prefix in its
+normalized spelling; a journal holding any other recorded spelling (an empty
+string would normalize to `pm-`) is damaged, so it has no `plan`, a resume
+refuses with `transaction_plan_mismatch` and `abandon` refuses with
+`transaction_recovery_plan_missing`. Step ids name only the rows, so without
+this check a retry that omits `createConflict: "refuse"` would adopt the items
+the strict batch refuses. A journal recorded without item recovery data keeps
+resuming by its step ids. A journal that records `createCompensation` but no
+`createConflict` reads as `adopt`, so a retry under `createConflict: "refuse"`
+refuses with `transaction_plan_mismatch` before any write. A committed journal
+cannot be abandoned, so that refusal offers only a replay under the recorded
+controls. One recorded before the prefix was retained
+resolves each create row as the pm version that wrote it located items: the
+row's exact spelling as written, then its canonical id under the current
+prefix, then its normalized spelling, skipping a spelling that names no single
+storage file. The
+stream the step's own create opened wins, then the first candidate in that
+order that holds a live item (which that version recovered or adopted) or an
+unreadable stream, then the canonical id. Each candidate is read on its own, so
+an unreadable stream refuses unless another candidate proves the step's own
+create; a live item at a later spelling does not outrank it, since that version
+reached the earlier spelling first. Only such a journal reads the stream at a
+row's exact spelling for an id create can write. A fresh batch, a batch
+recorded with its prefix, and the retry of a compensated attempt read only the
+canonical id, apart from a row whose canonical id create refuses (above). Only
+a call that finds the journal already compensated may supply other controls:
+its retry starts afresh under the current controls and prefix. A call that
+finds the rollback still pending must supply the recorded controls, which
+decide how the rollback retires created items, and the attempt it starts after
+finishing that rollback (including a legacy journal's) runs under them and the
+current prefix.
+Custom adapters get the same check through
+`commitWorkspaceTransaction`'s `assertRecordedRecoveryData(recorded, journal)`,
+which runs under the coordinator lock for every journal except a compensated
+attempt and a retired one (an abandoned journal, or one whose abandonment
+began, refuses with `transaction_abandoned` before the check runs), receives a detached copy of the recorded data and the journal's
+`status`, and may be async. It is a commit option only: `abandonWorkspaceTransaction`
+and `itemTransactions.abandon` do not accept it, since abandoning compensates
+the recorded plan whatever controls a caller holds.
+
+Ownership is decided only from positive proof, judged on the item the id holds
+now: a `create` or `import` that follows a `delete` starts a new item at the
+same id, while a `restore` continues the item it restores. So another writer's
+replacement of the step's deleted item is not `recovered`, and rollback
+leaves it alone, unless the replacement's create copies the step's apply
+marker, which ownership judged by that marker cannot tell apart. A started create whose id
+another writer took is left alone during rollback only when that item opens
+with the other writer's `create` or an `import` of a new item, carries no entry of this step, and ends in
+the state the item holds; a stream that opens with anything else proves no
+origin, and the rollback fails closed with `transaction_partial_mutation`. A
+journal recorded before the prefix was retained does not take this exemption:
+its row resolves under the current prefix, so another writer's item there does
+not show that the started create wrote nothing (it may have created its item
+under the earlier prefix). Its rollback of a started create whose item carries
+no marker of the step fails closed as earlier versions did, unless
+`createCompensation: "close"` finds that item already closed in the state its
+history records, which every rollback leaves as it is. The
+same refusal applies, during rollback and when a create row inspects its own
+item, whenever history does not record the item's state: the item differs from
+the newest entry's state, or an entry starts from a state its predecessor did
+not produce, which is what a later write leaves after a store write that landed
+without its history event. Inspection judges another writer's item as it
+stands: `adopt` accepts it and `refuse` refuses it as a conflict, whatever state
+its history records, unless that history records it deleted while the store
+holds it, which refuses with `transaction_partial_mutation` under either policy. The canonical history verifier
+judges both, so entries recorded under another hash algorithm or item-hash
+epoch still chain. It checks the first entry against the empty document, so an
+`import` that rewrote a live document proves no origin. A create row whose id
+create can write reads the item stored under exactly its identity, the
+canonical id create writes; another item that answers to a fallback spelling
+of that id, live or deleted, does not stand in for it, except in an unfinished
+journal recorded before the prefix was retained, which resolves its rows as
+the version that wrote it did (described above). This is a change from
+earlier pm versions, which adopted the item `get` of the row id reached: an
+item stored under another spelling of the row id (imported without the
+prefix, such as `alpha` where create writes `pm-alpha`, or created under an
+earlier prefix) is no longer adopted or refused, and the row creates the
+canonical id beside it. Address such an item with an update or finalize row,
+which still resolves the row id as `get` does. A row whose id create cannot write (an imported dotted id) judges the
+first spelling that holds a live item, as described above, before any
+spelling's history. Such an item is never reported
+`recovered` and never treated as already rolled back, closed or not.
+Inspection and rollback read history and item without the item lock, so they
+judge a second read before refusing a pair that an ordinary write landing in
+between made disagree. Every rollback and re-apply write is checked under the item lock
+against the proven state at the proven id. A version restore (an update, close
+or finalize rollback, or a create's re-apply) resolves exactly the proven
+storage id: an update, close or finalize receipt records the storage id the
+store's lookup resolved, which keys the item's history, not the embedded id
+its document projects. Inspection reads the target and its storage id from
+one lookup, looks for the row's applied marker in that same stream, and a
+finalization writes exactly that storage id, never another item a fallback
+spelling of it names (a stripped leading `#`), as an update, close or release
+row's write reaches the item its own lookup reaches; a finalize target that is
+gone by apply is looked up by its row id, which gives the store's refusal. A target the lookup does
+not locate is absent, with `get`'s refusal for a malformed operand; the operand
+is never probed as a file name, and one the lookup resolves through directory
+parts is refused as an invalid item id before any history read. Where the embedded id names that same file (a case
+alias of the row's spelling on a case-insensitive filesystem), the receipt
+records the embedded id, which restore accepts. Restore refuses a document
+whose embedded id names another file, so such a rollback stays `compensating`
+instead of skipping the restore. A create rollback's delete or close that the store resolves to
+the spelling the current prefix gives a vanished id refuses with
+`transaction_partial_mutation` instead of reaching a different item.
+
+After a delete compensation the id's history stays as a tombstone, so a plain
+create can never reuse it. An exact retry re-applies the create instead: when
+the id's history opens with the step's own create, every entry carries this
+transaction's marker prefix (`bulk-item-transaction <transactionId> `) in its
+message or step context, and the newest entry is the step's compensation
+delete, the
+step restores the version its create produced under the same apply marker,
+appending history and removing nothing. The prefix is a text match, not
+attribution: a write whose message copies it passes, and only that delete is
+checked for attribution. That delete must carry the
+`transaction_compensation` attribution only a coordinator-owned compensation
+writes, so an ordinary delete that repeats the marker text does not qualify.
+The locked restore rechecks the exact history bytes, so a writer that lands in
+between refuses the re-apply. An item that is live while its history still
+ends in that delete is a re-apply interrupted between its item write and its
+history append: neither resuming nor abandoning reports it recovered or
+compensated. Abandoning refuses with `transaction_partial_mutation`. Resuming
+rejects with an `AggregateError` that has no code of its own; its `errors`
+hold the inspection's and the rollback's `transaction_partial_mutation`
+refusals. Any
+other absent id with history that inspection finds refuses before any row
+writes with `transaction_create_reserved`; one that appears after inspection
+refuses at that row's create, after earlier rows may have written, and
+rollback then attempts to compensate them: when rollback fails, the journal
+stays `compensating` and the call rejects with an `AggregateError` whose
+`errors` hold this refusal and the rollback failure. Either way its `details` carry `disposition:
+"successor_id_required"` and `created_by_step`, and its next steps name
+supersession under a new transaction id with a successor item id. A plan
+with two create rows for the same id re-applies only through the first: an
+exact retry after a delete compensation refuses with
+`transaction_create_reserved` before any write, and supersession recovers it
+(tracked by
+[pm-652164](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-652164.toon)).
+
+### Typed replay plan and compensation attribution
+
+`status()` returns `plan` beside the journal when it can represent the
+journal's rows (it is optional: check it before reading its controls; the
+journals without one are listed below): a versioned
+(`kind: "item-mutations"`, `version: 1`) view of the retained controls
+(`createCompensation`, `createConflict`, and `idPrefix` when the journal
+recorded one; a journal recorded before `createConflict` was retained reads as
+`adopt`) and rows. Each row carries its `index`, opaque `stepId`, `outcomeKey`, the
+journaled `mutation`, and its `state` (`pending`, `started` or `completed`;
+every row is `pending` after a rollback). Rows passed the batch validator a
+commit runs, and each create and update row carries an options object; option
+values are judged by each operation when it applies, as on a fresh commit, so
+an ill-typed value a JavaScript caller journaled reads back as recorded. A
+journal without supported item recovery data (written by another adapter, or before item recovery data
+existed), one whose rows no longer reproduce the journaled step ids, one
+with a row the plan does not represent (such as an update row without an
+options object, which a JavaScript caller can journal), or one that records a
+prefix in other than its normalized spelling, has no `plan`, and `match`
+returns `no_plan` for it.
+
+A source that returns the same rows in another order on a retry would
+otherwise be refused with `transaction_plan_mismatch`.
+`client.itemTransactions.match(id, mutations)` (or
+`matchItemTransactionPlan(status, mutations)` with a status read by
+`readItemTransaction`)
+compares a candidate with the retained plan by operation, target and payload
+(judged against the journal's recorded step ids, which a commit enforces, as
+the status was read, so editing or reordering its `plan.rows` or
+`journal.stepIds` changes no match; a status built elsewhere is judged by the
+step ids it carries)
+and returns `exact` or `reordered` with the candidate's own rows in the
+recorded order, ready to commit under the same id, or `mismatch` with
+`different_rows` or `no_plan`. A non-empty candidate is validated like a
+batch first, so an invalid one (two creates with the same uniqueness key, say)
+refuses with the validator's error, also against a journal without a plan:
+for a non-empty candidate, `no_plan` and `different_rows` mean it passed
+validation. An empty candidate is not validated: it returns `no_plan` without
+a plan and `different_rows` with one. The client's `match` judges the rows as
+supplied when called, and returns them only if they still match when the
+call completes, extension teardown included; a copied row whose edit changes
+its operation, target or payload gives `different_rows` (a row left as
+supplied, such as a class instance, is read by both checks, so an edit during
+the read can be judged):
+
+```ts
+// One read supplies both the recorded controls and the row match.
+const status = await client.itemTransactions.status("sync-42");
+const match = matchItemTransactionPlan(status, refetched);
+// An abandoned journal, or one whose retirement began, keeps its plan but never commits again.
+const retired = status?.journal.status === "abandoned" || status?.journal.abandonment !== undefined;
+if (match.kind !== "mismatch" && status?.plan !== undefined && !retired) {
+  const { createCompensation, createConflict } = status.plan;
+  await client.commitItemMutations({ transactionId: "sync-42", mutations: match.mutations, createCompensation, createConflict });
+}
+```
+
+Pass the recorded controls with the matched rows: a resume under other
+controls refuses with `transaction_plan_mismatch`. A retired journal refuses
+with `transaction_abandoned`, so commit its rows under a new transaction id.
+
+Every write an owned compensation makes (the create's close or delete, and an
+update's restore bound to the history its receipt recorded) records
+`context.transaction_compensation` with the
+`transaction_id`, `step_id` and the guard or policy refusals it `overridden`
+(an empty list when none). An ordinary write under the same id never carries
+it, so a consumer tells an SDK compensation from a local deletion by this
+structure, not by the history message. An update receipt written before
+receipts recorded `target_history_hash` restores without that attribution;
+only its compensation marker in the history message identifies that restore.
 
 ### Actor-aware mutation guards
 

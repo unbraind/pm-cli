@@ -1,14 +1,17 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   WorkspaceTransactionInterruptedError,
   commitWorkspaceTransaction,
+  type CommitWorkspaceTransactionOptions,
   type WorkspaceTransactionJsonValue,
   type WorkspaceTransactionStep,
   type WorkspaceTransactionStepState,
 } from "../../../src/sdk/workspace-transaction.js";
+import { createExtensionCommandSdk } from "../../../src/sdk/extension-command-context.js";
+import { PmClient } from "../../../src/sdk/runtime.js";
 
 interface TestStepState {
   state: WorkspaceTransactionStepState;
@@ -42,6 +45,234 @@ function createTestStep(
 }
 
 describe("workspace SDK transactions", () => {
+  it("awaits an async recorded recovery-data check and hands it a detached copy", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    const journal = path.join(pmRoot, "transactions", "sdk", "recorded-check.json");
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      const recoveryData = { kind: "fixture", rows: [3, 1, 2] };
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "recorded-check", author: "agent", recoveryData, steps: [createTestStep("one", state, [])], onTransition: ({ transition }) => {
+        if (transition === "prepared") throw new WorkspaceTransactionInterruptedError("crash");
+      } })).rejects.toThrow("crash");
+      const interrupted = await readFile(journal, "utf8");
+      // Each retry supplies other recovery data: the check judges the journal's retained data, never the retry's input.
+      const retryData = { kind: "fixture", rows: [9] };
+      const judged: unknown[] = [];
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "recorded-check", author: "agent", recoveryData: retryData, steps: [createTestStep("one", state, [])],
+        assertRecordedRecoveryData: async (recorded) => { judged.push(structuredClone(recorded)); await Promise.resolve(); throw new Error("Recorded controls differ"); } })).rejects.toThrow("Recorded controls differ");
+      expect(state.value).toBe(0);
+      expect(await readFile(journal, "utf8")).toBe(interrupted);
+      const committed = await commitWorkspaceTransaction({ pmRoot, transactionId: "recorded-check", author: "agent", recoveryData: retryData, steps: [createTestStep("one", state, [])],
+        assertRecordedRecoveryData: (recorded) => { judged.push(structuredClone(recorded)); ((recorded as { rows: number[] }).rows).sort(); } });
+      expect(judged).toEqual([recoveryData, recoveryData]);
+      expect(committed.status).toBe("committed");
+      expect(JSON.parse(await readFile(journal, "utf8")).recoveryData).toEqual({ kind: "fixture", rows: [3, 1, 2] });
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
+  it("runs a recorded recovery-data check that an adapter class declares as a method", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "class-check", author: "agent", recoveryData: { kind: "fixture" }, steps: [createTestStep("one", state, [])], onTransition: ({ transition }) => {
+        if (transition === "prepared") throw new WorkspaceTransactionInterruptedError("crash");
+      } })).rejects.toThrow("crash");
+      class AdapterOptions {
+        readonly pmRoot = pmRoot;
+        readonly transactionId = "class-check";
+        readonly author = "agent";
+        readonly steps = [createTestStep("one", state, [])];
+        readonly refusal = "Recorded controls differ";
+        // A prototype method, which an object spread of the options would not copy; it reads its own instance.
+        assertRecordedRecoveryData(): void { throw new Error(this.refusal); }
+      }
+      await expect(commitWorkspaceTransaction(new AdapterOptions())).rejects.toThrow("Recorded controls differ");
+      expect(state.value).toBe(0);
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
+  it("keeps an adapter class's recorded check and observer when an extension commits through the injected SDK", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      // An interrupted attempt leaves a prepared journal, whose recorded data the resume's check judges.
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "extension-class-check", author: "agent", recoveryData: { kind: "fixture" }, steps: [createTestStep("one", state, [])], onTransition: ({ transition }) => {
+        if (transition === "prepared") throw new WorkspaceTransactionInterruptedError("crash");
+      } })).rejects.toThrow("crash");
+      class AdapterOptions {
+        readonly transactionId = "extension-class-check";
+        readonly author = "agent";
+        readonly steps = [createTestStep("one", state, [])];
+        readonly lockTtlSeconds = 30;
+        readonly lockWaitMs = 1000;
+        readonly seen: string[] = [];
+        refusal: string | undefined = "Recorded controls differ";
+        // Prototype methods, which a spread of the options would drop; each reads its own instance.
+        assertRecordedRecoveryData(): void { if (this.refusal !== undefined) throw new Error(this.refusal); }
+        onTransition({ transition }: { transition: string }): void { this.seen.push(transition); }
+      }
+      const adapter = new AdapterOptions();
+      const sdk = createExtensionCommandSdk(pmRoot, new PmClient({ pmRoot, noExtensions: true }));
+      await expect(sdk.commitWorkspaceTransaction(adapter)).rejects.toThrow("Recorded controls differ");
+      expect(state.value).toBe(0);
+      adapter.refusal = undefined;
+      await expect(sdk.commitWorkspaceTransaction(adapter)).resolves.toMatchObject({ status: "committed" });
+      expect(state.value).toBe(1);
+      expect(adapter.seen).toContain("committed");
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
+  it("reads an extension's recorded check once, so an accessor cannot withdraw it after it was judged", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "extension-accessor", author: "agent", recoveryData: { kind: "fixture" }, steps: [createTestStep("one", state, [])], onTransition: ({ transition }) => {
+        if (transition === "prepared") throw new WorkspaceTransactionInterruptedError("crash");
+      } })).rejects.toThrow("crash");
+      const journal = path.join(pmRoot, "transactions", "sdk", "extension-accessor.json");
+      const interrupted = await readFile(journal, "utf8");
+      let reads = 0;
+      const options = { transactionId: "extension-accessor", author: "agent", steps: [createTestStep("one", state, [])] };
+      // An own enumerable accessor that offers a refusing check on its first read only.
+      Object.defineProperty(options, "assertRecordedRecoveryData", { enumerable: true, get: () => {
+        reads += 1;
+        return reads === 1 ? () => { throw new Error("Recorded controls differ"); } : undefined;
+      } });
+      const sdk = createExtensionCommandSdk(pmRoot, new PmClient({ pmRoot, noExtensions: true }));
+      await expect(sdk.commitWorkspaceTransaction(options)).rejects.toThrow("Recorded controls differ");
+      expect(reads).toBe(1);
+      expect(state.value).toBe(0);
+      expect(await readFile(journal, "utf8")).toBe(interrupted);
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
+  it("rejects the injected SDK's returned promise when reading an extension's transaction option throws", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      class AdapterOptions {
+        readonly transactionId = "extension-unreadable";
+        readonly author = "agent";
+        readonly steps = [createTestStep("one", state, [])];
+        get lockTtlSeconds(): number { throw new Error("TTL unavailable"); }
+      }
+      const sdk = createExtensionCommandSdk(pmRoot, new PmClient({ pmRoot, noExtensions: true }));
+      let call: Promise<unknown> | undefined;
+      expect(() => { call = sdk.commitWorkspaceTransaction(new AdapterOptions()); }).not.toThrow();
+      await expect(call).rejects.toThrow("TTL unavailable");
+      expect(state.value).toBe(0);
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
+  it("replays a committed journal whose recovery data is nested too deeply to clone", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      await commitWorkspaceTransaction({ pmRoot, transactionId: "deep-replay", author: "agent", recoveryData: { kind: "fixture", none: null, deep: "DEEP" }, steps: [createTestStep("one", state, [])] });
+      // Valid JSON that structuredClone refuses (RangeError), written as text since JSON.stringify cannot write it on every Node.
+      const journalFile = path.join(pmRoot, "transactions", "sdk", "deep-replay.json");
+      await writeFile(journalFile, (await readFile(journalFile, "utf8")).replace('"DEEP"', `${"[".repeat(6000)}0${"]".repeat(6000)}`));
+      const seen: unknown[] = [];
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "deep-replay", author: "agent", steps: [createTestStep("one", state, [])], assertRecordedRecoveryData: (recorded) => {
+        const { kind, none, deep } = recorded as { kind: string; none: null; deep: unknown };
+        // Walk the whole subtree iteratively: a copy that dropped or truncated it would not reach the terminal 0.
+        let depth = 0;
+        let node = deep;
+        while (Array.isArray(node) && node.length === 1) { node = node[0]; depth += 1; }
+        seen.push(kind, none, depth, node);
+      } })).resolves.toMatchObject({ status: "committed", recovered: true });
+      expect(seen).toEqual(["fixture", null, 6000, 0]);
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
+  it("waits for an async recorded check before a committed replay returns, and rejects with its refusal", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      await commitWorkspaceTransaction({ pmRoot, transactionId: "async-committed", author: "agent", recoveryData: { kind: "fixture" }, steps: [createTestStep("one", state, [])] });
+      let refuse: (error: Error) => void = () => undefined;
+      let checking = false;
+      const replay = commitWorkspaceTransaction({ pmRoot, transactionId: "async-committed", author: "agent", steps: [createTestStep("one", state, [])], assertRecordedRecoveryData: () => {
+        checking = true;
+        return new Promise<void>((_resolve, reject) => { refuse = reject; });
+      } });
+      let settled = false;
+      void replay.then(() => { settled = true; }, () => { settled = true; });
+      await vi.waitFor(() => { expect(checking).toBe(true); });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(settled).toBe(false);
+      refuse(new Error("Recorded controls differ"));
+      await expect(replay).rejects.toThrow("Recorded controls differ");
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
+  it("reads each option once and keeps an observer an adapter class declares as a method", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "read-once", author: "agent", recoveryData: { kind: "fixture" }, steps: [createTestStep("one", state, [])], onTransition: ({ transition }) => {
+        if (transition === "prepared") throw new WorkspaceTransactionInterruptedError("crash");
+      } })).rejects.toThrow("crash");
+      let reads = 0;
+      const seen: string[] = [];
+      class AdapterOptions {
+        readonly pmRoot = pmRoot;
+        readonly transactionId = "read-once";
+        readonly author = "agent";
+        readonly steps = [createTestStep("one", state, [])];
+        constructor() {
+          // An own enumerable getter, which an options spread reads again: its second read throws.
+          Object.defineProperty(this, "assertRecordedRecoveryData", { enumerable: true, get: () => {
+            reads += 1;
+            if (reads > 1) throw new Error("Check read twice");
+            return () => undefined;
+          } });
+        }
+
+        // A prototype method, which an options spread would not copy.
+        onTransition({ transition }: { transition: string }): void { seen.push(transition); }
+      }
+      await expect(commitWorkspaceTransaction(new AdapterOptions() as unknown as CommitWorkspaceTransactionOptions)).resolves.toMatchObject({ status: "committed", recovered: true });
+      expect(reads).toBe(1);
+      expect(seen).toContain("committed");
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
+  it("calls an observer and a recorded check that carry their own bind property", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "bind-property", author: "agent", recoveryData: { kind: "fixture" }, steps: [createTestStep("one", state, [])], onTransition: ({ transition }) => {
+        if (transition === "prepared") throw new WorkspaceTransactionInterruptedError("crash");
+      } })).rejects.toThrow("crash");
+      const seen: string[] = [];
+      const onTransition = Object.assign(({ transition }: { transition: string }): void => { seen.push(transition); }, { bind: "metadata" });
+      const assertRecordedRecoveryData = Object.assign((): void => { seen.push("checked"); }, { bind: "metadata" });
+      // Binding reads nothing from the callbacks, not even the name and length Function.prototype.bind reads.
+      Object.defineProperty(onTransition, "name", { get: () => { throw new Error("name read"); } });
+      Object.defineProperty(assertRecordedRecoveryData, "name", { get: () => { throw new Error("name read"); } });
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "bind-property", author: "agent", steps: [createTestStep("one", state, [])], onTransition, assertRecordedRecoveryData }))
+        .resolves.toMatchObject({ status: "committed", recovered: true });
+      expect(seen).toContain("checked");
+      expect(seen).toContain("committed");
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
+  it("treats a null observer and a null recorded check as absent, as an optional call does", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const state: TestStepState = { state: "pending", value: 0 };
+      const absent = { onTransition: null, assertRecordedRecoveryData: null } as unknown as { onTransition?: undefined; assertRecordedRecoveryData?: undefined };
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "null-callbacks", author: "agent", steps: [createTestStep("one", state, [])], ...absent }))
+        .resolves.toMatchObject({ status: "committed" });
+      expect(state.value).toBe(1);
+      // A replay is where the recorded check runs: a null one must still be skipped rather than called.
+      await expect(commitWorkspaceTransaction({ pmRoot, transactionId: "null-callbacks", author: "agent", steps: [createTestStep("one", state, [])], ...absent }))
+        .resolves.toMatchObject({ status: "committed", recovered: true });
+      expect(state.value).toBe(1);
+    } finally { await rm(pmRoot, { recursive: true, force: true }); }
+  });
+
   it("compensates a started partial effect even while inspection still reports pending", async () => {
     const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
     let value = "original";

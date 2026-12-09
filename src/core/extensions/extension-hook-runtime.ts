@@ -4,6 +4,7 @@
  * Implements extension runtime contracts and governance for Extension Hook Runtime.
  */
 import { unicodeSafePrefix } from "../shared/text-normalization.js";
+import { outsideExactItemLookup } from "../store/exact-item-lookup-scope.js";
 import { cloneMutationActor } from "./mutation-actor-snapshot.js";
 import {
   cloneCommandOptionsSnapshot,
@@ -60,7 +61,11 @@ async function executeRegisteredHooks<TContext>(
   const warnings: string[] = [];
   for (const entry of entries) {
     try {
-      await entry.run(cloneContextSnapshot(context));
+      // A hook observes a read or write; its own lookups, and any its returned value runs when awaited, resolve as
+      // they do outside any exact write scope.
+      await outsideExactItemLookup(async () => {
+        await entry.run(cloneContextSnapshot(context));
+      });
     } catch {
       warnings.push(
         `extension_hook_failed:${entry.layer}:${entry.name}:${hookName}`,
@@ -155,78 +160,111 @@ export async function runBeforeMutationHooks(
 ): Promise<MutationGuardOverride[]> {
   const overrides: MutationGuardOverride[] = [];
   for (const entry of hooks.beforeMutation ?? []) {
+    // This evaluation's own slot: a rollback's code is read where the refusal is classified, outside the exact scope
+    // (a code getter is guard code), and a refusal shared by concurrent evaluations cannot overwrite another's code.
+    const refusal = { code: "extension_mutation_guard_failed" };
     try {
-      await evaluateMutationGuard(entry, context);
+      await evaluateMutationGuard(entry, context, refusal);
     } catch (error: unknown) {
       if (context.compensation === undefined) throw error;
-      overrides.push({ guard: `${entry.layer}:${entry.name}`, code: (error as PmCliError).code ?? "extension_mutation_guard_failed" });
+      overrides.push({ guard: `${entry.layer}:${entry.name}`, code: refusal.code });
     }
   }
   return overrides;
+}
+
+/** Whether a guard threw a typed refusal; a value whose prototype cannot be read (a revoked proxy) is not one. */
+function isTypedGuardRefusal(error: unknown): error is PmCliError {
+  try {
+    return error instanceof PmCliError;
+  } catch {
+    return false;
+  }
+}
+
+/** The code a rollback records for a refusal; a code a getter fails to give, or gives as a non-string, is a failure. */
+function readGuardRefusalCode(refusal: PmCliError): string {
+  try {
+    const code: unknown = refusal.code;
+    return typeof code === "string" ? code : "extension_mutation_guard_failed";
+  } catch {
+    return "extension_mutation_guard_failed";
+  }
 }
 
 /** Evaluate one guard, throwing its denial, failure or timeout as a typed refusal. */
 async function evaluateMutationGuard(
   entry: RegisteredExtensionHook<BeforeMutationHook>,
   context: BeforeMutationHookContext,
+  refusal: { code: string },
 ): Promise<void> {
-  let decision;
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
   try {
-    const guardPromise = Promise.resolve().then(() =>
-      entry.run({
-        pm_root: context.pm_root,
-        operation: context.operation,
-        before:
-          context.before === null
-            ? null
-            : cloneContextSnapshot(context.before),
-        after:
-          context.after === null
-            ? null
-            : cloneContextSnapshot(context.after),
-        changed_fields: [...context.changed_fields],
-        actor: cloneMutationActor(context.actor),
-        dry_run: context.dry_run,
-        ...(context.compensation === undefined ? {} : { compensation: Object.freeze({ transaction_id: context.compensation.transaction_id, step_id: context.compensation.step_id }) }),
-        sdk: context.sdk,
-      }),
-    );
-    guardPromise.catch(() => {});
-    decision = await Promise.race([
-      guardPromise,
-      new Promise<never>((_, reject) => {
-        timeoutHandle = setTimeout(() => {
-          reject(
-            new PmCliError(
-              `Extension mutation guard ${entry.name} timed out before ${context.operation}.`,
-              EXIT_CODE.CONFLICT,
-              {
-                code: "extension_mutation_guard_timed_out",
-                reason: `${entry.layer}:${entry.name}`,
-                nextSteps: [
-                  "Fix or disable the stalled extension guard, then retry the mutation.",
-                ],
-              },
-            ),
-          );
-        }, DEFAULT_MUTATION_GUARD_TIMEOUT_MS);
-        timeoutHandle.unref?.();
-      }),
-    ]);
-    // Reading the decision runs guard code too (an accessor can throw anything), so it is normalized with the call.
-    enforceMutationGuardDecision(decision, entry, context.operation);
-  } catch (error: unknown) {
-    if (error instanceof PmCliError) throw error;
-    throw new PmCliError(
-      `Extension mutation guard ${entry.name} failed before ${context.operation}.`,
-      EXIT_CODE.CONFLICT,
-      {
-        code: "extension_mutation_guard_failed",
-        reason: `${entry.layer}:${entry.name}`,
-        nextSteps: ["Fix or disable the failing extension guard, then retry the mutation."],
-      },
-    );
+    // Every piece of guard code runs outside any exact write scope, as its SDK reads already do: the call, the
+    // returned value's adoption, the decision's accessors and the classification of a rejection (a proxied error's
+    // prototype trap is guard code too).
+    await outsideExactItemLookup(async () => {
+      try {
+        const guardPromise = Promise.resolve().then(() =>
+          entry.run({
+            pm_root: context.pm_root,
+            operation: context.operation,
+            before:
+              context.before === null
+                ? null
+                : cloneContextSnapshot(context.before),
+            after:
+              context.after === null
+                ? null
+                : cloneContextSnapshot(context.after),
+            changed_fields: [...context.changed_fields],
+            actor: cloneMutationActor(context.actor),
+            dry_run: context.dry_run,
+            ...(context.compensation === undefined ? {} : { compensation: Object.freeze({ transaction_id: context.compensation.transaction_id, step_id: context.compensation.step_id }) }),
+            sdk: context.sdk,
+          }),
+        );
+        guardPromise.catch(() => {});
+        const decision = await Promise.race([
+          guardPromise,
+          new Promise<never>((_, reject) => {
+            timeoutHandle = setTimeout(() => {
+              reject(
+                new PmCliError(
+                  `Extension mutation guard ${entry.name} timed out before ${context.operation}.`,
+                  EXIT_CODE.CONFLICT,
+                  {
+                    code: "extension_mutation_guard_timed_out",
+                    reason: `${entry.layer}:${entry.name}`,
+                    nextSteps: [
+                      "Fix or disable the stalled extension guard, then retry the mutation.",
+                    ],
+                  },
+                ),
+              );
+            }, DEFAULT_MUTATION_GUARD_TIMEOUT_MS);
+            timeoutHandle.unref?.();
+          }),
+        ]);
+        // Reading the decision runs guard code too (an accessor can throw anything), so it is normalized with the call.
+        enforceMutationGuardDecision(decision, entry, context.operation);
+      } catch (error: unknown) {
+        if (isTypedGuardRefusal(error)) {
+          // Only a rollback records the code, so an ordinary denial reaches its caller without a read of it here.
+          if (context.compensation !== undefined) refusal.code = readGuardRefusalCode(error);
+          throw error;
+        }
+        throw new PmCliError(
+          `Extension mutation guard ${entry.name} failed before ${context.operation}.`,
+          EXIT_CODE.CONFLICT,
+          {
+            code: "extension_mutation_guard_failed",
+            reason: `${entry.layer}:${entry.name}`,
+            nextSteps: ["Fix or disable the failing extension guard, then retry the mutation."],
+          },
+        );
+      }
+    });
   } finally {
     clearTimeout(timeoutHandle as ReturnType<typeof setTimeout>);
   }

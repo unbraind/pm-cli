@@ -1,0 +1,21 @@
+id: pm-1i6tqz
+title: "The canonical serializer drops an own __proto__ key, so hashes and batch step ids cannot tell apart values that differ only inside one"
+description: "The shared canonical serializer copies each plain object's keys onto a fresh object by assignment. An own __proto__ key (JSON.parse keeps one) therefore sets the copy's prototype instead of a property, and the serialized text drops it: {\"tenant\":{\"__proto__\":{\"t\":\"a\"}}} and the same value with \"b\" both serialize as {\"tenant\":{}}. Every reader of that text inherits the collision. Item-batch step ids fingerprint the row with it, so a create row whose unique.value differs only inside such a key derives the recorded step id and matches the interrupted plan exactly, and the history entry and item-document hashes digest the same text. A fix must keep existing hashes verifiable: a stream written before it may hold a document whose digest omitted such a key, so the canonical form needs a new hash epoch (or an equivalent version gate) rather than an in-place change. Whether any stored item document can carry such a key today is the first thing to establish. Found by the Codex review of PR 1831, where the batch-row case was recorded on the row input policy owner."
+type: Issue
+status: open
+priority: 2
+tags[4]: "area:core",hardening,integrity,serialization
+created_at: "2026-12-08T08:05:09.665Z"
+updated_at: "2026-12-08T08:46:55.179Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "The canonical serializer keeps an own __proto__ key as an ordinary key at every depth, so two values that differ only inside one never serialize alike; History entries and item documents written before the change still verify through a hash epoch or an equivalent version gate, and the gate is documented; Item-batch step ids derived before the change stay readable, so a journal interrupted before the change still resumes; A property test over parsed JSON with own __proto__, constructor and prototype keys proves the serializer keeps them and that differing values never share a digest"
+parent: pm-doxj
+risk: medium
+confidence: high
+expected_result: "Two values that differ only inside an own __proto__ key serialize, hash and fingerprint differently, while every history stream and step id written before the change still verifies and resumes."
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1828,discovered_from,"2026-12-08T08:05:09.665Z","harness:claude-code","cli:create:dep",detected
+  pm-yp5lim,related,"2026-12-08T08:05:09.665Z","harness:claude-code","cli:create:dep",detected
+  pm-eqlsg9,related,"2026-12-08T08:46:54.927Z","harness:claude-code","cli:update:dep",detected
+body: ""

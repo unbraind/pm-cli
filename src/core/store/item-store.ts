@@ -8,6 +8,7 @@ import { buildDeletedItemError } from "../history/tombstone.js";
 import { normalizeHistoryOperationForWrite } from "../history/operation-contract.js";
 import { enforceWorkflowMutation } from "../policy/workflow-policy-store.js";
 import { recordItemMetadataEnumeration } from "./item-metadata-read-work.js";
+import { isExactItemLookup, outsideExactItemLookup, runWithExactItemLookup } from "./exact-item-lookup-scope.js";
 import { advanceItemMutationPreconditions, assertItemMutationPreconditions, itemMutationPreconditionHistoryContext, transactionCompensationHistoryContext } from "./item-mutation-precondition.js";
 import { checkpointMutationHistoryContext } from "../checkpoint/mutation-context.js";
 import path from "node:path";
@@ -138,6 +139,7 @@ export async function locateItem(
   preferredFormat?: ItemFormat,
   typeToFolder: Record<string, string> = TYPE_TO_FOLDER,
 ): Promise<LocatedItem | null> {
+  if (isExactItemLookup(pmRoot, rawId)) return locateExactItem(pmRoot, rawId, preferredFormat, typeToFolder);
   const trimmedRawId = rawId.trim();
   const exactRawId = trimmedRawId.startsWith("#")
     ? trimmedRawId.slice(1)
@@ -153,38 +155,68 @@ export async function locateItem(
   const entries = Object.entries(typeToFolder) as Array<[ItemType, string]>;
   const searchOrder = resolveItemFormatSearchOrder(preferredFormat);
   for (const candidateId of candidateIds) {
-    const matches = new Map<string, LocatedItem>();
-    for (const [type] of entries) {
-      for (const itemFormat of searchOrder) {
-        const itemPath = getItemPath(
-          pmRoot,
+    const match = await locateStorageId(pmRoot, candidateId, entries, searchOrder, typeToFolder);
+    if (match) return match;
+  }
+  return null;
+}
+
+export { isExactItemLookup, runWithExactItemLookup };
+
+/**
+ * Locate exactly one storage id, without the prefix and spelling fallbacks of
+ * `locateItem`: a missing id is null even when another item answers to one of
+ * its other spellings.
+ */
+export async function locateExactItem(
+  pmRoot: string,
+  id: string,
+  preferredFormat?: ItemFormat,
+  typeToFolder: Record<string, string> = TYPE_TO_FOLDER,
+): Promise<LocatedItem | null> {
+  const entries = Object.entries(typeToFolder) as Array<[ItemType, string]>;
+  return locateStorageId(pmRoot, id, entries, resolveItemFormatSearchOrder(preferredFormat), typeToFolder);
+}
+
+/** Probe one storage id across type folders and formats, refusing an id stored more than once. */
+async function locateStorageId(
+  pmRoot: string,
+  candidateId: string,
+  entries: Array<[ItemType, string]>,
+  searchOrder: readonly ItemFormat[],
+  typeToFolder: Record<string, string>,
+): Promise<LocatedItem | null> {
+  const matches = new Map<string, LocatedItem>();
+  for (const [type] of entries) {
+    for (const itemFormat of searchOrder) {
+      const itemPath = getItemPath(
+        pmRoot,
+        type,
+        candidateId,
+        itemFormat,
+        typeToFolder,
+      );
+      if (await fileExists(itemPath)) {
+        matches.set(itemPath, matches.get(itemPath) ?? {
+          id: candidateId,
           type,
-          candidateId,
-          itemFormat,
-          typeToFolder,
-        );
-        if (await fileExists(itemPath)) {
-          matches.set(itemPath, matches.get(itemPath) ?? {
-            id: candidateId,
-            type,
-            itemPath,
-            item_format: itemFormat,
-          });
-        }
+          itemPath,
+          item_format: itemFormat,
+        });
       }
     }
-    if (matches.size > 1) {
-      const paths = [...matches.keys()].map((itemPath) =>
-        path.relative(pmRoot, itemPath).split(path.sep).join("/"),
-      ).sort();
-      throw new PmCliError(
-        `Item ${candidateId} has ambiguous identity across ${paths.join(", ")}. Preserve both documents and inspect pm ops validate --check-storage-integrity before resolving the collision.`,
-        EXIT_CODE.CONFLICT,
-        { code: "item_identity_ambiguous", item_id: candidateId, paths },
-      );
-    }
-    for (const match of matches.values()) return match;
   }
+  if (matches.size > 1) {
+    const paths = [...matches.keys()].map((itemPath) =>
+      path.relative(pmRoot, itemPath).split(path.sep).join("/"),
+    ).sort();
+    throw new PmCliError(
+      `Item ${candidateId} has ambiguous identity across ${paths.join(", ")}. Preserve both documents and inspect pm ops validate --check-storage-integrity before resolving the collision.`,
+      EXIT_CODE.CONFLICT,
+      { code: "item_identity_ambiguous", item_id: candidateId, paths },
+    );
+  }
+  for (const match of matches.values()) return match;
   return null;
 }
 
@@ -314,6 +346,24 @@ export async function listAllItemMetadataLight(
   return documents.map((document) => document.metadata);
 }
 
+/**
+ * Light item metadata with the storage id of the file each item was read from
+ * (its file name without the extension), for checks that must tell a stored
+ * item from the id its document embeds, such as a damaged import whose
+ * document names another item.
+ */
+export async function listAllItemStorageLight(
+  pmRoot: string,
+  preferredFormat: ItemFormat | undefined,
+  typeToFolder: Record<string, string>,
+  schema: RuntimeSchemaSettings | undefined,
+): Promise<Array<{ metadata: ItemMetadata; storageId: string }>> {
+  await assertReadableTrackerRoot(pmRoot);
+  const candidates = await listAllDocumentCandidatesCached(pmRoot, preferredFormat, typeToFolder, undefined, schema, { includeBody: false, includeCollections: false });
+  recordItemMetadataEnumeration(candidates.length);
+  return candidates.map((candidate) => ({ metadata: candidate.metadata, storageId: path.basename(candidate.item_path, path.extname(candidate.item_path)) }));
+}
+
 /** List item metadata with bodies, optionally bypassing the derived-index fast path when an integrity workflow must re-read authoritative files. */
 export async function listAllItemMetadataWithBody(
   pmRoot: string,
@@ -350,28 +400,33 @@ export function createMutationGuardSdk(params: {
   typeToFolder: Record<string, string>;
 }): ExtensionMutationGuardSdk {
   return {
-    async get(id) {
-      const located = await locateItem(
-        params.pmRoot,
-        id,
-        params.settings.id_prefix,
-        params.settings.item_format,
-        params.typeToFolder,
-      );
-      if (!located) return null;
-      const { document } = await readLocatedItem(located, {
-        schema: params.settings.schema,
+    get(id) {
+      // A guard reads as a standalone write's guard does: an exact lookup scope pins only the write it was opened
+      // for, never the guard's own lookup nor a lookup an onRead hook makes while the guard's read runs.
+      return outsideExactItemLookup(async () => {
+        const located = await locateItem(
+          params.pmRoot,
+          id,
+          params.settings.id_prefix,
+          params.settings.item_format,
+          params.typeToFolder,
+        );
+        if (!located) return null;
+        const { document } = await readLocatedItem(located, {
+          schema: params.settings.schema,
+        });
+        return { item: document.metadata, body: document.body };
       });
-      return { item: document.metadata, body: document.body };
     },
+    // The listing's onRead hooks resolve their own lookups outside the write's exact scope too.
     list: () =>
-      listAllItemMetadata(
+      outsideExactItemLookup(() => listAllItemMetadata(
         params.pmRoot,
         params.settings.item_format,
         params.typeToFolder,
         undefined,
         params.settings.schema,
-      ),
+      )),
   };
 }
 

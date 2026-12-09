@@ -138,7 +138,7 @@ async function runItemMutateAction(
     settings.author_default,
   );
   if (options.dryRun === true) {
-    const preview = await previewItemMutationDocument({ pmRoot, author, plan });
+    const preview = await previewItemMutationDocument({ pmRoot, author, plan, createCompensation: controls.createCompensation, createConflict: controls.createConflict });
     printResult(
       {
         ...receipt,
@@ -311,6 +311,11 @@ export function registerStructuredMutationCommands(program: Command): void {
       "--create-compensation <mode>",
       "Created-item compensation policy: close or delete",
       "close",
+    )
+    .option(
+      "--create-conflict <mode>",
+      "Existing item at a create id this batch did not create: adopt or refuse",
+      "adopt",
     )
     .option(
       "--lock-ttl-seconds <n>",

@@ -1,0 +1,22 @@
+id: pm-gh1839
+title: "GH-1839: the morning auto-release dispatch on an already released head fails the analyzer provenance gate instead of skipping as unchanged"
+description: "Reported in GH-1839 (Auto Release blocked: scheduled run failed). The 2026-12-09 morning_dispatcher run 48223232045 ran on main 9cf929403, which is the tagged 2026.12.8 release commit, with no commit since that tag. Its step 'Verify release analyzer provenance before build' runs before the pipeline's own no_changes_since_last_tag skip (run-release-pipeline.mjs maybeSkipForNoChanges), so the gate judged the release commit itself. hosted-analysis-gate.mjs accepts a direct-main release commit only as the exact tagged release transformation of an analyzed parent, and hasExactReleaseChangelog requires the parent CHANGELOG.md to hold a '## Unreleased' heading that the release renames. The parent 06d638c7e (Dependabot PR 1834 merge) had no Unreleased section; the pipeline generated a Dependencies section at release time, so the gate returned releasable false with no exact-commit, identical-tree or deterministic-release evidence. Nothing was published or half published: npm latest and the GitHub latest release are 2026.12.8 and no v2026.12.9 tag exists. The run should have skipped as unchanged. The same validator mismatch also turns CI 'Release analyzer readiness (main)' red on the 2026.12.7 and 2026.12.8 release commit pushes; that second symptom is a separate design question tracked on its own item."
+type: Issue
+status: open
+priority: 1
+tags[5]: auto-release,ci,"gh:1839",release,reliability
+created_at: "2026-12-09T06:32:59.453Z"
+updated_at: "2026-12-09T07:24:44.123Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "A morning or native scheduled run whose head is exactly the commit of the newest release tag skips the analyzer provenance gate and finishes as no_changes_since_last_tag, judged by the same last-tag reader the pipeline uses; A head with any commit after the newest tag still runs the gate before build exactly as before; The release automation contract spec pins the step order and condition, and a spec proves the detection reports a tagged head as unchanged and an advanced head as changed; GH-1839 is closed after the fix merges and the next scheduled run is read"
+parent: pm-u9d0
+risk: medium
+confidence: high
+expected_result: "A scheduled or morning Auto Release run whose head is exactly the newest release tag finishes successfully as no_changes_since_last_tag without running the analyzer provenance gate or opening a blocker issue, while any head with a later commit is still judged by the gate before build."
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-p1ohqh,related,"2026-12-09T07:24:43.744Z","harness:claude-code","cli:update:dep",detected
+  pm-u1baah,related,"2026-12-09T07:24:43.744Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-09T06:32:59.453Z","harness:claude-code","Run 48223232045 job 148028425404: gate verdict releasable false, analysis_source exact_commit for 9cf929403. Reproduced locally: readGeneratedReleaseIdentity, the manifest path set and every version-only manifest validate, hasExactReleaseChangelog is false because the parent changelog has no Unreleased heading; the parent's identical-tree merge evidence (b98abdb3a) is green."
+body: ""

@@ -1,0 +1,21 @@
+id: pm-p1ohqh
+title: "Release commits that pm-changelog regenerates fail the deterministic-release analyzer provenance check, so main readiness turns red on 2026.12.7 and 2026.12.8"
+description: "hosted-analysis-gate.mjs validateGeneratedReleaseCommit accepts a tagged release commit only when CHANGELOG.md equals the parent's bytes with the '## Unreleased' heading renamed. The release pipeline instead regenerates the whole changelog with pm-changelog (--all-release-tags) at release time. Two shapes break the assumption: a dependency-only parent has no Unreleased section, so the release adds one (2026.12.8, parent 06d638c7e); and regeneration can rebucket an entry recorded under an older heading (2026.12.7 moved the pm-23lmm5 entry out of the 2026.12.6 section). CI 'Release analyzer readiness (main)' was red on both release pushes, and GH-1839 is the auto-release symptom when such a commit is the head. Options: (a) the pipeline commits a changelog that is a pure heading rename, refreshing Unreleased in the merged PR (impossible for Dependabot-only parents); (b) the gate accepts any CHANGELOG.md content in an exactly tagged release commit whose other paths are exact version substitutions, since CHANGELOG.md is outside the npm files list and outside DeepScan and CodeFactor scope; (c) the gate re-runs the pinned generator at the parent and compares. The current policy (pm-u1baah lineage, PR 1198) deliberately required byte-exact content outside the heading, so changing it needs a recorded decision."
+type: Issue
+status: open
+priority: 2
+tags[5]: auto-release,changelog,ci,gate,release
+created_at: "2026-12-09T06:33:23.141Z"
+updated_at: "2026-12-09T07:22:11.857Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "A recorded decision chooses how a regenerated release changelog is proven, keeping the guarantee that no unanalyzed code reaches a release; The 2026.12.7 and 2026.12.8 release commits are judged under the decision by a spec with their real shapes (added section, rebucketed entry); Main readiness is green on the next release commit push"
+parent: pm-u9d0
+risk: medium
+confidence: high
+expected_result: "Release commits produced by the auto-release pipeline, including dependency-only releases and releases whose regeneration rebucketed older entries, pass the main release analyzer readiness check under a recorded rule that still keeps unanalyzed code out of every release."
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1839,related,"2026-12-09T06:33:23.141Z","harness:claude-code","cli:create:dep",detected
+  pm-u1baah,related,"2026-12-09T06:33:23.141Z","harness:claude-code","cli:create:dep",detected
+  pm-23lmm5,related,"2026-12-09T06:33:40.762Z","harness:claude-code","cli:update:dep",detected
+body: ""

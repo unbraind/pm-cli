@@ -447,10 +447,15 @@ export function ownedTransactionCompensation(pmRoot: string, ids: readonly unkno
     condition.compensation?.operations.includes(operation) === true && condition.compensation.validated_storage_id === condition.id)?.compensation;
 }
 
-/** History attribution for a rollback that overrode a refusal; empty when nothing was overridden. */
+/**
+ * Immutable attribution for every journal-proven rollback write: the
+ * transaction and step it undoes, and the refusals it overrode (an empty list
+ * when none). A reader tells an SDK compensation from an ordinary write under
+ * the same id by this structure alone, never by the history message (GH-1828).
+ */
 export function transactionCompensationHistoryContext(pmRoot: string, ids: readonly unknown[], operation: string): Record<string, unknown> {
   const compensation = ownedTransactionCompensation(pmRoot, ids, operation);
-  if (compensation === undefined || compensation.overrides.length === 0) return {};
+  if (compensation === undefined) return {};
   return { transaction_compensation: { transaction_id: compensation.transaction_id, step_id: compensation.step_id, overridden: structuredClone(compensation.overrides) } };
 }
 

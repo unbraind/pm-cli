@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { handleRequest } from "../../src/mcp/server.js";
+import { handleRequest, processRpcLine } from "../../src/mcp/server.js";
 import { withTempPmPath } from "../helpers/withTempPmPath.js";
 
 function itemId(payload: unknown): string {
@@ -105,6 +105,51 @@ describe("structured SDK/CLI/MCP mutation IO", () => {
         recovered: true,
         mutation_count: 2,
       });
+    });
+  });
+
+  it("reports create dispositions and refuses an existing item under the create-conflict control on the CLI and MCP (pm-gh1827)", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["create", "--id", "pm-occupied", "--title", "Local item", "--type", "Task", "--json"]).code).toBe(0);
+      const rows = JSON.stringify([
+        { op: "create", id: "pm-fresh-row", options: { title: "Fresh", type: "Task" } },
+        { op: "create", id: "pm-occupied", options: { title: "Imported", type: "Task" } },
+      ]);
+      const refused = context.runCli(["item", "mutate", "--transaction-id", "strict-cli", "--create-conflict", "refuse", "--json"], { input: rows });
+      expect(refused.code).toBe(4);
+      expect(refused.stderr).toContain("transaction_create_conflict");
+      expect(context.runCli(["get", "pm-fresh-row", "--json"]).code).toBe(3);
+      // A dry run previews the refusal the commit makes.
+      const dryRefused = context.runCli(["item", "mutate", "--transaction-id", "strict-dry", "--create-conflict", "refuse", "--dry-run", "--json"], { input: rows });
+      expect(dryRefused.code).toBe(4);
+      expect(dryRefused.stderr).toContain("transaction_create_conflict");
+      await expect(handleRequest({ jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "pm_mutate", arguments: {
+        path: context.pmPath, transactionId: "strict-mcp-dry", dryRun: true, createConflict: "refuse", mutations: [{ op: "create", id: "pm-occupied", options: { title: "Imported", type: "Task" } }],
+      } } })).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-occupied" } });
+      const invalid = context.runCli(["item", "mutate", "--transaction-id", "bad-policy", "--create-conflict", "merge", "--json"], { input: rows });
+      expect(invalid.code).toBe(2);
+      expect(invalid.stderr).toContain("createConflict must be adopt or refuse");
+      const adopted = context.runCli(["item", "mutate", "--transaction-id", "adopt-cli", "--json"], { input: rows, expectJson: true });
+      expect(adopted.json).toMatchObject({ status: "committed", results: {
+        "1-create-pm-fresh-row": { id: "pm-fresh-row", op: "create", disposition: "applied" },
+        "2-create-pm-occupied": { id: "pm-occupied", op: "create", disposition: "adopted" },
+      } });
+      await expect(handleRequest({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "pm_mutate", arguments: {
+        path: context.pmPath, transactionId: "strict-mcp", createConflict: "refuse", mutations: [{ op: "create", id: "pm-occupied", options: { title: "Imported", type: "Task" } }],
+      } } })).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-occupied" } });
+      // The stdio transport turns that refusal into a tool error result that still names the occupied item.
+      const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+      let response: unknown;
+      try {
+        await processRpcLine(JSON.stringify({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "pm_mutate", arguments: {
+          path: context.pmPath, transactionId: "strict-mcp-stdio", createConflict: "refuse", mutations: [{ op: "create", id: "pm-occupied", options: { title: "Imported", type: "Task" } }],
+        } } }));
+        response = JSON.parse(writeSpy.mock.calls.map(([chunk]) => String(chunk)).join(""));
+      } finally {
+        writeSpy.mockRestore();
+      }
+      expect(response).toMatchObject({ id: 10, result: { isError: true, structuredContent: { details: { code: "transaction_create_conflict", item_id: "pm-occupied" } } } });
+      expect(context.runCli(["get", "pm-occupied", "--json"], { expectJson: true }).json).toMatchObject({ item: { title: "Local item" } });
     });
   });
 

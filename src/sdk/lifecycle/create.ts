@@ -84,6 +84,7 @@ import {
   readSettings,
   resolveAuthor,
 } from "../runtime-primitives.js";
+import { EXPLICIT_ITEM_ID_PATTERN } from "../../core/item/id.js";
 import { requireTerminalReasonWithRecovery } from "../lifecycle-policy.js";
 import {
   evaluateSimilarityGovernance,
@@ -1700,7 +1701,7 @@ async function resolveCreateItemId(params: {
     );
   }
   const normalizedId = normalizeItemId(trimmedId, params.settings.id_prefix);
-  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(normalizedId)) {
+  if (!EXPLICIT_ITEM_ID_PATTERN.test(normalizedId)) {
     throw new PmCliError(
       "--id must contain only letters, numbers, and dashes after normalization",
       EXIT_CODE.USAGE,

@@ -6701,6 +6701,10 @@
           "value_name": "mode"
         },
         {
+          "flag": "--create-conflict",
+          "value_name": "mode"
+        },
+        {
           "flag": "--lock-ttl-seconds",
           "value_name": "n"
         },
@@ -29143,6 +29147,40 @@
     },
     {
       "aliases": [],
+      "canonical_code": "transaction_create_conflict",
+      "class": "conflict",
+      "code": "transaction_create_conflict",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 4,
+      "meaning": "Transaction create conflict condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/item-transaction.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
+      "canonical_code": "transaction_create_reserved",
+      "class": "conflict",
+      "code": "transaction_create_reserved",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 4,
+      "meaning": "Transaction create reserved condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/item-transaction.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
       "canonical_code": "transaction_journal_invalid",
       "class": "conflict",
       "code": "transaction_journal_invalid",
@@ -29154,6 +29192,7 @@
       "owned_states": [],
       "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
       "sources": [
+        "sdk/item-transaction.ts",
         "sdk/workspace-transaction.ts"
       ],
       "stability": "provisional"
@@ -29188,6 +29227,7 @@
       "owned_states": [],
       "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
       "sources": [
+        "sdk/item-transaction.ts",
         "sdk/workspace-transaction.ts"
       ],
       "stability": "provisional"
@@ -41580,6 +41620,14 @@
             "enum": [
               "close",
               "delete"
+            ],
+            "type": "string"
+          },
+          "createConflict": {
+            "description": "Existing item at a create id this batch did not create: adopt (default) or refuse.",
+            "enum": [
+              "adopt",
+              "refuse"
             ],
             "type": "string"
           },

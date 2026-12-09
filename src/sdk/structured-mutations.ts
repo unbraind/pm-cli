@@ -188,6 +188,8 @@ export function deriveMutationTransactionId(input: string): string {
 export interface AtomicMutationControls {
   /** Compensation policy applied to created items when a later step fails. */
   createCompensation?: "close" | "delete";
+  /** Policy for a create row whose id holds an item that history does not tie to its step: adopt or refuse. */
+  createConflict?: "adopt" | "refuse";
   /** Workspace transaction lock lifetime in seconds. */
   lockTtlSeconds?: number;
   /** Maximum time to wait for the workspace transaction lock. */
@@ -208,6 +210,16 @@ export function parseAtomicMutationControls(
       );
     }
     controls.createCompensation = compensation;
+  }
+  const conflict = value.createConflict;
+  if (conflict !== undefined) {
+    if (conflict !== "adopt" && conflict !== "refuse") {
+      throw new PmCliError(
+        "createConflict must be adopt or refuse.",
+        EXIT_CODE.USAGE,
+      );
+    }
+    controls.createConflict = conflict;
   }
   for (const key of ["lockTtlSeconds", "lockWaitMs"] as const) {
     const raw = value[key];
