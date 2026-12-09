@@ -12,6 +12,12 @@
 
 - Adopt the 2026-12-07 Dependabot updates: dev dependencies (PR 1834), codeql-action 4.39.5 (PR 1833), and cross-spawn 8 behind its 7.x workspace override (PR 1835) ([pm-sndoyl](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-sndoyl.toon))
 
+## 2026.12.8 - 2026-12-08
+
+### Dependencies
+
+- Bump the dev-dependencies group across 1 directory with 8 updates
+
 ## 2026.12.7 - 2026-12-07
 
 ### Changed (SDK contract)
@@ -4395,6 +4401,57 @@
 ### Other
 
 - Release @unbrained/pm-cli after 2026.5.4 ([pm-0rjf](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-0rjf.toon))
+
+## [2026.5.5] - 2026-05-05
+
+### Added
+- Added mixed-frontmatter compatibility coverage to the release gate so previous-version `json_markdown` workspaces with YAML wrappers before JSON item data are migrated in a temp project before release.
+- Added `--repair` to bundled install scripts to clear stale global `pm` shims before reinstalling from the npm registry.
+
+### Changed
+- Hardened release post-publish verification so npm/npx/bunx checks run from a clean temp directory and fail the release workflow if package execution does not converge.
+- Hardened the daily auto-release pipeline so `.agents/pm`-only tracker commits are ignored for publish eligibility, preventing post-release tracker closure from creating a package-only release.
+- Hardened the Sentry/telemetry release gate so GitHub runners use portable token-based Sentry API checks instead of host-local wrappers, with clearer captured-output diagnostics on gate failures.
+- Documented npm registry installs as the supported global update path and added recovery guidance for broken git-sourced global installs.
+
+### Fixed
+- Fixed item-format migration to ignore leading YAML wrappers before JSON front matter, continue past unreadable item files with deterministic warnings, and avoid writing `item_format` settings before migration completes.
+
+## [2026.5.4] - 2026-05-04
+
+### Changed
+- Relaxed release workflow npx/bunx post-publish checks to emit warnings instead of hard-failing the pipeline when registry/executor convergence lags, while keeping npm publication metadata as a blocking verification gate.
+
+## [2026.5.3-8] - 2026-05-03
+
+### Changed
+- Updated release workflow npx verification to run the explicit package binary command (`npx @unbrained/pm-cli@<version> pm --version`) to avoid npm exec binary resolution drift on GitHub-hosted runners.
+
+## [2026.5.3-7] - 2026-05-03
+
+### Changed
+- Updated release post-publish verification commands to execute the package `pm` binary explicitly (`npm exec --package ... -- pm --version` and `bunx ... pm --version`) and parse terminal line output robustly.
+
+## [2026.5.3-6] - 2026-05-03
+
+### Changed
+- Added npm/npx/bunx propagation retries to release publication verification so post-publish checks wait for registry availability instead of failing immediately on transient 404 windows.
+
+## [2026.5.3-5] - 2026-05-03
+
+### Changed
+- Hardened release workflow reliability gating so Sentry threshold checks are skipped when the runner does not provide the `sentry` CLI binary, preventing false-negative publish blocks on GitHub-hosted runners.
+
+## [2026.5.3-4] - 2026-05-03
+
+### Changed
+- Relaxed tag release version policy guard in `.github/workflows/release.yml` to validate tag/version consistency without blocking same-day retry tags when a previous tag run failed before npm publication.
+- Hardened `scripts/release/run-release-pipeline.mjs` same-day retry version resolution so local retry cuts always advance beyond the currently checked-out package version when npm has not yet observed failed prior tags.
+
+## [2026.5.3-3] - 2026-05-03
+
+### Fixed
+- Relaxed release compatibility health evaluation so compatibility gating only blocks on failing health checks, not warning-only health states, preventing false negatives on GitHub-hosted release runs.
 
 ## 2026.5.3-2 - 2026-05-04
 
