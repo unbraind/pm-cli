@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 
-import { registerTempCleanup } from "../temp-lifecycle.mjs";
 import { Buffer } from "node:buffer";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -406,11 +405,19 @@ function maybeSkipForSameDayRelease(tagsToday, todayKey, outputJson) {
   return true;
 }
 
-/** Generate the canonical dated changelog before the release tag exists. */
+/**
+ * Generate the canonical dated changelog before the release tag exists. It
+ * renders over the tracked CHANGELOG.md, the file `changelog:pm:check` renders:
+ * pm-changelog keeps the published section of a release no tracker item
+ * covers (a Dependabot-only cut, a pre-generator tag) from that file's
+ * committed history, and a staging path has no history, so a cut rendered
+ * elsewhere dropped those sections and every later check put them back.
+ * A cut that does not proceed restores the committed bytes.
+ */
 function prepareReleaseChangelog(params) {
-  const generatedChangelogDir = mkdtempSync(path.join(tmpdir(), "pm-cli-release-"));
-  const releaseCleanup = registerTempCleanup(generatedChangelogDir);
-  const generatedChangelogPath = path.join(generatedChangelogDir, `changelog-${params.targetVersion.replaceAll(".", "-")}.md`);
+  const changelogPath = path.join(repoRoot, "CHANGELOG.md");
+  const committedChangelog = readFileSync(changelogPath, "utf8");
+  let prepared = false;
   try {
     runCommand(process.execPath, ["dist/cli.js", "install", "npm:pm-changelog", "--project"]);
     runCommand(process.execPath, [
@@ -418,7 +425,7 @@ function prepareReleaseChangelog(params) {
       "changelog",
       "generate",
       "--output",
-      generatedChangelogPath,
+      changelogPath,
       "--title",
       "Changelog",
       "--mode",
@@ -434,9 +441,9 @@ function prepareReleaseChangelog(params) {
       "--item-url-base",
       "https://github.com/unbraind/pm-cli/blob/main/.agents/pm",
     ]);
-    if (!ensureGeneratedReleaseSectionHasContent(params.targetVersion, generatedChangelogPath)) {
+    if (!ensureGeneratedReleaseSectionHasContent(params.targetVersion, changelogPath)) {
       const retainedChangelogPath = path.join(tmpdir(), `pm-cli-empty-release-changelog-${params.targetVersion.replaceAll(".", "-")}.md`);
-      writeFileSync(retainedChangelogPath, readFileSync(generatedChangelogPath, "utf8"), "utf8");
+      writeFileSync(retainedChangelogPath, readFileSync(changelogPath, "utf8"), "utf8");
       return { prepared: false, generatedChangelogPath: retainedChangelogPath };
     }
     const npm = commandFor("npm");
@@ -445,11 +452,10 @@ function prepareReleaseChangelog(params) {
     // manifests, marketplace catalogs) on the same date-based version as the
     // root package; `pnpm version:check` in the CI static gate rejects drift.
     runCommand(process.execPath, ["scripts/sync-versions.mjs", "apply"]);
-    writeFileSync(path.join(repoRoot, "CHANGELOG.md"), readFileSync(generatedChangelogPath, "utf8"), "utf8");
-    return { prepared: true, generatedChangelogPath };
+    prepared = true;
+    return { prepared: true, generatedChangelogPath: changelogPath };
   } finally {
-    rmSync(generatedChangelogDir, { recursive: true, force: true });
-    releaseCleanup();
+    if (!prepared) writeFileSync(changelogPath, committedChangelog, "utf8");
   }
 }
 

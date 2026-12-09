@@ -994,8 +994,13 @@ exit "\${NPM_STATUS}"
       /"--status",\s*"closed",\s*"--exclude-tag",\s*"changelog-exclude",\s*"--item-url-base"/u,
     );
     expect(pipelineSource).toContain(
-      "ensureGeneratedReleaseSectionHasContent(params.targetVersion, generatedChangelogPath)",
+      "ensureGeneratedReleaseSectionHasContent(params.targetVersion, changelogPath)",
     );
+    // The cut renders over the tracked file, whose committed history keeps the
+    // published sections of item-less tagged releases; a staging path has none.
+    expect(pipelineSource).toMatch(/"generate",\s*"--output",\s*changelogPath,/u);
+    expect(pipelineSource).not.toContain('mkdtempSync(path.join(tmpdir(), "pm-cli-release-"))');
+    expect(pipelineSource).toContain("if (!prepared) writeFileSync(changelogPath, committedChangelog, \"utf8\");");
     expect(pipelineSource).toContain(
       "empty_generated_changelog_section_for_target_version",
     );
