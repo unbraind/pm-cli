@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[4]: dependabot,dependencies,release,windows
 created_at: "2026-12-07T18:58:19.058Z"
-updated_at: "2026-12-09T11:07:51.508Z"
+updated_at: "2026-12-09T11:26:41.875Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "Dependabot PR 1834 (eight dev-dependency patch and minor updates) is merged with its lockfile installing every declared version; Dependabot PR 1833 (github/codeql-action init, analyze and upload-sarif 4.39.5) is merged after a rebase onto main with green checks; cross-spawn 8 is adopted for the direct dev dependency: both scripts import the named spawnSync export, the workspace override keeps transitive cross-spawn 7 consumers on the patched 7.x line through a version-range selector, and the lockfile installs 8.0.0 for the root importer; The Windows npm npx and Bun bunx packed acceptance and the smokes gate pass with cross-spawn 8, and Dependabot PR 1835 is closed as superseded or merged with the adopted change"
@@ -14,6 +14,10 @@ parent: pm-doxj
 risk: medium
 confidence: high
 expected_result: "No Dependabot PR is left open, and the installed cross-spawn matches what package.json declares on every platform the release smokes run on."
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-09T11:07:51.508Z","harness:claude-code","Branch fix/release-unchanged-head-and-deps adopts cross-spawn 8 for the direct dev dependency: the pnpm override now selects only transitive consumers ('cross-spawn@<8': '>=7.1.2 <8.0.0'), the root importer installs 8.0.0 (verified: the named spawnSync export loads), and both scripts import the named export with the spec mocks updated. Dependabot PR 1834 merged on 2026-12-07. The codeql-action 4.39.5 bump was dropped from this branch so Dependabot PR 1833 can merge on its own after its rebase, as the acceptance criteria name; Dependabot PR 1835 is closed as superseded once this branch merges."
+  "2026-12-09T11:26:40.986Z","harness:claude-code","PR 1840 Codex review (P3, fixed): cross-spawn 8 refuses % and ^ anywhere in a Windows executable path, which 7.1.2 passed to Node's launcher, so a valid Node install directory such as one named 'Node 100%' would fail the packed smoke before launch. scripts/spawn-command-sync.mjs now launches a native Windows .exe (node, bun) through node:child_process and keeps cross-spawn for batch shims (npx, bunx, an installed pm); other platforms are unchanged. Both scripts use it; a new spec covers the dispatch, and the Windows smoke spec's child_process mock serves both launchers."
+files[2]{path,scope,note}:
+  scripts/spawn-command-sync.mjs,project,launches native Windows executables directly and shims through cross-spawn 8
+  tests/unit/scripts/spawn-command-sync.spec.ts,project,launcher dispatch by platform and executable kind
 body: ""

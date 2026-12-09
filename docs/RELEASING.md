@@ -212,7 +212,9 @@ publication. Tracked by [pm-gh1694](https://github.com/unbraind/pm-cli/blob/main
   reviewed PR head with successful DeepScan and CodeFactor results. A head that
   is exactly the newest release tag, with no later commit, skips that check:
   there is nothing to release, and the pipeline reports
-  `no_changes_since_last_tag` through the same last-tag reader
+  `no_changes_since_last_tag` through the same last-tag reader. That reader
+  counts only release tags (`v<year>.<month>.<day>`, optionally `-<n>`), so
+  another tag on the head (a snapshot or package tag) never skips the check
 - after the automatic version commit lands, main CI accepts its parent's
   analyzer evidence only when the commit is the exact immutable-tagged release
   projection: the canonical commit message, every expected distribution

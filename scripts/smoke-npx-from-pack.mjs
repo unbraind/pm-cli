@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { spawnSync } from "cross-spawn";
+import { spawnCommandSync as spawnSync } from "./spawn-command-sync.mjs";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";

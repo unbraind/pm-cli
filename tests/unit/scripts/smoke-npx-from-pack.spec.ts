@@ -7,6 +7,7 @@ const harness = createScriptHarness([
   "../../../scripts/smoke-cleanup.mjs",
   "../../../scripts/release/agent-recovery-acceptance.mjs",
   "../../../scripts/release/extension-flag-acceptance.mjs",
+  "../../../scripts/spawn-command-sync.mjs",
   "cross-spawn",
 ]);
 
@@ -457,7 +458,11 @@ describe("smoke-npx-from-pack", () => {
     }));
     mockFs();
     const execFileSync = buildExecFileSync({});
-    vi.doMock("node:child_process", () => ({ execFileSync }));
+    // A native .exe launches through node:child_process on Windows, a .cmd shim through cross-spawn; both reach the fixture.
+    vi.doMock("node:child_process", () => ({
+      execFileSync,
+      spawnSync: (command: string, args: string[], options: object) => ({ status: 0, stdout: execFileSync(command, args, options), stderr: "" }),
+    }));
     const originalPlatform = Object.getOwnPropertyDescriptor(
       process,
       "platform",

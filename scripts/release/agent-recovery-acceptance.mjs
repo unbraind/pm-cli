@@ -1,6 +1,6 @@
 /** Exercise recovery through an installed executable on an isolated nonempty tracker. Trackers: pm-f05lsg, pm-test-measure-prerequisite. */
 import assert from "node:assert/strict";
-import { spawnSync } from "cross-spawn";
+import { spawnCommandSync as spawnSync } from "../spawn-command-sync.mjs";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 

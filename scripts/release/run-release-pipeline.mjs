@@ -61,13 +61,36 @@ function git(args, options = {}) {
   return runCommand("git", args, { capture: true, ...options });
 }
 
+/** The release tag grammar the release scripts share: v<year>.<month>.<day>, with an optional same-day ordinal. */
+const RELEASE_TAG_PATTERN = /^v\d{4}\.\d{1,2}\.\d{1,2}(?:-\d+)?$/u;
+
+/**
+ * The newest release tag reachable from HEAD. Only a release tag is a release baseline: another tag (a snapshot or
+ * package tag) never decides that HEAD is released, so it can neither skip the analyzer gate nor report no changes.
+ */
 export function getLastTag() {
-  const result = git(["describe", "--tags", "--abbrev=0"], { allowFailure: true });
-  if (result.status !== 0) {
-    return null;
+  // describe's globs admit every release tag but cannot express the grammar. A name they admit that the grammar
+  // refuses is excluded by its exact name (a ref name holds no glob metacharacter) and the walk asked again, so it
+  // never hides the release tag behind it. The bound keeps a tracker full of such names from looping.
+  const excluded = [];
+  for (let attempt = 0; attempt < 32; attempt += 1) {
+    const result = git(
+      ["describe", "--tags", "--abbrev=0", "--match", "v[0-9][0-9][0-9][0-9].[0-9]*.[0-9]*", "--exclude", "v*[!0-9.-]*", ...excluded.flatMap((tag) => ["--exclude", tag])],
+      { allowFailure: true },
+    );
+    if (result.status !== 0) {
+      return null;
+    }
+    const tag = result.stdout.trim();
+    if (tag.length === 0) {
+      return null;
+    }
+    if (RELEASE_TAG_PATTERN.test(tag)) {
+      return tag;
+    }
+    excluded.push(tag);
   }
-  const tag = result.stdout.trim();
-  return tag.length > 0 ? tag : null;
+  return null;
 }
 
 export function getCommitCountSince(lastTag) {

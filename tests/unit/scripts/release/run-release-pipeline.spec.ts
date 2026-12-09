@@ -268,6 +268,13 @@ describe("run-release-pipeline", () => {
         expect(mod.detectUnchangedReleaseHead()).toBeNull();
         expect(mod.writeUnchangedReleaseHeadOutput(output)).toBeNull();
         expect(fs.readFileSync(output, "utf8")).toBe("unchanged_tag=v2026.6.13\n");
+        // A tag that is not a release tag never marks the head released: the baseline stays the release tag.
+        for (const tag of ["snapshot", "v2026.6.14-rc1", "v2026.6.14.1"]) git("tag", tag);
+        expect(mod.getLastTag()).toBe("v2026.6.13");
+        expect(mod.detectUnchangedReleaseHead()).toBeNull();
+        // A same-day release tag with an ordinal is a release tag.
+        git("tag", "v2026.6.14-2");
+        expect(mod.detectUnchangedReleaseHead()).toBe("v2026.6.14-2");
       } finally {
         fs.rmSync(repo, { recursive: true, force: true });
       }
@@ -278,6 +285,7 @@ describe("run-release-pipeline", () => {
       const runCommand = vi.fn((command: string, args: string[]) => {
         if (args[0] === "describe") {
           if (mode === "fail") return { status: 1, stdout: "", stderr: "no tags" };
+          if (mode === "malformed") return { status: 0, stdout: "v2026.6.14.1\n", stderr: "" };
           return { status: 0, stdout: "\n", stderr: "" };
         }
         return { status: 0, stdout: "", stderr: "" };
@@ -286,6 +294,9 @@ describe("run-release-pipeline", () => {
       const mod = await harness.importModuleStable<PipelineModule>(SCRIPT);
       expect(mod.getLastTag()).toBeNull();
       mode = "empty";
+      expect(mod.getLastTag()).toBeNull();
+      // A name the globs admit but the release grammar refuses is no baseline.
+      mode = "malformed";
       expect(mod.getLastTag()).toBeNull();
     });
 
