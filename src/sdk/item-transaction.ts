@@ -2500,8 +2500,12 @@ export interface ItemTransactionStatus {
   planDigest: string;
   /**
    * Typed, versioned view of the retained plan: controls, recorded rows in
-   * order and each row's journaled progress (GH-1828). Absent for a legacy or
-   * foreign journal, or when the retained rows do not reproduce its step ids.
+   * order and each row's journaled progress (GH-1828). Absent when the
+   * journal's recovery data is missing or not an item batch's, or when the
+   * retained rows do not reproduce its step ids; a journal recorded before the
+   * prefix and conflict policy were retained still has one when its rows
+   * reproduce its step ids (its `createConflict` reads as `adopt`, its
+   * `idPrefix` as absent).
    */
   plan?: ItemTransactionPlan;
 }

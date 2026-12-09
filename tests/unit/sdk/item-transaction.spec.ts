@@ -560,10 +560,15 @@ describe("SDK bulk item-mutation transactions (GH-613)", () => {
         readonly author = "bulk-agent";
         readonly mutations: BulkItemMutation[] = [{ op: "update", id: target, options: { title: "Observed" } }];
         // A prototype method that reads its own instance.
-        onTransition({ transition }: WorkspaceTransactionTransitionContext): void { seen.push(`${this.transactionId}:${transition}`); }
+        onTransition({ transition }: WorkspaceTransactionTransitionContext): void { seen.push(`${this.transactionId}:${transition}`); receivers.push(this); }
       }
-      await expect(commitItemMutations(new BatchOptions())).resolves.toMatchObject({ status: "committed" });
+      const receivers: unknown[] = [];
+      const batchOptions = new BatchOptions();
+      await expect(commitItemMutations(batchOptions)).resolves.toMatchObject({ status: "committed" });
       expect(seen).toContain("bound-observer-batch:committed");
+      // The observer receives the caller's own instance, not a copy that happens to carry the same transaction id.
+      expect(receivers.length).toBeGreaterThan(0);
+      expect(receivers.every((receiver) => receiver === batchOptions)).toBe(true);
       class CompletionOptions {
         readonly pmRoot = context.pmPath;
         readonly transactionId = "bound-observer-completion";

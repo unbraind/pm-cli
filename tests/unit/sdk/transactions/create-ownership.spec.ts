@@ -1074,6 +1074,15 @@ describe("transaction create ownership (GH-1827)", () => {
       }));
       expect(standalone?.item.id).toBe("beta");
       expect(scoped).toEqual({ write: "#Beta", guard: "beta" });
+      // An onRead hook that runs during the guard's read and makes its own lookup resolves it normally too.
+      const extensions = await import("../../../../src/core/extensions/index.js");
+      const nested: Array<string | undefined> = [];
+      vi.spyOn(extensions, "runActiveOnReadHooks").mockImplementation(async () => {
+        nested.push((await locateItem(pmPath, "#Beta", settings.id_prefix, settings.item_format, typeToFolder))?.id);
+      });
+      await runWithExactItemLookup(pmPath, "#Beta", () => guardSdk.get("#Beta"));
+      vi.restoreAllMocks();
+      expect(nested).toEqual(["beta"]);
     });
   });
 
