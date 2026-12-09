@@ -14,6 +14,7 @@ import { isFileMissingError, writeFileAtomic } from "../core/fs/fs-utils.js";
 import { nowIso } from "../core/shared/time.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
+import { bindOptionalToReceiver } from "../core/shared/primitives.js";
 import { runAsCoordinatorCompensation } from "../core/store/transaction-coordinator-scope.js";
 
 /** Durable state reported by a transaction step inspection. */
@@ -91,6 +92,18 @@ export interface CommitWorkspaceTransactionOptions {
   steps: readonly WorkspaceTransactionStep[];
   /** JSON plan retained for adapter-owned recovery; callers must not store secrets. */
   recoveryData?: WorkspaceTransactionJsonValue;
+  /**
+   * Adapter check of the recovery data an existing journal recorded. It runs
+   * under the coordinator lock before this call resumes, compensates or
+   * replays the journal; a compensated attempt starts afresh with this call's
+   * recovery data and is not checked, and a retired journal (abandoned, or one
+   * whose abandonment began, even while still compensating) refuses with
+   * `transaction_abandoned` before the check runs. It receives a detached copy and the
+   * journal's status (a `committed` journal only replays its stored results),
+   * and may be async. Throw or reject to refuse controls that differ from the
+   * recorded ones, which leaves the journal unchanged.
+   */
+  assertRecordedRecoveryData?(recorded: WorkspaceTransactionJsonValue | undefined, journal: { status: WorkspaceTransactionJournalStatus }): void | Promise<void>;
   /** Lock lifetime in seconds; size this above the longest expected attempt. */
   lockTtlSeconds?: number;
   /** Maximum time to wait for the transaction coordinator lock. */
@@ -243,6 +256,26 @@ function hasValidAbandonment(journal: Partial<WorkspaceTransactionJournal>): boo
   return typeof retirement.reason === "string" && retirement.reason.trim().length > 0 &&
     typeof retirement.author === "string" && retirement.author.trim().length > 0 &&
     (retirement.supersededBy === undefined || (typeof retirement.supersededBy === "string" && TRANSACTION_ID_PATTERN.test(retirement.supersededBy) && retirement.supersededBy !== journal.transactionId));
+}
+
+/**
+ * A detached copy of parsed journal JSON, made without recursion: a damaged
+ * journal can hold a value its reader parses but that structuredClone, which
+ * recurses, cannot copy. Own `__proto__` keys stay data properties.
+ */
+function copyParsedJson<T>(value: T): T {
+  const root: { value?: unknown } = {};
+  const pending: Array<[Record<string, unknown>, Record<string, unknown>]> = [[{ value }, root]];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const [source, target] = next;
+    for (const key of Object.keys(source)) {
+      const child = source[key];
+      const copy = typeof child === "object" && child !== null ? (Array.isArray(child) ? [] : {}) : child;
+      Object.defineProperty(target, key, { value: copy, enumerable: true, writable: true, configurable: true });
+      if (copy !== child) pending.push([child as Record<string, unknown>, copy as Record<string, unknown>]);
+    }
+  }
+  return root.value as T;
 }
 
 function createResultMap(
@@ -691,14 +724,20 @@ export async function commitWorkspaceTransaction(
   });
   if (new Set(stepIds).size !== stepIds.length)
     throw new TypeError("Workspace transaction step ids must be unique");
+  // Every declared option is read once, before the lock wait, and a callback stays bound to the caller's object, so a
+  // getter is never read twice and a check or observer an adapter class declares as a method is kept.
+  const { assertRecordedRecoveryData: recordedCheck, onTransition, recoveryData } = options;
+  const assertRecordedRecoveryData = bindOptionalToReceiver(recordedCheck, options);
+  const observer = bindOptionalToReceiver(onTransition, options);
   const stableOptions: CommitWorkspaceTransactionOptions = {
-    ...options,
     pmRoot,
     transactionId,
     author,
     steps,
     lockTtlSeconds,
     lockWaitMs,
+    ...(recoveryData === undefined ? {} : { recoveryData }),
+    ...(observer === undefined ? {} : { onTransition: observer }),
   };
 
   const release = await acquireLock(
@@ -713,6 +752,9 @@ export async function commitWorkspaceTransaction(
   try {
     const existing = await loadJournal(pmRoot, transactionId, stepIds);
     if (existing?.status === "abandoned" || existing?.abandonment !== undefined) throw retiredTransaction(existing);
+    // The adapter judges a detached copy, so a check cannot rewrite the plan the journal persists, and an async check is awaited.
+    // The check captured for this call runs, even if the caller's options object changed while the call waited.
+    if (existing !== undefined && existing.status !== "compensated") await assertRecordedRecoveryData?.(copyParsedJson(existing.recoveryData), { status: existing.status });
     const recovered = existing !== undefined;
     if (existing?.status === "committed")
       return {
@@ -764,7 +806,7 @@ export function workspaceTransactionPlanDigest(journal: Pick<WorkspaceTransactio
 }
 
 /** Explicit recovery request; the adapter reconstructs compensation from the retained original plan under the coordinator lock. */
-export interface AbandonWorkspaceTransactionOptions extends Omit<CommitWorkspaceTransactionOptions, "steps" | "recoveryData"> {
+export interface AbandonWorkspaceTransactionOptions extends Omit<CommitWorkspaceTransactionOptions, "steps" | "recoveryData" | "assertRecordedRecoveryData"> {
   /** Required human-readable recovery rationale. */
   reason: string;
   /** Optional fresh identity chosen by the caller for its replacement plan; this does not reserve it. */
@@ -788,7 +830,7 @@ export async function abandonWorkspaceTransaction(options: AbandonWorkspaceTrans
     if (journal.status === "committed") throw new PmCliError(`Transaction ${identity.transactionId} is committed and cannot be abandoned`, EXIT_CODE.CONFLICT, { code: "transaction_committed", required: "Plan a separate explicit corrective mutation.", why: "Recovery cannot silently undo committed work." });
     if (journal.abandonment !== undefined && journal.abandonment.supersededBy !== supersededBy) throw retiredTransaction(journal);
     if (journal.status === "abandoned") return journal;
-    const steps = options.resolveSteps(structuredClone(journal));
+    const steps = options.resolveSteps(copyParsedJson(journal));
     if (JSON.stringify(steps.map(step => step.id)) !== JSON.stringify(journal.stepIds)) throw journalPlanMismatch(identity.transactionId);
     if (journal.abandonment === undefined) {
       if (supersededBy !== undefined && await loadJournal(identity.pmRoot, supersededBy) !== undefined) throw new PmCliError(`Replacement transaction ${supersededBy} already exists`, EXIT_CODE.CONFLICT);

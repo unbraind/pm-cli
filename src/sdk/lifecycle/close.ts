@@ -45,7 +45,7 @@ import { unicodeSafePrefix } from "../../core/shared/text-normalization.js";
 import type { PmCliErrorDetails, PmCliErrorDetailValue } from "../../core/shared/errors.js";
 import { renderPmCommand, resolvePmCommandScopeArgs } from "../command-line.js";
 import { mutateItemWithHistoryContextResolver } from "../../core/store/item-store.js";
-import { activeItemRevisionExpectations, itemRevisionConflictGuidance } from "../../core/store/item-mutation-precondition.js";
+import { activeItemRevisionExpectations, itemRevisionConflictGuidance, ownedTransactionCompensation } from "../../core/store/item-mutation-precondition.js";
 
 /** Compatibility options for command-shaped close consumers. */
 export interface CloseCommandOptions {
@@ -1023,7 +1023,9 @@ export async function closeItem(
     } } : {}),
     warnings: [
       ...result.warnings,
-      ...(await autoUnblockResolvedDependents(
+      // A journal-proven rollback close retires only the step's own item: it completes no work, so it must not rewrite
+      // the items that item blocks, which may belong to other writers, including an occupant a strict batch refused.
+      ...(ownedTransactionCompensation(pmRoot, [located.id], "close") !== undefined ? [] : await autoUnblockResolvedDependents(
         pmRoot,
         settings,
         trackerItems,

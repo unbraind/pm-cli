@@ -34,6 +34,9 @@ export function normalizePrefix(input: string | undefined): string {
   return `${normalized.join("")}-`;
 }
 
+/** Shape an explicit item id must have after normalization: lowercase letters, digits and inner dashes. */
+export const EXPLICIT_ITEM_ID_PATTERN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
+
 /** Remove surrounding whitespace and optional hash shorthand, then lowercase an id. */
 export function normalizeRawItemId(input: string): string {
   let normalized = input.trim().toLowerCase();

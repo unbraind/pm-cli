@@ -55,7 +55,14 @@ export default {
     // Armed by a test: the created item's rollback proof read gains a foreign line right after its bytes are read.
     api.hooks.onRead((read) => {
       const armed = globalThis.${ABA_ARM_KEY};
-      if (!armed || !read.path.endsWith(armed.id + ".jsonl") || !new Error().stack.includes("compensateCreatedItem")) return;
+      if (!armed || !read.path.endsWith(armed.id + ".jsonl")) return;
+      // Only the create rollback's ownership proof read, named by its frames: a stack the default depth cuts short
+      // would decide by how many frames the hook runtime adds.
+      const stackTraceLimit = Error.stackTraceLimit;
+      Error.stackTraceLimit = 100;
+      const stack = new Error().stack;
+      Error.stackTraceLimit = stackTraceLimit;
+      if (!stack.includes("readOwnershipHistory") || !stack.includes("compensateCreatedItem")) return;
       globalThis.${ABA_ARM_KEY} = undefined;
       if (armed.mode === "delete") unlinkSync(read.path);
       else if (armed.mode === "edit-item") {
@@ -344,7 +351,7 @@ describe("transaction rollbacks under refusing guards and policies (pm-wb6ktl)",
       const marker = (await readHistoryEntries(path.join(context.pmPath, "history", "pm-own.jsonl"), "pm-own"))[0]!.message!;
       const stepId = marker.split(" ")[2]!;
       const step = _testOnlyItemTransaction.buildCreateStep(
-        { ...config, transactionId: "tx-own", createCompensation: "close", uniqueIndex: undefined as never },
+        { ...config, transactionId: "tx-own", createCompensation: "close", createConflict: "adopt", legacyIdentity: { value: false }, uniqueIndex: undefined as never },
         { op: "create", id: "pm-own", options: { title: "Own", type: "Task" } },
         stepId,
       );

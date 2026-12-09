@@ -31,17 +31,22 @@ describe("structured mutation input", () => {
     expect(
       parseAtomicMutationControls({
         createCompensation: "delete",
+        createConflict: "refuse",
         lockTtlSeconds: "45",
         lockWaitMs: 900,
       }),
     ).toEqual({
       createCompensation: "delete",
+      createConflict: "refuse",
       lockTtlSeconds: 45,
       lockWaitMs: 900,
     });
     expect(() =>
       parseAtomicMutationControls({ createCompensation: "archive" }),
     ).toThrow("must be close or delete");
+    expect(() =>
+      parseAtomicMutationControls({ createConflict: "merge" }),
+    ).toThrow("createConflict must be adopt or refuse");
     expect(() =>
       parseAtomicMutationControls({ lockTtlSeconds: "not-a-number" }),
     ).toThrow("lockTtlSeconds must be a positive safe integer");

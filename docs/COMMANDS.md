@@ -854,8 +854,35 @@ plan as its own transaction. A fully compensated attempt has nothing left to
 resume and may accept a new plan under the same transaction id. Formatting-only
 edits change a derived id; pass the original id explicitly to replay them when
 the resolved plan is unchanged. `--create-compensation close|delete`,
-`--lock-ttl-seconds`, and `--lock-wait-ms` expose the transaction safety controls. The equivalent MCP
-surface is `pm_mutate`.
+`--create-conflict adopt|refuse`, `--lock-ttl-seconds`, and `--lock-wait-ms`
+expose the transaction safety controls. Each create row's result in the
+committed output's `results` map, keyed by outcome key (`<position>-<op>-<target>`,
+such as `1-create-alpha`, without the step id's payload fingerprint; the
+target is the row id as the document resolves it, with every character outside
+`[a-zA-Z0-9._-]` replaced by `_`, so row `#pm-alpha` is keyed
+`1-create-_pm-alpha`, while a create row that also declares a `ref` resolves to
+its normalized id and row `#pm-alpha` with `ref: "a"` is keyed
+`1-create-pm-alpha`), reports a `disposition`
+(`applied`, `reapplied`, `recovered` or `adopted`), except in a replay of a
+batch committed before dispositions existed, which returns its stored results
+unchanged (a resume re-inspects every row, so its create results report what
+that call found). The input-ordered `rows` receipt carries no disposition, and
+a `--dry-run` preview returns neither `results` nor a disposition;
+`--create-conflict` defaults to `adopt`: a create row whose id another item
+already holds accepts that item as it is, without applying the row's create
+fields to it, and reports `adopted`. `--create-conflict refuse` stops the batch with `transaction_create_conflict`
+instead of adopting an existing item this batch did not create (judged by a
+marker match on the item's history, which a foreign create copying the step's
+marker can imitate until coordinator-only apply attribution lands), and `--dry-run`
+previews the same refusal and simulates recovering an interrupted journal under
+the recorded `--create-compensation` on its disposable staged copy (the
+workspace journal stays interrupted until a commit resumes it or it is
+abandoned). A journal records both controls: resuming or
+replaying it with other values refuses with `transaction_plan_mismatch`, so
+repeat `--create-conflict` and `--create-compensation` with the recorded values.
+A journal written before item recovery data was recorded has no controls to
+compare and resumes by its step ids, so it gives no such refusal.
+The equivalent MCP surface is `pm_mutate`.
 
 Raw mutation `options` use command option types: write `estimatedMinutes: "45"`.
 Item documents may instead use numeric `estimated_minutes: 45`. A non-string

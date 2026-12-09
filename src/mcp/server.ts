@@ -400,7 +400,7 @@ const HANDLERS: Record<string, ToolHandler> = {
       ...(plan.upsert_key === undefined ? {} : { upsert_key: plan.upsert_key }),
     };
     if (args.dryRun === true) {
-      const preview = await runWithActiveExtensions(extensionScope, () => previewItemMutationDocument({ pmRoot, author: resolveAuthor(typeof args.author === "string" ? args.author : undefined, "unknown"), plan }));
+      const preview = await runWithActiveExtensions(extensionScope, () => previewItemMutationDocument({ pmRoot, author: resolveAuthor(typeof args.author === "string" ? args.author : undefined, "unknown"), plan, createCompensation: controls.createCompensation, createConflict: controls.createConflict }));
       return {
         ...receipt,
         dry_run: true,

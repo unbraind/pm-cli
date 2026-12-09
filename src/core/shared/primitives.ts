@@ -150,3 +150,22 @@ export function asRecordClone(value: unknown): Record<string, unknown> {
     ? ({ ...value } as Record<string, unknown>)
     : {};
 }
+
+/**
+ * Call a caller-supplied function with the object it was read from as `this`,
+ * through a wrapper that reads nothing from the function: neither a `bind`
+ * property of its own nor the `name` and `length` that
+ * `Function.prototype.bind` reads, whose getters may throw.
+ */
+export function bindToReceiver<T extends (...args: never[]) => unknown>(method: T, receiver: unknown): T {
+  return ((...args: Parameters<T>) => Reflect.apply(method, receiver, args)) as unknown as T;
+}
+
+/**
+ * Bind an optional callback to its receiver. `null` and `undefined` both mean
+ * no callback, as an optional call (`callback?.()`) treats them, so a caller
+ * that passes `null` is never handed a wrapper that throws when invoked.
+ */
+export function bindOptionalToReceiver<T extends (...args: never[]) => unknown>(method: T | null | undefined, receiver: unknown): T | undefined {
+  return method === undefined || method === null ? undefined : bindToReceiver(method, receiver);
+}

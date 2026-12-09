@@ -5,6 +5,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { realpathSync } from "node:fs";
 import path from "node:path";
+import { types as nodeTypes } from "node:util";
 import { describeUnknownError, createExtensionCommandError } from "./error-runtime.js";
 import { capturePmCommandScope, resolvePmCommandScopeArgs } from "./command-line.js";
 import {
@@ -34,7 +35,7 @@ import { pathExists } from "../core/fs/fs-utils.js";
 import type { GlobalOptions } from "../core/shared/command-types.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
-import { asRecordClone } from "../core/shared/primitives.js";
+import { asRecordClone, bindToReceiver } from "../core/shared/primitives.js";
 import { HOISTED_ACTION_OPTION_KEYS, lifecycleAliasOptions, readDispatchSubcommand } from "./runtime-input.js";
 import { assertMutationOptionBag } from "./runtime/mutation-value-validation.js";
 export { withCliMutationInput, withLiteralMutationInput } from "./lifecycle/cli-input.js";
@@ -42,7 +43,7 @@ import { createAsyncReadWriteGate } from "../core/shared/serial-queue.js";
 import { getSettingsPath,resolvePmRoot } from "../core/store/paths.js";
 import { readSettings, runWithConfigurationOnlySettings } from "../core/store/settings.js";
 import { resolveAuthor } from "../core/shared/author.js";
-import type { CommitItemMutationsOptions, CommitItemMutationsResult, ItemMutationPreviewValidation, ItemTransactionStatus, AbandonItemTransactionOptions } from "./item-transaction.js";
+import type { BulkItemMutation, CommitItemMutationsOptions, CommitItemMutationsResult, ItemMutationPreviewValidation, ItemTransactionPlanMatch, ItemTransactionStatus, AbandonItemTransactionOptions } from "./item-transaction.js";
 import type { ItemMetadata } from "../types/index.js";
 import {
   type AcknowledgeUnknownAuthorEventsOptions,
@@ -427,6 +428,7 @@ export {
 } from "../core/item/item-format-version.js";
 
 export { parseTags } from "../core/item/parse.js";
+import { transferMutationStdinTokenPolicy } from "../core/item/parse.js";
 
 export { isTerminalStatus,normalizeStatusInput } from "../core/item/status.js";
 
@@ -727,6 +729,143 @@ function splitFullClientMutationOptions(
   return { fullChangedFields: true, options };
 }
 
+type ClientCommitItemMutationsOptions = Omit<CommitItemMutationsOptions, "pmRoot" | "author">;
+type ClientPreviewItemMutationsOptions = Pick<CommitItemMutationsOptions, "transactionId" | "mutations" | "createCompensation" | "createConflict">;
+const PREVIEW_ITEM_MUTATION_KEYS = { transactionId: true, mutations: true, createCompensation: true, createConflict: true } as const satisfies Record<keyof ClientPreviewItemMutationsOptions, true>;
+const COMMIT_ITEM_MUTATION_KEYS = { ...PREVIEW_ITEM_MUTATION_KEYS, lockTtlSeconds: true, lockWaitMs: true, onTransition: true } as const satisfies Record<keyof ClientCommitItemMutationsOptions, true>;
+
+/**
+ * Read each declared option once at entry, before any await. A spread copies
+ * own enumerable properties only, so it would drop a field a class declares as
+ * a getter or method; a method stays bound to the caller's object.
+ */
+function snapshotDeclaredOptions<T extends object>(options: T, keys: Record<keyof T, true>): T {
+  const snapshot: Partial<T> = {};
+  for (const key of Object.keys(keys) as Array<keyof T>) {
+    const value = options[key];
+    if (value !== undefined) snapshot[key] = typeof value === "function" ? bindToReceiver(value as (...args: never[]) => unknown, options) as T[keyof T] : value;
+  }
+  return snapshot as T;
+}
+
+/**
+ * True when a value is plain data that a clone copies without loss: ordinary
+ * or null-prototype objects and arrays of enumerable, string-keyed data
+ * properties over primitives, where one object may appear more than once (a
+ * null prototype is restored on the clone). A clone drops accessors,
+ * non-enumerable and symbol-keyed properties and other prototypes, and the
+ * batch validator judges those on the supplied row. A cycle is left to it as
+ * well. An object already proven is not walked again, so data that shares
+ * objects along many paths costs one visit per object.
+ */
+function isLosslessPlainData(value: unknown, ancestors = new Set<object>(), proven = new Set<object>()): boolean {
+  if (typeof value === "function" || typeof value === "symbol") return false;
+  if (typeof value !== "object" || value === null) return true;
+  // A proven object's whole subtree was walked without meeting it again, so reaching it from elsewhere is no cycle.
+  if (proven.has(value)) return true;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  const isArray = Array.isArray(value);
+  const plainPrototype = isArray ? prototype === Array.prototype : prototype === Object.prototype || prototype === null;
+  if (ancestors.has(value) || !plainPrototype) return false;
+  ancestors.add(value);
+  const lossless = Reflect.ownKeys(value).every((key) => {
+    if (typeof key === "symbol") return false;
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
+    if (isArray && key === "length") return true;
+    return "value" in descriptor && descriptor.enumerable === true && isLosslessPlainData(descriptor.value, ancestors, proven);
+  });
+  // Only an ancestor makes a cycle: an object shared by two fields is copied, and the clone shares it too.
+  ancestors.delete(value);
+  if (lossless) proven.add(value);
+  return lossless;
+}
+
+/**
+ * Give a clone of lossless plain data the null prototypes its original had: a
+ * structured clone makes every object ordinary, and the batch validator must
+ * judge the shape the caller supplied.
+ */
+function restoreNullPrototypes(original: unknown, clone: unknown, seen = new Set<object>()): void {
+  if (typeof original !== "object" || original === null || seen.has(original)) return;
+  seen.add(original);
+  if (Object.getPrototypeOf(original) === null) Object.setPrototypeOf(clone, null);
+  for (const key of Object.keys(original)) restoreNullPrototypes((original as Record<string, unknown>)[key], (clone as Record<string, unknown>)[key], seen);
+}
+
+/**
+ * The batch rows a caller supplied, as they stand at entry: each plain-data
+ * row is cloned before any await, keeping its null prototypes, and its option
+ * bag keeps the caller's literal stdin-token policy. A value that is not an
+ * array, and a row a clone would change (accessors, non-enumerable or
+ * symbol-keyed properties, class instances, or an object whose platform slot
+ * the clone keeps instead of its own properties), stay as supplied, so the
+ * batch validator judges the row itself before its own snapshot.
+ */
+function captureSuppliedRows<T>(rows: T): T {
+  if (!Array.isArray(rows)) return rows;
+  // The rows the array's iterator yields, as the batch's own snapshot reads them, never through a map method the
+  // caller's array may override.
+  return [...(rows as unknown[])].map((row: unknown) => {
+    if (typeof row !== "object" || row === null) return row;
+    try {
+      // A row that is not plain data, or one nested too deeply to walk, is the validator's to judge as supplied.
+      if (!isLosslessPlainData(row)) return row;
+      const clone = structuredClone(row) as BulkItemMutation;
+      // An object carrying a platform slot (a Date or Map given a plain prototype) clones by that slot and drops its own
+      // properties: such a clone is no plain data, and the validator judges the row as supplied instead.
+      if (!isLosslessPlainData(clone)) return row;
+      restoreNullPrototypes(row, clone);
+      const supplied = row as BulkItemMutation;
+      if (supplied.op !== "finalize" && clone.op !== "finalize" && supplied.options !== undefined && clone.options !== undefined) transferMutationStdinTokenPolicy(supplied.options, clone.options);
+      return clone;
+    } catch {
+      return row;
+    }
+  }) as T;
+}
+
+/**
+ * Item-batch options as supplied at entry: the declared controls and a clone of
+ * each row. Options that are neither an object nor a function are the call's
+ * to refuse. A read
+ * that throws propagates, so the caller's rejection carries it: retrying with
+ * the raw object would drop a control its class declares, such as a strict
+ * `createConflict`.
+ */
+function captureItemMutationOptions<T extends { mutations: readonly BulkItemMutation[] }>(options: T, keys: Record<keyof T, true>): T {
+  // A function carrying the declared fields as properties satisfies the options type, so it is captured like an object.
+  if ((typeof options !== "object" && typeof options !== "function") || options === null) return options;
+  const snapshot = snapshotDeclaredOptions(options, keys);
+  if (snapshot.mutations !== undefined) snapshot.mutations = captureSuppliedRows(snapshot.mutations);
+  return snapshot;
+}
+
+/** Run a call whose entry capture may throw, so the caller always receives a promise that rejects instead. */
+function rejectOnThrow<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return call();
+  } catch (error: unknown) {
+    return Promise.reject(asRejectionError(error));
+  }
+}
+
+/**
+ * The error a capture failure rejects with: the thrown error itself, or one
+ * that carries a thrown non-error value as its cause. An error from another
+ * realm (a VM context) fails `instanceof Error` here and is still the error.
+ */
+function asRejectionError(error: unknown): Error {
+  let text: string;
+  try {
+    if (nodeTypes.isNativeError(error) || error instanceof Error) return error as Error;
+    text = String(error);
+  } catch {
+    // A value no check can read (a revoked proxy) or without a string conversion (a null-prototype object) still rejects.
+    text = "Item mutation options threw a value that is not an Error";
+  }
+  return new Error(text, { cause: error });
+}
+
 /**
  * Programmatic pm client for custom tools, CI jobs, bots, and embedded runtimes.
  *
@@ -797,24 +936,64 @@ export class PmClient {
   }
 
   /** Validate a batch in disposable state and return normalized staged records under this host's identity. */
-  previewItemMutations(options: Pick<CommitItemMutationsOptions, "transactionId" | "mutations">): Promise<ItemMutationPreviewValidation> {
-    return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).previewItemMutations({ ...options, ...identity }), true);
+  previewItemMutations(options: Pick<CommitItemMutationsOptions, "transactionId" | "mutations" | "createCompensation" | "createConflict">): Promise<ItemMutationPreviewValidation> {
+    // The controls supplied at entry, before the context awaits: a caller that reuses its options object cannot swap them.
+    return rejectOnThrow(() => {
+      const supplied = captureItemMutationOptions(options, PREVIEW_ITEM_MUTATION_KEYS);
+      return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).previewItemMutations({ ...supplied, ...identity }), true);
+    });
   }
 
   /** Commit or replay a batch using the bound tracker and author, without per-call root overrides. */
   commitItemMutations(options: Omit<CommitItemMutationsOptions, "pmRoot" | "author">): Promise<CommitItemMutationsResult> {
-    return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).commitItemMutations({ ...options, ...identity }));
+    // As for a preview: the controls, observer and lock values supplied at entry decide the whole batch.
+    return rejectOnThrow(() => {
+      const supplied = captureItemMutationOptions(options, COMMIT_ITEM_MUTATION_KEYS);
+      return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).commitItemMutations({ ...supplied, ...identity }));
+    });
   }
 
-  /** Inspect or explicitly retire this host's interrupted item transactions. Supersession retires the old id before a separately planned commit. */
+  /**
+   * Inspect or explicitly retire this host's interrupted item transactions.
+   * `match` compares a candidate batch with the retained typed plan and returns
+   * the candidate's rows in the recorded order when only their order differs;
+   * commit them with the plan's recorded `createCompensation` and
+   * `createConflict`, since a resume under other controls is refused.
+   * Supersession retires the old id before a separately planned commit.
+   */
   get itemTransactions(): {
     status: (transactionId: string) => Promise<ItemTransactionStatus | undefined>;
+    match: (transactionId: string, mutations: readonly BulkItemMutation[]) => Promise<ItemTransactionPlanMatch>;
     abandon: (transactionId: string, options: Omit<AbandonItemTransactionOptions, "pmRoot" | "author" | "transactionId">) => Promise<ItemTransactionStatus>;
     supersede: (transactionId: string, newId: string, options: Omit<AbandonItemTransactionOptions, "pmRoot" | "author" | "transactionId" | "supersededBy">) => Promise<ItemTransactionStatus>;
   } {
     const abandon = (transactionId: string, options: Omit<AbandonItemTransactionOptions, "pmRoot" | "author" | "transactionId">) => this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).abandonItemTransaction({ ...options, ...identity, transactionId }));
     return {
       status: transactionId => this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).readItemTransaction(identity.pmRoot, transactionId), true),
+      match: (transactionId, mutations) => rejectOnThrow(() => {
+        // The candidate rows and their payloads as supplied at entry, before the journal read awaits, as a commit takes them.
+        const candidate = Array.isArray(mutations) ? [...mutations] : mutations;
+        const supplied = captureSuppliedRows(candidate);
+        return this.withItemTransactionContext(async identity => {
+          const transactions = await import("./item-transaction.js");
+          const status = await transactions.readItemTransaction(identity.pmRoot, transactionId);
+          return { transactions, status, match: transactions.matchItemTransactionPlan(status, supplied) };
+        }, true).then(({ transactions, status, match }): ItemTransactionPlanMatch => {
+          if (match.kind === "mismatch") return match;
+          // The result carries the caller's own rows in the recorded order, as documented, only while they still match
+          // once the whole call, extension teardown included, has finished: a row edited meanwhile would make a commit of
+          // the returned rows refuse.
+          const current = (() => {
+            try {
+              return transactions.matchItemTransactionPlan(status, captureSuppliedRows([...candidate]));
+            } catch {
+              return undefined;
+            }
+          })();
+          if (current?.kind !== match.kind || current.order.join() !== match.order.join()) return { kind: "mismatch", reason: "different_rows" };
+          return { ...match, mutations: match.order.map(index => candidate[index]!) };
+        });
+      }),
       abandon,
       supersede: (transactionId, newId, options) => abandon(transactionId, { ...options, supersededBy: newId }),
     };

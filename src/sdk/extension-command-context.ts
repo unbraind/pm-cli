@@ -12,7 +12,7 @@ import { mutateWorkspaceJsonWithHistory } from "../core/history/workspace-histor
 import { resolveAuthor } from "../core/shared/author.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
-import { asRecordOrNull } from "../core/shared/primitives.js";
+import { asRecordOrNull, bindOptionalToReceiver } from "../core/shared/primitives.js";
 import { stableValueEquals } from "../core/shared/serialization.js";
 import { getSettingsPath } from "../core/store/paths.js";
 import { hydrateMergedSettings, mergeSettings, readSettings, runWithConfigurationOnlySettings, serializeSettings } from "../core/store/settings.js";
@@ -36,7 +36,32 @@ import type {
   RelationshipKindRegistry,
 } from "./relationships.js";
 import type { PmClient } from "./runtime.js";
-import { commitWorkspaceTransaction } from "./workspace-transaction.js";
+import { commitWorkspaceTransaction, type CommitWorkspaceTransactionOptions } from "./workspace-transaction.js";
+
+/**
+ * An extension's transaction options rooted at the host's tracker. The
+ * callbacks are read from the extension's own object, own or inherited, and
+ * stay bound to it, as the direct coordinator reads them: a spread copies own
+ * fields only, so a class instance's recovery check would be dropped and a
+ * resumed attempt would run steps the check refuses. Each declared field is
+ * read exactly once, so an accessor cannot hand the coordinator a different
+ * value from the one this function judged.
+ */
+function hostRootedTransactionOptions(options: Omit<CommitWorkspaceTransactionOptions, "pmRoot">, pmRoot: string): CommitWorkspaceTransactionOptions {
+  // The coordinator treats an undefined field as absent, so each is forwarded as read.
+  const { transactionId, author, steps, recoveryData, lockTtlSeconds, lockWaitMs } = options;
+  return {
+    pmRoot,
+    transactionId,
+    author,
+    steps,
+    recoveryData,
+    lockTtlSeconds,
+    lockWaitMs,
+    assertRecordedRecoveryData: bindOptionalToReceiver(options.assertRecordedRecoveryData, options),
+    onTransition: bindOptionalToReceiver(options.onTransition, options),
+  };
+}
 
 /** Build a relationship-kind registry from extension-owned definitions. */
 function buildRelationshipKindRegistry(
@@ -210,8 +235,9 @@ export function createExtensionCommandSdk(
         log.append({ ...event, expectedVersion: log.version }),
       );
     },
-    commitWorkspaceTransaction: (options) =>
-      commitWorkspaceTransaction({ ...options, pmRoot }),
+    // Async, so an option whose read throws rejects the returned promise rather than throwing at the call.
+    commitWorkspaceTransaction: async (options) =>
+      commitWorkspaceTransaction(hostRootedTransactionOptions(options, pmRoot)),
     /** Normalize one locked proposal, preserve sparse source fields, and return an opt-in inline preview. */
     mutateWorkspaceSettings: async (options) => {
       if (!/^[a-zA-Z0-9._-]{1,128}$/u.test(options.operationId)) {

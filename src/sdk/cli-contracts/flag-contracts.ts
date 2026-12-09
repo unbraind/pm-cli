@@ -1591,6 +1591,7 @@ export const ITEM_MUTATE_FLAG_CONTRACTS: CliFlagContract[] = [
   { flag: "--upsert-key", value_name: "field" },
   { flag: "--dry-run" },
   { flag: "--create-compensation", value_name: "mode" },
+  { flag: "--create-conflict", value_name: "mode" },
   { flag: "--lock-ttl-seconds", value_name: "n" },
   { flag: "--lock-wait-ms", value_name: "n" },
   { flag: "--author", value_name: "value" },
