@@ -164,10 +164,27 @@ export async function runBeforeMutationHooks(
       await evaluateMutationGuard(entry, context);
     } catch (error: unknown) {
       if (context.compensation === undefined) throw error;
-      overrides.push({ guard: `${entry.layer}:${entry.name}`, code: (error as PmCliError).code ?? "extension_mutation_guard_failed" });
+      // The code was read where the refusal was classified, outside the rollback's exact scope: a guard's error can
+      // carry it behind a getter, which is guard code. Every refusal evaluateMutationGuard throws was recorded there.
+      overrides.push({ guard: `${entry.layer}:${entry.name}`, code: guardRefusalCodes.get(error as object)! });
     }
   }
   return overrides;
+}
+
+/** The code each guard refusal carries, read when it was classified, outside any exact write scope. */
+const guardRefusalCodes = new WeakMap<object, string>();
+
+/** Record the code a rollback reports for a guard refusal; a code a getter fails to give reads as a guard failure. */
+function recordGuardRefusalCode(refusal: PmCliError): PmCliError {
+  let code: unknown;
+  try {
+    code = refusal.code;
+  } catch {
+    code = undefined;
+  }
+  guardRefusalCodes.set(refusal, typeof code === "string" ? code : "extension_mutation_guard_failed");
+  return refusal;
 }
 
 /** Evaluate one guard, throwing its denial, failure or timeout as a typed refusal. */
@@ -226,8 +243,8 @@ async function evaluateMutationGuard(
         // Reading the decision runs guard code too (an accessor can throw anything), so it is normalized with the call.
         enforceMutationGuardDecision(decision, entry, context.operation);
       } catch (error: unknown) {
-        if (error instanceof PmCliError) throw error;
-        throw new PmCliError(
+        if (error instanceof PmCliError) throw recordGuardRefusalCode(error);
+        throw recordGuardRefusalCode(new PmCliError(
           `Extension mutation guard ${entry.name} failed before ${context.operation}.`,
           EXIT_CODE.CONFLICT,
           {
@@ -235,7 +252,7 @@ async function evaluateMutationGuard(
             reason: `${entry.layer}:${entry.name}`,
             nextSteps: ["Fix or disable the failing extension guard, then retry the mutation."],
           },
-        );
+        ));
       }
     });
   } finally {

@@ -857,9 +857,12 @@ the resolved plan is unchanged. `--create-compensation close|delete`,
 `--create-conflict adopt|refuse`, `--lock-ttl-seconds`, and `--lock-wait-ms`
 expose the transaction safety controls. Each create row's result in the
 committed output's `results` map, keyed by outcome key (`<position>-<op>-<target>`,
-such as `1-create-alpha`, without the step id's payload fingerprint; every
-character of the row id outside `[a-zA-Z0-9._-]` becomes `_`, so row `#pm-alpha`
-is keyed `1-create-_pm-alpha`), reports a `disposition`
+such as `1-create-alpha`, without the step id's payload fingerprint; the
+target is the row id as the document resolves it, with every character outside
+`[a-zA-Z0-9._-]` replaced by `_`, so row `#pm-alpha` is keyed
+`1-create-_pm-alpha`, while a create row that also declares a `ref` resolves to
+its normalized id and row `#pm-alpha` with `ref: "a"` is keyed
+`1-create-pm-alpha`), reports a `disposition`
 (`applied`, `reapplied`, `recovered` or `adopted`), except in a replay of a
 batch committed before dispositions existed, which returns its stored results
 unchanged (a resume re-inspects every row, so its create results report what

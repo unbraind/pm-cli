@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[5]: "area:sdk",correctness,"gh:1827",import,transactions
 created_at: "2026-12-06T18:24:50.524Z"
-updated_at: "2026-12-09T09:40:38.904Z"
+updated_at: "2026-12-09T10:31:00.010Z"
 closed_at: "2026-12-06T20:00:54.070Z"
 completed_at: "2026-12-06T20:00:54.070Z"
 author: "harness:claude-code"
@@ -28,7 +28,7 @@ dependencies[9]{id,kind,created_at,author,source_kind,author_source}:
   pm-y9hq,related,"2026-12-06T19:07:35.756Z","harness:claude-code","cli:update:dep",detected
   pm-ze28j4,related,"2026-12-07T07:56:20.847Z","harness:claude-code","cli:update:dep",detected
   pm-0ki1dv,related,"2026-12-09T09:27:17.869Z","harness:claude-code","cli:update:dep",detected
-comments[14]:
+comments[15]:
   - created_at: "2026-12-06T18:25:27.414Z"
     author: "harness:claude-code"
     text: "Duplicate check: pm search for item transaction create ownership, compensation retry, replay plan and backend host selection found only closed lineage (pm-y9hq, pm-gh1597, pm-chdp87, pm-wb6ktl) and the open neighbours pm-eqlsg9 (store write and history append atomicity), pm-dukrxcnriykr and pm-9kbcf0zm4dg4 (backend ports and conformance); none covers this report."
@@ -72,11 +72,14 @@ comments[14]:
   - created_at: "2026-12-09T09:40:38.903Z"
     author: "harness:claude-code"
     text: "PR 1831 Codex review of 4f44757cd: the guard classification change preserves typed denials, the timeout refusal, decision enforcement, timer cleanup and compensation overrides. Two documentation P3s, fixed: transaction_create_compensated applies only to an item still closed (a reopened item is adopted, and only the current incarnation's latest close counts), and an empty match candidate skips validation, returning no_plan without a plan and different_rows with one."
+  - created_at: "2026-12-09T10:28:09.406Z"
+    author: "harness:claude-code"
+    text: "PR 1831 CodeRabbit full review of b6efc0a47 (six findings). Fixed: (1) outsideExactItemLookup now runs its callback under an explicit empty scope instead of AsyncLocalStorage.exit. Under the async_hooks storage (Node 22's default) exit only disables the store, so a nested runWithExactItemLookup re-enabled it and restored the surrounding pin for the rest of the unscoped callback. A new spec replays the scenario in a child forced onto that storage; it fails on the previous head and passes now. (2) A rollback's guard override code is read where the refusal is classified, outside the exact scope; a code getter that throws now records a guard failure instead of aborting the rollback, which the previous head did. (3) docs/COMMANDS.md says outcome keys use the row id as the document resolves it: a create row with a ref is keyed by its normalized id (probed: 1-create-pm-alpha with a ref, 1-create-_pm-beta without). Declined: the GH-1829 changelog entry describes the exact-retry contract, and docs/SDK.md already says a retry that finds the journal compensated starts fresh under the current controls and prefix; the case-only tombstone precedence spec runs in CI's Linux unit suite, and canonical-spelling adoption is covered on every filesystem by the dotted-id adoption spec. Recorded on the re-apply owner: re-apply does not rerun strict duplicate detection."
 learnings[3]{created_at,author,text}:
   "2026-12-06T19:12:13.832Z","harness:claude-code","A create opens its history stream exclusively, so the genesis entry is the authoritative creator of an identity: ownership proofs for create rows read the genesis, never the newest entry or the current document."
   "2026-12-07T10:01:44.891Z","harness:claude-code","When one step's identity changes (embedded id to storage id), change every step's write target, applied-marker read and receipt together and test each in a damaged store: fixing only the update receipt split finalize, whose write still named the embedded id, so its rollback restored an untouched file. Read an item and the id that keys its history from one lookup."
   "2026-12-09T06:34:25.182Z","harness:claude-code","A test double that picks a call by searching new Error().stack decides by V8's default stack depth of 10 frames: any wrapper frame the code under test gains moves which call matches. Raise Error.stackTraceLimit for that probe and name the exact caller frames, then check the fixture passes with and without the wrapper."
-files[15]{path,scope,note}:
+files[17]{path,scope,note}:
   src/cli/register-structured-mutation.ts,project,pm item mutate --create-conflict adopt|refuse
   src/core/item/id.ts,project,EXPLICIT_ITEM_ID_PATTERN shared by create and the transaction create step
   src/core/store/exact-item-lookup-scope.ts,project,exact item lookup scope and outsideExactItemLookup for hooks and guards
@@ -90,6 +93,8 @@ files[15]{path,scope,note}:
   src/sdk/structured-mutations.ts,project,Shared createConflict control for the CLI and MCP adapters
   src/sdk/workspace-transaction.ts,project,"assertRecordedRecoveryData: adapter check of recorded recovery data under the coordinator lock"
   tests/integration/structured-mutation-io.integration.spec.ts,project,CLI and MCP refusal under createConflict refuse and create dispositions in item mutate output
+  tests/unit/core/extensions/mutation-guard-refusal-codes.spec.ts,project,rollback guard override codes read outside the exact scope
+  tests/unit/core/store/exact-item-lookup-scope.spec.ts,project,exact lookup scope masking under both AsyncLocalStorage implementations
   tests/unit/sdk/structured-mutations.spec.ts,project,createConflict control validation
   tests/unit/sdk/transactions/create-ownership.spec.ts,project,"Adopt and refuse policies, own interrupted create recovered, concurrent occupant between inspection and apply, unrecorded document stays fail-closed"
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:

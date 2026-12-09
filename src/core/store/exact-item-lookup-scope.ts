@@ -31,5 +31,7 @@ export function isExactItemLookup(pmRoot: string, rawId: string): boolean {
  * operands exactly as the same code does outside that write.
  */
 export function outsideExactItemLookup<T>(operation: () => T): T {
-  return exactLookups.exit(operation);
+  // An explicit empty scope, not exit(): under the async_hooks storage (Node 22's default) exit() only disables the
+  // store, so a nested runWithExactItemLookup re-enables it and restores the surrounding pin when it returns.
+  return exactLookups.run([], operation);
 }
