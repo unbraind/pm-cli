@@ -38,8 +38,9 @@ describe("exact item lookup scope", () => {
   });
 
   it("keeps the surrounding pin masked under the async_hooks storage Node 22 uses by default", () => {
-    // The storage this process runs may be AsyncContextFrame; a child forced onto async_hooks replays the scenario.
-    const flags = Number(process.versions.node.split(".")[0]) >= 24 ? ["--no-async-context-frame"] : [];
+    // The storage this process runs may be AsyncContextFrame; a child forced onto async_hooks replays the scenario,
+    // whatever its inherited NODE_OPTIONS opt into.
+    const flags = Number(process.versions.node.split(".")[0]) >= 24 ? ["--no-async-context-frame"] : ["--no-experimental-async-context-frame"];
     const moduleUrl = pathToFileURL(path.resolve("src/core/store/exact-item-lookup-scope.ts")).href;
     const script = `
       const { isExactItemLookup, outsideExactItemLookup, runWithExactItemLookup } = await import(${JSON.stringify(moduleUrl)});
@@ -55,7 +56,7 @@ describe("exact item lookup scope", () => {
       });
       process.stdout.write(JSON.stringify(seen));
     `;
-    const output = execFileSync(process.execPath, [...flags, "--disable-warning=ExperimentalWarning", "--input-type=module", "-e", script], { encoding: "utf8" });
+    const output = execFileSync(process.execPath, [...flags, "--disable-warning=ExperimentalWarning", "--input-type=module", "-e", script], { encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "" } });
     expect(JSON.parse(output)).toEqual([false, false, true]);
   });
 

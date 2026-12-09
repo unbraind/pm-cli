@@ -160,37 +160,43 @@ export async function runBeforeMutationHooks(
 ): Promise<MutationGuardOverride[]> {
   const overrides: MutationGuardOverride[] = [];
   for (const entry of hooks.beforeMutation ?? []) {
+    // This evaluation's own slot: a rollback's code is read where the refusal is classified, outside the exact scope
+    // (a code getter is guard code), and a refusal shared by concurrent evaluations cannot overwrite another's code.
+    const refusal = { code: "extension_mutation_guard_failed" };
     try {
-      await evaluateMutationGuard(entry, context);
+      await evaluateMutationGuard(entry, context, refusal);
     } catch (error: unknown) {
       if (context.compensation === undefined) throw error;
-      // The code was read where the refusal was classified, outside the rollback's exact scope: a guard's error can
-      // carry it behind a getter, which is guard code. Every refusal evaluateMutationGuard throws was recorded there.
-      overrides.push({ guard: `${entry.layer}:${entry.name}`, code: guardRefusalCodes.get(error as object)! });
+      overrides.push({ guard: `${entry.layer}:${entry.name}`, code: refusal.code });
     }
   }
   return overrides;
 }
 
-/** The code each guard refusal carries, read when it was classified, outside any exact write scope. */
-const guardRefusalCodes = new WeakMap<object, string>();
-
-/** Record the code a rollback reports for a guard refusal; a code a getter fails to give reads as a guard failure. */
-function recordGuardRefusalCode(refusal: PmCliError): PmCliError {
-  let code: unknown;
+/** Whether a guard threw a typed refusal; a value whose prototype cannot be read (a revoked proxy) is not one. */
+function isTypedGuardRefusal(error: unknown): error is PmCliError {
   try {
-    code = refusal.code;
+    return error instanceof PmCliError;
   } catch {
-    code = undefined;
+    return false;
   }
-  guardRefusalCodes.set(refusal, typeof code === "string" ? code : "extension_mutation_guard_failed");
-  return refusal;
+}
+
+/** The code a rollback records for a refusal; a code a getter fails to give, or gives as a non-string, is a failure. */
+function readGuardRefusalCode(refusal: PmCliError): string {
+  try {
+    const code: unknown = refusal.code;
+    return typeof code === "string" ? code : "extension_mutation_guard_failed";
+  } catch {
+    return "extension_mutation_guard_failed";
+  }
 }
 
 /** Evaluate one guard, throwing its denial, failure or timeout as a typed refusal. */
 async function evaluateMutationGuard(
   entry: RegisteredExtensionHook<BeforeMutationHook>,
   context: BeforeMutationHookContext,
+  refusal: { code: string },
 ): Promise<void> {
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -243,8 +249,12 @@ async function evaluateMutationGuard(
         // Reading the decision runs guard code too (an accessor can throw anything), so it is normalized with the call.
         enforceMutationGuardDecision(decision, entry, context.operation);
       } catch (error: unknown) {
-        if (error instanceof PmCliError) throw recordGuardRefusalCode(error);
-        throw recordGuardRefusalCode(new PmCliError(
+        if (isTypedGuardRefusal(error)) {
+          // Only a rollback records the code, so an ordinary denial reaches its caller without a read of it here.
+          if (context.compensation !== undefined) refusal.code = readGuardRefusalCode(error);
+          throw error;
+        }
+        throw new PmCliError(
           `Extension mutation guard ${entry.name} failed before ${context.operation}.`,
           EXIT_CODE.CONFLICT,
           {
@@ -252,7 +262,7 @@ async function evaluateMutationGuard(
             reason: `${entry.layer}:${entry.name}`,
             nextSteps: ["Fix or disable the failing extension guard, then retry the mutation."],
           },
-        ));
+        );
       }
     });
   } finally {

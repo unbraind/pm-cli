@@ -56,9 +56,35 @@ describe("mutation guard refusal codes recorded by a rollback", () => {
     ]);
   });
 
-  it("rethrows a typed denial unchanged outside a rollback", async () => {
-    const refusal = new PmCliError("denied", 3, { code: "release_freeze" });
+  it("keeps each concurrent rollback's own code when two evaluations share one refusal", async () => {
+    let reads = 0;
+    const shared = new PmCliError("denied", 3, { code: "placeholder" });
+    // A refusal whose code depends on the evaluation reading it, cached by the guard and thrown to every caller.
+    Object.defineProperty(shared, "code", { get: () => `freeze_${++reads}` });
+    const hooks = registry(["shared", () => { throw shared; }]);
+    const results = await Promise.all([runBeforeMutationHooks(hooks, rollbackContext()), runBeforeMutationHooks(hooks, rollbackContext())]);
+    expect(results.map(([override]) => override?.code).sort()).toEqual(["freeze_1", "freeze_2"]);
+  });
+
+  it("records a refusal whose prototype cannot be read as a guard failure, and refuses an ordinary write with it", async () => {
+    const revoked = () => {
+      const { proxy, revoke } = Proxy.revocable(new Error("denied"), {});
+      revoke();
+      throw proxy;
+    };
+    expect(await runBeforeMutationHooks(registry(["revoked", revoked]), rollbackContext())).toEqual([
+      { guard: "project:revoked", code: "extension_mutation_guard_failed" },
+    ]);
+    const { compensation: _compensation, ...ordinary } = rollbackContext();
+    await expect(runBeforeMutationHooks(registry(["revoked", revoked]), ordinary)).rejects.toMatchObject({ context: { code: "extension_mutation_guard_failed" } });
+  });
+
+  it("rethrows a typed denial unchanged outside a rollback, without reading its code", async () => {
+    let reads = 0;
+    const refusal = new PmCliError("denied", 3, { code: "placeholder" });
+    Object.defineProperty(refusal, "code", { get: () => { reads += 1; return "release_freeze"; } });
     const { compensation: _compensation, ...ordinary } = rollbackContext();
     await expect(runBeforeMutationHooks(registry(["typed", () => { throw refusal; }]), ordinary)).rejects.toBe(refusal);
+    expect(reads).toBe(0);
   });
 });
