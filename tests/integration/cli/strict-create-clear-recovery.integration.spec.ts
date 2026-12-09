@@ -14,7 +14,7 @@ import { runDirectDistCli } from "../../helpers/cliRunner.js";
 interface StrictClearRefusal {
   code: string;
   refusal: { surface: string };
-  recovery: { missing: string[]; suggested_flags: string[]; suggested_retry: string; suggested_retry_args: string[] };
+  recovery: { missing: string[]; suggested_flags: string[]; suggested_retry?: string; suggested_retry_args: string[] };
 }
 
 /** The issue's exact reproduction, with the clearing tokens left to each case. */
@@ -101,7 +101,13 @@ describe("GH-1838 strict create recovery for a cleared required scalar", () => {
         expect(text.stderr).toContain("suggested_flags: --deadline, --create-mode progressive");
         expect(text.stderr).toContain('For staged onboarding, retry with "--create-mode progressive".');
         expect(text.stderr).toContain('defer it instead of clearing it: --defer deadline --defer-reason "<why>".');
-        expect(text.stderr).toContain(`suggested_retry: ${refusal.recovery.suggested_retry.replace(" --json", "")}`);
+        // npm's pm.cmd parses a quoted argument (the spaced title) again on Windows, so the copyable line is omitted there.
+        if (process.platform === "win32") {
+          expect(refusal.recovery.suggested_retry).toBeUndefined();
+          expect(text.stderr).not.toContain("suggested_retry:");
+        } else {
+          expect(text.stderr).toContain(`suggested_retry: ${refusal.recovery.suggested_retry!.replace(" --json", "")}`);
+        }
         expect(text.stderr).not.toContain("missing: --unset");
         expect(text.stderr).not.toContain("missing_required_fields");
 

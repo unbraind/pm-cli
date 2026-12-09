@@ -1,7 +1,9 @@
 /**
  * @module cli/argv-utils
  *
- * Provides CLI runtime support for Argv Utils.
+ * Argv helpers the CLI runtime shares: long-flag normalization and ordering,
+ * command rendering and redaction, and the rule for when a retry argv can be
+ * shown as a copyable command.
  */
 import { quoteCommandArg, resolveCommandShellDialect } from "../sdk/command-line.js";
 /** Normalizes a raw long-option token into the canonical flag spelling used by CLI bootstrap parsing. */

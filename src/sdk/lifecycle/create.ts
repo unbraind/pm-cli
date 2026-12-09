@@ -1165,7 +1165,7 @@ function requireCreateOptionByType(
     clearOptionKeys,
     () => resolveCommandOptionPolicyState(typeDefinition, "create", buildRequiredCreateOptions(typeDefinition, "progressive")).required,
     audience,
-    (optionKeys) => resolveRuntimeClearConstraints(optionKeys, runtimeFields, typeName),
+    (optionKeys) => resolveRuntimeClearConstraints(optionKeys, runtimeFields, typeName, options as Record<string, unknown>),
   );
 
   // A configured per-type default_status satisfies a required `status` policy:

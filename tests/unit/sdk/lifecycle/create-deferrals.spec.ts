@@ -413,6 +413,11 @@ describe("strict create deferrals (GH-1713)", () => {
     const issue = resolveRuntimeClearConstraints(["deadline", "estimatedMinutes", "goal", "actualResult", "expectedResult", "assignee"], registry.definitions, "Issue");
     expect([...issue.requiredInEveryMode]).toEqual(["deadline", "estimatedMinutes", "goal", "assignee"]);
     expect([...issue.undeferrable]).toEqual(["estimatedMinutes", "goal", "assignee"]);
+    // A field another input already satisfies binds nothing; the cleared option's own value never counts.
+    const supplied = resolveRuntimeClearConstraints(["deadline", "goal"], registry.definitions, "Issue", { due: "2026-12-31", goal: "none", goalNote: "kept" });
+    expect([...supplied.requiredInEveryMode]).toEqual([]);
+    expect([...supplied.undeferrable]).toEqual([]);
+    expect([...resolveRuntimeClearConstraints(["deadline"], registry.definitions, "Issue", { deadline: "none" }).requiredInEveryMode]).toEqual(["deadline"]);
     // A type-scoped requirement does not apply to another type.
     const task = resolveRuntimeClearConstraints(["deadline", "estimatedMinutes"], registry.definitions, "Task");
     expect([...task.requiredInEveryMode]).toEqual(["deadline"]);
