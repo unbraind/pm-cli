@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { Buffer } from "node:buffer";
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -222,12 +222,6 @@ export function extractGeneratedChangelogSection(changelog, heading) {
   return lines.slice(start + 1, end === -1 ? undefined : end).join("\n").trim();
 }
 
-export function ensureGeneratedReleaseSectionHasContent(version, changelogPath = path.join(repoRoot, "CHANGELOG.md")) {
-  const changelog = readFileSync(changelogPath, "utf8");
-  const section = extractGeneratedChangelogSection(changelog, version);
-  return Boolean(section);
-}
-
 export function runReleaseGates(options) {
   // The release script is also a supported standalone entrypoint. Build the
   // checked-out source before invoking the checkout-owned CLI so a fresh clone
@@ -405,67 +399,64 @@ function maybeSkipForSameDayRelease(tagsToday, todayKey, outputJson) {
   return true;
 }
 
-/** Put the committed changelog back, or remove the render when none was committed. */
-function restoreCommittedChangelog(changelogPath, committedChangelog) {
-  if (committedChangelog === undefined) rmSync(changelogPath, { force: true });
-  else writeFileSync(changelogPath, committedChangelog, "utf8");
+/** Capture bound for the changelog preview: the whole history arrives as one JSON string, far above spawnSync's 1 MiB default. */
+const CHANGELOG_PREVIEW_MAX_BUFFER = 64 * 1024 * 1024;
+
+/** Read the rendered markdown from pm-changelog's `--check-preview` JSON, failing on anything else. */
+function readChangelogPreview(stdout) {
+  let preview;
+  try {
+    preview = JSON.parse(stdout);
+  } catch (error) {
+    fail(`pm-changelog returned an unreadable changelog preview: ${error.message}`);
+  }
+  if (typeof preview?.changelog !== "string") {
+    fail("pm-changelog returned a changelog preview without a changelog document.");
+  }
+  return preview.changelog;
 }
 
 /**
- * Generate the canonical dated changelog before the release tag exists. It
- * renders over the tracked CHANGELOG.md, the file `changelog:pm:check` renders:
+ * Generate the canonical dated changelog before the release tag exists.
  * pm-changelog keeps the published section of a release no tracker item
- * covers (a Dependabot-only cut, a pre-generator tag) from that file's
- * committed history, and a staging path has no history, so a cut rendered
- * elsewhere dropped those sections and every later check put them back.
- * The committed bytes are restored right after the render, before anything
- * can exit the process, and the rendered changelog replaces them only once
- * the version bump has succeeded.
+ * covers (a Dependabot-only cut, a pre-generator tag) from the committed git
+ * history of the file it renders, so the cut renders the tracked
+ * CHANGELOG.md, the file `changelog:pm:check` renders; a staging path has no
+ * history, and a cut rendered there dropped those sections. The render is
+ * read through the read-only `--check-preview`, which never writes the file,
+ * and the result replaces CHANGELOG.md only once the version bump has
+ * succeeded, so a failed or interrupted cut leaves the checkout as committed.
  */
 function prepareReleaseChangelog(params) {
   const changelogPath = path.join(repoRoot, "CHANGELOG.md");
-  // A first release may have no changelog yet; restoring then removes the render.
-  const committedChangelog = existsSync(changelogPath) ? readFileSync(changelogPath, "utf8") : undefined;
   runCommand(process.execPath, ["dist/cli.js", "install", "npm:pm-changelog", "--project"]);
-  let rendered;
-  let generatedChangelog;
-  let hasSection;
-  try {
-    rendered = runCommand(process.execPath, [
-      "dist/cli.js",
-      "changelog",
-      "generate",
-      "--output",
-      changelogPath,
-      "--title",
-      "Changelog",
-      "--mode",
-      "replace",
-      "--release-version",
-      params.targetVersion,
-      "--date-from-version",
-      "--all-release-tags",
-      "--status",
-      "closed",
-      "--exclude-tag",
-      "changelog-exclude",
-      "--item-url-base",
-      "https://github.com/unbraind/pm-cli/blob/main/.agents/pm",
-    ], { allowFailure: true });
-    // Read the render only when it succeeded, so a failed render that wrote nothing still reports its own status.
-    if (rendered.status === 0 && existsSync(changelogPath)) {
-      generatedChangelog = readFileSync(changelogPath, "utf8");
-      hasSection = ensureGeneratedReleaseSectionHasContent(params.targetVersion, changelogPath);
-    }
-  } finally {
-    restoreCommittedChangelog(changelogPath, committedChangelog);
-  }
-  if (rendered.status !== 0) {
-    fail(`pm-changelog could not render the ${params.targetVersion} changelog (exit ${rendered.status}); CHANGELOG.md is unchanged.`, rendered.status);
-  }
-  if (!hasSection) {
+  const preview = runCommand(process.execPath, [
+    "dist/cli.js",
+    "--json",
+    "changelog",
+    "generate",
+    "--output",
+    changelogPath,
+    "--title",
+    "Changelog",
+    "--mode",
+    "replace",
+    "--release-version",
+    params.targetVersion,
+    "--date-from-version",
+    "--all-release-tags",
+    "--status",
+    "closed",
+    "--exclude-tag",
+    "changelog-exclude",
+    "--item-url-base",
+    "https://github.com/unbraind/pm-cli/blob/main/.agents/pm",
+    "--check-preview",
+  ], { capture: true, maxBuffer: CHANGELOG_PREVIEW_MAX_BUFFER });
+  const generatedChangelog = readChangelogPreview(preview.stdout);
+  if (!extractGeneratedChangelogSection(generatedChangelog, params.targetVersion)) {
     const retainedChangelogPath = path.join(tmpdir(), `pm-cli-empty-release-changelog-${params.targetVersion.replaceAll(".", "-")}.md`);
-    writeFileSync(retainedChangelogPath, generatedChangelog ?? "", "utf8");
+    writeFileSync(retainedChangelogPath, generatedChangelog, "utf8");
     return { prepared: false, generatedChangelogPath: retainedChangelogPath };
   }
   const npm = commandFor("npm");

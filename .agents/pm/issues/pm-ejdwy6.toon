@@ -6,7 +6,7 @@ status: in_progress
 priority: 1
 tags[4]: auto-release,changelog,pm-changelog,release
 created_at: "2026-12-09T16:44:04.828Z"
-updated_at: "2026-12-09T16:44:34.793Z"
+updated_at: "2026-12-09T18:07:31.115Z"
 assignee: "harness:claude-code"
 author: "harness:claude-code"
 estimated_minutes: 60
@@ -19,8 +19,9 @@ actual_result: "The 2026.12.9 cut dropped nine published sections (2026.12.8 and
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1838,discovered_from,"2026-12-09T16:44:04.828Z","harness:claude-code","cli:create:dep",detected
   pm-p1ohqh,related,"2026-12-09T16:44:04.828Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-09T16:44:34.007Z","harness:claude-code","Upstream gap filed as unbraind/pm-changelog issue 441 (https://github.com/unbraind/pm-changelog/issues/441): the hosted generate has no option to name the committed changelog for a staged --output and drops tagged sections without a diagnostic. pm-cli fixes its own invocation here (render in place, restore on a cut that does not proceed) so nothing waits on that release."
+  "2026-12-09T18:07:31.114Z","harness:claude-code","Review round 5: the cut no longer writes CHANGELOG.md while rendering. It renders the tracked file through pm-changelog's read-only --check-preview (verified byte-identical to the in-place render on the full tracker, and unchanged on disk under drift) and writes the result only after npm version and sync-versions succeed, so an interrupted cut (SIGTERM mid-render) leaves the checkout as committed. The restore-in-finally path and the file-based section check are removed."
 files[2]{path,scope}:
   scripts/release/run-release-pipeline.mjs,project
   tests/integration/release-automation-contract.spec.ts,project

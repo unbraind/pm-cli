@@ -1,0 +1,20 @@
+id: pm-t4m959
+title: Strict create's cleared-value refusal does not say when the clear came from the selected template
+description: "When a create template supplies unset: [deadline] for a strict-required option, the strict_required_scalar_cleared refusal tells the caller to pass --deadline <value> or --defer deadline. Both still fail while the template is selected, because the template merge keeps its unset. The retry builder already withholds a retry for a template invocation, but the next steps do not name the template as the source of the clear or say to remove or override its unset. Found by Codex review round 5 on PR #1841."
+type: Issue
+status: open
+priority: 3
+tags[4]: agent-ux,cli,refusal-recovery,templates
+created_at: "2026-12-09T18:07:20.812Z"
+updated_at: "2026-12-09T18:07:20.812Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "A cleared-value refusal whose clear comes from the selected template names the template and the inherited unset, and its next steps lead to an invocation that succeeds (remove the template's unset, or a documented per-call override); a clear given on the command line keeps the current guidance."
+parent: pm-mpbb
+risk: low
+confidence: high
+expected_result: The refusal names the template's unset and how to lift it.
+actual_result: "The refusal offers --deadline <value> and --defer deadline, and both still fail while the template keeps its unset."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1838,discovered_from,"2026-12-09T18:07:20.812Z","harness:claude-code","cli:create:dep",detected
+body: ""

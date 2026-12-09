@@ -98,14 +98,15 @@ function readOptionToken(argv: readonly string[], index: number, grammar: Readon
 
 /**
  * Whether the replay could not reproduce this option: it reads stdin (a stdin
- * switch, or a stdin-capable option given `-`), names a template, or takes a
+ * switch, or any option given `-`), names a template, or takes a
  * separate value that looks like an option, which the parser may give to a
  * global option before the create options are read.
  */
 function isUnreplayableOption(option: OptionToken, grammar: FlagGrammar): boolean {
   if (option.spelling === TEMPLATE_FLAG) return true;
-  // Input resolvers trim the operand, so a padded " - " reads stdin too.
-  if (grammar.readsStdin && (grammar.arity === "none" || option.value?.trim() === STDIN_OPERAND)) return true;
+  // A stdin switch, or `-` for any option: input resolvers trim the operand (a padded " - " reads stdin too),
+  // and the invocation contracts do not list every stdin reader (`--file -` reads a file list from stdin).
+  if ((grammar.readsStdin && grammar.arity === "none") || option.value?.trim() === STDIN_OPERAND) return true;
   return !option.attached && option.value !== undefined && option.value.length > 1 && option.value.startsWith("-");
 }
 
