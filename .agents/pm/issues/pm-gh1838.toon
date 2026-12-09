@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[5]: agent-ux,cli,"gh:1838",refusal-recovery,strict-preset
 created_at: "2026-12-09T06:33:48.292Z"
-updated_at: "2026-12-09T19:55:45.558Z"
+updated_at: "2026-12-09T20:21:35.300Z"
 closed_at: "2026-12-09T19:55:45.537Z"
 completed_at: "2026-12-09T19:55:45.537Z"
 author: "harness:claude-code"
@@ -45,4 +45,12 @@ files[4]{path,scope,note}:
   tests/integration/cli/strict-create-clear-recovery.integration.spec.ts,project,"Issue reproduction: JSON and text agree, suggested retry and deferral executed"
   tests/unit/cli/runtime/strict-create-clear-retry.spec.ts,project,Unit spec for the cleared-scalar retry rebuild and its withheld cases
 close_reason: "Fixed in PR #1841: strict create's cleared-value refusal names the cleared option, replays the caller's own command with the clear replaced in place, and offers only routes that can succeed"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-gh1838
+  gate_id: strict-create-clear-recovery
+  negative_control: "The GH-1838 reproduction (pm init --preset strict; pm create Issue \"Probe item\" --deadline none --json) on the pre-fix build (main at 2026.12.8) reports missing [\"--unset\"] and a retry that appends --unset \"<value>\", which the new integration spec refuses (missing: --unset); on the branch build it reports missing [\"--deadline\"] and a retry that replaces the clear in place, which the spec executes with a concrete value and the item is created with that deadline."
+  local_checks[1]: node scripts/run-tests.mjs test tests/integration/cli/strict-create-clear-recovery.integration.spec.ts tests/unit/cli/runtime/strict-create-clear-retry.spec.ts tests/unit/sdk/lifecycle/create-deferrals.spec.ts tests/unit/commands/lifecycle/create-command.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""
