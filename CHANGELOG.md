@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- GH-1842/GH-1843: nightly Windows and macOS red on three create-ownership specs that assume a case-sensitive filesystem ([pm-gh1842](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1842.toon))
+- GH-1838: strict create recovery for an invalid required scalar (--deadline none) names --unset, which its own detail says cannot satisfy the field ([pm-gh1838](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1838.toon))
+- The release cut renders CHANGELOG.md to a staging path, so pm-changelog drops item-less tagged release sections on every cut and the next PR's changelog check puts them back ([pm-ejdwy6](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-ejdwy6.toon))
+
 ## 2026.12.9 - 2026-12-09
 
 ### Changed (SDK contract)
