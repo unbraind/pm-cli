@@ -1,0 +1,20 @@
+id: pm-3djl7y
+title: "locateItem reports the caller's spelling as the item id on a case-insensitive filesystem, so the located id's case differs by platform"
+description: "locateItem (src/core/store/item-store.ts) tries the exact requested spelling before the normalized ids. On a case-insensitive filesystem (macOS APFS, Windows NTFS) a lookup of Beta stats beta's file successfully, so LocatedItem.id is Beta. On Linux the same lookup falls through to the normalized beta and reports beta. The same file is reached, but every consumer of located.id (output echoes, history and lock keys derived from the id string, transaction rows that compare ids) sees a platform-dependent spelling. Found through GH-1842/GH-1843 (pm-gh1842), whose specs compared the id with a literal case."
+type: Issue
+status: open
+priority: 3
+tags[5]: ids,macos,portability,store,windows
+created_at: "2026-12-09T19:59:35.309Z"
+updated_at: "2026-12-09T19:59:35.309Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "locateItem reports the stored id (the file name as stored, or the document id) whatever spelling found it, on case-sensitive and case-insensitive filesystems alike; a spec simulates a case-insensitive match and asserts the stored id; consumers that key on located.id are reviewed for case-dependent keys."
+parent: pm-mpbb
+risk: low
+confidence: medium
+expected_result: A lookup of Beta that reaches beta's file reports id beta on every platform.
+actual_result: "On macOS and Windows it reports Beta; on Linux, beta."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1842,discovered_from,"2026-12-09T19:59:35.309Z","harness:claude-code","cli:create:dep",detected
+body: ""
