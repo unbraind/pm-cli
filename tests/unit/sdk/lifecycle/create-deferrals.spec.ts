@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { handleRequest } from "../../../../src/mcp/server.js";
 import { PmClient, resolveRuntimeFieldRegistry } from "../../../../src/sdk/runtime.js";
 import { _testOnlyCreateCommand } from "../../../../src/sdk/lifecycle/create.js";
-import { withoutDeferredRuntimeRequirements } from "../../../../src/sdk/lifecycle/create-deferrals.js";
+import { resolveRuntimeClearConstraints, withoutDeferredRuntimeRequirements } from "../../../../src/sdk/lifecycle/create-deferrals.js";
 import { itemDocumentToMutationOptions } from "../../../../src/sdk/structured-mutations.js";
 import {
   DEFERRABLE_ITEM_FIELDS,
@@ -85,6 +85,30 @@ describe("strict create deferrals (GH-1713)", () => {
       // A comma list and CLI spellings resolve to the same canonical fields.
       const spelled = await client.create({ ...STRICT_BASE, title: "Spelled deferral", deadline: "2026-12-31", assignee: "alice", defer: ["ac,estimate"], deferReason: "Unknown upstream" });
       expect(spelled.item.deferred_fields?.map((entry) => entry.field)).toEqual(["acceptance_criteria", "estimated_minutes"]);
+    });
+  });
+
+  it("names a typed caller's cleared option keys and the typed deferral, never CLI flags (GH-1838)", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      const cleared = { ...STRICT_BASE, deadline: "2026-12-31", assignee: "importer", acceptanceCriteria: "ok", unset: ["estimated_minutes"] };
+      await expect(client.create(cleared)).rejects.toMatchObject({
+        code: "invalid_argument_value",
+        message: "Strict create mode requires concrete values for estimatedMinutes; unset cannot satisfy a required scalar option (only repeatable options accept an explicit empty collection)",
+        context: {
+          reason: "strict_required_scalar_cleared",
+          recovery: { recovery_mode: "compact", missing: ["estimatedMinutes"] },
+          nextSteps: [
+            'Replace the cleared value with a concrete one: estimatedMinutes: "<value>".',
+            'If a value is not known yet, defer it instead of clearing it: defer: ["estimated_minutes"], deferReason: "<why>".',
+            'For staged onboarding, retry with createMode: "progressive".',
+          ],
+        },
+      });
+      // Following the typed deferral step is accepted.
+      const { unset: _cleared, ...withoutClear } = cleared;
+      const deferred = await client.create({ ...withoutClear, defer: ["estimated_minutes"], deferReason: "Unknown upstream" });
+      expect(deferred.item.deferred_fields?.map((entry) => entry.field)).toEqual(["estimated_minutes"]);
     });
   });
 
@@ -172,10 +196,22 @@ describe("strict create deferrals (GH-1713)", () => {
       // The schema field's create requirement for deadline is satisfied by the deferral, as the type's is.
       await expect(client.create({ ...STRICT_BASE, title: "Schema-required deferral", defer: ALL_DEFERRED, deferReason: "Imported" })).resolves.toMatchObject({ item: { deferred_fields: expect.arrayContaining([{ field: "deadline", reason: "Imported" }]) } });
       await expect(client.create({ ...STRICT_BASE, title: "Schema-required missing", defer: ["assignee", "acceptance_criteria", "estimated_minutes"], deferReason: "Imported" })).rejects.toMatchObject({ code: "missing_required_option" });
+      // A cleared deadline the schema field requires on create: the deferral satisfies it, progressive mode would not (GH-1838).
+      const clearedDeadline = { ...STRICT_BASE, title: "Cleared deadline", assignee: "importer", acceptanceCriteria: "ok", estimatedMinutes: "5", unset: ["deadline"] };
+      await expect(client.create(clearedDeadline)).rejects.toMatchObject({
+        context: {
+          reason: "strict_required_scalar_cleared",
+          nextSteps: ['Replace the cleared value with a concrete one: deadline: "<value>".', 'If a value is not known yet, defer it instead of clearing it: defer: ["deadline"], deferReason: "<why>".'],
+        },
+      });
       // A field required on every stored record keeps its requirement: the item could not be read back without it.
       settings.schema.fields = [{ key: "due", metadata_key: "deadline", cli_flag: "due", type: "string", required: true }];
       await writeFile(path.join(context.pmPath, "settings.json"), JSON.stringify(settings));
       await expect(client.create({ ...STRICT_BASE, title: "Stored-required deferral", defer: ALL_DEFERRED, deferReason: "Imported" })).rejects.toMatchObject({ code: "missing_required_option" });
+      // So the cleared-deadline refusal offers neither a deferral nor progressive mode.
+      await expect(client.create(clearedDeadline)).rejects.toMatchObject({
+        context: { nextSteps: ['Replace the cleared value with a concrete one: deadline: "<value>".'] },
+      });
       settings.schema.fields = [{ key: "due", metadata_key: "deadline", cli_flag: "due", type: "string", required_on_create: true }];
       await writeFile(path.join(context.pmPath, "settings.json"), JSON.stringify(settings));
 
@@ -360,6 +396,36 @@ describe("strict create deferrals (GH-1713)", () => {
       expect(_testOnlyCreateCommand.mergeCreateOptionsWithTemplate({ [templateKey]: "2026-12-31", sprint: "s1" }, { title: "x", defer: ["deadline"] } as never, registry)).not.toHaveProperty(templateKey);
     }
     expect(_testOnlyCreateCommand.mergeCreateOptionsWithTemplate({ due: "2026-12-31" }, { title: "x", defer: ["deadline"], due: "2027-01-01" } as never, registry)).toMatchObject({ due: "2027-01-01" });
+  });
+
+  it("reads which cleared options create schema fields keep required in every mode or under a deferral (GH-1838)", () => {
+    const registry = resolveRuntimeFieldRegistry({ fields: [
+      { key: "due", metadata_key: "deadline", cli_flag: "due", type: "string", required_on_create: true },
+      { key: "eta", metadata_key: "estimated_minutes", cli_flag: "eta", type: "string", required: true, required_types: ["Issue"] },
+      // Storage validation binds a required field whichever commands expose its flag.
+      { key: "goal_note", metadata_key: "goal", cli_flag: "goal-note", type: "string", commands: ["update"], required: true },
+      // A create requirement binds only a create-exposed field.
+      { key: "result_note", metadata_key: "actual_result", cli_flag: "result-note", type: "string", commands: ["update"], required_on_create: true },
+      { key: "outcome_note", metadata_key: "expected_result", cli_flag: "outcome-note", type: "string" },
+      // A field that reads the cleared option itself binds it in every mode, and a deferral of that option does not exempt a field storing another key.
+      { key: "assignee", metadata_key: "external_assignee", type: "string", commands: ["create"], required_on_create: true },
+    ] } as never);
+    const issue = resolveRuntimeClearConstraints(["deadline", "estimatedMinutes", "goal", "actualResult", "expectedResult", "assignee"], registry.definitions, "Issue");
+    expect([...issue.requiredInEveryMode]).toEqual(["deadline", "estimatedMinutes", "goal", "assignee"]);
+    expect([...issue.undeferrable]).toEqual(["estimatedMinutes", "goal", "assignee"]);
+    // Another input never relaxes a holder (an update-only field is not read on create), and a value a create field
+    // supplies for the cleared key conflicts with a deferral of it; the cleared option's own value never counts.
+    const supplied = resolveRuntimeClearConstraints(["deadline", "goal"], registry.definitions, "Issue", { due: "2026-12-31", goal: "none", goalNote: "kept" });
+    expect([...supplied.requiredInEveryMode]).toEqual(["deadline", "goal"]);
+    expect([...supplied.undeferrable]).toEqual(["deadline", "goal"]);
+    const outcome = resolveRuntimeClearConstraints(["expectedResult"], registry.definitions, "Issue", { outcomeNote: "kept" });
+    expect([...outcome.requiredInEveryMode]).toEqual([]);
+    expect([...outcome.undeferrable]).toEqual(["expectedResult"]);
+    expect([...resolveRuntimeClearConstraints(["deadline"], registry.definitions, "Issue", { deadline: "none" }).undeferrable]).toEqual([]);
+    // A type-scoped requirement does not apply to another type.
+    const task = resolveRuntimeClearConstraints(["deadline", "estimatedMinutes"], registry.definitions, "Task");
+    expect([...task.requiredInEveryMode]).toEqual(["deadline"]);
+    expect([...task.undeferrable]).toEqual([]);
   });
 
   it("never lets a deferral hide an unrelated requirement that shares a schema flag", () => {

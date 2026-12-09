@@ -1024,6 +1024,7 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
       "sdk/governance/assurance-mutation-error.ts",
       "sdk/history-redact.ts",
       "sdk/lifecycle/create.ts",
+      "sdk/lifecycle/strict-create-clear-refusal.ts",
       "sdk/lifecycle/task-composition.ts",
       "sdk/lifecycle/update-many.ts",
       "sdk/lifecycle/update.ts",

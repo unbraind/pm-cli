@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-import { registerTempCleanup } from "../temp-lifecycle.mjs";
 import { Buffer } from "node:buffer";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdirSync } from "node:fs";
@@ -21,6 +20,7 @@ import { distributionManifestPaths } from "./version-manifests.mjs";
 import { isReleaseRelevantPath } from "./release-relevance.mjs";
 import { createReleaseProvenance, parseReleaseProvenance } from "./release-tag-provenance.mjs";
 import { recordDefaultBranchAdvanced } from "./release-failure-record.mjs";
+import { registerTempCleanup } from "../temp-lifecycle.mjs";
 
 const releasePushToken = process.env.RELEASE_PUSH_TOKEN?.trim() ?? "";
 delete process.env.RELEASE_PUSH_TOKEN;
@@ -223,12 +223,6 @@ export function extractGeneratedChangelogSection(changelog, heading) {
   return lines.slice(start + 1, end === -1 ? undefined : end).join("\n").trim();
 }
 
-export function ensureGeneratedReleaseSectionHasContent(version, changelogPath = path.join(repoRoot, "CHANGELOG.md")) {
-  const changelog = readFileSync(changelogPath, "utf8");
-  const section = extractGeneratedChangelogSection(changelog, version);
-  return Boolean(section);
-}
-
 export function runReleaseGates(options) {
   // The release script is also a supported standalone entrypoint. Build the
   // checked-out source before invoking the checkout-owned CLI so a fresh clone
@@ -406,51 +400,93 @@ function maybeSkipForSameDayRelease(tagsToday, todayKey, outputJson) {
   return true;
 }
 
-/** Generate the canonical dated changelog before the release tag exists. */
-function prepareReleaseChangelog(params) {
-  const generatedChangelogDir = mkdtempSync(path.join(tmpdir(), "pm-cli-release-"));
-  const releaseCleanup = registerTempCleanup(generatedChangelogDir);
-  const generatedChangelogPath = path.join(generatedChangelogDir, `changelog-${params.targetVersion.replaceAll(".", "-")}.md`);
+/** Capture bound for the changelog preview: the whole history arrives as one JSON string, far above spawnSync's 1 MiB default. */
+const CHANGELOG_PREVIEW_MAX_BUFFER = 64 * 1024 * 1024;
+
+/** Read the rendered markdown from pm-changelog's `--check-preview` JSON, failing on anything else. */
+function readChangelogPreview(stdout) {
+  let preview;
   try {
-    runCommand(process.execPath, ["dist/cli.js", "install", "npm:pm-changelog", "--project"]);
-    runCommand(process.execPath, [
-      "dist/cli.js",
-      "changelog",
-      "generate",
-      "--output",
-      generatedChangelogPath,
-      "--title",
-      "Changelog",
-      "--mode",
-      "replace",
-      "--release-version",
-      params.targetVersion,
-      "--date-from-version",
-      "--all-release-tags",
-      "--status",
-      "closed",
-      "--exclude-tag",
-      "changelog-exclude",
-      "--item-url-base",
-      "https://github.com/unbraind/pm-cli/blob/main/.agents/pm",
-    ]);
-    if (!ensureGeneratedReleaseSectionHasContent(params.targetVersion, generatedChangelogPath)) {
-      const retainedChangelogPath = path.join(tmpdir(), `pm-cli-empty-release-changelog-${params.targetVersion.replaceAll(".", "-")}.md`);
-      writeFileSync(retainedChangelogPath, readFileSync(generatedChangelogPath, "utf8"), "utf8");
-      return { prepared: false, generatedChangelogPath: retainedChangelogPath };
-    }
-    const npm = commandFor("npm");
-    runCommand(npm, ["version", "--no-git-tag-version", params.targetVersion]);
-    // Keep every distribution-facing manifest (workspace packages, plugin
-    // manifests, marketplace catalogs) on the same date-based version as the
-    // root package; `pnpm version:check` in the CI static gate rejects drift.
-    runCommand(process.execPath, ["scripts/sync-versions.mjs", "apply"]);
-    writeFileSync(path.join(repoRoot, "CHANGELOG.md"), readFileSync(generatedChangelogPath, "utf8"), "utf8");
-    return { prepared: true, generatedChangelogPath };
-  } finally {
-    rmSync(generatedChangelogDir, { recursive: true, force: true });
-    releaseCleanup();
+    preview = JSON.parse(stdout);
+  } catch (error) {
+    fail(`pm-changelog returned an unreadable changelog preview: ${error.message}`);
   }
+  if (typeof preview?.changelog !== "string") {
+    fail("pm-changelog returned a changelog preview without a changelog document.");
+  }
+  return preview.changelog;
+}
+
+/** Render the tracked changelog through pm-changelog's read-only preview, with the given global root. */
+function renderChangelogPreview(changelogPath, targetVersion, globalRoot) {
+  return runCommand(process.execPath, [
+    "dist/cli.js",
+    "--json",
+    "changelog",
+    "generate",
+    "--output",
+    changelogPath,
+    "--title",
+    "Changelog",
+    "--mode",
+    "replace",
+    "--release-version",
+    targetVersion,
+    "--date-from-version",
+    "--all-release-tags",
+    "--status",
+    "closed",
+    "--exclude-tag",
+    "changelog-exclude",
+    "--item-url-base",
+    "https://github.com/unbraind/pm-cli/blob/main/.agents/pm",
+    "--check-preview",
+  ], { capture: true, maxBuffer: CHANGELOG_PREVIEW_MAX_BUFFER, env: { PM_GLOBAL_PATH: globalRoot } });
+}
+
+/**
+ * Generate the canonical dated changelog before the release tag exists.
+ * pm-changelog keeps the published section of a release no tracker item
+ * covers (a Dependabot-only cut, a pre-generator tag) from the committed git
+ * history of the file it renders, so the cut renders the tracked
+ * CHANGELOG.md, the file `changelog:pm:check` renders; a staging path has no
+ * history, and a cut rendered there dropped those sections. The render is
+ * read through the read-only `--check-preview`, which never writes the file,
+ * and the result replaces CHANGELOG.md only once the version bump has
+ * succeeded, so a render that fails, has no section for the target version,
+ * or is interrupted leaves CHANGELOG.md as committed. A later gate failure
+ * does not roll the cut back: the bump and the changelog stay in the
+ * checkout.
+ */
+function prepareReleaseChangelog(params) {
+  const changelogPath = path.join(repoRoot, "CHANGELOG.md");
+  runCommand(process.execPath, ["dist/cli.js", "install", "npm:pm-changelog", "--project"]);
+  // An empty global root keeps a maintainer's global extensions (an output_format
+  // formatter could wrap the JSON this reads) out of the render; the project's
+  // pm-changelog still loads.
+  const globalRoot = mkdtempSync(path.join(tmpdir(), "pm-cli-release-global-"));
+  const releaseGlobalRoot = registerTempCleanup(globalRoot);
+  let preview;
+  try {
+    preview = renderChangelogPreview(changelogPath, params.targetVersion, globalRoot);
+  } finally {
+    releaseGlobalRoot();
+    rmSync(globalRoot, { recursive: true, force: true });
+  }
+  const generatedChangelog = readChangelogPreview(preview.stdout);
+  if (!extractGeneratedChangelogSection(generatedChangelog, params.targetVersion)) {
+    const retainedChangelogPath = path.join(tmpdir(), `pm-cli-empty-release-changelog-${params.targetVersion.replaceAll(".", "-")}.md`);
+    writeFileSync(retainedChangelogPath, generatedChangelog, "utf8");
+    return { prepared: false, generatedChangelogPath: retainedChangelogPath };
+  }
+  const npm = commandFor("npm");
+  runCommand(npm, ["version", "--no-git-tag-version", params.targetVersion]);
+  // Keep every distribution-facing manifest (workspace packages, plugin
+  // manifests, marketplace catalogs) on the same date-based version as the
+  // root package; `pnpm version:check` in the CI static gate rejects drift.
+  runCommand(process.execPath, ["scripts/sync-versions.mjs", "apply"]);
+  writeFileSync(changelogPath, generatedChangelog, "utf8");
+  return { prepared: true, generatedChangelogPath: changelogPath };
 }
 
 function maybeSkipForEmptyGeneratedChangelog(params) {

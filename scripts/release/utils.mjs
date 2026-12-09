@@ -34,6 +34,11 @@ function resolveSpawnStdio(input, capture) {
     : "inherit";
 }
 
+/** A caller's capture bound for spawnSync; without one, spawnSync keeps its own 1 MiB default. */
+function captureBound(maxBuffer) {
+  return maxBuffer === undefined ? {} : { maxBuffer };
+}
+
 export function runCommand(command, args, options = {}) {
   const {
     cwd = repoRoot,
@@ -43,6 +48,7 @@ export function runCommand(command, args, options = {}) {
     capture = false,
     allowFailure = false,
     timeout,
+    maxBuffer,
   } = options;
   const mergedEnv = inheritEnvironment ? { ...process.env, ...env } : { ...env };
 
@@ -51,6 +57,7 @@ export function runCommand(command, args, options = {}) {
     env: mergedEnv,
     input,
     timeout,
+    ...captureBound(maxBuffer),
     encoding: "utf8",
     stdio: resolveSpawnStdio(input, capture),
   });

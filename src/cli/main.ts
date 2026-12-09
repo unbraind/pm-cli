@@ -21,6 +21,7 @@ import { isTrackerRevisionGuarded } from "../sdk/lifecycle/item-revision.js";
 import { repairSchemaFieldRecovery } from "./runtime/field-route-retry.js";
 import { RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH, resolveRuntimeFieldOptionSpelling } from "./runtime-field-commands.js";
 import { ANNOTATION_OPTION_REFUSAL_CODE, repairAnnotationOptionRecovery } from "./runtime/annotation-option-retry.js";
+import { STRICT_CREATE_CLEAR_REFUSAL_REASON, repairStrictCreateClearRecovery } from "./runtime/strict-create-clear-retry.js";
 import { CLOSE_FIELDS_REFUSAL_CODE, repairCloseFieldsRecovery } from "./runtime/close-fields-retry.js";
 import { resolvePmCommandScopeArgs } from "../sdk/command-line.js";
 import { applyInvocationAuthorOverride } from "../sdk/invocation-author.js";
@@ -325,10 +326,10 @@ function inferMissingFieldsFromErrorMessage(message: string): string[] | undefin
   return normalized.length > 0 ? normalized : undefined;
 }
 
-function inferMissingFieldsForRecovery(rawMessage: string, invocationArgv: string[], existingRecovery: PmCliErrorRecoveryPayload | undefined, code: string | undefined): string[] | undefined {
-  // The close-fields and annotation-option repairs own their retries, including one they withdrew:
-  // message-text inference must not rebuild it (pm-gh1676, pm-y26mvc). Other refusals keep inference, even when they type their missing operand.
-  if (existingRecovery?.suggested_retry || code === CLOSE_FIELDS_REFUSAL_CODE || code === ANNOTATION_OPTION_REFUSAL_CODE || rawMessage.includes("failed in extension handler (") || !/\b(?:missing|required|requires)\b/i.test(rawMessage)) {
+function inferMissingFieldsForRecovery(rawMessage: string, invocationArgv: string[], existingRecovery: PmCliErrorRecoveryPayload | undefined, code: string | undefined, reason: string | undefined): string[] | undefined {
+  // The close-fields, annotation-option and strict-create-clear repairs own their retries, including one they withheld:
+  // message-text inference must not rebuild it (pm-gh1676, pm-y26mvc, GH-1838). Other refusals keep inference, even when they type their missing operand.
+  if (existingRecovery?.suggested_retry || code === CLOSE_FIELDS_REFUSAL_CODE || code === ANNOTATION_OPTION_REFUSAL_CODE || reason === STRICT_CREATE_CLEAR_REFUSAL_REASON || rawMessage.includes("failed in extension handler (") || !/\b(?:missing|required|requires)\b/i.test(rawMessage)) {
     return undefined;
   }
   const providedFields = extractProvidedOptionFlags(invocationArgv);
@@ -436,7 +437,8 @@ function repairInvocationRecovery(argv: string[], context: PmCliErrorContext | u
   const outputControlRecovery = repairReadOutputMutationRecovery(argv, context.code, annotationRecovery, scopePrefix, () =>
     isTrackerRevisionGuarded(resolvePmRoot(process.cwd(), parseBootstrapGlobalOptions(argv).path)),
   );
-  return repairCloseFieldsRecovery(argv, context.code, outputControlRecovery, scopePrefix);
+  const closeRecovery = repairCloseFieldsRecovery(argv, context.code, outputControlRecovery, scopePrefix);
+  return repairStrictCreateClearRecovery(argv, context.reason, closeRecovery, scopePrefix);
 }
 
 /** Stands in for an empty value so the bootstrap scanner keeps it; tracker resolution trims it back to empty. */
@@ -485,7 +487,7 @@ function buildPmCliRecoveryContext(context: PmCliErrorContext | undefined, invoc
   }
   const attemptedCommand = renderAttemptedCommand(safeInvocationArgv);
   const providedFields = extractProvidedOptionFlags(safeInvocationArgv);
-  const inferredMissing = inferMissingFieldsForRecovery(rawMessage, safeInvocationArgv, existingRecovery, context?.code);
+  const inferredMissing = inferMissingFieldsForRecovery(rawMessage, safeInvocationArgv, existingRecovery, context?.code, context?.reason);
   const suggestedRetry = resolveRecoverySuggestedRetry(safeInvocationArgv, attemptedCommand, inferredMissing, existingRecovery);
   const recovery = buildRecoveryPayload({
     invocationArgv: safeInvocationArgv,

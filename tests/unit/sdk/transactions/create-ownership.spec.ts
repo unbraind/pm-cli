@@ -1077,6 +1077,17 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  /**
+   * What a lookup of #Beta reaches outside any exact scope: the peer item beta. A case-insensitive filesystem
+   * (macOS, Windows) matches the stripped spelling Beta to beta's file and reports that spelling as the id, so the
+   * scoped lookups are compared with this unscoped one rather than with a literal case.
+   */
+  async function unscopedHashBetaLookup(pmPath: string, settings: Awaited<ReturnType<typeof readSettings>>, typeToFolder: Record<string, string>): Promise<string | undefined> {
+    const id = (await locateItem(pmPath, "#Beta", settings.id_prefix, settings.item_format, typeToFolder))?.id;
+    expect(id?.toLowerCase()).toBe("beta");
+    return id;
+  }
+
   it("lets a mutation guard resolve its own operands normally inside an exact write scope", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       await importItem(pmPath, "#Beta", "Hash item");
@@ -1091,6 +1102,7 @@ describe("transaction create ownership (GH-1827)", () => {
         write: (await locateItem(pmPath, "#Beta", settings.id_prefix, settings.item_format, typeToFolder))?.id,
         guard: (await guardSdk.get("#Beta"))?.item.id,
       }));
+      const outside = await unscopedHashBetaLookup(pmPath, settings, typeToFolder);
       expect(standalone?.item.id).toBe("beta");
       expect(scoped).toEqual({ write: "#Beta", guard: "beta" });
       // An onRead hook that runs during the guard's read and makes its own lookup resolves it normally too.
@@ -1100,14 +1112,14 @@ describe("transaction create ownership (GH-1827)", () => {
         nested.push((await locateItem(pmPath, "#Beta", settings.id_prefix, settings.item_format, typeToFolder))?.id);
       });
       await runWithExactItemLookup(pmPath, "#Beta", () => guardSdk.get("#Beta"));
-      expect(nested).toEqual(["beta"]);
+      expect(nested).toEqual([outside]);
       // So does one made while the guard lists items, which dispatches read hooks only when one is registered.
       nested.length = 0;
       vi.spyOn(extensions, "hasActiveOnReadHooks").mockReturnValue(true);
       await runWithExactItemLookup(pmPath, "#Beta", () => guardSdk.list());
       vi.restoreAllMocks();
       expect(nested.length).toBeGreaterThan(0);
-      expect(new Set(nested)).toEqual(new Set(["beta"]));
+      expect(new Set(nested)).toEqual(new Set([outside]));
     });
   });
 
@@ -1146,7 +1158,7 @@ describe("transaction create ownership (GH-1827)", () => {
       }
       await Promise.all(pending);
       expect(resolved.length).toBeGreaterThan(0);
-      expect(new Set(resolved)).toEqual(new Set(["beta"]));
+      expect(new Set(resolved)).toEqual(new Set([await unscopedHashBetaLookup(pmPath, settings, typeToFolder)]));
       expect((await new PmClient({ pmRoot: pmPath, author: "reader", noExtensions: true }).get("##Beta")).item.title).toBe("Hash item");
     });
   });
@@ -1194,9 +1206,10 @@ describe("transaction create ownership (GH-1827)", () => {
         delete store.__pmExactScopeProbe;
       }
       await Promise.all(pending);
+      const outside = await unscopedHashBetaLookup(pmPath, settings, typeToFolder);
       for (const hook of ["onRead", "onReadThen", "onWrite", "guard", "decision"]) {
         expect(resolved[hook]?.length, hook).toBeGreaterThan(0);
-        expect(new Set(resolved[hook]), hook).toEqual(new Set(["beta"]));
+        expect(new Set(resolved[hook]), hook).toEqual(new Set([outside]));
       }
       const client = new PmClient({ pmRoot: pmPath, author: "reader", noExtensions: true });
       expect((await client.get("##Beta")).item).toMatchObject({ id: "#Beta", title: "Renamed" });

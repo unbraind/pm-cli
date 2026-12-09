@@ -1,0 +1,20 @@
+id: pm-24v8le
+title: "Strict create's missing-option refusal never offers --defer for a value that is not known yet, unlike the cleared-value refusal"
+description: "Under strict create mode, a missing required deferrable option (deadline, assignee, acceptance criteria, estimate) is refused with missing_required_option. Its next steps offer type help and --create-mode progressive, but not the deferral strict mode provides for exactly this case: --defer <field> --defer-reason \"<why>\". The cleared-value refusal for the same fields now offers the deferral (fixed in the related item). So an agent that omits --deadline is told to switch modes or invent a value, while one that types --deadline none is told to defer. Both refusals concern the same strict contract and should offer the same honest routes."
+type: Issue
+status: open
+priority: 3
+tags[4]: agent-ux,cli,refusal-recovery,strict-preset
+created_at: "2026-12-09T15:16:15.689Z"
+updated_at: "2026-12-09T15:18:53.381Z"
+author: "harness:claude-code"
+estimated_minutes: 45
+acceptance_criteria: "A strict missing_required_option refusal whose missing options include a deferrable field lists a next step naming --defer <field> for each deferrable missing field and --defer-reason \"<why>\"; non-deferrable missing options get no deferral step; executing the offered deferral on the refused command is accepted and stores deferred_fields; the step wording matches the cleared-value refusal's"
+parent: pm-mpbb
+risk: low
+confidence: high
+severity: low
+expected_result: "A strict create that omits a deferrable required option is refused with a next step naming --defer <field> --defer-reason \"<why>\", worded like the cleared-value refusal; following it creates the item with the field recorded in deferred_fields."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1838,discovered_from,"2026-12-09T15:16:15.689Z","harness:claude-code","cli:create:dep",detected
+body: "Found while fixing the cleared-value recovery. The plain refusal is built in src/sdk/lifecycle/create.ts (assertNoMissingRequiredCreateOptions). Its compact strict recovery carries missing_required_fields and suggested_flags; nextSteps list type help, the progressive route and, for collections, the --clear-* flags. The deferrable-field table is DEFERRABLE_ITEM_FIELDS in src/core/item/deferred-fields.ts. src/sdk/lifecycle/strict-create-clear-refusal.ts shows the next-step wording the cleared refusal now uses."

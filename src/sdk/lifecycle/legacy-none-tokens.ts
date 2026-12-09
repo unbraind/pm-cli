@@ -3,7 +3,9 @@
  *
  * Implements the pm legacy none tokens command surface and its agent-facing runtime behavior.
  */
-import { EXIT_CODE, PmCliError } from "../runtime-primitives.js";
+// Core error primitives, not the runtime-primitives seam, which re-exports this module.
+import { EXIT_CODE } from "../../core/shared/constants.js";
+import { PmCliError } from "../../core/shared/errors.js";
 import { isLiteralMutationInput } from "../../core/item/literal-mutation-input.js";
 /**
  * Shared legacy "none"/"null" sentinel handling for the create and update

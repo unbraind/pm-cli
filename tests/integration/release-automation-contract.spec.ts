@@ -994,8 +994,14 @@ exit "\${NPM_STATUS}"
       /"--status",\s*"closed",\s*"--exclude-tag",\s*"changelog-exclude",\s*"--item-url-base"/u,
     );
     expect(pipelineSource).toContain(
-      "ensureGeneratedReleaseSectionHasContent(params.targetVersion, generatedChangelogPath)",
+      "extractGeneratedChangelogSection(generatedChangelog, params.targetVersion)",
     );
+    // The cut renders the tracked file, whose committed history keeps the
+    // published sections of item-less tagged releases (a staging path has
+    // none), through the read-only preview, and writes it only after the bump.
+    expect(pipelineSource).toMatch(/"--output",\s*changelogPath,[^]*?"--check-preview",\s*\], \{ capture: true, maxBuffer: CHANGELOG_PREVIEW_MAX_BUFFER, env: \{ PM_GLOBAL_PATH: globalRoot \} \}\)/u);
+    expect(pipelineSource).not.toContain('mkdtempSync(path.join(tmpdir(), "pm-cli-release-"))');
+    expect(pipelineSource).toMatch(/"apply"\]\);\s*writeFileSync\(changelogPath, generatedChangelog, "utf8"\);/u);
     expect(pipelineSource).toContain(
       "empty_generated_changelog_section_for_target_version",
     );

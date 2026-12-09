@@ -1,0 +1,20 @@
+id: pm-nfk3yc
+title: "Text diagnostics flatten control characters inside suggested_retry, so copying a displayed retry changes an inline value that held a tab"
+description: "renderPmCommand keeps a tab inside a quoted argument (JSON suggested_retry shows \"a<TAB>b\"), but the text error renderer prints the line with the tab turned into a space. A user who copies the displayed suggested_retry replays a different --body/--description value even though only the cleared option was meant to change. Shared by every retry the text renderer prints (close fields, annotations, strict-create clears), not specific to one refusal."
+type: Issue
+status: open
+priority: 2
+tags[4]: agent-ux,cli,refusal-recovery,text-output
+created_at: "2026-12-09T17:18:11.396Z"
+updated_at: "2026-12-09T17:18:11.396Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "A retry whose argv holds a tab, newline or other control character is either displayed in a form that replays the exact bytes or not displayed as a copyable line; The JSON suggested_retry_args stay byte-exact; A spec replays the displayed text retry for an inline value with a tab and compares the stored value"
+parent: pm-mpbb
+risk: low
+confidence: high
+expected_result: "Copying the displayed suggested_retry replays the original argument bytes, or no copyable line is shown."
+actual_result: "The text suggested_retry shows a tab as a space, so a copied retry stores a different value."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1838,discovered_from,"2026-12-09T17:18:11.396Z","harness:claude-code","cli:create:dep",detected
+body: "Reproduced on a strict tracker with the built CLI: pm create ... --body \"a<TAB>b\" --deadline none prints 'suggested_retry: ... --body \"a b\" ...' in text mode while --json keeps the tab in both suggested_retry and suggested_retry_args. Options: render control characters with an ANSI-C quoted form the text sanitizer leaves alone, or omit the text suggested_retry (keeping suggested_retry_args) whenever the displayed line cannot reproduce the argv byte for byte. Found by the Codex review of PR 1841."

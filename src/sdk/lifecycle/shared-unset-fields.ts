@@ -531,6 +531,16 @@ const CREATE_UNSET_ALIAS_MAP: Map<string, RuntimeUnsetFieldDefinition> = (() => 
   return map;
 })();
 
+/**
+ * Resolve one `--unset` entry against create's own fields, the lookup create
+ * tries first. Undefined for a schema field, which needs the tracker's
+ * registry. The CLI's strict-create retry reads entries through this, so it
+ * removes exactly the entries create cleared (GH-1838).
+ */
+export function resolveCreateCoreUnsetField(entry: string): RuntimeUnsetFieldDefinition | undefined {
+  return CREATE_UNSET_ALIAS_MAP.get(entry.trim().toLowerCase());
+}
+
 const CREATE_UNSET_SUPPORTED_CANONICAL_FIELDS =
   CREATE_UNSET_FIELD_DEFINITIONS.map((definition) => definition.canonical)
     .sort((left, right) => left.localeCompare(right))
@@ -549,7 +559,7 @@ export function parseCreateUnsetTargets(
     raw,
     supportedFields: CREATE_UNSET_SUPPORTED_CANONICAL_FIELDS,
     resolveDefinition: (trimmed) =>
-      CREATE_UNSET_ALIAS_MAP.get(trimmed) ??
+      resolveCreateCoreUnsetField(trimmed) ??
       resolveRuntimeUnsetFieldDefinition(trimmed, "create", runtimeFieldRegistry),
   });
 }

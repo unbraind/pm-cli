@@ -111,6 +111,10 @@ describe("scripts/release/utils: runCommand", () => {
         stdio: ["ignore", "pipe", "pipe"],
       }),
     );
+    // Without a capture bound, spawnSync keeps its own default.
+    expect(spawnSync.mock.lastCall?.[2]).not.toHaveProperty("maxBuffer");
+    utils.runCommand("pm", ["json-ok"], { capture: true, maxBuffer: 64 * 1024 * 1024 });
+    expect(spawnSync.mock.lastCall?.[2]).toMatchObject({ maxBuffer: 64 * 1024 * 1024 });
 
     utils.runCommand("pm", ["json-ok"], {
       capture: true,

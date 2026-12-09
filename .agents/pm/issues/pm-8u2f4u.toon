@@ -1,0 +1,20 @@
+id: pm-8u2f4u
+title: "Invocation contracts list --file as a file-content option, but create and update read a stdin list from --file -"
+description: "resolveFlagInputSources (src/sdk/flag-invocation-contracts.ts) checks flag.endsWith(\"-file\") before STDIN_TOKEN_FLAGS. \"--file\" ends with \"-file\", so the create and update contracts list it as input_sources [argv, file], although it takes linked file paths (not a file whose content is read) and resolveCreateStdinInputs reads a list from stdin when it is given -. Consumers that ask the contract whether an option reads stdin (the strict-create retry builder, MCP and SDK callers deciding whether a replay needs the original pipe) get the wrong answer. Found by Codex review round 5 on PR #1841; the retry builder now withholds a retry for any option given -, independent of the contract."
+type: Issue
+status: open
+priority: 2
+tags[4]: agent-ux,cli,contracts,stdin
+created_at: "2026-12-09T18:07:14.078Z"
+updated_at: "2026-12-09T18:07:14.078Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: "pm contracts reports --file on create and update with input_sources [argv, stdin]; every option the stdin token resolver reads is listed with stdin; a spec derives the stdin list from the resolvers rather than a second hand-kept set."
+parent: pm-mpbb
+risk: low
+confidence: high
+expected_result: "The --file contract row says it reads stdin, as resolveCreateStdinInputs does."
+actual_result: "The --file contract row says [argv, file]: the -file suffix rule matches --file before the stdin token set is consulted."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1838,discovered_from,"2026-12-09T18:07:14.078Z","harness:claude-code","cli:create:dep",detected
+body: ""

@@ -1,0 +1,21 @@
+id: pm-pmozlf
+title: Strict create refusals advertise progressive mode and --defer without consulting workflow require_fields policies
+description: "Both strict-create refusals offer alternative routes that an enforced workflow policy can still refuse. The missing-option refusal always appends --create-mode progressive (create.ts, strict branch), and the cleared-value refusal offers progressive mode and --defer when no type policy or schema field keeps the option. When a workflow policy with require_fields for that field applies to create (docs/WORKFLOW_POLICIES.md), enforceWorkflowMutation refuses both retries, because the field stays absent. The refusals should read the applicable refusing workflow policies before offering a route that leaves the field absent. Found by Codex review round 11 on PR #1841; the cleared-value refusal's other routes are already conservative (an omitted route is safe, an offered route that then fails is the defect)."
+type: Issue
+status: open
+priority: 2
+tags[4]: agent-ux,create,refusal-recovery,workflow-policies
+created_at: "2026-12-09T19:30:11.464Z"
+updated_at: "2026-12-09T19:30:11.464Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "With an enforced workflow policy that requires deadline on create, neither strict-create refusal offers --create-mode progressive or --defer deadline; without such a policy the routes are unchanged; a spec executes each advertised route against a tracker with the policy."
+parent: pm-mpbb
+risk: low
+confidence: high
+expected_result: Advertised routes pass the workflow policy that applies to create.
+actual_result: Both refusals offer progressive mode (and the cleared-value refusal --defer) although an enforced require_fields policy refuses the result.
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-24v8le,related,"2026-12-09T19:30:11.464Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1838,discovered_from,"2026-12-09T19:30:11.464Z","harness:claude-code","cli:create:dep",detected
+body: ""

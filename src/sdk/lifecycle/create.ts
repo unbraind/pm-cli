@@ -8,7 +8,7 @@ import { createExtensionCommandError } from "../error-runtime.js";
 import { isLiteralMutationInput, mutationInputAudience, mutationOptionLabel, type MutationInputAudience } from "../../core/item/literal-mutation-input.js";
 import { assertMutationStringOperand, prepareNativeMutationOptions } from "../runtime/mutation-value-validation.js";
 import { enforceWorkflowMutation } from "../../core/policy/workflow-policy-store.js";
-import { assertNoCreateDeferralConflicts, buildCreateDeferredFieldEntries, deferredTemplateOverrideKeys, resolveCreateDeferrals, withoutDeferredRuntimeRequirements } from "./create-deferrals.js";
+import { assertNoCreateDeferralConflicts, buildCreateDeferredFieldEntries, deferredTemplateOverrideKeys, resolveCreateDeferrals, resolveRuntimeClearConstraints, withoutDeferredRuntimeRequirements, type RuntimeClearConstraints } from "./create-deferrals.js";
 import {
   assertNoAmbiguousBareCommaEntry,
   looksLikeStructuredKeyValueEntry,
@@ -114,6 +114,7 @@ import {
   assertNoLegacyNoneTokens,
   isLegacyNoneToken,
 } from "./legacy-none-tokens.js";
+import { strictRequiredScalarClearRefusal } from "./strict-create-clear-refusal.js";
 import {
   suggestNextLifecycleTransition,
   type LifecycleTransitionSuggestion,
@@ -984,6 +985,9 @@ function assertNoStrictRequiredOptionClears(
   requiredOptions: readonly string[],
   createMode: CreateMode,
   clearOptionKeys: Set<string>,
+  progressiveRequired: () => readonly string[],
+  audience: MutationInputAudience,
+  runtimeConstraints: (optionKeys: readonly string[]) => RuntimeClearConstraints,
 ): void {
   if (createMode !== "strict") {
     return;
@@ -995,19 +999,12 @@ function assertNoStrictRequiredOptionClears(
   if (strictRequiredClears.length === 0) {
     return;
   }
-  /* c8 ignore next -- deterministic ordering fallback only matters when required clear list contains locale ties. */
-  const requiredFlags = [
-    ...new Set(
-      strictRequiredClears.map((required) =>
-        commandOptionFlagLabel("create", required),
-      ),
-    ),
-  ].sort((left, right) => left.localeCompare(right));
-  /* c8 ignore next -- strict clear conflict envelope is covered by policy integration scenarios. */
-  throw new PmCliError(
-    `Strict create mode requires concrete values for ${requiredFlags.join(", ")}; --unset cannot satisfy a required scalar option (only repeatable options accept an explicit --clear-* empty set)`,
-    EXIT_CODE.USAGE,
-  );
+  // The refusal names each cleared option as missing, never --unset, and offers only the routes that satisfy them:
+  // progressive mode where neither a type policy nor a schema field still requires them, deferral where storage allows (GH-1838).
+  const stillRequired = new Set(progressiveRequired());
+  const runtime = runtimeConstraints(strictRequiredClears);
+  const progressiveRelaxes = !strictRequiredClears.some((key) => stillRequired.has(key) || runtime.requiredInEveryMode.has(key));
+  throw strictRequiredScalarClearRefusal({ optionKeys: strictRequiredClears, audience, progressiveRelaxes, undeferrableOptionKeys: [...runtime.undeferrable] });
 }
 
 function parseTypeOptions(raw: string[] | undefined): {
@@ -1137,6 +1134,8 @@ function requireCreateOptionByType(
   clearOptionKeys: Set<string>,
   resolvedAuthor: string,
   deferredOptionKeys: ReadonlySet<string>,
+  audience: MutationInputAudience,
+  runtimeFields: readonly RuntimeFieldDefinitionResolved[],
 ): string[] {
   const typeName = typeDefinition.name;
   const optionLookup = buildCreateOptionValueLookup(options);
@@ -1164,6 +1163,9 @@ function requireCreateOptionByType(
     policyState.required,
     createMode,
     clearOptionKeys,
+    () => resolveCommandOptionPolicyState(typeDefinition, "create", buildRequiredCreateOptions(typeDefinition, "progressive")).required,
+    audience,
+    (optionKeys) => resolveRuntimeClearConstraints(optionKeys, runtimeFields, typeName, options as Record<string, unknown>),
   );
 
   // A configured per-type default_status satisfies a required `status` policy:
@@ -2790,6 +2792,8 @@ export async function runCreate(
     clearOptionKeys,
     author,
     deferrals.optionKeys,
+    audience,
+    runtimeFieldRegistry.definitions,
   );
   const nowValue = nowIso();
 

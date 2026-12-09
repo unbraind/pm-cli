@@ -1,0 +1,40 @@
+id: pm-ejdwy6
+title: "The release cut renders CHANGELOG.md to a staging path, so pm-changelog drops item-less tagged release sections on every cut and the next PR's changelog check puts them back"
+description: "scripts/release/run-release-pipeline.mjs prepareReleaseChangelog rendered the dated changelog to a temp file and copied it over CHANGELOG.md. pm-changelog (2026.12.08+, pm-changelog PR 432) keeps the published section of a release no tracker item covers from the committed history of the output file; a temp path has no history, so the cut silently dropped those sections. The 2026.12.9 cut (2e09d2e8f) removed the 2026.12.8 Dependabot section and eight pre-generator [2026.5.x] sections; changelog:pm:check (rendered in place) then reported drift on PR 1841 (sections changed: 9, drift class tracker_changed)."
+type: Issue
+status: closed
+priority: 1
+tags[4]: auto-release,changelog,pm-changelog,release
+created_at: "2026-12-09T16:44:04.828Z"
+updated_at: "2026-12-09T20:21:36.198Z"
+closed_at: "2026-12-09T19:55:30.440Z"
+completed_at: "2026-12-09T19:55:30.440Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: "The release cut renders the dated changelog for the tracked CHANGELOG.md path, so sections pm-changelog keeps from committed history survive the cut; A render that fails, has no section for the target version, or is interrupted, and a failed version bump, leave CHANGELOG.md byte-identical to the committed file; The release automation contract pins the read-only preview of the tracked path and the write after the version bump; A local render with the pipeline arguments on the merged branch keeps the 2026.12.8 and [2026.5.x] sections"
+parent: pm-u9d0
+risk: medium
+confidence: high
+resolution: "The cut renders the tracked CHANGELOG.md path through pm-changelog's read-only --check-preview, so pm-changelog keeps the published sections of item-less tagged releases from that file's git history. The render runs with an empty PM_GLOBAL_PATH and a 64 MiB capture bound. Its result replaces CHANGELOG.md only after npm version and sync-versions apply succeed. A failed, empty or interrupted render, or a failed bump, leaves the file as committed; a later gate failure does not roll the cut back, as documented. The unit, contract and full-tracker checks cover each path."
+expected_result: "A cut keeps every section changelog:pm:check keeps, and a cut that does not proceed leaves CHANGELOG.md as committed."
+actual_result: "The preview of the tracked path is byte-identical to the in-place render on the full tracker (2026.12.8 and the [2026.5.x] sections kept); empty, failed, unreadable, interrupted and failed-bump cuts leave the committed bytes."
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1838,discovered_from,"2026-12-09T16:44:04.828Z","harness:claude-code","cli:create:dep",detected
+  pm-p1ohqh,related,"2026-12-09T16:44:04.828Z","harness:claude-code","cli:create:dep",detected
+comments[3]{created_at,author,text}:
+  "2026-12-09T16:44:34.007Z","harness:claude-code","Upstream gap filed as unbraind/pm-changelog issue 441 (https://github.com/unbraind/pm-changelog/issues/441): the hosted generate has no option to name the committed changelog for a staged --output and drops tagged sections without a diagnostic. pm-cli fixes its own invocation here (render in place, restore on a cut that does not proceed) so nothing waits on that release."
+  "2026-12-09T18:07:31.114Z","harness:claude-code","Review round 5: the cut no longer writes CHANGELOG.md while rendering. It renders the tracked file through pm-changelog's read-only --check-preview (verified byte-identical to the in-place render on the full tracker, and unchanged on disk under drift) and writes the result only after npm version and sync-versions succeed, so an interrupted cut (SIGTERM mid-render) leaves the checkout as committed. The restore-in-finally path and the file-based section check are removed."
+  "2026-12-09T19:55:29.577Z","harness:claude-code","Acceptance criteria revised to the shipped design. Review moved the cut from an in-place render with a restore in finally to pm-changelog's read-only --check-preview of the tracked path, run with an empty PM_GLOBAL_PATH and written only after the version bump. So no restore is needed, and an interrupted render cannot leave the file modified. Verified on the full tracker: the preview is byte-identical to the in-place render and keeps ## 2026.12.8 and the [2026.5.x] sections."
+files[2]{path,scope}:
+  scripts/release/run-release-pipeline.mjs,project
+  tests/integration/release-automation-contract.spec.ts,project
+close_reason: "Fixed in PR #1841: the release cut renders the tracked CHANGELOG.md through the read-only preview and writes it only after the version bump"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-ejdwy6
+  gate_id: release-automation-contract
+  negative_control: "With scripts/release/run-release-pipeline.mjs restored to main, the new pipeline spec (renders the tracked CHANGELOG.md through the read-only preview and writes it only after the version bump) fails because main renders to a staging path under the temp directory instead of the tracked CHANGELOG.md; with the fix it passes. On the full tracker the preview of the tracked path is byte-identical to the in-place render and keeps the 2026.12.8 and [2026.5.x] sections."
+  local_checks[1]: node scripts/run-tests.mjs test tests/unit/scripts/release/run-release-pipeline.spec.ts tests/integration/release-automation-contract.spec.ts tests/unit/scripts/release/utils.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
+body: "Reproduced on a detached worktree at 5f47f4764 with pm-changelog 2026.12.7, 2026.12.8 and 2026.12.9 using the pipeline's exact arguments plus --release-version 2026.12.9: a temp output renders 5129 lines without the 2026.12.8 and [2026.5.5] sections; the same render with --output CHANGELOG.md renders 5186 lines with both. Seeding the temp file with the committed CHANGELOG.md does not help: pm-changelog reads git history of the output path (readCommittedChangelog uses options.changelogPath, which the hosted generate sets to the resolved --output). Fix: render over the tracked CHANGELOG.md, the file changelog:pm:check renders, and restore the committed bytes when the cut does not proceed. pm-changelog has no hosted option to name the committed changelog for a staged output; that gap is filed in the pm-changelog repo."

@@ -29,7 +29,6 @@ type PipelineModule = {
   resolveVersion: (explicit: string | null, todayKey: string) => string;
   readPackageVersion: () => string;
   extractGeneratedChangelogSection: (changelog: string, heading: string) => string | null;
-  ensureGeneratedReleaseSectionHasContent: (version: string, changelogPath?: string) => boolean;
   runReleaseGates: (options: {
     telemetryMode: string;
     skipCompatibility: boolean;
@@ -59,6 +58,11 @@ function mockUtils(runCommand: ReturnType<typeof vi.fn>, repoRoot?: string): voi
       },
     };
   });
+}
+
+/** What pm-changelog's `--json ... --check-preview` prints for a rendered changelog. */
+function previewResult(changelog: string): { status: number; stdout: string; stderr: string } {
+  return { status: 0, stdout: JSON.stringify({ action: "replaced", changed: true, changelog }), stderr: "" };
 }
 
 /** Supply a clean release candidate and allow each test to override only its relevant Git boundary. */
@@ -146,17 +150,6 @@ describe("run-release-pipeline", () => {
       expect(mod.extractGeneratedChangelogSection(changelog, "2026.1.1")).toBeNull();
       const plain = ["## 2026.6.15", "- plain"].join("\n");
       expect(mod.extractGeneratedChangelogSection(plain, "2026.6.15")).toContain("plain");
-    });
-
-    it("covers ensureGeneratedReleaseSectionHasContent true and false", async () => {
-      const root = await harness.createTempRoot("pm-pipeline-changelog-");
-      const withSection = path.join(root, "with.md");
-      const empty = path.join(root, "empty.md");
-      fs.writeFileSync(withSection, "## [2026.6.15]\n\n- item\n", "utf8");
-      fs.writeFileSync(empty, "# Changelog\n", "utf8");
-      const mod = await harness.importModule<PipelineModule>(SCRIPT, "ensure");
-      expect(mod.ensureGeneratedReleaseSectionHasContent("2026.6.15", withSection)).toBe(true);
-      expect(mod.ensureGeneratedReleaseSectionHasContent("2026.6.15", empty)).toBe(false);
     });
 
     it("covers git helpers (getLastTag null + value, count, changed-files, today-tags)", async () => {
@@ -581,12 +574,10 @@ describe("run-release-pipeline", () => {
           throw new Error("Missing plugin runtime pin");
         }
         if (args.includes("changelog") && args.includes("generate")) {
-          const outPath = args[args.indexOf("--output") + 1];
           const heading = args.includes("--date-from-version")
             ? "## 2026.6.15 - 2026-06-15"
             : "## 2026.6.15";
-          fs.writeFileSync(outPath, `${heading}\n\n- thing\n`, "utf8");
-          return { status: 0, stdout: "", stderr: "" };
+          return previewResult(`${heading}\n\n- thing\n`);
         }
         return undefined;
       });
@@ -932,11 +923,7 @@ describe("run-release-pipeline", () => {
         if (command === "git" && args[0] === "diff") return { status: 0, stdout: "src/cli/main.ts\n", stderr: "" };
         if (command === "git" && args[0] === "rev-parse") return { status: 0, stdout: "a".repeat(40), stderr: "" };
         if (command === "git" && args[0] === "tag") return { status: 0, stdout: "", stderr: "" };
-        if (args.includes("changelog") && args.includes("generate")) {
-          const outPath = args[args.indexOf("--output") + 1];
-          fs.writeFileSync(outPath, "## [2026.6.15]\n\n- thing\n", "utf8");
-          return { status: 0, stdout: "", stderr: "" };
-        }
+        if (args.includes("changelog") && args.includes("generate")) return previewResult("## [2026.6.15]\n\n- thing\n");
         return { status: 0, stdout: "", stderr: "" };
       });
       mockUtils(runCommand, root);
@@ -958,11 +945,7 @@ describe("run-release-pipeline", () => {
         if (command === "git" && args[0] === "rev-list") return { status: 0, stdout: "3\n", stderr: "" };
         if (command === "git" && args[0] === "diff") return { status: 0, stdout: "src/cli/main.ts\n", stderr: "" };
         if (command === "git" && args[0] === "tag") return { status: 0, stdout: "", stderr: "" };
-        if (args.includes("changelog") && args.includes("generate")) {
-          const outPath = args[args.indexOf("--output") + 1];
-          fs.writeFileSync(outPath, "# Changelog\n", "utf8");
-          return { status: 0, stdout: "", stderr: "" };
-        }
+        if (args.includes("changelog") && args.includes("generate")) return previewResult("# Changelog\n");
         return { status: 0, stdout: "", stderr: "" };
       });
       mockUtils(runCommand, root);
@@ -984,11 +967,7 @@ describe("run-release-pipeline", () => {
           if (command === "git" && args[0] === "rev-list") return { status: 0, stdout: "3\n", stderr: "" };
           if (command === "git" && args[0] === "diff") return { status: 0, stdout: "src/cli/main.ts\n", stderr: "" };
           if (command === "git" && args[0] === "tag") return { status: 0, stdout: "", stderr: "" };
-          if (args.includes("changelog") && args.includes("generate")) {
-            const outPath = args[args.indexOf("--output") + 1];
-            fs.writeFileSync(outPath, "# Changelog\n", "utf8");
-            return { status: 0, stdout: "", stderr: "" };
-          }
+          if (args.includes("changelog") && args.includes("generate")) return previewResult("# Changelog\n");
           return { status: 0, stdout: "", stderr: "" };
         });
       }
@@ -1008,6 +987,75 @@ describe("run-release-pipeline", () => {
       process.argv = ["node", "x", "--telemetry-mode", "off"];
       mod2.runPipeline();
       expect(logSpy.mock.calls.some((c) => String(c[0]).includes("no non-empty section"))).toBe(true);
+      // No changelog was committed, so the skipped cut leaves none behind.
+      expect(fs.existsSync(path.join(root, "CHANGELOG.md"))).toBe(false);
+    });
+
+    it("renders the tracked CHANGELOG.md through the read-only preview and writes it only after the version bump (pm-ejdwy6)", async () => {
+      const root = await harness.createTempRoot("pm-pipeline-preview-");
+      const changelogPath = path.join(root, "CHANGELOG.md");
+      const committed = "# Changelog\n\n## 2026.6.13 - 2026-06-13\n\n### Dependencies\n\n- Bump a dependency\n";
+      fs.mkdirSync(path.join(root, "packages"), { recursive: true });
+      fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: "2026.6.13" }), "utf8");
+
+      /** One cut whose preview prints `stdout`, optionally failing the render or the version bump the way fail() does. */
+      const runCut = async (stdout: string, options: { failRender?: boolean; failBump?: boolean; argv?: string[] } = {}) => {
+        fs.writeFileSync(changelogPath, committed, "utf8");
+        const renders: string[][] = [];
+        vi.resetModules();
+        const run = baseGitMock((_command: string, args: string[]) => {
+          if (args.includes("changelog") && args.includes("generate")) {
+            renders.push(args);
+            if (options.failRender) throw new Error("FAIL:3:render failed");
+            return { status: 0, stdout, stderr: "" };
+          }
+          if (options.failBump && args[0] === "version") throw new Error("FAIL:1:npm version failed");
+          return undefined;
+        });
+        mockUtils(run, root);
+        vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+        const mod = await harness.importModuleStable<PipelineModule>(SCRIPT);
+        process.argv = ["node", "x", "--json", "--telemetry-mode", "off", ...(options.argv ?? [])];
+        let thrown: unknown;
+        try {
+          mod.runPipeline();
+        } catch (error) {
+          thrown = error;
+        }
+        const previewCall = run.mock.calls.find((call) => (call[1] as string[]).includes("--check-preview"));
+        return { renders, thrown, globalRoot: (previewCall?.[2] as { env?: Record<string, string> } | undefined)?.env?.PM_GLOBAL_PATH };
+      };
+
+      // The preview names the tracked file, whose git history keeps item-less tagged sections, and never writes it.
+      const empty = await runCut(previewResult("# Changelog\n").stdout);
+      expect(empty.renders).toHaveLength(1);
+      const render = empty.renders[0]!;
+      expect(render[render.indexOf("--output") + 1]).toBe(changelogPath);
+      expect(render).toEqual(expect.arrayContaining(["--json", "--check-preview", "--release-version", "2026.6.15"]));
+      expect(empty.thrown).toBeUndefined();
+      expect(fs.readFileSync(changelogPath, "utf8")).toBe(committed);
+      // A maintainer's global extensions (an output_format formatter) stay out of the preview; its empty root is removed.
+      expect(empty.globalRoot).toMatch(/pm-cli-release-global-/u);
+      expect(fs.existsSync(empty.globalRoot!)).toBe(false);
+
+      for (const [stdout, message] of [
+        ["not json", "FAIL:1:pm-changelog returned an unreadable changelog preview"],
+        [JSON.stringify({ action: "replaced" }), "FAIL:1:pm-changelog returned a changelog preview without a changelog document."],
+      ]) {
+        const unreadable = await runCut(stdout);
+        expect(String(unreadable.thrown)).toContain(message);
+        expect(fs.readFileSync(changelogPath, "utf8")).toBe(committed);
+      }
+
+      const failedRender = await runCut("", { failRender: true });
+      expect(String(failedRender.thrown)).toContain("render failed");
+      expect(fs.existsSync(failedRender.globalRoot!)).toBe(false);
+      expect(fs.readFileSync(changelogPath, "utf8")).toBe(committed);
+
+      const rendered = "# Changelog\n\n## 2026.6.15 - 2026-06-15\n\n- thing\n";
+      const failedBump = await runCut(previewResult(rendered).stdout, { failBump: true, argv: ["--version", "2026.6.15"] });
+      expect(String(failedBump.thrown)).toContain("npm version failed");
+      expect(fs.readFileSync(changelogPath, "utf8")).toBe(committed);
     });
 
     it("auto-runs runPipeline when imported as the CLI entrypoint", async () => {

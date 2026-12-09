@@ -4444,6 +4444,14 @@ describe("runCreate c8-exposed coverage gaps (pm-eifq)", () => {
         message: expect.stringContaining(
           "Strict create mode requires concrete values",
         ),
+        // Explicit type policies require both options in progressive mode too, so that route is not offered (GH-1838).
+        context: {
+          recovery: { recovery_mode: "compact", missing: ["--assignee", "--reviewer"], suggested_flags: ["--assignee", "--reviewer"] },
+          nextSteps: [
+            'Replace the cleared value with a concrete one: --assignee "<value>" --reviewer "<value>".',
+            'If a value is not known yet, defer it instead of clearing it: --defer assignee --defer-reason "<why>".',
+          ],
+        },
       });
     });
   });
