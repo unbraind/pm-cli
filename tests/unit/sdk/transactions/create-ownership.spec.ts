@@ -414,6 +414,27 @@ describe("transaction create ownership (GH-1827)", () => {
     });
   });
 
+  it.each([
+    ["refuse", "item_already_exists", "tasks/pm-alpha.toon"],
+    ["adopt", "item_identity_reserved", "history/pm-alpha.jsonl"],
+  ] as const)("keeps create's own refusal when the read that would reclassify it fails (%s)", async (createConflict, code, unreadable) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
+      const runtime = await import("../../../../src/sdk/runtime.js");
+      const refusal = new PmCliError("Create refused.", EXIT_CODE.CONFLICT, { code });
+      // Create refuses, and the file the translation would read is undecodable by then.
+      vi.spyOn(runtime, "create").mockImplementationOnce(async () => {
+        await writeFile(path.join(pmPath, unreadable), Buffer.from([0xff, 0xfe, 0x00]));
+        throw refusal;
+      });
+      const failure = await client.commitItemMutations({ transactionId: `unreadable-${createConflict}`, createConflict, mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] })
+        .then(() => undefined, (error: unknown) => error);
+      vi.restoreAllMocks();
+      // The refusal is the primary failure: raised alone, or first beside a rollback that met the same unreadable file.
+      expect(failure instanceof AggregateError ? failure.errors[0] : failure).toBe(refusal);
+    });
+  });
+
   it("propagates a create target's read failure that is not a lost file unchanged", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
@@ -679,6 +700,9 @@ describe("transaction create ownership (GH-1827)", () => {
       expect((await client.get("alpha")).item.status).toBe("closed");
       await expect(client.commitItemMutations({ transactionId: "replanned", createConflict: "refuse", mutations: [{ op: "create", id: "alpha", options: { title: "Changed title", type: "Task" } }] }))
         .rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-alpha" } });
+      // Default adoption does not accept an item this transaction's rollback closed, as earlier versions did not.
+      await expect(client.commitItemMutations({ transactionId: "replanned", mutations: [{ op: "create", id: "alpha", options: { title: "Changed title", type: "Task" } }] }))
+        .rejects.toMatchObject({ context: { code: "transaction_create_compensated", item_id: "pm-alpha" } });
     });
   });
 

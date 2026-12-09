@@ -415,11 +415,14 @@ export interface CommitItemMutationsOptions {
   /**
    * What a create row does when its id already holds an item that immutable
    * history does not prove this transaction step created: `adopt` (default)
-   * accepts it without writing and reports the outcome as `adopted`; `refuse`
+   * accepts it without writing and reports the outcome as `adopted`, except an
+   * item whose latest closure is this transaction's compensation, which it
+   * refuses with `transaction_create_compensated`; `refuse`
    * stops the batch with `transaction_create_conflict`, and the refused row
    * writes nothing to the existing item (GH-1827). An occupant found during
-   * inspection stops it before any step writes; one that appears later stops
-   * at its row, and the coordinator then attempts to compensate the rows the
+   * initial discovery stops it before any step writes; one that appears later
+   * (found by the inspection just before its row applies, or by the row's
+   * create) stops at its row, and the coordinator then attempts to compensate the rows the
    * attempt already applied (the journal ends `compensated` only once that
    * rollback succeeds). An occupant no earlier row changed keeps its item and
    * history untouched; one an earlier row of the attempt wrote is rolled back
@@ -1276,7 +1279,9 @@ async function translateLateCreateRefusal(config: BulkMutationStepConfig, mutati
   const code = error instanceof PmCliError ? error.context?.code : undefined;
   const strict = config.createConflict === "refuse";
   if (strict && isLateOccupantCandidate(error)) {
-    const target = await readRecordedCreateTarget(config, mutation.id, stepId);
+    // The read only reclassifies the refusal: when it fails, the refusal create raised stays the one reported.
+    const target = await readRecordedCreateTarget(config, mutation.id, stepId).catch(() => undefined);
+    if (target === undefined) return error;
     // Named as inspection names an occupant it refuses: the item the row's lookup found, which may sit at another
     // spelling. This holds for a reservation too, when a peer brought an item back after create found the id empty.
     if (target.snapshot !== undefined && !target.proof.owned) return Object.assign(createConflictError(config, target.snapshot.id, stepId), { cause: error });
@@ -1284,8 +1289,8 @@ async function translateLateCreateRefusal(config: BulkMutationStepConfig, mutati
   if (code === "item_identity_reserved") {
     // A reservation needs a history stream at the id that blocks this step: this step's own re-appliable tombstone
     // reserves nothing from it, so a refusal raised beside that tombstone (a guard's own) stays as raised.
-    const proof = await readCreateHistoryProof(config, id, stepId);
-    if (proof.history.length > 0 && !isReappliableCompensatedCreate(config, proof, stepId)) return Object.assign(createReservedError(config, proof, stepId), { cause: error });
+    const proof = await readCreateHistoryProof(config, id, stepId).catch(() => undefined);
+    if (proof !== undefined && proof.history.length > 0 && !isReappliableCompensatedCreate(config, proof, stepId)) return Object.assign(createReservedError(config, proof, stepId), { cause: error });
   }
   return error;
 }

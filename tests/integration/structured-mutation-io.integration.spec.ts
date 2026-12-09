@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { handleRequest } from "../../src/mcp/server.js";
+import { handleRequest, processRpcLine } from "../../src/mcp/server.js";
 import { withTempPmPath } from "../helpers/withTempPmPath.js";
 
 function itemId(payload: unknown): string {
@@ -137,6 +137,18 @@ describe("structured SDK/CLI/MCP mutation IO", () => {
       await expect(handleRequest({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "pm_mutate", arguments: {
         path: context.pmPath, transactionId: "strict-mcp", createConflict: "refuse", mutations: [{ op: "create", id: "pm-occupied", options: { title: "Imported", type: "Task" } }],
       } } })).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-occupied" } });
+      // The stdio transport turns that refusal into a tool error result that still names the occupied item.
+      const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+      let response: unknown;
+      try {
+        await processRpcLine(JSON.stringify({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "pm_mutate", arguments: {
+          path: context.pmPath, transactionId: "strict-mcp-stdio", createConflict: "refuse", mutations: [{ op: "create", id: "pm-occupied", options: { title: "Imported", type: "Task" } }],
+        } } }));
+        response = JSON.parse(writeSpy.mock.calls.map(([chunk]) => String(chunk)).join(""));
+      } finally {
+        writeSpy.mockRestore();
+      }
+      expect(response).toMatchObject({ id: 10, result: { isError: true, structuredContent: { details: { code: "transaction_create_conflict", item_id: "pm-occupied" } } } });
       expect(context.runCli(["get", "pm-occupied", "--json"], { expectJson: true }).json).toMatchObject({ item: { title: "Local item" } });
     });
   });

@@ -2422,9 +2422,12 @@ refused under `createConflict: "refuse"`.
 
 `createConflict` decides what a create row does with an existing item it did
 not create. `adopt` (the default) accepts it without writing and reports
-`adopted`. `refuse` stops the batch with `transaction_create_conflict`. An
-occupant found during inspection stops it before any row writes. An occupant
-that another writer creates or imports after inspection refuses that row's create
+`adopted`, except an item whose latest closure is this transaction's
+compensation, which it refuses with `transaction_create_compensated`, as
+earlier versions did. `refuse` stops the batch with `transaction_create_conflict`. An
+occupant found during initial discovery stops it before any row writes. An occupant
+that another writer creates or imports after it (found by the inspection just
+before that row applies, or by the row's create) refuses that row's create
 (under `refuse` with `transaction_create_conflict`, also where the occupant
 first meets strict duplicate detection, the row's key guard, or a re-apply's
 ownership check or restore, or when apply's own resolution of the row finds it,
@@ -2612,8 +2615,10 @@ hold the inspection's and the rollback's `transaction_partial_mutation`
 refusals. Any
 other absent id with history that inspection finds refuses before any row
 writes with `transaction_create_reserved`; one that appears after inspection
-refuses at that row's create, after earlier rows may have written, which
-rollback then compensates. Either way its `details` carry `disposition:
+refuses at that row's create, after earlier rows may have written, and
+rollback then attempts to compensate them: when rollback fails, the journal
+stays `compensating` and the call rejects with an `AggregateError` whose
+`errors` hold this refusal and the rollback failure. Either way its `details` carry `disposition:
 "successor_id_required"` and `created_by_step`, and its next steps name
 supersession under a new transaction id with a successor item id. A plan
 with two create rows for the same id re-applies only through the first: an
