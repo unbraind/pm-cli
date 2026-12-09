@@ -45,6 +45,14 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
     expect(refusal.context?.nextSteps).toEqual(['Replace the cleared value with a concrete one: --goal "<value>".']);
   });
 
+  it("offers no deferral for an option a storage-required schema field holds", () => {
+    const refusal = strictRequiredScalarClearRefusal({ optionKeys: ["deadline", "assignee"], audience: "cli", progressiveRelaxes: false, undeferrableOptionKeys: ["deadline"] });
+    expect(refusal.context?.nextSteps).toEqual([
+      'Replace the cleared value with a concrete one: --assignee "<value>" --deadline "<value>".',
+      'If a value is not known yet, defer it instead of clearing it: --defer assignee --defer-reason "<why>".',
+    ]);
+  });
+
   it("names typed SDK and MCP callers' option keys instead of CLI flags", () => {
     const refusal = strictRequiredScalarClearRefusal({ optionKeys: ["estimatedMinutes", "goal"], audience: "sdk", progressiveRelaxes: true });
     expect(refusal.message).toBe(

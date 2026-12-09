@@ -26,8 +26,10 @@ export interface StrictRequiredScalarClearInput {
   optionKeys: readonly string[];
   /** Whose vocabulary the refusal speaks: CLI flags, or SDK and MCP option keys (GH-1655). */
   audience: MutationInputAudience;
-  /** Whether progressive create mode would accept every cleared option missing; an explicit type policy can require it in both modes. */
+  /** Whether progressive create mode would accept every cleared option missing; an explicit type policy or a required schema field can require it in both modes. */
   progressiveRelaxes: boolean;
+  /** Cleared options a storage-required schema field holds: a deferral cannot satisfy them, so none is offered. */
+  undeferrableOptionKeys?: readonly string[];
 }
 
 /** One cleared option as the caller names it, with the deferral field when it can be deferred. */
@@ -37,12 +39,13 @@ interface ClearedOption {
   deferField: string | undefined;
 }
 
-/** Name each cleared option for the caller: the create flag label and its first spelling on the CLI, the option key for SDK and MCP callers. */
-function describeClearedOptions(optionKeys: readonly string[], audience: MutationInputAudience): ClearedOption[] {
-  return [...new Set(optionKeys)]
+/** Name each cleared option for the caller (the create flag label and its first spelling on the CLI, the option key for SDK and MCP callers), with its deferral field when a deferral can satisfy it. */
+function describeClearedOptions(input: StrictRequiredScalarClearInput): ClearedOption[] {
+  const undeferrable = new Set(input.undeferrableOptionKeys);
+  return [...new Set(input.optionKeys)]
     .map((optionKey) => {
-      const label = audience === "cli" ? commandOptionFlagLabel("create", optionKey) : optionKey;
-      const deferField = DEFERRABLE_ITEM_FIELDS.find((entry) => entry.option === optionKey)?.field;
+      const label = input.audience === "cli" ? commandOptionFlagLabel("create", optionKey) : optionKey;
+      const deferField = undeferrable.has(optionKey) ? undefined : DEFERRABLE_ITEM_FIELDS.find((entry) => entry.option === optionKey)?.field;
       return { label, name: label.split("/", 1)[0]!, deferField };
     })
     .sort((left, right) => left.label.localeCompare(right.label));
@@ -65,7 +68,7 @@ function clearRefusalNextSteps(cleared: readonly ClearedOption[], input: StrictR
 
 /** Build the refusal for strict create options that were cleared although the type requires a value. */
 export function strictRequiredScalarClearRefusal(input: StrictRequiredScalarClearInput): PmCliError {
-  const cleared = describeClearedOptions(input.optionKeys, input.audience);
+  const cleared = describeClearedOptions(input);
   const names = cleared.map((option) => option.name);
   const unsetLabel = mutationOptionLabel(input.audience, "unset");
   const emptySet = input.audience === "cli" ? "an explicit --clear-* empty set" : "an explicit empty collection";

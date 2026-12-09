@@ -8,7 +8,7 @@ import { createExtensionCommandError } from "../error-runtime.js";
 import { isLiteralMutationInput, mutationInputAudience, mutationOptionLabel, type MutationInputAudience } from "../../core/item/literal-mutation-input.js";
 import { assertMutationStringOperand, prepareNativeMutationOptions } from "../runtime/mutation-value-validation.js";
 import { enforceWorkflowMutation } from "../../core/policy/workflow-policy-store.js";
-import { assertNoCreateDeferralConflicts, buildCreateDeferredFieldEntries, deferredTemplateOverrideKeys, resolveCreateDeferrals, withoutDeferredRuntimeRequirements } from "./create-deferrals.js";
+import { assertNoCreateDeferralConflicts, buildCreateDeferredFieldEntries, deferredTemplateOverrideKeys, resolveCreateDeferrals, resolveRuntimeClearConstraints, withoutDeferredRuntimeRequirements, type RuntimeClearConstraints } from "./create-deferrals.js";
 import {
   assertNoAmbiguousBareCommaEntry,
   looksLikeStructuredKeyValueEntry,
@@ -987,6 +987,7 @@ function assertNoStrictRequiredOptionClears(
   clearOptionKeys: Set<string>,
   progressiveRequired: () => readonly string[],
   audience: MutationInputAudience,
+  runtimeConstraints: (optionKeys: readonly string[]) => RuntimeClearConstraints,
 ): void {
   if (createMode !== "strict") {
     return;
@@ -998,9 +999,12 @@ function assertNoStrictRequiredOptionClears(
   if (strictRequiredClears.length === 0) {
     return;
   }
-  // The refusal names each cleared option as missing, never --unset, and offers progressive mode only where it relaxes them (GH-1838).
+  // The refusal names each cleared option as missing, never --unset, and offers only the routes that satisfy them:
+  // progressive mode where neither a type policy nor a schema field still requires them, deferral where storage allows (GH-1838).
   const stillRequired = new Set(progressiveRequired());
-  throw strictRequiredScalarClearRefusal({ optionKeys: strictRequiredClears, audience, progressiveRelaxes: !strictRequiredClears.some((key) => stillRequired.has(key)) });
+  const runtime = runtimeConstraints(strictRequiredClears);
+  const progressiveRelaxes = !strictRequiredClears.some((key) => stillRequired.has(key) || runtime.requiredInEveryMode.has(key));
+  throw strictRequiredScalarClearRefusal({ optionKeys: strictRequiredClears, audience, progressiveRelaxes, undeferrableOptionKeys: [...runtime.undeferrable] });
 }
 
 function parseTypeOptions(raw: string[] | undefined): {
@@ -1131,6 +1135,7 @@ function requireCreateOptionByType(
   resolvedAuthor: string,
   deferredOptionKeys: ReadonlySet<string>,
   audience: MutationInputAudience,
+  runtimeFields: readonly RuntimeFieldDefinitionResolved[],
 ): string[] {
   const typeName = typeDefinition.name;
   const optionLookup = buildCreateOptionValueLookup(options);
@@ -1160,6 +1165,7 @@ function requireCreateOptionByType(
     clearOptionKeys,
     () => resolveCommandOptionPolicyState(typeDefinition, "create", buildRequiredCreateOptions(typeDefinition, "progressive")).required,
     audience,
+    (optionKeys) => resolveRuntimeClearConstraints(optionKeys, runtimeFields, typeName),
   );
 
   // A configured per-type default_status satisfies a required `status` policy:
@@ -2787,6 +2793,7 @@ export async function runCreate(
     author,
     deferrals.optionKeys,
     audience,
+    runtimeFieldRegistry.definitions,
   );
   const nowValue = nowIso();
 
