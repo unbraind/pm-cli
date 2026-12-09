@@ -2549,8 +2549,10 @@ origin, and the rollback fails closed with `transaction_partial_mutation`. A
 journal recorded before the prefix was retained does not take this exemption:
 its row resolves under the current prefix, so another writer's item there does
 not show that the started create wrote nothing (it may have created its item
-under the earlier prefix), and its rollback of any started create whose item
-carries no marker of the step fails closed as earlier versions did. The
+under the earlier prefix). Its rollback of a started create whose item carries
+no marker of the step fails closed as earlier versions did, unless
+`createCompensation: "close"` finds that item already closed in the state its
+history records, which every rollback leaves as it is. The
 same refusal applies, during rollback and when a create row inspects its own
 item, whenever history does not record the item's state: the item differs from
 the newest entry's state, or an entry starts from a state its predecessor did
