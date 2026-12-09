@@ -1,8 +1,9 @@
 /**
  * GH-1838: under the strict preset, a create that clears a required scalar
  * (`--deadline none`, `--unset deadline`) is refused with a recovery that names
- * the option itself. The suggested retry replaces the clear with a placeholder
- * and never appends --unset, so filling in the placeholder is accepted.
+ * the option itself. The suggested retry replaces the clear in place with the
+ * option and a placeholder and never appends --unset, so filling in the
+ * placeholder is accepted and every other token keeps its meaning.
  */
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -86,6 +87,22 @@ describe("GH-1838 strict create recovery for a cleared required scalar", () => {
       });
     });
   }
+
+  it("replaces --unset where it was typed, so an optional-value flag still leaves the positional title alone", async () => {
+    await withStrictTracker((pmPath, env) => {
+      const args = reproductionArgs(pmPath, ["--regression", "--unset", "deadline", "Positional probe"]);
+      const titleAt = args.indexOf("--title");
+      args.splice(titleAt, 2);
+      const refused = runDirectDistCli([...args, "--json"], { env });
+      expect(refused.code).toBe(2);
+      const retry = (JSON.parse(refused.stderr) as StrictClearRefusal).recovery.suggested_retry_args;
+      expect(retry.slice(-5)).toEqual(["--regression", "--deadline", "<value>", "Positional probe", "--json"]);
+      const accepted = runDirectDistCli(retry.map((token) => (token === "<value>" ? "2026-12-31" : token)), { env, expectJson: true });
+      expect(accepted.code, accepted.stderr).toBe(0);
+      const shown = runDirectDistCli(["get", (accepted.json as { id: string }).id, "--json"], { env, expectJson: true });
+      expect((shown.json as { item: { title: string; deadline?: string } }).item).toMatchObject({ title: "Positional probe", deadline: "2026-12-31T00:00:00.000Z" });
+    });
+  });
 
   it("accepts the deferral the refusal offers for a value that is not known yet", async () => {
     await withStrictTracker((pmPath, env) => {

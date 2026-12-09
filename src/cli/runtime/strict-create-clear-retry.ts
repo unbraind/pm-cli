@@ -3,13 +3,15 @@
  *
  * Turns the strict-create refusal for a cleared required scalar (GH-1838) into
  * the caller's own invocation with a placeholder value for each cleared option.
- * The clear is removed where it was typed: a legacy `none`/`null` operand
- * becomes the placeholder, and an `--unset` entry naming the option is dropped
- * (the whole token when it named nothing else). Every other token stays where
- * it was, so the retry keeps the caller's tracker, output controls and values.
- * When the argv cannot be read token by token, or the clear may come from
- * input the argv does not show, no retry is offered; the typed recovery still
- * names the missing options and the progressive route.
+ * Each clear is replaced where it was typed, token for token: a legacy
+ * `none`/`null` operand becomes the placeholder, and an `--unset <field>` that
+ * named only that field becomes `<flag> <placeholder>`. Nothing is removed or
+ * appended, so every other token keeps the meaning the parser gave it (an
+ * optional-value flag still reads the same positional title). When a clear is
+ * not visible exactly once in the argv (a template's unset, a stdin document,
+ * a repeated clear), or editing it could change another field's clear (a
+ * comma list, which may also name a schema field), no retry is offered; the
+ * typed recovery still names the missing options.
  */
 import type { PmCliErrorRecoveryPayload } from "../../sdk/runtime-primitives.js";
 import { canonicalizeCommandOptionKey } from "../../sdk/runtime-primitives.js";
@@ -17,7 +19,7 @@ import { parseBootstrapCommandName } from "../../sdk/cli-bootstrap.js";
 import { GLOBAL_FLAG_CONTRACTS, resolveSubcommandFlagContractsForCommand } from "../../sdk/cli-contracts/flag-contracts.js";
 import { enrichCliFlagInvocationContracts } from "../../sdk/flag-invocation-contracts.js";
 import { isLegacyNoneToken } from "../../sdk/lifecycle/legacy-none-tokens.js";
-import { expandUnsetFieldTokens, resolveCreateCoreUnsetField } from "../../sdk/lifecycle/shared-unset-fields.js";
+import { resolveCreateCoreUnsetField } from "../../sdk/lifecycle/shared-unset-fields.js";
 import { STRICT_REQUIRED_SCALAR_CLEARED_REASON } from "../../sdk/lifecycle/strict-create-clear-refusal.js";
 import { renderPmCommand } from "../argv-utils.js";
 
@@ -25,6 +27,9 @@ import { renderPmCommand } from "../argv-utils.js";
 export const STRICT_CREATE_CLEAR_REFUSAL_REASON = STRICT_REQUIRED_SCALAR_CLEARED_REASON;
 
 const VALUE_PLACEHOLDER = "<value>";
+
+/** Options whose input the argv does not show: a template's unset or a stdin document can clear a field too. */
+const HIDDEN_INPUT_FLAGS = new Set(["--template", "--stdin-json"]);
 
 type FlagArity = "none" | "required" | "optional";
 
@@ -74,38 +79,20 @@ function readOptionToken(argv: readonly string[], index: number, arities: Readon
   return takesNext ? { index, spelling: token, attached: false, value: next, width: 2 } : { index, spelling: token, attached: false, value: undefined, width: 1 };
 }
 
-/** Read every option token before a bare `--`, which ends the options; `end` is where any added option goes. */
-function scanCreateOptionTokens(argv: readonly string[]): { tokens: OptionToken[]; end: number } | undefined {
+/** Read every option token before a bare `--`, which ends the options. */
+function scanCreateOptionTokens(argv: readonly string[]): OptionToken[] | undefined {
   const arities = createFlagArities();
   const tokens: OptionToken[] = [];
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]!;
-    if (token === "--") return { tokens, end: index };
+    if (token === "--") break;
     if (!token.startsWith("-") || token === "-") continue;
     const option = readOptionToken(argv, index, arities);
     if (option === undefined) return undefined;
     tokens.push(option);
     index += option.width - 1;
   }
-  return { tokens, end: argv.length };
-}
-
-/**
- * The `--unset` value without its entries for cleared options: unchanged when
- * it names none of them, empty when it names nothing else. Entries split the
- * way create splits them. Undefined when an entry is not one of create's own
- * fields (a schema field needs the tracker's registry), so an edit could not
- * be checked against what create cleared.
- */
-function withoutClearedUnsetEntries(value: string, clearedKeys: ReadonlyMap<string, string>): string | undefined {
-  const entries = expandUnsetFieldTokens([value], (entry) => resolveCreateCoreUnsetField(entry) !== undefined);
-  const kept: string[] = [];
-  for (const entry of entries) {
-    const definition = resolveCreateCoreUnsetField(entry);
-    if (definition === undefined) return undefined;
-    if (!clearedKeys.has(definition.optionKey)) kept.push(entry);
-  }
-  return kept.length === entries.length ? value : kept.join(",");
+  return tokens;
 }
 
 /** Map each missing flag to the create option key it sets; undefined when one names no create option. */
@@ -119,59 +106,72 @@ function resolveClearedKeys(missingFlags: readonly string[]): Map<string, string
   return clearedKeys;
 }
 
-/** Drop the cleared options' entries from one `--unset` token in place (the whole token when nothing else is left); false when it cannot be edited safely. */
-function editUnsetToken(rebuilt: Array<string | undefined>, token: OptionToken, clearedKeys: ReadonlyMap<string, string>): boolean {
-  const kept = token.value === undefined ? undefined : withoutClearedUnsetEntries(token.value, clearedKeys);
-  if (kept === undefined) return false;
-  if (kept === token.value) return true;
-  const valueIndex = token.index + token.width - 1;
-  if (kept.length > 0) {
-    rebuilt[valueIndex] = token.attached ? `--unset=${kept}` : kept;
-  } else {
-    rebuilt[token.index] = undefined;
-    rebuilt[valueIndex] = undefined;
+/** A clear the argv shows: the token that typed it and the option key it cleared. */
+interface VisibleClear {
+  token: OptionToken;
+  key: string;
+}
+
+/**
+ * The clear one option token types for a cleared option, if any. A
+ * legacy-none value on the option's own flag is one; so is an `--unset` whose
+ * whole value is one core field. `null` marks a token that touches a cleared
+ * option in a way an in-place edit cannot repair: a concrete value, or a comma
+ * list, which may name a schema field whose own name holds a comma.
+ */
+function visibleClear(token: OptionToken, clearedKeys: ReadonlyMap<string, string>): VisibleClear | null | undefined {
+  if (token.spelling === "--unset") {
+    if (token.value === undefined) return null;
+    const definition = resolveCreateCoreUnsetField(token.value);
+    if (definition !== undefined) return clearedKeys.has(definition.optionKey) ? { token, key: definition.optionKey } : undefined;
+    const touches = token.value.split(",").some((entry) => {
+      const key = resolveCreateCoreUnsetField(entry)?.optionKey;
+      return key !== undefined && clearedKeys.has(key);
+    });
+    return touches ? null : undefined;
   }
-  return true;
+  const key = canonicalizeCommandOptionKey("create", token.spelling);
+  if (key === undefined || !clearedKeys.has(key)) return undefined;
+  return token.value !== undefined && isLegacyNoneToken(token.value) ? { token, key } : null;
 }
 
 /**
- * Replace a cleared option's legacy-none value with the placeholder in place,
- * recording the option as supplied. False when the value is not a plain clear
- * or the option appears more than once, so which value the parser kept is not
- * the one this edit would change.
+ * Locate exactly one visible clear per cleared option. Undefined when the argv
+ * reads input it does not show, a token touches a cleared option ambiguously,
+ * or an option's clear is missing or typed more than once.
  */
-function editClearedValueToken(rebuilt: Array<string | undefined>, token: OptionToken, key: string, supplied: Set<string>): boolean {
-  if (token.value === undefined || !isLegacyNoneToken(token.value) || supplied.has(key)) return false;
-  supplied.add(key);
-  rebuilt[token.index + token.width - 1] = token.attached ? `${token.spelling}=${VALUE_PLACEHOLDER}` : VALUE_PLACEHOLDER;
-  return true;
+function locateClears(tokens: readonly OptionToken[], clearedKeys: ReadonlyMap<string, string>): VisibleClear[] | undefined {
+  if (tokens.some((token) => HIDDEN_INPUT_FLAGS.has(token.spelling))) return undefined;
+  const clears: VisibleClear[] = [];
+  for (const token of tokens) {
+    const clear = visibleClear(token, clearedKeys);
+    if (clear === null) return undefined;
+    if (clear !== undefined) clears.push(clear);
+  }
+  const keys = clears.map((clear) => clear.key);
+  return new Set(keys).size === keys.length && keys.length === clearedKeys.size ? clears : undefined;
 }
 
-/**
- * Rebuild the invocation with every cleared option given a placeholder: its
- * legacy-none operand is replaced, its `--unset` entries are removed, and an
- * option the argv did not spell is added before any `--`. Undefined when the
- * argv is not a create invocation, cannot be scanned, reads a document from
- * stdin, or spells a cleared option in a way that is not a plain clear.
- */
+/** Replace one clear with the option and its placeholder, occupying the same tokens. */
+function replaceClear(rebuilt: string[], { token, key }: VisibleClear, clearedKeys: ReadonlyMap<string, string>): void {
+  const flag = token.spelling === "--unset" ? clearedKeys.get(key)! : token.spelling;
+  if (token.attached) {
+    rebuilt[token.index] = `${flag}=${VALUE_PLACEHOLDER}`;
+  } else {
+    rebuilt[token.index] = flag;
+    rebuilt[token.index + 1] = VALUE_PLACEHOLDER;
+  }
+}
+
+/** Rebuild a create invocation with each cleared option's clear replaced in place; undefined when that cannot be done safely. */
 function rebuildCreateInvocation(argv: readonly string[], missingFlags: readonly string[]): string[] | undefined {
   const clearedKeys = parseBootstrapCommandName([...argv]) === "create" ? resolveClearedKeys(missingFlags) : undefined;
-  const scan = clearedKeys === undefined ? undefined : scanCreateOptionTokens(argv);
-  // A stdin document can carry the clear itself, which an argv edit cannot remove.
-  if (clearedKeys === undefined || scan === undefined || scan.tokens.some((token) => token.spelling === "--stdin-json")) return undefined;
-  const rebuilt: Array<string | undefined> = [...argv];
-  const supplied = new Set<string>();
-  for (const token of scan.tokens) {
-    const key = token.spelling === "--unset" ? undefined : canonicalizeCommandOptionKey("create", token.spelling);
-    const edited =
-      token.spelling === "--unset"
-        ? editUnsetToken(rebuilt, token, clearedKeys)
-        : key === undefined || !clearedKeys.has(key) || editClearedValueToken(rebuilt, token, key, supplied);
-    if (!edited) return undefined;
-  }
-  const added = [...clearedKeys].filter(([key]) => !supplied.has(key)).flatMap(([, flag]) => [flag, VALUE_PLACEHOLDER]);
-  const present = (token: string | undefined): token is string => token !== undefined;
-  return [...rebuilt.slice(0, scan.end).filter(present), ...added, ...rebuilt.slice(scan.end).filter(present)];
+  const tokens = clearedKeys === undefined ? undefined : scanCreateOptionTokens(argv);
+  const clears = tokens === undefined ? undefined : locateClears(tokens, clearedKeys!);
+  if (clears === undefined) return undefined;
+  const rebuilt = [...argv];
+  for (const clear of clears) replaceClear(rebuilt, clear, clearedKeys!);
+  return rebuilt;
 }
 
 /**

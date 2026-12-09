@@ -985,6 +985,8 @@ function assertNoStrictRequiredOptionClears(
   requiredOptions: readonly string[],
   createMode: CreateMode,
   clearOptionKeys: Set<string>,
+  progressiveRequired: () => readonly string[],
+  audience: MutationInputAudience,
 ): void {
   if (createMode !== "strict") {
     return;
@@ -996,8 +998,9 @@ function assertNoStrictRequiredOptionClears(
   if (strictRequiredClears.length === 0) {
     return;
   }
-  // The refusal names each cleared option as missing, never --unset (GH-1838).
-  throw strictRequiredScalarClearRefusal(strictRequiredClears);
+  // The refusal names each cleared option as missing, never --unset, and offers progressive mode only where it relaxes them (GH-1838).
+  const stillRequired = new Set(progressiveRequired());
+  throw strictRequiredScalarClearRefusal({ optionKeys: strictRequiredClears, audience, progressiveRelaxes: !strictRequiredClears.some((key) => stillRequired.has(key)) });
 }
 
 function parseTypeOptions(raw: string[] | undefined): {
@@ -1127,6 +1130,7 @@ function requireCreateOptionByType(
   clearOptionKeys: Set<string>,
   resolvedAuthor: string,
   deferredOptionKeys: ReadonlySet<string>,
+  audience: MutationInputAudience,
 ): string[] {
   const typeName = typeDefinition.name;
   const optionLookup = buildCreateOptionValueLookup(options);
@@ -1154,6 +1158,8 @@ function requireCreateOptionByType(
     policyState.required,
     createMode,
     clearOptionKeys,
+    () => resolveCommandOptionPolicyState(typeDefinition, "create", buildRequiredCreateOptions(typeDefinition, "progressive")).required,
+    audience,
   );
 
   // A configured per-type default_status satisfies a required `status` policy:
@@ -2780,6 +2786,7 @@ export async function runCreate(
     clearOptionKeys,
     author,
     deferrals.optionKeys,
+    audience,
   );
   const nowValue = nowIso();
 

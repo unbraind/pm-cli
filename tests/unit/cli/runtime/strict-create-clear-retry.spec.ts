@@ -1,7 +1,7 @@
 /**
  * GH-1838: the strict-create refusal for a cleared required scalar retries as
- * the caller's own invocation with the clear replaced by a placeholder value,
- * never by appending --unset.
+ * the caller's own invocation with each clear replaced in place by its option
+ * and a placeholder value, never by appending --unset or moving a token.
  */
 import { describe, expect, it } from "vitest";
 import { repairStrictCreateClearRecovery, STRICT_CREATE_CLEAR_REFUSAL_REASON } from "../../../../src/cli/runtime/strict-create-clear-retry.js";
@@ -9,12 +9,13 @@ import { strictRequiredScalarClearRefusal } from "../../../../src/sdk/lifecycle/
 
 const REASON = STRICT_CREATE_CLEAR_REFUSAL_REASON;
 const recoveryFor = (...flags: string[]) => ({ recovery_mode: "compact", missing: flags, suggested_flags: [...flags, "--create-mode progressive"] });
+const cliRefusal = (optionKeys: string[], progressiveRelaxes = true) => strictRequiredScalarClearRefusal({ optionKeys, audience: "cli", progressiveRelaxes });
 const retryArgs = (argv: string[], flags: string[], scopePrefix: readonly string[] | null = []) =>
   repairStrictCreateClearRecovery(argv, REASON, recoveryFor(...flags), scopePrefix)?.suggested_retry_args;
 
 describe("GH-1838 strict create clear retry replays the caller's command", () => {
   it("declares the cleared options as missing and offers the progressive route", () => {
-    const refusal = strictRequiredScalarClearRefusal(["estimatedMinutes", "deadline", "deadline"]);
+    const refusal = cliRefusal(["estimatedMinutes", "deadline", "deadline"]);
     expect(refusal.message).toBe(
       "Strict create mode requires concrete values for --deadline, --estimate/--estimated-minutes; --unset cannot satisfy a required scalar option (only repeatable options accept an explicit --clear-* empty set)",
     );
@@ -29,11 +30,32 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
       'For staged onboarding, retry with "--create-mode progressive".',
     ]);
     // A required scalar that cannot be deferred gets no deferral step.
-    expect(strictRequiredScalarClearRefusal(["goal"]).context?.nextSteps).toEqual([
+    expect(cliRefusal(["goal"]).context?.nextSteps).toEqual([
       'Replace the cleared value with a concrete one: --goal "<value>".',
       'For staged onboarding, retry with "--create-mode progressive".',
     ]);
     expect(JSON.stringify(refusal.context?.recovery)).not.toContain("--unset");
+  });
+
+  it("offers progressive mode only when it would accept every cleared option missing", () => {
+    // An explicit type policy requires the option in progressive mode too.
+    const refusal = cliRefusal(["goal"], false);
+    expect(refusal.context?.recovery).toEqual({ recovery_mode: "compact", missing: ["--goal"], suggested_flags: ["--goal"] });
+    expect(refusal.context?.nextSteps).toEqual(['Replace the cleared value with a concrete one: --goal "<value>".']);
+  });
+
+  it("names typed SDK and MCP callers' option keys instead of CLI flags", () => {
+    const refusal = strictRequiredScalarClearRefusal({ optionKeys: ["estimatedMinutes", "goal"], audience: "sdk", progressiveRelaxes: true });
+    expect(refusal.message).toBe(
+      "Strict create mode requires concrete values for estimatedMinutes, goal; unset cannot satisfy a required scalar option (only repeatable options accept an explicit empty collection)",
+    );
+    expect(refusal.context?.recovery).toEqual({ recovery_mode: "compact", missing: ["estimatedMinutes", "goal"] });
+    expect(refusal.context?.nextSteps).toEqual([
+      'Replace the cleared value with a concrete one: estimatedMinutes: "<value>", goal: "<value>".',
+      'If a value is not known yet, defer it instead of clearing it: defer: ["estimated_minutes"], deferReason: "<why>".',
+      'For staged onboarding, retry with createMode: "progressive".',
+    ]);
+    expect(JSON.stringify(refusal.context)).not.toContain("--");
   });
 
   it("replaces a legacy none operand in place, keeping tracker scope and every other token", () => {
@@ -51,25 +73,24 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
     expect(retryArgs(["create", "--assignee", "none", "--deadline", "none"], ["--assignee", "--deadline"])).toEqual(["create", "--assignee", "<value>", "--deadline", "<value>"]);
   });
 
-  it("removes the --unset that cleared the option and supplies the option instead", () => {
-    expect(retryArgs(["create", "--unset", "deadline", "--json"], ["--deadline"])).toEqual(["create", "--json", "--deadline", "<value>"]);
-    expect(retryArgs(["create", "--unset=deadline"], ["--deadline"])).toEqual(["create", "--deadline", "<value>"]);
+  it("replaces the --unset that cleared the option with the option, where it was typed", () => {
+    expect(retryArgs(["create", "--unset", "deadline", "--json"], ["--deadline"])).toEqual(["create", "--deadline", "<value>", "--json"]);
+    expect(retryArgs(["create", "--unset=deadline"], ["--deadline"])).toEqual(["create", "--deadline=<value>"]);
+    expect(retryArgs(["create", "--unset", "estimated_minutes"], ["--estimate"])).toEqual(["create", "--estimate", "<value>"]);
     expect(retryArgs(["create", "--unset", "deadline", "--unset", "estimate"], ["--deadline", "--estimate"])).toEqual(["create", "--deadline", "<value>", "--estimate", "<value>"]);
-  });
-
-  it("keeps the --unset entries for other fields", () => {
-    expect(retryArgs(["create", "--unset", "deadline,goal"], ["--deadline"])).toEqual(["create", "--unset", "goal", "--deadline", "<value>"]);
-    expect(retryArgs(["create", "--unset=goal,deadline"], ["--deadline"])).toEqual(["create", "--unset=goal", "--deadline", "<value>"]);
+    // Another field's --unset stays as typed.
     expect(retryArgs(["create", "--unset", "goal", "--unset", "deadline"], ["--deadline"])).toEqual(["create", "--unset", "goal", "--deadline", "<value>"]);
   });
 
-  it("adds a missing option before a bare -- and reads values the way the parser does", () => {
+  it("keeps how every other token parses: an optional-value flag still leaves the positional title alone", () => {
+    expect(retryArgs(["create", "--regression", "--unset", "deadline", "Probe", "--type", "Issue"], ["--deadline"])).toEqual([
+      "create", "--regression", "--deadline", "<value>", "Probe", "--type", "Issue",
+    ]);
     expect(retryArgs(["create", "--unset", "deadline", "--", "--title"], ["--deadline"])).toEqual(["create", "--deadline", "<value>", "--", "--title"]);
     // A required value is taken whatever it looks like; an optional one only when it does not look like an option.
     expect(retryArgs(["create", "--title", "--deadline", "--deadline", "none"], ["--deadline"])).toEqual(["create", "--title", "--deadline", "--deadline", "<value>"]);
     expect(retryArgs(["create", "--regression", "--deadline", "none"], ["--deadline"])).toEqual(["create", "--regression", "--deadline", "<value>"]);
     expect(retryArgs(["create", "--regression", "yes", "-", "--deadline", "none"], ["--deadline"])).toEqual(["create", "--regression", "yes", "-", "--deadline", "<value>"]);
-    expect(retryArgs(["create", "--regression"], ["--deadline"])).toEqual(["create", "--regression", "--deadline", "<value>"]);
   });
 
   it("binds an environment-selected tracker, and offers no retry when that selection cannot be made binding", () => {
@@ -77,17 +98,26 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
     expect(retryArgs(["create", "--deadline", "none"], ["--deadline"], null)).toBeUndefined();
   });
 
-  it("offers no retry when the argv cannot show or remove the clear", () => {
+  it("offers no retry unless each clear is visible exactly once and replaceable on its own", () => {
     const cases: Array<[string[], string[]]> = [
       [["update", "pm-one", "--deadline", "none"], ["--deadline"]],
       [["create", "--mystery", "x", "--deadline", "none"], ["--deadline"]],
       [["create", "-x", "--deadline", "none"], ["--deadline"]],
       [["create", "--json=true", "--deadline", "none"], ["--deadline"]],
+      // Input the argv does not show can clear the option too.
       [["create", "--stdin-json"], ["--deadline"]],
+      [["create", "--template", "imported", "--deadline", "none"], ["--deadline"]],
+      [["create", "--template=imported"], ["--deadline"]],
+      [["create", "--title", "Probe"], ["--deadline"]],
+      // A comma list may name a schema field whose own name holds a comma.
+      [["create", "--unset", "deadline,goal"], ["--deadline"]],
+      [["create", "--unset=goal,deadline"], ["--deadline"]],
       [["create", "--unset", "custom_field,deadline"], ["--deadline"]],
       [["create", "--unset"], ["--deadline"]],
       [["create", "--deadline", "2026-12-31"], ["--deadline"]],
       [["create", "--deadline", "none", "--deadline", "none"], ["--deadline"]],
+      [["create", "--deadline", "none", "--unset", "deadline"], ["--deadline"]],
+      [["create", "--assignee", "none"], ["--assignee", "--deadline"]],
       [["create", "--deadline"], ["--deadline"]],
       [["create", "--bogus-option", "none"], ["--bogus-option"]],
     ];
@@ -95,6 +125,8 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
       const recovery = recoveryFor(...flags);
       expect(repairStrictCreateClearRecovery(argv, REASON, recovery), argv.join(" ")).toBe(recovery);
     }
+    // An unrelated comma list leaves the retry available.
+    expect(retryArgs(["create", "--unset", "goal,parent", "--deadline", "none"], ["--deadline"])).toEqual(["create", "--unset", "goal,parent", "--deadline", "<value>"]);
   });
 
   it("leaves every other refusal's recovery alone", () => {

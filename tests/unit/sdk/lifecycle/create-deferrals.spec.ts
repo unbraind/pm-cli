@@ -88,6 +88,30 @@ describe("strict create deferrals (GH-1713)", () => {
     });
   });
 
+  it("names a typed caller's cleared option keys and the typed deferral, never CLI flags (GH-1838)", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      const cleared = { ...STRICT_BASE, deadline: "2026-12-31", assignee: "importer", acceptanceCriteria: "ok", unset: ["estimated_minutes"] };
+      await expect(client.create(cleared)).rejects.toMatchObject({
+        code: "invalid_argument_value",
+        message: "Strict create mode requires concrete values for estimatedMinutes; unset cannot satisfy a required scalar option (only repeatable options accept an explicit empty collection)",
+        context: {
+          reason: "strict_required_scalar_cleared",
+          recovery: { recovery_mode: "compact", missing: ["estimatedMinutes"] },
+          nextSteps: [
+            'Replace the cleared value with a concrete one: estimatedMinutes: "<value>".',
+            'If a value is not known yet, defer it instead of clearing it: defer: ["estimated_minutes"], deferReason: "<why>".',
+            'For staged onboarding, retry with createMode: "progressive".',
+          ],
+        },
+      });
+      // Following the typed deferral step is accepted.
+      const { unset: _cleared, ...withoutClear } = cleared;
+      const deferred = await client.create({ ...withoutClear, defer: ["estimated_minutes"], deferReason: "Unknown upstream" });
+      expect(deferred.item.deferred_fields?.map((entry) => entry.field)).toEqual(["estimated_minutes"]);
+    });
+  });
+
   it("refuses silent, contradictory and unsupported deferrals with typed codes", async () => {
     await withTempPmPath(async (context) => {
       const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });

@@ -1378,7 +1378,11 @@ document pm committed and recorded in history still holds the value, so an
 storage while the advisory still reports it. Typed SDK and MCP refusals name the
 option key and the `unset` remedy both accept, for example `parent must not be
 the placeholder "none". Pass unset: ["parent"] to clear it, or omit parent.`;
-CLI refusals keep their flag wording. `PmCreateActionOptions`,
+CLI refusals keep their flag wording. A strict create that clears a required
+scalar (`unset: ["estimated_minutes"]`) is refused with reason
+`strict_required_scalar_cleared`, `missing: ["estimatedMinutes"]`, and next
+steps that name `defer`/`deferReason` and `createMode: "progressive"` (pm-gh1838).
+`PmCreateActionOptions`,
 `PmUpdateActionOptions`, `CreateOperationOptions` and `UpdateOperationOptions`
 type the clearable fields as nullable, so `runCreate`/`runUpdate` accept the
 same input as `PmClient.create`/`update`. `update-many` follows the same rule
