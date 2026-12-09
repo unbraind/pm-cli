@@ -269,7 +269,9 @@ describe("run-release-pipeline", () => {
         expect(mod.writeUnchangedReleaseHeadOutput(output)).toBeNull();
         expect(fs.readFileSync(output, "utf8")).toBe("unchanged_tag=v2026.6.13\n");
         // A tag that is not a release tag never marks the head released: the baseline stays the release tag.
-        for (const tag of ["snapshot", "v2026.6.14-rc1", "v2026.6.14.1"]) git("tag", tag);
+        for (const tag of ["snapshot", "v2026.6.14-rc1", "v2026.6.14.1", "v2026.6.140", "v12026.6.14"]) git("tag", tag);
+        // Many release-shaped tags the grammar refuses cannot exhaust the reader before the release tag behind them.
+        for (let ordinal = 1; ordinal <= 40; ordinal += 1) git("tag", `v2026.6.14-2.${ordinal}`);
         expect(mod.getLastTag()).toBe("v2026.6.13");
         expect(mod.detectUnchangedReleaseHead()).toBeNull();
         // A same-day release tag with an ordinal is a release tag.

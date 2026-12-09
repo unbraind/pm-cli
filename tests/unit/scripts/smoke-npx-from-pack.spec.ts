@@ -13,6 +13,12 @@ const harness = createScriptHarness([
 
 /** Adapt existing subprocess stdout fixtures to the portable launcher's synchronous result contract. */
 beforeEach(() => {
+  // Every launch reaches the test's own cross-spawn mock, also where the shared launcher would start a native Windows
+  // executable through node:child_process; the launcher's own dispatch has its own spec.
+  vi.doMock("../../../scripts/spawn-command-sync.mjs", async () => {
+    const { spawnSync } = await import("cross-spawn");
+    return { spawnCommandSync: spawnSync, isNativeWindowsExecutable: () => false };
+  });
   vi.doMock("cross-spawn", async () => {
     const { execFileSync } = await import("node:child_process");
     return {
@@ -458,11 +464,7 @@ describe("smoke-npx-from-pack", () => {
     }));
     mockFs();
     const execFileSync = buildExecFileSync({});
-    // A native .exe launches through node:child_process on Windows, a .cmd shim through cross-spawn; both reach the fixture.
-    vi.doMock("node:child_process", () => ({
-      execFileSync,
-      spawnSync: (command: string, args: string[], options: object) => ({ status: 0, stdout: execFileSync(command, args, options), stderr: "" }),
-    }));
+    vi.doMock("node:child_process", () => ({ execFileSync }));
     const originalPlatform = Object.getOwnPropertyDescriptor(
       process,
       "platform",

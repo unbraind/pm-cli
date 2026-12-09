@@ -68,29 +68,22 @@ const RELEASE_TAG_PATTERN = /^v\d{4}\.\d{1,2}\.\d{1,2}(?:-\d+)?$/u;
  * The newest release tag reachable from HEAD. Only a release tag is a release baseline: another tag (a snapshot or
  * package tag) never decides that HEAD is released, so it can neither skip the analyzer gate nor report no changes.
  */
+/**
+ * describe globs that admit exactly the release tag grammar: one fixed-width pattern per month and day width, with
+ * and without a same-day ordinal, while the exclusion drops any ordinal that carries a non-digit.
+ */
+const RELEASE_TAG_DESCRIBE_ARGS = ["[0-9]", "[0-9][0-9]"]
+  .flatMap((month) => ["[0-9]", "[0-9][0-9]"].map((day) => `v[0-9][0-9][0-9][0-9].${month}.${day}`))
+  .flatMap((base) => ["--match", base, "--match", `${base}-[0-9]*`])
+  .concat(["--exclude", "v*-*[!0-9]*"]);
+
 export function getLastTag() {
-  // describe's globs admit every release tag but cannot express the grammar. A name they admit that the grammar
-  // refuses is excluded by its exact name (a ref name holds no glob metacharacter) and the walk asked again, so it
-  // never hides the release tag behind it. The bound keeps a tracker full of such names from looping.
-  const excluded = [];
-  for (let attempt = 0; attempt < 32; attempt += 1) {
-    const result = git(
-      ["describe", "--tags", "--abbrev=0", "--match", "v[0-9][0-9][0-9][0-9].[0-9]*.[0-9]*", "--exclude", "v*[!0-9.-]*", ...excluded.flatMap((tag) => ["--exclude", tag])],
-      { allowFailure: true },
-    );
-    if (result.status !== 0) {
-      return null;
-    }
-    const tag = result.stdout.trim();
-    if (tag.length === 0) {
-      return null;
-    }
-    if (RELEASE_TAG_PATTERN.test(tag)) {
-      return tag;
-    }
-    excluded.push(tag);
+  const result = git(["describe", "--tags", "--abbrev=0", ...RELEASE_TAG_DESCRIBE_ARGS], { allowFailure: true });
+  if (result.status !== 0) {
+    return null;
   }
-  return null;
+  const tag = result.stdout.trim();
+  return RELEASE_TAG_PATTERN.test(tag) ? tag : null;
 }
 
 export function getCommitCountSince(lastTag) {
