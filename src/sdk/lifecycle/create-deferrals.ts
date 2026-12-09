@@ -184,8 +184,8 @@ function createOptionMetadataKey(optionKey: string): string {
 
 /**
  * Read which cleared options the runtime schema keeps required: a field that
- * stores the same metadata key, or reads the option itself, is required on
- * create, and has no value from another input applies in both
+ * stores the same metadata key, or reads the option itself, and is required
+ * on create applies in both
  * modes, and one marked `required` cannot be deferred either. `commands` only
  * controls flag exposure, so a storage-required field counts whichever
  * commands expose it; `required_on_create` binds only create-exposed fields.
@@ -200,20 +200,23 @@ export function resolveRuntimeClearConstraints(
   const undeferrable = new Set<string>();
   for (const optionKey of optionKeys) {
     const metadataKey = createOptionMetadataKey(optionKey);
-    // The cleared option supplies nothing; any other input a field reads may already satisfy it.
-    const { [optionKey]: _cleared, ...remaining } = options;
+    // Conservative by design: an omitted route is safe, an offered route that then fails is not. A field binds the
+    // cleared option when it stores the same metadata key, or reads the option itself (a field keyed `deadline` that
+    // stores another key still reads `--deadline`; validate reports the collision), whatever other input it has.
     const holders = runtimeFields.filter(
       (definition) =>
-        // A field binds the cleared option when it stores the same metadata key, or reads the option itself
-        // (a field keyed `deadline` that stores another key still reads `--deadline`; validate reports the collision).
         (definition.metadata_key === metadataKey || resolveCandidateOptionKeys(definition).includes(optionKey)) &&
         (definition.required === true || definition.commands.includes("create")) &&
-        shouldRequireFieldOnCreate(definition, itemTypeName) &&
-        readRuntimeFieldOptionValue(remaining, definition) === undefined,
+        shouldRequireFieldOnCreate(definition, itemTypeName),
     );
     if (holders.length > 0) requiredInEveryMode.add(optionKey);
-    // A deferral exempts only a field that stores the deferred key and is not storage-required (withoutDeferredRuntimeRequirements).
-    if (holders.some((definition) => definition.required === true || definition.metadata_key !== metadataKey)) undeferrable.add(optionKey);
+    // A deferral exempts only a field that stores the deferred key and is not storage-required
+    // (withoutDeferredRuntimeRequirements), and conflicts with a value another create input supplies for that key.
+    const { [optionKey]: _cleared, ...remaining } = options;
+    const supplied = runtimeFields.some(
+      (definition) => definition.commands.includes("create") && definition.metadata_key === metadataKey && readRuntimeFieldOptionValue(remaining, definition) !== undefined,
+    );
+    if (supplied || holders.some((definition) => definition.required === true || definition.metadata_key !== metadataKey)) undeferrable.add(optionKey);
   }
   return { requiredInEveryMode, undeferrable };
 }

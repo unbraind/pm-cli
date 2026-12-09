@@ -178,6 +178,8 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
     for (const [argv, scopePrefix] of [
       [["create", "--body=a\tb", "--deadline", "none"], []],
       [["create", "--deadline", "none", "Title\nline"], []],
+      // A C1 control (NEL) is replaced too.
+      [["create", "--body=a\u0085b", "--deadline", "none"], []],
       [["create", "--deadline", "none", "Probe"], ["--pm-path", "trackers/a\tb"]],
     ] as const) {
       const repaired = repairOn("linux", [...argv], [...scopePrefix]);

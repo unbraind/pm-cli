@@ -46,9 +46,9 @@ export {
   renderPmCommand,
 } from "../sdk/command-line.js";
 
-/** Whether text holds a C0 control character or DEL, which diagnostic text output replaces. */
+/** Whether text holds a control character (C0, DEL or C1: Unicode `Cc`), every one of which text diagnostics replace or strip. */
 function hasControlCharacter(text: string): boolean {
-  return [...text].some((character) => character.charCodeAt(0) < 0x20 || character.charCodeAt(0) === 0x7f);
+  return /\p{Cc}/u.test(text);
 }
 
 /**
