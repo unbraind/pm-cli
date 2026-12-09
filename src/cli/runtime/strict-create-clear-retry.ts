@@ -15,8 +15,9 @@
  * a global option first), an `--unset` of a global option such as `--author`
  * (the replacement would leave the create options), an `--unset` whose
  * value is not exactly one core field (a schema field may store the cleared
- * value under another name, or hold a comma in its own name), or an argument
- * holding a control character (text output flattens it). The typed recovery still names the missing options.
+ * value under another name, or hold a comma in its own name). A retry whose
+ * copyable line could not replay every byte (a control character, or cmd.exe
+ * quoting on Windows) keeps only `suggested_retry_args`. The typed recovery still names the missing options.
  */
 import type { PmCliErrorRecoveryPayload } from "../../sdk/runtime-primitives.js";
 import { canonicalizeCommandOptionKey, isLegacyNoneToken, STRICT_REQUIRED_SCALAR_CLEARED_REASON } from "../../sdk/runtime-primitives.js";
@@ -24,7 +25,7 @@ import { parseBootstrapCommandName } from "../../sdk/cli-bootstrap.js";
 import { GLOBAL_FLAG_CONTRACTS, resolveSubcommandFlagContractsForCommand } from "../../sdk/cli-contracts/flag-contracts.js";
 import { enrichCliFlagInvocationContracts } from "../../sdk/flag-invocation-contracts.js";
 import { resolveCreateCoreUnsetField } from "../../sdk/lifecycle/shared-unset-fields.js";
-import { renderPmCommand } from "../argv-utils.js";
+import { isCopyableRetryArgv, renderPmCommand } from "../argv-utils.js";
 
 /** Refusal reason whose retry this module owns: message-text inference must never rebuild one it withheld. */
 export const STRICT_CREATE_CLEAR_REFUSAL_REASON = STRICT_REQUIRED_SCALAR_CLEARED_REASON;
@@ -36,15 +37,6 @@ const TEMPLATE_FLAG = "--template";
 
 /** The operand that makes a stdin-capable option read stdin. */
 const STDIN_OPERAND = "-";
-
-/** Whether an argument holds a C0 control character or DEL, which text diagnostics replace when they render a retry. */
-function holdsControlCharacter(arg: string): boolean {
-  for (let index = 0; index < arg.length; index += 1) {
-    const code = arg.charCodeAt(index);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-}
 
 type FlagArity = "none" | "required" | "optional";
 
@@ -215,8 +207,6 @@ function movesToAnotherParser(clear: VisibleClear, clearedKeys: ReadonlyMap<stri
 
 /** Rebuild a create invocation with each cleared option's clear replaced in place; undefined when that cannot be done safely. */
 function rebuildCreateInvocation(argv: readonly string[], missingFlags: readonly string[]): string[] | undefined {
-  // Text diagnostics flatten control characters, so a copied retry would store different bytes (pm-nfk3yc).
-  if (argv.some(holdsControlCharacter)) return undefined;
   const clearedKeys = parseBootstrapCommandName([...argv]) === "create" ? resolveClearedKeys(missingFlags) : undefined;
   const grammar = createFlagGrammar();
   const tokens = clearedKeys === undefined ? undefined : scanCreateOptionTokens(argv, grammar);
@@ -255,5 +245,8 @@ export function repairStrictCreateClearRecovery(
   const rebuilt = scopePrefix === null ? undefined : rebuildCreateInvocation(argv, recovery.missing);
   if (rebuilt === undefined) return recovery;
   const retry = [...scopePrefix!, ...rebuilt];
-  return { ...recovery, suggested_retry: renderPmCommand(retry), suggested_retry_args: retry };
+  // The exact argv always; the copyable line only when it replays every byte the caller does not fill in
+  // (the placeholder is theirs to replace), tracker prefix included.
+  const copyable = isCopyableRetryArgv(retry.map((arg) => arg.replaceAll(VALUE_PLACEHOLDER, "value")));
+  return { ...recovery, ...(copyable ? { suggested_retry: renderPmCommand(retry) } : {}), suggested_retry_args: retry };
 }

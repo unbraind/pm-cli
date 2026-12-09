@@ -152,9 +152,6 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
       // A schema field (here `due`) may store the cleared value under another name, so leaving its unset could drop the value.
       [["create", "--unset", "due", "--deadline", "none"], ["--deadline"]],
       [["create", "--unset=goal,due", "--deadline", "none"], ["--deadline"]],
-      // Text output flattens a control character, so a copied retry would store different bytes.
-      [["create", "--body=a\tb", "--deadline", "none"], ["--deadline"]],
-      [["create", "--deadline", "none", "Title\nline"], ["--deadline"]],
     ];
     for (const [argv, flags] of cases) {
       const recovery = recoveryFor(...flags);
@@ -165,6 +162,34 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
     // An unrelated core unset leaves the retry available; a comma list may be one schema field's name, so it does not.
     expect(retryArgs(["create", "--unset", "goal", "--deadline", "none"], ["--deadline"])).toEqual(["create", "--unset", "goal", "--deadline", "<value>"]);
     expect(repairStrictCreateClearRecovery(["create", "--unset", "goal,parent", "--deadline", "none"], REASON, recoveryFor("--deadline"))?.suggested_retry_args).toBeUndefined();
+  });
+
+  it("keeps the exact argv but omits the copyable line when it cannot replay every byte", () => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    const repairOn = (on: NodeJS.Platform, argv: string[], scopePrefix: string[] = []) => {
+      Object.defineProperty(process, "platform", { ...platform, value: on });
+      try {
+        return repairStrictCreateClearRecovery(argv, REASON, recoveryFor("--deadline"), scopePrefix);
+      } finally {
+        Object.defineProperty(process, "platform", platform);
+      }
+    };
+    // Text output flattens a control character, in the caller's arguments or in an environment-selected tracker path.
+    for (const [argv, scopePrefix] of [
+      [["create", "--body=a\tb", "--deadline", "none"], []],
+      [["create", "--deadline", "none", "Title\nline"], []],
+      [["create", "--deadline", "none", "Probe"], ["--pm-path", "trackers/a\tb"]],
+    ] as const) {
+      const repaired = repairOn("linux", [...argv], [...scopePrefix]);
+      expect(repaired?.suggested_retry_args, argv.join(" ")).toEqual([...scopePrefix, ...argv.map((arg) => (arg === "none" ? "<value>" : arg))]);
+      expect(repaired?.suggested_retry, argv.join(" ")).toBeUndefined();
+    }
+    // npm's pm.cmd re-parses a quoted metacharacter on Windows; the same argv is copyable elsewhere.
+    const quoted = ["create", '--body=say "a&b"', "--deadline", "none"];
+    expect(repairOn("win32", [...quoted])?.suggested_retry).toBeUndefined();
+    expect(repairOn("win32", [...quoted])?.suggested_retry_args).toEqual(["create", '--body=say "a&b"', "--deadline", "<value>"]);
+    expect(repairOn("linux", [...quoted])?.suggested_retry).toContain("--deadline");
+    expect(repairOn("win32", ["create", "--deadline", "none"])?.suggested_retry).toBe('pm create --deadline "<value>"');
   });
 
   it("leaves every other refusal's recovery alone", () => {

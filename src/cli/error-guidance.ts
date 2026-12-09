@@ -28,8 +28,8 @@ import {
   type PmDiagnosticOutputReceipt,
   type PmProjectedDiagnostic,
 } from "../sdk/cli-contracts/agent-output-contracts.js";
-import { renderPmCommand } from "./argv-utils.js";
-import { invocationCarriesUrlCredentials, quoteCommandArg, resolveCommandShellDialect } from "../sdk/command-line.js";
+import { isCopyableRetryArgv, renderPmCommand } from "./argv-utils.js";
+import { invocationCarriesUrlCredentials } from "../sdk/command-line.js";
 import type { LinkedResourceValueListRecovery } from "./linked-resource-value-list.js";
 import { discoverNearbyPmRoot } from "../sdk/tracker-root-discovery.js";
 import { stripGlobalBootstrapTokens } from "../sdk/cli-bootstrap.js";
@@ -2631,26 +2631,16 @@ function buildLinkedResourcePositionalGuidance(
   });
 }
 
-/** Whether text holds a C0 control character or DEL, which diagnostic text output replaces. */
-function hasControlCharacter(text: string): boolean {
-  return [...text].some((character) => character.charCodeAt(0) < 0x20 || character.charCodeAt(0) === 0x7f);
-}
-
 /** Several values after one repeatable linked-resource flag: name the repeat-flag fix and the exact retry (pm-gh1791). */
 /**
  * The value-list retry a refusal may show. An invocation that carried URL
  * credentials is redacted before delivery, so no retry of it is the exact
  * command. Otherwise the copyable form is offered only when it is the exact
- * argv: text output replaces control characters, and under cmd.exe quoting
- * cannot survive every launcher (a line break becomes a space, GH-1774, and
- * npm's pm.cmd re-parses a quoted metacharacter), so there only arguments that
- * need no quoting are copyable. On Windows the launcher decides: npm's pm.cmd
- * hands any shell's arguments to cmd.exe, so the cmd check applies.
+ * argv ({@link isCopyableRetryArgv}).
  */
 function readValueListRetry(recovery: LinkedResourceValueListRecovery): { retryArgs?: string[]; argvOnly: boolean; retry?: string } {
   const retryArgs = invocationCarriesUrlCredentials() ? undefined : recovery.retryArgs;
-  const cmd = process.platform === "win32" || resolveCommandShellDialect(process.platform) === "cmd";
-  const argvOnly = retryArgs?.some((arg) => hasControlCharacter(arg) || (cmd && quoteCommandArg(arg, process.platform, "cmd") !== arg)) === true;
+  const argvOnly = retryArgs !== undefined && !isCopyableRetryArgv(retryArgs);
   return { retryArgs, argvOnly, retry: retryArgs && !argvOnly ? renderPmCommand(retryArgs) : undefined };
 }
 
