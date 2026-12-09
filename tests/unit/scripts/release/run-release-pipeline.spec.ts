@@ -1061,6 +1061,18 @@ describe("run-release-pipeline", () => {
       expect(fs.readFileSync(changelogPath, "utf8")).toBe(committed);
     });
 
+    it("reports a failed render's own status when it wrote nothing and no changelog was committed", async () => {
+      const root = await harness.createTempRoot("pm-pipeline-norender-");
+      fs.mkdirSync(path.join(root, "packages"), { recursive: true });
+      fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: "2026.6.13" }), "utf8");
+      mockUtils(baseGitMock((_command: string, args: string[]) =>
+        args.includes("changelog") && args.includes("generate") ? { status: 4, stdout: "", stderr: "" } : undefined), root);
+      const mod = await harness.importModuleStable<PipelineModule>(SCRIPT);
+      process.argv = ["node", "x", "--json", "--telemetry-mode", "off"];
+      expect(() => mod.runPipeline()).toThrow("FAIL:4:pm-changelog could not render the 2026.6.15 changelog (exit 4); CHANGELOG.md is unchanged.");
+      expect(fs.existsSync(path.join(root, "CHANGELOG.md"))).toBe(false);
+    });
+
     it("auto-runs runPipeline when imported as the CLI entrypoint", async () => {
       const runCommand = baseGitMock((command, args) => {
         if (command === "git" && args[0] === "rev-list") return { status: 0, stdout: "0\n", stderr: "" };

@@ -114,6 +114,8 @@ describe("GH-1838 strict create clear retry replays the caller's command", () =>
       [["create", "--body", "-", "--deadline", "none"], ["--deadline"]],
       [["create", "--body-file", "-", "--deadline", "none"], ["--deadline"]],
       [["create", "--description=-", "--deadline", "none"], ["--deadline"]],
+      [["create", "--body-file", " - ", "--deadline", "none"], ["--deadline"]],
+      [["create", "--description= - ", "--deadline", "none"], ["--deadline"]],
       [["create", "--type-option", "-", "--unset", "deadline"], ["--deadline"]],
       // A value that looks like an option may go to a global option first.
       [["create", "--title", "--deadline", "--deadline", "none"], ["--deadline"]],

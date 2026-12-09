@@ -452,8 +452,11 @@ function prepareReleaseChangelog(params) {
       "--item-url-base",
       "https://github.com/unbraind/pm-cli/blob/main/.agents/pm",
     ], { allowFailure: true });
-    generatedChangelog = readFileSync(changelogPath, "utf8");
-    hasSection = rendered.status === 0 && ensureGeneratedReleaseSectionHasContent(params.targetVersion, changelogPath);
+    // Read the render only when it succeeded, so a failed render that wrote nothing still reports its own status.
+    if (rendered.status === 0 && existsSync(changelogPath)) {
+      generatedChangelog = readFileSync(changelogPath, "utf8");
+      hasSection = ensureGeneratedReleaseSectionHasContent(params.targetVersion, changelogPath);
+    }
   } finally {
     restoreCommittedChangelog(changelogPath, committedChangelog);
   }
@@ -462,7 +465,7 @@ function prepareReleaseChangelog(params) {
   }
   if (!hasSection) {
     const retainedChangelogPath = path.join(tmpdir(), `pm-cli-empty-release-changelog-${params.targetVersion.replaceAll(".", "-")}.md`);
-    writeFileSync(retainedChangelogPath, generatedChangelog, "utf8");
+    writeFileSync(retainedChangelogPath, generatedChangelog ?? "", "utf8");
     return { prepared: false, generatedChangelogPath: retainedChangelogPath };
   }
   const npm = commandFor("npm");

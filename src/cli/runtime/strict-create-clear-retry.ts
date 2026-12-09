@@ -99,7 +99,8 @@ function readOptionToken(argv: readonly string[], index: number, grammar: Readon
  */
 function isUnreplayableOption(option: OptionToken, grammar: FlagGrammar): boolean {
   if (option.spelling === TEMPLATE_FLAG) return true;
-  if (grammar.readsStdin && (grammar.arity === "none" || option.value === STDIN_OPERAND)) return true;
+  // Input resolvers trim the operand, so a padded " - " reads stdin too.
+  if (grammar.readsStdin && (grammar.arity === "none" || option.value?.trim() === STDIN_OPERAND)) return true;
   return !option.attached && option.value !== undefined && option.value.length > 1 && option.value.startsWith("-");
 }
 
