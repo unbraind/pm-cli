@@ -2413,12 +2413,13 @@ by an earlier call or by the interrupted part of the same attempt, reports
 | --- | --- |
 | `applied` | This attempt created the item. |
 | `reapplied` | This attempt restored the step's own creation after its delete compensation. |
-| `recovered` | The current item's first entry (after any delete that a later create or import replaced) is a create carrying this step's apply marker, written before this call, and the item is live when this call inspects it, or when a peer restored it after inspection: before the re-apply, while the re-apply read its history, or before the row's uniqueness check found it as the key's only holder, judged by the file each holder was read from (a key another item holds keeps `upsert_key_conflict`, even one whose damaged document embeds the step's id). A replacement another writer created or imported after deleting the step's item is that writer's item: `adopted`, or a conflict under `refuse`. The re-apply judges ownership from the same read as the item it finds, so an item a peer created or imported in the meantime is a late occupant, never `recovered` or `adopted`. Both hold only while the replacement's history does not open with a copy of the step's apply marker: one that does is reported `recovered`, at inspection and on a late re-apply, also under `refuse` (see the marker note below). A resume that finds the step's creation compensated re-applies it and reports `reapplied`. |
+| `recovered` | The current item's first entry (after any delete that a later create or import replaced) is a create carrying this step's apply marker, written before this call, and the item is live when this call inspects it, or when a peer restored it after inspection: before the re-apply, while the re-apply read its history, or before the row's uniqueness check found it as the key's only holder, judged by the file each holder was read from (a key another item holds keeps `upsert_key_conflict`, even one whose damaged document embeds the step's id). A replacement another writer created or imported after deleting the step's item is that writer's item: `adopted`, or a conflict under `refuse`. The re-apply judges ownership from the same read as the item it finds, so an item a peer created or imported in the meantime is a late occupant, never `recovered` or `adopted`. Both hold only while the replacement's history does not open with a `create` entry carrying a copy of the step's apply marker: one that does is reported `recovered`, at inspection and on a late re-apply, also under `refuse` (see the marker note below). An opening `import` that carries the marker is judged as another writer's item. A resume that finds the step's creation compensated re-applies it and reports `reapplied`. |
 | `adopted` | An existing item that no history ties to the step was accepted (`createConflict: "adopt"`). |
 
 Ownership is judged by that marker: another writer whose item's history opens
-with a copy of the step's apply marker is reported `recovered`, and is not
-refused under `createConflict: "refuse"`.
+with a `create` entry carrying a copy of the step's apply marker is reported
+`recovered`, and is not refused under `createConflict: "refuse"`. An item whose
+history opens with an `import` carrying the marker proves no such origin.
 
 `createConflict` decides what a create row does with an existing item it did
 not create. `adopt` (the default) accepts it without writing and reports
@@ -2544,7 +2545,12 @@ marker, which ownership judged by that marker cannot tell apart. A started creat
 another writer took is left alone during rollback only when that item opens
 with the other writer's `create` or an `import` of a new item, carries no entry of this step, and ends in
 the state the item holds; a stream that opens with anything else proves no
-origin, and the rollback fails closed with `transaction_partial_mutation`. The
+origin, and the rollback fails closed with `transaction_partial_mutation`. A
+journal recorded before the prefix was retained does not take this exemption:
+its row resolves under the current prefix, so another writer's item there does
+not show that the started create wrote nothing (it may have created its item
+under the earlier prefix), and its rollback of any started create whose item
+carries no marker of the step fails closed as earlier versions did. The
 same refusal applies, during rollback and when a create row inspects its own
 item, whenever history does not record the item's state: the item differs from
 the newest entry's state, or an entry starts from a state its predecessor did

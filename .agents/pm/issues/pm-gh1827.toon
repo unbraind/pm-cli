@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[5]: "area:sdk",correctness,"gh:1827",import,transactions
 created_at: "2026-12-06T18:24:50.524Z"
-updated_at: "2026-12-09T08:14:41.420Z"
+updated_at: "2026-12-09T08:33:07.565Z"
 closed_at: "2026-12-06T20:00:54.070Z"
 completed_at: "2026-12-06T20:00:54.070Z"
 author: "harness:claude-code"
@@ -27,7 +27,7 @@ dependencies[8]{id,kind,created_at,author,source_kind,author_source}:
   pm-wb6ktl,related,"2026-12-06T19:07:35.756Z","harness:claude-code","cli:update:dep",detected
   pm-y9hq,related,"2026-12-06T19:07:35.756Z","harness:claude-code","cli:update:dep",detected
   pm-ze28j4,related,"2026-12-07T07:56:20.847Z","harness:claude-code","cli:update:dep",detected
-comments[11]:
+comments[12]:
   - created_at: "2026-12-06T18:25:27.414Z"
     author: "harness:claude-code"
     text: "Duplicate check: pm search for item transaction create ownership, compensation retry, replay plan and backend host selection found only closed lineage (pm-y9hq, pm-gh1597, pm-chdp87, pm-wb6ktl) and the open neighbours pm-eqlsg9 (store write and history append atomicity), pm-dukrxcnriykr and pm-9kbcf0zm4dg4 (backend ports and conformance); none covers this report."
@@ -62,6 +62,9 @@ comments[11]:
   - created_at: "2026-12-09T08:14:41.419Z"
     author: "harness:claude-code"
     text: "PR 1831 CodeRabbit review of 9ba1def88 and d772bca7e: (1) Major, fixed: a legacy journal (no recorded prefix) whose started create row now resolves under a changed prefix to another writer's untouched item was treated as a create that wrote nothing, so abandonment reported abandoned while the step's own item stayed live. The untouched-foreign-occupant shortcut now applies only to journals that recorded their prefix; a legacy journal refuses with transaction_partial_mutation and keeps its journal. The new spec fails without the change. (2) Minor, fixed: docs/SDK.md qualifies the replacement and late-occupant claims of the recovered row for a replacement whose history opens with a copy of the step's apply marker. (3) Two Major findings that predate the PR (a case-alias spelling of a hash-spelled close row on a case-insensitive filesystem, and a peer import between an update's capture and its write) were recorded on their owners and answered under the stopping rule."
+  - created_at: "2026-12-09T08:33:07.565Z"
+    author: "harness:claude-code"
+    text: "PR 1831 Codex review of 87cf6f0f1: (P2, recorded on pm-ze28j4) a legacy journal's started create now refuses its rollback even when this call started the row first and the late occupant is provably at its target, which is the merge base's behavior; a durable target receipt written before apply would let such a rollback finish. (P3, fixed) docs/SDK.md now limits the copied-marker exception to an opening create entry, since an opening import carrying the marker proves no origin, and documents that a legacy journal does not take the untouched-occupant rollback exemption."
 learnings[3]{created_at,author,text}:
   "2026-12-06T19:12:13.832Z","harness:claude-code","A create opens its history stream exclusively, so the genesis entry is the authoritative creator of an identity: ownership proofs for create rows read the genesis, never the newest entry or the current document."
   "2026-12-07T10:01:44.891Z","harness:claude-code","When one step's identity changes (embedded id to storage id), change every step's write target, applied-marker read and receipt together and test each in a damaged store: fixing only the update receipt split finalize, whose write still named the embedded id, so its rollback restored an untouched file. Read an item and the id that keys its history from one lookup."
