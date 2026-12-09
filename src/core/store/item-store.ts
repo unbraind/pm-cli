@@ -435,14 +435,15 @@ export function createMutationGuardSdk(params: {
         return { item: document.metadata, body: document.body };
       });
     },
+    // The listing's onRead hooks resolve their own lookups outside the write's exact scope too.
     list: () =>
-      listAllItemMetadata(
+      exactLookups.exit(() => listAllItemMetadata(
         params.pmRoot,
         params.settings.item_format,
         params.typeToFolder,
         undefined,
         params.settings.schema,
-      ),
+      )),
   };
 }
 

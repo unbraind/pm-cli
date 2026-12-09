@@ -1081,8 +1081,14 @@ describe("transaction create ownership (GH-1827)", () => {
         nested.push((await locateItem(pmPath, "#Beta", settings.id_prefix, settings.item_format, typeToFolder))?.id);
       });
       await runWithExactItemLookup(pmPath, "#Beta", () => guardSdk.get("#Beta"));
-      vi.restoreAllMocks();
       expect(nested).toEqual(["beta"]);
+      // So does one made while the guard lists items, which dispatches read hooks only when one is registered.
+      nested.length = 0;
+      vi.spyOn(extensions, "hasActiveOnReadHooks").mockReturnValue(true);
+      await runWithExactItemLookup(pmPath, "#Beta", () => guardSdk.list());
+      vi.restoreAllMocks();
+      expect(nested.length).toBeGreaterThan(0);
+      expect(new Set(nested)).toEqual(new Set(["beta"]));
     });
   });
 
