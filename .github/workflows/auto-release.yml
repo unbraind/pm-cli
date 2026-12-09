@@ -105,8 +105,15 @@ jobs:
           echo "existing_tag=${existing_tag}" >> "${GITHUB_OUTPUT}"
           echo "existing_sha=${existing_sha}" >> "${GITHUB_OUTPUT}"
 
-      - name: Verify release analyzer provenance before build
+      - name: Detect an unchanged release head
+        id: release_head
+        # A head with no commit since the newest release tag has nothing to release, and the pipeline skips it as
+        # no_changes_since_last_tag. The gate below would otherwise judge that tag's own release commit (GH-1839).
         if: steps.retry_target.outputs.existing_tag == ''
+        run: node --input-type=module -e 'import { writeUnchangedReleaseHeadOutput } from "./scripts/release/run-release-pipeline.mjs"; writeUnchangedReleaseHeadOutput();'
+
+      - name: Verify release analyzer provenance before build
+        if: steps.retry_target.outputs.existing_tag == '' && steps.release_head.outputs.unchanged_tag == ''
         env:
           RELEASE_POLICY_TOKEN: ${{ secrets.RELEASE_PAT }}
           GH_TOKEN: ${{ github.token }}

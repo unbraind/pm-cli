@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import crossSpawn from "cross-spawn";
+import { spawnCommandSync as spawnSync } from "./spawn-command-sync.mjs";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -42,7 +42,7 @@ function runSmokeCommand(command, args, options = {}) {
 
 /** Spawn one smoke command and return both output streams, refusing spawn errors and nonzero exits. */
 function spawnSmokeCommand(command, args, options = {}) {
-  const result = crossSpawn.sync(command, args, {
+  const result = spawnSync(command, args, {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: COMMAND_TIMEOUT_MS,

@@ -276,8 +276,9 @@ describe("release automation contract", () => {
     );
     expect(workflow).toContain("pnpm build");
     const buildIndex = workflow.indexOf("pnpm build");
+    // The pipeline run itself; the unchanged-head detection before the gate only reads git through the module.
     const pipelineIndex = workflow.indexOf(
-      "scripts/release/run-release-pipeline.mjs",
+      "node scripts/release/run-release-pipeline.mjs",
     );
     expect(buildIndex).toBeGreaterThanOrEqual(0);
     expect(pipelineIndex).toBeGreaterThanOrEqual(0);
@@ -319,6 +320,27 @@ describe("release automation contract", () => {
     );
     expect(autoReleaseWorkflow).toContain(
       "if: steps.retry_target.outputs.existing_tag == ''",
+    );
+    // An unchanged released head skips the gate, judged by the pipeline's own reader before the gate (GH-1839).
+    expect(
+      autoReleaseWorkflow.indexOf("Detect immutable same-day automatic target"),
+    ).toBeLessThan(autoReleaseWorkflow.indexOf("Detect an unchanged release head"));
+    expect(
+      autoReleaseWorkflow.indexOf("Detect an unchanged release head"),
+    ).toBeLessThan(
+      autoReleaseWorkflow.indexOf(
+        "Verify release analyzer provenance before build",
+      ),
+    );
+    expect(autoReleaseWorkflow).toContain(
+      'import { writeUnchangedReleaseHeadOutput } from "./scripts/release/run-release-pipeline.mjs"; writeUnchangedReleaseHeadOutput();',
+    );
+    const gateStep = autoReleaseWorkflow.slice(
+      autoReleaseWorkflow.indexOf("- name: Verify release analyzer provenance before build"),
+      autoReleaseWorkflow.indexOf("- name: Setup pnpm"),
+    );
+    expect(gateStep).toContain(
+      "if: steps.retry_target.outputs.existing_tag == '' && steps.release_head.outputs.unchanged_tag == ''",
     );
     expect(autoReleaseWorkflow).toContain(
       'hosted-analysis-gate.mjs --repo "${GITHUB_REPOSITORY}" --sha "${GITHUB_SHA}" --json',

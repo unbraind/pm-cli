@@ -61,13 +61,29 @@ function git(args, options = {}) {
   return runCommand("git", args, { capture: true, ...options });
 }
 
+/** The release tag grammar the release scripts share: v<year>.<month>.<day>, with an optional same-day ordinal. */
+const RELEASE_TAG_PATTERN = /^v\d{4}\.\d{1,2}\.\d{1,2}(?:-\d+)?$/u;
+
+/**
+ * The newest release tag reachable from HEAD. Only a release tag is a release baseline: another tag (a snapshot or
+ * package tag) never decides that HEAD is released, so it can neither skip the analyzer gate nor report no changes.
+ */
+/**
+ * describe globs that admit exactly the release tag grammar: one fixed-width pattern per month and day width, with
+ * and without a same-day ordinal, while the exclusion drops any ordinal that carries a non-digit.
+ */
+const RELEASE_TAG_DESCRIBE_ARGS = ["[0-9]", "[0-9][0-9]"]
+  .flatMap((month) => ["[0-9]", "[0-9][0-9]"].map((day) => `v[0-9][0-9][0-9][0-9].${month}.${day}`))
+  .flatMap((base) => ["--match", base, "--match", `${base}-[0-9]*`])
+  .concat(["--exclude", "v*-*[!0-9]*"]);
+
 export function getLastTag() {
-  const result = git(["describe", "--tags", "--abbrev=0"], { allowFailure: true });
+  const result = git(["describe", "--tags", "--abbrev=0", ...RELEASE_TAG_DESCRIBE_ARGS], { allowFailure: true });
   if (result.status !== 0) {
     return null;
   }
   const tag = result.stdout.trim();
-  return tag.length > 0 ? tag : null;
+  return RELEASE_TAG_PATTERN.test(tag) ? tag : null;
 }
 
 export function getCommitCountSince(lastTag) {
@@ -77,6 +93,31 @@ export function getCommitCountSince(lastTag) {
   }
   const result = git(["rev-list", "--count", `${lastTag}..HEAD`]);
   return Number(result.stdout.trim() || "0");
+}
+
+/**
+ * The newest release tag when HEAD is exactly its commit, else null: the head maybeSkipForNoChanges skips, read
+ * through the same last-tag and commit-count readers the pipeline uses.
+ */
+export function detectUnchangedReleaseHead() {
+  const lastTag = getLastTag();
+  return lastTag !== null && getCommitCountSince(lastTag) === 0 ? lastTag : null;
+}
+
+/**
+ * Record `unchanged_tag=<tag>` for the workflow when HEAD is an unchanged release head. The analyzer provenance gate
+ * runs before the pipeline, so without this it judges that tag's own release commit instead of letting the pipeline
+ * report no_changes_since_last_tag (GH-1839). Without an output file nothing is recorded and the gate runs.
+ */
+export function writeUnchangedReleaseHeadOutput(outputPath = process.env.GITHUB_OUTPUT) {
+  const tag = detectUnchangedReleaseHead();
+  if (tag === null || !outputPath) {
+    console.log("HEAD is not an unchanged release head; the analyzer provenance gate runs.");
+    return null;
+  }
+  appendFileSync(outputPath, `unchanged_tag=${tag}\n`);
+  console.log(`HEAD is exactly ${tag} with no later commit; the analyzer provenance gate is skipped and the pipeline reports no_changes_since_last_tag.`);
+  return tag;
 }
 
 export function getChangedFilesSince(lastTag) {

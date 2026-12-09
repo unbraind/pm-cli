@@ -18,6 +18,8 @@ type PipelineModule = {
   usage: () => void;
   getLastTag: () => string | null;
   getCommitCountSince: (lastTag: string | null) => number;
+  detectUnchangedReleaseHead: () => string | null;
+  writeUnchangedReleaseHeadOutput: (outputPath?: string) => string | null;
   getChangedFilesSince: (lastTag: string | null) => string[];
   listTodayTags: (todayKey: string) => string[];
   parseReleaseTagDate: (
@@ -236,11 +238,56 @@ describe("run-release-pipeline", () => {
       expect(mod.getChangedFilesSince(null)).toEqual([]);
     });
 
+    it("reads a head exactly at the newest release tag as unchanged through real git, and records it only then (GH-1839)", async () => {
+      const repo = fs.mkdtempSync(path.join(os.tmpdir(), "pm-unchanged-release-head-"));
+      try {
+        const actual = await vi.importActual<typeof ReleaseUtils>("../../../../scripts/release/utils.mjs");
+        const git = (...args: string[]) =>
+          actual.runCommand("git", ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args], {
+            cwd: repo,
+            capture: true,
+            env: { GIT_AUTHOR_NAME: "spec", GIT_AUTHOR_EMAIL: "spec@example.invalid", GIT_COMMITTER_NAME: "spec", GIT_COMMITTER_EMAIL: "spec@example.invalid" },
+          });
+        git("init", "-q");
+        git("commit", "-q", "--allow-empty", "-m", "first");
+        mockUtils(vi.fn((command: string, args: string[], options: Record<string, unknown> = {}) =>
+          actual.runCommand(command, args, { ...options, cwd: repo })));
+        const mod = await harness.importModuleStable<PipelineModule>(SCRIPT);
+        const output = path.join(repo, "github-output");
+        // No release tag yet: there is a release to make.
+        expect(mod.detectUnchangedReleaseHead()).toBeNull();
+        git("tag", "v2026.6.13");
+        expect(mod.detectUnchangedReleaseHead()).toBe("v2026.6.13");
+        // Without an output file nothing is recorded, so the workflow still runs the gate.
+        expect(mod.writeUnchangedReleaseHeadOutput("")).toBeNull();
+        expect(fs.existsSync(output)).toBe(false);
+        expect(mod.writeUnchangedReleaseHeadOutput(output)).toBe("v2026.6.13");
+        expect(fs.readFileSync(output, "utf8")).toBe("unchanged_tag=v2026.6.13\n");
+        // One commit after the tag is a candidate again, judged by the gate.
+        git("commit", "-q", "--allow-empty", "-m", "second");
+        expect(mod.detectUnchangedReleaseHead()).toBeNull();
+        expect(mod.writeUnchangedReleaseHeadOutput(output)).toBeNull();
+        expect(fs.readFileSync(output, "utf8")).toBe("unchanged_tag=v2026.6.13\n");
+        // A tag that is not a release tag never marks the head released: the baseline stays the release tag.
+        for (const tag of ["snapshot", "v2026.6.14-rc1", "v2026.6.14.1", "v2026.6.140", "v12026.6.14"]) git("tag", tag);
+        // Many release-shaped tags the grammar refuses cannot exhaust the reader before the release tag behind them.
+        for (let ordinal = 1; ordinal <= 40; ordinal += 1) git("tag", `v2026.6.14-2.${ordinal}`);
+        expect(mod.getLastTag()).toBe("v2026.6.13");
+        expect(mod.detectUnchangedReleaseHead()).toBeNull();
+        // A same-day release tag with an ordinal is a release tag.
+        git("tag", "v2026.6.14-2");
+        expect(mod.detectUnchangedReleaseHead()).toBe("v2026.6.14-2");
+      } finally {
+        fs.rmSync(repo, { recursive: true, force: true });
+      }
+    });
+
     it("covers getLastTag failure + empty tag branches", async () => {
       let mode = "fail";
       const runCommand = vi.fn((command: string, args: string[]) => {
         if (args[0] === "describe") {
           if (mode === "fail") return { status: 1, stdout: "", stderr: "no tags" };
+          if (mode === "malformed") return { status: 0, stdout: "v2026.6.14.1\n", stderr: "" };
           return { status: 0, stdout: "\n", stderr: "" };
         }
         return { status: 0, stdout: "", stderr: "" };
@@ -249,6 +296,9 @@ describe("run-release-pipeline", () => {
       const mod = await harness.importModuleStable<PipelineModule>(SCRIPT);
       expect(mod.getLastTag()).toBeNull();
       mode = "empty";
+      expect(mod.getLastTag()).toBeNull();
+      // A name the globs admit but the release grammar refuses is no baseline.
+      mode = "malformed";
       expect(mod.getLastTag()).toBeNull();
     });
 

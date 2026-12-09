@@ -10,7 +10,7 @@ overrides:
   '@opentelemetry/core': '>=2.8.0 <3.0.0'
   axios: '>=1.20.0 <2.0.0'
   brace-expansion: '>=5.0.12 <6.0.0'
-  cross-spawn: '>=7.1.2 <8.0.0'
+  cross-spawn@<8: '>=7.1.2 <8.0.0'
   esbuild: '>=0.28.2 <0.29.0'
   follow-redirects: '>=1.16.2 <2.0.0'
   fast-uri: '>=3.1.9 <4.0.0'
@@ -88,8 +88,8 @@ importers:
         specifier: ^5.1.0
         version: 5.1.2(vitest@5.1.2)
       cross-spawn:
-        specifier: '>=7.1.2 <8.0.0'
-        version: 7.1.2
+        specifier: 8.0.0
+        version: 8.0.0
       esbuild:
         specifier: '>=0.28.2 <0.29.0'
         version: 0.28.2
@@ -1610,6 +1610,10 @@ packages:
   cross-spawn@7.1.2:
     resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
+
+  cross-spawn@8.0.0:
+    resolution: {integrity: sha512-2/KkEzBTPqb9q9+cS43hbAmkAeD9WDSNAwXbwJz4bRbntJnMpFamzCCDfhzgGIp8HnZ8dkSmhPpcHGWTGlqd3g==}
+    engines: {node: '>=22.13.0'}
 
   debug@4.4.3:
     resolution: {integrity: sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==}
@@ -3951,6 +3955,11 @@ snapshots:
       path-key: 3.1.1
       shebang-command: 2.0.0
       which: 2.0.2
+
+  cross-spawn@8.0.0:
+    dependencies:
+      path-key: 4.0.0
+      shebang-command: 2.0.0
 
   debug@4.4.3(supports-color@8.1.1):
     dependencies:
