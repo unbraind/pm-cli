@@ -2423,11 +2423,13 @@ history opens with an `import` carrying the marker proves no such origin.
 
 `createConflict` decides what a create row does with an existing item it did
 not create. `adopt` (the default) accepts it without writing and reports
-`adopted`, except an item whose latest close records this transaction's
+`adopted`, except an item that is closed and whose latest close (since any
+delete a later create or import replaced) records this transaction's
 compensation reason (`Compensated: interrupted bulk transaction <id>`), which
 it refuses with `transaction_create_compensated`, as earlier versions did. The
 check reads the recorded close reason, not who closed the item, so another
-writer's close that records the same reason is refused as well. `refuse` stops the batch with `transaction_create_conflict`. An
+writer's close that records the same reason is refused as well; an item
+reopened since that close is adopted. `refuse` stops the batch with `transaction_create_conflict`. An
 occupant found during initial discovery stops it before any row writes. An occupant
 that another writer creates or imports after it (found by the inspection just
 before that row applies, or by the row's create) refuses that row's create
@@ -2673,7 +2675,9 @@ recorded order, ready to commit under the same id, or `mismatch` with
 `different_rows` or `no_plan`. A non-empty candidate is validated like a
 batch first, so an invalid one (two creates with the same uniqueness key, say)
 refuses with the validator's error, also against a journal without a plan:
-`no_plan` and `different_rows` describe candidates that pass validation. The client's `match` judges the rows as
+for a non-empty candidate, `no_plan` and `different_rows` mean it passed
+validation. An empty candidate is not validated: it returns `no_plan` without
+a plan and `different_rows` with one. The client's `match` judges the rows as
 supplied when called, and returns them only if they still match when the
 call completes, extension teardown included; a copied row whose edit changes
 its operation, target or payload gives `different_rows` (a row left as
