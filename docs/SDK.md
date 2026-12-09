@@ -1381,7 +1381,11 @@ the placeholder "none". Pass unset: ["parent"] to clear it, or omit parent.`;
 CLI refusals keep their flag wording. A strict create that clears a required
 scalar (`unset: ["estimated_minutes"]`) is refused with reason
 `strict_required_scalar_cleared`, `missing: ["estimatedMinutes"]`, and next
-steps that name `defer`/`deferReason` and `createMode: "progressive"` (pm-gh1838).
+steps that name a concrete value; `defer`/`deferReason` when the field is
+deferrable and no schema field the deferral cannot exempt holds it; and
+`createMode: "progressive"` only when progressive mode permits every cleared
+option to be missing (no explicit type policy or create-required schema field
+keeps it) (pm-gh1838).
 `PmCreateActionOptions`,
 `PmUpdateActionOptions`, `CreateOperationOptions` and `UpdateOperationOptions`
 type the clearable fields as nullable, so `runCreate`/`runUpdate` accept the

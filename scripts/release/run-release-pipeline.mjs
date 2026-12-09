@@ -425,7 +425,10 @@ function readChangelogPreview(stdout) {
  * history, and a cut rendered there dropped those sections. The render is
  * read through the read-only `--check-preview`, which never writes the file,
  * and the result replaces CHANGELOG.md only once the version bump has
- * succeeded, so a failed or interrupted cut leaves the checkout as committed.
+ * succeeded, so a render that fails, has no section for the target version,
+ * or is interrupted leaves CHANGELOG.md as committed. A later gate failure
+ * does not roll the cut back: the bump and the changelog stay in the
+ * checkout.
  */
 function prepareReleaseChangelog(params) {
   const changelogPath = path.join(repoRoot, "CHANGELOG.md");
