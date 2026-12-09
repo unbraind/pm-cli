@@ -4,6 +4,7 @@
  * Implements extension runtime contracts and governance for Extension Hook Runtime.
  */
 import { unicodeSafePrefix } from "../shared/text-normalization.js";
+import { outsideExactItemLookup } from "../store/exact-item-lookup-scope.js";
 import { cloneMutationActor } from "./mutation-actor-snapshot.js";
 import {
   cloneCommandOptionsSnapshot,
@@ -60,7 +61,8 @@ async function executeRegisteredHooks<TContext>(
   const warnings: string[] = [];
   for (const entry of entries) {
     try {
-      await entry.run(cloneContextSnapshot(context));
+      // A hook observes a read or write; its own lookups resolve as they do outside any exact write scope.
+      await outsideExactItemLookup(() => entry.run(cloneContextSnapshot(context)));
     } catch {
       warnings.push(
         `extension_hook_failed:${entry.layer}:${entry.name}:${hookName}`,
@@ -173,7 +175,8 @@ async function evaluateMutationGuard(
   let decision;
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
   try {
-    const guardPromise = Promise.resolve().then(() =>
+    // The guard's own code runs outside any exact write scope, as its SDK reads already do.
+    const guardPromise = outsideExactItemLookup(() => Promise.resolve().then(() =>
       entry.run({
         pm_root: context.pm_root,
         operation: context.operation,
@@ -191,7 +194,7 @@ async function evaluateMutationGuard(
         ...(context.compensation === undefined ? {} : { compensation: Object.freeze({ transaction_id: context.compensation.transaction_id, step_id: context.compensation.step_id }) }),
         sdk: context.sdk,
       }),
-    );
+    ));
     guardPromise.catch(() => {});
     decision = await Promise.race([
       guardPromise,

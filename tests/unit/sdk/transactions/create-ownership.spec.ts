@@ -21,6 +21,7 @@ import { _testOnlyItemTransaction } from "../../../../src/sdk/item-transaction.j
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { readHistoryEntries, verifyHistoryEntries } from "../../../../src/sdk/history-read.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
+import { writeTestExtension } from "../../../helpers/extensions.js";
 import { runInNewContext } from "node:vm";
 import { renderPmCommand } from "../../../../src/sdk/command-line.js";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
@@ -1089,6 +1090,50 @@ describe("transaction create ownership (GH-1827)", () => {
       vi.restoreAllMocks();
       expect(nested.length).toBeGreaterThan(0);
       expect(new Set(nested)).toEqual(new Set(["beta"]));
+    });
+  });
+
+  it("runs the hooks and guards a batch's own reads and writes dispatch outside the row's exact lookup scope", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      await importItem(pmPath, "#Beta", "Hash item");
+      await importItem(pmPath, "beta", "Peer item");
+      const settings = await readSettings(pmPath);
+      const typeToFolder = resolveItemTypeRegistry(settings, []).type_to_folder;
+      // A project extension whose hooks and guard each look up #Beta themselves, through a probe the spec arms.
+      await writeTestExtension({
+        root: path.join(pmPath, "extensions", "scope-probe"),
+        name: "scope-probe",
+        manifestOverrides: { capabilities: ["hooks"] },
+        entrySource: `export default {
+  activate(api) {
+    const probe = (hook) => globalThis.__pmExactScopeProbe?.(hook);
+    api.hooks.onRead(() => probe("onRead"));
+    api.hooks.onWrite(() => probe("onWrite"));
+    api.hooks.beforeMutation(async () => { await probe("guard"); return { allow: true }; });
+  }
+};
+`,
+      });
+      const resolved: Record<string, Array<string | undefined>> = { onRead: [], onWrite: [], guard: [] };
+      const store = globalThis as Record<string, unknown>;
+      store.__pmExactScopeProbe = async (hook: string) => {
+        resolved[hook]?.push((await locateItem(pmPath, "#Beta", settings.id_prefix, settings.item_format, typeToFolder))?.id);
+      };
+      try {
+        // The row ##Beta reaches #Beta under its exact scope; each hook's own lookup of #Beta reaches beta, as outside it.
+        await new PmClient({ pmRoot: pmPath, author: "agent-batch" }).commitItemMutations({
+          transactionId: "hook-scope", mutations: [{ op: "update", id: "##Beta", options: { title: "Renamed" } }],
+        });
+      } finally {
+        delete store.__pmExactScopeProbe;
+      }
+      for (const hook of ["onRead", "onWrite", "guard"]) {
+        expect(resolved[hook]?.length, hook).toBeGreaterThan(0);
+        expect(new Set(resolved[hook]), hook).toEqual(new Set(["beta"]));
+      }
+      const client = new PmClient({ pmRoot: pmPath, author: "reader", noExtensions: true });
+      expect((await client.get("##Beta")).item).toMatchObject({ id: "#Beta", title: "Renamed" });
+      expect((await client.get("beta")).item).toMatchObject({ id: "beta", title: "Peer item" });
     });
   });
 
