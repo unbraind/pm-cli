@@ -1104,20 +1104,28 @@ describe("transaction create ownership (GH-1827)", () => {
         root: path.join(pmPath, "extensions", "scope-probe"),
         name: "scope-probe",
         manifestOverrides: { capabilities: ["hooks"] },
+        // The onRead hook also returns a thenable whose then() looks up #Beta, and the guard's decision reads allow
+        // through a getter that does: extension code the runtime runs after the call returns.
         entrySource: `export default {
   activate(api) {
     const probe = (hook) => globalThis.__pmExactScopeProbe?.(hook);
-    api.hooks.onRead(() => probe("onRead"));
+    api.hooks.onRead(() => { probe("onRead"); return { then(resolve) { probe("onReadThen"); resolve(); } }; });
     api.hooks.onWrite(() => probe("onWrite"));
-    api.hooks.beforeMutation(async () => { await probe("guard"); return { allow: true }; });
+    api.hooks.beforeMutation(async () => { await probe("guard"); return { get allow() { probe("decision"); return true; } }; });
   }
 };
 `,
       });
-      const resolved: Record<string, Array<string | undefined>> = { onRead: [], onWrite: [], guard: [] };
+      const resolved: Record<string, Array<string | undefined>> = { onRead: [], onReadThen: [], onWrite: [], guard: [], decision: [] };
+      const pending: Array<Promise<void>> = [];
       const store = globalThis as Record<string, unknown>;
-      store.__pmExactScopeProbe = async (hook: string) => {
-        resolved[hook]?.push((await locateItem(pmPath, "#Beta", settings.id_prefix, settings.item_format, typeToFolder))?.id);
+      // The lookup starts when the probe is called, so it reads the scope the calling extension code runs in.
+      store.__pmExactScopeProbe = (hook: string) => {
+        const lookup = locateItem(pmPath, "#Beta", settings.id_prefix, settings.item_format, typeToFolder).then((located) => {
+          resolved[hook]?.push(located?.id);
+        });
+        pending.push(lookup);
+        return lookup;
       };
       try {
         // The row ##Beta reaches #Beta under its exact scope; each hook's own lookup of #Beta reaches beta, as outside it.
@@ -1127,7 +1135,8 @@ describe("transaction create ownership (GH-1827)", () => {
       } finally {
         delete store.__pmExactScopeProbe;
       }
-      for (const hook of ["onRead", "onWrite", "guard"]) {
+      await Promise.all(pending);
+      for (const hook of ["onRead", "onReadThen", "onWrite", "guard", "decision"]) {
         expect(resolved[hook]?.length, hook).toBeGreaterThan(0);
         expect(new Set(resolved[hook]), hook).toEqual(new Set(["beta"]));
       }

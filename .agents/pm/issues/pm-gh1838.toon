@@ -6,13 +6,14 @@ status: open
 priority: 2
 tags[5]: agent-ux,cli,"gh:1838",refusal-recovery,strict-preset
 created_at: "2026-12-09T06:33:48.292Z"
-updated_at: "2026-12-09T06:33:48.292Z"
+updated_at: "2026-12-09T07:22:10.984Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "The refusal for an invalid value of a required scalar under strict create reports missing [--<option>] for that option; suggested_retry replaces the rejected value with a placeholder for the same option and never appends --unset; The --create-mode progressive hint the plain missing-option refusal shows is offered here too; JSON and text output agree, and a regression drives the issue's exact reproduction and executes the suggested retry with a concrete value to prove it is accepted"
 parent: pm-33cw
 risk: low
 confidence: high
+expected_result: "A strict create refused for an invalid value of a required scalar reports that option as missing and offers a retry that replaces the rejected value with a placeholder for the same option, plus the progressive create-mode hint, never --unset."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1713,related,"2026-12-09T06:33:48.292Z","harness:claude-code","cli:create:dep",detected
 body: ""

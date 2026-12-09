@@ -61,8 +61,11 @@ async function executeRegisteredHooks<TContext>(
   const warnings: string[] = [];
   for (const entry of entries) {
     try {
-      // A hook observes a read or write; its own lookups resolve as they do outside any exact write scope.
-      await outsideExactItemLookup(() => entry.run(cloneContextSnapshot(context)));
+      // A hook observes a read or write; its own lookups, and any its returned value runs when awaited, resolve as
+      // they do outside any exact write scope.
+      await outsideExactItemLookup(async () => {
+        await entry.run(cloneContextSnapshot(context));
+      });
     } catch {
       warnings.push(
         `extension_hook_failed:${entry.layer}:${entry.name}:${hookName}`,
@@ -172,53 +175,55 @@ async function evaluateMutationGuard(
   entry: RegisteredExtensionHook<BeforeMutationHook>,
   context: BeforeMutationHookContext,
 ): Promise<void> {
-  let decision;
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
   try {
-    // The guard's own code runs outside any exact write scope, as its SDK reads already do.
-    const guardPromise = outsideExactItemLookup(() => Promise.resolve().then(() =>
-      entry.run({
-        pm_root: context.pm_root,
-        operation: context.operation,
-        before:
-          context.before === null
-            ? null
-            : cloneContextSnapshot(context.before),
-        after:
-          context.after === null
-            ? null
-            : cloneContextSnapshot(context.after),
-        changed_fields: [...context.changed_fields],
-        actor: cloneMutationActor(context.actor),
-        dry_run: context.dry_run,
-        ...(context.compensation === undefined ? {} : { compensation: Object.freeze({ transaction_id: context.compensation.transaction_id, step_id: context.compensation.step_id }) }),
-        sdk: context.sdk,
-      }),
-    ));
-    guardPromise.catch(() => {});
-    decision = await Promise.race([
-      guardPromise,
-      new Promise<never>((_, reject) => {
-        timeoutHandle = setTimeout(() => {
-          reject(
-            new PmCliError(
-              `Extension mutation guard ${entry.name} timed out before ${context.operation}.`,
-              EXIT_CODE.CONFLICT,
-              {
-                code: "extension_mutation_guard_timed_out",
-                reason: `${entry.layer}:${entry.name}`,
-                nextSteps: [
-                  "Fix or disable the stalled extension guard, then retry the mutation.",
-                ],
-              },
-            ),
-          );
-        }, DEFAULT_MUTATION_GUARD_TIMEOUT_MS);
-        timeoutHandle.unref?.();
-      }),
-    ]);
-    // Reading the decision runs guard code too (an accessor can throw anything), so it is normalized with the call.
-    enforceMutationGuardDecision(decision, entry, context.operation);
+    // Every piece of guard code runs outside any exact write scope, as its SDK reads already do: the call, the
+    // returned value's adoption and the decision's accessors.
+    await outsideExactItemLookup(async () => {
+      const guardPromise = Promise.resolve().then(() =>
+        entry.run({
+          pm_root: context.pm_root,
+          operation: context.operation,
+          before:
+            context.before === null
+              ? null
+              : cloneContextSnapshot(context.before),
+          after:
+            context.after === null
+              ? null
+              : cloneContextSnapshot(context.after),
+          changed_fields: [...context.changed_fields],
+          actor: cloneMutationActor(context.actor),
+          dry_run: context.dry_run,
+          ...(context.compensation === undefined ? {} : { compensation: Object.freeze({ transaction_id: context.compensation.transaction_id, step_id: context.compensation.step_id }) }),
+          sdk: context.sdk,
+        }),
+      );
+      guardPromise.catch(() => {});
+      const decision = await Promise.race([
+        guardPromise,
+        new Promise<never>((_, reject) => {
+          timeoutHandle = setTimeout(() => {
+            reject(
+              new PmCliError(
+                `Extension mutation guard ${entry.name} timed out before ${context.operation}.`,
+                EXIT_CODE.CONFLICT,
+                {
+                  code: "extension_mutation_guard_timed_out",
+                  reason: `${entry.layer}:${entry.name}`,
+                  nextSteps: [
+                    "Fix or disable the stalled extension guard, then retry the mutation.",
+                  ],
+                },
+              ),
+            );
+          }, DEFAULT_MUTATION_GUARD_TIMEOUT_MS);
+          timeoutHandle.unref?.();
+        }),
+      ]);
+      // Reading the decision runs guard code too (an accessor can throw anything), so it is normalized with the call.
+      enforceMutationGuardDecision(decision, entry, context.operation);
+    });
   } catch (error: unknown) {
     if (error instanceof PmCliError) throw error;
     throw new PmCliError(
