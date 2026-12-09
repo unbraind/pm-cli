@@ -39,8 +39,10 @@ async function withStrictTracker(run: (pmPath: string, env: NodeJS.ProcessEnv, c
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), "pm-strict-clear-"));
   const cwd = await mkdtemp(path.join(os.tmpdir(), "pm-strict-clear-cwd-"));
   const pmPath = path.join(tempRoot, ".agents", "pm");
+  // The rendering assertions expect the platform's default shell dialect, whatever the developer's PM_COMMAND_SHELL.
+  const { PM_COMMAND_SHELL: _developerShell, ...inherited } = process.env;
   const env = {
-    ...process.env,
+    ...inherited,
     PM_PATH: pmPath,
     PM_GLOBAL_PATH: path.join(tempRoot, ".pm-cli-global"),
     PM_TELEMETRY_DISABLED: "1",

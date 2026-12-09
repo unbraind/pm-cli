@@ -4,7 +4,7 @@
  * and a placeholder value (attached for an --unset), never by appending
  * --unset or moving a token.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { repairStrictCreateClearRecovery, STRICT_CREATE_CLEAR_REFUSAL_REASON } from "../../../../src/cli/runtime/strict-create-clear-retry.js";
 import { strictRequiredScalarClearRefusal } from "../../../../src/sdk/lifecycle/strict-create-clear-refusal.js";
 
@@ -15,6 +15,14 @@ const retryArgs = (argv: string[], flags: string[], scopePrefix: readonly string
   repairStrictCreateClearRecovery(argv, REASON, recoveryFor(...flags), scopePrefix)?.suggested_retry_args;
 
 describe("GH-1838 strict create clear retry replays the caller's command", () => {
+  // The rendered retries below use the platform's default dialect, whatever the developer's PM_COMMAND_SHELL.
+  beforeEach(() => {
+    vi.stubEnv("PM_COMMAND_SHELL", undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("declares the cleared options as missing and offers the progressive route", () => {
     const refusal = cliRefusal(["estimatedMinutes", "deadline", "deadline"]);
     expect(refusal.message).toBe(
