@@ -65,6 +65,8 @@ const LIFECYCLE_EMITTING_COMMAND_BY_MODULE = new Map([
   ["dependency-removal", "update"],
   // pm-gh1713: create's deferral parser emits its refusals for the create command.
   ["create-deferrals", "create"],
+  // pm-gh1838: the strict-create cleared-scalar refusal is emitted for the create command.
+  ["strict-create-clear-refusal", "create"],
 ]);
 
 const GENERATED_CATALOG_PART_COUNT = 2;

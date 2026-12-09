@@ -412,15 +412,19 @@ function maybeSkipForSameDayRelease(tagsToday, todayKey, outputJson) {
  * covers (a Dependabot-only cut, a pre-generator tag) from that file's
  * committed history, and a staging path has no history, so a cut rendered
  * elsewhere dropped those sections and every later check put them back.
- * A cut that does not proceed restores the committed bytes.
+ * The committed bytes are restored right after the render, before anything
+ * can exit the process, and the rendered changelog replaces them only once
+ * the version bump has succeeded.
  */
 function prepareReleaseChangelog(params) {
   const changelogPath = path.join(repoRoot, "CHANGELOG.md");
   const committedChangelog = readFileSync(changelogPath, "utf8");
-  let prepared = false;
+  runCommand(process.execPath, ["dist/cli.js", "install", "npm:pm-changelog", "--project"]);
+  let rendered;
+  let generatedChangelog;
+  let hasSection;
   try {
-    runCommand(process.execPath, ["dist/cli.js", "install", "npm:pm-changelog", "--project"]);
-    runCommand(process.execPath, [
+    rendered = runCommand(process.execPath, [
       "dist/cli.js",
       "changelog",
       "generate",
@@ -440,23 +444,28 @@ function prepareReleaseChangelog(params) {
       "changelog-exclude",
       "--item-url-base",
       "https://github.com/unbraind/pm-cli/blob/main/.agents/pm",
-    ]);
-    if (!ensureGeneratedReleaseSectionHasContent(params.targetVersion, changelogPath)) {
-      const retainedChangelogPath = path.join(tmpdir(), `pm-cli-empty-release-changelog-${params.targetVersion.replaceAll(".", "-")}.md`);
-      writeFileSync(retainedChangelogPath, readFileSync(changelogPath, "utf8"), "utf8");
-      return { prepared: false, generatedChangelogPath: retainedChangelogPath };
-    }
-    const npm = commandFor("npm");
-    runCommand(npm, ["version", "--no-git-tag-version", params.targetVersion]);
-    // Keep every distribution-facing manifest (workspace packages, plugin
-    // manifests, marketplace catalogs) on the same date-based version as the
-    // root package; `pnpm version:check` in the CI static gate rejects drift.
-    runCommand(process.execPath, ["scripts/sync-versions.mjs", "apply"]);
-    prepared = true;
-    return { prepared: true, generatedChangelogPath: changelogPath };
+    ], { allowFailure: true });
+    generatedChangelog = readFileSync(changelogPath, "utf8");
+    hasSection = rendered.status === 0 && ensureGeneratedReleaseSectionHasContent(params.targetVersion, changelogPath);
   } finally {
-    if (!prepared) writeFileSync(changelogPath, committedChangelog, "utf8");
+    writeFileSync(changelogPath, committedChangelog, "utf8");
   }
+  if (rendered.status !== 0) {
+    fail(`pm-changelog could not render the ${params.targetVersion} changelog (exit ${rendered.status}); CHANGELOG.md is unchanged.`, rendered.status);
+  }
+  if (!hasSection) {
+    const retainedChangelogPath = path.join(tmpdir(), `pm-cli-empty-release-changelog-${params.targetVersion.replaceAll(".", "-")}.md`);
+    writeFileSync(retainedChangelogPath, generatedChangelog, "utf8");
+    return { prepared: false, generatedChangelogPath: retainedChangelogPath };
+  }
+  const npm = commandFor("npm");
+  runCommand(npm, ["version", "--no-git-tag-version", params.targetVersion]);
+  // Keep every distribution-facing manifest (workspace packages, plugin
+  // manifests, marketplace catalogs) on the same date-based version as the
+  // root package; `pnpm version:check` in the CI static gate rejects drift.
+  runCommand(process.execPath, ["scripts/sync-versions.mjs", "apply"]);
+  writeFileSync(changelogPath, generatedChangelog, "utf8");
+  return { prepared: true, generatedChangelogPath: changelogPath };
 }
 
 function maybeSkipForEmptyGeneratedChangelog(params) {
