@@ -44,7 +44,7 @@ export interface CreateTemplateMerge<T> {
   options: T;
   /** Option keys the template's own unset list still clears after the caller's overrides. */
   templateClearedOptionKeys: ReadonlySet<string>;
-  /** Of those, the keys whose field the template also sets through a companion option or a schema field that stores it: no value given with the template overrides such a clear. */
+  /** Of those, the keys no value given with the template overrides: the author, and fields the template also sets through a companion option or a schema field that stores them. */
   templateContestedOptionKeys: ReadonlySet<string>;
   /** True when the deferral list in effect is the template's: the caller passed none of their own. */
   templateSuppliesDeferList: boolean;
@@ -142,7 +142,12 @@ function overrideTemplateUnsets(
     cleared: new Set(fields.map((field) => field.optionKey)),
     // The template's own value under a companion (`addTags`, `rank`) or a schema field storing the cleared field meets that unset
     // whatever the caller adds. A value under the field's own name does not: the caller's value replaces it (and CLI `none` is a clear).
-    contested: new Set(fields.filter((field) => holdsAny(templateOptions, [...withWrittenCompanions([field.optionKey]).slice(1), ...storingFieldKeys(field, registry)])).map((field) => field.optionKey)),
+    // No value overrides a clear of the author either (see settled above).
+    contested: new Set(
+      fields
+        .filter((field) => field.optionKey === "author" || holdsAny(templateOptions, [...withWrittenCompanions([field.optionKey]).slice(1), ...storingFieldKeys(field, registry)]))
+        .map((field) => field.optionKey),
+    ),
   };
 }
 

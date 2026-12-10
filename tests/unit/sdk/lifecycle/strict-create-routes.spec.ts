@@ -23,6 +23,7 @@ import {
   strictCreateDeferralStep,
   strictCreateProgressiveStep,
   strictCreateRouteContext,
+  withSchemaFieldReaders,
   workflowRequiredCreateFields,
 } from "../../../../src/sdk/lifecycle/strict-create-routes.js";
 import type { WorkflowPolicy } from "../../../../src/core/policy/workflow-policy.js";
@@ -92,6 +93,17 @@ describe("strict create route admission", () => {
     // Tags, parents and dependencies can still come from defaults, focus or packages, so they count as matching.
     const scoped = policy({ subject: { tags: ["release"], parents: ["pm-x"], dependency: { kind: "related" } }, rule: { kind: "require_fields", fields: ["acceptance_criteria", "custom.path"] } });
     expect(workflowRequiredCreateFields(documentOf([scoped]), probe)).toEqual(new Set(["acceptance_criteria", "custom"]));
+  });
+
+  it("reads a workflow requirement through the create schema fields that read an option", () => {
+    const { definitions } = resolveRuntimeFieldRegistry({ fields: [
+      { key: "external_due", cli_flag: "deadline", type: "string", commands: ["create"] },
+      { key: "audit_due", cli_flag: "assignee", type: "string", commands: ["update"] },
+    ] } as never);
+    // A policy on external_due holds --deadline, which that field reads; a field outside create holds nothing.
+    expect(withSchemaFieldReaders(new Set(["external_due", "audit_due"]), ["deadline", "assignee"], definitions)).toEqual(new Set(["external_due", "audit_due", "deadline"]));
+    expect(withSchemaFieldReaders(new Set(["goal"]), ["deadline"], definitions)).toEqual(new Set(["goal"]));
+    expect(withSchemaFieldReaders("unreadable", ["deadline"], definitions)).toBe("unreadable");
   });
 
   it("withholds every route a held or unreadable workflow requirement could refuse", () => {
@@ -181,8 +193,12 @@ describe("template unset precedence (pm-t4m959)", () => {
     });
     // A comma list splits into fields; rank writes order and addTags extends tags, so either settles that field.
     expect(merge({ unset: "deadline,order,tags" }, { rank: "2", addTags: ["x"] })).toMatchObject({ options: { rank: "2", addTags: ["x"], unset: ["deadline"] }, templateClearedOptionKeys: new Set(["deadline"]) });
-    // An author, which SDK clients fill in by default, never overrides a template's clear of the author.
-    expect(merge({ unset: ["author"] }, { author: "importer" })).toMatchObject({ options: { unset: ["author"], author: "importer" }, templateClearedOptionKeys: new Set(["author"]) });
+    // An author, which SDK clients fill in by default, never overrides a template's clear of the author, so that clear is contested.
+    expect(merge({ unset: ["author"] }, { author: "importer" })).toMatchObject({
+      options: { unset: ["author"], author: "importer" },
+      templateClearedOptionKeys: new Set(["author"]),
+      templateContestedOptionKeys: new Set(["author"]),
+    });
     // The deferral list in effect is the template's only while the caller passes none.
     expect(merge({ defer: ["assignee"] }, { title: "x" }).templateSuppliesDeferList).toBe(true);
     expect(merge({ defer: ["assignee"] }, { defer: [] }).templateSuppliesDeferList).toBe(false);
@@ -312,6 +328,15 @@ describe("template unset precedence (pm-t4m959)", () => {
     expect(sdk.context?.nextSteps).toEqual([
       'Template "self-conflict" clears deadline, goal through its unset list. It also sets goal through another of its options, so the template conflicts with itself: a value given in this request, or progressive mode, still meets that conflict. Correct the template, or create without it.',
     ]);
+    // No value overrides a template's clear of the author, alone or beside a field the template also sets.
+    const author = { name: "anonymous", clearedOptionKeys: new Set(["author", "goal"]), contestedOptionKeys: new Set(["author"]) };
+    expect(strictRequiredScalarClearRefusal({ optionKeys: ["author"], audience: "sdk", routes: { progressiveRelaxes: true, deferFields: [] }, template: author }).context?.nextSteps).toEqual([
+      'Template "anonymous" clears author through its unset list. The author identifies who runs the command, so no value overrides the template\'s clear of it: a value given in this request, or progressive mode, still meets that conflict. Correct the template, or create without it.',
+    ]);
+    const both = { ...author, contestedOptionKeys: new Set(["author", "goal"]) };
+    expect(strictRequiredScalarClearRefusal({ optionKeys: ["author", "goal"], audience: "sdk", routes: { progressiveRelaxes: true, deferFields: [] }, template: both }).context?.nextSteps?.[0]).toBe(
+      'Template "anonymous" clears author, goal through its unset list. It also sets goal through another of its options, so the template conflicts with itself, and the author identifies who runs the command, so no value overrides the template\'s clear of it: a value given in this request, or progressive mode, still meets that conflict. Correct the template, or create without it.',
+    );
   });
 });
 
@@ -533,6 +558,20 @@ describe("strict create refusal routes end to end", () => {
       await runTemplatesSave("no-due", { unset: ["due_on"] }, { path: context.pmPath });
       expect(steps(cliStrictCreate("Template unset storing field", "--template", "no-due"))).toContain("--defer deadline");
       expect(runJson(context, cliStrictCreate("Template unset storing field deferral", "--template", "no-due", "--defer", "deadline", "--defer-reason", "Unknown")).code).toBe(0);
+    });
+  });
+
+  it("withholds the routes a policy on a key a schema field stores from the refused option would refuse (pm-pmozlf)", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      // external_due reads --deadline; leaving the deadline out leaves external_due absent, which the policy refuses.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "external_due", cli_flag: "deadline", type: "string", commands: ["create"] }] }));
+      expect(context.runCli(["schema", "policy-put", "needs-external-due", "--definition", JSON.stringify({ effect: "refuse", rule: { kind: "require_fields", fields: ["external_due"] } }), "--json"]).code).toBe(0);
+      expect(context.runCli(["schema", "policy-mode", "refuse", "--json"]).code).toBe(0);
+      const refused = (await client.create({ ...STRICT_BASE, ...KNOWN }).catch((error: unknown) => error)) as { code: string; context: { nextSteps: string[] } };
+      expect(refused.code).toBe("missing_required_option");
+      expect(refused.context.nextSteps.join("\n")).not.toMatch(/defer|progressive/u);
+      await expect(client.create({ ...STRICT_BASE, ...KNOWN, defer: ["deadline"], deferReason: "Unknown" })).rejects.toMatchObject({ code: "workflow_policy_refused" });
     });
   });
 

@@ -115,7 +115,7 @@ import {
   isLegacyNoneToken,
 } from "./legacy-none-tokens.js";
 import { strictRequiredScalarClearRefusal } from "./strict-create-clear-refusal.js";
-import { readCreateWorkflowFieldRequirement, strictCreateRouteContext, type StrictCreateRouteContext, type StrictCreateTemplateClears } from "./strict-create-routes.js";
+import { readCreateWorkflowFieldRequirement, strictCreateRouteContext, withSchemaFieldReaders, type StrictCreateRouteContext, type StrictCreateTemplateClears } from "./strict-create-routes.js";
 import { assertNoMissingRequiredCreateOptions, CLEAR_FLAG_BY_REQUIRED_CREATE_FLAG, missingCreateOptionFlags } from "./create-missing-option-refusal.js";
 import { DEFERRABLE_ITEM_FIELDS } from "../../core/item/deferred-fields.js";
 import { mergeCreateOptionsWithTemplate, resolveCreateUnsetFields } from "./create-template-merge.js";
@@ -2615,7 +2615,12 @@ function buildCreateRouteContext(params: {
       const constraints = resolveRuntimeClearConstraints(optionKeys, params.runtimeFields, type, options as Record<string, unknown>);
       return { ...constraints, undeferrable: new Set([...constraints.undeferrable, ...unsetHeld(optionKeys)]) };
     },
-    workflow: (optionKeys) => readCreateWorkflowFieldRequirement(params.pmRoot, { type, status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys, params.runtimeFields) }),
+    workflow: async (optionKeys) =>
+      withSchemaFieldReaders(
+        await readCreateWorkflowFieldRequirement(params.pmRoot, { type, status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys, params.runtimeFields) }),
+        optionKeys,
+        params.runtimeFields,
+      ),
     template,
     ...(params.deferredFields.length === 0
       ? {}

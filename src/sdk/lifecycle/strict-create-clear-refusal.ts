@@ -79,7 +79,13 @@ function templateClearStep(inherited: InheritedClears, audience: MutationInputAu
   const where = audience === "cli" ? "on this command" : "in this request";
   const clears = `Template "${inherited.name}" clears ${optionNames(inherited.options)} through its ${mutationOptionLabel(audience, "unset")} list.`;
   if (inherited.contested.length > 0) {
-    return `${clears} It also sets ${optionNames(inherited.contested)} through another of its options, so the template conflicts with itself: a value given ${where}, or progressive mode, still meets that conflict. Correct the template, or create without it.`;
+    const own = inherited.contested.filter((option) => option.optionKey !== "author");
+    const reasons = [
+      ...(own.length > 0 ? [`It also sets ${optionNames(own)} through another of its options, so the template conflicts with itself`] : []),
+      // The author identifies who runs the command, so the template merge never lets it override a clear.
+      ...(own.length < inherited.contested.length ? [`${own.length > 0 ? "and the" : "The"} author identifies who runs the command, so no value overrides the template's clear of it`] : []),
+    ];
+    return `${clears} ${reasons.join(", ")}: a value given ${where}, or progressive mode, still meets that conflict. Correct the template, or create without it.`;
   }
   const override = inherited.options.some((option) => option.deferField !== undefined) ? "A value or deferral" : "A value";
   return `${clears} ${override} given ${where} overrides the template's clear.`;

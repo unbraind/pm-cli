@@ -24,6 +24,8 @@ import { mutationOptionLabel, type MutationInputAudience } from "../../core/item
 import type { WorkflowPolicy, WorkflowPolicyDocument } from "../../core/policy/workflow-policy.js";
 import { readWorkflowPolicies } from "../../core/policy/workflow-policy-store.js";
 import { createOptionMetadataKey, type RuntimeClearConstraints } from "./create-deferrals.js";
+import { resolveCandidateOptionKeys } from "../../core/schema/runtime-field-values.js";
+import type { RuntimeFieldDefinitionResolved } from "../../core/schema/runtime-schema.js";
 
 /** Metadata fields enforced create-time workflow policies may require, or `unreadable` when the registry could not be read. */
 export type CreateWorkflowFieldRequirement = ReadonlySet<string> | "unreadable";
@@ -72,6 +74,23 @@ export async function readCreateWorkflowFieldRequirement(pmRoot: string, probe: 
   } catch {
     return "unreadable";
   }
+}
+
+/**
+ * Read a workflow requirement through the create schema fields: a field that
+ * reads an option and stores a key the requirement names makes that
+ * requirement one on the option too, because leaving the option out leaves
+ * that key absent.
+ */
+export function withSchemaFieldReaders(
+  requirement: CreateWorkflowFieldRequirement,
+  optionKeys: readonly string[],
+  runtimeFields: readonly RuntimeFieldDefinitionResolved[],
+): CreateWorkflowFieldRequirement {
+  if (requirement === "unreadable") return requirement;
+  const readers = runtimeFields.filter((definition) => definition.commands.includes("create") && requirement.has(definition.metadata_key));
+  const read = optionKeys.filter((optionKey) => readers.some((definition) => resolveCandidateOptionKeys(definition).includes(optionKey)));
+  return new Set([...requirement, ...read.map((optionKey) => createOptionStoredField(optionKey))]);
 }
 
 /**

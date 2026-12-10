@@ -35,7 +35,8 @@ refusal asks for `--status` itself, or for `--blocked-by` without a status, or
 a create schema field stores `status`. A create schema field that stores `type`
 leaves the stored type, and every requirement it carries, unknown, so both
 refusals withhold progressive mode and every deferral. A create option is matched by the field it
-stores: `--test` by `tests`, `--dep` by `dependencies`, `--rank` by `order`
+stores: `--test` by `tests`, `--dep` by `dependencies`, `--rank` by `order`,
+and by the key of any create schema field that reads it
 ([pm-pmozlf](../.agents/pm/issues/pm-pmozlf.toon)).
 
 `policy-put` accepts the id once: pass it as the operand, or omit the operand
