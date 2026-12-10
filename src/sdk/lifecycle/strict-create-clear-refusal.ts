@@ -10,11 +10,14 @@
  * this recovery into the caller's own command with the clear replaced (see
  * cli/runtime/strict-create-clear-retry). A clear the selected template's
  * unset contributed is named as the template's, because the caller never typed
- * it (pm-t4m959); a value or deferral given on the command overrides it.
+ * it (pm-t4m959); a value or deferral given on the command overrides it. A
+ * template that also sets a field it clears conflicts with itself, so the
+ * refusal withholds the value and progressive routes, which still meet that
+ * conflict, and names the template to correct.
  */
 import { DEFERRABLE_ITEM_FIELDS } from "../../core/item/deferred-fields.js";
 import { mutationOptionLabel, type MutationInputAudience } from "../../core/item/literal-mutation-input.js";
-import { strictCreateDeferralStep, strictCreateProgressiveStep, type StrictCreateRoutes } from "./strict-create-routes.js";
+import { strictCreateDeferralStep, strictCreateProgressiveStep, type StrictCreateRoutes, type StrictCreateTemplateClears } from "./strict-create-routes.js";
 import { commandOptionFlagLabel } from "../../core/item/type-registry.js";
 // Core error primitives, not the runtime-primitives seam, which re-exports this module.
 import { EXIT_CODE } from "../../core/shared/constants.js";
@@ -32,7 +35,7 @@ export interface StrictRequiredScalarClearInput {
   /** The routes the rest of the create admits besides a value (see strict-create-routes). */
   routes: StrictCreateRoutes;
   /** The selected template and the cleared options its unset contributed, when the caller did not type them. */
-  template?: { name: string; clearedOptionKeys: ReadonlySet<string> };
+  template?: StrictCreateTemplateClears;
 }
 
 /** One cleared option as the caller names it, with the deferral field when it can be deferred. */
@@ -56,29 +59,45 @@ function describeClearedOptions(input: StrictRequiredScalarClearInput): ClearedO
 }
 
 /** The cleared options the selected template's unset contributed, with the template's name; undefined when the caller typed every clear. */
-function inheritedClears(cleared: readonly ClearedOption[], input: StrictRequiredScalarClearInput): { name: string; options: ClearedOption[] } | undefined {
-  const template = input.template;
-  const options = template === undefined ? [] : cleared.filter((option) => template.clearedOptionKeys.has(option.optionKey));
-  return options.length === 0 ? undefined : { name: template!.name, options };
+interface InheritedClears {
+  name: string;
+  options: ClearedOption[];
+  /** The inherited clears whose field the template also sets itself. */
+  contested: ClearedOption[];
 }
 
-/** Name the template whose unset cleared options the caller did not type, and how the command overrides it. */
-function templateClearStep(inherited: { name: string; options: ClearedOption[] }, audience: MutationInputAudience): string {
-  const override = inherited.options.some((option) => option.deferField !== undefined) ? "A value or deferral" : "A value";
+function inheritedClears(cleared: readonly ClearedOption[], input: StrictRequiredScalarClearInput): InheritedClears | undefined {
+  const template = input.template;
+  const options = template === undefined ? [] : cleared.filter((option) => template.clearedOptionKeys.has(option.optionKey));
+  return options.length === 0 ? undefined : { name: template!.name, options, contested: options.filter((option) => template!.contestedOptionKeys.has(option.optionKey)) };
+}
+
+const optionNames = (options: readonly ClearedOption[]): string => options.map((option) => option.name).join(", ");
+
+/** Name the template whose unset cleared options the caller did not type, and how the command overrides it, or why it cannot. */
+function templateClearStep(inherited: InheritedClears, audience: MutationInputAudience): string {
   const where = audience === "cli" ? "on this command" : "in this request";
-  return `Template "${inherited.name}" clears ${inherited.options.map((option) => option.name).join(", ")} through its ${mutationOptionLabel(audience, "unset")} list. ${override} given ${where} overrides the template's clear.`;
+  const clears = `Template "${inherited.name}" clears ${optionNames(inherited.options)} through its ${mutationOptionLabel(audience, "unset")} list.`;
+  if (inherited.contested.length > 0) {
+    return `${clears} It also sets ${optionNames(inherited.contested)} through another of its options, so the template conflicts with itself: a value given ${where}, or progressive mode, still meets that conflict. Correct the template, or create without it.`;
+  }
+  const override = inherited.options.some((option) => option.deferField !== undefined) ? "A value or deferral" : "A value";
+  return `${clears} ${override} given ${where} overrides the template's clear.`;
 }
 
 /** The next steps: a concrete value, a deferral for deferrable fields, and the progressive route when it relaxes the requirement. */
-function clearRefusalNextSteps(cleared: readonly ClearedOption[], input: StrictRequiredScalarClearInput, inherited: { name: string; options: ClearedOption[] } | undefined): string[] {
+function clearRefusalNextSteps(cleared: readonly ClearedOption[], input: StrictRequiredScalarClearInput, inherited: InheritedClears | undefined): string[] {
   const cli = input.audience === "cli";
   const deferFields = cleared.flatMap((option) => (option.deferField === undefined ? [] : [option.deferField]));
   const values = cleared.map((option) => (cli ? `${option.name} "<value>"` : `${option.name}: "<value>"`)).join(cli ? " " : ", ");
+  const contested = inherited?.contested ?? [];
+  // A deferral overrides every option that writes the field, the template's own included, so it still settles a contested clear it covers.
+  const deferralSettles = contested.every((option) => option.deferField !== undefined);
   return [
     ...(inherited === undefined ? [] : [templateClearStep(inherited, input.audience)]),
-    `Replace the cleared value with a concrete one: ${values}.`,
-    ...(deferFields.length > 0 ? [strictCreateDeferralStep({ ...input.routes, deferFields }, input.audience, "clearing it")] : []),
-    ...(input.routes.progressiveRelaxes ? [strictCreateProgressiveStep(input.audience)] : []),
+    ...(contested.length === 0 ? [`Replace the cleared value with a concrete one: ${values}.`] : []),
+    ...(deferFields.length > 0 && deferralSettles ? [strictCreateDeferralStep({ ...input.routes, deferFields }, input.audience, "clearing it")] : []),
+    ...(input.routes.progressiveRelaxes && contested.length === 0 ? [strictCreateProgressiveStep(input.audience)] : []),
   ];
 }
 
@@ -104,7 +123,8 @@ export function strictRequiredScalarClearRefusal(input: StrictRequiredScalarClea
       recovery: {
         recovery_mode: "compact",
         missing: names,
-        ...(input.audience === "cli" ? { suggested_flags: [...names, ...(input.routes.progressiveRelaxes ? ["--create-mode progressive"] : [])] } : {}),
+        // A contested template clear leaves no flag to suggest: neither a value nor progressive mode gets past the template's own conflict.
+        ...(input.audience === "cli" && (inherited?.contested.length ?? 0) === 0 ? { suggested_flags: [...names, ...(input.routes.progressiveRelaxes ? ["--create-mode progressive"] : [])] } : {}),
       },
     },
   );

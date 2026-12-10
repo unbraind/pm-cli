@@ -169,12 +169,22 @@ export function strictCreateProgressiveStep(audience: MutationInputAudience): st
   return audience === "cli" ? 'For staged onboarding, retry with "--create-mode progressive".' : 'For staged onboarding, retry with createMode: "progressive".';
 }
 
+/** The selected template's clears a strict refusal names: the cleared options its own unset contributes, and those it also sets itself. */
+export interface StrictCreateTemplateClears {
+  /** Template name. */
+  name: string;
+  /** Option keys the template's unset still clears. */
+  clearedOptionKeys: ReadonlySet<string>;
+  /** Of those, the keys whose field the template also sets, so no value given with the template overrides the clear. */
+  contestedOptionKeys: ReadonlySet<string>;
+}
+
 /** What a create hands its strict refusals: a route decision that reads workflow policies only when called, and the template provenance of its clears. */
 export interface StrictCreateRouteContext {
   /** Decide the routes for the named options; `alsoRequiredInEveryMode` marks other missing inputs no mode relaxes. */
   routes: (optionKeys: readonly string[], alsoRequiredInEveryMode?: boolean) => Promise<StrictCreateRoutes>;
   /** The selected template and the cleared options its own unset contributes. */
-  template?: { name: string; clearedOptionKeys: ReadonlySet<string> };
+  template?: StrictCreateTemplateClears;
 }
 
 /** Build a create's route context from lazy readers of its type policy, schema fields and workflow policies. */
@@ -183,7 +193,7 @@ export function strictCreateRouteContext(params: {
   runtime: (optionKeys: readonly string[]) => RuntimeClearConstraints;
   /** Read the workflow requirement for a refusal naming these options. */
   workflow: (optionKeys: readonly string[]) => Promise<CreateWorkflowFieldRequirement>;
-  template?: { name: string; clearedOptionKeys: ReadonlySet<string> };
+  template?: StrictCreateTemplateClears;
   /** The deferral list already in effect for the create. */
   existingDeferral?: ExistingCreateDeferral;
 }): StrictCreateRouteContext {

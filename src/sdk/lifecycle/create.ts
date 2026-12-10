@@ -115,7 +115,7 @@ import {
   isLegacyNoneToken,
 } from "./legacy-none-tokens.js";
 import { strictRequiredScalarClearRefusal } from "./strict-create-clear-refusal.js";
-import { readCreateWorkflowFieldRequirement, strictCreateRouteContext, type StrictCreateRouteContext } from "./strict-create-routes.js";
+import { readCreateWorkflowFieldRequirement, strictCreateRouteContext, type StrictCreateRouteContext, type StrictCreateTemplateClears } from "./strict-create-routes.js";
 import { assertNoMissingRequiredCreateOptions, CLEAR_FLAG_BY_REQUIRED_CREATE_FLAG, missingCreateOptionFlags } from "./create-missing-option-refusal.js";
 import { mergeCreateOptionsWithTemplate } from "./create-template-merge.js";
 import {
@@ -1841,7 +1841,12 @@ async function resolveCreateTypeSelection(
       pmRoot,
     );
     const merge = mergeCreateOptionsWithTemplate(templateOptions, resolvedOptions, resolveRuntimeFieldRegistry(settings.schema));
-    template = { name: templateName, clearedOptionKeys: merge.templateClearedOptionKeys, suppliesDeferList: merge.templateSuppliesDeferList };
+    template = {
+      name: templateName,
+      clearedOptionKeys: merge.templateClearedOptionKeys,
+      contestedOptionKeys: merge.templateContestedOptionKeys,
+      suppliesDeferList: merge.templateSuppliesDeferList,
+    };
     resolvedOptions = normalizeLegacyNoneCreateOptions(prepareNativeMutationOptions("create", merge.options));
   }
   if (resolvedOptions.type === undefined) {
@@ -2553,9 +2558,7 @@ async function writeCreatedItem(params: {
 }
 
 /** The selected template's provenance a create hands its strict refusals. */
-interface CreateTemplateProvenance {
-  name: string;
-  clearedOptionKeys: ReadonlySet<string>;
+interface CreateTemplateProvenance extends StrictCreateTemplateClears {
   suppliesDeferList: boolean;
 }
 
@@ -2574,7 +2577,8 @@ function createProbeStatus(
   // Schema-field values are applied after the core status, so a create field that stores `status` can replace it.
   if (refusedOptionKeys.includes("status") || runtimeFields.some((field) => field.metadata_key === "status" && field.commands.includes("create"))) return undefined;
   if (options.status !== undefined) return normalizeStatusInput(options.status, statusRegistry) ?? undefined;
-  return options.blockedBy === undefined && !refusedOptionKeys.includes("blockedBy") ? resolveCreateDefaultStatus(typeDefinition, statusRegistry) : undefined;
+  // The default may be an alias (`workflow.open_status: todo`); create stores, and policies select, the canonical id.
+  return options.blockedBy === undefined && !refusedOptionKeys.includes("blockedBy") ? normalizeStatusInput(resolveCreateDefaultStatus(typeDefinition, statusRegistry), statusRegistry) : undefined;
 }
 
 /**

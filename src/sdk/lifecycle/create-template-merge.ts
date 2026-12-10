@@ -44,6 +44,8 @@ export interface CreateTemplateMerge<T> {
   options: T;
   /** Option keys the template's own unset list still clears after the caller's overrides. */
   templateClearedOptionKeys: ReadonlySet<string>;
+  /** Of those, the keys whose field the template also sets itself, under any option that writes it: no value given with the template overrides such a clear. */
+  templateContestedOptionKeys: ReadonlySet<string>;
   /** True when the deferral list in effect is the template's: the caller passed none of their own. */
   templateSuppliesDeferList: boolean;
 }
@@ -92,9 +94,27 @@ function unsetEntries(value: unknown, registry: RuntimeFieldRegistry | undefined
  * kept, and an untouched list keeps its exact form, so create's own parse
  * judges it as before.
  */
-function overrideTemplateUnsets(merged: Record<string, unknown>, explicitOptions: TemplateMergeOptions, registry: RuntimeFieldRegistry | undefined): Set<string> {
+/** Every option key that writes the field an unset entry names: the field's own names and each create schema field storing it. */
+function fieldWriters(field: ResolvedUnsetEntry, registry: RuntimeFieldRegistry | undefined): string[] {
+  return [
+    ...field.settlingKeys,
+    ...(registry?.command_to_fields?.get("create") ?? []).filter((definition) => definition.metadata_key === field.metadataKey).flatMap((definition) => resolveCandidateOptionKeys(definition)),
+  ];
+}
+
+/** Whether the options hold a value under any of the keys. */
+function holdsAny(options: Readonly<Record<string, unknown>>, keys: readonly string[]): boolean {
+  return keys.some((key) => Object.hasOwn(options, key) && options[key] !== undefined);
+}
+
+function overrideTemplateUnsets(
+  merged: Record<string, unknown>,
+  templateOptions: Readonly<Record<string, unknown>>,
+  explicitOptions: TemplateMergeOptions,
+  registry: RuntimeFieldRegistry | undefined,
+): { cleared: Set<string>; contested: Set<string> } {
   const entries = explicitOptions.unset === undefined ? unsetEntries(merged.unset, registry) : undefined;
-  if (entries === undefined) return new Set();
+  if (entries === undefined) return { cleared: new Set(), contested: new Set() };
   const settled = new Set([
     ...Object.entries(explicitOptions).flatMap(([key, value]) => (value === undefined ? [] : [key])),
     ...deferredTemplateOverrideKeys(explicitOptions.defer, registry?.definitions),
@@ -102,15 +122,15 @@ function overrideTemplateUnsets(merged: Record<string, unknown>, explicitOptions
   const resolved = entries.map((entry) => ({ entry, field: resolveCreateUnsetEntry(entry, registry) }));
   // A template value that writes the same stored field under another name (another name of the field, or a schema field storing it)
   // could replace the caller's, so such a clear stays and create refuses the conflict.
-  const writers = (field: ResolvedUnsetEntry): string[] => [
-    ...field.settlingKeys,
-    ...(registry?.command_to_fields?.get("create") ?? []).filter((definition) => definition.metadata_key === field.metadataKey).flatMap((definition) => resolveCandidateOptionKeys(definition)),
-  ];
-  const templateRival = (field: ResolvedUnsetEntry): boolean => writers(field).some((key) => !settled.has(key) && Object.hasOwn(merged, key) && merged[key] !== undefined);
+  const templateRival = (field: ResolvedUnsetEntry): boolean => holdsAny(merged, fieldWriters(field, registry).filter((key) => !settled.has(key)));
   const kept = resolved.filter(({ field }) => field === undefined || !field.settlingKeys.some((key) => settled.has(key)) || templateRival(field));
   if (kept.length === 0) Reflect.deleteProperty(merged, "unset");
   else if (kept.length < resolved.length) merged.unset = kept.map(({ entry }) => entry);
-  return new Set(kept.flatMap(({ field }) => (field === undefined ? [] : [field.optionKey])));
+  const fields = kept.flatMap(({ field }) => (field === undefined ? [] : [field]));
+  return {
+    cleared: new Set(fields.map((field) => field.optionKey)),
+    contested: new Set(fields.filter((field) => holdsAny(templateOptions, fieldWriters(field, registry))).map((field) => field.optionKey)),
+  };
 }
 
 /**
@@ -148,10 +168,11 @@ export function mergeCreateOptionsWithTemplate<T extends TemplateMergeOptions>(
     }
   }
   dropTemplateDefaultsForExplicitUnsets(merged, explicitOptions, runtimeFieldRegistry);
-  const templateClearedOptionKeys = overrideTemplateUnsets(merged, explicitOptions, runtimeFieldRegistry);
+  const templateClears = overrideTemplateUnsets(merged, templateOptions, explicitOptions, runtimeFieldRegistry);
   return {
     options: transferMutationStdinTokenPolicy(explicitOptions, merged as T),
-    templateClearedOptionKeys,
+    templateClearedOptionKeys: templateClears.cleared,
+    templateContestedOptionKeys: templateClears.contested,
     templateSuppliesDeferList: explicitOptions.defer === undefined && merged.defer !== undefined,
   };
 }
