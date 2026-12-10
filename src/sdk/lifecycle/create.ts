@@ -2562,7 +2562,7 @@ interface CreateTemplateProvenance {
 /**
  * The destination status a workflow policy would judge, or undefined when the request leaves it open: an explicit
  * status, else the type default, unless `--blocked-by` may still move a default status to a blocked one, or the
- * refusal itself asks the caller for a status.
+ * refusal itself asks the caller for a status, or for a blocker without one.
  */
 function createProbeStatus(
   typeDefinition: ResolvedItemTypeDefinition,
@@ -2572,7 +2572,7 @@ function createProbeStatus(
 ): string | undefined {
   if (refusedOptionKeys.includes("status")) return undefined;
   if (options.status !== undefined) return normalizeStatusInput(options.status, statusRegistry) ?? undefined;
-  return options.blockedBy === undefined ? resolveCreateDefaultStatus(typeDefinition, statusRegistry) : undefined;
+  return options.blockedBy === undefined && !refusedOptionKeys.includes("blockedBy") ? resolveCreateDefaultStatus(typeDefinition, statusRegistry) : undefined;
 }
 
 /**
@@ -2595,7 +2595,9 @@ function buildCreateRouteContext(params: {
     runtime: (optionKeys) => resolveRuntimeClearConstraints(optionKeys, params.runtimeFields, type, options as Record<string, unknown>),
     workflow: (optionKeys) => readCreateWorkflowFieldRequirement(params.pmRoot, { type, status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys) }),
     template,
-    ...(template?.suppliesDeferList === true && params.deferredFields.length > 0 ? { inheritedDeferral: { template: template.name, fields: params.deferredFields } } : {}),
+    ...(params.deferredFields.length === 0
+      ? {}
+      : { existingDeferral: { fields: params.deferredFields, ...(template?.suppliesDeferList === true ? { template: template.name } : {}) } }),
   });
 }
 

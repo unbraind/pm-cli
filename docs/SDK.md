@@ -1386,12 +1386,12 @@ deferrable and no schema field the deferral cannot exempt holds it; and
 `createMode: "progressive"` only when progressive mode permits every cleared
 option to be missing (no explicit type policy or create-required schema field
 keeps it) (pm-gh1838). A strict create that omits a deferrable option gets the
-same typed deferral step, which repeats a template's deferred fields because a
-`defer` list replaces the template's (pm-24v8le). Neither refusal offers a
+same typed deferral step, which repeats the fields already deferred (by the
+request or its template) because a new `defer` list replaces them (pm-24v8le). Neither refusal offers a
 deferral or progressive mode for a field an enforced `require_fields` workflow
 policy still demands of the create, judged by the stored field (`tests` for
-`test`) and by a destination status `blockedBy` or a requested `status` leaves
-undecided (pm-pmozlf). A clear inherited from the selected `template` is named
+`test`) and by a destination status that `blockedBy`, or a refusal asking for
+`status` or `blockedBy`, leaves undecided (pm-pmozlf). A clear inherited from the selected `template` is named
 as the template's; a value or `defer` in the request overrides it, a schema
 field's value under any of its option names included (pm-t4m959).
 `PmCreateActionOptions`,

@@ -118,12 +118,12 @@ export interface StrictCreateRouteInput {
   alsoRequiredInEveryMode?: boolean;
 }
 
-/** A deferral list the selected template supplies, which any deferral the caller passes replaces. */
-export interface InheritedCreateDeferral {
-  /** The selected template's name. */
-  template: string;
-  /** Canonical fields the template's deferral list defers. */
+/** The deferral list already in effect for the create, which a new deferral list replaces. */
+export interface ExistingCreateDeferral {
+  /** Canonical fields the list in effect defers. */
   fields: readonly string[];
+  /** The selected template's name, when that template supplies the list. */
+  template?: string;
 }
 
 /** The routes a strict-create refusal may offer besides a concrete value. */
@@ -132,8 +132,8 @@ export interface StrictCreateRoutes {
   progressiveRelaxes: boolean;
   /** Canonical deferrable fields a reasoned deferral satisfies, in declaration order. */
   deferFields: string[];
-  /** The template deferral a deferral step must repeat, because the caller's own deferral list replaces it. */
-  inheritedDeferral?: InheritedCreateDeferral;
+  /** The deferral list in effect, which a deferral step must repeat because a new list replaces it. */
+  existingDeferral?: ExistingCreateDeferral;
 }
 
 /** Decide the routes a strict-create refusal may offer for the options it names. */
@@ -151,14 +151,16 @@ export function resolveStrictCreateRoutes(input: StrictCreateRouteInput): Strict
 
 /** The next step offering a reasoned deferral of the fields, worded alike by both strict refusals. */
 export function strictCreateDeferralStep(routes: StrictCreateRoutes, audience: MutationInputAudience, instead: string): string {
-  // A deferral list the caller passes replaces the template's, so the step repeats the fields the template already defers.
-  const inherited = routes.inheritedDeferral?.fields ?? [];
+  // A new deferral list replaces the one in effect (the template's, an SDK defer array, a --stdin-json document's), so the step repeats its fields.
+  const existing = routes.existingDeferral;
+  const inherited = existing?.fields ?? [];
   const fields = [...new Set([...inherited, ...routes.deferFields])];
   const deferral =
     audience === "cli"
       ? `${fields.map((field) => `${mutationOptionLabel(audience, "defer")} ${field}`).join(" ")} ${mutationOptionLabel(audience, "defer-reason")} "<why>"`
       : `defer: [${fields.map((field) => `"${field}"`).join(", ")}], deferReason: "<why>"`;
-  const kept = inherited.length === 0 ? "" : ` It repeats ${inherited.join(", ")} from template "${routes.inheritedDeferral!.template}", whose deferral list this one replaces.`;
+  const source = existing?.template === undefined ? ", already deferred, because a new deferral list replaces the earlier one" : ` from template "${existing.template}", whose deferral list this one replaces`;
+  const kept = inherited.length === 0 ? "" : ` It repeats ${inherited.join(", ")}${source}.`;
   return `If a value is not known yet, defer it instead of ${instead}: ${deferral}.${kept}`;
 }
 
@@ -182,8 +184,8 @@ export function strictCreateRouteContext(params: {
   /** Read the workflow requirement for a refusal naming these options. */
   workflow: (optionKeys: readonly string[]) => Promise<CreateWorkflowFieldRequirement>;
   template?: { name: string; clearedOptionKeys: ReadonlySet<string> };
-  /** The deferral list the selected template supplies, when the caller passed none. */
-  inheritedDeferral?: InheritedCreateDeferral;
+  /** The deferral list already in effect for the create. */
+  existingDeferral?: ExistingCreateDeferral;
 }): StrictCreateRouteContext {
   return {
     routes: async (optionKeys, alsoRequiredInEveryMode) => ({
@@ -194,7 +196,7 @@ export function strictCreateRouteContext(params: {
         workflow: await params.workflow(optionKeys),
         alsoRequiredInEveryMode,
       }),
-      ...(params.inheritedDeferral === undefined ? {} : { inheritedDeferral: params.inheritedDeferral }),
+      ...(params.existingDeferral === undefined ? {} : { existingDeferral: params.existingDeferral }),
     }),
     template: params.template,
   };
