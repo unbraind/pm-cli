@@ -30,6 +30,9 @@ export const BASELINE_ITEM_FORMAT_VERSION = 1;
  */
 export const CURRENT_ITEM_FORMAT_VERSION = 4;
 
+/** The item format a record carrying deferred strict-required fields (GH-1713) needs. */
+export const DEFERRED_FIELDS_ITEM_FORMAT_VERSION = 4;
+
 /** Resolve the minimum format needed to retain persisted linked-test editor metadata, setup phases and field deferrals. */
 export function requiredItemFormatVersion(metadata: Pick<ItemMetadata, "tests" | "pm_format_version" | "deferred_fields">): number {
   const tests = metadata.tests ?? [];
@@ -39,7 +42,7 @@ export function requiredItemFormatVersion(metadata: Pick<ItemMetadata, "tests" |
       ? 2
       : BASELINE_ITEM_FORMAT_VERSION;
   // A host that predates deferrals would drop the entries and let strict close pass without the values.
-  const deferralFormat = (metadata.deferred_fields?.length ?? 0) > 0 ? 4 : BASELINE_ITEM_FORMAT_VERSION;
+  const deferralFormat = (metadata.deferred_fields?.length ?? 0) > 0 ? DEFERRED_FIELDS_ITEM_FORMAT_VERSION : BASELINE_ITEM_FORMAT_VERSION;
   return Math.max(effectiveItemFormatVersion(metadata), linkedTestFormat, deferralFormat);
 }
 

@@ -148,7 +148,7 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
       "core/telemetry/observability.ts",
       "sdk/context-intent-contracts.ts",
       "sdk/extension/command-options.ts",
-      "sdk/lifecycle/create.ts",
+      "sdk/lifecycle/create-missing-option-refusal.ts",
       "sdk/lifecycle/plan.ts",
     ],
     emitting_commands: ["*", "create", "plan"],

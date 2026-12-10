@@ -9,7 +9,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { handleRequest } from "../../../../src/mcp/server.js";
 import { PmClient, resolveRuntimeFieldRegistry } from "../../../../src/sdk/runtime.js";
-import { _testOnlyCreateCommand } from "../../../../src/sdk/lifecycle/create.js";
+import { mergeCreateOptionsWithTemplate } from "../../../../src/sdk/lifecycle/create-template-merge.js";
 import { resolveRuntimeClearConstraints, withoutDeferredRuntimeRequirements } from "../../../../src/sdk/lifecycle/create-deferrals.js";
 import { itemDocumentToMutationOptions } from "../../../../src/sdk/structured-mutations.js";
 import {
@@ -57,6 +57,9 @@ const STRICT_BASE = {
 };
 
 const ALL_DEFERRED = ["deadline", "assignee", "acceptance_criteria", "estimated_minutes"];
+
+/** The merged options of a template merge, as create applies them. */
+const mergeTemplateOptions = (...args: Parameters<typeof mergeCreateOptionsWithTemplate>) => mergeCreateOptionsWithTemplate(...args).options;
 
 describe("strict create deferrals (GH-1713)", () => {
   it("creates a strict item with reasoned deferrals instead of invented values", async () => {
@@ -393,9 +396,9 @@ describe("strict create deferrals (GH-1713)", () => {
       expect(itemDocumentToMutationOptions(document, "create", { unset: [token] }, registry.definitions)).toMatchObject({ defer: ["assignee"] });
     }
     for (const templateKey of ["due", "dueDate", "dueOn"]) {
-      expect(_testOnlyCreateCommand.mergeCreateOptionsWithTemplate({ [templateKey]: "2026-12-31", sprint: "s1" }, { title: "x", defer: ["deadline"] } as never, registry)).not.toHaveProperty(templateKey);
+      expect(mergeTemplateOptions({ [templateKey]: "2026-12-31", sprint: "s1" }, { title: "x", defer: ["deadline"] } as never, registry)).not.toHaveProperty(templateKey);
     }
-    expect(_testOnlyCreateCommand.mergeCreateOptionsWithTemplate({ due: "2026-12-31" }, { title: "x", defer: ["deadline"], due: "2027-01-01" } as never, registry)).toMatchObject({ due: "2027-01-01" });
+    expect(mergeTemplateOptions({ due: "2026-12-31" }, { title: "x", defer: ["deadline"], due: "2027-01-01" } as never, registry)).toMatchObject({ due: "2027-01-01" });
   });
 
   it("reads which cleared options create schema fields keep required in every mode or under a deferral (GH-1838)", () => {
@@ -475,7 +478,7 @@ describe("strict create deferrals (GH-1713)", () => {
       { key: "ticket", metadata_key: "ticket", cli_flag: "shared", type: "string", commands: ["create"] },
     ] } as never);
     expect(itemDocumentToMutationOptions(document, "create", { shared: "T-1" }, updateKeyed.definitions)).toMatchObject({ defer: ["acceptance_criteria", "deadline"] });
-    expect(_testOnlyCreateCommand.mergeCreateOptionsWithTemplate({ due: "2026-12-31" }, { title: "x", defer: ["deadline"] } as never, scoped)).toMatchObject({ due: "2026-12-31" });
+    expect(mergeTemplateOptions({ due: "2026-12-31" }, { title: "x", defer: ["deadline"] } as never, scoped)).toMatchObject({ due: "2026-12-31" });
   });
 
   it.each([[false, 2, 3], [true, 2, 3], [false, 3, 2], [true, 3, 2]])("never merges a history stream into neither the deadline nor its deferral (reverse: %s, restore minute %i, move minute %i)", (reverse, restoreMinute, moveMinute) => {
@@ -527,10 +530,10 @@ describe("strict create deferrals (GH-1713)", () => {
 
   it("lets a deferral override a template default exactly like an unset", () => {
     const template = { deadline: "2026-12-31", assignee: "template-owner", estimatedMinutes: "10" };
-    expect(_testOnlyCreateCommand.mergeCreateOptionsWithTemplate(template, { title: "x", defer: ["deadline", "bogus"] } as never)).not.toHaveProperty("deadline");
-    expect(_testOnlyCreateCommand.mergeCreateOptionsWithTemplate(template, { title: "x", defer: "assignee,estimate" } as never)).toMatchObject({ deadline: "2026-12-31" });
-    expect(_testOnlyCreateCommand.mergeCreateOptionsWithTemplate(template, { title: "x", defer: "assignee,estimate" } as never)).not.toHaveProperty("assignee");
-    expect(_testOnlyCreateCommand.mergeCreateOptionsWithTemplate(template, { title: "x", defer: [7] } as never)).toMatchObject({ deadline: "2026-12-31", assignee: "template-owner" });
+    expect(mergeTemplateOptions(template, { title: "x", defer: ["deadline", "bogus"] } as never)).not.toHaveProperty("deadline");
+    expect(mergeTemplateOptions(template, { title: "x", defer: "assignee,estimate" } as never)).toMatchObject({ deadline: "2026-12-31" });
+    expect(mergeTemplateOptions(template, { title: "x", defer: "assignee,estimate" } as never)).not.toHaveProperty("assignee");
+    expect(mergeTemplateOptions(template, { title: "x", defer: [7] } as never)).toMatchObject({ deadline: "2026-12-31", assignee: "template-owner" });
   });
 
   it("validates, normalizes and resolves stored deferral entries", () => {

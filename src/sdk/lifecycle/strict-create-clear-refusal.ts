@@ -8,10 +8,16 @@
  * mode would accept the option missing. A caller that follows the structured
  * recovery supplies a value instead of another clear (GH-1838). The CLI turns
  * this recovery into the caller's own command with the clear replaced (see
- * cli/runtime/strict-create-clear-retry).
+ * cli/runtime/strict-create-clear-retry). A clear the selected template's
+ * unset contributed is named as the template's, because the caller never typed
+ * it (pm-t4m959); a value or deferral given on the command overrides it. A
+ * template that also sets a field it clears conflicts with itself, so the
+ * refusal withholds the value and progressive routes, which still meet that
+ * conflict, and names the template to correct.
  */
 import { DEFERRABLE_ITEM_FIELDS } from "../../core/item/deferred-fields.js";
 import { mutationOptionLabel, type MutationInputAudience } from "../../core/item/literal-mutation-input.js";
+import { strictCreateDeferralStep, strictCreateProgressiveStep, type StrictCreateRoutes, type StrictCreateTemplateClears } from "./strict-create-routes.js";
 import { commandOptionFlagLabel } from "../../core/item/type-registry.js";
 // Core error primitives, not the runtime-primitives seam, which re-exports this module.
 import { EXIT_CODE } from "../../core/shared/constants.js";
@@ -26,14 +32,15 @@ export interface StrictRequiredScalarClearInput {
   optionKeys: readonly string[];
   /** Whose vocabulary the refusal speaks: CLI flags, or SDK and MCP option keys (GH-1655). */
   audience: MutationInputAudience;
-  /** Whether progressive create mode would accept every cleared option missing; an explicit type policy or a required schema field can require it in both modes. */
-  progressiveRelaxes: boolean;
-  /** Cleared options a storage-required schema field holds: a deferral cannot satisfy them, so none is offered. */
-  undeferrableOptionKeys?: readonly string[];
+  /** The routes the rest of the create admits besides a value (see strict-create-routes). */
+  routes: StrictCreateRoutes;
+  /** The selected template and the cleared options its unset contributed, when the caller did not type them. */
+  template?: StrictCreateTemplateClears;
 }
 
 /** One cleared option as the caller names it, with the deferral field when it can be deferred. */
 interface ClearedOption {
+  optionKey: string;
   label: string;
   name: string;
   deferField: string | undefined;
@@ -41,28 +48,62 @@ interface ClearedOption {
 
 /** Name each cleared option for the caller (the create flag label and its first spelling on the CLI, the option key for SDK and MCP callers), with its deferral field when a deferral can satisfy it. */
 function describeClearedOptions(input: StrictRequiredScalarClearInput): ClearedOption[] {
-  const undeferrable = new Set(input.undeferrableOptionKeys);
+  const deferrable = new Set(input.routes.deferFields);
   return [...new Set(input.optionKeys)]
     .map((optionKey) => {
       const label = input.audience === "cli" ? commandOptionFlagLabel("create", optionKey) : optionKey;
-      const deferField = undeferrable.has(optionKey) ? undefined : DEFERRABLE_ITEM_FIELDS.find((entry) => entry.option === optionKey)?.field;
-      return { label, name: label.split("/", 1)[0]!, deferField };
+      const field = DEFERRABLE_ITEM_FIELDS.find((entry) => entry.option === optionKey)?.field;
+      return { optionKey, label, name: label.split("/", 1)[0]!, deferField: field !== undefined && deferrable.has(field) ? field : undefined };
     })
     .sort((left, right) => left.label.localeCompare(right.label));
 }
 
+/** The cleared options the selected template's unset contributed, with the template's name; undefined when the caller typed every clear. */
+interface InheritedClears {
+  name: string;
+  options: ClearedOption[];
+  /** The inherited clears whose field the template also sets itself. */
+  contested: ClearedOption[];
+}
+
+function inheritedClears(cleared: readonly ClearedOption[], input: StrictRequiredScalarClearInput): InheritedClears | undefined {
+  const template = input.template;
+  const options = template === undefined ? [] : cleared.filter((option) => template.clearedOptionKeys.has(option.optionKey));
+  return options.length === 0 ? undefined : { name: template!.name, options, contested: options.filter((option) => template!.contestedOptionKeys.has(option.optionKey)) };
+}
+
+const optionNames = (options: readonly ClearedOption[]): string => options.map((option) => option.name).join(", ");
+
+/** Name the template whose unset cleared options the caller did not type, and how the command overrides it, or why it cannot. */
+function templateClearStep(inherited: InheritedClears, audience: MutationInputAudience): string {
+  const where = audience === "cli" ? "on this command" : "in this request";
+  const clears = `Template "${inherited.name}" clears ${optionNames(inherited.options)} through its ${mutationOptionLabel(audience, "unset")} list.`;
+  if (inherited.contested.length > 0) {
+    const own = inherited.contested.filter((option) => option.optionKey !== "author");
+    const reasons = [
+      ...(own.length > 0 ? [`It also sets ${optionNames(own)} through another of its options, so the template conflicts with itself`] : []),
+      // The author identifies who runs the command, so the template merge never lets it override a clear.
+      ...(own.length < inherited.contested.length ? [`${own.length > 0 ? "and the" : "The"} author identifies who runs the command, so no value overrides the template's clear of it`] : []),
+    ];
+    return `${clears} ${reasons.join(", ")}: a value given ${where}, or progressive mode, still meets that conflict. Correct the template, or create without it.`;
+  }
+  const override = inherited.options.some((option) => option.deferField !== undefined) ? "A value or deferral" : "A value";
+  return `${clears} ${override} given ${where} overrides the template's clear.`;
+}
+
 /** The next steps: a concrete value, a deferral for deferrable fields, and the progressive route when it relaxes the requirement. */
-function clearRefusalNextSteps(cleared: readonly ClearedOption[], input: StrictRequiredScalarClearInput): string[] {
+function clearRefusalNextSteps(cleared: readonly ClearedOption[], input: StrictRequiredScalarClearInput, inherited: InheritedClears | undefined): string[] {
   const cli = input.audience === "cli";
   const deferFields = cleared.flatMap((option) => (option.deferField === undefined ? [] : [option.deferField]));
   const values = cleared.map((option) => (cli ? `${option.name} "<value>"` : `${option.name}: "<value>"`)).join(cli ? " " : ", ");
-  const deferral = cli
-    ? `${deferFields.map((field) => `--defer ${field}`).join(" ")} --defer-reason "<why>"`
-    : `defer: [${deferFields.map((field) => `"${field}"`).join(", ")}], deferReason: "<why>"`;
+  const contested = inherited?.contested ?? [];
+  // A deferral overrides every option that writes the field, the template's own included, so it still settles a contested clear it covers.
+  const deferralSettles = contested.every((option) => option.deferField !== undefined);
   return [
-    `Replace the cleared value with a concrete one: ${values}.`,
-    ...(deferFields.length > 0 ? [`If a value is not known yet, defer it instead of clearing it: ${deferral}.`] : []),
-    ...(input.progressiveRelaxes ? [cli ? 'For staged onboarding, retry with "--create-mode progressive".' : 'For staged onboarding, retry with createMode: "progressive".'] : []),
+    ...(inherited === undefined ? [] : [templateClearStep(inherited, input.audience)]),
+    ...(contested.length === 0 ? [`Replace the cleared value with a concrete one: ${values}.`] : []),
+    ...(deferFields.length > 0 && deferralSettles ? [strictCreateDeferralStep({ ...input.routes, deferFields }, input.audience, "clearing it")] : []),
+    ...(input.routes.progressiveRelaxes && contested.length === 0 ? [strictCreateProgressiveStep(input.audience)] : []),
   ];
 }
 
@@ -72,8 +113,10 @@ export function strictRequiredScalarClearRefusal(input: StrictRequiredScalarClea
   const names = cleared.map((option) => option.name);
   const unsetLabel = mutationOptionLabel(input.audience, "unset");
   const emptySet = input.audience === "cli" ? "an explicit --clear-* empty set" : "an explicit empty collection";
+  const inherited = inheritedClears(cleared, input);
+  const source = inherited === undefined ? "" : `; template "${inherited.name}" clears ${inherited.options.map((option) => option.name).join(", ")}`;
   return new PmCliError(
-    `Strict create mode requires concrete values for ${cleared.map((option) => option.label).join(", ")}; ${unsetLabel} cannot satisfy a required scalar option (only repeatable options accept ${emptySet})`,
+    `Strict create mode requires concrete values for ${cleared.map((option) => option.label).join(", ")}; ${unsetLabel} cannot satisfy a required scalar option (only repeatable options accept ${emptySet})${source}`,
     EXIT_CODE.USAGE,
     {
       code: "invalid_argument_value",
@@ -81,12 +124,13 @@ export function strictRequiredScalarClearRefusal(input: StrictRequiredScalarClea
       // The cleared option owns the refusal surface, even when --explain adds argv that also holds --unset.
       ...(input.audience === "cli" ? { flag: names[0] } : {}),
       required: `Provide a concrete value for ${names.join(", ")}; strict create mode does not accept a cleared required option.`,
-      nextSteps: clearRefusalNextSteps(cleared, input),
+      nextSteps: clearRefusalNextSteps(cleared, input, inherited),
       // One key for the missing options (pm-3rjo): the generic `missing` every refusal reader takes the surface from.
       recovery: {
         recovery_mode: "compact",
         missing: names,
-        ...(input.audience === "cli" ? { suggested_flags: [...names, ...(input.progressiveRelaxes ? ["--create-mode progressive"] : [])] } : {}),
+        // A contested template clear leaves no flag to suggest: neither a value nor progressive mode gets past the template's own conflict.
+        ...(input.audience === "cli" && (inherited?.contested.length ?? 0) === 0 ? { suggested_flags: [...names, ...(input.routes.progressiveRelaxes ? ["--create-mode progressive"] : [])] } : {}),
       },
     },
   );

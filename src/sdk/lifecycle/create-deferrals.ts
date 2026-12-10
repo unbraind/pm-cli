@@ -120,6 +120,21 @@ export function buildCreateDeferredFieldEntries(deferrals: ResolvedCreateDeferra
   return normalizeDeferredFields(deferrals.fields.map((entry) => ({ field: entry.field, reason: deferrals.reason! })));
 }
 
+/** The deferrable fields a raw defer value names; malformed tokens are skipped, because the strict parse refuses them afterwards. */
+function rawDeferredFields(raw: unknown): DeferrableItemField[] {
+  const values = Array.isArray(raw) ? raw : raw === undefined ? [] : [raw];
+  return values
+    .filter((value): value is string => typeof value === "string")
+    .flatMap((value) => value.split(","))
+    .map((token) => resolveDeferrableItemField(token))
+    .filter((field): field is DeferrableItemField => field !== undefined);
+}
+
+/** The stored fields a raw defer value names, such as `deadline` for `--defer due`. */
+export function deferredStoredFields(raw: unknown): Set<string> {
+  return new Set(rawDeferredFields(raw).map((entry) => entry.field));
+}
+
 /**
  * Option keys a deferral removes from a template's defaults: like an explicit
  * unset, a deferral states that the value is not known, so a template value
@@ -127,12 +142,7 @@ export function buildCreateDeferredFieldEntries(deferrals: ResolvedCreateDeferra
  * refuses them afterwards.
  */
 export function deferredTemplateOverrideKeys(raw: unknown, runtimeFields: readonly RuntimeFieldDefinitionResolved[] = []): string[] {
-  const values = Array.isArray(raw) ? raw : raw === undefined ? [] : [raw];
-  const deferred = values
-    .filter((value): value is string => typeof value === "string")
-    .flatMap((value) => value.split(","))
-    .map((token) => resolveDeferrableItemField(token))
-    .filter((field): field is DeferrableItemField => field !== undefined);
+  const deferred = rawDeferredFields(raw);
   const fields = new Set<string>(deferred.map((entry) => entry.field));
   // A schema field that writes a deferred metadata key is the same default under another name.
   const runtimeKeys = runtimeFields
@@ -178,7 +188,7 @@ export interface RuntimeClearConstraints {
 }
 
 /** The metadata key a create option stores: the deferrable field's own name, else the option key in snake case. */
-function createOptionMetadataKey(optionKey: string): string {
+export function createOptionMetadataKey(optionKey: string): string {
   return DEFERRABLE_ITEM_FIELDS.find((entry) => entry.option === optionKey)?.field ?? optionKey.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`);
 }
 

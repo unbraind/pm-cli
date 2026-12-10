@@ -1,0 +1,44 @@
+id: pm-gt7i5t
+title: "CodeQL alert 72: shared release runCommand helper reported as a shell command built from environment values because one caller passes cmd.exe /c"
+description: "CodeQL js/shell-command-injection-from-environment alert 72 (opened 2026-12-09 on 717e1f592) flags the spawnSync call in scripts/release/utils.mjs runCommand. It is the same location and class as alert 46, dismissed as a false positive in October: the maxBuffer pass-through added by PR #1841 moved the call's span, so CodeQL re-fingerprinted it. Root cause: runCommand is shared by every release script. One caller, the Windows registry audit in scripts/release/dependency-advisories/feeds.mjs, passes cmd.exe with /d /s /c and a literal command line; other callers pass argv arrays holding repository paths. CodeQL's flow is not call-context sensitive, so it pairs the cmd.exe command with the path-bearing argument arrays and reports paths flowing into a shell. No caller actually sends a path to cmd.exe. Dismissing again would recur on the next edit of the helper."
+type: Issue
+status: closed
+priority: 2
+tags[5]: code-scanning,codeql,developer-scripts,false-positive-class,security
+created_at: "2026-12-09T22:03:53.634Z"
+updated_at: "2026-12-09T23:41:27.470Z"
+closed_at: "2026-12-09T23:41:27.205Z"
+completed_at: "2026-12-09T23:41:27.205Z"
+author: "harness:claude-code"
+estimated_minutes: 45
+acceptance_criteria: "runCommand never receives a shell interpreter: the Windows registry audit spawns cmd.exe with its fixed literal command line outside the shared helper; the audit keeps its exact argv, cwd, timeout and result checks on both platforms; the feeds and utils specs stay at 100% coverage; the PR's CodeQL analysis reports alert 72 fixed with no new alert."
+parent: pm-qwoy
+risk: low
+confidence: high
+reporter: codeql
+severity: medium
+resolution: "scripts/release/dependency-advisories/feeds.mjs now calls a local spawnRegistryAudit with the same argv, cwd, timeout, captured stdio and result checks; the shared helper keeps argv-only callers, removing the cross-call-site flow CodeQL paired"
+expected_result: "CodeQL js/shell-command-injection-from-environment no longer reports scripts/release/utils.mjs, and the registry audit behaves the same on Linux and Windows"
+actual_result: The dependency-advisories and utils specs pass (135 tests) including signal-killed and empty-output rejections and the Windows argv assertion; the PR's CodeQL analysis confirms the alert state
+affected_version: main@717e1f592
+component: scripts/release/utils.mjs
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-a7m7,related,"2026-12-09T22:04:04.906Z","harness:claude-code","cli:update:dep",detected
+  pm-eqxjzl,related,"2026-12-09T22:04:04.906Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-09T22:21:54.584Z","harness:claude-code","Fix: queryRegistry spawns pnpm audit through its own spawnSync call (cmd.exe /d /s /c with the literal 'pnpm.cmd audit --json' on Windows, pnpm audit --json elsewhere), with the same cwd, 60 s timeout, captured stdio and result checks. The shared runCommand helper therefore never receives a shell interpreter. Spec: feeds.spec asserts the exact argv and stdio on both platforms and adds the null-status and missing-stdout cases the local mapping now owns. Verification of the alert itself waits for the PR's CodeQL analysis."
+files[2]{path,scope}:
+  scripts/release/dependency-advisories/feeds.mjs,project
+  tests/unit/scripts/release/dependency-advisories/feeds.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/scripts/release/dependency-advisories/,project,"harness:claude-code","2026-12-09T22:22:08.956Z",local_mutation,fix/strict-create-route-admission
+close_reason: The Windows registry audit spawns pnpm through its own spawnSync call so the shared release runCommand helper never receives a shell interpreter
+escape_class: scanner_finding
+gate_evidence:
+  disposition: gate_strengthened
+  gate_id: codeql-js-shell-command-injection-from-environment
+  owner: pm-gt7i5t
+  negative_control: CodeQL alert #72 on 717e1f592 (scripts/release/utils.mjs runCommand spawnSync)
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/scripts/release/dependency-advisories/ tests/unit/scripts/release/utils.spec.ts
+  hosted_checks[2]: CodeQL / Analyze,CodeQL
+body: ""

@@ -1,0 +1,21 @@
+id: pm-eetqq5
+title: A strict create retry that fills a cleared --deadline is refused again when a schema field required on create reads --due and stores deadline
+description: "When a schema field required on create has cli_flag due and metadata_key deadline, a strict create that clears --deadline is refused with strict_required_scalar_cleared. Its in-place retry --deadline=<value> fills the type-required option, but the schema field still reads --due, so executing the retry draws a second, correct missing_required_option refusal for --due. Each refusal is correct and offers a valid next step, so this is a staged refusal costing one extra round trip, not a wrong route. The cleared-value refusal could name every input that stores the cleared field. Found by the final Codex review of PR #1841."
+type: Issue
+status: open
+priority: 4
+tags[5]: agent-ux,cli,refusal-recovery,schema-fields,strict-preset
+created_at: "2026-12-09T22:24:28.291Z"
+updated_at: "2026-12-09T22:24:28.291Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "With a create-required schema field whose metadata_key is a cleared option's field but whose cli_flag differs, the cleared-value refusal names both inputs in missing and its retry fills both (or names the schema flag in its next steps), so executing the retry with concrete values succeeds in one step; without such a field the refusal is unchanged."
+parent: pm-mpbb
+risk: low
+confidence: medium
+severity: low
+expected_result: One retry satisfies every input that stores the cleared field.
+actual_result: "The retry fills --deadline only, and the create is refused again for --due."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1838,discovered_from,"2026-12-09T22:24:28.291Z","harness:claude-code","cli:create:dep",detected
+body: ""

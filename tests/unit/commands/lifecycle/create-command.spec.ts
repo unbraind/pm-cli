@@ -12,6 +12,7 @@ import {
 } from "../../../../src/cli/commands/lifecycle/create.js";
 import { parseTypeOptionEntries } from "../../../../src/sdk/lifecycle/repeatable-metadata-parsers.js";
 import { runCreate as runSdkCreate } from "../../../../src/sdk/lifecycle/create.js";
+import { mergeCreateOptionsWithTemplate } from "../../../../src/sdk/lifecycle/create-template-merge.js";
 import { preserveMutationStdinTokenLiterals } from "../../../../src/sdk/runtime-primitives.js";
 import {
   clearActiveExtensionHooks,
@@ -28,6 +29,9 @@ import { PmCliError } from "../../../../src/core/shared/errors.js";
 import { writeItemTypeDefinitions } from "../../../helpers/pmWorkspace.js";
 import type { TempPmContext } from "../../../helpers/withTempPmPath.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
+
+/** The merged options of a template merge, as create applies them. */
+const mergeTemplateOptions = (...args: Parameters<typeof mergeCreateOptionsWithTemplate>) => mergeCreateOptionsWithTemplate(...args).options;
 
 function baseCreateOptions(
   overrides: Partial<CreateCommandOptions> = {},
@@ -3345,10 +3349,17 @@ describe("runCreate", () => {
           ],
           nextSteps: expect.arrayContaining([
             expect.stringContaining("pm create --help --type Asset"),
-            expect.stringContaining("--create-mode progressive"),
           ]),
         },
       });
+      // The type policy requires --message and the type options in every create mode, so progressive mode is not
+      // offered (pm-24v8le), and following it anyway is refused the same way.
+      await expect(
+        runCreate(baseCreateOptions({ type: "Asset", message: undefined, typeOption: undefined }), { path: context.pmPath }),
+      ).rejects.toMatchObject({ context: { nextSteps: expect.not.arrayContaining([expect.stringContaining("--create-mode progressive")]) } });
+      await expect(
+        runCreate(baseCreateOptions({ type: "Asset", message: undefined, typeOption: undefined, createMode: "progressive" }), { path: context.pmPath }),
+      ).rejects.toMatchObject({ context: { code: "missing_required_option" } });
       const refusal = await runCreate(
         baseCreateOptions({
           type: "Asset",
@@ -4170,23 +4181,23 @@ describe("create command helper coverage", () => {
 
   it("lets an explicit unset override the template default for that field (pm-gh1655)", () => {
     const template = { parent: "pm-template-parent", sprint: "s1", release: "r1" };
-    expect(_testOnlyCreateCommand.mergeCreateOptionsWithTemplate(template, { title: "x", unset: ["parent"] } as never))
+    expect(mergeTemplateOptions(template, { title: "x", unset: ["parent"] } as never))
       .toEqual({ title: "x", sprint: "s1", release: "r1", unset: ["parent"] });
     // Tokens resolve exactly as the unset parser resolves them: an unresolvable whole entry splits on commas.
-    expect(_testOnlyCreateCommand.mergeCreateOptionsWithTemplate(template, { title: "x", unset: ["parent,release"] } as never))
+    expect(mergeTemplateOptions(template, { title: "x", unset: ["parent,release"] } as never))
       .toEqual({ title: "x", sprint: "s1", unset: ["parent,release"] });
-    expect(_testOnlyCreateCommand.mergeCreateOptionsWithTemplate(template, { title: "x", parent: "pm-explicit", unset: ["parent"] } as never))
+    expect(mergeTemplateOptions(template, { title: "x", parent: "pm-explicit", unset: ["parent"] } as never))
       .toMatchObject({ parent: "pm-explicit", sprint: "s1" });
-    expect(_testOnlyCreateCommand.mergeCreateOptionsWithTemplate(template, { title: "x" } as never)).toMatchObject({ parent: "pm-template-parent" });
+    expect(mergeTemplateOptions(template, { title: "x" } as never)).toMatchObject({ parent: "pm-template-parent" });
     // rank writes the same field as order, so clearing order drops a template rank too, unless the caller passed one.
-    expect(_testOnlyCreateCommand.mergeCreateOptionsWithTemplate({ rank: "3", sprint: "s1" }, { title: "x", unset: ["order"] } as never))
+    expect(mergeTemplateOptions({ rank: "3", sprint: "s1" }, { title: "x", unset: ["order"] } as never))
       .toEqual({ title: "x", sprint: "s1", unset: ["order"] });
-    expect(_testOnlyCreateCommand.mergeCreateOptionsWithTemplate({ rank: "3" }, { title: "x", rank: "4", unset: ["order"] } as never))
+    expect(mergeTemplateOptions({ rank: "3" }, { title: "x", rank: "4", unset: ["order"] } as never))
       .toMatchObject({ rank: "4" });
     // addTags extends tags, so clearing tags drops template addTags; a caller's own addTags stays for the conflict refusal.
-    expect(_testOnlyCreateCommand.mergeCreateOptionsWithTemplate({ tags: "a", addTags: ["b"], sprint: "s1" }, { title: "x", unset: ["tags"] } as never))
+    expect(mergeTemplateOptions({ tags: "a", addTags: ["b"], sprint: "s1" }, { title: "x", unset: ["tags"] } as never))
       .toEqual({ title: "x", sprint: "s1", unset: ["tags"] });
-    expect(_testOnlyCreateCommand.mergeCreateOptionsWithTemplate({ addTags: ["b"] }, { title: "x", addTags: ["c"], unset: ["tags"] } as never))
+    expect(mergeTemplateOptions({ addTags: ["b"] }, { title: "x", addTags: ["c"], unset: ["tags"] } as never))
       .toMatchObject({ addTags: ["c"] });
   });
 
@@ -4196,7 +4207,7 @@ describe("create command helper coverage", () => {
         "  Templates   SHOW ",
       ),
     ).toBe("templates show");
-    const merged = _testOnlyCreateCommand.mergeCreateOptionsWithTemplate(
+    const merged = mergeTemplateOptions(
       {
         title: "template title",
         tags: ["template"],

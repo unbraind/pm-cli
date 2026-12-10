@@ -1,0 +1,30 @@
+id: pm-me59e6
+title: "A template's value for a schema field under one option name beats the caller's value under another, because the field reader takes the first name present"
+description: "create's schema-field reader (readRuntimeFieldOptionValue) reads a field's value from the first of its option names present on the merged options: the key's camelCase, then the flag's, then each alias. The template merge copies template options under the caller's field by field by option name, so a template value stored under the key (acmeRef) survives next to the caller's value under the flag (sourceId) and is read first: pm create --template with-ref --source-id S-1 stores acme_ref S-0 from the template. Reproduced on main 717e1f592 and on the 2026.12.9 build path. Found by CodeRabbit on PR #1844; that PR keeps a template's clear when the template also holds a rival value (so create refuses the conflict instead of storing the wrong value) but leaves this precedence bug, because a naive fix (drop the template's values under a field's other names) collides with two other readers of the same template keys, as Codex showed on the same PR."
+type: Issue
+status: open
+priority: 2
+tags[4]: create,precedence,schema-fields,templates
+created_at: "2026-12-10T01:30:20.313Z"
+updated_at: "2026-12-10T09:14:40.459Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "A caller value for a schema field under any of its option names (key, flag, alias) is the value create stores when the selected template holds a value for the same field under another name; a template key that a custom type option also reads (a type option region and a schema field keyed region under --project-region) keeps its type-option default; names an Object.prototype member resolves (toString for a field keyed to_string) never count as caller-set (own-property check, as readRuntimeFieldOptionValue does); a name a core create option also reads is never pruned for a schema field; regression spec drives CLI and SDK creates and checks the stored value."
+parent: pm-mpbb
+risk: medium
+confidence: medium
+severity: medium
+repro_steps: "pm schema add-field acme_ref --type string --cli-flag source-id; pm install templates --project; store a template whose options are {acmeRef: S-0}; pm create --type Task --title T --create-mode progressive --template with-ref --source-id S-1; the item stores acme_ref S-0."
+expected_result: "The caller's --source-id S-1 wins: acme_ref S-1."
+actual_result: acme_ref S-0 from the template.
+component: sdk/lifecycle/create-template-merge
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-t4m959,discovered_from,"2026-12-10T01:30:20.313Z","harness:claude-code","cli:create:dep",detected
+comments[6]{created_at,author,text}:
+  "2026-12-10T02:07:42.794Z","harness:claude-code","Scope addition from PR #1844: the reverse direction belongs here too. An explicit --unset of a schema field drops only the template's value under the field's own key, so a template value under its flag key survives and create refuses 'Cannot combine --unset <field> with its value flag'. Pruning by the field's other names was tried and reverted in PR #1844 because custom type options read template keys under the same names; the fix needs to know which template keys are type options before pruning."
+  "2026-12-10T03:41:23.366Z","harness:claude-code","Scope addition from PR #1844 seventh Codex pass: a template key can be both a required custom type option and a schema field's input name (dueOn as a type option and as the flag key of a schema field storing deadline). The merge's rival and contested checks read it as a deadline value, and a --defer deadline drops it through deferredTemplateOverrideKeys, deleting the type-option default. The fix needs the type-option key set resolved before conflict checks or pruning."
+  "2026-12-10T04:33:47.207Z","harness:claude-code","Scope addition from PR #1844 ninth Codex pass: an empty addTags list (SDK addTags: [] or a template's addTags: []) counts as a value that settles or contests a tags clear; resolveCreateTags treats it as a no-op, so precedence should use the same nonempty-list check."
+  "2026-12-10T05:44:21.219Z","harness:claude-code","Scope addition from PR #1844 eleventh Codex pass: the override direction collides too. A custom type option keyed handoff that shares its key with a create schema field storing parent lets an explicit handoff value drop the template's unset parent (the merge counts it as a parent writer), while type selection moves handoff into type_options before the schema field reads it; with inheritFocus the item silently gets a parent the template suppressed. The fix needs the selected type's option keys before the merge decides which template clears an explicit value settles."
+  "2026-12-10T08:50:05.786Z","harness:claude-code","Scope update from PR #1844: the override direction of the type-option collision is fixed there. A template clear that only values consumed as custom type options overrode is restored after type selection. What remains here is the namespace itself: a template or caller key can still mean a type option and a schema-field input at once, and empty addTags still counts as a template value."
+  "2026-12-10T09:14:40.458Z","harness:claude-code","From PR #1844 nineteenth Codex pass: a template that clears deadline and supplies ref, where the selected type consumes ref as a type option and a schema field reading ref stores deadline, is reported as contested, which withholds a working progressive retry. PR #1844 withholds the deferral in this collision; telling type-option defaults apart from field writers in the merge belongs here."
+body: ""

@@ -67,6 +67,8 @@ const LIFECYCLE_EMITTING_COMMAND_BY_MODULE = new Map([
   ["create-deferrals", "create"],
   // pm-gh1838: the strict-create cleared-scalar refusal is emitted for the create command.
   ["strict-create-clear-refusal", "create"],
+  // pm-24v8le: create's missing-option refusal, moved out of create.ts, is emitted for the create command.
+  ["create-missing-option-refusal", "create"],
 ]);
 
 const GENERATED_CATALOG_PART_COUNT = 2;

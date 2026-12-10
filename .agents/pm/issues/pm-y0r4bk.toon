@@ -1,0 +1,21 @@
+id: pm-y0r4bk
+title: Strict create's cleared-value retry is withheld when the clear is spelled with a create registration alias the type-policy key map does not know
+description: "The CLI retry owner for strict_required_scalar_cleared (cli/runtime/strict-create-clear-retry.ts) finds each visible clear through canonicalizeCommandOptionKey('create', spelling), which reads the type-policy option key map. A create option reachable through a registration alias that map does not list is therefore not recognised as the cleared option's token: the scanner finds fewer clears than the refusal names and withholds the suggested retry. The refusal's next steps are still correct, so this is a missing convenience rather than a wrong route. Found by the final Codex review of PR #1841 (declined there as a repeat, because withholding is safe)."
+type: Issue
+status: open
+priority: 4
+tags[4]: agent-ux,cli,refusal-recovery,strict-preset
+created_at: "2026-12-09T22:24:14.460Z"
+updated_at: "2026-12-09T22:24:14.460Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: A strict create that clears a required scalar through any create alias spelling the parser accepts gets the same in-place suggested_retry as the primary spelling; the scanner resolves spellings from the same invocation contracts the parser registers; an alias that maps to no create option still withholds the retry.
+parent: pm-mpbb
+risk: low
+confidence: medium
+severity: low
+expected_result: A cleared required scalar spelled with a create alias gets an in-place retry.
+actual_result: The retry is withheld because the alias is not in the type-policy key map.
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1838,discovered_from,"2026-12-09T22:24:14.460Z","harness:claude-code","cli:create:dep",detected
+body: ""
