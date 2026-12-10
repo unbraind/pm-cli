@@ -181,6 +181,8 @@ describe("template unset precedence (pm-t4m959)", () => {
     });
     // A comma list splits into fields; rank writes order and addTags extends tags, so either settles that field.
     expect(merge({ unset: "deadline,order,tags" }, { rank: "2", addTags: ["x"] })).toMatchObject({ options: { rank: "2", addTags: ["x"], unset: ["deadline"] }, templateClearedOptionKeys: new Set(["deadline"]) });
+    // An author, which SDK clients fill in by default, never overrides a template's clear of the author.
+    expect(merge({ unset: ["author"] }, { author: "importer" })).toMatchObject({ options: { unset: ["author"], author: "importer" }, templateClearedOptionKeys: new Set(["author"]) });
     // The deferral list in effect is the template's only while the caller passes none.
     expect(merge({ defer: ["assignee"] }, { title: "x" }).templateSuppliesDeferList).toBe(true);
     expect(merge({ defer: ["assignee"] }, { defer: [] }).templateSuppliesDeferList).toBe(false);

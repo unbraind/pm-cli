@@ -118,7 +118,9 @@ function overrideTemplateUnsets(
   const entries = explicitOptions.unset === undefined ? unsetEntries(merged.unset, registry) : undefined;
   if (entries === undefined) return { cleared: new Set(), contested: new Set() };
   const settled = new Set([
-    ...Object.entries(explicitOptions).flatMap(([key, value]) => (value === undefined ? [] : [key])),
+    // `author` is the caller's identity, which SDK clients fill in by default, not a template field the request chose: it never
+    // overrides a template's clear, so create keeps refusing that combination instead of storing an author the template clears.
+    ...Object.entries(explicitOptions).flatMap(([key, value]) => (value === undefined || key === "author" ? [] : [key])),
     ...deferredTemplateOverrideKeys(explicitOptions.defer, registry?.definitions),
   ]);
   const resolved = entries.map((entry) => ({ entry, field: resolveCreateUnsetEntry(entry, registry) }));

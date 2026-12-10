@@ -1,0 +1,21 @@
+id: pm-u3f7di
+title: "An SDK client's default author makes every create with a template that clears author fail, though the caller never asked for an author on the item"
+description: "PmClient spreads its author default into each action's options, so runCreate sees options.author even when the request names none. A template with unset: [author] then meets 'Cannot combine --unset author with --author' on every SDK create through that client (main behaves this way; PR #1844 restored it after a branch build briefly let the default override the clear and stored the client author on the item). The client default identifies who runs the mutation and belongs in history attribution; only an author the request itself states should count as a value for the item's author field."
+type: Issue
+status: open
+priority: 3
+tags[4]: author,create,sdk,templates
+created_at: "2026-12-10T04:05:19.732Z"
+updated_at: "2026-12-10T04:05:19.732Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "A PmClient with an author default creates through a template that clears author: the item stores no author, history attributes the change to the client author, and an author the request states explicitly still refuses with the unset/value conflict; CLI behaviour is unchanged; spec covers SDK and CLI."
+parent: pm-mpbb
+risk: low
+confidence: medium
+severity: low
+expected_result: The client author default attributes history without overriding or conflicting with a template's author clear.
+actual_result: Every SDK create through a client with an author default fails 'Cannot combine --unset author with --author' when the template clears author.
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-t4m959,discovered_from,"2026-12-10T04:05:19.732Z","harness:claude-code","cli:create:dep",detected
+body: ""
