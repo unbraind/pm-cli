@@ -115,7 +115,7 @@ import {
   isLegacyNoneToken,
 } from "./legacy-none-tokens.js";
 import { strictRequiredScalarClearRefusal } from "./strict-create-clear-refusal.js";
-import { readCreateWorkflowFieldRequirement, strictCreateRouteContext, withSchemaFieldReaders, type StrictCreateRouteContext, type StrictCreateTemplateClears } from "./strict-create-routes.js";
+import { readCreateDeferralAdmission, readCreateWorkflowFieldRequirement, strictCreateRouteContext, withSchemaFieldReaders, type StrictCreateRouteContext, type StrictCreateTemplateClears } from "./strict-create-routes.js";
 import { assertNoMissingRequiredCreateOptions, CLEAR_FLAG_BY_REQUIRED_CREATE_FLAG, missingCreateOptionFlags } from "./create-missing-option-refusal.js";
 import { DEFERRABLE_ITEM_FIELDS } from "../../core/item/deferred-fields.js";
 import { mergeCreateOptionsWithTemplate, resolveCreateUnsetFields } from "./create-template-merge.js";
@@ -2596,6 +2596,8 @@ function buildCreateRouteContext(params: {
   statusRegistry: RuntimeStatusRegistry;
   template: CreateTemplateProvenance | undefined;
   deferredFields: readonly string[];
+  /** The author the create writes as, whom field-writer declarations judge. */
+  author: string;
   /** The fields the request's unset entries clear. */
   unsetFields: ReadonlyArray<{ optionKey: string; metadataKey: string }>;
 }): StrictCreateRouteContext {
@@ -2622,6 +2624,8 @@ function buildCreateRouteContext(params: {
         [...optionKeys, ...DEFERRABLE_ITEM_FIELDS.filter((entry) => params.deferredFields.includes(entry.field)).map((entry) => entry.option)],
         params.runtimeFields,
       ),
+    deferralAdmitted: (optionKeys) =>
+      readCreateDeferralAdmission(params.pmRoot, { type, status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys, params.runtimeFields) }, params.author),
     template,
     ...(params.deferredFields.length === 0
       ? {}
@@ -2712,6 +2716,7 @@ export async function runCreate(
     statusRegistry,
     template: typeSelection.template,
     deferredFields: deferrals.fields.map((entry) => entry.field),
+    author,
     unsetFields: resolveCreateUnsetFields(resolvedOptions.unset, runtimeFieldRegistry),
   });
   const missingRequiredCreateOptions = await requireCreateOptionByType(typeDefinition, resolvedOptions, createMode, clearOptionKeys, author, deferrals.optionKeys, audience, routeContext);

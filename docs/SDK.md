@@ -1395,7 +1395,11 @@ policy still demands of the create, judged by the stored field (`tests` for
 `workflow.open_status` included) unless `blockedBy`, a refusal asking for
 `status` or `blockedBy`, or a schema field storing `status` leaves it
 undecided. A create schema field storing `type` leaves the stored type
-unknown, so both routes are withheld (pm-pmozlf). A clear inherited from the selected `template` is named as the
+unknown, so both routes are withheld (pm-pmozlf). No deferral is offered when
+the create may not write one: an enforced `field_writers` declaration that
+reserves `deferred_fields` to other authors, or a project runtime pin that
+cannot refuse the deferral's item format. Beside a `defer` list already in
+effect, progressive mode is withheld too. A clear inherited from the selected `template` is named as the
 template's; a value or `defer` in the request overrides it, a schema field's
 value under any of its option names included, unless the template also holds
 its own value for that field, under another name or through a schema field

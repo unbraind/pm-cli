@@ -12,7 +12,10 @@
  *   policy still requires the option, and the refusal names nothing that
  *   progressive mode never relaxes (a required schema-field flag or type option);
  * - a deferral, for a deferrable field that no schema field the deferral cannot
- *   exempt holds and no enforced workflow policy requires.
+ *   exempt holds and no enforced workflow policy requires, when the create may
+ *   write a deferral at all: no enforced field-writer declaration reserves
+ *   `deferred_fields` to other authors, and the project's pinned pm runtimes
+ *   can refuse the item format a deferral needs.
  *
  * An omitted route is safe; an offered route that then fails is the defect.
  * Workflow policies are read only when a refusal is built, never on the
@@ -20,6 +23,9 @@
  * refuse.
  */
 import { DEFERRABLE_ITEM_FIELDS } from "../../core/item/deferred-fields.js";
+import { DEFERRED_FIELDS_ITEM_FORMAT_VERSION } from "../../core/item/item-format-version.js";
+import { resolveWorkspaceRoot } from "../../core/store/paths.js";
+import { assertProjectRuntimeFormatGuard } from "../environment/project-runtime-compatibility.js";
 import { mutationOptionLabel, type MutationInputAudience } from "../../core/item/literal-mutation-input.js";
 import type { WorkflowPolicy, WorkflowPolicyDocument } from "../../core/policy/workflow-policy.js";
 import { readWorkflowPolicies } from "../../core/policy/workflow-policy-store.js";
@@ -73,6 +79,33 @@ export async function readCreateWorkflowFieldRequirement(pmRoot: string, probe: 
     return workflowRequiredCreateFields(await readWorkflowPolicies(pmRoot), probe);
   } catch {
     return "unreadable";
+  }
+}
+
+/**
+ * True when an enforced `field_writers` declaration that may apply to the
+ * create keeps the author from writing `deferred_fields`, which every deferral
+ * writes. A dotted path names its top-level field, as for `require_fields`.
+ */
+export function workflowRefusesDeferral(document: WorkflowPolicyDocument, probe: CreateWorkflowProbe, author: string): boolean {
+  return document.enforcement === "refuse" && document.policies.some((policy) =>
+    policy.rule.kind === "field_writers" && policy.effect === "refuse" && policyMayApplyToCreate(policy, probe) &&
+    policy.rule.fields.some((field) => field.split(".", 1)[0] === "deferred_fields") && !policy.rule.authors.includes(author));
+}
+
+/**
+ * Whether the create may write a deferral at all: the author may write
+ * `deferred_fields` under the workspace workflow policies, and the project's
+ * pinned pm runtimes can refuse the item format a deferral needs. A registry
+ * or pin that cannot be read withholds the deferral.
+ */
+export async function readCreateDeferralAdmission(pmRoot: string, probe: CreateWorkflowProbe, author: string): Promise<boolean> {
+  try {
+    if (workflowRefusesDeferral(await readWorkflowPolicies(pmRoot), probe, author)) return false;
+    assertProjectRuntimeFormatGuard(resolveWorkspaceRoot(pmRoot), DEFERRED_FIELDS_ITEM_FORMAT_VERSION);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -212,6 +245,8 @@ export function strictCreateRouteContext(params: {
   runtime: (optionKeys: readonly string[]) => RuntimeClearConstraints;
   /** Read the workflow requirement for a refusal naming these options. */
   workflow: (optionKeys: readonly string[]) => Promise<CreateWorkflowFieldRequirement>;
+  /** Whether the create may write a deferral at all (see readCreateDeferralAdmission); omitted, it may. */
+  deferralAdmitted?: (optionKeys: readonly string[]) => Promise<boolean>;
   template?: StrictCreateTemplateClears;
   /** The deferral list already in effect for the create. */
   existingDeferral?: ExistingCreateDeferral;
@@ -221,6 +256,10 @@ export function strictCreateRouteContext(params: {
       const workflow = await params.workflow(optionKeys);
       const routes = resolveStrictCreateRoutes({ optionKeys, progressiveRequired: params.progressiveRequired(), runtime: params.runtime(optionKeys), workflow, alsoRequiredInEveryMode });
       const existing = params.existingDeferral;
+      // A create that may not write a deferral gets no deferral step, and every retry keeping its own deferral list fails too.
+      if ((routes.deferFields.length > 0 || existing !== undefined) && params.deferralAdmitted !== undefined && !(await params.deferralAdmitted(optionKeys))) {
+        return { progressiveRelaxes: routes.progressiveRelaxes && existing === undefined, deferFields: [] };
+      }
       if (existing === undefined) return routes;
       // A deferral step repeats the list in effect, so it is offered only when every field it repeats may stay deferred.
       const repeated = DEFERRABLE_ITEM_FIELDS.filter((entry) => existing.fields.includes(entry.field)).map((entry) => entry.option);

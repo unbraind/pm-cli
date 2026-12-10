@@ -18,12 +18,14 @@ import { assertNoMissingRequiredCreateOptions } from "../../../../src/sdk/lifecy
 import { strictRequiredScalarClearRefusal } from "../../../../src/sdk/lifecycle/strict-create-clear-refusal.js";
 import {
   createOptionStoredField,
+  readCreateDeferralAdmission,
   readCreateWorkflowFieldRequirement,
   resolveStrictCreateRoutes,
   strictCreateDeferralStep,
   strictCreateProgressiveStep,
   strictCreateRouteContext,
   withSchemaFieldReaders,
+  workflowRefusesDeferral,
   workflowRequiredCreateFields,
 } from "../../../../src/sdk/lifecycle/strict-create-routes.js";
 import type { WorkflowPolicy } from "../../../../src/core/policy/workflow-policy.js";
@@ -145,6 +147,47 @@ describe("strict create route admission", () => {
     // The repeated assignee deferral would be refused, so no deferral step is offered at all.
     await expect(context(new Set(["assignee"])).routes(["deadline"])).resolves.toEqual({ progressiveRelaxes: true, deferFields: [] });
     await expect(context(new Set(), new Set(["assignee"])).routes(["deadline"])).resolves.toEqual({ progressiveRelaxes: true, deferFields: [] });
+  });
+
+  it("reads whether a field-writer declaration keeps the author from writing a deferral", () => {
+    const probe = { type: "Issue", status: "open" };
+    const writers = (fields: string[], overrides: Partial<WorkflowPolicy> = {}) => policy({ id: "writers", rule: { kind: "field_writers", fields, authors: ["lead"] }, ...overrides });
+    expect(workflowRefusesDeferral(documentOf([writers(["deferred_fields"])]), probe, "importer")).toBe(true);
+    expect(workflowRefusesDeferral(documentOf([writers(["deferred_fields.0.reason"])]), probe, "importer")).toBe(true);
+    expect(workflowRefusesDeferral(documentOf([writers(["deferred_fields"])]), probe, "lead")).toBe(false);
+    expect(workflowRefusesDeferral(documentOf([writers(["deadline"])]), probe, "importer")).toBe(false);
+    expect(workflowRefusesDeferral(documentOf([writers(["deferred_fields"], { effect: "warn" })]), probe, "importer")).toBe(false);
+    expect(workflowRefusesDeferral(documentOf([writers(["deferred_fields"], { subject: { types: ["Task"] } })]), probe, "importer")).toBe(false);
+    expect(workflowRefusesDeferral(documentOf([writers(["deferred_fields"])], "advise"), probe, "importer")).toBe(false);
+    expect(workflowRefusesDeferral(documentOf([policy()]), probe, "importer")).toBe(false);
+  });
+
+  it("admits a deferral only when the author may write one and the project's runtime pins can refuse its format", async () => {
+    await withTempPmPath(async (context) => {
+      const probe = { type: "Issue", status: "open" };
+      await expect(readCreateDeferralAdmission(context.pmPath, probe, "importer")).resolves.toBe(true);
+      await writeFile(path.join(path.dirname(path.dirname(context.pmPath)), "package.json"), JSON.stringify({ name: "p", private: true, devDependencies: { "@unbrained/pm-cli": "2026.10.9" } }));
+      await expect(readCreateDeferralAdmission(context.pmPath, probe, "importer")).resolves.toBe(false);
+      await writeFile(path.join(path.dirname(path.dirname(context.pmPath)), "package.json"), JSON.stringify({ name: "p", private: true }));
+      await mkdir(path.join(context.pmPath, "schema"), { recursive: true });
+      await writeFile(path.join(context.pmPath, "schema", "policies.json"), "{ not json");
+      await expect(readCreateDeferralAdmission(context.pmPath, probe, "importer")).resolves.toBe(false);
+    });
+  });
+
+  it("withholds the deferral step, and progressive mode beside a deferral list in effect, when the create may not write a deferral", async () => {
+    const context = (admitted: boolean, existing?: { fields: string[] }) =>
+      strictCreateRouteContext({
+        progressiveRequired: () => new Set(),
+        runtime: () => NO_RUNTIME,
+        workflow: async () => new Set(),
+        deferralAdmitted: async () => admitted,
+        ...(existing === undefined ? {} : { existingDeferral: existing }),
+      });
+    await expect(context(true).routes(["deadline"])).resolves.toEqual({ progressiveRelaxes: true, deferFields: ["deadline"] });
+    await expect(context(false).routes(["deadline"])).resolves.toEqual({ progressiveRelaxes: true, deferFields: [] });
+    await expect(context(false).routes(["goal"])).resolves.toEqual({ progressiveRelaxes: true, deferFields: [] });
+    await expect(context(false, { fields: ["assignee"] }).routes(["goal"])).resolves.toEqual({ progressiveRelaxes: false, deferFields: [] });
   });
 
   it("treats an unreadable policy registry as holding every field", async () => {
@@ -586,6 +629,31 @@ describe("strict create refusal routes end to end", () => {
       const repeated = (await client.create({ ...STRICT_BASE, ...unassigned, defer: ["deadline"], deferReason: "Unknown" }).catch((error: unknown) => error)) as { code: string; context: { nextSteps: string[] } };
       expect(repeated.code).toBe("missing_required_option");
       expect(repeated.context.nextSteps.join("\n")).not.toContain("defer:");
+    });
+  });
+
+  it("offers no deferral a field-writer declaration or the project's runtime pin would refuse", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      const steps = async (options: Record<string, unknown>) =>
+        ((await client.create({ ...STRICT_BASE, ...options } as never).catch((error: unknown) => error)) as { code: string; context: { nextSteps: string[] } });
+      expect(context.runCli(["schema", "policy-put", "writers", "--definition", JSON.stringify({ effect: "refuse", rule: { kind: "field_writers", fields: ["deferred_fields"], authors: ["lead"] } }), "--json"]).code).toBe(0);
+      expect(context.runCli(["schema", "policy-mode", "refuse", "--json"]).code).toBe(0);
+      const refused = await steps(KNOWN);
+      expect(refused.code).toBe("missing_required_option");
+      expect(refused.context.nextSteps.join("\n")).not.toContain("defer");
+      expect(refused.context.nextSteps.join("\n")).toContain("progressive");
+      await expect(client.create({ ...STRICT_BASE, ...KNOWN, defer: ["deadline"], deferReason: "Unknown" })).rejects.toMatchObject({ code: "workflow_policy_refused" });
+      // A request already carrying a deferral fails in every mode, so neither route is offered.
+      const { assignee: _assignee, ...unassigned } = KNOWN;
+      const repeated = await steps({ ...unassigned, defer: ["assignee"], deferReason: "Unknown" });
+      expect(repeated.context.nextSteps.join("\n")).not.toMatch(/defer:|progressive/u);
+      expect(context.runCli(["schema", "policy-remove", "writers", "--json"]).code).toBe(0);
+      await writeFile(path.join(path.dirname(path.dirname(context.pmPath)), "package.json"), JSON.stringify({ name: "p", private: true, devDependencies: { "@unbrained/pm-cli": "2026.10.9" } }));
+      const pinned = await steps(KNOWN);
+      expect(pinned.context.nextSteps.join("\n")).not.toContain("defer");
+      await expect(client.create({ ...STRICT_BASE, ...KNOWN, defer: ["deadline"], deferReason: "Unknown" })).rejects.toMatchObject({ code: "project_runtime_item_format_incompatible" });
+      await expect(client.create({ ...STRICT_BASE, ...KNOWN, createMode: "progressive" })).resolves.toMatchObject({ item: { title: "Imported issue" } });
     });
   });
 
