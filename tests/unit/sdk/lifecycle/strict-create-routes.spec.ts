@@ -233,6 +233,9 @@ describe("template unset precedence (pm-t4m959)", () => {
     expect(mergeWith({ unset: ["deadline"], dueOn: "2026-01-01" }, {}).templateContestedOptionKeys).toEqual(new Set(["deadline"]));
     expect(mergeWith({ unset: ["deadline"], deadline: "none" }, {}).templateContestedOptionKeys).toEqual(new Set());
     expect(mergeWith({ unset: ["deadline"], deadline: "2026-01-01" }, {}).templateContestedOptionKeys).toEqual(new Set());
+    // A companion the template sets meets its unset in every mode too: `addTags` beside `unset tags`, `rank` beside `unset order`.
+    expect(mergeWith({ unset: ["tags"], addTags: ["x"] }, {}).templateContestedOptionKeys).toEqual(new Set(["tags"]));
+    expect(mergeWith({ unset: ["order"], rank: "2" }, {}).templateContestedOptionKeys).toEqual(new Set(["order"]));
     // A value the caller gives through the schema field that stores the cleared field overrides the clear as well.
     expect(mergeWith({ unset: ["deadline"] }, { dueOn: "2026-12-31" })).toMatchObject({ options: { dueOn: "2026-12-31" }, templateClearedOptionKeys: new Set() });
     expect(mergeWith({ unset: ["deadline"] }, { dueOn: "2026-12-31" }).options).not.toHaveProperty("unset");
@@ -499,6 +502,27 @@ describe("strict create refusal routes end to end", () => {
       expect(refused.context.nextSteps.join("\n")).not.toMatch(/defer|progressive/u);
       await expect(client.create({ ...strict, title: "Queued deferral", defer: ["deadline"], deferReason: "Unknown" })).rejects.toMatchObject({ code: "workflow_policy_refused" });
       await expect(client.create({ ...strict, title: "Queued value", deadline: "2026-12-31" })).resolves.toMatchObject({ item: { title: "Queued value" } });
+    });
+  });
+
+  it("withholds a deferral the request's own unset of a schema field storing that field would refuse (pm-24v8le)", async () => {
+    await withTempPmPath(async (context) => {
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "due_on", metadata_key: "deadline", cli_flag: "due-on", type: "string", commands: ["create"] }] }));
+      const steps = (args: string[]) => (runJson(context, args).json.next_steps as string[]).join("\n");
+      // The caller's --unset due-on stays in any retry, and it clears the deadline a deferral would record as unknown.
+      expect(steps(cliStrictCreate("Unset storing field", "--unset", "due-on"))).not.toContain("--defer deadline");
+      expect(runJson(context, cliStrictCreate("Unset storing field deferral", "--unset", "due-on", "--defer", "deadline", "--defer-reason", "Unknown")).json.code).toBe("create_deferral_conflict");
+      // SDK callers get the same withholding in their own vocabulary.
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      const sdkRefusal = (await client.create({ ...STRICT_BASE, ...KNOWN, unset: ["due_on"] } as never).catch((error: unknown) => error)) as { code: string; context: { nextSteps: string[] } };
+      expect(sdkRefusal.code).toBe("missing_required_option");
+      expect(sdkRefusal.context.nextSteps.join("\n")).not.toContain('defer: ["deadline"]');
+
+      // A template's own unset of that field gives way to the deferral, so the step stays offered and following it creates the item.
+      expect(context.runCli(["install", "templates", "--project", "--json"]).code).toBe(0);
+      await runTemplatesSave("no-due", { unset: ["due_on"] }, { path: context.pmPath });
+      expect(steps(cliStrictCreate("Template unset storing field", "--template", "no-due"))).toContain("--defer deadline");
+      expect(runJson(context, cliStrictCreate("Template unset storing field deferral", "--template", "no-due", "--defer", "deadline", "--defer-reason", "Unknown")).code).toBe(0);
     });
   });
 

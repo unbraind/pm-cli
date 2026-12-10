@@ -117,7 +117,8 @@ import {
 import { strictRequiredScalarClearRefusal } from "./strict-create-clear-refusal.js";
 import { readCreateWorkflowFieldRequirement, strictCreateRouteContext, type StrictCreateRouteContext, type StrictCreateTemplateClears } from "./strict-create-routes.js";
 import { assertNoMissingRequiredCreateOptions, CLEAR_FLAG_BY_REQUIRED_CREATE_FLAG, missingCreateOptionFlags } from "./create-missing-option-refusal.js";
-import { mergeCreateOptionsWithTemplate } from "./create-template-merge.js";
+import { DEFERRABLE_ITEM_FIELDS } from "../../core/item/deferred-fields.js";
+import { mergeCreateOptionsWithTemplate, resolveCreateUnsetFields } from "./create-template-merge.js";
 import {
   suggestNextLifecycleTransition,
   type LifecycleTransitionSuggestion,
@@ -2595,15 +2596,25 @@ function buildCreateRouteContext(params: {
   statusRegistry: RuntimeStatusRegistry;
   template: CreateTemplateProvenance | undefined;
   deferredFields: readonly string[];
+  /** The fields the request's unset entries clear. */
+  unsetFields: ReadonlyArray<{ optionKey: string; metadataKey: string }>;
 }): StrictCreateRouteContext {
   const { typeDefinition, options, template } = params;
   const type = typeDefinition.name;
+  // A deferral conflicts with an unset of the same stored field. A template's unset gives way to the deferral; the caller's own
+  // stays in the retry unless it is the clear the refusal replaces, so a field it clears cannot be deferred.
+  const keptUnsets = params.unsetFields.filter((field) => template?.clearedOptionKeys.has(field.optionKey) !== true);
+  const unsetHeld = (optionKeys: readonly string[]): string[] =>
+    DEFERRABLE_ITEM_FIELDS.filter((entry) => keptUnsets.some((field) => field.metadataKey === entry.field && !optionKeys.includes(field.optionKey))).map((entry) => entry.option);
   if (params.runtimeFields.some((field) => field.metadata_key === "type" && field.commands.includes("create"))) {
     return { routes: async () => ({ progressiveRelaxes: false, deferFields: [] }), template };
   }
   return strictCreateRouteContext({
     progressiveRequired: () => new Set(resolveCommandOptionPolicyState(typeDefinition, "create", buildRequiredCreateOptions(typeDefinition, "progressive")).required),
-    runtime: (optionKeys) => resolveRuntimeClearConstraints(optionKeys, params.runtimeFields, type, options as Record<string, unknown>),
+    runtime: (optionKeys) => {
+      const constraints = resolveRuntimeClearConstraints(optionKeys, params.runtimeFields, type, options as Record<string, unknown>);
+      return { ...constraints, undeferrable: new Set([...constraints.undeferrable, ...unsetHeld(optionKeys)]) };
+    },
     workflow: (optionKeys) => readCreateWorkflowFieldRequirement(params.pmRoot, { type, status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys, params.runtimeFields) }),
     template,
     ...(params.deferredFields.length === 0
@@ -2695,6 +2706,7 @@ export async function runCreate(
     statusRegistry,
     template: typeSelection.template,
     deferredFields: deferrals.fields.map((entry) => entry.field),
+    unsetFields: resolveCreateUnsetFields(resolvedOptions.unset, runtimeFieldRegistry),
   });
   const missingRequiredCreateOptions = await requireCreateOptionByType(typeDefinition, resolvedOptions, createMode, clearOptionKeys, author, deferrals.optionKeys, audience, routeContext);
   const missingRequiredCreateFlags = missingCreateOptionFlags(missingRequiredCreateOptions);

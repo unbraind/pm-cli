@@ -1400,7 +1400,7 @@ template's; a value or `defer` in the request overrides it, a schema field's
 value under any of its option names included, unless the template also holds
 its own value for that field, under another name or through a schema field
 that stores it. A template that sets the cleared field through a schema field
-storing it conflicts with itself, so the refusal offers only a deferral that
+storing it, or through a companion (`addTags`, `rank`), conflicts with itself, so the refusal offers only a deferral that
 covers the field and says to correct the template (pm-t4m959).
 `PmCreateActionOptions`,
 `PmUpdateActionOptions`, `CreateOperationOptions` and `UpdateOperationOptions`

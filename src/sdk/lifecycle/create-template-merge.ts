@@ -44,7 +44,7 @@ export interface CreateTemplateMerge<T> {
   options: T;
   /** Option keys the template's own unset list still clears after the caller's overrides. */
   templateClearedOptionKeys: ReadonlySet<string>;
-  /** Of those, the keys whose field the template also sets through a schema field that stores it: no value given with the template overrides such a clear. */
+  /** Of those, the keys whose field the template also sets through a companion option or a schema field that stores it: no value given with the template overrides such a clear. */
   templateContestedOptionKeys: ReadonlySet<string>;
   /** True when the deferral list in effect is the template's: the caller passed none of their own. */
   templateSuppliesDeferList: boolean;
@@ -132,9 +132,9 @@ function overrideTemplateUnsets(
   const fields = kept.flatMap(({ field }) => (field === undefined ? [] : [field]));
   return {
     cleared: new Set(fields.map((field) => field.optionKey)),
-    // The template's own value for a schema field storing the cleared field meets that unset whatever the caller adds; a value
-    // under the field's own name does not, because the caller's value replaces it (and CLI `none` there is itself a clear).
-    contested: new Set(fields.filter((field) => holdsAny(templateOptions, storingFieldKeys(field, registry))).map((field) => field.optionKey)),
+    // The template's own value under a companion (`addTags`, `rank`) or a schema field storing the cleared field meets that unset
+    // whatever the caller adds. A value under the field's own name does not: the caller's value replaces it (and CLI `none` is a clear).
+    contested: new Set(fields.filter((field) => holdsAny(templateOptions, [...withWrittenCompanions([field.optionKey]).slice(1), ...storingFieldKeys(field, registry)])).map((field) => field.optionKey)),
   };
 }
 
@@ -155,6 +155,14 @@ function dropTemplateDefaultsForExplicitUnsets(merged: Record<string, unknown>, 
   for (const key of keys) {
     if (Reflect.get(explicitOptions, key) === undefined) Reflect.deleteProperty(merged, key);
   }
+}
+
+/** The field each of a request's unset entries clears, resolved as create resolves it; the unset parse has already refused any entry no field resolves. */
+export function resolveCreateUnsetFields(unset: unknown, registry: RuntimeFieldRegistry): Array<{ optionKey: string; metadataKey: string }> {
+  return (unsetEntries(unset, registry) ?? []).map((entry) => {
+    const field = resolveCreateUnsetEntry(entry, registry)!;
+    return { optionKey: field.optionKey, metadataKey: field.metadataKey };
+  });
 }
 
 /** Merge template options under the caller's explicit options, field by field in both directions. */
