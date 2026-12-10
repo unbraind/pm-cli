@@ -125,9 +125,7 @@ function overrideTemplateUnsets(
   const entries = explicitOptions.unset === undefined ? unsetEntries(merged.unset, registry) : undefined;
   if (entries === undefined) return { cleared: new Set(), contested: new Set() };
   const settled = new Set([
-    // `author` is the caller's identity, which SDK clients fill in by default, not a template field the request chose: it never
-    // overrides a template's clear, so create keeps refusing that combination instead of storing an author the template clears.
-    ...Object.entries(explicitOptions).flatMap(([key, value]) => (value === undefined || key === "author" ? [] : [key])),
+    ...Object.entries(explicitOptions).flatMap(([key, value]) => (value === undefined ? [] : [key])),
     ...deferredTemplateOverrideKeys(explicitOptions.defer, registry?.definitions),
   ]);
   const resolved = entries.map((entry) => ({ entry, field: resolveCreateUnsetEntry(entry, registry) }));
@@ -135,7 +133,9 @@ function overrideTemplateUnsets(
   // could replace the caller's, so such a clear stays and create refuses the conflict.
   const templateRival = (field: ResolvedUnsetEntry): boolean => holdsAny(merged, fieldWriters(field, registry).filter((key) => !settled.has(key)));
   // A value the caller gives through any option that writes the field, a schema field storing it included, overrides the clear.
-  const kept = resolved.filter(({ field }) => field === undefined || !fieldWriters(field, registry).some((key) => settled.has(key)) || templateRival(field));
+  // The author is the caller's identity, which SDK clients fill in by default, not a template field the request chose: no value,
+  // under `author` or a schema field storing it, overrides a template's clear of it, so create keeps refusing that combination.
+  const kept = resolved.filter(({ field }) => field === undefined || field.metadataKey === "author" || !fieldWriters(field, registry).some((key) => settled.has(key)) || templateRival(field));
   if (kept.length === 0) Reflect.deleteProperty(merged, "unset");
   else if (kept.length < resolved.length) merged.unset = kept.map(({ entry }) => entry);
   const fields = kept.flatMap(({ field }) => (field === undefined ? [] : [field]));
@@ -143,10 +143,10 @@ function overrideTemplateUnsets(
     cleared: new Set(fields.map((field) => field.optionKey)),
     // The template's own value under a companion (`addTags`, `rank`) or a schema field storing the cleared field meets that unset
     // whatever the caller adds. A value under the field's own name does not: the caller's value replaces it (and CLI `none` is a clear).
-    // No value overrides a clear of the author either (see settled above).
+    // No value overrides a clear of the author either (see kept above).
     contested: new Set(
       fields
-        .filter((field) => field.optionKey === "author" || holdsAny(templateOptions, [...withWrittenCompanions([field.optionKey]).slice(1), ...storingFieldKeys(field, registry)]))
+        .filter((field) => field.metadataKey === "author" || holdsAny(templateOptions, [...withWrittenCompanions([field.optionKey]).slice(1), ...storingFieldKeys(field, registry)]))
         .map((field) => field.optionKey),
     ),
   };

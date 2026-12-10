@@ -199,6 +199,12 @@ describe("template unset precedence (pm-t4m959)", () => {
       templateClearedOptionKeys: new Set(["author"]),
       templateContestedOptionKeys: new Set(["author"]),
     });
+    // Nor does a schema field that stores the author.
+    const imported = resolveRuntimeFieldRegistry({ fields: [{ key: "imported_author", metadata_key: "author", cli_flag: "imported-author", type: "string" }] } as never);
+    expect(mergeCreateOptionsWithTemplate({ unset: ["author"] }, { importedAuthor: "someone" } as { unset?: string[] }, imported)).toMatchObject({
+      options: { unset: ["author"], importedAuthor: "someone" },
+      templateClearedOptionKeys: new Set(["author"]),
+    });
     // The deferral list in effect is the template's only while the caller passes none.
     expect(merge({ defer: ["assignee"] }, { title: "x" }).templateSuppliesDeferList).toBe(true);
     expect(merge({ defer: ["assignee"] }, { defer: [] }).templateSuppliesDeferList).toBe(false);
