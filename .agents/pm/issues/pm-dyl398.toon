@@ -1,0 +1,22 @@
+id: pm-dyl398
+title: "pnpm changelog:pm and its check silently trust local release tags, so a clone missing the newest release tag regenerates wrong section membership that only CI rejects"
+description: "Merging main after the 2026.12.10 release cut into a branch whose clone had not fetched the v2026.12.10 tag: pnpm changelog:pm listed the three released items under both Unreleased and 2026.12.10, and pnpm changelog:pm:check passed locally on that output, because both compute release windows from the same local tag set. CI fetches tags, computes different membership and fails the static gate with changelog drift. Separately, a plain git merge of CHANGELOG.md moved the cut's renamed heading over the branch's Unreleased rows, so branch items appeared under the released version until regenerated from main's file. Found while merging PR #1844; resolved there by fetching the tag and regenerating from main's CHANGELOG.md."
+type: Issue
+status: open
+priority: 2
+tags[4]: changelog,ci,dx,release
+created_at: "2026-12-10T04:53:17.953Z"
+updated_at: "2026-12-10T04:53:17.953Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "pnpm changelog:pm and changelog:pm:check refuse, with a recovery naming git fetch --tags, when origin carries a release tag newer than any local one (or fetch the release tags themselves); the merge-after-cut path is documented in RELEASING.md; a spec simulates a clone missing the newest tag. Any generator change belongs in the pm-changelog repository."
+parent: pm-mpbb
+risk: low
+confidence: medium
+severity: medium
+expected_result: A local changelog regeneration either matches CI's tag set or refuses with a fetch recovery.
+actual_result: "Without the newest release tag locally, regeneration and its check both pass on output CI rejects as drift."
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-ejdwy6,related,"2026-12-10T04:53:17.953Z","harness:claude-code","cli:create:dep",detected
+  pm-t4m959,discovered_from,"2026-12-10T04:53:17.953Z","harness:claude-code","cli:create:dep",detected
+body: ""
