@@ -1,19 +1,24 @@
 # Changelog
 
-## 2026.12.10 - 2026-12-10
+## Unreleased
 
 ### Fixed
 
 - Strict create's cleared-value refusal does not say when the clear came from the selected template ([pm-t4m959](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-t4m959.toon))
 - Strict create refusals advertise progressive mode and --defer without consulting workflow require_fields policies ([pm-pmozlf](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-pmozlf.toon))
 - Strict create's missing-option refusal never offers --defer for a value that is not known yet, unlike the cleared-value refusal ([pm-24v8le](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-24v8le.toon))
-- GH-1842/GH-1843: nightly Windows and macOS red on three create-ownership specs that assume a case-sensitive filesystem ([pm-gh1842](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1842.toon))
-- GH-1838: strict create recovery for an invalid required scalar (--deadline none) names --unset, which its own detail says cannot satisfy the field ([pm-gh1838](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1838.toon))
-- The release cut renders CHANGELOG.md to a staging path, so pm-changelog drops item-less tagged release sections on every cut and the next PR's changelog check puts them back ([pm-ejdwy6](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-ejdwy6.toon))
 
 ### Security
 
 - CodeQL alert 72: shared release runCommand helper reported as a shell command built from environment values because one caller passes cmd.exe /c ([pm-gt7i5t](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gt7i5t.toon))
+
+## 2026.12.10 - 2026-12-10
+
+### Fixed
+
+- GH-1842/GH-1843: nightly Windows and macOS red on three create-ownership specs that assume a case-sensitive filesystem ([pm-gh1842](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1842.toon))
+- GH-1838: strict create recovery for an invalid required scalar (--deadline none) names --unset, which its own detail says cannot satisfy the field ([pm-gh1838](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1838.toon))
+- The release cut renders CHANGELOG.md to a staging path, so pm-changelog drops item-less tagged release sections on every cut and the next PR's changelog check puts them back ([pm-ejdwy6](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-ejdwy6.toon))
 
 ## 2026.12.9 - 2026-12-09
 
