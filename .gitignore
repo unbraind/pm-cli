@@ -3,6 +3,7 @@ node_modules/
 dist/
 coverage/
 .cache/
+.vitest-reports/
 .gemini/
 .codex/
 .env
