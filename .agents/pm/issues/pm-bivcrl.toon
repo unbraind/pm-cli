@@ -6,7 +6,7 @@ status: open
 priority: 3
 tags[4]: create,data-integrity,status,workflow
 created_at: "2026-12-10T02:41:06.244Z"
-updated_at: "2026-12-10T02:41:06.244Z"
+updated_at: "2026-12-10T09:14:38.278Z"
 author: "harness:claude-code"
 estimated_minutes: 45
 acceptance_criteria: "A create without --status stores the canonical status id when workflow.open_status names an alias, exactly as create --status <alias> does; a spec creates through CLI and SDK with open_status todo aliasing queued and reads the stored record; existing items keep their stored value (no migration in this item)."
@@ -18,4 +18,6 @@ expected_result: A defaulted create stores the canonical status id.
 actual_result: A defaulted create stores the alias named by workflow.open_status.
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-pmozlf,discovered_from,"2026-12-10T02:41:06.244Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-10T09:14:38.277Z","harness:claude-code","Another case from the PR #1844 review: a project defining cancelled and canceled as distinct status ids gets cancelled rewritten to canceled, because the first normalizeItemMetadata pass in create maps the legacy alias without the status registry. A workflow policy scoped to the status the caller named is then judged against a different one, and strict-create route admission (which normalizes through the registry) probes the wrong status. The fix is one status normalization, through the registry, for probing and persistence alike."
 body: ""

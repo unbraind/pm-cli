@@ -194,6 +194,7 @@ import {
   SCOPE_VALUES,
 } from "../../types/index.js";
 import type { RuntimeFieldDefinitionResolved } from "../../core/schema/runtime-schema.js";
+import { resolveCandidateOptionKeys } from "../../core/schema/runtime-field-values.js";
 import { applyRegisteredItemFieldDefaultsForWrite } from "../../core/extensions/item-fields.js";
 import { assertIdentityFieldsWithoutUrlCredentials, parseIdentityOption } from "../../core/shared/url-credentials.js";
 
@@ -2619,11 +2620,16 @@ function buildCreateRouteContext(params: {
   if (params.runtimeFields.some((field) => field.metadata_key === "type" && field.commands.includes("create"))) {
     return { routes: async () => ({ progressiveRelaxes: false, deferFields: [] }), template };
   }
+  // A custom type option takes its key before create reads it: one named `defer` or `deferReason` swallows that deferral input,
+  // and one a schema field storing a deferrable field also reads is pruned by that field's deferral.
+  const typeOptionKeys = new Set(typeDefinition.options.map((option) => option.key));
+  const typeOptionHeld = DEFERRABLE_ITEM_FIELDS.filter((entry) => typeOptionKeys.has("defer") || typeOptionKeys.has("deferReason") || params.runtimeFields.some((field) =>
+    field.commands.includes("create") && field.metadata_key === entry.field && resolveCandidateOptionKeys(field).some((key) => typeOptionKeys.has(key)))).map((entry) => entry.option);
   return strictCreateRouteContext({
     progressiveRequired: () => new Set(resolveCommandOptionPolicyState(typeDefinition, "create", buildRequiredCreateOptions(typeDefinition, "progressive")).required),
     runtime: (optionKeys) => {
       const constraints = resolveRuntimeClearConstraints(optionKeys, params.runtimeFields, type, options as Record<string, unknown>);
-      return { ...constraints, undeferrable: new Set([...constraints.undeferrable, ...unsetHeld(optionKeys)]) };
+      return { ...constraints, undeferrable: new Set([...constraints.undeferrable, ...unsetHeld(optionKeys), ...typeOptionHeld]) };
     },
     workflow: async (optionKeys) =>
       withSchemaFieldReaders(

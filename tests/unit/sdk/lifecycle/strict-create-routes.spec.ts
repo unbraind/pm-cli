@@ -191,6 +191,28 @@ describe("strict create route admission", () => {
     });
   });
 
+  it("withholds a deferral whose inputs or value a custom type option takes first", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      const base = { title: "Handoff", type: "Handoff", createMode: "strict", description: "d", status: "open", priority: 2, tags: "t", body: "", message: "m" };
+      const steps = async () => ((await client.create(base as never).catch((error: unknown) => error)) as { code: string; context: { nextSteps: string[] } });
+      const handoff = (options: object[]) => writeItemTypeDefinitions(context.pmPath, [{ name: "Handoff", folder: "handoffs", required_create_fields: ["deadline"], required_create_repeatables: [], options }]);
+      // A type option named like a deferral input swallows it.
+      await handoff([{ key: "defer", values: ["x"] }]);
+      expect((await steps()).context.nextSteps.join("\n")).not.toContain("defer:");
+      await expect(client.create({ ...base, defer: ["deadline"], deferReason: "Unknown" } as never)).rejects.toThrow(/custom type option "defer"/u);
+      await handoff([{ key: "deferReason", values: ["x"] }]);
+      expect((await steps()).context.nextSteps.join("\n")).not.toContain("defer:");
+      // A type option sharing its key with a schema field that stores the deferred field is pruned by that deferral.
+      await handoff([{ key: "ref", values: ["main"] }]);
+      expect((await steps()).context.nextSteps.join("\n")).toContain("defer:");
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "ref", metadata_key: "deadline", type: "string", commands: ["create"] }] }));
+      const refused = await steps();
+      expect(refused.code).toBe("missing_required_option");
+      expect(refused.context.nextSteps.join("\n")).not.toContain("defer:");
+    });
+  });
+
   it("withholds a deferral a create schema field would rewrite", async () => {
     const fields = (...definitions: object[]) => resolveRuntimeFieldRegistry({ fields: definitions } as never).definitions;
     expect(schemaFieldsRefuseDeferral(fields({ key: "audit_deferrals", metadata_key: "deferred_fields", type: "string_array", commands: ["create"] }))).toBe(true);
