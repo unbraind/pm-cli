@@ -188,16 +188,17 @@ export function strictCreateRouteContext(params: {
   existingDeferral?: ExistingCreateDeferral;
 }): StrictCreateRouteContext {
   return {
-    routes: async (optionKeys, alsoRequiredInEveryMode) => ({
-      ...resolveStrictCreateRoutes({
-        optionKeys,
-        progressiveRequired: params.progressiveRequired(),
-        runtime: params.runtime(optionKeys),
-        workflow: await params.workflow(optionKeys),
-        alsoRequiredInEveryMode,
-      }),
-      ...(params.existingDeferral === undefined ? {} : { existingDeferral: params.existingDeferral }),
-    }),
+    routes: async (optionKeys, alsoRequiredInEveryMode) => {
+      const workflow = await params.workflow(optionKeys);
+      const routes = resolveStrictCreateRoutes({ optionKeys, progressiveRequired: params.progressiveRequired(), runtime: params.runtime(optionKeys), workflow, alsoRequiredInEveryMode });
+      const existing = params.existingDeferral;
+      if (existing === undefined) return routes;
+      // A deferral step repeats the list in effect, so it is offered only when every field it repeats may stay deferred.
+      const repeated = DEFERRABLE_ITEM_FIELDS.filter((entry) => existing.fields.includes(entry.field)).map((entry) => entry.option);
+      const runtime = params.runtime(repeated);
+      const repeatable = repeated.every((optionKey) => !runtime.undeferrable.has(optionKey) && !workflowHoldsOption(workflow, optionKey));
+      return repeatable ? { ...routes, existingDeferral: existing } : { ...routes, deferFields: [] };
+    },
     template: params.template,
   };
 }

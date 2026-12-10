@@ -1387,13 +1387,16 @@ deferrable and no schema field the deferral cannot exempt holds it; and
 option to be missing (no explicit type policy or create-required schema field
 keeps it) (pm-gh1838). A strict create that omits a deferrable option gets the
 same typed deferral step, which repeats the fields already deferred (by the
-request or its template) because a new `defer` list replaces them (pm-24v8le). Neither refusal offers a
+request or its template) because a new `defer` list replaces them, and is
+withheld when one of them could not stay deferred (pm-24v8le). Neither refusal offers a
 deferral or progressive mode for a field an enforced `require_fields` workflow
 policy still demands of the create, judged by the stored field (`tests` for
-`test`) and by a destination status that `blockedBy`, or a refusal asking for
-`status` or `blockedBy`, leaves undecided (pm-pmozlf). A clear inherited from the selected `template` is named
+`test`) and by a destination status that `blockedBy`, a refusal asking for
+`status` or `blockedBy`, or a schema field storing `status` leaves undecided
+(pm-pmozlf). A clear inherited from the selected `template` is named
 as the template's; a value or `defer` in the request overrides it, a schema
-field's value under any of its option names included (pm-t4m959).
+field's value under any of its option names included, unless the template also
+holds its own value for that field (pm-t4m959).
 `PmCreateActionOptions`,
 `PmUpdateActionOptions`, `CreateOperationOptions` and `UpdateOperationOptions`
 type the clearable fields as nullable, so `runCreate`/`runUpdate` accept the

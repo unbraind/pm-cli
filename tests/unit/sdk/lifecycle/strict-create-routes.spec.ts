@@ -22,6 +22,7 @@ import {
   resolveStrictCreateRoutes,
   strictCreateDeferralStep,
   strictCreateProgressiveStep,
+  strictCreateRouteContext,
   workflowRequiredCreateFields,
 } from "../../../../src/sdk/lifecycle/strict-create-routes.js";
 import type { WorkflowPolicy } from "../../../../src/core/policy/workflow-policy.js";
@@ -120,6 +121,20 @@ describe("strict create route admission", () => {
     expect(strictCreateProgressiveStep("sdk")).toBe('For staged onboarding, retry with createMode: "progressive".');
   });
 
+  it("withholds a deferral step that would repeat a deferred field a policy or schema field holds", async () => {
+    const context = (workflow: ReadonlySet<string>, undeferrable: ReadonlySet<string> = new Set()) =>
+      strictCreateRouteContext({
+        progressiveRequired: () => new Set(),
+        runtime: () => ({ requiredInEveryMode: new Set(), undeferrable }),
+        workflow: async () => workflow,
+        existingDeferral: { fields: ["assignee"], template: "defers-assignee" },
+      });
+    await expect(context(new Set()).routes(["deadline"])).resolves.toEqual({ progressiveRelaxes: true, deferFields: ["deadline"], existingDeferral: { fields: ["assignee"], template: "defers-assignee" } });
+    // The repeated assignee deferral would be refused, so no deferral step is offered at all.
+    await expect(context(new Set(["assignee"])).routes(["deadline"])).resolves.toEqual({ progressiveRelaxes: true, deferFields: [] });
+    await expect(context(new Set(), new Set(["assignee"])).routes(["deadline"])).resolves.toEqual({ progressiveRelaxes: true, deferFields: [] });
+  });
+
   it("treats an unreadable policy registry as holding every field", async () => {
     await withTempPmPath(async (context) => {
       await expect(readCreateWorkflowFieldRequirement(context.pmPath, { type: "Issue", status: "open" })).resolves.toEqual(new Set());
@@ -174,6 +189,21 @@ describe("template unset precedence (pm-t4m959)", () => {
     expect(mergeWith({ sourceId: "S-0" }, { unset: ["external_ref"], src: "S-2" }).options).toEqual({ unset: ["external_ref"], src: "S-2" });
     // An entry no field resolves is refused by the unset parse, as before.
     expect(() => mergeWith({ sourceId: "S-0" }, { unset: ["bogus"] })).toThrow(/Unsupported --unset field "bogus"/u);
+  });
+
+  it("keeps a template's clear when the template also holds its own value for that schema field", () => {
+    const registry = resolveRuntimeFieldRegistry({ fields: [
+      { key: "external_ref", cli_flag: "source-id", cli_aliases: ["src"], type: "string" },
+      { key: "region", cli_flag: "project-region", type: "string" },
+    ] } as never);
+    const mergeWith = (template: Record<string, unknown>, explicit: Record<string, unknown>) => mergeCreateOptionsWithTemplate(template, explicit as { unset?: string[] }, registry);
+    // The reader would take the template's externalRef before the caller's src, so the clear stays and create refuses the conflict.
+    expect(mergeWith({ unset: ["external_ref"], externalRef: "S-0" }, { src: "S-1" })).toMatchObject({
+      options: { unset: ["external_ref"], externalRef: "S-0", src: "S-1" },
+      templateClearedOptionKeys: new Set(["external_ref"]),
+    });
+    // Template keys outside a settled clear are never pruned: a key a custom type option reads keeps its default.
+    expect(mergeWith({ region: "eu" }, { projectRegion: "us" }).options).toEqual({ region: "eu", projectRegion: "us" });
   });
 
   it("never reaches a schema field through a core field that shares its key", () => {
@@ -346,6 +376,12 @@ describe("strict create refusal routes end to end", () => {
       expect(await nextSteps({ title: "Blocker asked" })).not.toMatch(/defer|progressive/u);
       await expect(client.create({ ...strict, title: "Blocker given", blockedBy: blocker.item.id, defer: ["deadline"], deferReason: "Unknown" })).rejects.toMatchObject({ code: "workflow_policy_refused" });
       expect(await nextSteps({ title: "Blocker asked, status stated", status: "open" })).toContain('defer: ["deadline"]');
+
+      await intake([]);
+      // A create schema field that stores the status is applied after it, so a stated status no longer decides the destination.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "intake_state", metadata_key: "status", type: "string", commands: ["create"] }] }));
+      expect(await nextSteps({ title: "Status field", status: "open" })).not.toMatch(/defer|progressive/u);
+      await expect(client.create({ ...strict, title: "Status field deferral", status: "open", intakeState: "blocked", defer: ["deadline"], deferReason: "Unknown" } as never)).rejects.toMatchObject({ code: "workflow_policy_refused" });
     });
   });
 
@@ -397,6 +433,7 @@ describe("strict create refusal routes end to end", () => {
       const created = runJson(context, cliStrictCreate("Template clear overridden", "--template", "no-ref", "--deadline", "2026-12-31", "--source-id", "S-1"));
       expect(created.code).toBe(0);
       expect(created.json).toMatchObject({ item: { acme_ref: "S-1" } });
+
     });
   });
 });

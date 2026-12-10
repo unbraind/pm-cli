@@ -2562,15 +2562,17 @@ interface CreateTemplateProvenance {
 /**
  * The destination status a workflow policy would judge, or undefined when the request leaves it open: an explicit
  * status, else the type default, unless `--blocked-by` may still move a default status to a blocked one, or the
- * refusal itself asks the caller for a status, or for a blocker without one.
+ * refusal itself asks the caller for a status, or for a blocker without one, or a schema field may store the status.
  */
 function createProbeStatus(
   typeDefinition: ResolvedItemTypeDefinition,
   options: CreateCommandOptions,
   statusRegistry: RuntimeStatusRegistry,
   refusedOptionKeys: readonly string[],
+  runtimeFields: readonly RuntimeFieldDefinitionResolved[],
 ): string | undefined {
-  if (refusedOptionKeys.includes("status")) return undefined;
+  // Schema-field values are applied after the core status, so a create field that stores `status` can replace it.
+  if (refusedOptionKeys.includes("status") || runtimeFields.some((field) => field.metadata_key === "status" && field.commands.includes("create"))) return undefined;
   if (options.status !== undefined) return normalizeStatusInput(options.status, statusRegistry) ?? undefined;
   return options.blockedBy === undefined && !refusedOptionKeys.includes("blockedBy") ? resolveCreateDefaultStatus(typeDefinition, statusRegistry) : undefined;
 }
@@ -2593,7 +2595,7 @@ function buildCreateRouteContext(params: {
   return strictCreateRouteContext({
     progressiveRequired: () => new Set(resolveCommandOptionPolicyState(typeDefinition, "create", buildRequiredCreateOptions(typeDefinition, "progressive")).required),
     runtime: (optionKeys) => resolveRuntimeClearConstraints(optionKeys, params.runtimeFields, type, options as Record<string, unknown>),
-    workflow: (optionKeys) => readCreateWorkflowFieldRequirement(params.pmRoot, { type, status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys) }),
+    workflow: (optionKeys) => readCreateWorkflowFieldRequirement(params.pmRoot, { type, status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys, params.runtimeFields) }),
     template,
     ...(params.deferredFields.length === 0
       ? {}

@@ -9,7 +9,9 @@
  * - an explicit value or deferral drops that field from the template's unset
  *   list (pm-t4m959), so the value or deferral a strict refusal of the
  *   template's clear asks for is accepted, instead of being refused as an
- *   unset the caller never typed.
+ *   unset the caller never typed. A template that also holds its own value for
+ *   that field under another name keeps its clear, so create refuses the
+ *   conflict instead of storing the template's value over the caller's.
  *
  * A schema field settles through every option key its value can arrive under
  * (its key, flag and aliases), as create's own field reader reads it.
@@ -96,7 +98,9 @@ function overrideTemplateUnsets(merged: Record<string, unknown>, explicitOptions
     ...deferredTemplateOverrideKeys(explicitOptions.defer, registry?.definitions),
   ]);
   const resolved = entries.map((entry) => ({ entry, field: resolveCreateUnsetEntry(entry, registry) }));
-  const kept = resolved.filter(({ field }) => field === undefined || !field.settlingKeys.some((key) => settled.has(key)));
+  // A template value under another name of the field would be read before the caller's, so such a clear stays.
+  const templateRival = (field: ResolvedUnsetEntry): boolean => field.settlingKeys.some((key) => !settled.has(key) && Object.hasOwn(merged, key) && merged[key] !== undefined);
+  const kept = resolved.filter(({ field }) => field === undefined || !field.settlingKeys.some((key) => settled.has(key)) || templateRival(field));
   if (kept.length === 0) Reflect.deleteProperty(merged, "unset");
   else if (kept.length < resolved.length) merged.unset = kept.map(({ entry }) => entry);
   return new Set(kept.flatMap(({ field }) => (field === undefined ? [] : [field.optionKey])));
