@@ -94,6 +94,12 @@ describe("strict create route admission", () => {
     expect(workflowRequiredCreateFields(documentOf([scoped]), probe)).toEqual(new Set(["acceptance_criteria", "custom"]));
   });
 
+  it("counts a type-scoped declaration when a schema field may still store another type", () => {
+    const document = documentOf([policy({ subject: { types: ["Task"] } })]);
+    expect(workflowRequiredCreateFields(document, { type: "Issue", status: "open" })).toEqual(new Set());
+    expect(workflowRequiredCreateFields(document, { type: undefined, status: "open" })).toEqual(new Set(["deadline"]));
+  });
+
   it("withholds every route a held or unreadable workflow requirement could refuse", () => {
     const keys = ["deadline", "assignee"];
     expect(resolveStrictCreateRoutes({ optionKeys: keys, progressiveRequired: new Set(), runtime: NO_RUNTIME, workflow: new Set() })).toEqual({ progressiveRelaxes: true, deferFields: ["assignee", "deadline"] });
@@ -176,7 +182,7 @@ describe("template unset precedence (pm-t4m959)", () => {
     expect(merge({ defer: ["assignee"] }, { defer: [] }).templateSuppliesDeferList).toBe(false);
   });
 
-  it("settles a schema field under every option key its value arrives under, in both directions", () => {
+  it("settles a template's clear of a schema field under every option key its value arrives under", () => {
     const registry = resolveRuntimeFieldRegistry({ fields: [{ key: "external_ref", cli_flag: "source-id", cli_aliases: ["src"], type: "string" }] } as never);
     const mergeWith = (template: Record<string, unknown>, explicit: Record<string, unknown>) => mergeCreateOptionsWithTemplate(template, explicit as { unset?: string[] }, registry);
     // A value given through the field's flag or an alias overrides the template's clear of the field.
@@ -184,9 +190,8 @@ describe("template unset precedence (pm-t4m959)", () => {
       expect(mergeWith({ unset: ["external_ref"] }, { [key]: "S-1" })).toMatchObject({ options: { [key]: "S-1" }, templateClearedOptionKeys: new Set() });
       expect(mergeWith({ unset: ["external_ref"] }, { [key]: "S-1" }).options).not.toHaveProperty("unset");
     }
-    // An explicit clear drops the template's value under the flag's key too, and a value the caller passed is kept.
-    expect(mergeWith({ sourceId: "S-0", priority: "1" }, { unset: ["external_ref"] }).options).toEqual({ priority: "1", unset: ["external_ref"] });
-    expect(mergeWith({ sourceId: "S-0" }, { unset: ["external_ref"], src: "S-2" }).options).toEqual({ unset: ["external_ref"], src: "S-2" });
+    // An explicit clear leaves the template's values under the field's other names, which custom type options may also read.
+    expect(mergeWith({ sourceId: "S-0", priority: "1" }, { unset: ["external_ref"] }).options).toEqual({ sourceId: "S-0", priority: "1", unset: ["external_ref"] });
     // An entry no field resolves is refused by the unset parse, as before.
     expect(() => mergeWith({ sourceId: "S-0" }, { unset: ["bogus"] })).toThrow(/Unsupported --unset field "bogus"/u);
   });
@@ -206,14 +211,28 @@ describe("template unset precedence (pm-t4m959)", () => {
     expect(mergeWith({ region: "eu" }, { projectRegion: "us" }).options).toEqual({ region: "eu", projectRegion: "us" });
   });
 
+  it("keeps a template's clear when the template also sets a schema field that stores the cleared field", () => {
+    const registry = resolveRuntimeFieldRegistry({ fields: [
+      { key: "due_on", metadata_key: "deadline", cli_flag: "due-on", type: "string" },
+      { key: "project_region", cli_flag: "region", type: "string" },
+    ] } as never);
+    const mergeWith = (template: Record<string, unknown>, explicit: Record<string, unknown>) => mergeCreateOptionsWithTemplate(template, explicit as { unset?: string[] }, registry);
+    // Schema values are applied after core ones, so the template's dueOn would replace the caller's deadline: the clear stays.
+    expect(mergeWith({ unset: ["deadline"], dueOn: "2026-01-01" }, { deadline: "2026-12-31" })).toMatchObject({
+      options: { unset: ["deadline"], dueOn: "2026-01-01", deadline: "2026-12-31" },
+      templateClearedOptionKeys: new Set(["deadline"]),
+    });
+    // Clearing a schema field leaves a template key a custom type option also reads.
+    expect(mergeWith({ region: "eu" }, { unset: ["project_region"] }).options).toEqual({ region: "eu", unset: ["project_region"] });
+  });
+
   it("never reaches a schema field through a core field that shares its key", () => {
     // `severity` is a core field; a schema field keyed severity stores customer_severity under --customer-severity.
     const registry = resolveRuntimeFieldRegistry({ fields: [{ key: "severity", metadata_key: "customer_severity", cli_flag: "customer-severity", type: "string" }] } as never);
     const mergeWith = (template: Record<string, unknown>, explicit: Record<string, unknown>) => mergeCreateOptionsWithTemplate(template, explicit as { unset?: string[] }, registry);
     expect(mergeWith({ customerSeverity: "high", severity: "low" }, { unset: ["severity"] }).options).toEqual({ customerSeverity: "high", unset: ["severity"] });
     expect(mergeWith({ unset: ["severity"] }, { customerSeverity: "high" })).toMatchObject({ options: { customerSeverity: "high", unset: ["severity"] }, templateClearedOptionKeys: new Set(["severity"]) });
-    // The schema field, named by its own flag, is cleared and overridden under its flag's key.
-    expect(mergeWith({ customerSeverity: "high" }, { unset: ["customer-severity"] }).options).toEqual({ unset: ["customer-severity"] });
+    // The schema field, named by its own flag, has its template clear overridden under its flag's key.
     expect(mergeWith({ unset: ["customer-severity"] }, { customerSeverity: "high" }).options).toEqual({ customerSeverity: "high" });
   });
 
@@ -382,6 +401,15 @@ describe("strict create refusal routes end to end", () => {
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "intake_state", metadata_key: "status", type: "string", commands: ["create"] }] }));
       expect(await nextSteps({ title: "Status field", status: "open" })).not.toMatch(/defer|progressive/u);
       await expect(client.create({ ...strict, title: "Status field deferral", status: "open", intakeState: "blocked", defer: ["deadline"], deferReason: "Unknown" } as never)).rejects.toMatchObject({ code: "workflow_policy_refused" });
+
+      // Likewise a create schema field that stores the type leaves a type-scoped declaration in play.
+      const taskOnly = { effect: "refuse", subject: { types: ["Task"] }, rule: { kind: "require_fields", fields: ["deadline"] } };
+      expect(context.runCli(["schema", "policy-remove", "blocked-needs-deadline", "--json"]).code).toBe(0);
+      expect(context.runCli(["schema", "policy-put", "task-needs-deadline", "--definition", JSON.stringify(taskOnly), "--json"]).code).toBe(0);
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [] }));
+      expect(await nextSteps({ title: "Intake only" })).toContain('defer: ["deadline"]');
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "routed_type", metadata_key: "type", type: "string", commands: ["create"] }] }));
+      expect(await nextSteps({ title: "Type field" })).not.toMatch(/defer|progressive/u);
     });
   });
 

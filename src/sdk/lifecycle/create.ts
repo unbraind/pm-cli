@@ -2595,7 +2595,12 @@ function buildCreateRouteContext(params: {
   return strictCreateRouteContext({
     progressiveRequired: () => new Set(resolveCommandOptionPolicyState(typeDefinition, "create", buildRequiredCreateOptions(typeDefinition, "progressive")).required),
     runtime: (optionKeys) => resolveRuntimeClearConstraints(optionKeys, params.runtimeFields, type, options as Record<string, unknown>),
-    workflow: (optionKeys) => readCreateWorkflowFieldRequirement(params.pmRoot, { type, status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys, params.runtimeFields) }),
+    workflow: (optionKeys) =>
+      readCreateWorkflowFieldRequirement(params.pmRoot, {
+        // Schema-field values are applied after the selected type, so a create field that stores `type` can replace it.
+        type: params.runtimeFields.some((field) => field.metadata_key === "type" && field.commands.includes("create")) ? undefined : type,
+        status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys, params.runtimeFields),
+      }),
     template,
     ...(params.deferredFields.length === 0
       ? {}

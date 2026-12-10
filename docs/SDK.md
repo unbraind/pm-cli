@@ -1392,11 +1392,12 @@ withheld when one of them could not stay deferred (pm-24v8le). Neither refusal o
 deferral or progressive mode for a field an enforced `require_fields` workflow
 policy still demands of the create, judged by the stored field (`tests` for
 `test`) and by a destination status that `blockedBy`, a refusal asking for
-`status` or `blockedBy`, or a schema field storing `status` leaves undecided
-(pm-pmozlf). A clear inherited from the selected `template` is named
+`status` or `blockedBy`, or a schema field storing `status` leaves undecided,
+and by a type a schema field storing `type` leaves undecided (pm-pmozlf). A clear inherited from the selected `template` is named
 as the template's; a value or `defer` in the request overrides it, a schema
 field's value under any of its option names included, unless the template also
-holds its own value for that field (pm-t4m959).
+holds its own value for that field, under another name or through a schema
+field that stores it (pm-t4m959).
 `PmCreateActionOptions`,
 `PmUpdateActionOptions`, `CreateOperationOptions` and `UpdateOperationOptions`
 type the clearable fields as nullable, so `runCreate`/`runUpdate` accept the

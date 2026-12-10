@@ -1,0 +1,20 @@
+id: pm-k3dcwh
+title: "Strict create refusals could preflight enforced workflow require_fields against the rest of the request, so every offered retry names all fields a policy still demands"
+description: "A strict create refusal judges its offered routes (a value, a deferral, progressive mode) against enforced require_fields policies only for the options it names. The rest of the request can already fail the same policy: a --clear-tests satisfies strict mode's tests requirement but an enforced require_fields [tests] policy rejects the empty collection, so a request missing only --deadline is told to supply or defer the deadline, and every such retry, the concrete value included, is then refused workflow_policy_refused for tests. The workflow refusal does name the missing collection, so the caller recovers in two steps instead of one. Raised by Codex on PR #1844 and declined there because no route the refusal offers causes the second refusal; preflighting the policy against the whole request is a separate, wider change."
+type: Feature
+status: open
+priority: 3
+tags[4]: create,strict-mode,ux,workflow-policies
+created_at: "2026-12-10T02:07:32.703Z"
+updated_at: "2026-12-10T02:21:21.048Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "A strict create refusal under enforced require_fields policies lists, in its next steps, each field the policy would still find absent after the refusal's own retry (an explicitly cleared collection included), in the caller's vocabulary; the check reads policies only when refusing; following every listed step creates the item; spec drives CLI and SDK under a tests-required policy with --clear-tests."
+value: One-step recovery for strict creates under workflow policies
+parent: pm-mpbb
+risk: low
+confidence: medium
+expected_result: "A strict create refused for one option under an enforced require_fields policy names every field the policy would still find absent, so a single retry following its steps creates the item."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-pmozlf,discovered_from,"2026-12-10T02:07:32.703Z","harness:claude-code","cli:create:dep",detected
+body: ""
