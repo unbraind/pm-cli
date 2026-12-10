@@ -38,9 +38,9 @@ refusals withhold progressive mode and every deferral. A create option is matche
 stores: `--test` by `tests`, `--dep` by `dependencies`, `--rank` by `order`,
 and by the key of any create schema field that reads it
 ([pm-pmozlf](../.agents/pm/issues/pm-pmozlf.toon)). Every deferral writes
-`deferred_fields`, so a `refuse` declaration of kind `field_writers` that
-protects that field from the create's author keeps both refusals from offering
-any deferral.
+`deferred_fields` and stamps `pm_format_version`, so a `refuse` declaration of
+kind `field_writers` that protects either field from the create's author keeps
+both refusals from offering any deferral.
 
 `policy-put` accepts the id once: pass it as the operand, or omit the operand
 and include `id` in the definition. When both are supplied their normalized ids

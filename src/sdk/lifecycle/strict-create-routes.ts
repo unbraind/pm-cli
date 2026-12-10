@@ -15,7 +15,7 @@
  *   exempt holds and no enforced workflow policy requires, when the create may
  *   write a deferral at all: no create schema field stores `deferred_fields`
  *   or reads the `defer`/`deferReason` inputs, no enforced field-writer
- *   declaration reserves `deferred_fields` to other authors, and the project's
+ *   declaration reserves a field a deferral writes to other authors, and the project's
  *   pinned pm runtimes can refuse the item format a deferral needs.
  *
  * An omitted route is safe; an offered route that then fails is the defect.
@@ -83,15 +83,18 @@ export async function readCreateWorkflowFieldRequirement(pmRoot: string, probe: 
   }
 }
 
+/** Fields every deferral writes: its entries, and the item format stamp they need. */
+const DEFERRAL_WRITTEN_FIELDS: ReadonlySet<string> = new Set(["deferred_fields", "pm_format_version"]);
+
 /**
  * True when an enforced `field_writers` declaration that may apply to the
- * create keeps the author from writing `deferred_fields`, which every deferral
- * writes. A dotted path names its top-level field, as for `require_fields`.
+ * create keeps the author from writing a field every deferral writes. A dotted
+ * path names its top-level field, as for `require_fields`.
  */
 export function workflowRefusesDeferral(document: WorkflowPolicyDocument, probe: CreateWorkflowProbe, author: string): boolean {
   return document.enforcement === "refuse" && document.policies.some((policy) =>
     policy.rule.kind === "field_writers" && policy.effect === "refuse" && policyMayApplyToCreate(policy, probe) &&
-    policy.rule.fields.some((field) => field.split(".", 1)[0] === "deferred_fields") && !policy.rule.authors.includes(author));
+    policy.rule.fields.some((field) => DEFERRAL_WRITTEN_FIELDS.has(field.split(".", 1)[0]!)) && !policy.rule.authors.includes(author));
 }
 
 /**

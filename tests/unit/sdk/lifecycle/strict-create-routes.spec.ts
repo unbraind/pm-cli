@@ -155,6 +155,8 @@ describe("strict create route admission", () => {
     const writers = (fields: string[], overrides: Partial<WorkflowPolicy> = {}) => policy({ id: "writers", rule: { kind: "field_writers", fields, authors: ["lead"] }, ...overrides });
     expect(workflowRefusesDeferral(documentOf([writers(["deferred_fields"])]), probe, "importer")).toBe(true);
     expect(workflowRefusesDeferral(documentOf([writers(["deferred_fields.0.reason"])]), probe, "importer")).toBe(true);
+    // A deferral also stamps the item format it needs.
+    expect(workflowRefusesDeferral(documentOf([writers(["pm_format_version"])]), probe, "importer")).toBe(true);
     expect(workflowRefusesDeferral(documentOf([writers(["deferred_fields"])]), probe, "lead")).toBe(false);
     expect(workflowRefusesDeferral(documentOf([writers(["deadline"])]), probe, "importer")).toBe(false);
     expect(workflowRefusesDeferral(documentOf([writers(["deferred_fields"], { effect: "warn" })]), probe, "importer")).toBe(false);
