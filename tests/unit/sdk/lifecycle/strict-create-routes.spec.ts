@@ -326,6 +326,12 @@ describe("template unset precedence (pm-t4m959)", () => {
     // A value for the stored field settles every unset of it, the template's clear of a schema field storing it included.
     expect(mergeWith({ unset: ["deadline", "due_on"] }, { deadline: "2026-12-31" })).toMatchObject({ options: { deadline: "2026-12-31" }, templateClearedOptionKeys: new Set() });
     expect(mergeWith({ unset: ["deadline", "due_on"] }, { deadline: "2026-12-31" }).options).not.toHaveProperty("unset");
+    // A deferral settles only the clear of the field it defers: a schema field reading --deadline but storing parent gets no value from it.
+    const handoff = resolveRuntimeFieldRegistry({ fields: [{ key: "handoff", cli_flag: "deadline", metadata_key: "parent", type: "string", commands: ["create"] }] } as never);
+    expect(mergeCreateOptionsWithTemplate({ unset: ["parent"] }, { defer: ["deadline"], deferReason: "Unknown" } as { unset?: string[] }, handoff)).toMatchObject({
+      options: { unset: ["parent"] },
+      templateClearedOptionKeys: new Set(["parent"]),
+    });
     // A built-in option writes a stored field only under its exact key: `rank` is an unset alias of `order`, not a schema field storing `rank`.
     const ranked = resolveRuntimeFieldRegistry({ fields: [{ key: "custom_rank", metadata_key: "rank", type: "string" }] } as never);
     expect(mergeCreateOptionsWithTemplate({ unset: ["custom_rank"] }, { order: "1" } as { unset?: string[] }, ranked)).toMatchObject({ options: { unset: ["custom_rank"], order: "1" }, templateClearedOptionKeys: new Set(["custom_rank"]) });

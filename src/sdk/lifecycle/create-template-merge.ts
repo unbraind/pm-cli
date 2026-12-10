@@ -24,7 +24,7 @@
 import { transferMutationStdinTokenPolicy } from "../../core/item/parse.js";
 import { resolveCandidateOptionKeys } from "../../core/schema/runtime-field-values.js";
 import type { RuntimeFieldRegistry } from "../../core/schema/runtime-schema.js";
-import { deferredTemplateOverrideKeys } from "./create-deferrals.js";
+import { deferredStoredFields, deferredTemplateOverrideKeys } from "./create-deferrals.js";
 import {
   expandUnsetFieldTokens,
   parseCreateUnsetTargets,
@@ -124,10 +124,12 @@ function overrideTemplateUnsets(
 ): { cleared: Set<string>; contested: Set<string> } {
   const entries = explicitOptions.unset === undefined ? unsetEntries(merged.unset, registry) : undefined;
   if (entries === undefined) return { cleared: new Set(), contested: new Set() };
-  const settled = new Set([
-    ...Object.entries(explicitOptions).flatMap(([key, value]) => (value === undefined ? [] : [key])),
-    ...deferredTemplateOverrideKeys(explicitOptions.defer, registry?.definitions),
-  ]);
+  const valued = new Set(Object.entries(explicitOptions).flatMap(([key, value]) => (value === undefined ? [] : [key])));
+  // Keys whose merged value is the caller's own, or which the caller's deferral removes from the template's defaults.
+  const settled = new Set([...valued, ...deferredTemplateOverrideKeys(explicitOptions.defer, registry?.definitions)]);
+  // A deferral settles only clears of the field it defers: a schema field that reads the deferred option but stores another
+  // field (`--deadline` stored as `parent`) receives no value from it, so that field's clear stays.
+  const deferred = deferredStoredFields(explicitOptions.defer);
   const resolved = entries.map((entry) => ({ entry, field: resolveCreateUnsetEntry(entry, registry) }));
   // A template value that writes the same stored field under another name (another name of the field, or a schema field storing it)
   // could replace the caller's, so such a clear stays and create refuses the conflict.
@@ -135,7 +137,8 @@ function overrideTemplateUnsets(
   // A value the caller gives through any option that writes the field, a schema field storing it included, overrides the clear.
   // The author is the caller's identity, which SDK clients fill in by default, not a template field the request chose: no value,
   // under `author` or a schema field storing it, overrides a template's clear of it, so create keeps refusing that combination.
-  const kept = resolved.filter(({ field }) => field === undefined || field.metadataKey === "author" || !fieldWriters(field, registry).some((key) => settled.has(key)) || templateRival(field));
+  const settles = (field: ResolvedUnsetEntry): boolean => deferred.has(field.metadataKey) || fieldWriters(field, registry).some((key) => valued.has(key));
+  const kept = resolved.filter(({ field }) => field === undefined || field.metadataKey === "author" || !settles(field) || templateRival(field));
   if (kept.length === 0) Reflect.deleteProperty(merged, "unset");
   else if (kept.length < resolved.length) merged.unset = kept.map(({ entry }) => entry);
   const fields = kept.flatMap(({ field }) => (field === undefined ? [] : [field]));

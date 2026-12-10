@@ -1401,7 +1401,7 @@ the create may not write one: a create schema field that stores
 reserves `deferred_fields` or `pm_format_version` to other authors, or a project runtime pin that
 cannot refuse the deferral's item format. Beside a `defer` list already in
 effect, progressive mode is withheld too. A clear inherited from the selected `template` is named as the
-template's; a value or `defer` in the request overrides it, a schema field's
+template's; a value or `defer` in the request overrides it (a `defer` only the clear of the stored field it defers), a schema field's
 value under any of its option names included, unless the template also holds
 its own value for that field, under another name or through a schema field
 that stores it. A template that sets the cleared field through a schema field
