@@ -257,6 +257,9 @@ describe("template unset precedence (pm-t4m959)", () => {
     // A value for the stored field settles every unset of it, the template's clear of a schema field storing it included.
     expect(mergeWith({ unset: ["deadline", "due_on"] }, { deadline: "2026-12-31" })).toMatchObject({ options: { deadline: "2026-12-31" }, templateClearedOptionKeys: new Set() });
     expect(mergeWith({ unset: ["deadline", "due_on"] }, { deadline: "2026-12-31" }).options).not.toHaveProperty("unset");
+    // A built-in option writes a stored field only under its exact key: `rank` is an unset alias of `order`, not a schema field storing `rank`.
+    const ranked = resolveRuntimeFieldRegistry({ fields: [{ key: "custom_rank", metadata_key: "rank", type: "string" }] } as never);
+    expect(mergeCreateOptionsWithTemplate({ unset: ["custom_rank"] }, { order: "1" } as { unset?: string[] }, ranked)).toMatchObject({ options: { unset: ["custom_rank"], order: "1" }, templateClearedOptionKeys: new Set(["custom_rank"]) });
     // A raw `due_on` key the schema value reader never consumes (a custom type option's default) is no rival for either unset.
     expect(mergeWith({ unset: ["deadline", "due_on"], due_on: "type-option-default" }, { deadline: "2026-12-31" })).toMatchObject({
       options: { due_on: "type-option-default", deadline: "2026-12-31" },
@@ -572,6 +575,11 @@ describe("strict create refusal routes end to end", () => {
       expect(refused.code).toBe("missing_required_option");
       expect(refused.context.nextSteps.join("\n")).not.toMatch(/defer|progressive/u);
       await expect(client.create({ ...STRICT_BASE, ...KNOWN, defer: ["deadline"], deferReason: "Unknown" })).rejects.toMatchObject({ code: "workflow_policy_refused" });
+      // A deferral the request already carries is judged the same way before the step repeats it.
+      const { assignee: _assignee, ...unassigned } = KNOWN;
+      const repeated = (await client.create({ ...STRICT_BASE, ...unassigned, defer: ["deadline"], deferReason: "Unknown" }).catch((error: unknown) => error)) as { code: string; context: { nextSteps: string[] } };
+      expect(repeated.code).toBe("missing_required_option");
+      expect(repeated.context.nextSteps.join("\n")).not.toContain("defer:");
     });
   });
 

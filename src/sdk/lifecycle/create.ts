@@ -2618,7 +2618,8 @@ function buildCreateRouteContext(params: {
     workflow: async (optionKeys) =>
       withSchemaFieldReaders(
         await readCreateWorkflowFieldRequirement(params.pmRoot, { type, status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys, params.runtimeFields) }),
-        optionKeys,
+        // The deferral step repeats the request's own deferrals, so their options are judged the same way.
+        [...optionKeys, ...DEFERRABLE_ITEM_FIELDS.filter((entry) => params.deferredFields.includes(entry.field)).map((entry) => entry.option)],
         params.runtimeFields,
       ),
     template,

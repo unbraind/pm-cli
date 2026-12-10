@@ -106,8 +106,9 @@ function storingFieldKeys(field: ResolvedUnsetEntry, registry: RuntimeFieldRegis
  * field is settled together, so a value is never kept on one side while another unset of the same field discards it.
  */
 function fieldWriters(field: ResolvedUnsetEntry, registry: RuntimeFieldRegistry | undefined): string[] {
+  // Matched by its exact stored key: `rank` is an unset alias of `order`, but a schema field storing `rank` is another field.
   const core = resolveCreateCoreUnsetField(field.metadataKey);
-  return [...field.settlingKeys, ...(core === undefined ? [] : withWrittenCompanions([core.optionKey])), ...storingFieldKeys(field, registry)];
+  return [...field.settlingKeys, ...(core?.metadataKey === field.metadataKey ? withWrittenCompanions([core.optionKey]) : []), ...storingFieldKeys(field, registry)];
 }
 
 /** Whether the options hold a value under any of the keys. */
