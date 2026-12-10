@@ -118,7 +118,7 @@ import { strictRequiredScalarClearRefusal } from "./strict-create-clear-refusal.
 import { readCreateDeferralAdmission, readCreateWorkflowFieldRequirement, strictCreateRouteContext, withSchemaFieldReaders, type StrictCreateRouteContext, type StrictCreateTemplateClears } from "./strict-create-routes.js";
 import { assertNoMissingRequiredCreateOptions, CLEAR_FLAG_BY_REQUIRED_CREATE_FLAG, missingCreateOptionFlags } from "./create-missing-option-refusal.js";
 import { DEFERRABLE_ITEM_FIELDS } from "../../core/item/deferred-fields.js";
-import { mergeCreateOptionsWithTemplate, resolveCreateUnsetFields } from "./create-template-merge.js";
+import { mergeCreateOptionsWithTemplate, resolveCreateUnsetFields, restoreTypeOptionOverriddenClears, type TemplateOverriddenClear } from "./create-template-merge.js";
 import {
   suggestNextLifecycleTransition,
   type LifecycleTransitionSuggestion,
@@ -1827,6 +1827,7 @@ async function resolveCreateTypeSelection(
   let resolvedOptions = options;
   const warnings: string[] = [];
   let template: CreateTemplateProvenance | undefined;
+  let overriddenClears: readonly TemplateOverriddenClear[] = [];
   if (resolvedOptions.template !== undefined) {
     const templateName = resolvedOptions.template.trim();
     if (templateName.length === 0) {
@@ -1848,6 +1849,7 @@ async function resolveCreateTypeSelection(
       contestedOptionKeys: merge.templateContestedOptionKeys,
       suppliesDeferList: merge.templateSuppliesDeferList,
     };
+    overriddenClears = merge.templateOverriddenClears;
     resolvedOptions = normalizeLegacyNoneCreateOptions(prepareNativeMutationOptions("create", merge.options));
   }
   if (resolvedOptions.type === undefined) {
@@ -1912,6 +1914,12 @@ async function resolveCreateTypeSelection(
     for (const option of matchedTemplateTypeOptions) {
       delete resolvedOptions[option.key];
     }
+  }
+  // A value consumed as a type option writes no field, so a template clear only such values overrode still holds.
+  const restoredClears = restoreTypeOptionOverriddenClears(resolvedOptions.unset, overriddenClears, new Set(matchedTemplateTypeOptions.map((option) => option.key)));
+  if (restoredClears !== undefined) {
+    resolvedOptions.unset = restoredClears.unset;
+    template = { ...template!, clearedOptionKeys: new Set([...template!.clearedOptionKeys, ...restoredClears.optionKeys]) };
   }
   const schedulePreset = resolveScheduleCreatePreset(
     resolvedOptions.schedulePreset,

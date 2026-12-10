@@ -13,7 +13,9 @@ import { describe, expect, it } from "vitest";
 import { PmClient, resolveRuntimeFieldRegistry } from "../../../../src/sdk/runtime.js";
 import { runCreate } from "../../../../src/sdk/lifecycle/create.js";
 import { runTemplatesSave } from "../../../../src/sdk/templates.js";
-import { mergeCreateOptionsWithTemplate } from "../../../../src/sdk/lifecycle/create-template-merge.js";
+import { mergeCreateOptionsWithTemplate, restoreTypeOptionOverriddenClears } from "../../../../src/sdk/lifecycle/create-template-merge.js";
+import { runFocus } from "../../../../src/sdk/lifecycle/focus.js";
+import { writeItemTypeDefinitions } from "../../../helpers/pmWorkspace.js";
 import { assertNoMissingRequiredCreateOptions } from "../../../../src/sdk/lifecycle/create-missing-option-refusal.js";
 import { strictRequiredScalarClearRefusal } from "../../../../src/sdk/lifecycle/strict-create-clear-refusal.js";
 import {
@@ -165,6 +167,30 @@ describe("strict create route admission", () => {
     expect(workflowRefusesDeferral(documentOf([policy()]), probe, "importer")).toBe(false);
   });
 
+  it("restores a template clear that only values consumed as custom type options overrode", async () => {
+    const overridden = [
+      { entry: "parent", optionKey: "parent", overriddenBy: ["ref"] },
+      { entry: "deadline", optionKey: "deadline", overriddenBy: ["ref", "deadline"] },
+      { entry: "estimate", optionKey: "estimatedMinutes", overriddenBy: [] },
+    ];
+    expect(restoreTypeOptionOverriddenClears(undefined, overridden, new Set(["ref"]))).toEqual({ unset: ["parent"], optionKeys: ["parent"] });
+    expect(restoreTypeOptionOverriddenClears(["goal"], overridden, new Set(["ref", "deadline"]))).toEqual({ unset: ["goal", "parent", "deadline"], optionKeys: ["parent", "deadline"] });
+    expect(restoreTypeOptionOverriddenClears(["goal"], overridden, new Set())).toBeUndefined();
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["install", "templates", "--project", "--json"]).code).toBe(0);
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Handoff", folder: "handoffs", required_create_fields: [], required_create_repeatables: [], options: [{ key: "ref", values: ["main"] }] }]);
+      // A create schema field also reads `ref`, storing parent; type selection takes the value first.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "ref", metadata_key: "parent", type: "string", commands: ["create"] }] }));
+      await runTemplatesSave("detached", { unset: ["parent"] }, { path: context.pmPath });
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      const focused = await client.create({ title: "Focus", type: "Task", createMode: "progressive" });
+      await runFocus(focused.item.id, {}, { path: context.pmPath });
+      const created = await client.create({ title: "Handoff", type: "Handoff", template: "detached", ref: "main", createMode: "progressive", inheritFocus: true } as never);
+      expect(created.item).toMatchObject({ type_options: { ref: "main" } });
+      expect(created.item).not.toHaveProperty("parent");
+    });
+  });
+
   it("withholds a deferral a create schema field would rewrite", async () => {
     const fields = (...definitions: object[]) => resolveRuntimeFieldRegistry({ fields: definitions } as never).definitions;
     expect(schemaFieldsRefuseDeferral(fields({ key: "audit_deferrals", metadata_key: "deferred_fields", type: "string_array", commands: ["create"] }))).toBe(true);
@@ -247,12 +273,14 @@ describe("template unset precedence (pm-t4m959)", () => {
       templateClearedOptionKeys: new Set(),
       templateContestedOptionKeys: new Set(),
       templateSuppliesDeferList: false,
+      templateOverriddenClears: [{ entry: "deadline", optionKey: "deadline", overriddenBy: ["deadline"] }],
     });
     expect(merge({ unset: ["deadline", "assignee"] }, { defer: ["deadline"] })).toEqual({
       options: { defer: ["deadline"], unset: ["assignee"] },
       templateClearedOptionKeys: new Set(["assignee"]),
       templateContestedOptionKeys: new Set(),
       templateSuppliesDeferList: false,
+      templateOverriddenClears: [{ entry: "deadline", optionKey: "deadline", overriddenBy: [] }],
     });
     // A comma list splits into fields; rank writes order and addTags extends tags, so either settles that field.
     expect(merge({ unset: "deadline,order,tags" }, { rank: "2", addTags: ["x"] })).toMatchObject({ options: { rank: "2", addTags: ["x"], unset: ["deadline"] }, templateClearedOptionKeys: new Set(["deadline"]) });
@@ -326,6 +354,12 @@ describe("template unset precedence (pm-t4m959)", () => {
     // A value for the stored field settles every unset of it, the template's clear of a schema field storing it included.
     expect(mergeWith({ unset: ["deadline", "due_on"] }, { deadline: "2026-12-31" })).toMatchObject({ options: { deadline: "2026-12-31" }, templateClearedOptionKeys: new Set() });
     expect(mergeWith({ unset: ["deadline", "due_on"] }, { deadline: "2026-12-31" }).options).not.toHaveProperty("unset");
+    // The merge reports each clear it dropped with the values that dropped it; a deferral's override names none.
+    expect(mergeWith({ unset: ["deadline"] }, {}).templateOverriddenClears).toEqual([]);
+    expect(mergeWith({ unset: ["deadline", "estimate"] }, { dueOn: "2026-12-31", defer: ["estimate"], deferReason: "Unknown" } as never).templateOverriddenClears).toEqual([
+      { entry: "deadline", optionKey: "deadline", overriddenBy: ["dueOn"] },
+      { entry: "estimate", optionKey: "estimatedMinutes", overriddenBy: [] },
+    ]);
     // A deferral settles only the clear of the field it defers: a schema field reading --deadline but storing parent gets no value from it.
     const handoff = resolveRuntimeFieldRegistry({ fields: [{ key: "handoff", cli_flag: "deadline", metadata_key: "parent", type: "string", commands: ["create"] }] } as never);
     expect(mergeCreateOptionsWithTemplate({ unset: ["parent"] }, { defer: ["deadline"], deferReason: "Unknown" } as { unset?: string[] }, handoff)).toMatchObject({
