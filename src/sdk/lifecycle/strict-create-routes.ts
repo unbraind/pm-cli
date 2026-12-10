@@ -282,11 +282,12 @@ export function strictCreateRouteContext(params: {
         return { progressiveRelaxes: routes.progressiveRelaxes && existing === undefined, deferFields: [] };
       }
       if (existing === undefined) return routes;
-      // A deferral step repeats the list in effect, so it is offered only when every field it repeats may stay deferred.
+      // A deferral step repeats the list in effect, so it is offered only when every field it repeats may stay deferred; and a
+      // progressive retry keeps that list too, so a list that may not stay deferred withholds it as well.
       const repeated = DEFERRABLE_ITEM_FIELDS.filter((entry) => existing.fields.includes(entry.field)).map((entry) => entry.option);
       const runtime = params.runtime(repeated);
       const repeatable = repeated.every((optionKey) => !runtime.undeferrable.has(optionKey) && !workflowHoldsOption(workflow, optionKey));
-      return repeatable ? { ...routes, existingDeferral: existing } : { ...routes, deferFields: [] };
+      return repeatable ? { ...routes, existingDeferral: existing } : { progressiveRelaxes: false, deferFields: [] };
     },
     template: params.template,
   };

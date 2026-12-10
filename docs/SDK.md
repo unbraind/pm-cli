@@ -1388,7 +1388,7 @@ option to be missing (no explicit type policy or create-required schema field
 keeps it) (pm-gh1838). A strict create that omits a deferrable option gets the
 same typed deferral step, which repeats the fields already deferred (by the
 request or its template) because a new `defer` list replaces them, and is
-withheld when one of them could not stay deferred (pm-24v8le). Neither refusal offers a
+withheld, with progressive mode, when one of them could not stay deferred (pm-24v8le). Neither refusal offers a
 deferral or progressive mode for a field an enforced `require_fields` workflow
 policy still demands of the create, judged by the stored field (`tests` for
 `test`), by the canonical id of the destination status (an aliased

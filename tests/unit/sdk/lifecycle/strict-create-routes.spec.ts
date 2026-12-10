@@ -147,9 +147,9 @@ describe("strict create route admission", () => {
         existingDeferral: { fields: ["assignee"], template: "defers-assignee" },
       });
     await expect(context(new Set()).routes(["deadline"])).resolves.toEqual({ progressiveRelaxes: true, deferFields: ["deadline"], existingDeferral: { fields: ["assignee"], template: "defers-assignee" } });
-    // The repeated assignee deferral would be refused, so no deferral step is offered at all.
-    await expect(context(new Set(["assignee"])).routes(["deadline"])).resolves.toEqual({ progressiveRelaxes: true, deferFields: [] });
-    await expect(context(new Set(), new Set(["assignee"])).routes(["deadline"])).resolves.toEqual({ progressiveRelaxes: true, deferFields: [] });
+    // The repeated assignee deferral would be refused, so no deferral step is offered at all, and a progressive retry keeps it too.
+    await expect(context(new Set(["assignee"])).routes(["deadline"])).resolves.toEqual({ progressiveRelaxes: false, deferFields: [] });
+    await expect(context(new Set(), new Set(["assignee"])).routes(["deadline"])).resolves.toEqual({ progressiveRelaxes: false, deferFields: [] });
   });
 
   it("reads whether a field-writer declaration keeps the author from writing a deferral", () => {
