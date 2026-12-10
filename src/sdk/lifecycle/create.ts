@@ -2583,7 +2583,9 @@ function createProbeStatus(
 
 /**
  * The route context a create hands its strict refusals: they offer only the routes the rest of this create admits,
- * reading workflow policies only when refusing, probed with the request's type and destination status.
+ * reading workflow policies only when refusing, probed with the request's type and destination status. A create
+ * schema field that stores `type` is applied after the selected type, so the stored type, and every requirement it
+ * carries, stays unknown: both routes are withheld.
  */
 function buildCreateRouteContext(params: {
   pmRoot: string;
@@ -2596,15 +2598,13 @@ function buildCreateRouteContext(params: {
 }): StrictCreateRouteContext {
   const { typeDefinition, options, template } = params;
   const type = typeDefinition.name;
+  if (params.runtimeFields.some((field) => field.metadata_key === "type" && field.commands.includes("create"))) {
+    return { routes: async () => ({ progressiveRelaxes: false, deferFields: [] }), template };
+  }
   return strictCreateRouteContext({
     progressiveRequired: () => new Set(resolveCommandOptionPolicyState(typeDefinition, "create", buildRequiredCreateOptions(typeDefinition, "progressive")).required),
     runtime: (optionKeys) => resolveRuntimeClearConstraints(optionKeys, params.runtimeFields, type, options as Record<string, unknown>),
-    workflow: (optionKeys) =>
-      readCreateWorkflowFieldRequirement(params.pmRoot, {
-        // Schema-field values are applied after the selected type, so a create field that stores `type` can replace it.
-        type: params.runtimeFields.some((field) => field.metadata_key === "type" && field.commands.includes("create")) ? undefined : type,
-        status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys, params.runtimeFields),
-      }),
+    workflow: (optionKeys) => readCreateWorkflowFieldRequirement(params.pmRoot, { type, status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys, params.runtimeFields) }),
     template,
     ...(params.deferredFields.length === 0
       ? {}

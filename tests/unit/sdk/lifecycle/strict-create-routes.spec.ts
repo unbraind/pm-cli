@@ -94,12 +94,6 @@ describe("strict create route admission", () => {
     expect(workflowRequiredCreateFields(documentOf([scoped]), probe)).toEqual(new Set(["acceptance_criteria", "custom"]));
   });
 
-  it("counts a type-scoped declaration when a schema field may still store another type", () => {
-    const document = documentOf([policy({ subject: { types: ["Task"] } })]);
-    expect(workflowRequiredCreateFields(document, { type: "Issue", status: "open" })).toEqual(new Set());
-    expect(workflowRequiredCreateFields(document, { type: undefined, status: "open" })).toEqual(new Set(["deadline"]));
-  });
-
   it("withholds every route a held or unreadable workflow requirement could refuse", () => {
     const keys = ["deadline", "assignee"];
     expect(resolveStrictCreateRoutes({ optionKeys: keys, progressiveRequired: new Set(), runtime: NO_RUNTIME, workflow: new Set() })).toEqual({ progressiveRelaxes: true, deferFields: ["assignee", "deadline"] });
@@ -234,9 +228,14 @@ describe("template unset precedence (pm-t4m959)", () => {
       templateClearedOptionKeys: new Set(["deadline"]),
       templateContestedOptionKeys: new Set(["deadline"]),
     });
-    // The template conflicts with itself whatever the caller passes, and its own value under the field's name counts too.
+    // The template conflicts with itself whatever the caller passes. Its own value under the field's name does not contest the clear:
+    // the caller's value replaces it, and on the CLI `none` there is itself a clear.
     expect(mergeWith({ unset: ["deadline"], dueOn: "2026-01-01" }, {}).templateContestedOptionKeys).toEqual(new Set(["deadline"]));
-    expect(mergeWith({ unset: ["deadline"], deadline: "2026-01-01" }, {}).templateContestedOptionKeys).toEqual(new Set(["deadline"]));
+    expect(mergeWith({ unset: ["deadline"], deadline: "none" }, {}).templateContestedOptionKeys).toEqual(new Set());
+    expect(mergeWith({ unset: ["deadline"], deadline: "2026-01-01" }, {}).templateContestedOptionKeys).toEqual(new Set());
+    // A value the caller gives through the schema field that stores the cleared field overrides the clear as well.
+    expect(mergeWith({ unset: ["deadline"] }, { dueOn: "2026-12-31" })).toMatchObject({ options: { dueOn: "2026-12-31" }, templateClearedOptionKeys: new Set() });
+    expect(mergeWith({ unset: ["deadline"] }, { dueOn: "2026-12-31" }).options).not.toHaveProperty("unset");
     // A deferral overrides every option that writes the field, the template's dueOn included, so nothing stays cleared or contested.
     expect(mergeWith({ unset: ["deadline"], dueOn: "2026-01-01" }, { defer: ["deadline"] })).toMatchObject({
       options: { defer: ["deadline"] },
@@ -401,6 +400,18 @@ describe("strict create refusal routes end to end", () => {
       expect(conflictSteps).not.toMatch(/Replace the cleared value|progressive"/u);
       expect(runJson(context, cliStrictCreate("Self conflict value", "--template", "self-conflict", "--deadline", "2026-12-31")).json.detail).toMatch(/Cannot combine --unset deadline/u);
       expect(runJson(context, cliStrictCreate("Self conflict progressive", "--template", "self-conflict", "--create-mode", "progressive")).json.detail).toMatch(/Cannot combine --unset deadline/u);
+      // A value given through that schema field overrides the template's clear (strict mode still asks for --deadline itself, pm-eetqq5).
+      const scheduled = runJson(context, cliStrictCreate("Self conflict schema value", "--template", "self-conflict", "--due-on", "2026-12-31", "--create-mode", "progressive"));
+      expect(scheduled.code).toBe(0);
+      expect(scheduled.json).toMatchObject({ item: { deadline: expect.stringMatching(/^2026-12-31/u) } });
+
+      // A template's own CLI `none` beside its unset is another clear, not a competing value: the value and progressive routes stay offered, and both work.
+      await runTemplatesSave("none-clear", { unset: ["deadline"], deadline: "none" }, { path: context.pmPath });
+      const noneSteps = (runJson(context, cliStrictCreate("None clear", "--template", "none-clear")).json.next_steps as string[]).join("\n");
+      expect(noneSteps).toContain('Replace the cleared value with a concrete one: --deadline "<value>".');
+      expect(noneSteps).toContain("--create-mode progressive");
+      expect(runJson(context, cliStrictCreate("None clear value", "--template", "none-clear", "--deadline", "2026-12-31")).code).toBe(0);
+      expect(runJson(context, cliStrictCreate("None clear progressive", "--template", "none-clear", "--create-mode", "progressive")).code).toBe(0);
     });
   });
 
@@ -451,7 +462,7 @@ describe("strict create refusal routes end to end", () => {
       expect(await nextSteps({ title: "Status field", status: "open" })).not.toMatch(/defer|progressive/u);
       await expect(client.create({ ...strict, title: "Status field deferral", status: "open", intakeState: "blocked", defer: ["deadline"], deferReason: "Unknown" } as never)).rejects.toMatchObject({ code: "workflow_policy_refused" });
 
-      // Likewise a create schema field that stores the type leaves a type-scoped declaration in play.
+      // A create schema field that stores the type leaves the stored type, and so every requirement it carries, unknown.
       const taskOnly = { effect: "refuse", subject: { types: ["Task"] }, rule: { kind: "require_fields", fields: ["deadline"] } };
       expect(context.runCli(["schema", "policy-remove", "blocked-needs-deadline", "--json"]).code).toBe(0);
       expect(context.runCli(["schema", "policy-put", "task-needs-deadline", "--definition", JSON.stringify(taskOnly), "--json"]).code).toBe(0);
@@ -459,6 +470,8 @@ describe("strict create refusal routes end to end", () => {
       expect(await nextSteps({ title: "Intake only" })).toContain('defer: ["deadline"]');
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "routed_type", metadata_key: "type", type: "string", commands: ["create"] }] }));
       expect(await nextSteps({ title: "Type field" })).not.toMatch(/defer|progressive/u);
+      expect(context.runCli(["schema", "policy-remove", "task-needs-deadline", "--json"]).code).toBe(0);
+      expect(await nextSteps({ title: "Type field, no policy" })).not.toMatch(/defer|progressive/u);
     });
   });
 
@@ -537,7 +550,6 @@ describe("strict create refusal routes end to end", () => {
       const created = runJson(context, cliStrictCreate("Template clear overridden", "--template", "no-ref", "--deadline", "2026-12-31", "--source-id", "S-1"));
       expect(created.code).toBe(0);
       expect(created.json).toMatchObject({ item: { acme_ref: "S-1" } });
-
     });
   });
 });

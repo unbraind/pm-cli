@@ -1394,14 +1394,14 @@ policy still demands of the create, judged by the stored field (`tests` for
 `test`), by the canonical id of the destination status (an aliased
 `workflow.open_status` included) unless `blockedBy`, a refusal asking for
 `status` or `blockedBy`, or a schema field storing `status` leaves it
-undecided, and by a type a schema field storing `type` leaves undecided
-(pm-pmozlf). A clear inherited from the selected `template` is named as the
+undecided. A create schema field storing `type` leaves the stored type
+unknown, so both routes are withheld (pm-pmozlf). A clear inherited from the selected `template` is named as the
 template's; a value or `defer` in the request overrides it, a schema field's
 value under any of its option names included, unless the template also holds
 its own value for that field, under another name or through a schema field
-that stores it. Such a template conflicts with itself, so the refusal offers
-only a deferral that covers the field and says to correct the template
-(pm-t4m959).
+that stores it. A template that sets the cleared field through a schema field
+storing it conflicts with itself, so the refusal offers only a deferral that
+covers the field and says to correct the template (pm-t4m959).
 `PmCreateActionOptions`,
 `PmUpdateActionOptions`, `CreateOperationOptions` and `UpdateOperationOptions`
 type the clearable fields as nullable, so `runCreate`/`runUpdate` accept the

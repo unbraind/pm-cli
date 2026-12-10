@@ -30,21 +30,21 @@ export type CreateWorkflowFieldRequirement = ReadonlySet<string> | "unreadable";
 
 /** What a refused create already decides about the record a workflow policy would judge. */
 export interface CreateWorkflowProbe {
-  /** Canonical item type name, or undefined when a schema field may still store another type. */
-  type: string | undefined;
+  /** Canonical item type name. */
+  type: string;
   /** Destination status, or undefined when the request does not decide it yet. */
   status: string | undefined;
 }
 
 /**
  * Whether a declaration could apply to the create. Only the selectors the
- * request already decides can rule it out: a known type, the operation and a
- * known destination status. Tags, parents and dependencies can still come from
+ * request already decides can rule it out: type, operation and a known
+ * destination status. Tags, parents and dependencies can still come from
  * defaults, saved focus or packages, so they count as matching.
  */
 function policyMayApplyToCreate(policy: WorkflowPolicy, probe: CreateWorkflowProbe): boolean {
   const subject = policy.subject ?? {};
-  if (subject.types && probe.type !== undefined && !subject.types.some((type) => type.toLowerCase() === probe.type!.toLowerCase())) return false;
+  if (subject.types && !subject.types.some((type) => type.toLowerCase() === probe.type.toLowerCase())) return false;
   if (subject.operations && !subject.operations.includes("create")) return false;
   return !(subject.statuses && probe.status !== undefined && !subject.statuses.includes(probe.status));
 }

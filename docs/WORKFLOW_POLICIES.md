@@ -33,7 +33,8 @@ The destination status stays undecided, so every `statuses` selector counts,
 when `--blocked-by` may still move a default status to a blocked one, or the
 refusal asks for `--status` itself, or for `--blocked-by` without a status, or
 a create schema field stores `status`. A create schema field that stores `type`
-leaves the type undecided the same way, so every `types` selector counts. A create option is matched by the field it
+leaves the stored type, and every requirement it carries, unknown, so both
+refusals withhold progressive mode and every deferral. A create option is matched by the field it
 stores: `--test` by `tests`, `--dep` by `dependencies`, `--rank` by `order`
 ([pm-pmozlf](../.agents/pm/issues/pm-pmozlf.toon)).
 

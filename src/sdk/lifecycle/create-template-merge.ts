@@ -44,7 +44,7 @@ export interface CreateTemplateMerge<T> {
   options: T;
   /** Option keys the template's own unset list still clears after the caller's overrides. */
   templateClearedOptionKeys: ReadonlySet<string>;
-  /** Of those, the keys whose field the template also sets itself, under any option that writes it: no value given with the template overrides such a clear. */
+  /** Of those, the keys whose field the template also sets through a schema field that stores it: no value given with the template overrides such a clear. */
   templateContestedOptionKeys: ReadonlySet<string>;
   /** True when the deferral list in effect is the template's: the caller passed none of their own. */
   templateSuppliesDeferList: boolean;
@@ -94,12 +94,14 @@ function unsetEntries(value: unknown, registry: RuntimeFieldRegistry | undefined
  * kept, and an untouched list keeps its exact form, so create's own parse
  * judges it as before.
  */
+/** The option keys of every create schema field that stores the field an unset entry names: create refuses any of their values beside that unset, in every mode. */
+function storingFieldKeys(field: ResolvedUnsetEntry, registry: RuntimeFieldRegistry | undefined): string[] {
+  return (registry?.command_to_fields?.get("create") ?? []).filter((definition) => definition.metadata_key === field.metadataKey).flatMap((definition) => resolveCandidateOptionKeys(definition));
+}
+
 /** Every option key that writes the field an unset entry names: the field's own names and each create schema field storing it. */
 function fieldWriters(field: ResolvedUnsetEntry, registry: RuntimeFieldRegistry | undefined): string[] {
-  return [
-    ...field.settlingKeys,
-    ...(registry?.command_to_fields?.get("create") ?? []).filter((definition) => definition.metadata_key === field.metadataKey).flatMap((definition) => resolveCandidateOptionKeys(definition)),
-  ];
+  return [...field.settlingKeys, ...storingFieldKeys(field, registry)];
 }
 
 /** Whether the options hold a value under any of the keys. */
@@ -123,13 +125,16 @@ function overrideTemplateUnsets(
   // A template value that writes the same stored field under another name (another name of the field, or a schema field storing it)
   // could replace the caller's, so such a clear stays and create refuses the conflict.
   const templateRival = (field: ResolvedUnsetEntry): boolean => holdsAny(merged, fieldWriters(field, registry).filter((key) => !settled.has(key)));
-  const kept = resolved.filter(({ field }) => field === undefined || !field.settlingKeys.some((key) => settled.has(key)) || templateRival(field));
+  // A value the caller gives through any option that writes the field, a schema field storing it included, overrides the clear.
+  const kept = resolved.filter(({ field }) => field === undefined || !fieldWriters(field, registry).some((key) => settled.has(key)) || templateRival(field));
   if (kept.length === 0) Reflect.deleteProperty(merged, "unset");
   else if (kept.length < resolved.length) merged.unset = kept.map(({ entry }) => entry);
   const fields = kept.flatMap(({ field }) => (field === undefined ? [] : [field]));
   return {
     cleared: new Set(fields.map((field) => field.optionKey)),
-    contested: new Set(fields.filter((field) => holdsAny(templateOptions, fieldWriters(field, registry))).map((field) => field.optionKey)),
+    // The template's own value for a schema field storing the cleared field meets that unset whatever the caller adds; a value
+    // under the field's own name does not, because the caller's value replaces it (and CLI `none` there is itself a clear).
+    contested: new Set(fields.filter((field) => holdsAny(templateOptions, storingFieldKeys(field, registry))).map((field) => field.optionKey)),
   };
 }
 
