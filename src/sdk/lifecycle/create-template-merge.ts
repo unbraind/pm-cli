@@ -76,7 +76,8 @@ function resolveCreateUnsetEntry(entry: string, registry: RuntimeFieldRegistry |
   if (schema === undefined) return undefined;
   // The resolver matched one of these create declarations, so the lookup finds the field it named.
   const definition = registry!.command_to_fields!.get("create")!.find((candidate) => candidate.key === schema.optionKey && candidate.metadata_key === schema.metadataKey)!;
-  return { optionKey: schema.optionKey, metadataKey: schema.metadataKey, settlingKeys: [schema.optionKey, ...resolveCandidateOptionKeys(definition)] };
+  // Only the keys the schema value reader consumes carry the field's value; a raw key such as `due_on` may be a type option's.
+  return { optionKey: schema.optionKey, metadataKey: schema.metadataKey, settlingKeys: resolveCandidateOptionKeys(definition) };
 }
 
 /** An unset value as one entry per field, or undefined when it is not a string or string list (create's own parse refuses it). */

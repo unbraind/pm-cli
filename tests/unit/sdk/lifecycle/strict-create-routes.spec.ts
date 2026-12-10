@@ -241,6 +241,11 @@ describe("template unset precedence (pm-t4m959)", () => {
     // A value for the stored field settles every unset of it, the template's clear of a schema field storing it included.
     expect(mergeWith({ unset: ["deadline", "due_on"] }, { deadline: "2026-12-31" })).toMatchObject({ options: { deadline: "2026-12-31" }, templateClearedOptionKeys: new Set() });
     expect(mergeWith({ unset: ["deadline", "due_on"] }, { deadline: "2026-12-31" }).options).not.toHaveProperty("unset");
+    // A raw `due_on` key the schema value reader never consumes (a custom type option's default) is no rival for either unset.
+    expect(mergeWith({ unset: ["deadline", "due_on"], due_on: "type-option-default" }, { deadline: "2026-12-31" })).toMatchObject({
+      options: { due_on: "type-option-default", deadline: "2026-12-31" },
+      templateClearedOptionKeys: new Set(),
+    });
     // A value the caller gives through the schema field that stores the cleared field overrides the clear as well.
     expect(mergeWith({ unset: ["deadline"] }, { dueOn: "2026-12-31" })).toMatchObject({ options: { dueOn: "2026-12-31" }, templateClearedOptionKeys: new Set() });
     expect(mergeWith({ unset: ["deadline"] }, { dueOn: "2026-12-31" }).options).not.toHaveProperty("unset");
