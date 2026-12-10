@@ -99,9 +99,14 @@ function storingFieldKeys(field: ResolvedUnsetEntry, registry: RuntimeFieldRegis
   return (registry?.command_to_fields?.get("create") ?? []).filter((definition) => definition.metadata_key === field.metadataKey).flatMap((definition) => resolveCandidateOptionKeys(definition));
 }
 
-/** Every option key that writes the field an unset entry names: the field's own names and each create schema field storing it. */
+/**
+ * Every option key that writes the stored field an unset entry clears: the field's own names, the built-in option that stores
+ * it (`deadline` for a schema field storing `deadline`), and each create schema field storing it. Every unset of one stored
+ * field is settled together, so a value is never kept on one side while another unset of the same field discards it.
+ */
 function fieldWriters(field: ResolvedUnsetEntry, registry: RuntimeFieldRegistry | undefined): string[] {
-  return [...field.settlingKeys, ...storingFieldKeys(field, registry)];
+  const core = resolveCreateCoreUnsetField(field.metadataKey);
+  return [...field.settlingKeys, ...(core === undefined ? [] : withWrittenCompanions([core.optionKey])), ...storingFieldKeys(field, registry)];
 }
 
 /** Whether the options hold a value under any of the keys. */

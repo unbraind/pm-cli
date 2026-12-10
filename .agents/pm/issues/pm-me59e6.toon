@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[4]: create,precedence,schema-fields,templates
 created_at: "2026-12-10T01:30:20.313Z"
-updated_at: "2026-12-10T03:41:23.366Z"
+updated_at: "2026-12-10T04:33:47.207Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "A caller value for a schema field under any of its option names (key, flag, alias) is the value create stores when the selected template holds a value for the same field under another name; a template key that a custom type option also reads (a type option region and a schema field keyed region under --project-region) keeps its type-option default; names an Object.prototype member resolves (toString for a field keyed to_string) never count as caller-set (own-property check, as readRuntimeFieldOptionValue does); a name a core create option also reads is never pruned for a schema field; regression spec drives CLI and SDK creates and checks the stored value."
@@ -20,7 +20,8 @@ actual_result: acme_ref S-0 from the template.
 component: sdk/lifecycle/create-template-merge
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-t4m959,discovered_from,"2026-12-10T01:30:20.313Z","harness:claude-code","cli:create:dep",detected
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2026-12-10T02:07:42.794Z","harness:claude-code","Scope addition from PR #1844: the reverse direction belongs here too. An explicit --unset of a schema field drops only the template's value under the field's own key, so a template value under its flag key survives and create refuses 'Cannot combine --unset <field> with its value flag'. Pruning by the field's other names was tried and reverted in PR #1844 because custom type options read template keys under the same names; the fix needs to know which template keys are type options before pruning."
   "2026-12-10T03:41:23.366Z","harness:claude-code","Scope addition from PR #1844 seventh Codex pass: a template key can be both a required custom type option and a schema field's input name (dueOn as a type option and as the flag key of a schema field storing deadline). The merge's rival and contested checks read it as a deadline value, and a --defer deadline drops it through deferredTemplateOverrideKeys, deleting the type-option default. The fix needs the type-option key set resolved before conflict checks or pruning."
+  "2026-12-10T04:33:47.207Z","harness:claude-code","Scope addition from PR #1844 ninth Codex pass: an empty addTags list (SDK addTags: [] or a template's addTags: []) counts as a value that settles or contests a tags clear; resolveCreateTags treats it as a no-op, so precedence should use the same nonempty-list check."
 body: ""
