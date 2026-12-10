@@ -2625,7 +2625,7 @@ function buildCreateRouteContext(params: {
         params.runtimeFields,
       ),
     deferralAdmitted: (optionKeys) =>
-      readCreateDeferralAdmission(params.pmRoot, { type, status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys, params.runtimeFields) }, params.author),
+      readCreateDeferralAdmission(params.pmRoot, { type, status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys, params.runtimeFields) }, params.author, params.runtimeFields),
     template,
     ...(params.deferredFields.length === 0
       ? {}

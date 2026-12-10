@@ -20,6 +20,7 @@ import {
   createOptionStoredField,
   readCreateDeferralAdmission,
   readCreateWorkflowFieldRequirement,
+  schemaFieldsRefuseDeferral,
   resolveStrictCreateRoutes,
   strictCreateDeferralStep,
   strictCreateProgressiveStep,
@@ -162,16 +163,33 @@ describe("strict create route admission", () => {
     expect(workflowRefusesDeferral(documentOf([policy()]), probe, "importer")).toBe(false);
   });
 
+  it("withholds a deferral a create schema field would rewrite", async () => {
+    const fields = (...definitions: object[]) => resolveRuntimeFieldRegistry({ fields: definitions } as never).definitions;
+    expect(schemaFieldsRefuseDeferral(fields({ key: "audit_deferrals", metadata_key: "deferred_fields", type: "string_array", commands: ["create"] }))).toBe(true);
+    expect(schemaFieldsRefuseDeferral(fields({ key: "defer_reason", metadata_key: "deadline", type: "string", commands: ["create"] }))).toBe(true);
+    expect(schemaFieldsRefuseDeferral(fields({ key: "why", cli_aliases: ["defer"], type: "string", commands: ["create"] }))).toBe(true);
+    expect(schemaFieldsRefuseDeferral(fields({ key: "defer_reason", type: "string", commands: ["update"] }))).toBe(false);
+    expect(schemaFieldsRefuseDeferral(fields({ key: "goal", type: "string", commands: ["create"] }))).toBe(false);
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "defer_reason", metadata_key: "deadline", type: "string", commands: ["create"] }] }));
+      const refused = (await client.create({ ...STRICT_BASE, ...KNOWN }).catch((error: unknown) => error)) as { code: string; context: { nextSteps: string[] } };
+      expect(refused.code).toBe("missing_required_option");
+      expect(refused.context.nextSteps.join("\n")).not.toContain("defer");
+      await expect(client.create({ ...STRICT_BASE, ...KNOWN, defer: ["deadline"], deferReason: "Unknown" })).rejects.toMatchObject({ code: "create_deferral_conflict" });
+    });
+  });
+
   it("admits a deferral only when the author may write one and the project's runtime pins can refuse its format", async () => {
     await withTempPmPath(async (context) => {
       const probe = { type: "Issue", status: "open" };
-      await expect(readCreateDeferralAdmission(context.pmPath, probe, "importer")).resolves.toBe(true);
+      await expect(readCreateDeferralAdmission(context.pmPath, probe, "importer", [])).resolves.toBe(true);
       await writeFile(path.join(path.dirname(path.dirname(context.pmPath)), "package.json"), JSON.stringify({ name: "p", private: true, devDependencies: { "@unbrained/pm-cli": "2026.10.9" } }));
-      await expect(readCreateDeferralAdmission(context.pmPath, probe, "importer")).resolves.toBe(false);
+      await expect(readCreateDeferralAdmission(context.pmPath, probe, "importer", [])).resolves.toBe(false);
       await writeFile(path.join(path.dirname(path.dirname(context.pmPath)), "package.json"), JSON.stringify({ name: "p", private: true }));
       await mkdir(path.join(context.pmPath, "schema"), { recursive: true });
       await writeFile(path.join(context.pmPath, "schema", "policies.json"), "{ not json");
-      await expect(readCreateDeferralAdmission(context.pmPath, probe, "importer")).resolves.toBe(false);
+      await expect(readCreateDeferralAdmission(context.pmPath, probe, "importer", [])).resolves.toBe(false);
     });
   });
 

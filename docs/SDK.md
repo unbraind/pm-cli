@@ -1396,7 +1396,8 @@ policy still demands of the create, judged by the stored field (`tests` for
 `status` or `blockedBy`, or a schema field storing `status` leaves it
 undecided. A create schema field storing `type` leaves the stored type
 unknown, so both routes are withheld (pm-pmozlf). No deferral is offered when
-the create may not write one: an enforced `field_writers` declaration that
+the create may not write one: a create schema field that stores
+`deferred_fields` or reads `defer`/`deferReason`, an enforced `field_writers` declaration that
 reserves `deferred_fields` to other authors, or a project runtime pin that
 cannot refuse the deferral's item format. Beside a `defer` list already in
 effect, progressive mode is withheld too. A clear inherited from the selected `template` is named as the

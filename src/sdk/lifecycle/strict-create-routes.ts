@@ -13,9 +13,10 @@
  *   progressive mode never relaxes (a required schema-field flag or type option);
  * - a deferral, for a deferrable field that no schema field the deferral cannot
  *   exempt holds and no enforced workflow policy requires, when the create may
- *   write a deferral at all: no enforced field-writer declaration reserves
- *   `deferred_fields` to other authors, and the project's pinned pm runtimes
- *   can refuse the item format a deferral needs.
+ *   write a deferral at all: no create schema field stores `deferred_fields`
+ *   or reads the `defer`/`deferReason` inputs, no enforced field-writer
+ *   declaration reserves `deferred_fields` to other authors, and the project's
+ *   pinned pm runtimes can refuse the item format a deferral needs.
  *
  * An omitted route is safe; an offered route that then fails is the defect.
  * Workflow policies are read only when a refusal is built, never on the
@@ -94,12 +95,29 @@ export function workflowRefusesDeferral(document: WorkflowPolicyDocument, probe:
 }
 
 /**
- * Whether the create may write a deferral at all: the author may write
- * `deferred_fields` under the workspace workflow policies, and the project's
- * pinned pm runtimes can refuse the item format a deferral needs. A registry
- * or pin that cannot be read withholds the deferral.
+ * True when a create schema field would rewrite what a deferral writes: a field
+ * storing `deferred_fields` replaces the deferral entries, and a field reading
+ * `defer` or `deferReason` turns the deferral's own inputs into a stored value.
  */
-export async function readCreateDeferralAdmission(pmRoot: string, probe: CreateWorkflowProbe, author: string): Promise<boolean> {
+export function schemaFieldsRefuseDeferral(runtimeFields: readonly RuntimeFieldDefinitionResolved[]): boolean {
+  return runtimeFields.some((definition) => definition.commands.includes("create") &&
+    (definition.metadata_key === "deferred_fields" || resolveCandidateOptionKeys(definition).some((key) => key === "defer" || key === "deferReason")));
+}
+
+/**
+ * Whether the create may write a deferral at all: no create schema field
+ * rewrites it, the author may write `deferred_fields` under the workspace
+ * workflow policies, and the project's pinned pm runtimes can refuse the item
+ * format a deferral needs. A registry or pin that cannot be read withholds the
+ * deferral.
+ */
+export async function readCreateDeferralAdmission(
+  pmRoot: string,
+  probe: CreateWorkflowProbe,
+  author: string,
+  runtimeFields: readonly RuntimeFieldDefinitionResolved[],
+): Promise<boolean> {
+  if (schemaFieldsRefuseDeferral(runtimeFields)) return false;
   try {
     if (workflowRefusesDeferral(await readWorkflowPolicies(pmRoot), probe, author)) return false;
     assertProjectRuntimeFormatGuard(resolveWorkspaceRoot(pmRoot), DEFERRED_FIELDS_ITEM_FORMAT_VERSION);

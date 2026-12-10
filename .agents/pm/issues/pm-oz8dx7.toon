@@ -1,0 +1,22 @@
+id: pm-oz8dx7
+title: "A create schema field that stores deferred_fields replaces the deferral entries, so a strict create with --defer stores neither the value nor its deferral"
+description: "Found while replaying a PR #1844 review finding. A project schema field may name deferred_fields as its metadata_key (fields.json written by hand; add-field only guards the key). When a create supplies that field, even as an empty list, runCreate spreads the schema values over the deferral entries it generated. A strict Issue create with --defer deadline --defer-reason then succeeds with no deadline and no deferred_fields entry, so the strict contract is bypassed and the deferral rationale is lost. Main behaves the same; PR #1844 only stops strict refusals from offering a deferral in such a project."
+type: Issue
+status: open
+priority: 2
+tags[4]: create,deferral,schema,strict
+created_at: "2026-12-10T07:28:12.694Z"
+updated_at: "2026-12-10T07:28:12.694Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "A create schema field cannot replace deferred_fields: the runtime registry or create refuses a definition whose metadata_key is deferred_fields (or any field only pm writes), with a typed code naming the field, and a regression test shows the strict deferral create either keeps its deferral entries or is refused."
+parent: pm-doxj
+risk: low
+confidence: high
+severity: medium
+expected_result: "A strict create with --defer deadline stores a deferred_fields entry for deadline, or is refused, whatever schema fields exist."
+actual_result: "With a create schema field storing deferred_fields supplied as an empty list, the create succeeds with no deadline and no deferred_fields entry."
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-b9ov,related,"2026-12-10T07:28:12.694Z","harness:claude-code","cli:create:dep",detected
+  pm-pmozlf,discovered_from,"2026-12-10T07:28:12.694Z","harness:claude-code","cli:create:dep",detected
+body: ""

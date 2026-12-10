@@ -6,7 +6,7 @@ status: open
 priority: 3
 tags[4]: governance,importers,stdin-json,strict-preset
 created_at: "2026-11-14T15:21:40.765Z"
-updated_at: "2026-11-14T15:26:13.353Z"
+updated_at: "2026-12-10T07:28:21.473Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "Create accepts per-field deferral reasons on the CLI, the SDK and MCP while a shared --defer-reason still applies to bare field names; A stdin-json round trip of deferrals with distinct reasons recreates each field with its own reason; Conflict and validation rules of pm-gh1713 are unchanged"
@@ -17,4 +17,6 @@ expected_result: A recreated deferral keeps each field's own reason
 actual_result: Every recreated field carries the joined reasons of all fields
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1713,discovered_from,"2026-11-14T15:21:40.765Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-10T07:28:21.473Z","harness:claude-code","Seen again in the PR #1844 review: when a strict refusal's deferral step repeats a template's deferred fields, the single reason the caller supplies replaces the template's reason for those fields too. Per-field reasons would let the step keep each field's own rationale."
 body: ""
