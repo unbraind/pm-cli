@@ -79,7 +79,7 @@ function runtimeFieldSyntax(fields: readonly RuntimeFieldDefinitionResolved[]): 
 /** The strict routes besides a value: a deferral for deferrable fields, then progressive mode (and the lightweight schedule preset that implies it) when it relaxes every missing input. */
 function strictRouteSteps(input: MissingCreateOptionsInput, routes: StrictCreateRoutes): string[] {
   return [
-    ...(routes.deferFields.length > 0 ? [strictCreateDeferralStep(routes.deferFields, input.audience, "inventing one")] : []),
+    ...(routes.deferFields.length > 0 ? [strictCreateDeferralStep(routes, input.audience, "inventing one")] : []),
     ...(routes.progressiveRelaxes ? [strictCreateProgressiveStep(input.audience)] : []),
     ...(routes.progressiveRelaxes && input.schedulePresetType ? ['For minimal scheduling inputs, try "--schedule-preset lightweight".'] : []),
   ];

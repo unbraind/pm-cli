@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[4]: agent-ux,cli,refusal-recovery,strict-preset
 created_at: "2026-12-09T15:16:15.689Z"
-updated_at: "2026-12-09T23:41:24.161Z"
+updated_at: "2026-12-10T00:01:45.389Z"
 closed_at: "2026-12-09T23:41:24.059Z"
 completed_at: "2026-12-09T23:41:24.059Z"
 author: "harness:claude-code"
@@ -21,12 +21,14 @@ expected_result: "A strict create missing only --deadline is told it can defer t
 actual_result: "The branch build offers --defer deadline --defer-reason and the deferred create succeeds with deferred_fields [deadline]; an Asset create missing a required type option is no longer offered progressive mode; main at 717e1f592 offered no deferral step"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1838,discovered_from,"2026-12-09T15:16:15.689Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-09T22:21:52.372Z","harness:claude-code","Root cause: the missing_required_option refusal (create.ts assertNoMissingRequiredCreateOptions) always appended the progressive step under strict mode and never consulted deferrable fields, while the cleared-value refusal (GH-1838) offered --defer. Fix: the refusal moved to sdk/lifecycle/create-missing-option-refusal.ts and takes its routes from the new sdk/lifecycle/strict-create-routes.ts, shared with the cleared-value refusal. It offers 'If a value is not known yet, defer it instead of inventing one: --defer <field> ... --defer-reason \"<why>\".' for each deferrable missing field that no schema field or workflow policy holds (SDK callers get defer: [...], deferReason). It now also withholds progressive mode, and the lightweight schedule preset that implies it, when a type policy, a required type option or a required schema-field flag stays required in progressive mode. Negative control: main 717e1f592 built from git archive gives the missing --deadline refusal no deferral step; the fixed build offers it and following it creates the item."
-files[7]{path,scope}:
+  "2026-12-10T00:01:44.726Z","harness:claude-code","PR #1844 review (Codex P2), confirmed on the pushed head 5c8120b03 and fixed. When the selected template supplies the deferral list (defer [assignee]) and the strict create misses only --deadline, the step offered --defer deadline; a --defer on the command replaces the template's list, so following it lost the assignee deferral and was refused for missing --assignee. The merge now reports templateSuppliesDeferList, the route context carries the template's deferred fields, and both refusals' deferral step repeats them: '--defer assignee --defer deadline --defer-reason \"<why>\". It repeats assignee from template \"defers-assignee\", whose deferral list this one replaces.' The spec follows that step on the CLI and the SDK and both create the item."
+files[8]{path,scope}:
   scripts/generate-error-code-catalog.mjs,project
   src/sdk/generated/generated-error-code-catalog-part-2.ts,project
   src/sdk/lifecycle/create-missing-option-refusal.ts,project
+  src/sdk/lifecycle/create-template-merge.ts,project
   src/sdk/lifecycle/create.ts,project
   src/sdk/lifecycle/strict-create-routes.ts,project
   tests/unit/commands/lifecycle/create-command.spec.ts,project

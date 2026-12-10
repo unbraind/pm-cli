@@ -77,7 +77,7 @@ function clearRefusalNextSteps(cleared: readonly ClearedOption[], input: StrictR
   return [
     ...(inherited === undefined ? [] : [templateClearStep(inherited, input.audience)]),
     `Replace the cleared value with a concrete one: ${values}.`,
-    ...(deferFields.length > 0 ? [strictCreateDeferralStep(deferFields, input.audience, "clearing it")] : []),
+    ...(deferFields.length > 0 ? [strictCreateDeferralStep({ ...input.routes, deferFields }, input.audience, "clearing it")] : []),
     ...(input.routes.progressiveRelaxes ? [strictCreateProgressiveStep(input.audience)] : []),
   ];
 }

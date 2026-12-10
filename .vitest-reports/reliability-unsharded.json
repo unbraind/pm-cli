@@ -1,0 +1,12 @@
+{
+  "at_risk_count": 0,
+  "failed_count": 0,
+  "flaky_count": 0,
+  "shard": "unsharded",
+  "tests": [],
+  "timeout_policy": {
+    "at_risk_ratio": 0.8,
+    "default_timeout_ms": 30000
+  },
+  "version": 1
+}

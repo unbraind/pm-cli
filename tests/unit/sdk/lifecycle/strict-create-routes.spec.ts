@@ -8,15 +8,16 @@
  * a value or deferral given on the command overrides it.
  */
 import path from "node:path";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
-import { PmClient } from "../../../../src/sdk/runtime.js";
+import { PmClient, resolveRuntimeFieldRegistry } from "../../../../src/sdk/runtime.js";
 import { runCreate } from "../../../../src/sdk/lifecycle/create.js";
 import { runTemplatesSave } from "../../../../src/sdk/templates.js";
 import { mergeCreateOptionsWithTemplate } from "../../../../src/sdk/lifecycle/create-template-merge.js";
 import { assertNoMissingRequiredCreateOptions } from "../../../../src/sdk/lifecycle/create-missing-option-refusal.js";
 import { strictRequiredScalarClearRefusal } from "../../../../src/sdk/lifecycle/strict-create-clear-refusal.js";
 import {
+  createOptionStoredField,
   readCreateWorkflowFieldRequirement,
   resolveStrictCreateRoutes,
   strictCreateDeferralStep,
@@ -101,10 +102,18 @@ describe("strict create route admission", () => {
     expect(resolveStrictCreateRoutes({ optionKeys: keys, progressiveRequired: new Set(), runtime: NO_RUNTIME, workflow: new Set(), alsoRequiredInEveryMode: true }).progressiveRelaxes).toBe(false);
     expect(resolveStrictCreateRoutes({ optionKeys: keys, progressiveRequired: new Set(["assignee"]), runtime: NO_RUNTIME, workflow: new Set() }).progressiveRelaxes).toBe(false);
     expect(resolveStrictCreateRoutes({ optionKeys: keys, progressiveRequired: new Set(), runtime: { requiredInEveryMode: new Set(["deadline"]), undeferrable: new Set(["deadline"]) }, workflow: new Set() })).toEqual({ progressiveRelaxes: false, deferFields: ["assignee"] });
+    // A policy names the stored field: each repeatable writes its plural collection, rank writes order.
+    expect(["test", "dep", "typeOption", "rank", "addTags", "estimatedMinutes", "deadline"].map(createOptionStoredField)).toEqual(["tests", "dependencies", "type_options", "order", "tags", "estimated_minutes", "deadline"]);
+    expect(resolveStrictCreateRoutes({ optionKeys: ["test"], progressiveRequired: new Set(), runtime: NO_RUNTIME, workflow: new Set(["tests"]) }).progressiveRelaxes).toBe(false);
     // A non-deferrable option never yields a deferral.
     expect(resolveStrictCreateRoutes({ optionKeys: ["goal"], progressiveRequired: new Set(), runtime: NO_RUNTIME, workflow: new Set() }).deferFields).toEqual([]);
-    expect(strictCreateDeferralStep(["deadline"], "cli", "inventing one")).toBe('If a value is not known yet, defer it instead of inventing one: --defer deadline --defer-reason "<why>".');
-    expect(strictCreateDeferralStep(["deadline", "assignee"], "sdk", "clearing it")).toBe('If a value is not known yet, defer it instead of clearing it: defer: ["deadline", "assignee"], deferReason: "<why>".');
+    expect(strictCreateDeferralStep({ progressiveRelaxes: false, deferFields: ["deadline"] }, "cli", "inventing one")).toBe('If a value is not known yet, defer it instead of inventing one: --defer deadline --defer-reason "<why>".');
+    expect(strictCreateDeferralStep({ progressiveRelaxes: false, deferFields: ["deadline", "assignee"] }, "sdk", "clearing it")).toBe('If a value is not known yet, defer it instead of clearing it: defer: ["deadline", "assignee"], deferReason: "<why>".');
+    // A caller's deferral list replaces the template's, so the step repeats the fields the template defers.
+    const inheritedDeferral = { template: "defers-assignee", fields: ["assignee", "deadline"] };
+    expect(strictCreateDeferralStep({ progressiveRelaxes: false, deferFields: ["deadline"], inheritedDeferral }, "cli", "inventing one")).toBe(
+      'If a value is not known yet, defer it instead of inventing one: --defer assignee --defer deadline --defer-reason "<why>". It repeats assignee, deadline from template "defers-assignee", whose deferral list this one replaces.',
+    );
     expect(strictCreateProgressiveStep("sdk")).toBe('For staged onboarding, retry with createMode: "progressive".');
   });
 
@@ -140,19 +149,35 @@ describe("template unset precedence (pm-t4m959)", () => {
   const merge = (template: Record<string, unknown>, explicit: Record<string, unknown>) => mergeCreateOptionsWithTemplate(template, explicit as { unset?: string[]; defer?: string[] });
 
   it("lets a value or deferral on the command override the template's clear of that field", () => {
-    expect(merge({ unset: ["deadline"], priority: "1" }, { deadline: "2026-12-31" })).toEqual({ options: { priority: "1", deadline: "2026-12-31" }, templateClearedOptionKeys: new Set() });
-    expect(merge({ unset: ["deadline", "assignee"] }, { defer: ["deadline"] })).toEqual({ options: { defer: ["deadline"], unset: ["assignee"] }, templateClearedOptionKeys: new Set(["assignee"]) });
+    expect(merge({ unset: ["deadline"], priority: "1" }, { deadline: "2026-12-31" })).toEqual({ options: { priority: "1", deadline: "2026-12-31" }, templateClearedOptionKeys: new Set(), templateSuppliesDeferList: false });
+    expect(merge({ unset: ["deadline", "assignee"] }, { defer: ["deadline"] })).toEqual({ options: { defer: ["deadline"], unset: ["assignee"] }, templateClearedOptionKeys: new Set(["assignee"]), templateSuppliesDeferList: false });
     // A comma list splits into fields; rank writes order and addTags extends tags, so either settles that field.
-    expect(merge({ unset: "deadline,order,tags" }, { rank: "2", addTags: ["x"] })).toEqual({ options: { rank: "2", addTags: ["x"], unset: ["deadline"] }, templateClearedOptionKeys: new Set(["deadline"]) });
+    expect(merge({ unset: "deadline,order,tags" }, { rank: "2", addTags: ["x"] })).toMatchObject({ options: { rank: "2", addTags: ["x"], unset: ["deadline"] }, templateClearedOptionKeys: new Set(["deadline"]) });
+    // The deferral list in effect is the template's only while the caller passes none.
+    expect(merge({ defer: ["assignee"] }, { title: "x" }).templateSuppliesDeferList).toBe(true);
+    expect(merge({ defer: ["assignee"] }, { defer: [] }).templateSuppliesDeferList).toBe(false);
+  });
+
+  it("settles a schema field under every option key its value arrives under, in both directions", () => {
+    const registry = resolveRuntimeFieldRegistry({ fields: [{ key: "external_ref", cli_flag: "source-id", cli_aliases: ["src"], type: "string" }] } as never);
+    const mergeWith = (template: Record<string, unknown>, explicit: Record<string, unknown>) => mergeCreateOptionsWithTemplate(template, explicit as { unset?: string[] }, registry);
+    // A value given through the field's flag or an alias overrides the template's clear of the field.
+    for (const key of ["sourceId", "src", "externalRef"]) {
+      expect(mergeWith({ unset: ["external_ref"] }, { [key]: "S-1" })).toMatchObject({ options: { [key]: "S-1" }, templateClearedOptionKeys: new Set() });
+      expect(mergeWith({ unset: ["external_ref"] }, { [key]: "S-1" }).options).not.toHaveProperty("unset");
+    }
+    // An explicit clear drops the template's value under the flag's key too, and a value the caller passed is kept.
+    expect(mergeWith({ sourceId: "S-0", priority: "1" }, { unset: ["external_ref"] }).options).toEqual({ priority: "1", unset: ["external_ref"] });
+    expect(mergeWith({ sourceId: "S-0" }, { unset: ["external_ref"], src: "S-2" }).options).toEqual({ unset: ["external_ref"], src: "S-2" });
   });
 
   it("reports the template's surviving clears and leaves lists it does not change as written", () => {
-    expect(merge({ unset: ["deadline,assignee"] }, { title: "x" })).toEqual({ options: { title: "x", unset: ["deadline,assignee"] }, templateClearedOptionKeys: new Set(["deadline", "assignee"]) });
+    expect(merge({ unset: ["deadline,assignee"] }, { title: "x" })).toMatchObject({ options: { title: "x", unset: ["deadline,assignee"] }, templateClearedOptionKeys: new Set(["deadline", "assignee"]) });
     // An entry no field resolves stays for create's own parse to refuse.
-    expect(merge({ unset: ["bogus", "deadline"] }, { deadline: "2026-12-31" })).toEqual({ options: { deadline: "2026-12-31", unset: ["bogus"] }, templateClearedOptionKeys: new Set() });
+    expect(merge({ unset: ["bogus", "deadline"] }, { deadline: "2026-12-31" })).toMatchObject({ options: { deadline: "2026-12-31", unset: ["bogus"] }, templateClearedOptionKeys: new Set() });
     // The caller's own unset list replaces the template's, and a value that is not a string list is left as it was.
     expect(merge({ unset: ["deadline"] }, { unset: ["assignee"] }).templateClearedOptionKeys).toEqual(new Set());
-    expect(merge({ unset: true }, { deadline: "2026-12-31" })).toEqual({ options: { unset: true, deadline: "2026-12-31" }, templateClearedOptionKeys: new Set() });
+    expect(merge({ unset: true }, { deadline: "2026-12-31" })).toMatchObject({ options: { unset: true, deadline: "2026-12-31" }, templateClearedOptionKeys: new Set() });
     expect(merge({ unset: ["deadline", 7] }, {}).options).toEqual({ unset: ["deadline", 7] });
     expect(merge({ priority: "1" }, {}).templateClearedOptionKeys).toEqual(new Set());
     // An option the caller left undefined settles nothing.
@@ -262,6 +287,90 @@ describe("strict create refusal routes end to end", () => {
       // A clear the caller typed keeps the plain guidance.
       const typed = runJson(context, cliStrictCreate("Typed clear", "--template", "no-deadline", "--unset", "deadline"));
       expect(typed.json.next_steps as string[]).not.toEqual(expect.arrayContaining([expect.stringContaining("Template")]));
+    });
+  });
+
+  it("judges a workflow policy against the status --blocked-by or the caller may still give the create (pm-pmozlf)", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      // A type whose strict create requires only a title and a deadline, so its status may be left to the default.
+      expect(context.runCli(["schema", "add-type", "Intake", "--json"]).code).toBe(0);
+      const typesPath = path.join(context.pmPath, "schema", "types.json");
+      const types = JSON.parse(await readFile(typesPath, "utf8")) as { definitions: Array<Record<string, unknown>> };
+      Object.assign(types.definitions.find((entry) => entry.name === "Intake")!, { required_create_fields: ["title", "deadline", "status"], required_create_repeatables: [] });
+      const intake = async (requiredStatus: boolean) => {
+        types.definitions[0]!.required_create_fields = requiredStatus ? ["title", "deadline", "status"] : ["title", "deadline"];
+        await writeFile(typesPath, JSON.stringify(types));
+      };
+      const blocker = await client.create({ title: "Blocker", type: "Intake", createMode: "progressive" });
+      const definition = { effect: "refuse", subject: { statuses: ["blocked"] }, rule: { kind: "require_fields", fields: ["deadline"] } };
+      expect(context.runCli(["schema", "policy-put", "blocked-needs-deadline", "--definition", JSON.stringify(definition), "--json"]).code).toBe(0);
+      expect(context.runCli(["schema", "policy-mode", "refuse", "--json"]).code).toBe(0);
+      const strict = { type: "Intake", createMode: "strict" as const };
+      const nextSteps = async (options: Record<string, unknown>) =>
+        ((await client.create({ ...strict, ...options } as never).catch((error: unknown) => error)) as { context: { nextSteps: string[] } }).context.nextSteps.join("\n");
+
+      await intake(false);
+      // Without a blocker the default status is open, so the blocked-only declaration leaves the deferral offered, and it is accepted.
+      expect(await nextSteps({ title: "Unblocked" })).toContain('defer: ["deadline"]');
+      await expect(client.create({ ...strict, title: "Unblocked deferral", defer: ["deadline"], deferReason: "Unknown" })).resolves.toMatchObject({ item: { status: "open" } });
+      // A blocker moves the default status to blocked, where the declaration refuses the deferral, so it is withheld.
+      expect(await nextSteps({ title: "Blocked", blockedBy: blocker.item.id })).not.toMatch(/defer|progressive/u);
+      await expect(client.create({ ...strict, title: "Blocked deferral", blockedBy: blocker.item.id, defer: ["deadline"], deferReason: "Unknown" })).rejects.toMatchObject({ code: "workflow_policy_refused" });
+      // An explicit status keeps the destination decided, blocker or not.
+      expect(await nextSteps({ title: "Stated", status: "open", blockedBy: blocker.item.id })).toContain('defer: ["deadline"]');
+
+      await intake(true);
+      // A refusal that also asks for the status leaves the destination to the caller, who may choose blocked.
+      expect(await nextSteps({ title: "Status asked" })).not.toMatch(/defer|progressive/u);
+      await expect(client.create({ ...strict, title: "Chosen blocked", status: "blocked", defer: ["deadline"], deferReason: "Unknown" })).rejects.toMatchObject({ code: "workflow_policy_refused" });
+    });
+  });
+
+  it("checks a repeatable option against the collection a workflow policy names (pm-pmozlf)", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      expect(context.runCli(["schema", "policy-put", "needs-tests", "--definition", JSON.stringify({ effect: "refuse", rule: { kind: "require_fields", fields: ["tests"] } }), "--json"]).code).toBe(0);
+      expect(context.runCli(["schema", "policy-mode", "refuse", "--json"]).code).toBe(0);
+      const { clearTests: _clearTests, ...withoutTests } = STRICT_BASE;
+      const refused = await client.create({ ...withoutTests, ...KNOWN, deadline: "2026-12-31", title: "No tests" }).catch((error: unknown) => error);
+      expect(refused).toMatchObject({ code: "missing_required_option" });
+      expect((refused as { context: { nextSteps: string[] } }).context.nextSteps.join("\n")).not.toMatch(/progressive/u);
+      await expect(client.create({ ...withoutTests, ...KNOWN, deadline: "2026-12-31", title: "Progressive", createMode: "progressive" })).rejects.toMatchObject({ code: "workflow_policy_refused" });
+    });
+  });
+
+  it("repeats a template's deferrals in the deferral it offers, and following it creates the item", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["install", "templates", "--project", "--json"]).code).toBe(0);
+      await runTemplatesSave("defers-assignee", { defer: ["assignee"], deferReason: "Owner not chosen" }, { path: context.pmPath });
+      const strict = (title: string, ...extra: string[]) =>
+        cliStrictCreate(title, "--template", "defers-assignee", ...extra).filter((arg, index, args) => arg !== "--assignee" && args[index - 1] !== "--assignee");
+      const refused = runJson(context, strict("Missing deadline"));
+      expect(refused.json.code).toBe("missing_required_option");
+      const step = (refused.json.next_steps as string[]).find((entry) => entry.includes("--defer"));
+      expect(step).toBe('If a value is not known yet, defer it instead of inventing one: --defer assignee --defer deadline --defer-reason "<why>". It repeats assignee from template "defers-assignee", whose deferral list this one replaces.');
+      // Deferring only the named field drops the template's deferral of assignee; the offered list keeps it.
+      expect(runJson(context, strict("Partial deferral", "--defer", "deadline", "--defer-reason", "Unknown")).json.code).toBe("missing_required_option");
+      expect(runJson(context, strict("Full deferral", "--defer", "assignee", "--defer", "deadline", "--defer-reason", "Unknown")).code).toBe(0);
+      // SDK callers get the same repeated list in their own vocabulary, and following it creates the item.
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      const { assignee: _assignee, ...unassigned } = KNOWN;
+      await expect(client.create({ ...STRICT_BASE, ...unassigned, title: "SDK template deferral", template: "defers-assignee" })).rejects.toMatchObject({
+        context: { nextSteps: expect.arrayContaining(['If a value is not known yet, defer it instead of inventing one: defer: ["assignee", "deadline"], deferReason: "<why>". It repeats assignee from template "defers-assignee", whose deferral list this one replaces.']) },
+      });
+      await expect(client.create({ ...STRICT_BASE, ...unassigned, title: "SDK full deferral", template: "defers-assignee", defer: ["assignee", "deadline"], deferReason: "Unknown" })).resolves.toMatchObject({ item: { title: "SDK full deferral" } });
+    });
+  });
+
+  it("accepts a schema field's value through its flag when a template clears the field", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["schema", "add-field", "acme_ref", "--type", "string", "--cli-flag", "source-id", "--json"]).code).toBe(0);
+      expect(context.runCli(["install", "templates", "--project", "--json"]).code).toBe(0);
+      await runTemplatesSave("no-ref", { unset: ["acme_ref"] }, { path: context.pmPath });
+      const created = runJson(context, cliStrictCreate("Template clear overridden", "--template", "no-ref", "--deadline", "2026-12-31", "--source-id", "S-1"));
+      expect(created.code).toBe(0);
+      expect(created.json).toMatchObject({ item: { acme_ref: "S-1" } });
     });
   });
 });

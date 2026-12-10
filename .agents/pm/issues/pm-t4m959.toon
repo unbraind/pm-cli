@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[4]: agent-ux,cli,refusal-recovery,templates
 created_at: "2026-12-09T18:07:20.812Z"
-updated_at: "2026-12-09T23:41:26.291Z"
+updated_at: "2026-12-10T00:01:44.086Z"
 closed_at: "2026-12-09T23:41:26.049Z"
 completed_at: "2026-12-09T23:41:26.049Z"
 author: "harness:claude-code"
@@ -20,8 +20,9 @@ expected_result: "With a template that unsets deadline, the strict refusal names
 actual_result: The branch build names template no-deadline in the refusal detail and first next step and accepts all three follow-ups; a clear typed on the command keeps the plain guidance; main at 717e1f592 did not name the template and refused --deadline with Cannot combine --unset deadline with --deadline
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1838,discovered_from,"2026-12-09T18:07:20.812Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-09T22:21:53.894Z","harness:claude-code","Root cause: mergeCreateOptionsWithTemplate let an explicit unset drop a template value, but not the reverse, so a template's unset survived an explicit --deadline (refused: Cannot combine --unset deadline with --deadline) or --defer deadline (create_deferral_conflict). Fix: the merge moved to sdk/lifecycle/create-template-merge.ts and is symmetric. An explicit value or deferral drops that field from the template's unset list (rank settles order, addTags settles tags). It reports the clears the template still contributes, and the cleared-value refusal names them: the message ends 'template \"<name>\" clears --deadline', and the first next step says a value or deferral on the command overrides the template's clear. The CLI retry stays withheld for --template, since the clear is not in the argv. Negative control: on main 717e1f592 with a stored template whose options are unset [deadline], the refusal does not name the template and following --deadline is refused. The fixed build names it, and --deadline, --defer and progressive all succeed with the template selected."
+  "2026-12-10T00:01:44.085Z","harness:claude-code","PR #1844 review (Codex P2, Greptile P1), confirmed on the pushed head 5c8120b03 and fixed. A template unset entry naming a schema field resolves to the field key, but the caller's value arrives under the flag's camelCase name (acme_ref with --cli-flag source-id arrives as sourceId), so the override compared the wrong key and create refused 'Cannot combine --unset acme-ref with its value flag'. The merge now settles a schema field through resolveCandidateOptionKeys, the same key set create's field reader reads, in both directions: a value under the key, flag or any alias drops the template's clear, and an explicit --unset drops the template's value under any of those keys. Control replayed on a fresh tracker: before refused, after creates the item with acme_ref S-1."
 files[5]{path,scope}:
   src/sdk/lifecycle/create-template-merge.ts,project
   src/sdk/lifecycle/strict-create-clear-refusal.ts,project

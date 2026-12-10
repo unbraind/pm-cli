@@ -74,9 +74,34 @@ export async function readCreateWorkflowFieldRequirement(pmRoot: string, probe: 
   }
 }
 
+/**
+ * Create options whose stored field is not the option key in snake case: each
+ * repeatable writes its plural collection, `rank` writes `order` and `addTags`
+ * extends `tags`. A workflow policy names the stored field.
+ */
+const CREATE_OPTION_STORED_FIELD: Readonly<Record<string, string>> = {
+  addTags: "tags",
+  comment: "comments",
+  dep: "dependencies",
+  doc: "docs",
+  event: "events",
+  file: "files",
+  learning: "learnings",
+  note: "notes",
+  rank: "order",
+  reminder: "reminders",
+  test: "tests",
+  typeOption: "type_options",
+};
+
+/** The top-level item field a create option writes, as a workflow policy names it. */
+export function createOptionStoredField(optionKey: string): string {
+  return CREATE_OPTION_STORED_FIELD[optionKey] ?? createOptionMetadataKey(optionKey);
+}
+
 /** True when a workflow policy may refuse the create while the option stays absent. */
 function workflowHoldsOption(requirement: CreateWorkflowFieldRequirement, optionKey: string): boolean {
-  return requirement === "unreadable" || requirement.has(createOptionMetadataKey(optionKey));
+  return requirement === "unreadable" || requirement.has(createOptionStoredField(optionKey));
 }
 
 /** What the refusal knows about how the rest of the create constrains the options it names. */
@@ -93,12 +118,22 @@ export interface StrictCreateRouteInput {
   alsoRequiredInEveryMode?: boolean;
 }
 
+/** A deferral list the selected template supplies, which any deferral the caller passes replaces. */
+export interface InheritedCreateDeferral {
+  /** The selected template's name. */
+  template: string;
+  /** Canonical fields the template's deferral list defers. */
+  fields: readonly string[];
+}
+
 /** The routes a strict-create refusal may offer besides a concrete value. */
 export interface StrictCreateRoutes {
   /** Whether progressive create mode would accept every named option missing. */
   progressiveRelaxes: boolean;
   /** Canonical deferrable fields a reasoned deferral satisfies, in declaration order. */
   deferFields: string[];
+  /** The template deferral a deferral step must repeat, because the caller's own deferral list replaces it. */
+  inheritedDeferral?: InheritedCreateDeferral;
 }
 
 /** Decide the routes a strict-create refusal may offer for the options it names. */
@@ -115,12 +150,16 @@ export function resolveStrictCreateRoutes(input: StrictCreateRouteInput): Strict
 }
 
 /** The next step offering a reasoned deferral of the fields, worded alike by both strict refusals. */
-export function strictCreateDeferralStep(deferFields: readonly string[], audience: MutationInputAudience, instead: string): string {
+export function strictCreateDeferralStep(routes: StrictCreateRoutes, audience: MutationInputAudience, instead: string): string {
+  // A deferral list the caller passes replaces the template's, so the step repeats the fields the template already defers.
+  const inherited = routes.inheritedDeferral?.fields ?? [];
+  const fields = [...new Set([...inherited, ...routes.deferFields])];
   const deferral =
     audience === "cli"
-      ? `${deferFields.map((field) => `${mutationOptionLabel(audience, "defer")} ${field}`).join(" ")} ${mutationOptionLabel(audience, "defer-reason")} "<why>"`
-      : `defer: [${deferFields.map((field) => `"${field}"`).join(", ")}], deferReason: "<why>"`;
-  return `If a value is not known yet, defer it instead of ${instead}: ${deferral}.`;
+      ? `${fields.map((field) => `${mutationOptionLabel(audience, "defer")} ${field}`).join(" ")} ${mutationOptionLabel(audience, "defer-reason")} "<why>"`
+      : `defer: [${fields.map((field) => `"${field}"`).join(", ")}], deferReason: "<why>"`;
+  const kept = inherited.length === 0 ? "" : ` It repeats ${inherited.join(", ")} from template "${routes.inheritedDeferral!.template}", whose deferral list this one replaces.`;
+  return `If a value is not known yet, defer it instead of ${instead}: ${deferral}.${kept}`;
 }
 
 /** The next step offering progressive create mode, in the caller's vocabulary. */
@@ -140,18 +179,23 @@ export interface StrictCreateRouteContext {
 export function strictCreateRouteContext(params: {
   progressiveRequired: () => ReadonlySet<string>;
   runtime: (optionKeys: readonly string[]) => RuntimeClearConstraints;
-  workflow: () => Promise<CreateWorkflowFieldRequirement>;
+  /** Read the workflow requirement for a refusal naming these options. */
+  workflow: (optionKeys: readonly string[]) => Promise<CreateWorkflowFieldRequirement>;
   template?: { name: string; clearedOptionKeys: ReadonlySet<string> };
+  /** The deferral list the selected template supplies, when the caller passed none. */
+  inheritedDeferral?: InheritedCreateDeferral;
 }): StrictCreateRouteContext {
   return {
-    routes: async (optionKeys, alsoRequiredInEveryMode) =>
-      resolveStrictCreateRoutes({
+    routes: async (optionKeys, alsoRequiredInEveryMode) => ({
+      ...resolveStrictCreateRoutes({
         optionKeys,
         progressiveRequired: params.progressiveRequired(),
         runtime: params.runtime(optionKeys),
-        workflow: await params.workflow(),
+        workflow: await params.workflow(optionKeys),
         alsoRequiredInEveryMode,
       }),
+      ...(params.inheritedDeferral === undefined ? {} : { inheritedDeferral: params.inheritedDeferral }),
+    }),
     template: params.template,
   };
 }

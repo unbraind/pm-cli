@@ -1820,12 +1820,12 @@ async function resolveCreateTypeSelection(
   schedulePreset: ReturnType<typeof resolveScheduleCreatePreset>;
   createMode: ReturnType<typeof resolveEffectiveCreateMode>;
   warnings: string[];
-  /** The selected template and the cleared options its own unset contributes (pm-t4m959). */
-  template?: { name: string; clearedOptionKeys: ReadonlySet<string> };
+  /** The selected template, the cleared options its own unset contributes (pm-t4m959), and whether it supplies the deferral list. */
+  template?: CreateTemplateProvenance;
 }> {
   let resolvedOptions = options;
   const warnings: string[] = [];
-  let template: { name: string; clearedOptionKeys: ReadonlySet<string> } | undefined;
+  let template: CreateTemplateProvenance | undefined;
   if (resolvedOptions.template !== undefined) {
     const templateName = resolvedOptions.template.trim();
     if (templateName.length === 0) {
@@ -1841,7 +1841,7 @@ async function resolveCreateTypeSelection(
       pmRoot,
     );
     const merge = mergeCreateOptionsWithTemplate(templateOptions, resolvedOptions, resolveRuntimeFieldRegistry(settings.schema));
-    template = { name: templateName, clearedOptionKeys: merge.templateClearedOptionKeys };
+    template = { name: templateName, clearedOptionKeys: merge.templateClearedOptionKeys, suppliesDeferList: merge.templateSuppliesDeferList };
     resolvedOptions = normalizeLegacyNoneCreateOptions(prepareNativeMutationOptions("create", merge.options));
   }
   if (resolvedOptions.type === undefined) {
@@ -2552,6 +2552,29 @@ async function writeCreatedItem(params: {
   return hookWarnings;
 }
 
+/** The selected template's provenance a create hands its strict refusals. */
+interface CreateTemplateProvenance {
+  name: string;
+  clearedOptionKeys: ReadonlySet<string>;
+  suppliesDeferList: boolean;
+}
+
+/**
+ * The destination status a workflow policy would judge, or undefined when the request leaves it open: an explicit
+ * status, else the type default, unless `--blocked-by` may still move a default status to a blocked one, or the
+ * refusal itself asks the caller for a status.
+ */
+function createProbeStatus(
+  typeDefinition: ResolvedItemTypeDefinition,
+  options: CreateCommandOptions,
+  statusRegistry: RuntimeStatusRegistry,
+  refusedOptionKeys: readonly string[],
+): string | undefined {
+  if (refusedOptionKeys.includes("status")) return undefined;
+  if (options.status !== undefined) return normalizeStatusInput(options.status, statusRegistry) ?? undefined;
+  return options.blockedBy === undefined ? resolveCreateDefaultStatus(typeDefinition, statusRegistry) : undefined;
+}
+
 /**
  * The route context a create hands its strict refusals: they offer only the routes the rest of this create admits,
  * reading workflow policies only when refusing, probed with the request's type and destination status.
@@ -2562,18 +2585,17 @@ function buildCreateRouteContext(params: {
   options: CreateCommandOptions;
   runtimeFields: readonly RuntimeFieldDefinitionResolved[];
   statusRegistry: RuntimeStatusRegistry;
-  template: StrictCreateRouteContext["template"];
+  template: CreateTemplateProvenance | undefined;
+  deferredFields: readonly string[];
 }): StrictCreateRouteContext {
-  const { typeDefinition, options, statusRegistry } = params;
+  const { typeDefinition, options, template } = params;
   const type = typeDefinition.name;
   return strictCreateRouteContext({
     progressiveRequired: () => new Set(resolveCommandOptionPolicyState(typeDefinition, "create", buildRequiredCreateOptions(typeDefinition, "progressive")).required),
     runtime: (optionKeys) => resolveRuntimeClearConstraints(optionKeys, params.runtimeFields, type, options as Record<string, unknown>),
-    workflow: () => readCreateWorkflowFieldRequirement(params.pmRoot, {
-      type,
-      status: options.status === undefined ? resolveCreateDefaultStatus(typeDefinition, statusRegistry) : (normalizeStatusInput(options.status, statusRegistry) ?? undefined),
-    }),
-    template: params.template,
+    workflow: (optionKeys) => readCreateWorkflowFieldRequirement(params.pmRoot, { type, status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys) }),
+    template,
+    ...(template?.suppliesDeferList === true && params.deferredFields.length > 0 ? { inheritedDeferral: { template: template.name, fields: params.deferredFields } } : {}),
   });
 }
 
@@ -2652,7 +2674,15 @@ export async function runCreate(
     parseOptionalString(resolvedOptions.author),
     settings.author_default,
   );
-  const routeContext = buildCreateRouteContext({ pmRoot, typeDefinition, options: resolvedOptions, runtimeFields: runtimeFieldRegistry.definitions, statusRegistry, template: typeSelection.template });
+  const routeContext = buildCreateRouteContext({
+    pmRoot,
+    typeDefinition,
+    options: resolvedOptions,
+    runtimeFields: runtimeFieldRegistry.definitions,
+    statusRegistry,
+    template: typeSelection.template,
+    deferredFields: deferrals.fields.map((entry) => entry.field),
+  });
   const missingRequiredCreateOptions = await requireCreateOptionByType(typeDefinition, resolvedOptions, createMode, clearOptionKeys, author, deferrals.optionKeys, audience, routeContext);
   const missingRequiredCreateFlags = missingCreateOptionFlags(missingRequiredCreateOptions);
   const nowValue = nowIso();

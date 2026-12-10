@@ -11,10 +11,15 @@
  *   template's clear asks for is accepted, instead of being refused as an
  *   unset the caller never typed.
  *
+ * A schema field settles through every option key its value can arrive under
+ * (its key, flag and aliases), as create's own field reader reads it.
+ *
  * The merge also reports which cleared options the template still contributes,
- * so a strict refusal can name the template as their source.
+ * so a strict refusal can name the template as their source, and whether the
+ * deferral list in effect is the template's, which a caller's own list replaces.
  */
 import { transferMutationStdinTokenPolicy } from "../../core/item/parse.js";
+import { resolveCandidateOptionKeys } from "../../core/schema/runtime-field-values.js";
 import type { RuntimeFieldRegistry } from "../../core/schema/runtime-schema.js";
 import { deferredTemplateOverrideKeys } from "./create-deferrals.js";
 import {
@@ -37,11 +42,22 @@ export interface CreateTemplateMerge<T> {
   options: T;
   /** Option keys the template's own unset list still clears after the caller's overrides. */
   templateClearedOptionKeys: ReadonlySet<string>;
+  /** True when the deferral list in effect is the template's: the caller passed none of their own. */
+  templateSuppliesDeferList: boolean;
 }
 
-/** An option the caller set also settles the field another option writes: `rank` writes `order`, `addTags` extends `tags`. */
-function withWrittenCompanions(keys: readonly string[]): string[] {
-  return keys.flatMap((key) => (key === "order" ? [key, "rank"] : key === "tags" ? [key, "addTags"] : [key]));
+/**
+ * Every option key that sets the same field as one of the keys: `rank` writes
+ * `order`, `addTags` extends `tags`, and a schema field reads its value under
+ * its key, flag and aliases alike.
+ */
+function withWrittenCompanions(keys: readonly string[], registry: RuntimeFieldRegistry | undefined): string[] {
+  const createFields = registry?.command_to_fields?.get("create") ?? [];
+  return keys.flatMap((key) => {
+    const schemaField = createFields.find((definition) => definition.key === key);
+    if (schemaField !== undefined) return [key, ...resolveCandidateOptionKeys(schemaField)];
+    return key === "order" ? [key, "rank"] : key === "tags" ? [key, "addTags"] : [key];
+  });
 }
 
 /** Resolve one unset entry exactly as create does: core fields first, then schema fields. */
@@ -73,7 +89,7 @@ function overrideTemplateUnsets(merged: Record<string, unknown>, explicitOptions
     ...deferredTemplateOverrideKeys(explicitOptions.defer, registry?.definitions),
   ]);
   const resolved = entries.map((entry) => ({ entry, optionKey: resolveCreateUnsetEntry(entry, registry)?.optionKey }));
-  const kept = resolved.filter(({ optionKey }) => optionKey === undefined || !withWrittenCompanions([optionKey]).some((key) => settled.has(key)));
+  const kept = resolved.filter(({ optionKey }) => optionKey === undefined || !withWrittenCompanions([optionKey], registry).some((key) => settled.has(key)));
   if (kept.length === 0) Reflect.deleteProperty(merged, "unset");
   else if (kept.length < resolved.length) merged.unset = kept.map(({ entry }) => entry);
   return new Set(kept.flatMap(({ optionKey }) => (optionKey === undefined ? [] : [optionKey])));
@@ -83,15 +99,15 @@ function overrideTemplateUnsets(merged: Record<string, unknown>, explicitOptions
  * Let an explicit unset, including a typed null folded into one (GH-1655), or
  * a deferral override the template's default for that field. Tokens resolve
  * exactly as the unset parser resolves them, so a legacy runtime field named
- * with a comma stays one field. `rank` writes `order` and `addTags` extends
- * `tags`, so clearing either also drops that template companion. A value the
- * caller passed is kept.
+ * with a comma stays one field. Clearing a field also drops the template's
+ * value under every companion key that sets it. A value the caller passed is
+ * kept.
  */
 function dropTemplateDefaultsForExplicitUnsets(merged: Record<string, unknown>, explicitOptions: TemplateMergeOptions, registry: RuntimeFieldRegistry | undefined): void {
   const keys = withWrittenCompanions([
     ...parseCreateUnsetTargets(explicitOptions.unset, registry).optionKeys,
     ...deferredTemplateOverrideKeys(explicitOptions.defer, registry?.definitions),
-  ]);
+  ], registry);
   for (const key of keys) {
     if (Reflect.get(explicitOptions, key) === undefined) Reflect.deleteProperty(merged, key);
   }
@@ -114,5 +130,9 @@ export function mergeCreateOptionsWithTemplate<T extends TemplateMergeOptions>(
   }
   dropTemplateDefaultsForExplicitUnsets(merged, explicitOptions, runtimeFieldRegistry);
   const templateClearedOptionKeys = overrideTemplateUnsets(merged, explicitOptions, runtimeFieldRegistry);
-  return { options: transferMutationStdinTokenPolicy(explicitOptions, merged as T), templateClearedOptionKeys };
+  return {
+    options: transferMutationStdinTokenPolicy(explicitOptions, merged as T),
+    templateClearedOptionKeys,
+    templateSuppliesDeferList: explicitOptions.defer === undefined && merged.defer !== undefined,
+  };
 }

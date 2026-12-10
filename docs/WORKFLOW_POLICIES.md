@@ -27,7 +27,11 @@ whose `require_fields` names a field keeps the missing-option and cleared-value
 refusals from offering `--create-mode progressive` or `--defer <field>` for it,
 because the policy would refuse the record either route creates. Only `types`,
 `operations` and a `statuses` selector the create's destination status fails
-rule a declaration out; tag, parent and dependency selectors count as matching
+rule a declaration out; tag, parent and dependency selectors count as matching.
+The destination status stays undecided, so every `statuses` selector counts,
+when `--blocked-by` may still move a default status to a blocked one or the
+refusal asks for `--status` itself. A create option is matched by the field it
+stores: `--test` by `tests`, `--dep` by `dependencies`, `--rank` by `order`
 ([pm-pmozlf](../.agents/pm/issues/pm-pmozlf.toon)).
 
 `policy-put` accepts the id once: pass it as the operand, or omit the operand
