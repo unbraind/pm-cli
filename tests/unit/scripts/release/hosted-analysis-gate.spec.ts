@@ -29,8 +29,12 @@ const PACKAGE_FILES = [
 ];
 
 /** Serialize one release manifest carrying an npm files list. */
-function packageManifest(version: string, files: unknown = PACKAGE_FILES): string {
-  return `${JSON.stringify({ version, files })}\n`;
+function packageManifest(
+  version: string,
+  files: unknown = PACKAGE_FILES,
+  extra: Record<string, unknown> = {},
+): string {
+  return `${JSON.stringify({ version, files, ...extra })}\n`;
 }
 
 const STRICT_PROTECTION = {
@@ -721,9 +725,15 @@ describe("scripts/release/hosted-analysis-gate", () => {
   ])(
     "accepts a regenerated changelog from $label",
     async ({ label, parentChangelog, candidateChangelog }) => {
+      // The real package's always-packed targets stay outside the root changelog.
+      const targets = {
+        main: "dist/index.js",
+        browser: { "./dist/node.js": "./dist/browser.js", "./dist/fs.js": false },
+        bin: { pm: "dist/cli.js", "pm-mcp": "./dist/mcp/server.js" },
+      };
       mockGeneratedReleaseCandidate({
-        parentManifest: packageManifest(PREVIOUS_VERSION),
-        candidateManifest: packageManifest(RELEASE_VERSION),
+        parentManifest: packageManifest(PREVIOUS_VERSION, PACKAGE_FILES, targets),
+        candidateManifest: packageManifest(RELEASE_VERSION, PACKAGE_FILES, targets),
         parentChangelog,
         candidateChangelog,
       });
@@ -763,15 +773,23 @@ describe("scripts/release/hosted-analysis-gate", () => {
     { label: "the package root", files: ["."] },
     { label: "a globstar root", files: ["**/*.md"] },
     { label: "an empty entry", files: [""] },
+    { label: "a root slash entry", files: ["/"] },
     { label: "a non-string entry", files: [42] },
+    // Codex review of PR 1845: npm normalizes a parent segment, so this packs it.
+    { label: "a parent-directory segment", files: ["docs/**", "docs/../CHANGELOG.md"] },
+    { label: "a backslash path", files: ["docs\\CHANGELOG.md"] },
+    // npm packs main, browser and bin targets whatever the files list says.
+    { label: "a main target naming it", files: PACKAGE_FILES, extra: { main: "./CHANGELOG.md" } },
+    { label: "a browser map naming it", files: PACKAGE_FILES, extra: { browser: { "./index.js": "CHANGELOG.md", "./other.js": false } } },
+    { label: "a bin target naming it", files: PACKAGE_FILES, extra: { bin: { pm: "/Changelog.md" } } },
   ])(
-    "refuses a regenerated changelog whose parent files list has $label",
-    async ({ label, files }) => {
+    "refuses a regenerated changelog whose parent package has $label",
+    async ({ label, files, extra }: { label: string; files: unknown; extra?: Record<string, unknown> }) => {
       // An undefined files value omits the key, as a manifest without one does.
       const manifest = (version: string) =>
         files === undefined
           ? `{"version":"${version}"}\n`
-          : packageManifest(version, files);
+          : packageManifest(version, files, extra);
       mockGeneratedReleaseCandidate({
         parentManifest: manifest(PREVIOUS_VERSION),
         candidateManifest: manifest(RELEASE_VERSION),

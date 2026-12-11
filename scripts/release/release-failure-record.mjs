@@ -464,8 +464,9 @@ function integerStatus(value) {
  * CLI entrypoint.
  *
  * `record-workflow <path> <stage> <status>` consumes a structured `gh run
- * view --json ...` response from standard input. The legacy `<path>` form
- * renders step outputs for the workflow.
+ * view --json ...` response from standard input. `record-gate <path> <gate>
+ * <status>` consumes a gate's captured verdict from standard input. The legacy
+ * `<path>` form renders step outputs for the workflow.
  */
 export function main(
   argv = process.argv.slice(2),
@@ -476,6 +477,19 @@ export function main(
   if (argv[0] === "record-stage") {
     recordGateFailure(
       { gate: argv[2] ?? "", status: integerStatus(argv[3]) },
+      argv[1] ?? "",
+    );
+    return "";
+  }
+  if (argv[0] === "record-gate") {
+    // A gate run outside run-gates.mjs (the workflow's pre-build analyzer
+    // check) pipes its captured verdict here, so it is classified the same way.
+    recordGateFailure(
+      {
+        gate: argv[2] ?? "",
+        status: integerStatus(argv[3]),
+        stdout: readStandardInput(),
+      },
       argv[1] ?? "",
     );
     return "";

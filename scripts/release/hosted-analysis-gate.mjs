@@ -10,6 +10,7 @@
  * The gate reads commit-scoped APIs instead of branch-level dashboards.
  */
 import { spawnSync } from "node:child_process";
+import path from "node:path";
 
 import { commandFor, flagBool, flagString, parseFlags } from "./utils.mjs";
 import { FIXED_DISTRIBUTION_MANIFESTS } from "./version-manifests.mjs";
@@ -431,7 +432,7 @@ function hasExactReleasePathSet(parentSha, sha, manifests) {
 
 /**
  * Read the old and new root versions while rejecting malformed manifests.
- * The parent's npm `files` list comes back with them, from the same parse.
+ * The parsed parent manifest comes back with them, for the packlist proof.
  */
 function readReleaseVersions(parentSha, sha, targetVersion) {
   const parentPackage = readCommitFile(parentSha, "package.json");
@@ -457,7 +458,7 @@ function readReleaseVersions(parentSha, sha, targetVersion) {
   ) {
     return null;
   }
-  return { previousVersion, parentFiles: parentManifest.files };
+  return { previousVersion, parentManifest };
 }
 
 /** Count the lines of one changelog that are exactly a target release heading. */
@@ -468,20 +469,18 @@ function countTargetHeadings(changelog, headings) {
 }
 
 /**
- * Decide whether a positive npm `files` entry could pack the root CHANGELOG.md.
+ * Decide whether one package path could name or match the root CHANGELOG.md.
  *
- * Conservative: any entry whose first segment is a glob, `.`, or a name that
- * starts with "changelog" may admit it. A negation is never credited, because
- * its effect depends on the entries before it.
+ * Conservative, because npm normalizes and globs these paths itself: any `..`
+ * or backslash, an empty path, `.`, a first segment that is a glob, or a first
+ * segment starting with "changelog" (any case) may name it.
  */
-function filesEntryMayPackRootChangelog(entry) {
-  if (typeof entry !== "string") {
+function packagePathMayNameRootChangelog(value) {
+  const trimmed = value.trim();
+  if (trimmed.includes("..") || trimmed.includes("\\")) {
     return true;
   }
-  const normalized = entry.trim().replace(/^(?:\.?\/)+/u, "");
-  if (normalized.startsWith("!")) {
-    return false;
-  }
+  const normalized = path.posix.normalize(trimmed).replace(/^\/+/u, "");
   const firstSegment = normalized.split("/", 1)[0];
   return (
     firstSegment === "" ||
@@ -491,12 +490,46 @@ function filesEntryMayPackRootChangelog(entry) {
   );
 }
 
-/** Prove the parent's npm `files` list cannot ship the root CHANGELOG.md. */
-function packageFilesExcludeRootChangelog(files) {
+/**
+ * Decide whether one npm `files` entry could pack the root CHANGELOG.md. A
+ * negation only removes paths, and is never credited with excluding one,
+ * because its effect depends on the entries before it.
+ */
+function filesEntryMayPackRootChangelog(entry) {
+  if (typeof entry !== "string") {
+    return true;
+  }
+  return (
+    !entry.trim().startsWith("!") && packagePathMayNameRootChangelog(entry)
+  );
+}
+
+/** List the targets npm packs whatever `files` says: `main`, `browser` and `bin`. */
+function alwaysPackedTargets(manifest) {
+  const values = (field) => {
+    if (typeof field === "string") return [field];
+    if (field === null || typeof field !== "object") return [];
+    return [...Object.keys(field), ...Object.values(field)].filter(
+      (value) => typeof value === "string",
+    );
+  };
+  return [manifest.main, manifest.browser, manifest.bin].flatMap(values);
+}
+
+/**
+ * Prove the parent's npm package cannot ship the root CHANGELOG.md: a
+ * non-empty `files` list whose entries cannot pack it, and no always-packed
+ * `main`, `browser` or `bin` target that could name it.
+ */
+function packageExcludesRootChangelog(manifest) {
+  const files = manifest.files;
   return (
     Array.isArray(files) &&
     files.length > 0 &&
-    !files.some((entry) => filesEntryMayPackRootChangelog(entry))
+    !files.some((entry) => filesEntryMayPackRootChangelog(entry)) &&
+    !alwaysPackedTargets(manifest).some((target) =>
+      packagePathMayNameRootChangelog(target),
+    )
   );
 }
 
@@ -506,13 +539,14 @@ function packageFilesExcludeRootChangelog(files) {
  * `heading_rename` is the historical exact form: the parent's `## Unreleased`
  * heading renamed and every other byte unchanged. `regenerated` is the form
  * pm-changelog writes at the cut (pm-p1ohqh): any content with exactly one
- * target heading, from a parent with none, while the parent's npm `files`
- * list cannot pack the file. Anything else is refused.
+ * target heading, from a parent with none, while the parent's package cannot
+ * pack the file (its `files` list and its always-packed `main`, `browser` and
+ * `bin` targets). Anything else is refused.
  */
 function classifyReleaseChangelog(
   parentSha,
   sha,
-  { targetVersion, releaseDate, parentFiles },
+  { targetVersion, releaseDate, parentManifest },
 ) {
   const parentChangelog = readCommitFile(parentSha, "CHANGELOG.md");
   const candidateChangelog = readCommitFile(sha, "CHANGELOG.md");
@@ -533,7 +567,7 @@ function classifyReleaseChangelog(
   if (
     countTargetHeadings(candidateChangelog, headings) === 1 &&
     countTargetHeadings(parentChangelog, headings) === 0 &&
-    packageFilesExcludeRootChangelog(parentFiles)
+    packageExcludesRootChangelog(parentManifest)
   ) {
     return "regenerated";
   }
@@ -572,7 +606,7 @@ function validateGeneratedReleaseCommit(sha) {
   const changelogTransform = classifyReleaseChangelog(parentSha, sha, {
     targetVersion,
     releaseDate,
-    parentFiles: versions.parentFiles,
+    parentManifest: versions.parentManifest,
   });
   if (changelogTransform === null) {
     return null;

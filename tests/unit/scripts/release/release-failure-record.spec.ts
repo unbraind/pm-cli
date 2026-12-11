@@ -814,6 +814,20 @@ describe("renderFailureOutputs and main", () => {
     expect(main(["record-workflow"], () => "{}")).toBe("");
   });
 
+  it("records a piped gate verdict and routes the pre-build analyzer's advance (pm-9748lr)", async () => {
+    const root = await fixtureRoot();
+    const sealed = "c".repeat(40);
+    const current = "d".repeat(40);
+    const advancedTarget = path.join(root, "advanced.json");
+    const verdict = JSON.stringify({ ok: false, reason: "main branch summary does not match the release candidate SHA", default_branch_advanced: { candidate_sha: sealed, current_sha: current } });
+    expect(main(["record-gate", advancedTarget, ANALYZER_GATE_ID, "1"], () => verdict)).toBe("");
+    expect(readFailureRecord(advancedTarget)).toMatchObject({ kind: "default_branch_advanced", stage: DEFAULT_BRANCH_ADVANCED_STAGE, sealed_sha: sealed, current_sha: current });
+    const refusedTarget = path.join(root, "refused.json");
+    expect(main(["record-gate", refusedTarget, ANALYZER_GATE_ID, "1"], () => JSON.stringify({ ok: false, releasable: false, reason: "no analyzer evidence" }))).toBe("");
+    expect(readFailureRecord(refusedTarget)).toMatchObject({ stage: ANALYZER_GATE_ID, status: 1, stdout: expect.stringContaining("no analyzer evidence") });
+    expect(main(["record-gate"], () => "")).toBe("");
+  });
+
   it("negative control: the rendered cause tracks the recorded verdict", async () => {
     const root = await fixtureRoot();
     const first = path.join(root, "first.json");

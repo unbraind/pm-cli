@@ -1706,11 +1706,20 @@ describe("GitHub workflow contract", () => {
     );
     /**
      * Judge one (event, origin, stage, failed, outcome) case against both expressions. The stage
-     * comes from the push step, or from the pipeline step whose analyzer gate saw main advance
-     * (pm-9748lr); the other step then reports no stage, as it does in a real run.
+     * comes from the push step, or from the pre-build or pipeline analyzer gate that saw main
+     * advance (pm-9748lr); the other steps then report no stage, as they do in a real run.
      */
-    const judge = (event: string, origin: string, eligible: boolean, stage: string, failed: boolean, outcome: string, source: "publish_release" | "auto_release") => {
-      const stepOutputs = { publish_release: { outputs: {} }, auto_release: { outputs: {} }, [source]: { outputs: { failure_stage: stage } } };
+    const STAGE_SOURCES = ["publish_release", "auto_release", "analyzer_preflight"] as const;
+    type StageSource = (typeof STAGE_SOURCES)[number];
+    // The pre-build analyzer check records its refusal with the same classifier.
+    const preflight = steps.find((step) => step.id === "analyzer_preflight");
+    expect(preflight?.name).toBe("Verify release analyzer provenance before build");
+    expect(preflight?.env?.RELEASE_FAILURE_RECORD).toBe("${{ runner.temp }}/release-failure-record.json");
+    expect(preflight?.run).toContain('node scripts/release/release-failure-record.mjs record-gate "${RELEASE_FAILURE_RECORD}" hosted-analysis-gate "${gate_status}" < "${verdict}"');
+    expect(preflight?.run).toContain('exit "${gate_status}"');
+    expect(alert?.env?.RECORDED_FAILURE_STAGE).toContain("steps.analyzer_preflight.outputs.failure_stage");
+    const judge = (event: string, origin: string, eligible: boolean, stage: string, failed: boolean, outcome: string, source: StageSource) => {
+      const stepOutputs = { publish_release: { outputs: {} }, auto_release: { outputs: {} }, analyzer_preflight: { outputs: {} }, [source]: { outputs: { failure_stage: stage } } };
       const context = {
         github: { event_name: event }, inputs: { trigger_origin: origin },
         failure: () => failed,
@@ -1729,7 +1738,7 @@ describe("GitHub workflow contract", () => {
       for (const stage of ["default-branch-advanced", "producer-binding-or-push", ""]) {
         for (const failed of [true, false]) {
           for (const outcome of ["dispatched", ""]) {
-            for (const source of ["publish_release", "auto_release"] as const) judge(event, origin, eligible, stage, failed, outcome, source);
+            for (const source of STAGE_SOURCES) judge(event, origin, eligible, stage, failed, outcome, source);
           }
         }
       }
@@ -1782,6 +1791,53 @@ describe("GitHub workflow contract", () => {
     for (const [event, origin, push, dryRun, enters] of cases) {
       const context = { github: { event_name: event }, inputs: { trigger_origin: origin, push, dry_run: dryRun } };
       expect(Boolean(runInNewContext(detect?.if ?? "false", context, { timeout: 1000 })), `${event}/${origin}/push=${push}/dry_run=${dryRun}`).toBe(enters);
+    }
+  });
+
+  it("records the pre-build analyzer refusal so a moved branch head re-prepares (pm-9748lr)", async () => {
+    const workflow = parse(await readFile(
+      path.join(repoRoot, ".github/workflows/auto-release.yml"), "utf8",
+    )) as { jobs: { "auto-release": { steps: Array<{ id?: string; run?: string }> } } };
+    const script = workflow.jobs["auto-release"].steps.find((step) => step.id === "analyzer_preflight")?.run;
+    expect(script).toBeTypeOf("string");
+    const sealed = "a".repeat(40);
+    const current = "b".repeat(40);
+    const cases = [
+      { label: "advanced", status: 1, verdict: { ok: false, reason: "main branch summary does not match the release candidate SHA", default_branch_advanced: { candidate_sha: sealed, current_sha: current } }, stage: "default-branch-advanced" },
+      { label: "refused", status: 1, verdict: { ok: false, releasable: false, reason: "Release analyzer provenance precondition failed" }, stage: "hosted-analysis-gate" },
+      { label: "passed", status: 0, verdict: { ok: true, releasable: true }, stage: null },
+    ];
+    for (const { label, status, verdict, stage } of cases) {
+      await withTempDir("pm-analyzer-preflight-", async (root) => {
+        const output = path.join(root, "github-output");
+        await writeFile(output, "", "utf8");
+        // The gate is replaced by its verdict; the real failure-record script classifies it.
+        const run = () => execFileSync("bash", ["-euo", "pipefail", "-s"], {
+          cwd: repoRoot, encoding: "utf8", timeout: 20_000,
+          env: {
+            ...process.env, RUNNER_TEMP: root, GITHUB_OUTPUT: output, RELEASE_FAILURE_RECORD: path.join(root, "record.json"),
+            GITHUB_REPOSITORY: "example/project", GITHUB_SHA: sealed, GH_TOKEN: "fixture", RELEASE_POLICY_TOKEN: "",
+          },
+          input: `node() {
+            if [[ "$1" == scripts/release/hosted-analysis-gate.mjs ]]; then
+              printf '%s\\n' '${JSON.stringify(verdict)}'
+              return ${status}
+            fi
+            command node "$@"
+          }
+          ${script}`,
+        });
+        if (status === 0) {
+          expect(run(), label).toContain('"releasable":true');
+          expect(await readFile(output, "utf8"), label).toBe("");
+          return;
+        }
+        let failure: { status?: number; stdout?: string } = {};
+        try { run(); } catch (error) { failure = error as typeof failure; }
+        expect(failure.status, label).toBe(status);
+        expect(failure.stdout, label).toContain(JSON.stringify(verdict));
+        expect(await readFile(output, "utf8"), label).toContain(`failure_stage=${stage}\n`);
+      });
     }
   });
 

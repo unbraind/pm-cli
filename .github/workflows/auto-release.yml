@@ -113,11 +113,25 @@ jobs:
         run: node --input-type=module -e 'import { writeUnchangedReleaseHeadOutput } from "./scripts/release/run-release-pipeline.mjs"; writeUnchangedReleaseHeadOutput();'
 
       - name: Verify release analyzer provenance before build
+        id: analyzer_preflight
         if: steps.retry_target.outputs.existing_tag == '' && steps.release_head.outputs.unchanged_tag == ''
         env:
           RELEASE_POLICY_TOKEN: ${{ secrets.RELEASE_PAT }}
           GH_TOKEN: ${{ github.token }}
-        run: GH_TOKEN="${RELEASE_POLICY_TOKEN:-${GH_TOKEN}}" node scripts/release/hosted-analysis-gate.mjs --repo "${GITHUB_REPOSITORY}" --sha "${GITHUB_SHA}" --json
+          RELEASE_FAILURE_RECORD: ${{ runner.temp }}/release-failure-record.json
+        # A refusal is recorded like a pipeline gate's, so a branch-summary
+        # head that moved past this run's commit re-prepares (pm-9748lr).
+        run: |
+          set -euo pipefail
+          verdict="${RUNNER_TEMP}/analyzer-preflight-verdict.json"
+          gate_status=0
+          GH_TOKEN="${RELEASE_POLICY_TOKEN:-${GH_TOKEN}}" node scripts/release/hosted-analysis-gate.mjs --repo "${GITHUB_REPOSITORY}" --sha "${GITHUB_SHA}" --json > "${verdict}" || gate_status=$?
+          cat "${verdict}"
+          if [[ "${gate_status}" -ne 0 ]]; then
+            node scripts/release/release-failure-record.mjs record-gate "${RELEASE_FAILURE_RECORD}" hosted-analysis-gate "${gate_status}" < "${verdict}"
+            node scripts/release/release-failure-record.mjs "${RELEASE_FAILURE_RECORD}" >> "${GITHUB_OUTPUT}"
+            exit "${gate_status}"
+          fi
 
       - name: Setup pnpm
         if: steps.retry_target.outputs.existing_tag == ''
@@ -481,10 +495,11 @@ jobs:
         # candidate from the advanced default branch per UTC day; it runs every
         # gate and the same-day guard again. A re-preparation never dispatches
         # another, so a second advance fails closed into the open blocker issue.
-        # pm-9748lr: the pipeline's analyzer gate records the same stage when
-        # the contents-readable branch summary shows main past the candidate.
+        # pm-9748lr: the analyzer gate, before the build or inside the
+        # pipeline, records the same stage when the contents-readable branch
+        # summary shows main past the candidate.
         id: re_prepare
-        if: "${{ failure() && (steps.publish_release.outputs.failure_stage == 'default-branch-advanced' || steps.auto_release.outputs.failure_stage == 'default-branch-advanced') && (github.event_name == 'schedule' || github.event_name == 'issues' || (github.event_name == 'workflow_dispatch' && inputs.trigger_origin == 'morning_dispatcher')) }}"
+        if: "${{ failure() && (steps.publish_release.outputs.failure_stage == 'default-branch-advanced' || steps.auto_release.outputs.failure_stage == 'default-branch-advanced' || steps.analyzer_preflight.outputs.failure_stage == 'default-branch-advanced') && (github.event_name == 'schedule' || github.event_name == 'issues' || (github.event_name == 'workflow_dispatch' && inputs.trigger_origin == 'morning_dispatcher')) }}"
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TRIGGER_ORIGIN: ${{ github.event_name == 'schedule' && 'native_schedule' || github.event_name == 'issues' && 'blocker_retry' || inputs.trigger_origin }}
@@ -623,9 +638,9 @@ jobs:
           INPUT_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && (inputs.dry_run && 'true' || 'false') || 'false' }}
           RELEASE_PAT_CONFIGURED: ${{ secrets.RELEASE_PAT != '' }}
           SENTRY_PERSONAL_ADMIN_TOKEN_CONFIGURED: ${{ secrets.SENTRY_PERSONAL_ADMIN_TOKEN != '' }}
-          RECORDED_FAILURE_STAGE: ${{ steps.publish_release.outputs.failure_stage || steps.auto_release.outputs.failure_stage }}
-          RECORDED_FAILURE_CAUSE: ${{ steps.publish_release.outputs.failure_cause || steps.auto_release.outputs.failure_cause }}
-          RE_PREPARATION_OUTCOME: ${{ steps.re_prepare.outputs.outcome || ((steps.publish_release.outputs.failure_stage == 'default-branch-advanced' || steps.auto_release.outputs.failure_stage == 'default-branch-advanced') && 'not_eligible') || 'not_applicable' }}
+          RECORDED_FAILURE_STAGE: ${{ steps.publish_release.outputs.failure_stage || steps.auto_release.outputs.failure_stage || steps.analyzer_preflight.outputs.failure_stage }}
+          RECORDED_FAILURE_CAUSE: ${{ steps.publish_release.outputs.failure_cause || steps.auto_release.outputs.failure_cause || steps.analyzer_preflight.outputs.failure_cause }}
+          RE_PREPARATION_OUTCOME: ${{ steps.re_prepare.outputs.outcome || ((steps.publish_release.outputs.failure_stage == 'default-branch-advanced' || steps.auto_release.outputs.failure_stage == 'default-branch-advanced' || steps.analyzer_preflight.outputs.failure_stage == 'default-branch-advanced') && 'not_eligible') || 'not_applicable' }}
         run: |
           set -euo pipefail
           title="Auto Release blocked: scheduled run failed"
