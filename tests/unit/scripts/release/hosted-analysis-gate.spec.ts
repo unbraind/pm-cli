@@ -17,6 +17,27 @@ const RELEASE_MANIFESTS = [
   "plugins/pm-codex/.codex-plugin/plugin.json",
   "plugins/pm-codex/plugin.json",
 ];
+/** npm files entries a released package uses; none may pack the root CHANGELOG.md. */
+const PACKAGE_FILES = [
+  "dist/**",
+  "!dist/**/*.map",
+  "README.md",
+  "./docs/**",
+  "/scripts/build.mjs",
+  "packages/pm-*/**",
+  ".claude-plugin/**",
+  "!CHANGELOG.md",
+];
+
+/** Serialize one release manifest carrying an npm files list. */
+function packageManifest(
+  version: string,
+  files: unknown = PACKAGE_FILES,
+  extra: Record<string, unknown> = {},
+): string {
+  return `${JSON.stringify({ version, files, ...extra })}\n`;
+}
+
 const STRICT_PROTECTION = {
   required_status_checks: {
     strict: true,
@@ -175,8 +196,10 @@ interface GatePayload {
     required_arrival: string;
     direct_main_policy: string;
     generated_release_policy?: string;
+    generated_release_changelog_policy?: string;
     required_analyzers: string[];
   };
+  default_branch_advanced?: { candidate_sha: string; current_sha: string };
   analyzers?: {
     deepscan: { new_issues: number };
     codefactor: { new_issues: number };
@@ -197,6 +220,7 @@ interface GatePayload {
       release_parent_sha?: string;
       release_parent_analysis_source?: string;
       release_version?: string;
+      release_changelog_transform?: string;
     };
   };
 }
@@ -679,11 +703,162 @@ describe("scripts/release/hosted-analysis-gate", () => {
           release_parent_sha: PARENT_SHA,
           release_parent_analysis_source: "exact_commit",
           release_version: RELEASE_VERSION,
+          release_changelog_transform: "heading_rename",
         },
       },
     });
     expect(process.exitCode).toBe(0);
   });
+
+  // pm-p1ohqh: pm-changelog regenerates the whole file at the cut. These are
+  // the real shapes that turned main readiness red on 2026.12.7 and 2026.12.8.
+  it.each([
+    {
+      label: "a dependency-only parent without an Unreleased section (2026.12.8)",
+      parentChangelog: `# Changelog\n\n## ${PREVIOUS_VERSION} - 2026-08-22\n\n### Fixed\n\n- Older entry.\n`,
+      candidateChangelog: `# Changelog\n\n## ${RELEASE_VERSION} - 2026-08-23\n\n### Dependencies\n\n- Bump a development dependency.\n\n## ${PREVIOUS_VERSION} - 2026-08-22\n\n### Fixed\n\n- Older entry.\n`,
+    },
+    {
+      label: "a regeneration that rebuckets an older entry (2026.12.7)",
+      parentChangelog: `# Changelog\n\n## Unreleased\n\n- New entry.\n\n## ${PREVIOUS_VERSION} - 2026-08-22\n\n- Moved entry.\n- Kept entry.\n`,
+      candidateChangelog: `# Changelog\n\n## ${RELEASE_VERSION}\n\n- Moved entry.\n- New entry.\n\n## ${PREVIOUS_VERSION} - 2026-08-22\n\n- Kept entry.\n`,
+    },
+  ])(
+    "accepts a regenerated changelog from $label",
+    async ({ label, parentChangelog, candidateChangelog }) => {
+      // The real package's always-packed targets stay outside the root changelog.
+      const targets = {
+        directories: { lib: "dist", doc: "docs" },
+        man: "./man/pm.1",
+        main: "dist/index.js",
+        browser: { "./dist/node.js": "./dist/browser.js", "./dist/fs.js": false },
+        bin: { pm: "dist/cli.js", "pm-mcp": "./dist/mcp/server.js" },
+      };
+      mockGeneratedReleaseCandidate({
+        parentManifest: packageManifest(PREVIOUS_VERSION, PACKAGE_FILES, targets),
+        candidateManifest: packageManifest(RELEASE_VERSION, PACKAGE_FILES, targets),
+        parentChangelog,
+        candidateChangelog,
+      });
+      const payload = await runJson(
+        [],
+        `hostedAnalysisRegeneratedChangelog-${label}`,
+      );
+      expect(payload).toMatchObject({
+        ok: true,
+        analysis_source: "deterministic_release_transform",
+        release_precondition: {
+          generated_release_changelog_policy:
+            "accept_one_target_heading_projection_outside_package_files",
+        },
+        branch_protection: {
+          candidate_tree: {
+            deterministic_release_transform: true,
+            release_parent_sha: PARENT_SHA,
+            release_version: RELEASE_VERSION,
+            release_changelog_transform: "regenerated",
+          },
+        },
+      });
+      expect(process.exitCode).toBe(0);
+    },
+  );
+
+  const REGENERATED_PARENT = `# Changelog\n\n## ${PREVIOUS_VERSION} - 2026-08-22\n\n- Older entry.\n`;
+  const REGENERATED_CANDIDATE = `# Changelog\n\n## ${RELEASE_VERSION} - 2026-08-23\n\n- New entry.\n\n${REGENERATED_PARENT.slice("# Changelog\n\n".length)}`;
+  it.each([
+    { label: "no files list", files: undefined },
+    { label: "a non-array files value", files: "dist" },
+    { label: "an empty files list", files: [] },
+    { label: "a root markdown glob", files: ["dist/**", "*.md"] },
+    { label: "an explicit changelog entry", files: ["dist/**", "CHANGELOG.md"] },
+    { label: "a relative lower-case changelog glob", files: ["./changelog*"] },
+    { label: "the package root", files: ["."] },
+    { label: "a globstar root", files: ["**/*.md"] },
+    { label: "an empty entry", files: [""] },
+    { label: "a root slash entry", files: ["/"] },
+    { label: "a non-string entry", files: [42] },
+    // Codex review of PR 1845: npm normalizes a parent segment, so this packs it.
+    { label: "a parent-directory segment", files: ["docs/**", "docs/../CHANGELOG.md"] },
+    { label: "a backslash path", files: ["docs\\CHANGELOG.md"] },
+    // npm packs main, browser and bin targets whatever the files list says.
+    { label: "a main target naming it", files: PACKAGE_FILES, extra: { main: "./CHANGELOG.md" } },
+    { label: "a browser map naming it", files: PACKAGE_FILES, extra: { browser: { "./index.js": "CHANGELOG.md", "./other.js": false } } },
+    { label: "a bin target naming it", files: PACKAGE_FILES, extra: { bin: { pm: "/Changelog.md" } } },
+    { label: "a man page naming it", files: PACKAGE_FILES, extra: { man: ["./man/pm.1", "CHANGELOG.md"] } },
+    // Codex review round 2: npm matches extglobs and toggles repeated negations.
+    { label: "a root extglob", files: ["dist/**", "@(README.md|CHANGELOG.md)"] },
+    { label: "a repeated negation", files: ["dist/**", "!!CHANGELOG.md"] },
+    { label: "a bare negation marker", files: ["dist/**", "!"] },
+    { label: "a discovered bin directory", files: PACKAGE_FILES, extra: { directories: { bin: "." } } },
+    { label: "a discovered man directory", files: PACKAGE_FILES, extra: { directories: { man: "man" } } },
+    // Codex review round 4: npm coerces unexpected target shapes and line-splits patch paths.
+    { label: "a nested browser array", files: PACKAGE_FILES, extra: { browser: [["CHANGELOG.md"]] } },
+    { label: "a non-string bin value", files: PACKAGE_FILES, extra: { bin: { pm: 7 } } },
+    { label: "a man map", files: PACKAGE_FILES, extra: { man: { page: "man/pm.1" } } },
+    { label: "a patched dependency", files: PACKAGE_FILES, extra: { patchedDependencies: { "foo@1.0.0": "some.patch" } } },
+  ])(
+    "refuses a regenerated changelog whose parent package has $label",
+    async ({ label, files, extra }: { label: string; files: unknown; extra?: Record<string, unknown> }) => {
+      // An undefined files value omits the key, as a manifest without one does.
+      const manifest = (version: string) =>
+        files === undefined
+          ? `{"version":"${version}"}\n`
+          : packageManifest(version, files, extra);
+      mockGeneratedReleaseCandidate({
+        parentManifest: manifest(PREVIOUS_VERSION),
+        candidateManifest: manifest(RELEASE_VERSION),
+        parentChangelog: REGENERATED_PARENT,
+        candidateChangelog: REGENERATED_CANDIDATE,
+      });
+      const payload = await runJson(
+        [],
+        `hostedAnalysisRegeneratedChangelogFiles-${label}`,
+      );
+      expect(payload).toMatchObject({
+        ok: false,
+        releasable: false,
+        reason: expect.stringContaining(
+          "Release analyzer provenance precondition failed",
+        ),
+      });
+      expect(process.exitCode).toBe(1);
+    },
+  );
+
+  it.each([
+    {
+      label: "a duplicated target heading",
+      parentChangelog: REGENERATED_PARENT,
+      candidateChangelog: `${REGENERATED_CANDIDATE}\n## ${RELEASE_VERSION}\n`,
+    },
+    {
+      label: "a parent that already carries the target heading",
+      parentChangelog: `${REGENERATED_PARENT}\n## ${RELEASE_VERSION} - 2026-08-23\n`,
+      candidateChangelog: REGENERATED_CANDIDATE,
+    },
+    {
+      label: "no target heading",
+      parentChangelog: REGENERATED_PARENT,
+      candidateChangelog: `# Changelog\n\n## ${RELEASE_VERSION} - 2026-08-23 notes\n`,
+    },
+  ])(
+    "refuses a regenerated changelog with $label",
+    async ({ label, parentChangelog, candidateChangelog }) => {
+      mockGeneratedReleaseCandidate({
+        parentManifest: packageManifest(PREVIOUS_VERSION),
+        candidateManifest: packageManifest(RELEASE_VERSION),
+        parentChangelog,
+        candidateChangelog,
+      });
+      const payload = await runJson(
+        [],
+        `hostedAnalysisRegeneratedChangelogHeading-${label}`,
+      );
+      expect(payload).toMatchObject({ ok: false, releasable: false });
+      expect(process.exitCode).toBe(1);
+    },
+  );
 
   it.each([
     {
@@ -810,17 +985,17 @@ describe("scripts/release/hosted-analysis-gate", () => {
       controls: { unreadableBlob: "CHANGELOG.md" },
     },
     {
-      label: "missing unreleased header",
+      label: "missing unreleased header without a package files list",
       controls: { parentChangelog: "# Changelog\n\nEntry.\n" },
     },
     {
-      label: "non-header changelog mutation",
+      label: "non-header changelog mutation without a package files list",
       controls: {
         candidateChangelog: `# Changelog\n\n## ${RELEASE_VERSION} - 2026-08-23\n\nChanged entry.\n`,
       },
     },
     {
-      label: "undated non-header changelog mutation",
+      label: "undated non-header changelog mutation without a package files list",
       controls: {
         candidateChangelog: `# Changelog\n\n## ${RELEASE_VERSION}\n\nChanged entry.\n`,
       },
@@ -1892,9 +2067,47 @@ describe("scripts/release/hosted-analysis-gate", () => {
       });
       const payload = await runJson([], `hostedAnalysisBranchSummary-${label}`);
       expect(payload.reason).toContain(expected);
+      expect(payload.ok).toBe(false);
+      // pm-9748lr: only a readable head that differs from the candidate is a
+      // verified advance; every other refusal names no advance.
+      if (label === "different branch SHA") {
+        expect(payload.default_branch_advanced).toEqual({
+          candidate_sha: SHA,
+          current_sha: PARENT_SHA,
+        });
+      } else {
+        expect(payload).not.toHaveProperty("default_branch_advanced");
+      }
       expect(process.exitCode).toBe(1);
     },
   );
+
+  it("names an upper-case advanced summary head in lower case (pm-9748lr)", async () => {
+    mockCommands({
+      branchSummary: {
+        ...EFFECTIVE_BRANCH_SUMMARY,
+        commit: { sha: PARENT_SHA.toUpperCase() },
+      },
+      failures: { protection: 1, graphqlProtection: 1 },
+    });
+    const advanced = await runJson([], "hostedAnalysisBranchSummaryUpperCase");
+    expect(advanced.default_branch_advanced).toEqual({
+      candidate_sha: SHA,
+      current_sha: PARENT_SHA,
+    });
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("keeps a malformed summary head a read failure that names no advance (pm-9748lr)", async () => {
+    mockCommands({
+      branchSummary: { ...EFFECTIVE_BRANCH_SUMMARY, commit: { sha: "main" } },
+      failures: { protection: 1, graphqlProtection: 1 },
+    });
+    const malformed = await runJson([], "hostedAnalysisBranchSummaryMalformed");
+    expect(malformed.reason).toContain("does not match the release candidate SHA");
+    expect(malformed).not.toHaveProperty("default_branch_advanced");
+    expect(process.exitCode).toBe(1);
+  });
 
   it.each([
     {

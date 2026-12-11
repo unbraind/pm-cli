@@ -4,9 +4,9 @@ description: "Merging main after the 2026.12.10 release cut into a branch whose 
 type: Issue
 status: open
 priority: 2
-tags[4]: changelog,ci,dx,release
+tags[6]: changelog,ci,dx,pm-changelog,release,upstream
 created_at: "2026-12-10T04:53:17.953Z"
-updated_at: "2026-12-10T04:53:17.953Z"
+updated_at: "2026-12-11T07:29:01.715Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "pnpm changelog:pm and changelog:pm:check refuse, with a recovery naming git fetch --tags, when origin carries a release tag newer than any local one (or fetch the release tags themselves); the merge-after-cut path is documented in RELEASING.md; a spec simulates a clone missing the newest tag. Any generator change belongs in the pm-changelog repository."
@@ -19,4 +19,8 @@ actual_result: "Without the newest release tag locally, regeneration and its che
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-ejdwy6,related,"2026-12-10T04:53:17.953Z","harness:claude-code","cli:create:dep",detected
   pm-t4m959,discovered_from,"2026-12-10T04:53:17.953Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-11T07:29:00.905Z","harness:claude-code","Split by owner on 2026-12-11. The generator half (refusing, or reporting, a local release-tag set that is missing a remote release tag, with a recovery naming git fetch --tags) belongs in pm-changelog and is filed upstream as unbraind/pm-changelog#449, with both a refusal and an opt-in-flag design and the offline/sandbox requirement. The documentation half ships on branch fix/release-gate-regenerated-changelog: docs/RELEASING.md 'Merging a release cut into a branch' gives the three-step order: fetch tags, start from main's CHANGELOG.md, then regenerate and check. Remaining before close: consume a pm-changelog release that meets #449, and add the spec that simulates a clone missing the newest tag against the consumed generator."
+docs[1]{path,scope}:
+  docs/RELEASING.md,project
 body: ""

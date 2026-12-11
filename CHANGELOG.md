@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- An analyzer-gate refusal for a candidate that main advanced past is not routed to the automatic re-preparation ([pm-9748lr](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-9748lr.toon))
+
 ## 2026.12.11 - 2026-12-11
 
 ### Fixed

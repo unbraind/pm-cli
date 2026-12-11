@@ -2,11 +2,13 @@ id: pm-2f80fn
 title: "The changelog drift check reports that the changelog is out of date without naming what drifted, so an order-only diff is indistinguishable from a release-attribution defect"
 description: "changelog generate --check exits 1 with only the file path; it never reports which sections changed, which items moved, or whether membership changed at all. The two causes require opposite responses, so every closed-item mutation reads as equally dangerous and the terminal-record enrichment programme has been deferred behind a diagnostic that already computed the answer and discarded it."
 type: Issue
-status: open
+status: closed
 priority: 1
-tags[5]: agent-ux,changelog,diagnostics,release,token-efficiency
+tags[6]: agent-ux,changelog,changelog-exclude,diagnostics,release,token-efficiency
 created_at: "2026-08-10T12:11:45.027Z"
-updated_at: "2026-11-29T09:32:44.023Z"
+updated_at: "2026-12-11T09:07:33.373Z"
+closed_at: "2026-12-11T07:29:27.615Z"
+completed_at: "2026-12-11T07:29:27.615Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "The drift refusal reports whether any item entered or left the changelog, as an explicit boolean, not inferred from counts; The refusal names the affected release sections and a bounded sample of moved rows with before and after positions; Counts come first and the sample is capped, so the diagnostic stays within the command output budget; A regeneration whose only difference is intra-section row order is reported as order-only in the refusal text"
@@ -25,16 +27,30 @@ reporter: maintainer-agent
 severity: medium
 environment: "pm 2026.8.10, pm-changelog 2026.8.7, 2017 changelog items"
 repro_steps: "Run changelog:pm:check on a clean tree; add one dependency row to a long-closed item; run changelog:pm:check again"
-expected_result: "The refusal names whether membership changed, which sections moved, and a bounded sample of moved rows"
-actual_result: "The refusal names only the output path, so the agent must regenerate to a scratch path and diff by hand to learn anything"
+resolution: "Consumed upstream: pm-changelog 2026.12.10 (fix for unbraind/pm-changelog#393) reports drift counts first, an explicit membership boolean, the affected sections, a capped sample of moved rows with before and after positions, and an order-only flag. No pm-cli code changed."
+expected_result: "The changelog drift refusal says whether membership changed, names the sections, shows a bounded sample of moved rows with positions, and reports an order-only diff as such."
+actual_result: "Probed 2026-12-11 against the real CHANGELOG.md: a two-entry swap reports Membership changed: false, Order-only: true, the 2026.12.11 section, and both rows with #1→#2 / #2→#1. A 60-entry reversal caps the sample at three rows and three sections, each followed by an ellipsis."
 component: pm-changelog changelog generate --check
-dependencies[6]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[8]{id,kind,created_at,author,source_kind,author_source}:
   pm-cha95z,related,"2026-08-10T12:11:45.027Z","harness:claude-code","cli:create:dep",detected
   pm-f05lsg,related,"2026-08-10T12:11:45.027Z","harness:claude-code","cli:create:dep",detected
   pm-nwuzaq,related,"2026-08-10T12:11:45.027Z","harness:claude-code","cli:create:dep",detected
   pm-pcys9n,related,"2026-08-10T12:11:45.027Z","harness:claude-code","cli:create:dep",detected
   pm-u9d0,implements,"2026-08-10T12:11:45.027Z","harness:claude-code","cli:create:dep",detected
   pm-wrbe,discovered_from,"2026-08-10T12:11:45.027Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+  pm-pmozlf,related,"2026-12-11T09:07:28.486Z","harness:claude-code","cli:update:dep",detected
+  pm-t4m959,related,"2026-12-11T09:07:28.486Z","harness:claude-code","cli:update:dep",detected
+comments[3]{created_at,author,text}:
   "2026-11-29T09:32:44.023Z","harness:claude-code","Owner moved upstream on 2026-11-29: the drift diagnostic lives in the pm-changelog package, so the fix belongs there and is filed as unbraind/pm-changelog#393. Re-probed against pm-changelog 2026.11.27 (rendering_version 2026.11.12): swapping two entries of the released 2026.11.27 section in a scratch copy now yields 'Drift classification: tracker_changed. Entry order differs without proof of a rendering-version upgrade', and an Unreleased-only change yields pending_only (exit 0). Classification exists, but none of the four AC hold yet: there is no membership boolean, no section names, no moved-row sample and no structured order-only field. Close this item when a pm-changelog release that meets #393 is consumed here."
+  "2026-12-11T07:29:26.145Z","harness:claude-code","Re-probed on 2026-12-11 with the latest published pm-changelog (2026.12.10, the version pnpm changelog:pm:install resolves). Swapping two entries of the released 2026.12.11 section yields: 'Drift: 0 added, 0 removed, sections changed: 1, rows moved: 2 (0 across releases). Membership changed: false. Order-only: true.', 'Sections: 2026.12.11 - 2026-12-11.', and 'Moved: pm-pmozlf ... #1 → #2 | pm-t4m959 ... #2 → #1.' Reversing 60 entries across 15 sections yields 'rows moved: 60 (58 across releases) ... Order-only: false' with three sections and three moved rows followed by an ellipsis. All four acceptance criteria hold: an explicit membership boolean; named sections and a bounded moved-row sample with before and after positions; counts first with a capped sample; and order-only reported. The fix is upstream (unbraind/pm-changelog#393, closed 2026-12-01) and no pm-cli artifact changed, so the item is tagged changelog-exclude."
+  "2026-12-11T09:07:33.373Z","harness:claude-code","Typed the two items quoted in the 2026-12-11 re-probe output (the swapped pair pm-pmozlf and pm-t4m959 named by pm-changelog's moved-row sample) as related edges: they are the probe's subject rows, not dependencies."
+close_reason: The latest pm-changelog drift check names what drifted
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-2f80fn
+  gate_id: changelog-pm-check
+  negative_control: "pm-changelog 2026.11.27 (rendering_version 2026.11.12), probed on 2026-11-29, reported only 'Drift classification: tracker_changed' for two swapped entries of a released section, with no membership boolean, no section names, no moved-row sample and no order-only field. pm-changelog 2026.12.10, probed on 2026-12-11 against the same swap, prints counts first, 'Membership changed: false', 'Order-only: true', the section name and both moved rows with before and after positions. Reversing 60 entries across 15 sections caps the sample at three rows and three section names, each followed by an ellipsis."
+  local_checks[1]: "pnpm changelog:pm:check"
+  hosted_checks[1]: Gates (static)
 body: "## Reproduction\n\nMeasured 2026-08-10 on a workspace where `changelog:pm:check` reported `changed: false`.\n\n1. Add one typed dependency row to one long-closed item (`pm update pm-02c4 --dep \"id=pm-qwoy,kind=implements\"`).\n2. Run `changelog:pm:check`.\n\nThe check exits 1 with:\n\n```\nWhat happened:\n  Changelog is out of date: CHANGELOG.md\nWhat is required:\n  Adjust command input or tracker state and retry.\n```\n\nThat is the entire diagnostic. The recovery bundle repeats the command line and the provided flag names. Nothing states which release section changed, which items moved, whether any item entered or left the changelog, or whether the byte count changed.\n\n## Why the omission is expensive\n\nThe agent cannot tell the two possible causes apart, and they demand opposite responses:\n\n- **Membership change** — an item moved between release sections. That is a real attribution defect and must be investigated before regenerating.\n- **Intra-section reordering** — the same items in the same sections, in a different order, because rows sort on a mutable timestamp (pm-nwuzaq). That is cosmetic and is healed by regenerating in the same commit.\n\nDistinguishing them requires the agent to generate a second copy to a scratch path and diff it by hand. In this measurement that hand diff was three lines and settled the question immediately: `item_count` 2017 and `bytes` 355556 were identical before and after, and one row moved from line 2571 to 2568. The check already computed everything needed to say so and discarded it.\n\n## Consequence for the convention this sustains\n\nThis is the instrument behind the standing \"do not touch closed items\" convention. Because the check cannot say that a diff is order-only, every closed-item mutation looks equally dangerous, so the whole terminal-record enrichment programme has been deferred behind it. pm-wrbe records this deferral as the single largest unlock in the backlog and attributes it to changelog re-bucketing. The measurement above shows re-bucketing is no longer what happens: release-tag attribution holds section membership stable, and only row order moves. The convention outlived its cause because the diagnostic could not report the difference.\n\n## Required shape\n\nThe check is a comparison; it already holds both sides. It should report the comparison, bounded like every other read: counts first, then a capped sample of moved rows, with the section each row moved within or between, and an explicit flag for whether membership changed at all."

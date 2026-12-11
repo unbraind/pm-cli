@@ -16,6 +16,10 @@
   "forbidden_suffixes": [
     ".map"
   ],
+  "forbidden_root_name_prefixes": [
+    "changelog"
+  ],
+  "forbidden_root_name_reason": "pm-p1ohqh: the hosted analyzer gate reuses a release commit's parent DeepScan and CodeFactor evidence for a regenerated CHANGELOG.md only because the file stays outside the npm package. This rule checks that on npm's real packlist before publication, whatever the manifest or tree contains.",
   "required_paths": [
     "dist/cli.js",
     "dist/cli-bundle/sdk.js",
