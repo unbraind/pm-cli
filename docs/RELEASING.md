@@ -665,25 +665,31 @@ The changelog is accepted in one of two forms, and the receipt's
   cut, so a Dependabot-only parent gains a section and an older entry can move
   to another section. Any content is accepted when the candidate has exactly
   one line that is a target heading, the parent has none, and the parent's
-  package cannot pack the root `CHANGELOG.md`. The rule is an allowlist,
-  because npm normalizes, globs and extglobs these paths itself. The `files`
-  list must be non-empty, and every entry other than a single-`!` negation
-  must start with a literal name (letters, digits, `.`, `_` and `-` only)
-  that is not `.` and does not start with `changelog` (any case), with no
-  `..` or backslash anywhere. A later segment may glob (`packages/pm-*/**`).
-  Negations are never credited with excluding the file, and a repeated `!!`
+  package cannot pack the root `CHANGELOG.md`
+  (`scripts/release/package-changelog-exclusion.mjs`). The rule is an
+  allowlist, because npm normalizes, globs, extglobs and line-splits these
+  paths itself. The `files` list must be non-empty. Every entry may use only
+  letters, digits, `.`, `_`, `-`, `/` and `*` (no whitespace or line break),
+  must have no `..`, and must start with a literal name that is not `.` and
+  does not start with `changelog` (any case). A later segment may glob
+  (`packages/pm-*/**`). A single-`!` negation over the same characters is
+  skipped but never credited with excluding the file, and a repeated `!!`
   fails closed. The `main`, `browser`, `bin` and `man` targets, which npm
   packs whatever `files` says, follow the same rule, and a `directories.bin`
-  or `directories.man` that npm would expand refuses the form. `CHANGELOG.md`
-  is Markdown outside the npm package and outside DeepScan and CodeFactor
-  scope,
+  or `directories.man` that npm would expand refuses the form.
+  `tests/integration/package-changelog-exclusion.spec.ts` runs npm's own
+  `pack --dry-run` as the oracle for the manifests the rule clears.
+  `CHANGELOG.md` is Markdown outside the npm package and outside DeepScan and
+  CodeFactor scope,
   so no unanalyzed code reaches a release.
   The GitHub release notes are still built from the changelog: for a tag, the
   Release workflow's `Verify generated pm changelog` step regenerates
   `CHANGELOG.md` with the tagged checkout's canonical policy (refusing any
-  other changed tracked path), and pm-changelog keeps a committed published
-  section as input, so the notes can carry the tagged section's committed
-  text. That regeneration is not an independent check of the committed bytes.
+  other changed tracked path except the extension install record
+  `.agents/pm/extensions/.managed-extensions.json`), and pm-changelog keeps
+  a committed published section as input, so the notes can carry the tagged
+  section's committed text. That regeneration is not an independent check
+  of the committed bytes.
   The 2026.12.7 to 2026.12.9 release commits take this form.
 
 The gate then resolves the parent through the same exact or reviewed
