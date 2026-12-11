@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[6]: agent-ux,changelog,changelog-exclude,diagnostics,release,token-efficiency
 created_at: "2026-08-10T12:11:45.027Z"
-updated_at: "2026-12-11T07:29:28.643Z"
+updated_at: "2026-12-11T09:07:33.373Z"
 closed_at: "2026-12-11T07:29:27.615Z"
 completed_at: "2026-12-11T07:29:27.615Z"
 author: "harness:claude-code"
@@ -31,16 +31,19 @@ resolution: "Consumed upstream: pm-changelog 2026.12.10 (fix for unbraind/pm-cha
 expected_result: "The changelog drift refusal says whether membership changed, names the sections, shows a bounded sample of moved rows with positions, and reports an order-only diff as such."
 actual_result: "Probed 2026-12-11 against the real CHANGELOG.md: a two-entry swap reports Membership changed: false, Order-only: true, the 2026.12.11 section, and both rows with #1→#2 / #2→#1. A 60-entry reversal caps the sample at three rows and three sections, each followed by an ellipsis."
 component: pm-changelog changelog generate --check
-dependencies[6]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[8]{id,kind,created_at,author,source_kind,author_source}:
   pm-cha95z,related,"2026-08-10T12:11:45.027Z","harness:claude-code","cli:create:dep",detected
   pm-f05lsg,related,"2026-08-10T12:11:45.027Z","harness:claude-code","cli:create:dep",detected
   pm-nwuzaq,related,"2026-08-10T12:11:45.027Z","harness:claude-code","cli:create:dep",detected
   pm-pcys9n,related,"2026-08-10T12:11:45.027Z","harness:claude-code","cli:create:dep",detected
   pm-u9d0,implements,"2026-08-10T12:11:45.027Z","harness:claude-code","cli:create:dep",detected
   pm-wrbe,discovered_from,"2026-08-10T12:11:45.027Z","harness:claude-code","cli:create:dep",detected
-comments[2]{created_at,author,text}:
+  pm-pmozlf,related,"2026-12-11T09:07:28.486Z","harness:claude-code","cli:update:dep",detected
+  pm-t4m959,related,"2026-12-11T09:07:28.486Z","harness:claude-code","cli:update:dep",detected
+comments[3]{created_at,author,text}:
   "2026-11-29T09:32:44.023Z","harness:claude-code","Owner moved upstream on 2026-11-29: the drift diagnostic lives in the pm-changelog package, so the fix belongs there and is filed as unbraind/pm-changelog#393. Re-probed against pm-changelog 2026.11.27 (rendering_version 2026.11.12): swapping two entries of the released 2026.11.27 section in a scratch copy now yields 'Drift classification: tracker_changed. Entry order differs without proof of a rendering-version upgrade', and an Unreleased-only change yields pending_only (exit 0). Classification exists, but none of the four AC hold yet: there is no membership boolean, no section names, no moved-row sample and no structured order-only field. Close this item when a pm-changelog release that meets #393 is consumed here."
   "2026-12-11T07:29:26.145Z","harness:claude-code","Re-probed on 2026-12-11 with the latest published pm-changelog (2026.12.10, the version pnpm changelog:pm:install resolves). Swapping two entries of the released 2026.12.11 section yields: 'Drift: 0 added, 0 removed, sections changed: 1, rows moved: 2 (0 across releases). Membership changed: false. Order-only: true.', 'Sections: 2026.12.11 - 2026-12-11.', and 'Moved: pm-pmozlf ... #1 → #2 | pm-t4m959 ... #2 → #1.' Reversing 60 entries across 15 sections yields 'rows moved: 60 (58 across releases) ... Order-only: false' with three sections and three moved rows followed by an ellipsis. All four acceptance criteria hold: an explicit membership boolean; named sections and a bounded moved-row sample with before and after positions; counts first with a capped sample; and order-only reported. The fix is upstream (unbraind/pm-changelog#393, closed 2026-12-01) and no pm-cli artifact changed, so the item is tagged changelog-exclude."
+  "2026-12-11T09:07:33.373Z","harness:claude-code","Typed the two items quoted in the 2026-12-11 re-probe output (the swapped pair pm-pmozlf and pm-t4m959 named by pm-changelog's moved-row sample) as related edges: they are the probe's subject rows, not dependencies."
 close_reason: The latest pm-changelog drift check names what drifted
 escape_class: production_defect
 gate_evidence:

@@ -143,10 +143,11 @@ in the pre-build check and inside the pipeline. When neither admin policy
 transport is readable and the gate falls back to the contents-readable branch
 summary, it refuses a candidate that is no longer the branch head. When that
 summary names a well-formed head that differs from the candidate, the refusal
-carries a `default_branch_advanced` field with both commits. The gate reads the
-summary only after the candidate's analyzer statuses pass and the summary
-reports enabled protection, so an earlier refusal (a pending DeepScan status,
-for example) carries no such field and is not routed to re-preparation. The failure record
+carries a `default_branch_advanced` field with both commits. The gate fetches
+the summary first, but classifies the head mismatch only after the candidate's
+analyzer evidence passes and the summary reports enabled protection. An earlier
+refusal (a failed summary request or a pending DeepScan status, for example)
+carries no such field and is not routed to re-preparation. The failure record
 then stores the `default-branch-advanced` stage. The pre-build check pipes its
 verdict through `release-failure-record.mjs record-gate`, and the pipeline
 records it through its gate runner. The re-preparation step reads the stage
