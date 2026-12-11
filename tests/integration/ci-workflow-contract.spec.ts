@@ -1726,7 +1726,9 @@ describe("GitHub workflow contract", () => {
         steps: { ...stepOutputs, re_prepare: { outputs: { outcome } } },
       };
       const advanced = stage === "default-branch-advanced";
-      expect(Boolean(evaluate(rePrepare?.if, context)), `${source}/${event}/${origin}/${stage}/${failed}`).toBe(failed && advanced && eligible);
+      // A closed blocker's retry admission runs inside the pipeline step, after the pre-build check.
+      const admitted = source !== "analyzer_preflight" || event !== "issues";
+      expect(Boolean(evaluate(rePrepare?.if, context)), `${source}/${event}/${origin}/${stage}/${failed}`).toBe(failed && advanced && eligible && admitted);
       const fallback = advanced ? "not_eligible" : "not_applicable";
       expect(evaluate(alert?.env?.RE_PREPARATION_OUTCOME, context)).toBe(outcome || fallback);
     };

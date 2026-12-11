@@ -497,9 +497,11 @@ jobs:
         # another, so a second advance fails closed into the open blocker issue.
         # pm-9748lr: the analyzer gate, before the build or inside the
         # pipeline, records the same stage when the contents-readable branch
-        # summary shows main past the candidate.
+        # summary shows main past the candidate. A closed blocker's retry
+        # admission (issue age, one retry per day) runs inside the pipeline
+        # step, so a pre-build advance on an issue event never re-prepares.
         id: re_prepare
-        if: "${{ failure() && (steps.publish_release.outputs.failure_stage == 'default-branch-advanced' || steps.auto_release.outputs.failure_stage == 'default-branch-advanced' || steps.analyzer_preflight.outputs.failure_stage == 'default-branch-advanced') && (github.event_name == 'schedule' || github.event_name == 'issues' || (github.event_name == 'workflow_dispatch' && inputs.trigger_origin == 'morning_dispatcher')) }}"
+        if: "${{ failure() && (steps.publish_release.outputs.failure_stage == 'default-branch-advanced' || steps.auto_release.outputs.failure_stage == 'default-branch-advanced' || (steps.analyzer_preflight.outputs.failure_stage == 'default-branch-advanced' && github.event_name != 'issues')) && (github.event_name == 'schedule' || github.event_name == 'issues' || (github.event_name == 'workflow_dispatch' && inputs.trigger_origin == 'morning_dispatcher')) }}"
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TRIGGER_ORIGIN: ${{ github.event_name == 'schedule' && 'native_schedule' || github.event_name == 'issues' && 'blocker_retry' || inputs.trigger_origin }}

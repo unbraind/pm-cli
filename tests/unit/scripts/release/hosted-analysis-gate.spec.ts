@@ -25,6 +25,7 @@ const PACKAGE_FILES = [
   "./docs/**",
   "/scripts/build.mjs",
   "packages/pm-*/**",
+  ".claude-plugin/**",
   "!CHANGELOG.md",
 ];
 
@@ -727,6 +728,8 @@ describe("scripts/release/hosted-analysis-gate", () => {
     async ({ label, parentChangelog, candidateChangelog }) => {
       // The real package's always-packed targets stay outside the root changelog.
       const targets = {
+        directories: { lib: "dist", doc: "docs" },
+        man: "./man/pm.1",
         main: "dist/index.js",
         browser: { "./dist/node.js": "./dist/browser.js", "./dist/fs.js": false },
         bin: { pm: "dist/cli.js", "pm-mcp": "./dist/mcp/server.js" },
@@ -782,6 +785,13 @@ describe("scripts/release/hosted-analysis-gate", () => {
     { label: "a main target naming it", files: PACKAGE_FILES, extra: { main: "./CHANGELOG.md" } },
     { label: "a browser map naming it", files: PACKAGE_FILES, extra: { browser: { "./index.js": "CHANGELOG.md", "./other.js": false } } },
     { label: "a bin target naming it", files: PACKAGE_FILES, extra: { bin: { pm: "/Changelog.md" } } },
+    { label: "a man page naming it", files: PACKAGE_FILES, extra: { man: ["./man/pm.1", "CHANGELOG.md"] } },
+    // Codex review round 2: npm matches extglobs and toggles repeated negations.
+    { label: "a root extglob", files: ["dist/**", "@(README.md|CHANGELOG.md)"] },
+    { label: "a repeated negation", files: ["dist/**", "!!CHANGELOG.md"] },
+    { label: "a bare negation marker", files: ["dist/**", "!"] },
+    { label: "a discovered bin directory", files: PACKAGE_FILES, extra: { directories: { bin: "." } } },
+    { label: "a discovered man directory", files: PACKAGE_FILES, extra: { directories: { man: "man" } } },
   ])(
     "refuses a regenerated changelog whose parent package has $label",
     async ({ label, files, extra }: { label: string; files: unknown; extra?: Record<string, unknown> }) => {

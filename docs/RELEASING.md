@@ -147,7 +147,10 @@ carries a `default_branch_advanced` field with both commits. The failure record
 then stores the `default-branch-advanced` stage. The pre-build check pipes its
 verdict through `release-failure-record.mjs record-gate`, and the pipeline
 records it through its gate runner. The re-preparation step reads the stage
-from either step as well as from the push step. A missing or malformed summary
+from either step as well as from the push step, except that a pre-build advance
+on a closed-blocker (`issues`) run never re-prepares: that run's retry
+admission (issue age and the one-retry-per-day marker) happens inside the
+pipeline step, after the pre-build check. A missing or malformed summary
 head, and every other analyzer refusal, keep the `hosted-analysis-gate` stage
 and never re-prepare. The gate's verdict and exit status are unchanged, so the
 refused candidate never publishes.
@@ -662,20 +665,26 @@ The changelog is accepted in one of two forms, and the receipt's
   cut, so a Dependabot-only parent gains a section and an older entry can move
   to another section. Any content is accepted when the candidate has exactly
   one line that is a target heading, the parent has none, and the parent's
-  package cannot pack the root `CHANGELOG.md`. Its `files` list must be
-  non-empty, and no entry may be a root glob such as `*.md` or `**/*.md`,
-  `.`, `/`, an entry starting with `changelog` (any case), or any path
-  containing `..` or a backslash. Negated entries are never credited. The
-  `main`, `browser` and `bin` targets, which npm packs whatever `files` says,
-  must not name it either. `CHANGELOG.md` is Markdown outside the npm package
-  and outside DeepScan and CodeFactor scope,
+  package cannot pack the root `CHANGELOG.md`. The rule is an allowlist,
+  because npm normalizes, globs and extglobs these paths itself. The `files`
+  list must be non-empty, and every entry other than a single-`!` negation
+  must start with a literal name (letters, digits, `.`, `_` and `-` only)
+  that is not `.` and does not start with `changelog` (any case), with no
+  `..` or backslash anywhere. A later segment may glob (`packages/pm-*/**`).
+  Negations are never credited with excluding the file, and a repeated `!!`
+  fails closed. The `main`, `browser`, `bin` and `man` targets, which npm
+  packs whatever `files` says, follow the same rule, and a `directories.bin`
+  or `directories.man` that npm would expand refuses the form. `CHANGELOG.md`
+  is Markdown outside the npm package and outside DeepScan and CodeFactor
+  scope,
   so no unanalyzed code reaches a release.
-  The committed bytes do not reach the GitHub release notes either:
-  for a tag, the Release workflow's `Verify generated pm changelog` step
-  regenerates `CHANGELOG.md` with the tagged checkout's canonical policy
-  (refusing any other changed tracked path), and the release notes are built
-  from that regenerated file. The 2026.12.7 to 2026.12.9 release commits take
-  this form.
+  The GitHub release notes are still built from the changelog: for a tag, the
+  Release workflow's `Verify generated pm changelog` step regenerates
+  `CHANGELOG.md` with the tagged checkout's canonical policy (refusing any
+  other changed tracked path), and pm-changelog keeps a committed published
+  section as input, so the notes can carry the tagged section's committed
+  text. That regeneration is not an independent check of the committed bytes.
+  The 2026.12.7 to 2026.12.9 release commits take this form.
 
 The gate then resolves the parent through the same exact or reviewed
 identical-tree analyzer contract.
