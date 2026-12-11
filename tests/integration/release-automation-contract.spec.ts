@@ -357,6 +357,13 @@ describe("release automation contract", () => {
     expect(hostedAnalysisGate).toContain(
       "accept_only_exact_tagged_version_and_changelog_transform_from_analyzed_parent",
     );
+    // pm-p1ohqh: a regenerated release changelog is accepted only while the
+    // parent's npm files list cannot pack it, and the guide states the rule.
+    expect(hostedAnalysisGate).toContain(
+      "accept_one_target_heading_projection_outside_package_files",
+    );
+    expect(releaseGuide).toContain("`regenerated` (pm-p1ohqh)");
+    expect(releaseGuide).toContain("no unanalyzed code reaches a release");
     expect(releaseGuide).toContain(
       "The automatic release commit is the sole non-identical-tree derivation",
     );

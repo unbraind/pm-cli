@@ -481,8 +481,10 @@ jobs:
         # candidate from the advanced default branch per UTC day; it runs every
         # gate and the same-day guard again. A re-preparation never dispatches
         # another, so a second advance fails closed into the open blocker issue.
+        # pm-9748lr: the pipeline's analyzer gate records the same stage when
+        # the contents-readable branch summary shows main past the candidate.
         id: re_prepare
-        if: "${{ failure() && steps.publish_release.outputs.failure_stage == 'default-branch-advanced' && (github.event_name == 'schedule' || github.event_name == 'issues' || (github.event_name == 'workflow_dispatch' && inputs.trigger_origin == 'morning_dispatcher')) }}"
+        if: "${{ failure() && (steps.publish_release.outputs.failure_stage == 'default-branch-advanced' || steps.auto_release.outputs.failure_stage == 'default-branch-advanced') && (github.event_name == 'schedule' || github.event_name == 'issues' || (github.event_name == 'workflow_dispatch' && inputs.trigger_origin == 'morning_dispatcher')) }}"
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TRIGGER_ORIGIN: ${{ github.event_name == 'schedule' && 'native_schedule' || github.event_name == 'issues' && 'blocker_retry' || inputs.trigger_origin }}
@@ -623,7 +625,7 @@ jobs:
           SENTRY_PERSONAL_ADMIN_TOKEN_CONFIGURED: ${{ secrets.SENTRY_PERSONAL_ADMIN_TOKEN != '' }}
           RECORDED_FAILURE_STAGE: ${{ steps.publish_release.outputs.failure_stage || steps.auto_release.outputs.failure_stage }}
           RECORDED_FAILURE_CAUSE: ${{ steps.publish_release.outputs.failure_cause || steps.auto_release.outputs.failure_cause }}
-          RE_PREPARATION_OUTCOME: ${{ steps.re_prepare.outputs.outcome || (steps.publish_release.outputs.failure_stage == 'default-branch-advanced' && 'not_eligible') || 'not_applicable' }}
+          RE_PREPARATION_OUTCOME: ${{ steps.re_prepare.outputs.outcome || ((steps.publish_release.outputs.failure_stage == 'default-branch-advanced' || steps.auto_release.outputs.failure_stage == 'default-branch-advanced') && 'not_eligible') || 'not_applicable' }}
         run: |
           set -euo pipefail
           title="Auto Release blocked: scheduled run failed"

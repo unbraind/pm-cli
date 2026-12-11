@@ -5,7 +5,8 @@
  * Git tree. GitHub-created merge commits may reuse analyzer evidence from
  * their reviewed second parent only when both commits have an identical tree.
  * A tagged automatic release commit may reuse its parent's evidence only when
- * its complete diff is the deterministic version/changelog transformation.
+ * its complete diff is the deterministic version transformation plus the
+ * regenerated CHANGELOG.md projection, a file the npm package never ships.
  * The gate reads commit-scoped APIs instead of branch-level dashboards.
  */
 import { spawnSync } from "node:child_process";
@@ -33,6 +34,12 @@ const RELEASE_PRECONDITION = {
   direct_main_policy: "refuse_without_exact_commit_analyzer_evidence",
   generated_release_policy:
     "accept_only_exact_tagged_version_and_changelog_transform_from_analyzed_parent",
+  // pm-p1ohqh: pm-changelog regenerates the whole file at the cut, so a
+  // dependency-only parent gains a section and an older entry can move. The
+  // file stays outside the npm package and outside analyzer scope, and the
+  // Release workflow checks it against the generator at the tag.
+  generated_release_changelog_policy:
+    "accept_one_target_heading_projection_outside_package_files",
   required_analyzers: ["CodeFactor", "DeepScan"],
 };
 
@@ -422,17 +429,22 @@ function hasExactReleasePathSet(parentSha, sha, manifests) {
   return JSON.stringify(changedPaths) === JSON.stringify(expectedPaths);
 }
 
-/** Read the old and new root versions while rejecting malformed manifests. */
+/**
+ * Read the old and new root versions while rejecting malformed manifests.
+ * The parent's npm `files` list comes back with them, from the same parse.
+ */
 function readReleaseVersions(parentSha, sha, targetVersion) {
   const parentPackage = readCommitFile(parentSha, "package.json");
   const candidatePackage = readCommitFile(sha, "package.json");
   if (parentPackage === null || candidatePackage === null) {
     return null;
   }
+  let parentManifest;
   let previousVersion;
   let candidateVersion;
   try {
-    previousVersion = JSON.parse(parentPackage).version;
+    parentManifest = JSON.parse(parentPackage);
+    previousVersion = parentManifest.version;
     candidateVersion = JSON.parse(candidatePackage).version;
   } catch {
     return null;
@@ -445,24 +457,87 @@ function readReleaseVersions(parentSha, sha, targetVersion) {
   ) {
     return null;
   }
-  return previousVersion;
+  return { previousVersion, parentFiles: parentManifest.files };
 }
 
-/** Accept package-generated dated or undated headings with all other bytes unchanged. */
-function hasExactReleaseChangelog(parentSha, sha, targetVersion, releaseDate) {
+/** Count the lines of one changelog that are exactly a target release heading. */
+function countTargetHeadings(changelog, headings) {
+  return changelog
+    .split(/\r?\n/u)
+    .filter((line) => headings.includes(line)).length;
+}
+
+/**
+ * Decide whether a positive npm `files` entry could pack the root CHANGELOG.md.
+ *
+ * Conservative: any entry whose first segment is a glob, `.`, or a name that
+ * starts with "changelog" may admit it. A negation is never credited, because
+ * its effect depends on the entries before it.
+ */
+function filesEntryMayPackRootChangelog(entry) {
+  if (typeof entry !== "string") {
+    return true;
+  }
+  const normalized = entry.trim().replace(/^(?:\.?\/)+/u, "");
+  if (normalized.startsWith("!")) {
+    return false;
+  }
+  const firstSegment = normalized.split("/", 1)[0];
+  return (
+    firstSegment === "" ||
+    firstSegment === "." ||
+    /[*?[\]{}]/u.test(firstSegment) ||
+    firstSegment.toLowerCase().startsWith("changelog")
+  );
+}
+
+/** Prove the parent's npm `files` list cannot ship the root CHANGELOG.md. */
+function packageFilesExcludeRootChangelog(files) {
+  return (
+    Array.isArray(files) &&
+    files.length > 0 &&
+    !files.some((entry) => filesEntryMayPackRootChangelog(entry))
+  );
+}
+
+/**
+ * Classify a release commit's changelog as the package-generated projection.
+ *
+ * `heading_rename` is the historical exact form: the parent's `## Unreleased`
+ * heading renamed and every other byte unchanged. `regenerated` is the form
+ * pm-changelog writes at the cut (pm-p1ohqh): any content with exactly one
+ * target heading, from a parent with none, while the parent's npm `files`
+ * list cannot pack the file. Anything else is refused.
+ */
+function classifyReleaseChangelog(
+  parentSha,
+  sha,
+  { targetVersion, releaseDate, parentFiles },
+) {
   const parentChangelog = readCommitFile(parentSha, "CHANGELOG.md");
   const candidateChangelog = readCommitFile(sha, "CHANGELOG.md");
   if (parentChangelog === null || candidateChangelog === null) {
-    return false;
+    return null;
   }
+  const headings = [`## ${targetVersion}`, `## ${targetVersion} - ${releaseDate}`];
   const unreleasedHeader = /^## Unreleased$/mu;
-  return (
+  if (
     unreleasedHeader.test(parentChangelog) &&
-    [`## ${targetVersion}`, `## ${targetVersion} - ${releaseDate}`].some(
+    headings.some(
       (heading) =>
         candidateChangelog === parentChangelog.replace(unreleasedHeader, heading),
     )
-  );
+  ) {
+    return "heading_rename";
+  }
+  if (
+    countTargetHeadings(candidateChangelog, headings) === 1 &&
+    countTargetHeadings(parentChangelog, headings) === 0 &&
+    packageFilesExcludeRootChangelog(parentFiles)
+  ) {
+    return "regenerated";
+  }
+  return null;
 }
 
 /** Prove one commit is exactly the tagged deterministic release projection. */
@@ -479,25 +554,30 @@ function validateGeneratedReleaseCommit(sha) {
   ) {
     return null;
   }
-  const previousVersion = readReleaseVersions(parentSha, sha, targetVersion);
+  const versions = readReleaseVersions(parentSha, sha, targetVersion);
   if (
-    previousVersion === null ||
+    versions === null ||
     !manifests.every((filePath) =>
       validateVersionOnlyManifest(
         parentSha,
         sha,
         filePath,
-        previousVersion,
+        versions.previousVersion,
         targetVersion,
       ),
     )
   ) {
     return null;
   }
-  if (!hasExactReleaseChangelog(parentSha, sha, targetVersion, releaseDate)) {
+  const changelogTransform = classifyReleaseChangelog(parentSha, sha, {
+    targetVersion,
+    releaseDate,
+    parentFiles: versions.parentFiles,
+  });
+  if (changelogTransform === null) {
     return null;
   }
-  return { parentSha, targetVersion };
+  return { parentSha, targetVersion, changelogTransform };
 }
 
 /** Select the unique reviewed PR head whose immutable merge metadata matches. */
@@ -669,6 +749,7 @@ function resolveGeneratedReleaseEvidence(repository, sha) {
     releaseParentSha: release.parentSha,
     releaseParentAnalysisSource: parentEvidence.analysisSource,
     releaseVersion: release.targetVersion,
+    releaseChangelogTransform: release.changelogTransform,
   };
 }
 
@@ -717,9 +798,20 @@ function resolveRequiredStatusChecks(protectionPayload, source, sha) {
   }
   const branchSha = protectionPayload.commit?.sha;
   if (typeof branchSha !== "string" || branchSha.toLowerCase() !== sha) {
+    // pm-9748lr: a readable summary head that differs from the candidate is a
+    // verified advance of main, so the run can prepare a fresh candidate. A
+    // missing or malformed head stays a plain read failure.
     return {
       ok: false,
       reason: "main branch summary does not match the release candidate SHA",
+      ...(typeof branchSha === "string" && SHA_PATTERN.test(branchSha)
+        ? {
+            default_branch_advanced: {
+              candidate_sha: sha,
+              current_sha: branchSha.toLowerCase(),
+            },
+          }
+        : {}),
     };
   }
   return {
@@ -1073,6 +1165,8 @@ function main() {
                 release_parent_analysis_source:
                   resolvedEvidence.releaseParentAnalysisSource,
                 release_version: resolvedEvidence.releaseVersion,
+                release_changelog_transform:
+                  resolvedEvidence.releaseChangelogTransform,
               }),
         },
       },

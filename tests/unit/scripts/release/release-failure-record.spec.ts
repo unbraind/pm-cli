@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ANALYZER_GATE_ID,
   DEFAULT_BRANCH_ADVANCED_STAGE,
   MAX_BLOCKER_SUMMARY_CHARS,
   MAX_CAPTURE_CHARS,
@@ -354,6 +355,51 @@ describe("recordDefaultBranchAdvanced", () => {
   it("records nothing when no target path is declared", () => {
     vi.stubEnv("RELEASE_FAILURE_RECORD", "");
     expect(recordDefaultBranchAdvanced({ sealedSha: sealed, currentSha: current })).toBeNull();
+  });
+
+  /** The analyzer gate's branch-summary refusal, as hosted-analysis-gate.mjs prints it. */
+  function analyzerHeadMismatch(advance: unknown): string {
+    return JSON.stringify({
+      ok: false,
+      reason: "main branch summary does not match the release candidate SHA",
+      ...(advance === undefined ? {} : { default_branch_advanced: advance }),
+      repository: "unbraind/pm-cli",
+      sha: sealed,
+    });
+  }
+
+  it("routes the analyzer gate's verified head mismatch to the re-preparation stage (pm-9748lr)", async () => {
+    const target = path.join(await fixtureRoot(), "record.json");
+    expect(ANALYZER_GATE_ID).toBe("hosted-analysis-gate");
+    const document = recordGateFailure(
+      { gate: ANALYZER_GATE_ID, status: 1, stdout: analyzerHeadMismatch({ candidate_sha: sealed, current_sha: current }) },
+      target,
+    );
+    expect(document).toEqual({
+      schema: RECORD_SCHEMA, kind: "default_branch_advanced", stage: DEFAULT_BRANCH_ADVANCED_STAGE,
+      status: 1, sealed_sha: sealed, current_sha: current,
+    });
+    expect(renderFailureOutputs(target)).toContain("failure_stage=default-branch-advanced\n");
+  });
+
+  it.each([
+    { label: "a read failure without a summary head", gate: ANALYZER_GATE_ID, advance: undefined },
+    { label: "a malformed current head", gate: ANALYZER_GATE_ID, advance: { candidate_sha: sealed, current_sha: "main" } },
+    { label: "a malformed candidate", gate: ANALYZER_GATE_ID, advance: { candidate_sha: null, current_sha: current } },
+    { label: "an unchanged head", gate: ANALYZER_GATE_ID, advance: { candidate_sha: sealed, current_sha: sealed } },
+    { label: "another gate's verdict", gate: "sentry-telemetry-gate", advance: { candidate_sha: sealed, current_sha: current } },
+  ])("keeps the gate's own stage for $label (pm-9748lr)", async ({ gate, advance }) => {
+    const target = path.join(await fixtureRoot(), "record.json");
+    const document = recordGateFailure({ gate, status: 1, stdout: analyzerHeadMismatch(advance) }, target);
+    expect(document).toMatchObject({ schema: RECORD_SCHEMA, stage: gate, status: 1 });
+    expect(document).not.toHaveProperty("kind");
+  });
+
+  it("never routes a passing or unparsable analyzer verdict", async () => {
+    const target = path.join(await fixtureRoot(), "record.json");
+    const passing = JSON.stringify({ ok: true, default_branch_advanced: { candidate_sha: sealed, current_sha: current } });
+    expect(recordGateFailure({ gate: ANALYZER_GATE_ID, status: 1, stdout: passing }, target)).toMatchObject({ stage: ANALYZER_GATE_ID });
+    expect(recordGateFailure({ gate: ANALYZER_GATE_ID, status: 1, stdout: "not json" }, target)).toMatchObject({ stage: ANALYZER_GATE_ID });
   });
 });
 

@@ -61,7 +61,12 @@ export function recordGateFailure(failure, recordPath) {
   // Read from the whole verdict before the capture is clipped: a verdict
   // longer than the capture bound no longer parses, and the cause would then
   // lose every blocker it names.
-  const blockers = collectBlockingSummaries(parseGateVerdict(failure?.stdout));
+  const verdict = parseGateVerdict(failure?.stdout);
+  const advance = analyzerGateDefaultBranchAdvance(failure?.gate, verdict);
+  if (advance !== null) {
+    return recordDefaultBranchAdvanced(advance, target);
+  }
+  const blockers = collectBlockingSummaries(verdict);
   const document = {
     schema: RECORD_SCHEMA,
     stage: trimmedString(failure?.gate),
@@ -176,6 +181,30 @@ export function recordDefaultBranchAdvanced(advance, recordPath) {
   mkdirSync(path.dirname(path.resolve(target)), { recursive: true });
   writeFileSync(target, `${JSON.stringify(document, null, 2)}\n`, "utf8");
   return document;
+}
+
+/** Gate whose verified head mismatch is routed to re-preparation (pm-9748lr). */
+export const ANALYZER_GATE_ID = "hosted-analysis-gate";
+
+/**
+ * Read the analyzer gate's verified default-branch advance from its verdict.
+ *
+ * Only the hosted analyzer gate's structured `default_branch_advanced` field
+ * counts, and only with two distinct full commit SHAs. Every other gate and
+ * every other analyzer refusal keeps its own stage, so it never re-prepares.
+ * The gate still refused, so the candidate never publishes.
+ */
+function analyzerGateDefaultBranchAdvance(gate, verdict) {
+  if (trimmedString(gate) !== ANALYZER_GATE_ID || verdict?.ok !== false) {
+    return null;
+  }
+  const advance = verdict.default_branch_advanced;
+  const sealedSha = commitSha(advance?.candidate_sha);
+  const currentSha = commitSha(advance?.current_sha);
+  if (sealedSha === null || currentSha === null || sealedSha === currentSha) {
+    return null;
+  }
+  return { sealedSha, currentSha };
 }
 
 function describeDefaultBranchAdvanced(document, stage) {

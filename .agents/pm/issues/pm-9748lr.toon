@@ -2,11 +2,13 @@ id: pm-9748lr
 title: An analyzer-gate refusal for a candidate that main advanced past is not routed to the automatic re-preparation
 description: "Found by the Codex review of PR 1797 (round 6), which delivered the default-branch-advanced re-preparation. hosted-analysis-gate.mjs reads main's required checks through the REST protection API, then GraphQL, and only when both fail through the contents-readable branch summary (repos/<repo>/branches/main). On that fallback, resolveRequiredStatusChecks refuses a candidate whose SHA is not the branch summary's commit.sha ('main branch summary does not match the release candidate SHA'). So with a RELEASE_PAT that lacks Administration read, a merge that lands after the pre-build analyzer check but before the pipeline repeats it fails the run at the analyzer gate before any push. The workflow re-prepares only when publish_release reports stage default-branch-advanced, so this refusal ends the day's unattended release. It is unreachable with the current token: production run 46246024036 read protection with source rest. It becomes reachable if the token is rotated to contents-only scope. Duplicate check: searched branch summary, analyzer gate and main advanced terms; no item covers it."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags[4]: "area:release",auto-release,hosted-analysis,reliability
 created_at: "2026-11-29T12:09:30.715Z"
-updated_at: "2026-11-29T12:09:41.474Z"
+updated_at: "2026-12-11T07:53:05.903Z"
+closed_at: "2026-12-11T07:53:04.764Z"
+completed_at: "2026-12-11T07:53:04.764Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "A branch-summary refusal whose summary head differs from the candidate (a verified head mismatch, not a read failure) records the default-branch-advanced stage with the candidate and current heads, so the existing bounded re-preparation step dispatches a fresh candidate; Every other analyzer refusal keeps its own stage and never re-prepares; The analyzer gate's verdict and enforcement are unchanged, so no candidate without analyzer evidence can publish; Specs cover the mismatch, a read failure and the unchanged REST path"
@@ -14,8 +16,31 @@ parent: pm-u9d0
 risk: low
 confidence: medium
 severity: low
-expected_result: A merge during the release window is recovered by one automatic re-preparation whichever release gate first observes the advanced default branch.
-actual_result: "Only a push refusal re-prepares; on the branch-summary fallback, a stale candidate refused at the analyzer gate ends that day's automatic release until a human closes the blocker."
+resolution: "hosted-analysis-gate.mjs adds default_branch_advanced {candidate_sha, current_sha} to the unchanged branch-summary refusal when the summary names a well-formed head that differs from the candidate. release-failure-record.mjs records the default-branch-advanced stage for that verdict only (gate hosted-analysis-gate, failing, two distinct full SHAs). auto-release.yml's re_prepare step and RE_PREPARATION_OUTCOME also read the pipeline step's failure_stage. docs/RELEASING.md documents the path."
+expected_result: "A verified summary head mismatch records default-branch-advanced, so the existing bounded re-preparation dispatches a fresh candidate. Every other analyzer refusal keeps its own stage, and the gate's verdict and enforcement are unchanged."
+actual_result: "Specs: the gate names the advance for a different or upper-case head and not for a missing or malformed one. The record routes only the analyzer gate's verified advance; five controls keep their own stage, as do passing and unparsable verdicts. The workflow contract proves both expressions for the stage coming from either step across every origin, stage, failure and outcome. The negative control against main's scripts fails, and focused coverage of both scripts is 100%."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-td81nb,discovered_from,"2026-11-29T12:09:39.747Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-11T07:28:03.148Z","harness:claude-code","Implemented on branch fix/release-gate-regenerated-changelog. hosted-analysis-gate.mjs: on the branch-summary fallback, a well-formed summary head that differs from the candidate adds default_branch_advanced {candidate_sha, current_sha} to the unchanged refusal (lower-cased); a missing or malformed head stays a read failure without the field. release-failure-record.mjs: recordGateFailure stores the default-branch-advanced stage (sealed_sha = candidate, current_sha = summary head) only for the gate id hosted-analysis-gate, a failing verdict, and two distinct full SHAs; every other gate or refusal keeps its own stage. auto-release.yml: the re_prepare step and the alert's RE_PREPARATION_OUTCOME also read steps.auto_release.outputs.failure_stage, so the existing bounded re-preparation (one per UTC day, automatic origins only) dispatches a fresh candidate. The gate's verdict and exit status are unchanged, so the refused candidate never publishes. Specs: the gate's different-head, upper-case and malformed-head cases; record routing plus five keep-own-stage controls and passing/unparsable verdicts; the workflow contract evaluates both expressions for the stage coming from either step across every origin, stage, failure and outcome combination. Negative control: the routing specs fail against main's scripts."
+files[6]{path,scope}:
+  .github/workflows/auto-release.yml,project
+  scripts/release/hosted-analysis-gate.mjs,project
+  scripts/release/release-failure-record.mjs,project
+  tests/integration/ci-workflow-contract.spec.ts,project
+  tests/unit/scripts/release/hosted-analysis-gate.spec.ts,project
+  tests/unit/scripts/release/release-failure-record.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/scripts/release/release-failure-record.spec.ts tests/unit/scripts/release/hosted-analysis-gate.spec.ts tests/integration/ci-workflow-contract.spec.ts,project,600,"harness:claude-code","2026-12-11T07:27:50.748Z",local_mutation,fix/release-gate-regenerated-changelog
+docs[1]{path,scope}:
+  docs/RELEASING.md,project
+close_reason: A branch-summary head mismatch at the analyzer gate now triggers the bounded re-preparation
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-9748lr
+  gate_id: release-automation-contract
+  negative_control: "With scripts/release/hosted-analysis-gate.mjs and scripts/release/release-failure-record.mjs restored to main, the new specs fail. The branch-summary 'different branch SHA' and upper-case cases name no default_branch_advanced, and the record-routing case keeps the hosted-analysis-gate stage, so re-preparation would not run. 12 failures overall. With the fix all 185 tests in the two specs pass, and the workflow contract evaluates the re_prepare condition and RE_PREPARATION_OUTCOME with the stage coming from the pipeline step or the push step."
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/scripts/release/release-failure-record.spec.ts tests/unit/scripts/release/hosted-analysis-gate.spec.ts tests/integration/ci-workflow-contract.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""

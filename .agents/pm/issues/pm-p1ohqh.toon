@@ -2,11 +2,13 @@ id: pm-p1ohqh
 title: "Release commits that pm-changelog regenerates fail the deterministic-release analyzer provenance check, so main readiness turns red on 2026.12.7 and 2026.12.8"
 description: "hosted-analysis-gate.mjs validateGeneratedReleaseCommit accepts a tagged release commit only when CHANGELOG.md equals the parent's bytes with the '## Unreleased' heading renamed. The release pipeline instead regenerates the whole changelog with pm-changelog (--all-release-tags) at release time. Two shapes break the assumption: a dependency-only parent has no Unreleased section, so the release adds one (2026.12.8, parent 06d638c7e); and regeneration can rebucket an entry recorded under an older heading (2026.12.7 moved the pm-23lmm5 entry out of the 2026.12.6 section). CI 'Release analyzer readiness (main)' was red on both release pushes, and GH-1839 is the auto-release symptom when such a commit is the head. Options: (a) the pipeline commits a changelog that is a pure heading rename, refreshing Unreleased in the merged PR (impossible for Dependabot-only parents); (b) the gate accepts any CHANGELOG.md content in an exactly tagged release commit whose other paths are exact version substitutions, since CHANGELOG.md is outside the npm files list and outside DeepScan and CodeFactor scope; (c) the gate re-runs the pinned generator at the parent and compares. The current policy (pm-u1baah lineage, PR 1198) deliberately required byte-exact content outside the heading, so changing it needs a recorded decision."
 type: Issue
-status: open
+status: in_progress
 priority: 2
 tags[5]: auto-release,changelog,ci,gate,release
 created_at: "2026-12-09T06:33:23.141Z"
-updated_at: "2026-12-09T07:22:11.857Z"
+updated_at: "2026-12-11T07:52:58.385Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#fa3598d576be4e479e084c1e"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: "A recorded decision chooses how a regenerated release changelog is proven, keeping the guarantee that no unanalyzed code reaches a release; The 2026.12.7 and 2026.12.8 release commits are judged under the decision by a spec with their real shapes (added section, rebucketed entry); Main readiness is green on the next release commit push"
@@ -18,4 +20,24 @@ dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1839,related,"2026-12-09T06:33:23.141Z","harness:claude-code","cli:create:dep",detected
   pm-u1baah,related,"2026-12-09T06:33:23.141Z","harness:claude-code","cli:create:dep",detected
   pm-23lmm5,related,"2026-12-09T06:33:40.762Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-11T07:27:58.250Z","harness:claude-code","Implemented on branch fix/release-gate-regenerated-changelog under the recorded decision. hosted-analysis-gate.mjs classifies a release commit's CHANGELOG.md as heading_rename (the old exact rule) or regenerated: exactly one line that is the target heading in the candidate, none in the parent, and a parent package.json files list that cannot pack the root CHANGELOG.md. The list is read from the same parse as the version check, and a missing or empty list, a root glob, '.', or a changelog-prefixed entry refuses it. The receipt adds release_changelog_transform and release_precondition.generated_release_changelog_policy. Live evidence, using real gh and git against the real tags: the branch gate judges v2026.12.7, 12.8 and 12.9 releasable as regenerated, and 12.10 and 12.11 as heading_rename. main's gate still refuses 12.8 and 12.9. Specs: the real 12.8 shape (Dependabot-only parent gains a section) and 12.7 shape (an older entry moves into the new section) are accepted, and ten files-list controls plus three heading controls are refused. Both scripts have 100% statement, branch and line coverage in the focused run. Negative control: the new specs fail against main's script."
+notes[1]{created_at,author,text}:
+  "2026-12-11T07:18:17.937Z","harness:claude-code","Decision (maintainer, 2026-12-11): option (b). In a commit tagged exactly as the release, whose other changed paths are all exact version substitutions, the gate accepts any regenerated CHANGELOG.md that carries exactly one heading for the target version and whose parent carries none. Rationale: CHANGELOG.md is Markdown outside the npm files list and outside DeepScan and CodeFactor scope, and the Release workflow's 'Verify generated pm changelog' step already proves at the tag that the file is the canonical pm-changelog projection before publication. The guarantee that no unanalyzed code reaches a release is unchanged, because every code path still needs exact-commit or identical-tree analyzer evidence. Rejected: (c) re-running the pinned generator inside the fail-closed gate adds an install and network dependency and depends on the local tag set; (a) is impossible for Dependabot-only parents."
+files[3]{path,scope}:
+  scripts/release/hosted-analysis-gate.mjs,project
+  tests/integration/release-automation-contract.spec.ts,project
+  tests/unit/scripts/release/hosted-analysis-gate.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/scripts/release/hosted-analysis-gate.spec.ts tests/integration/release-automation-contract.spec.ts,project,600,"harness:claude-code","2026-12-11T07:27:44.663Z",local_mutation,fix/release-gate-regenerated-changelog
+docs[1]{path,scope}:
+  docs/RELEASING.md,project
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-p1ohqh
+  gate_id: hosted-analysis-gate
+  negative_control: "main's hosted-analysis-gate.mjs, run with real gh and git against the real release commits, refuses v2026.12.8 (9cf929403) and v2026.12.9 (2e09d2e8f) with analysis_source exact_commit. The branch gate judges v2026.12.7, 12.8 and 12.9 releasable as regenerated, and 12.10 and 12.11 as heading_rename. In the spec, the real 12.8 shape (added section) and 12.7 shape (rebucketed entry) fail against main's script and pass with the fix. Ten files-list controls and three heading controls stay refused."
+  local_checks[2]: node scripts/run-tests.mjs test -- tests/unit/scripts/release/hosted-analysis-gate.spec.ts tests/integration/release-automation-contract.spec.ts,node scripts/release/hosted-analysis-gate.mjs --sha <release commit> --json
+  hosted_checks[3]: Release analyzer readiness (main),Gates (coverage),Gates (static)
 body: ""

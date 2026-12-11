@@ -136,7 +136,20 @@ the sealed source commit and the default branch head read after the refusal
 Git reports a ref that moved after it was advertised as a failed atomic
 transaction rather than as behind, so any hosted push refusal whose head
 differs from the sealed source counts as an advance. Every other push failure keeps
-`producer-binding-or-push`. For the three automatic origins
+`producer-binding-or-push`.
+
+The pipeline's analyzer gate can see the same advance before any push
+(pm-9748lr). When neither admin policy transport is readable and the gate falls
+back to the contents-readable branch summary, it refuses a candidate that is no
+longer the branch head. When that summary names a well-formed head that differs
+from the candidate, the refusal carries a `default_branch_advanced` field with
+both commits. The failure record then stores the `default-branch-advanced`
+stage, and the re-preparation step reads it from the pipeline step too. A
+missing or malformed summary head, and every other analyzer refusal, keep the
+`hosted-analysis-gate` stage and never re-prepare. The gate's verdict is
+unchanged, so the refused candidate never publishes.
+
+For the three automatic origins
 (`native_schedule`, `morning_dispatcher` and `blocker_retry`) the run then
 dispatches one fresh candidate from the advanced default branch with origin
 `re_preparation`, `push=true` and production telemetry policy. The fresh run
@@ -325,6 +338,29 @@ Practical examples:
 - `Issue` + tag `feature` -> `Added` (explicit stronger signal beats default)
 
 If a changelog routing rule appears incorrect, fix classifier behavior in the `pm-changelog` package/repo and then consume the updated package here. Do not patch generator internals in this repository.
+
+### Merging a release cut into a branch
+
+Tracked by [pm-dyl398](../.agents/pm/issues/pm-dyl398.toon). A branch that
+was open across a daily cut needs three steps after it merges `main`, in this
+order:
+
+1. Run `git fetch --tags --force origin`. `pnpm changelog:pm` and
+   `pnpm changelog:pm:check` compute every release window from the local tag
+   set. A clone without the new `v<version>` tag lists the released items under
+   both `Unreleased` and the new version, and the local check passes on that
+   output because it reads the same tags. CI fetches all tags and fails the
+   static gate with changelog drift.
+2. Start from `main`'s `CHANGELOG.md` (`git checkout origin/main --
+   CHANGELOG.md`) instead of resolving the file by hand. A plain merge can move
+   the cut's renamed heading above the branch's `Unreleased` rows, so branch
+   items appear under the released version until the file is regenerated.
+3. Run `pnpm changelog:pm`, then `pnpm changelog:pm:check`, and restore
+   `.agents/pm/extensions/.managed-extensions.json` with `git checkout --`
+   when the install step rewrote it.
+
+The generator does not yet refuse a stale local tag set by itself; that check
+belongs in the `pm-changelog` repository.
 
 ### Declaring an SDK or CLI contract change
 
@@ -606,19 +642,34 @@ The automatic release commit is the sole non-identical-tree derivation. The
 gate requires one parent, the canonical release subject and body, an immutable
 `v<version>` tag resolving to the candidate, the complete expected manifest
 inventory, exact old-version to new-version substitutions in every manifest,
-and an exact `Unreleased` changelog-heading replacement. Fixed distribution
+and a package-generated `CHANGELOG.md`. Fixed distribution
 paths come from the same inventory as version synchronization and staging.
 Plugin runtime package manifests are mandatory when present in the immutable
 parent tree; historical parents that predate those files remain verifiable.
-The package-generated
-replacement may be `## <version>` or the historical
-`## <version> - <YYYY-MM-DD>` form, with the date matching the calendar version.
-The complete heading must match and every other changelog byte must remain
-unchanged. The gate then resolves the parent through the same exact or reviewed
+The changelog is accepted in one of two forms, and the receipt's
+`release_changelog_transform` names which one held:
+
+- `heading_rename`: the parent's `## Unreleased` heading becomes `## <version>`
+  or the historical `## <version> - <YYYY-MM-DD>` form (the date matching the
+  calendar version), and every other changelog byte is unchanged.
+- `regenerated` (pm-p1ohqh): pm-changelog regenerates the whole file at the
+  cut, so a Dependabot-only parent gains a section and an older entry can move
+  to another section. Any content is accepted when the candidate has exactly
+  one line that is a target heading, the parent has none, and the parent's
+  `package.json` `files` list cannot pack the root `CHANGELOG.md`. A missing
+  or empty list, a root glob such as `*.md` or `**/*.md`, `.`, or an entry
+  starting with `changelog` refuses this form. Negated entries are never
+  credited. `CHANGELOG.md` is Markdown outside the npm package and outside
+  DeepScan and CodeFactor scope, and the Release workflow's `Verify generated
+  pm changelog` step checks it against the generator at the tag before
+  publication, so no unanalyzed code reaches a release. The 2026.12.7 to
+  2026.12.9 release commits take this form.
+
+The gate then resolves the parent through the same exact or reviewed
 identical-tree analyzer contract.
 Added, deleted, renamed, missing, or otherwise modified paths are refused, as
-are malformed manifests, changelog edits, untagged commits, and parents without
-successful analyzer evidence. The receipt reports
+are malformed manifests, a changelog in neither form, untagged commits, and
+parents without successful analyzer evidence. The receipt reports
 `analysis_source: deterministic_release_transform` and names both the release
 parent and the parent's analyzer source; it never describes the changed release
 tree as identical to the analyzed tree.

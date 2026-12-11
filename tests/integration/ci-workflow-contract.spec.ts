@@ -1683,7 +1683,7 @@ describe("GitHub workflow contract", () => {
     }
   });
 
-  it("re-prepares once from an automatic run whose push found the default branch advanced (pm-td81nb)", async () => {
+  it("re-prepares once from an automatic run whose push or analyzer gate found the default branch advanced (pm-td81nb, pm-9748lr)", async () => {
     const workflow = parse(await readFile(
       path.join(repoRoot, ".github/workflows/auto-release.yml"), "utf8",
     )) as { on: { workflow_dispatch: { inputs: { trigger_origin: { options: string[] } } } }; jobs: { "auto-release": { steps: Array<{ name: string; id?: string; if?: string; run?: string; env?: Record<string, string> }> } } };
@@ -1704,15 +1704,20 @@ describe("GitHub workflow contract", () => {
     const evaluate = (expression: string | undefined, context: Record<string, unknown>): unknown => runInNewContext(
       expression?.replace(/^\$\{\{\s*|\s*\}\}$/gu, "") ?? "false", context, { timeout: 1000 },
     );
-    /** Judge one (event, origin, stage, failed, outcome) case against both expressions. */
-    const judge = (event: string, origin: string, eligible: boolean, stage: string, failed: boolean, outcome: string) => {
+    /**
+     * Judge one (event, origin, stage, failed, outcome) case against both expressions. The stage
+     * comes from the push step, or from the pipeline step whose analyzer gate saw main advance
+     * (pm-9748lr); the other step then reports no stage, as it does in a real run.
+     */
+    const judge = (event: string, origin: string, eligible: boolean, stage: string, failed: boolean, outcome: string, source: "publish_release" | "auto_release") => {
+      const stepOutputs = { publish_release: { outputs: {} }, auto_release: { outputs: {} }, [source]: { outputs: { failure_stage: stage } } };
       const context = {
         github: { event_name: event }, inputs: { trigger_origin: origin },
         failure: () => failed,
-        steps: { publish_release: { outputs: { failure_stage: stage } }, re_prepare: { outputs: { outcome } } },
+        steps: { ...stepOutputs, re_prepare: { outputs: { outcome } } },
       };
       const advanced = stage === "default-branch-advanced";
-      expect(Boolean(evaluate(rePrepare?.if, context)), `${event}/${origin}/${stage}/${failed}`).toBe(failed && advanced && eligible);
+      expect(Boolean(evaluate(rePrepare?.if, context)), `${source}/${event}/${origin}/${stage}/${failed}`).toBe(failed && advanced && eligible);
       const fallback = advanced ? "not_eligible" : "not_applicable";
       expect(evaluate(alert?.env?.RE_PREPARATION_OUTCOME, context)).toBe(outcome || fallback);
     };
@@ -1723,7 +1728,9 @@ describe("GitHub workflow contract", () => {
     for (const [event, origin, eligible] of origins) {
       for (const stage of ["default-branch-advanced", "producer-binding-or-push", ""]) {
         for (const failed of [true, false]) {
-          for (const outcome of ["dispatched", ""]) judge(event, origin, eligible, stage, failed, outcome);
+          for (const outcome of ["dispatched", ""]) {
+            for (const source of ["publish_release", "auto_release"] as const) judge(event, origin, eligible, stage, failed, outcome, source);
+          }
         }
       }
     }
