@@ -792,6 +792,11 @@ describe("scripts/release/hosted-analysis-gate", () => {
     { label: "a bare negation marker", files: ["dist/**", "!"] },
     { label: "a discovered bin directory", files: PACKAGE_FILES, extra: { directories: { bin: "." } } },
     { label: "a discovered man directory", files: PACKAGE_FILES, extra: { directories: { man: "man" } } },
+    // Codex review round 4: npm coerces unexpected target shapes and line-splits patch paths.
+    { label: "a nested browser array", files: PACKAGE_FILES, extra: { browser: [["CHANGELOG.md"]] } },
+    { label: "a non-string bin value", files: PACKAGE_FILES, extra: { bin: { pm: 7 } } },
+    { label: "a man map", files: PACKAGE_FILES, extra: { man: { page: "man/pm.1" } } },
+    { label: "a patched dependency", files: PACKAGE_FILES, extra: { patchedDependencies: { "foo@1.0.0": "some.patch" } } },
   ])(
     "refuses a regenerated changelog whose parent package has $label",
     async ({ label, files, extra }: { label: string; files: unknown; extra?: Record<string, unknown> }) => {

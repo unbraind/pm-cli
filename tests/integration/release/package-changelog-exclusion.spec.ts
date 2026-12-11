@@ -3,7 +3,9 @@
  * (pm-p1ohqh): every manifest `packageExcludesRootChangelog` clears must leave
  * the root CHANGELOG.md out of `npm pack --dry-run`. The refused corpus records
  * shapes review rounds on PR 1845 showed npm can turn into an inclusion; the
- * allowlist refuses them without modelling npm's matcher.
+ * allowlist refuses them without modelling npm's matcher. A tree file whose
+ * name npm reads as a rule is outside what a manifest shows: the package
+ * artifact gate's forbidden root-name rule covers it on the real packlist.
  */
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -11,10 +13,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import { packageExcludesRootChangelog } from "../../scripts/release/package-changelog-exclusion.mjs";
-import { withTempDir } from "../helpers/temp";
+import { packageExcludesRootChangelog } from "../../../scripts/release/package-changelog-exclusion.mjs";
+import { withTempDir } from "../../helpers/temp";
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
 /** Files a package root holds while npm decides what to pack. */
 const TREE = [
@@ -83,6 +85,16 @@ describe("regenerated changelog packlist proof against npm (pm-p1ohqh)", () => {
       { files: ["dist/**"], main: "dist/index.js\n!/CHANGELOG.md" },
       { files: ["dist/**"], main: "./CHANGELOG.md" },
       { files: ["dist/**"], directories: { bin: "." } },
+      // Codex review round 4: npm coerces unexpected target shapes and line-splits patch paths.
+      { files: ["README.md"], browser: [["CHANGELOG.md"]] },
+      { files: ["README.md"], browser: { "./dist/a.js": ["CHANGELOG.md"] } },
+      { files: ["README.md"], browser: null },
+      { files: ["README.md"], bin: { pm: 7 } },
+      { files: ["README.md"], bin: { pm: false } },
+      { files: ["README.md"], main: ["dist/index.js"] },
+      { files: ["README.md"], man: [["CHANGELOG.md"]] },
+      { files: ["README.md"], man: { page: "man/pm.1" } },
+      { files: ["README.md"], patchedDependencies: { "foo@1.0.0": "some.patch\n!/CHANGELOG.md" } },
       { files: ["dist/**", " CHANGELOG.md"] },
       { files: ["dist/**", "*.md"] },
       { files: [] },

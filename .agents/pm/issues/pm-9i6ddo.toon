@@ -6,7 +6,7 @@ status: open
 priority: 3
 tags[4]: flaky,performance,secret-guard,tests
 created_at: "2026-11-30T13:58:11.353Z"
-updated_at: "2026-12-11T07:52:44.607Z"
+updated_at: "2026-12-11T08:39:03.529Z"
 author: "harness:claude-code"
 estimated_minutes: 60
 acceptance_criteria: The three regressions compare a scaled input with its base in the same run instead of a fixed wall-clock budget; Each still fails against a deliberately quadratic variant of the scan it guards
@@ -20,7 +20,7 @@ dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1802,discovered_from,"2026-11-30T13:58:11.353Z","harness:claude-code","cli:create:dep",detected
   pm-3f6rre,related,"2026-12-09T23:37:36.798Z","harness:claude-code","cli:update:dep",detected
   pm-bn3ppf,related,"2026-12-09T23:37:36.798Z","harness:claude-code","cli:update:dep",detected
-comments[8]:
+comments[9]:
   - created_at: "2026-11-30T15:26:14.151Z"
     author: "harness:claude-code"
     text: "Pattern for converting the remaining timing-budget specs, settled with CodeRabbit on PR #1805: keep each original functional assertion at its original input size, and add a separate same-run growth check (scan at n and 4n after a warm-up, require growth under 10). Converting a budget must never shrink the inputs the functional assertions run on; the numbers-and-encoded-strings spec now does exactly this for the digit-run and escaped-span tests."
@@ -46,6 +46,9 @@ comments[8]:
   - created_at: "2026-12-11T07:52:43.851Z"
     author: "harness:claude-code"
     text: "Occurrence 2026-12-11 (local full coverage on branch fix/release-gate-regenerated-changelog, host load average about 7): 'rescans each rejected value once, so the scan stays linear' measured 5591 ms against 5000 ms; alone it passes (143/143) in 8 s wall time. Design finding while scoping the fix: four of the ten fixed-budget sites (credential-references-and-names lines 296 and 505, references-and-members 266 and 326) time a BATCH of 10 to 15 pathological inputs. One n-versus-4n growth ratio over the whole batch dilutes a single quadratic input: with one quadratic input among thirteen linear ones of similar cost, the batch ratio is about 4.9, under the growth ceiling of 10. So the conversion needs one growth measurement per input, each scaling the one dimension that keeps the input length at 4x (scaling both dimensions of a nested repeat makes linear work grow 16x), and an explicit per-test timeout, because about 450 ms per input times 13 inputs exceeds Vitest's 5 s default. The other six sites (numbers-and-encoded-strings already uses the helper; secret-policy-parity 387, home-path-normalization 210, string-boundaries 259, url-credentials 1312 and 1326, credential-references 575) time one input and can use the existing growth helper directly once it moves to tests/helpers."
+  - created_at: "2026-12-11T08:39:03.529Z"
+    author: "harness:claude-code"
+    text: "Correction to the 2026-12-11 design note (PR 1845 review): tests/unit/sdk/security/secret-policy-parity.spec.ts line 387 ('finishes pathological structured inputs in linear time') is a BATCH site, not a single-input one. It runs ten pathological inputs through findSecretRuleMatches under one 5 s budget. That makes five batch sites (credential-references-and-names 296 and 505, references-and-members 266 and 326, secret-policy-parity 387), each needing one growth measurement per input and an explicit per-test timeout. Rechecked the remaining single-input sites against the code: home-path-normalization 210 (one value, two scanners), string-boundaries 259 and credential-references-and-names 575 each time one input."
 learnings[1]{created_at,author,text}:
   "2026-12-11T07:52:44.607Z","harness:claude-code","A growth-ratio linearity check must measure each pathological input separately: a batch ratio averages a quadratic outlier down below the linear ceiling."
 body: ""

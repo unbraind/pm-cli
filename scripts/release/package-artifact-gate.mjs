@@ -156,9 +156,53 @@ function resolveRuntimeBundleBudget(budget) {
   return budget;
 }
 
+/**
+ * Read the root file-name prefixes the package must never ship, matched
+ * case-insensitively against npm's real packlist (pm-p1ohqh: the release
+ * analyzer gate reuses parent evidence for a regenerated CHANGELOG.md only
+ * because the file stays out of the package). An absent declaration declares
+ * none; a malformed one is refused.
+ */
+function readForbiddenRootPrefixes(budget) {
+  const prefixes = budget.forbidden_root_name_prefixes;
+  if (prefixes === undefined) {
+    return [];
+  }
+  if (
+    !Array.isArray(prefixes) ||
+    prefixes.some((prefix) => typeof prefix !== "string" || prefix === "")
+  ) {
+    throw new TypeError(
+      "Package artifact budget forbidden_root_name_prefixes must list non-empty strings",
+    );
+  }
+  return prefixes.map((prefix) => prefix.toLowerCase());
+}
+
+/** List packed paths with a forbidden suffix, or root files with a forbidden name prefix. */
+function forbiddenPathViolations(paths, suffixes, rootPrefixes) {
+  const violations = [];
+  for (const suffix of suffixes) {
+    const matches = paths.filter((file) => file.endsWith(suffix));
+    if (matches.length > 0) {
+      violations.push(`forbidden_suffix:${suffix}:${matches.length}`);
+    }
+  }
+  for (const prefix of rootPrefixes) {
+    const matches = paths.filter(
+      (file) => !file.includes("/") && file.toLowerCase().startsWith(prefix),
+    );
+    if (matches.length > 0) {
+      violations.push(`forbidden_root_name:${prefix}:${matches.length}`);
+    }
+  }
+  return violations;
+}
+
 /** Validate one npm pack report against a named committed distribution budget. */
 export function validatePackageArtifact(report, budget, profile = "base") {
   const artifact = readSingleArtifact(report);
+  const forbiddenRootPrefixes = readForbiddenRootPrefixes(budget);
   const paths = artifact.files
     .map((file) =>
       typeof file === "object" && file !== null && typeof file.path === "string"
@@ -197,12 +241,13 @@ export function validatePackageArtifact(report, budget, profile = "base") {
   if (distributionCount > budget.max_file_count) {
     violations.push(`file_count:${distributionCount}>${budget.max_file_count}`);
   }
-  for (const suffix of budget.forbidden_suffixes) {
-    const matches = paths.filter((file) => file.endsWith(suffix));
-    if (matches.length > 0) {
-      violations.push(`forbidden_suffix:${suffix}:${matches.length}`);
-    }
-  }
+  violations.push(
+    ...forbiddenPathViolations(
+      paths,
+      budget.forbidden_suffixes,
+      forbiddenRootPrefixes,
+    ),
+  );
   violations.push(
     ...budget.required_paths
       .filter((required) => !paths.includes(required))
@@ -225,6 +270,7 @@ export function validatePackageArtifact(report, budget, profile = "base") {
     runtime_bundle_size: runtimeSize,
     runtime_bundle_file_count: runtimeFiles.length,
     forbidden_suffixes: budget.forbidden_suffixes,
+    forbidden_root_name_prefixes: forbiddenRootPrefixes,
   };
 }
 

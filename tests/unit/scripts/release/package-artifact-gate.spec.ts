@@ -556,6 +556,46 @@ describe("package artifact gate", () => {
     },
   );
 
+  const changelogFiles = (extra: string[]) => [
+    { path: "dist/cli.js" },
+    { path: "package.json" },
+    { path: "docs/changelog.md" },
+    ...extra.map((file) => ({ path: file })),
+  ];
+  const changelogBudget = { ...budget, max_file_count: 10, forbidden_root_name_prefixes: ["CHANGELOG"] };
+
+  it("refuses a packed root changelog in any case (pm-p1ohqh)", async () => {
+    const result = await run(
+      [{ name: "@unbrained/pm-cli", version: "2026.12.11", unpackedSize: 90, files: changelogFiles(["CHANGELOG.md", "Changelog.markdown"]) }],
+      changelogBudget,
+    );
+    expect(String(result.failure)).toContain("forbidden_root_name:changelog:2");
+  });
+
+  it("keeps a nested changelog and reports the declared root-name prefixes (pm-p1ohqh)", async () => {
+    const result = await run(
+      [{ name: "@unbrained/pm-cli", version: "2026.12.11", unpackedSize: 90, files: changelogFiles([]) }],
+      changelogBudget,
+    );
+    expect(result.failure).toBeNull();
+    expect(JSON.parse(String(result.log.mock.calls[0]?.[0]))).toMatchObject({
+      forbidden_root_name_prefixes: ["changelog"],
+    });
+  });
+
+  it.each([["changelog"], [[""]], [[7]], [null]])(
+    "rejects a malformed forbidden root-name declaration (%j)",
+    async (declaration) => {
+      const result = await run(
+        [{ name: "@unbrained/pm-cli", version: "2026.12.11", unpackedSize: 90, files: [{ path: "dist/cli.js" }, { path: "package.json" }] }],
+        { ...budget, forbidden_root_name_prefixes: declaration },
+      );
+      expect(String(result.failure)).toContain(
+        "forbidden_root_name_prefixes must list non-empty strings",
+      );
+    },
+  );
+
   it("reports every composition and budget violation together", async () => {
     const result = await run([
       {

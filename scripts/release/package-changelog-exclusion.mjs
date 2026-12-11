@@ -10,8 +10,8 @@
  * `man` targets into ignore rules, normalizing, globbing and extglobbing them
  * and splitting them on line breaks. The proof is therefore an allowlist, not
  * a model of npm's matcher: anything outside a narrow literal grammar fails
- * closed. tests/integration/package-changelog-exclusion.spec.ts runs npm's
- * own packlist as the oracle for the manifests this module clears.
+ * closed. tests/integration/release/package-changelog-exclusion.spec.ts runs
+ * npm's own packlist as the oracle for the manifests this module clears.
  */
 import path from "node:path";
 
@@ -60,48 +60,95 @@ function filesEntryMayPackRootChangelog(entry) {
   return packagePathMayNameRootChangelog(entry);
 }
 
-/** List the targets npm packs whatever `files` says: `main`, `browser`, `bin` and `man`. */
-function alwaysPackedTargets(manifest) {
-  const values = (field) => {
-    if (typeof field === "string") return [field];
-    if (field === null || typeof field !== "object") return [];
-    return [...Object.keys(field), ...Object.values(field)].filter(
-      (value) => typeof value === "string",
-    );
-  };
-  return [manifest.main, manifest.browser, manifest.bin, manifest.man].flatMap(
-    values,
-  );
+/** Whether a value is a plain object (not null, not an array). */
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Whether `directories.bin` or `directories.man` makes npm discover targets itself. */
-function declaresDiscoveredTargets(manifest) {
+/** Read a string target, or null for any other present value. Absent reads as none. */
+function stringTargets(field) {
+  if (field === undefined) return [];
+  return typeof field === "string" ? [field] : null;
+}
+
+/**
+ * Read a `browser` or `bin` target: a string, or a plain object whose values
+ * are strings (keys and values both count). A `browser` value of `false` (a
+ * disabled module) is the only non-string value admitted.
+ */
+function mapTargets(field, admitsFalse) {
+  if (field === undefined || typeof field === "string") {
+    return stringTargets(field);
+  }
+  if (!isPlainObject(field)) return null;
+  const targets = [];
+  for (const [key, value] of Object.entries(field)) {
+    if (typeof value === "string") targets.push(key, value);
+    else if (admitsFalse && value === false) targets.push(key);
+    else return null;
+  }
+  return targets;
+}
+
+/** Read a `man` target: a string or an array of strings. */
+function manTargets(field) {
+  if (!Array.isArray(field)) return stringTargets(field);
+  return field.every((page) => typeof page === "string") ? field : null;
+}
+
+/**
+ * List the targets npm packs whatever `files` says (`main`, `browser`, `bin`
+ * and `man`), or return null when a field has a shape npm would coerce. npm
+ * stringifies unexpected values (a nested array becomes its joined text), so
+ * any shape other than the documented ones fails closed instead of being
+ * dropped.
+ */
+function alwaysPackedTargets(manifest) {
+  const parts = [
+    stringTargets(manifest.main),
+    mapTargets(manifest.browser, true),
+    mapTargets(manifest.bin, false),
+    manTargets(manifest.man),
+  ];
+  return parts.includes(null) ? null : parts.flat();
+}
+
+/**
+ * Whether the manifest declares an input npm turns into packlist rules or
+ * targets beyond the checked fields: `directories.bin` and `directories.man`
+ * (npm discovers those targets itself) and `patchedDependencies` (npm 12 adds
+ * the patch paths to its ignore rules, split on line breaks).
+ */
+function declaresUncheckedPackInputs(manifest) {
   const directories = manifest.directories;
   return (
-    directories !== null &&
-    typeof directories === "object" &&
-    (Object.hasOwn(directories, "bin") || Object.hasOwn(directories, "man"))
+    Object.hasOwn(manifest, "patchedDependencies") ||
+    (isPlainObject(directories) &&
+      (Object.hasOwn(directories, "bin") || Object.hasOwn(directories, "man")))
   );
 }
 
 /**
  * Prove a parsed package.json cannot ship the root CHANGELOG.md: a non-empty
- * `files` list whose entries cannot pack it, no always-packed `main`,
- * `browser`, `bin` or `man` target that could name it, and no
- * `directories.bin` or `directories.man` for npm to expand.
+ * `files` list whose entries cannot pack it, documented shapes for the
+ * always-packed `main`, `browser`, `bin` and `man` targets with none that
+ * could name it, and none of the unchecked inputs above. A tree file whose
+ * name npm reads as a rule is outside what a manifest can show; the package
+ * artifact gate refuses a root changelog in npm's real packlist before
+ * publication.
  */
 export function packageExcludesRootChangelog(manifest) {
-  if (manifest === null || typeof manifest !== "object") {
+  if (!isPlainObject(manifest)) {
     return false;
   }
   const files = manifest.files;
+  const targets = alwaysPackedTargets(manifest);
   return (
     Array.isArray(files) &&
     files.length > 0 &&
     !files.some((entry) => filesEntryMayPackRootChangelog(entry)) &&
-    !declaresDiscoveredTargets(manifest) &&
-    !alwaysPackedTargets(manifest).some((target) =>
-      packagePathMayNameRootChangelog(target),
-    )
+    !declaresUncheckedPackInputs(manifest) &&
+    targets !== null &&
+    !targets.some((target) => packagePathMayNameRootChangelog(target))
   );
 }

@@ -143,7 +143,10 @@ in the pre-build check and inside the pipeline. When neither admin policy
 transport is readable and the gate falls back to the contents-readable branch
 summary, it refuses a candidate that is no longer the branch head. When that
 summary names a well-formed head that differs from the candidate, the refusal
-carries a `default_branch_advanced` field with both commits. The failure record
+carries a `default_branch_advanced` field with both commits. The gate reads the
+summary only after the candidate's analyzer statuses pass and the summary
+reports enabled protection, so an earlier refusal (a pending DeepScan status,
+for example) carries no such field and is not routed to re-preparation. The failure record
 then stores the `default-branch-advanced` stage. The pre-build check pipes its
 verdict through `release-failure-record.mjs record-gate`, and the pipeline
 records it through its gate runner. The re-preparation step reads the stage
@@ -354,19 +357,22 @@ Tracked by [pm-dyl398](../.agents/pm/issues/pm-dyl398.toon). A branch that
 was open across a daily cut needs three steps after it merges `main`, in this
 order:
 
-1. Run `git fetch --tags --force origin`. `pnpm changelog:pm` and
+1. Run `git fetch --tags origin`. `pnpm changelog:pm` and
    `pnpm changelog:pm:check` compute every release window from the local tag
    set. A clone without the new `v<version>` tag lists the released items under
    both `Unreleased` and the new version, and the local check passes on that
    output because it reads the same tags. CI fetches all tags and fails the
-   static gate with changelog drift.
+   static gate with changelog drift. Release tags are immutable: if git
+   rejects a tag update, investigate the disagreement instead of forcing it.
 2. Start from `main`'s `CHANGELOG.md` (`git checkout origin/main --
    CHANGELOG.md`) instead of resolving the file by hand. A plain merge can move
    the cut's renamed heading above the branch's `Unreleased` rows, so branch
    items appear under the released version until the file is regenerated.
-3. Run `pnpm changelog:pm`, then `pnpm changelog:pm:check`, and restore
+3. Run `pnpm changelog:pm`, then `pnpm changelog:pm:check`, restore
    `.agents/pm/extensions/.managed-extensions.json` with `git checkout --`
-   when the install step rewrote it.
+   when the install step rewrote it, and stage the regenerated file with
+   `git add CHANGELOG.md`. The checkout in step 2 also staged `main`'s copy,
+   so a commit without this step records that copy instead.
 
 The generator does not yet refuse a stale local tag set by itself; that check
 belongs in the `pm-changelog` repository.
@@ -675,10 +681,18 @@ The changelog is accepted in one of two forms, and the receipt's
   (`packages/pm-*/**`). A single-`!` negation over the same characters is
   skipped but never credited with excluding the file, and a repeated `!!`
   fails closed. The `main`, `browser`, `bin` and `man` targets, which npm
-  packs whatever `files` says, follow the same rule, and a `directories.bin`
-  or `directories.man` that npm would expand refuses the form.
-  `tests/integration/package-changelog-exclusion.spec.ts` runs npm's own
-  `pack --dry-run` as the oracle for the manifests the rule clears.
+  packs whatever `files` says, follow the same rule and must have their
+  documented shapes (a string, a map of strings, `false` only as a `browser`
+  value, an array of strings only for `man`), because npm coerces any other
+  value into a path. A `directories.bin`, a `directories.man` or a
+  `patchedDependencies` field refuses the form.
+  `tests/integration/release/package-changelog-exclusion.spec.ts` runs npm's own
+  `pack --dry-run` as the oracle for the manifests the rule clears. A manifest
+  cannot show everything npm reads (a tree file whose name npm parses as a rule,
+  for example), so the Release workflow's package artifact gate is the
+  authority: `scripts/release/package-artifact-budget.json` declares
+  `forbidden_root_name_prefixes: ["changelog"]`, and the gate refuses any root
+  file with that prefix (any case) in npm's real packlist before publication.
   `CHANGELOG.md` is Markdown outside the npm package and outside DeepScan and
   CodeFactor scope,
   so no unanalyzed code reaches a release.
