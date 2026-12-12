@@ -1588,6 +1588,11 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
       '{"p":"C:/Users/Anne [Work]/node_modules/@org/pkg"}',
       '{"note":"See https://registry.npmjs.org/@scope/pkg\\n"}',
       '{"note":"Read /opt/app//icons@2x.png"}',
+      // The string-by-string reading is admitted only where it keeps every unit the word reading keeps, so a
+      // colon before a blank or a nested compact document is read as 2026.12.11 read it (Codex review round 16).
+      '{"const": "icons@2x.png"}',
+      '[ {"image":"icons@2x.png"} ]',
+      '{"const": {"image":"icons@2x.png"} }',
     ]) {
       expect(redactUrlCredentialsInText(text), text).toBe(text);
     }

@@ -176,6 +176,8 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     expect(thrown(() => refuseUnreadableStoredItems("state", [{ path: "tasks/notes:team@v2.toon", reason: "plain" }])).context.examples).toEqual([]);
     // The id itself is checked too: shell quoting can hide a JSON word the rule changes (Codex review round 15).
     expect(thrown(() => refuseUnreadableStoredItems("state", [{ path: 'tasks/["[dev]@team"].toon', reason: "plain" }])).context.examples).toEqual([]);
+    // An id that opens with a dash reads as an option, so pm get would refuse it (Codex review round 16).
+    expect(thrown(() => refuseUnreadableStoredItems("state", [{ path: "tasks/--fields.toon", reason: "plain" }])).context.examples).toEqual([]);
     expect(thrown(() => refuseUnreadableStoredItems("state", [{ path: "tasks/pm-1.toon", reason: "plain" }])).context.examples).toEqual(["pm get pm-1"]);
     const blankCut = (thrown(() => refuseUnreadableStoredItems("mode", [{ path: "tasks/pm-1.toon", reason: `${"A".repeat(238)} ${"B".repeat(50)}` }])).context.details as { sample: Array<{ reason: string }> }).sample[0]!.reason;
     expect(blankCut).toBe(`${"A".repeat(238)} …`);

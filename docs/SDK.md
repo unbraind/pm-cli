@@ -1720,7 +1720,7 @@ when the URL rule would otherwise read across two cut names, or a name and the
 key or the punctuation after it, so each such sentence is one the rule keeps
 unchanged; where no name passes, they say "each item the message lists". The
 example `pm get <id>` is left out when the rule would change the id, alone or
-shell-quoted. The CLI's `--json` error output
+shell-quoted, or when the id opens with a dash. The CLI's `--json` error output
 carries the same `code` and `details`, under a fixed title that it keeps even
 where an argument repeats it, and infers no
 missing or rejected flag from these messages, since a flag spelled there
@@ -1737,7 +1737,7 @@ or `folder` are constants it keeps, under these two codes only
 for example beside a very long `--definition`; the SDK error keeps them
 ([Expected CLI Errors](#expected-cli-errors)). Its shortest rendering keeps
 the code, a `required` cut to 160 characters, the first next step and that
-receipt as `{ reason, byte_limit }`. Releases up to 2026.12.11 raised
+receipt as `{ reason, byte_limit }`. Releases up to 2026.12.12 raised
 both refusals without a code of their own: the SDK error had no `code`, and
 the CLI derived its code from the message (for example
 `invalid_argument_value`, `command_failed` or `lock_conflict`), with no

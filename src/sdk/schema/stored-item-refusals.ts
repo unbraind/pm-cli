@@ -186,10 +186,10 @@ export function refuseUnreadableStoredItems(key: string, failures: readonly Item
     "Change or set the field's stored value of each item the message lists, then retry the same registration.",
   ]);
   // The example names the first item as it is stored; an id the URL rule would change, alone or quoted for a
-  // shell, is no command to run.
+  // shell, is no command to run, and neither is one that opens with a dash, which reads as an option.
   const firstId = wellFormedText(stranded[0]!.id);
   const example = `pm get ${quoteCommandArg(firstId)}`;
-  const exampleKept = urlRuleAlone(firstId) === firstId && urlRuleAlone(example) === example;
+  const exampleKept = !firstId.startsWith("-") && urlRuleAlone(firstId) === firstId && urlRuleAlone(example) === example;
   throw new PmCliError(
     `Field "${key}" was not registered: as defined it would leave ${stranded.length} item(s) unreadable: ${namedWithRest(stranded.map((entry) => `${entry.id} (${entry.reason})`))}. Change or set those values first, then register the field.`,
     EXIT_CODE.CONFLICT,
