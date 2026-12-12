@@ -1599,6 +1599,16 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
     ]) {
       expect(redactUrlCredentialsInText(text), text).toBe(text);
     }
+    // The settled result is admitted as a whole: a reading that, in its first pass, took the slash ending an
+    // authority would let the next spaced join read on past the document, so the word reading's result stands,
+    // byte for byte as 2026.12.11 gives it (Codex review round 18 on PR #1848).
+    expect(redactUrlCredentialsInText('{"note":"See https://example.org","files":"[Docs]/@pkg"} README logo@2x.png')).toBe(
+      '{"note":"See https://[redacted]@pkg"} README logo@2x.png',
+    );
+    // A placeholder an earlier step wrote opens no nested document, so the text after it is read as any other.
+    expect(runWithUrlCredentialInvocation(["Note: ΚΟΣΜΟΣ @design"], () => redactUrlCredentialsInText('["ΚΟΣΜΟΣapp/assets/logo@2x.png"]'))).toBe(
+      '["[redacted]app/assets/logo@2x.png"]',
+    );
     // A scheme-relative credential at a string's start is still removed, while the member after it is no longer taken.
     expect(redactUrlCredentialsInText('{"k":"//SECRET@h/x two","n":"@scope/pkg"}')).toBe('{"k":"//[redacted]@h/x two","n":"@scope/pkg"}');
     // A document glued to a prefix that is no inline option is read word by word, as 2026.12.11 reads it.

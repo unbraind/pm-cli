@@ -37,7 +37,7 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     expect(error.message).toBe(
       'Field "evidence_state" was not registered: as defined it would leave 7 item(s) unreadable: pm-0 (evidence_state must be a number), pm-1 (evidence_state must be a number), pm-2 (evidence_state must be a number), pm-3 (evidence_state must be a number), pm-4 (evidence_state must be a number) and 2 more. Change or set those values first, then register the field.',
     );
-    expect(error.context).toMatchObject({ code: "schema_field_unreadable_items", examples: ["pm get pm-0"] });
+    expect(error.context).toMatchObject({ code: "schema_field_unreadable_items", examples: [] });
     // The key is in details.field only: a top-level field reads as a CLI flag (Codex review round 9 on PR #1848).
     expect(error.context).not.toHaveProperty("field");
     expect(error.context.details).toEqual({
@@ -172,16 +172,11 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     // A key that the URL rule changes on its own leaves the sentences without it.
     const keyed = thrown(() => refuseUnreadableStoredItems('{"a":"@x"}', [{ path: "tasks/pm-1.toon", reason: "required" }])).context;
     expect(keyed.required).toBe("pm-1 must still be read once the field is registered as defined.");
-    // An example the URL rule would change is no command to run, so none is offered (Codex review round 14).
-    expect(thrown(() => refuseUnreadableStoredItems("state", [{ path: "tasks/notes:team@v2.toon", reason: "plain" }])).context.examples).toEqual([]);
-    // The id itself is checked too: shell quoting can hide a JSON word the rule changes (Codex review round 15).
-    expect(thrown(() => refuseUnreadableStoredItems("state", [{ path: 'tasks/["[dev]@team"].toon', reason: "plain" }])).context.examples).toEqual([]);
-    // An id that opens with a dash reads as an option, so pm get would refuse it (Codex review round 16); a leading
-    // `#` or blank is dropped before the lookup, and a colon is no single file name (round 17).
-    for (const path of ["tasks/--fields.toon", "tasks/#pm-1.toon", "tasks/ pm-1.toon", "tasks/Task:42.toon"]) {
+    // No pm get example is offered: an id as stored can name another item once the CLI reads it, so the ids stay
+    // in details.sample alone (Codex review rounds 14 to 18 on PR #1848).
+    for (const path of ["tasks/pm-1.toon", "tasks/notes:team@v2.toon", 'tasks/["[dev]@team"].toon', "tasks/--fields.toon", "tasks/#pm-1.toon", "tasks/ pm-1.toon", "tasks/Task:42.toon", "tasks/json=pm-42.toon", "tasks/pm-\t42.toon"]) {
       expect(thrown(() => refuseUnreadableStoredItems("state", [{ path, reason: "plain" }])).context.examples).toEqual([]);
     }
-    expect(thrown(() => refuseUnreadableStoredItems("state", [{ path: "tasks/pm-1.toon", reason: "plain" }])).context.examples).toEqual(["pm get pm-1"]);
     const blankCut = (thrown(() => refuseUnreadableStoredItems("mode", [{ path: "tasks/pm-1.toon", reason: `${"A".repeat(238)} ${"B".repeat(50)}` }])).context.details as { sample: Array<{ reason: string }> }).sample[0]!.reason;
     expect(blankCut).toBe(`${"A".repeat(238)} …`);
     // A control character counts as its JSON escape, so the cut bounds what the text costs to send (Codex round 8).

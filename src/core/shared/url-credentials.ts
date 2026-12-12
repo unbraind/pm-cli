@@ -579,7 +579,9 @@ function joinSpans(spans: readonly CredentialSpan[]): CredentialSpan[] {
  * register for a bare token before a host port.
  */
 function nestedStringSpans(text: string, valueStart: number, registering: boolean): CredentialSpan[] {
-  if (JSON_DOCUMENT_OPENER.test(text.slice(valueStart))) return unreadDocumentSpans(text, valueStart);
+  // A placeholder an earlier step wrote is no JSON value, so the text after it is read as any other string is.
+  const value = text.slice(valueStart);
+  if (JSON_DOCUMENT_OPENER.test(value) && !value.startsWith(URL_CREDENTIAL_PLACEHOLDER)) return unreadDocumentSpans(text, valueStart);
   if (!AT_OR_ENCODED_AT.test(text)) return [];
   const spans = joinSpans([...wholeTokenSpans(text), ...authoritySpans(text)]);
   // Redaction needs where the spans lie; only the registry needs every spelling of their secrets.
@@ -1584,20 +1586,42 @@ function openingAt(text: string, word: string, from: number): { opening: SpacedO
  * fall in the removed span, exactly as for a single argv token.
  */
 function redactSpacedUserinfo(text: string): string {
-  if (!/:[/\\]/u.test(text)) return text;
-  const word = /\S+/gu;
   let result = "";
   let cursor = 0;
+  for (const [start, end] of spacedUserinfoSegments(text)) {
+    result += `${text.slice(cursor, start)}${redactUrlCredentialsInToken(text.slice(start, end))}`;
+    cursor = end;
+  }
+  return cursor === 0 ? text : `${result}${text.slice(cursor)}`;
+}
+
+/** {@link redactSpacedUserinfo} with its origins. */
+function readSpacedUserinfo(text: string): Reading {
+  const builder = new ReadingBuilder();
+  let cursor = 0;
+  for (const [start, end] of spacedUserinfoSegments(text)) {
+    builder.keep(text, cursor, start);
+    builder.add(readToken(text.slice(start, end)), start);
+    cursor = end;
+  }
+  builder.keep(text, cursor, text.length);
+  return builder.build();
+}
+
+/** Each joined URL span whose userinfo holds blanks, from the word that opens it to its end. */
+function spacedUserinfoSegments(text: string): Array<[number, number]> {
+  const segments: Array<[number, number]> = [];
+  if (!/:[/\\]/u.test(text)) return segments;
+  const word = /\S+/gu;
   for (let match = word.exec(text); match !== null; match = word.exec(text)) {
     const opened = openingAt(text, match[0], match.index + match[0].length);
     if (opened === undefined) continue;
     const end = opened.final ? opened.seed : spacedUserinfoEnd(text, opened.from, opened.opening, opened.seed);
     if (end === -1) continue;
-    result += `${text.slice(cursor, match.index)}${redactUrlCredentialsInToken(text.slice(match.index, end))}`;
-    cursor = end;
+    segments.push([match.index, end]);
     word.lastIndex = end;
   }
-  return cursor === 0 ? text : `${result}${text.slice(cursor)}`;
+  return segments;
 }
 
 /** Whether a word starts a URL: its text up to its first scheme separator is a scheme, optionally after one opening quote or bracket. */
@@ -1632,26 +1656,45 @@ export function redactUrlCredentialsInText(text: string): string {
 
 /**
  * Apply the token rule to each word of free text, one run of non-blanks at a
- * time, as 2026.12.11 did. A JSON object or array that holds a blank and
- * stands as a word of its own (or after an inline option's `=`) may instead
- * be read another way ({@link redactSpacedDocument}), but only where that
- * reading keeps every unit the word reading keeps: it is admitted to keep
- * more, never to remove what 2026.12.11's word reading of the same text kept.
- * Split at blanks alone, a word ran across members and was read as one
- * conservative token, which took public members beside a kept drive path such
- * as `C:/Program Files/@x`; every reading of such a document tried alone
- * removed some public text 2026.12.11 kept (Codex review rounds 13 to 17 on
- * PR #1848).
+ * time, as 2026.12.11 did. When `readDocuments` is set, a JSON object or
+ * array that holds a blank and stands as a word of its own (or after an
+ * inline option's `=`) may instead be read another way
+ * ({@link chooseSpacedReading}), but only where that reading keeps every unit
+ * the word reading keeps. Split at blanks alone, a word ran across members
+ * and was read as one conservative token, which took public members beside a
+ * kept drive path such as `C:/Program Files/@x`; every reading of such a
+ * document tried alone removed some public text 2026.12.11 kept (Codex review
+ * rounds 13 to 18 on PR #1848).
  */
-function redactWords(text: string): string {
-  const documents = /\s/u.test(text) && /[[{]/u.test(text) ? jsonDocumentSpans(text, spacedWordDocumentTest(text)) : [];
-  let redacted = "";
+function readWords(text: string, readDocuments: boolean): Reading {
+  const builder = new ReadingBuilder();
   let cursor = 0;
-  for (const [begin, end] of documents) {
-    redacted += redactPlainWords(text.slice(cursor, begin)) + redactSpacedDocument(text.slice(begin, end));
+  for (const [begin, end] of readDocuments ? spacedDocumentSpans(text) : []) {
+    builder.add(readPlainWords(text.slice(cursor, begin)), cursor);
+    builder.add(chooseSpacedReading(text.slice(begin, end)).reading, begin);
     cursor = end;
   }
-  return redacted + redactPlainWords(text.slice(cursor));
+  builder.add(readPlainWords(text.slice(cursor)), cursor);
+  return builder.build();
+}
+
+/** {@link readWords} with documents read, as text only, and whether any document took a reading other than the word reading. */
+function redactWords(text: string): { text: string; admitted: boolean } {
+  let redacted = "";
+  let admitted = false;
+  let cursor = 0;
+  for (const [begin, end] of spacedDocumentSpans(text)) {
+    const chosen = chooseSpacedReading(text.slice(begin, end));
+    redacted += redactPlainWords(text.slice(cursor, begin)) + chosen.reading.text;
+    admitted ||= chosen.admitted;
+    cursor = end;
+  }
+  return { text: redacted + redactPlainWords(text.slice(cursor)), admitted };
+}
+
+/** The spaced JSON documents of a text that {@link readWords} may read another way. */
+function spacedDocumentSpans(text: string): Array<[number, number]> {
+  return /\s/u.test(text) && /[[{]/u.test(text) ? jsonDocumentSpans(text, spacedWordDocumentTest(text)) : [];
 }
 
 /** The token rule over each run of non-blanks. */
@@ -1670,29 +1713,90 @@ function redactPlainWords(text: string): string {
  * reading keeps; where none does, or none keeps more, the word reading is
  * used byte for byte.
  */
-function redactSpacedDocument(document: string): string {
+function chooseSpacedReading(document: string): { reading: Reading; admitted: boolean } {
   const words = readPlainWords(document);
-  const readings = [readToken(document), readDocumentStrings(document, readLedOrPlainWord), readDocumentStrings(document, readNestedWord)];
+  const wordsKept = keptUnits(words, document.length);
   let best = words;
-  for (const reading of readings) {
-    if (keptCount(reading) > keptCount(best) && words.kept.every((unit, index) => unit === 0 || reading.kept[index] === 1)) best = reading;
+  let bestCount = countKept(wordsKept);
+  for (const reading of [readToken(document), readDocumentStrings(document, readLedOrPlainWord), readDocumentStrings(document, readNestedWord)]) {
+    const kept = keptUnits(reading, document.length);
+    const count = countKept(kept);
+    if (count > bestCount && keepsAll(kept, wordsKept)) {
+      best = reading;
+      bestCount = count;
+    }
   }
-  return best.text;
+  return { reading: best, admitted: best !== words };
 }
 
-/** How many units of the read text a reading keeps as written. */
-function keptCount(reading: Reading): number {
-  return reading.kept.reduce((count, unit) => count + unit, 0);
-}
-
-/** What the token rule makes of a text, and which of the text's units it keeps as written. */
+/**
+ * What a reader makes of a text: the text it gives, and for each of that
+ * text's units the read text's unit it is, or -1 for a placeholder's unit.
+ * A reading that changed nothing carries no origins: each unit is its own.
+ */
 interface Reading {
   readonly text: string;
-  /** 1 where the unit at that index of the read text is in {@link Reading.text} as written. */
-  readonly kept: Uint8Array;
+  readonly origins?: readonly number[];
 }
 
-/** The token rule over one token ({@link redactUrlCredentialsInToken} gives the same text), with the units it keeps. */
+/** A reading's origins, each unit its own where it changed nothing. */
+function originsOf(reading: Reading): readonly number[] {
+  return reading.origins ?? Array.from({ length: reading.text.length }, (_, index) => index);
+}
+
+/** Collects a reading's text and origins, part by part, in order. */
+class ReadingBuilder {
+  private text = "";
+  private readonly origins: number[] = [];
+
+  /** Keep the units `from` to `to` of the read text as written. */
+  keep(source: string, from: number, to: number): void {
+    this.text += source.slice(from, to);
+    for (let index = from; index < to; index += 1) this.origins.push(index);
+  }
+
+  /** Append a reading of the read text's units from `offset` on. */
+  add(reading: Reading, offset: number): void {
+    this.text += reading.text;
+    if (reading.origins === undefined) {
+      for (let index = 0; index < reading.text.length; index += 1) this.origins.push(index + offset);
+      return;
+    }
+    for (const origin of reading.origins) this.origins.push(origin < 0 ? -1 : origin + offset);
+  }
+
+  /** The reading collected so far. */
+  build(): Reading {
+    return { text: this.text, origins: this.origins };
+  }
+}
+
+/** Which of a read text's `length` units a reading keeps as written. */
+function keptUnits(reading: Reading, length: number): Uint8Array {
+  if (reading.origins === undefined) return new Uint8Array(length).fill(1);
+  const kept = new Uint8Array(length);
+  for (const origin of reading.origins) if (origin >= 0) kept[origin] = 1;
+  return kept;
+}
+
+/** How many units a kept mask keeps. */
+function countKept(kept: Uint8Array): number {
+  return kept.reduce((count, unit) => count + unit, 0);
+}
+
+/** Whether the `wider` mask keeps every unit the `narrower` one keeps. */
+function keepsAll(wider: Uint8Array, narrower: Uint8Array): boolean {
+  return narrower.every((unit, index) => unit === 0 || wider[index] === 1);
+}
+
+/** A reading of a reading's text, with each unit traced back to the text the first reading read. */
+function composeReadings(first: Reading, second: Reading): Reading {
+  if (first.origins === undefined) return second;
+  const origins = first.origins;
+  return { text: second.text, origins: originsOf(second).map((origin) => (origin < 0 ? -1 : origins[origin]!)) };
+}
+
+/** The token rule over one token ({@link redactUrlCredentialsInToken} gives the same text), with its origins. */
 function readToken(token: string): Reading {
   return readWith(token, (current) => tokenSpans(current));
 }
@@ -1707,21 +1811,17 @@ function readLedOrPlainWord(lead: string, word: string, offset: number): Reading
   return offset === 0 ? readLedWord(lead, word) : readToken(word);
 }
 
-/** Replace the spans a reader finds until the text settles, tracking which of the text's units are kept. */
+/** Replace the spans a reader finds until the text settles, tracking where each unit came from. */
 function readWith(token: string, spansOf: (current: string) => readonly CredentialSpan[]): Reading {
-  let current = token;
-  // Each unit of the current text is the token's unit at that index, or -1 for a placeholder's unit.
-  let origins = Array.from({ length: token.length }, (_, index) => index);
+  let current: Reading = { text: token };
   for (let pass = 0; pass < REDACTION_PASSES; pass += 1) {
-    const spans = spansOf(current).map(({ start, end }): Span => [start, end]);
-    const next = replaceSpans(current, spans);
-    if (next === current) break;
-    origins = replacedOrigins(origins, spans);
-    current = next;
+    const spans = spansOf(current.text).map(({ start, end }): Span => [start, end]);
+    const next = replaceSpans(current.text, spans);
+    if (next === current.text) break;
+    // Each unit of the current text is the token's unit at that index, or -1 for a placeholder's unit.
+    current = { text: next, origins: replacedOrigins(originsOf(current), spans) };
   }
-  const kept = new Uint8Array(token.length);
-  for (const origin of origins) if (origin >= 0) kept[origin] = 1;
-  return { text: current, kept };
+  return current;
 }
 
 /** The origins of a text after {@link replaceSpans} replaced the spans, a placeholder's units marked -1. */
@@ -1740,15 +1840,17 @@ function replacedOrigins(origins: readonly number[], spans: readonly Span[]): nu
   return next;
 }
 
-/** {@link redactPlainWords} with the units it keeps. */
+/** {@link redactPlainWords} with its origins. */
 function readPlainWords(text: string): Reading {
-  const kept = new Uint8Array(text.length).fill(1);
-  const redacted = text.replaceAll(/\S+/gu, (word: string, offset: number) => {
-    const read = readToken(word);
-    kept.set(read.kept, offset);
-    return read.text;
-  });
-  return { text: redacted, kept };
+  const builder = new ReadingBuilder();
+  let cursor = 0;
+  for (const match of text.matchAll(/\S+/gu)) {
+    builder.keep(text, cursor, match.index);
+    builder.add(readToken(match[0]), match.index);
+    cursor = match.index + match[0].length;
+  }
+  builder.keep(text, cursor, text.length);
+  return builder.build();
 }
 
 /**
@@ -1758,20 +1860,23 @@ function readPlainWords(text: string): Reading {
  * strings is kept.
  */
 function readDocumentStrings(document: string, readWord: (lead: string, word: string, offset: number) => Reading): Reading {
-  const kept = new Uint8Array(document.length).fill(1);
-  let redacted = "";
+  const builder = new ReadingBuilder();
   let cursor = 0;
   // The span parsed as a JSON object or array, so its literals are known.
   for (const [start, end] of jsonStringLiterals(document)!) {
     const lead = document.slice(cursor, start);
-    redacted += lead + document.slice(start, end).replaceAll(/\S+/gu, (word: string, offset: number) => {
-      const read = readWord(lead, word, offset);
-      kept.set(read.kept, start + offset);
-      return read.text;
-    });
+    builder.keep(document, cursor, start);
+    let inner = start;
+    for (const match of document.slice(start, end).matchAll(/\S+/gu)) {
+      builder.keep(document, inner, start + match.index);
+      builder.add(readWord(lead, match[0], match.index), start + match.index);
+      inner = start + match.index + match[0].length;
+    }
+    builder.keep(document, inner, end);
     cursor = end;
   }
-  return { text: redacted + document.slice(cursor), kept };
+  builder.keep(document, cursor, document.length);
+  return builder.build();
 }
 
 /**
@@ -1784,20 +1889,25 @@ function readDocumentStrings(document: string, readWord: (lead: string, word: st
  */
 function readLedWord(lead: string, word: string): Reading {
   const read = readToken(`${lead}${word}`);
-  if (read.text.startsWith(lead)) return { text: read.text.slice(lead.length), kept: read.kept.subarray(lead.length) };
+  const fromWord = (start: number): Reading => ({
+    text: read.text.slice(start),
+    origins: originsOf(read).slice(start).map((origin) => (origin < lead.length ? -1 : origin - lead.length)),
+  });
+  if (read.text.startsWith(lead)) return fromWord(lead.length);
   if (read.text.endsWith(word)) return readToken(word);
-  return { text: read.text.slice(read.text.indexOf(URL_CREDENTIAL_PLACEHOLDER)), kept: read.kept.subarray(lead.length) };
+  return fromWord(read.text.indexOf(URL_CREDENTIAL_PLACEHOLDER));
 }
 
 /**
- * Which spans {@link redactWords} reads as a document: a JSON object or array
+ * Which spans {@link readWords} reads as a document: a JSON object or array
  * that holds a blank, with a blank or the end of the text after it, and a
  * blank, the start of the text or an inline option's `=` before it. Blanks
  * are counted once, so each test takes constant time.
  */
 function spacedWordDocumentTest(text: string): (begin: number, end: number) => boolean {
   const blanks = new Uint32Array(text.length + 1);
-  for (let index = 0; index < text.length; index += 1) blanks[index + 1] = blanks[index]! + (/\s/u.test(text.charAt(index)) ? 1 : 0);
+  for (const blank of text.matchAll(/\s/gu)) blanks[blank.index + 1] = 1;
+  for (let index = 0; index < text.length; index += 1) blanks[index + 1]! += blanks[index]!;
   return (begin, end) =>
     (text[begin] === "{" || text[begin] === "[") && blanks[end]! > blanks[begin]! && /^\s?$/u.test(text.charAt(end)) && opensWord(text, begin);
 }
@@ -1825,11 +1935,52 @@ function redactUrlUserinfoInText(text: string): string {
   // The sign the token rule itself asks for, so every word it would read reaches it: a word that is a
   // document can spell its separator through escapes, at any depth.
   if (!AT_OR_ENCODED_AT.test(text) && !text.includes(JSON_UNICODE_ESCAPE)) return text;
+  // A spaced document needs a blank and a brace or bracket in the text itself: passes never add a blank or
+  // a brace, and a placeholder's bracket never opens a JSON value. A text without one is read word by word.
+  if (spacedDocumentSpans(text).length === 0) return settleWords(text);
+  // Where no document took another reading in any pass, the result is the word reading's.
+  const settled = settleDocuments(text);
+  if (!settled.admitted) return settled.text;
+  // A reading admitted in one pass can change what a later pass reads, as a replaced span that took the
+  // slash ending an authority lets the next spaced join read on (Codex review round 18 on PR #1848). So the
+  // settled result is admitted as a whole, only where it keeps every unit the word reading alone keeps.
+  const read = settleReading(text, true);
+  const plain = settleReading(text, false);
+  return keepsAll(keptUnits(read, text.length), keptUnits(plain, text.length)) ? read.text : plain.text;
+}
+
+/** The URL userinfo rules applied until the text settles, spaced documents read as {@link redactWords} reads them, and whether any took another reading. */
+function settleDocuments(text: string): { text: string; admitted: boolean } {
   let current = text;
+  let admitted = false;
   for (let pass = 0; pass < TEXT_REDACTION_PASSES; pass += 1) {
     const next = redactWords(redactSpacedUserinfo(current));
+    admitted ||= next.admitted;
+    if (next.text === current) break;
+    current = next.text;
+  }
+  return { text: current, admitted };
+}
+
+/** The URL userinfo rules applied word by word until the text settles. */
+function settleWords(text: string): string {
+  let current = text;
+  for (let pass = 0; pass < TEXT_REDACTION_PASSES; pass += 1) {
+    const next = redactPlainWords(redactSpacedUserinfo(current));
     if (next === current) break;
     current = next;
+  }
+  return current;
+}
+
+/** The URL userinfo rules applied until the text settles, spaced documents read as {@link readWords} reads them when `readDocuments` is set, with each unit traced back to the text. */
+function settleReading(text: string, readDocuments: boolean): Reading {
+  let current: Reading = { text };
+  for (let pass = 0; pass < TEXT_REDACTION_PASSES; pass += 1) {
+    const joined = readSpacedUserinfo(current.text);
+    const words = readWords(joined.text, readDocuments);
+    if (words.text === current.text) break;
+    current = composeReadings(current, composeReadings(joined, words));
   }
   return current;
 }

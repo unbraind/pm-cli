@@ -9,12 +9,10 @@
  * the entries without parsing prose.
  */
 import path from "node:path";
-import { quoteCommandArg } from "../../core/shared/command-line.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { redactUrlCredentialsInText, runWithUrlCredentialInvocation } from "../../core/shared/url-credentials.js";
 import type { ItemSourceReadFailure } from "../../core/store/item-source-scan.js";
-import { isSingleFileItemId } from "../../core/store/paths.js";
 
 /** Entries named in a refusal's message and sampled in its details. */
 const MAX_REPORTED_ENTRIES = 5;
@@ -188,14 +186,6 @@ export function refuseUnreadableStoredItems(key: string, failures: readonly Item
     "Each item the message lists must still be read once the field is registered as defined.",
     "Change or set the field's stored value of each item the message lists, then retry the same registration.",
   ]);
-  // The example names the first item as it is stored, so it is offered only where pm get looks that id up as
-  // written: one file name, with no blank at either end and no leading `#` (locateItem probes the id trimmed and
-  // without that shorthand first), and no leading dash, which reads as an option. An id the URL rule would
-  // change, alone or quoted for a shell, is no command to run either.
-  const firstId = wellFormedText(stranded[0]!.id);
-  const example = `pm get ${quoteCommandArg(firstId)}`;
-  const lookedUpAsWritten = isSingleFileItemId(firstId) && firstId.trim() === firstId && !/^[#-]/u.test(firstId);
-  const exampleKept = lookedUpAsWritten && urlRuleAlone(firstId) === firstId && urlRuleAlone(example) === example;
   throw new PmCliError(
     `Field "${key}" was not registered: as defined it would leave ${stranded.length} item(s) unreadable: ${namedWithRest(stranded.map((entry) => `${entry.id} (${entry.reason})`))}. Change or set those values first, then register the field.`,
     EXIT_CODE.CONFLICT,
@@ -204,8 +194,11 @@ export function refuseUnreadableStoredItems(key: string, failures: readonly Item
       required,
       why: "The item reader judges every stored value of a registered field, so an item it stops reading could not be repaired through update either.",
       // The key is in details.field: a top-level `field` reads as a CLI flag (Codex review round 9 on PR #1848).
-      // pm schema show-field is no example: a first registration has no definition to show.
-      examples: exampleKept ? [example] : [],
+      // pm schema show-field is no example: a first registration has no definition to show. Nor is pm get <id>:
+      // an id as stored can name another item once the CLI reads it (a leading # or blank, a bare option such as
+      // json=…, an extension's case, a control character, a credential-shaped spelling), and details.sample
+      // already carries each id as stored (Codex review rounds 14 to 18 on PR #1848).
+      examples: [],
       nextSteps: [
         // The key is cut like a sampled text, so the shortest rendering keeps this step whole.
         step!,
