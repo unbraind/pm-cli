@@ -1723,13 +1723,12 @@ when the URL rule would otherwise read across two cut names, or a name and the
 key or the punctuation after it, so each such sentence is one the rule keeps
 unchanged; where no name passes, they say "each item the message lists". A
 name with a blank at either end is quoted in `required` and the steps, since
-the CLI trims each sentence. The unreadable-items step names the key the
-proposed registry stores the value under (its `metadata_key`), which can
-differ from the registered key. Where the definition moves the value to a key
-other than the one today's registry reads and `unknown_field_policy` is
-`reject`, no step is offered: today's registry refuses the new key and the
-proposed one the old, so no value of an item is read by both.
-Neither refusal offers an example or a second route, and the CLI infers none
+the CLI trims each sentence. The unreadable-items step says that the
+definition or the stored values must change before a retry, and names no key.
+No single change is promised: a definition can store the value under another
+key that another definition still reads, normalize a value before judging it,
+accept no value at all, or be dropped by the registry, and then no stored
+value passes. Neither refusal offers an example or a second route, and the CLI infers none
 from the message. There is no `pm get <id>`: an id as stored can name another item once
 the CLI reads it (a leading `#` or blank, a bare option such as `json=…`, an
 extension's case, a control character), and `details.sample` already carries

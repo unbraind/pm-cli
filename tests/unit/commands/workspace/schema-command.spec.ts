@@ -2323,7 +2323,7 @@ describe("schema custom field commands (GH-vhbf)", () => {
     });
   }, 60_000);
 
-  it("names the key the proposed registry stores the value under, and offers no staged registration (Codex review round 28 on PR #1848)", async () => {
+  it("names no key in the step, since the proposed registry can store the value elsewhere, and offers no staged registration (Codex review rounds 28 and 30 on PR #1848)", async () => {
     await withTempPmPath(async (context) => {
       const schema = await import("../../../../src/cli/commands/workspace/schema.js");
       await writeFile(
@@ -2341,20 +2341,21 @@ describe("schema custom field commands (GH-vhbf)", () => {
       const [file] = (await readdir(path.join(context.pmPath, "tasks"))).filter((name) => name.startsWith(id));
       const source = path.join(context.pmPath, "tasks", file as string);
       await writeFile(source, `${(await readFile(source, "utf8")).trimEnd()}\nphase: hello\n`, "utf8");
-      // The upsert keeps the first entry's metadata_key, so the proposed registry reads "phase", not "phase_code".
+      // The upsert keeps the first entry's metadata_key, so the proposed registry reads "phase", not "phase_code":
+      // a step naming either key could send the caller to the wrong one.
       const refusal = schema.runSchemaAddField("phase_code", { type: "number" }, { path: context.pmPath });
       await expect(refusal).rejects.toMatchObject({
         exitCode: 4,
         context: {
           code: "schema_field_unreadable_items",
           examples: [],
-          nextSteps: [`Change or set the stored "phase" value of ${id}, then retry the same registration.`],
+          nextSteps: [`Change the definition or the stored values of ${id} before retrying the registration.`],
         },
       });
     });
   }, 60_000);
 
-  it("offers no value step, and the CLI infers no example or step, when the definition moves the stored key (Codex review round 29 on PR #1848)", async () => {
+  it("keeps the refusal's own step, and the CLI infers no example, when the definition moves the stored key (Codex review rounds 29 and 30 on PR #1848)", async () => {
     await withTempPmPath(async (context) => {
       const settingsPath = path.join(context.pmPath, "settings.json");
       const settings = JSON.parse(await readFile(settingsPath, "utf8")) as { schema?: Record<string, unknown> };
@@ -2367,13 +2368,14 @@ describe("schema custom field commands (GH-vhbf)", () => {
       const created = context.runCli(["create", "--title", "phased", "--type", "Task", "--description", "probe", "--phase-code", "plain", "--json"], { expectJson: true });
       expect(created.code).toBe(0);
       // Today's registry reads "phase"; the registration stores the field under "phase_code", so no stored value
-      // is read under both, and the refusal says so by offering no step.
+      // is read under both: the step promises no value change, only that the definition or the values must change.
       const refused = context.runCli(["schema", "add-field", "phase_code", "--type", "number", "--json"]);
       expect(refused.code).toBe(4);
       const error = JSON.parse(refused.stderr) as { code: string; examples?: string[]; next_steps?: string[] };
       expect(error.code).toBe("schema_field_unreadable_items");
       expect(error.examples ?? []).toEqual([]);
-      expect(error.next_steps ?? []).toEqual([]);
+      const id = (created.json as { item: { id: string } }).item.id;
+      expect(error.next_steps).toEqual([`Change the definition or the stored values of ${id} before retrying the registration.`]);
     });
   }, 60_000);
 

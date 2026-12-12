@@ -191,33 +191,27 @@ export function refuseUncheckedStoredItems(key: string, folders: readonly string
 /**
  * Refuse a registration under which stored items that are read today would
  * no longer be read, with the reader's own reason for each. The message keeps
- * the text consumers have read since 2026.12.8. `storageKey` is the item
- * metadata key the proposed registry reads the field from, which the repair
- * step names: a definition can store a field under another key. `null` says
- * the definition moves the field to a key other than the one today's registry
- * reads while unknown keys are rejected, so no value of an item is read by both
- * registries and no step is offered (Codex review round 29 on PR #1848).
+ * the text consumers have read since 2026.12.8. The step says what must
+ * change, the definition or the stored values, and promises no single change:
+ * a definition can store the value under another key that another definition
+ * still reads, normalize a value before judging it, accept no value at all, or
+ * be dropped by the registry, and then no stored value passes (Codex review
+ * rounds 28 to 30 on PR #1848).
  */
-export function refuseUnreadableStoredItems(
-  key: string,
-  failures: readonly ItemSourceReadFailure[],
-  storageKey: string | null = key,
-): never {
+export function refuseUnreadableStoredItems(key: string, failures: readonly ItemSourceReadFailure[]): never {
   const stranded = failures.map((entry) => ({
     id: path.basename(entry.path, path.extname(entry.path)),
     reason: entry.reason.replace(/^metadata field "([^"]+)"/u, "$1"),
   }));
   const sampledKey = sampledText(key);
-  const sampledStorageKey = sampledText(storageKey ?? key);
+  // A blank, never a comma, follows each name, so no name that is a JSON word ends its document (round 15).
   const sentences = (named: string, keyed: boolean) => [
     keyed ? `${named} must still be read once "${sampledKey}" is registered as defined.` : `${named} must still be read once the field is registered as defined.`,
-    // pm get shows a value as the current definition reads it, which can differ from the stored text judged here.
-    // The step names the key the value is stored under (Codex review round 28 on PR #1848).
-    keyed ? `Change or set the stored "${sampledStorageKey}" value of ${named}, then retry the same registration.` : `Change or set the field's stored value of ${named} and retry the same registration.`,
+    `Change the definition or the stored values of ${named} before retrying the registration.`,
   ];
   const [required, step] = guidanceSentences(stranded.map((entry) => entry.id), sentences, [
     "Each item the message lists must still be read once the field is registered as defined.",
-    "Change or set the field's stored value of each item the message lists, then retry the same registration.",
+    "Change the definition or the stored values of each item the message lists before retrying the registration.",
   ]);
   throw new PmCliError(
     `Field "${key}" was not registered: as defined it would leave ${stranded.length} item(s) unreadable: ${namedWithRest(stranded.map((entry) => `${entry.id} (${entry.reason})`))}. Change or set those values first, then register the field.`,
@@ -232,10 +226,9 @@ export function refuseUnreadableStoredItems(
       // json=…, an extension's case, a control character, a credential-shaped spelling), and details.sample
       // already carries each id as stored (Codex review rounds 14 to 18 on PR #1848).
       examples: [],
-      // The key is cut like a sampled text, so the shortest rendering keeps this step whole. No staged
-      // registration is offered: it needs update among its commands, the same storage key and a value the
-      // final rule reads, and a sentence cannot promise each (Codex review round 28 on PR #1848).
-      nextSteps: storageKey === null ? [] : [step!],
+      // No staged registration is offered: it needs update among its commands, the same storage key and a value
+      // the final rule reads, and a sentence cannot promise each (Codex review round 28 on PR #1848).
+      nextSteps: [step!],
       details: boundedDetails(
         key,
         stranded.map((entry) => ({ id: wellFormedText(entry.id), reason: sampledText(entry.reason) })),

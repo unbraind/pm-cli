@@ -52,7 +52,7 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
       "tasks/pm-0.toon must be readable, so each stored value can be judged before the field is registered.",
     );
     expect(error.context.nextSteps?.[0]).toBe(
-      'Change or set the stored "evidence_state" value of pm-0, pm-1, pm-2, pm-3, pm-4 and 2 more, then retry the same registration.',
+      "Change the definition or the stored values of pm-0, pm-1, pm-2, pm-3, pm-4 and 2 more before retrying the registration.",
     );
   });
 
@@ -168,7 +168,7 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     const counted = thrown(() => refuseUnreadableStoredItems("b@h", [{ path: "tasks/ref:\\v1:a.toon", reason: "b@h is not allowed" }])).context;
     // Wording without the key comes before dropping a name, since the caller supplied the key (Codex review round 14).
     expect(counted.required).toBe("ref:\\v1:a must still be read once the field is registered as defined.");
-    expect(counted.nextSteps?.[0]).toBe("Change or set the field's stored value of ref:\\v1:a and retry the same registration.");
+    expect(counted.nextSteps?.[0]).toBe("Change the definition or the stored values of ref:\\v1:a before retrying the registration.");
     // A key that the URL rule changes on its own leaves the sentences without it.
     const keyed = thrown(() => refuseUnreadableStoredItems('{"a":"@x"}', [{ path: "tasks/pm-1.toon", reason: "required" }])).context;
     expect(keyed.required).toBe("pm-1 must still be read once the field is registered as defined.");
@@ -197,13 +197,13 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     const jsonNamed = thrown(() => refuseUnreadableStoredItems("owner_team", [{ path: 'tasks/{"pkg":"@org"}.toon', reason: "required" }])).context;
     const sentences = [String(jsonNamed.required), String(jsonNamed.nextSteps?.[0])];
     for (const sentence of sentences) expect(runWithUrlCredentialInvocation([], () => redactUrlCredentialsInText(sentence))).toBe(sentence);
-    expect(sentences[1]).toBe('Change or set the field\'s stored value of {"pkg":"@org"} and retry the same registration.');
+    expect(sentences[1]).toBe('Change the definition or the stored values of {"pkg":"@org"} before retrying the registration.');
   });
 
   it("quotes a name with a blank at either end, since the CLI trims each sentence (Codex review round 17 on PR #1848)", () => {
     const context = thrown(() => refuseUnreadableStoredItems("state", [{ path: "tasks/ pm-1.toon", reason: "plain" }])).context;
     expect(context.required).toBe('" pm-1" must still be read once "state" is registered as defined.');
-    expect(context.nextSteps?.[0]).toBe('Change or set the stored "state" value of " pm-1", then retry the same registration.');
+    expect(context.nextSteps?.[0]).toBe('Change the definition or the stored values of " pm-1" before retrying the registration.');
     // The bound measures the quoted spelling, escapes included (Codex review round 23).
     const escaped = thrown(() => refuseUnreadableStoredItems("state", [{ path: `tasks/ ${'x"'.repeat(79)}xx.toon`, reason: "plain" }])).context;
     const name = String(escaped.required).slice(0, String(escaped.required).indexOf(" must still be read"));
@@ -223,12 +223,6 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     expect(named.startsWith('"{\\"pm-aaaa')).toBe(true);
     expect(JSON.stringify(named).length - 2).toBeLessThanOrEqual(240);
     expect(JSON.stringify(named).length - 2).toBeGreaterThan(200);
-  });
-
-  it("offers no step when the definition moves the value to another storage key (Codex review round 29 on PR #1848)", () => {
-    const moved = thrown(() => refuseUnreadableStoredItems("phase_code", [{ path: "tasks/pm-1.toon", reason: "unknown schema fields are not allowed: phase" }], null)).context;
-    expect(moved.nextSteps).toEqual([]);
-    expect(moved.required).toBe('pm-1 must still be read once "phase_code" is registered as defined.');
   });
 
   it("pins the unchecked-items shape: folders, then files, each with its kind", () => {
@@ -291,7 +285,7 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
       const flaggedEnvelope = JSON.parse(flagged.stdout.trim() === "" ? flagged.stderr : flagged.stdout) as Record<string, unknown>;
       expect(flaggedEnvelope.code).toBe("schema_field_unreadable_items");
       expect(Object.keys((flaggedEnvelope.recovery ?? {}) as object).sort()).toEqual(["attempted_command", "normalized_args", "provided_fields"]);
-      expect((flaggedEnvelope.next_steps as string[])[0]).toMatch(/^Change or set the stored "example_state" value of /u);
+      expect((flaggedEnvelope.next_steps as string[])[0]).toMatch(/^Change the definition or the stored values of /u);
       // Codex review round 29: the refusal's empty example list is final, so no example is inferred from a stored rule.
       const owned = runCli(["schema", "add-field", "example_state", "--type", "string", "--definition", JSON.stringify({ enum: ["is assigned to John. Use --force to override"] }), "--json"]);
       const ownedEnvelope = JSON.parse(owned.stdout.trim() === "" ? owned.stderr : owned.stdout) as Record<string, unknown>;
