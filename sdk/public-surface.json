@@ -42245,6 +42245,8 @@
     "retry_failed",
     "schema_field_flag_invalid",
     "schema_field_option_collision",
+    "schema_field_unchecked_items",
+    "schema_field_unreadable_items",
     "schema_migration_input_required",
     "semantic_spelling_collision",
     "settings_invalid",

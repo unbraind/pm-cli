@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- GH-1846: schema add-field refusals for stored items name the affected ids only in message text; give them typed codes, bounded structured details and stored-value next steps ([pm-gh1846](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1846.toon))
+- GH-1847: URL credential redaction reads a Windows drive prefix as a URL scheme, so a path with a literal, percent-encoded or JSON-escaped at sign is redacted and registered as a carried credential ([pm-gh1847](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1847.toon))
 - An analyzer-gate refusal for a candidate that main advanced past is not routed to the automatic re-preparation ([pm-9748lr](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-9748lr.toon))
 
 ## 2026.12.11 - 2026-12-11

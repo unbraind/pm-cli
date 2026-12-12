@@ -1,0 +1,116 @@
+/**
+ * GH-1846: a field registration refused by stored items names the affected
+ * entries in a typed code and bounded structured details, on the SDK error and
+ * in the CLI's JSON error output, so a caller never parses the message. The
+ * message text is unchanged.
+ */
+import { appendFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { PmCliError } from "../../../../src/core/shared/errors.js";
+import { PmClient } from "../../../../src/sdk/index.js";
+import { refuseUncheckedStoredItems, refuseUnreadableStoredItems } from "../../../../src/sdk/schema/stored-item-refusals.js";
+import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
+
+/** The error a refusal throws. */
+function thrown(refuse: () => never): PmCliError {
+  try {
+    refuse();
+  } catch (error) {
+    return error as PmCliError;
+  }
+  throw new Error("expected a refusal");
+}
+
+describe("typed refusals of a field registration stored items decide (GH-1846)", () => {
+  it("pins the unreadable-items shape: code, bounded sample, total and truncation", () => {
+    const failures = Array.from({ length: 7 }, (_, index) => ({
+      path: `tasks/pm-${index}.toon`,
+      reason: `metadata field "evidence_state" must be a number`,
+    }));
+    const error = thrown(() => refuseUnreadableStoredItems("evidence_state", failures));
+    expect(error).toBeInstanceOf(PmCliError);
+    expect(error.exitCode).toBe(4);
+    expect(error.code).toBe("schema_field_unreadable_items");
+    // The message consumers read since 2026.12.8 is unchanged.
+    expect(error.message).toBe(
+      'Field "evidence_state" was not registered: as defined it would leave 7 item(s) unreadable: pm-0 (evidence_state must be a number), pm-1 (evidence_state must be a number), pm-2 (evidence_state must be a number), pm-3 (evidence_state must be a number), pm-4 (evidence_state must be a number) and 2 more. Change or set those values first, then register the field.',
+    );
+    expect(error.context).toMatchObject({ code: "schema_field_unreadable_items", field: "evidence_state", examples: ["pm get pm-0", "pm schema show-field evidence_state"] });
+    expect(error.context.details).toEqual({
+      field: "evidence_state",
+      total: 7,
+      sample: [0, 1, 2, 3, 4].map((index) => ({ id: `pm-${index}`, reason: "evidence_state must be a number" })),
+      truncated: true,
+    });
+    expect(error.context.nextSteps?.[0]).toContain('Change or set the stored "evidence_state" value of each item in details.sample');
+  });
+
+  it("samples a long reason within the diagnostics ceiling and keeps it whole in the message", () => {
+    const reason = `reviews[0].${"x".repeat(400)} is required`;
+    const error = thrown(() => refuseUnreadableStoredItems("reviews", [{ path: "tasks/pm-a.toon", reason }]));
+    const [entry] = (error.context.details as { sample: Array<{ id: string; reason: string }> }).sample;
+    expect(entry!.reason).toHaveLength(240);
+    expect(entry!.reason.endsWith("…")).toBe(true);
+    expect(reason.startsWith(entry!.reason.slice(0, -1))).toBe(true);
+    expect(error.message).toContain(reason);
+    expect(error.context.details).toMatchObject({ total: 1, truncated: false });
+  });
+
+  it("pins the unchecked-items shape: folders, then files, each with its kind", () => {
+    const error = thrown(() => refuseUncheckedStoredItems("reviews", ["tasks"], ["issues/pm-broken.toon"]));
+    expect(error.exitCode).toBe(4);
+    expect(error.code).toBe("schema_field_unchecked_items");
+    expect(error.message).toBe(
+      'Field "reviews" was not registered: 2 item file(s) or folder(s) could not be read, so their stored values were not checked: tasks, issues/pm-broken.toon. Repair or remove them first, then register the field.',
+    );
+    expect(error.context.details).toEqual({
+      field: "reviews",
+      total: 2,
+      sample: [
+        { path: "tasks", kind: "folder" },
+        { path: "issues/pm-broken.toon", kind: "file" },
+      ],
+      truncated: false,
+    });
+    expect(error.context.examples).toEqual(["pm validate --check-storage-integrity"]);
+    const many = thrown(() => refuseUncheckedStoredItems("reviews", [], Array.from({ length: 6 }, (_, index) => `tasks/pm-${index}.toon`)));
+    expect(many.context.details).toMatchObject({ total: 6, truncated: true });
+    expect((many.context.details as { sample: unknown[] }).sample).toHaveLength(5);
+  });
+
+  it("reaches an SDK caller and the CLI's JSON error output with the same code and details", async () => {
+    await withTempPmPath(async ({ pmPath, runCli }) => {
+      const created = runCli(["create", "--title", "holds an object", "--type", "Task", "--description", "probe", "--json"], { expectJson: true });
+      expect(created.code).toBe(0);
+      const id = (created.json as { item: { id: string } }).item.id;
+      // A value under a key no field declares yet, as an import or an older schema leaves it.
+      await appendFile(path.join(pmPath, "tasks", `${id}.toon`), "example_state: plain\n", "utf8");
+      const expected = { field: "example_state", total: 1, sample: [{ id, reason: "example_state must be a number" }], truncated: false };
+
+      const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
+      const refusal = await client.schemaAddField("example_state", { type: "number" }).then(
+        () => undefined,
+        (error: unknown) => error as PmCliError,
+      );
+      expect(refusal).toBeInstanceOf(PmCliError);
+      expect(refusal!.code).toBe("schema_field_unreadable_items");
+      expect(refusal!.context.details).toEqual(expected);
+
+      const cli = runCli(["schema", "add-field", "example_state", "--type", "number", "--json"]);
+      expect(cli.code).toBe(4);
+      const envelope = JSON.parse(cli.stdout.trim() === "" ? cli.stderr : cli.stdout) as Record<string, unknown>;
+      expect(envelope.code).toBe("schema_field_unreadable_items");
+      expect(envelope.details).toEqual(expected);
+      expect(envelope.next_steps).toEqual(refusal!.context.nextSteps);
+
+      // A file the reader cannot read refuses with the other code, naming the file.
+      await writeFile(path.join(pmPath, "tasks", "pm-broken.toon"), "id: pm-broken\ntitle: [unterminated\n", "utf8");
+      const unchecked = runCli(["schema", "add-field", "reviews", "--type", "array", "--json"]);
+      expect(unchecked.code).toBe(4);
+      const uncheckedEnvelope = JSON.parse(unchecked.stdout.trim() === "" ? unchecked.stderr : unchecked.stdout) as Record<string, unknown>;
+      expect(uncheckedEnvelope.code).toBe("schema_field_unchecked_items");
+      expect(uncheckedEnvelope.details).toEqual({ field: "reviews", total: 1, sample: [{ path: "tasks/pm-broken.toon", kind: "file" }], truncated: false });
+    });
+  }, 60_000);
+});

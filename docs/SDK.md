@@ -1688,6 +1688,37 @@ write itself against lock takeover, and the two compose.
 Tracked by [pm-dijg](../.agents/pm/features/pm-dijg.toon) and
 [pm-klo8](../.agents/pm/features/pm-klo8.toon).
 
+`pm.schemaAddField` refuses a registration that stored items decide with exit
+4 and one of two typed codes, so a caller never parses the message
+([pm-gh1846](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1846.toon);
+tracker record excluded from npm). `schema_field_unreadable_items` means items
+that are read today would no longer be read once the field is registered as
+defined. `schema_field_unchecked_items` means item files or type folders could
+not be read, so their stored values were not checked. Both carry
+`error.context.details` as `{ field, total, sample, truncated }`: `sample`
+holds at most five entries, `{ id, reason }` for an unreadable item (a reason
+is cut to 240 characters) and `{ path, kind }` with `kind` `file` or `folder`
+for an unchecked entry. `total` counts every entry, and `truncated` says that
+`sample` holds fewer. The CLI's `--json` error output carries the same `code`
+and `details`, and the message text is unchanged. Releases up to 2026.12.11
+reported both refusals with the fallback code `invalid_argument_value` and no
+`details`, so a caller that supports them matches that code and exit 4 as
+well:
+
+```ts
+try {
+  await pm.schemaAddField("evidence_state", { type: "number" });
+} catch (error) {
+  if (error instanceof Error && (error as PmCliError).code === "schema_field_unreadable_items") {
+    const { sample, total } = (error as PmCliError).context.details as {
+      sample: Array<{ id: string; reason: string }>;
+      total: number;
+    };
+    // Correct evidence_state on sample[].id (total items in all), then retry.
+  }
+}
+```
+
 Custom schema definitions can evolve without leaving existing items on stale
 type, field, or status values. Use a stable `migrationId`: it names the durable
 plan and transaction journal, so retrying after interruption resumes the same

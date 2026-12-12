@@ -1,0 +1,46 @@
+id: pm-gh1846
+title: "GH-1846: schema add-field refusals for stored items name the affected ids only in message text; give them typed codes, bounded structured details and stored-value next steps"
+description: "Reported on GH-1846. Since 2026.12.8, pm schema add-field (PmClient.schemaAddField) refuses with exit 4 when registering a field would leave stored items unreadable (shipped with pm-23lmm5 in PR 1823, assertStoredItemsReadable in src/sdk/schema.ts). The refusal names the affected items only in its message text: the SDK error has code undefined and context {}, and the CLI JSON envelope falls back to the generic invalid_argument_value with next_steps that point at command help, while the actionable change is to correct the stored values first. unbraind/pm-evidence#128 (rethrowEvidenceRegistrationError) already regex-parses the sentence, so any rewording would silently break a first-party consumer. Fix: a typed code with bounded structured details (field, total, a sample of id and reason, truncated) on the thrown PmCliError, mirrored in the CLI JSON error output, next steps that name the stored-value correction, unchanged message text, a contract test pinning the shape, and the code documented among the SDK refusal codes. The sibling refusal in the same function (item files or folders the reader could not read, so their values were not checked) gets its own typed code the same way. Duplicate check: searched add-field unreadable items refusal structured, schema add-field preflight stored items readable; no open item covers the refusal shape."
+type: Issue
+status: closed
+priority: 2
+tags[5]: "area:schema","area:sdk","gh:1846",refusal-contract,structured-errors
+created_at: "2026-12-11T22:55:16.388Z"
+updated_at: "2026-12-12T00:16:13.681Z"
+closed_at: "2026-12-12T00:16:13.582Z"
+completed_at: "2026-12-12T00:16:13.582Z"
+author: "harness:claude-code"
+estimated_minutes: 150
+acceptance_criteria: "The unreadable-items refusal carries code schema_field_unreadable_items and details with field, total, a bounded sample of id and reason, and truncated, on the thrown PmCliError and in the CLI JSON error envelope; The unchecked-files refusal carries its own typed code with the same bounded details shape; The message text is unchanged and next steps name correcting the stored values before retrying; A contract test pins the shape and the codes appear in the generated error-code catalog and the SDK docs"
+parent: pm-8jdc
+risk: low
+confidence: high
+severity: medium
+resolution: "The two stored-item refusals of schemaAddField move to src/sdk/schema/stored-item-refusals.ts. schema_field_unreadable_items (items read today would no longer be read) and schema_field_unchecked_items (item files or type folders could not be read) carry details {field, total, sample (at most 5: {id, reason} with the reason capped at 240 characters, or {path, kind}), truncated}, plus why, required, examples (pm get <first id>, pm schema show-field <key>, pm validate --check-storage-integrity) and next steps that say to correct the stored values. The message text is unchanged. The error-code catalog, contract snapshot, SDK public surface (two stable codes), refusal census, docs/COMMANDS.md and docs/SDK.md are updated. The docs note that releases up to 2026.12.11 reported the fallback invalid_argument_value with no details."
+expected_result: A consumer branches on error.code and lists the affected ids from error.context.details (SDK) or details (CLI --json) without parsing the message.
+actual_result: "stored-item-refusals.spec.ts pins the shape and bounds and drives PmClient.schemaAddField and the CLI --json envelope end to end; the GH-1846 reproduction on the branch build returns schema_field_unreadable_items with details, where 2026.12.11 returned invalid_argument_value without details."
+component: sdk/schema
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-23lmm5,discovered_from,"2026-12-11T22:55:16.388Z","harness:claude-code","cli:create:dep",detected
+learnings[1]{created_at,author,text}:
+  "2026-12-12T00:15:52.447Z","harness:claude-code","A refusal without a code already has one in the contract: the CLI envelope reports the fallback (invalid_argument_value for exit 4). A typed code changes what consumers match, so run the negative control on the published CLI, read the old envelope, and name the old code in the docs for callers that support both releases."
+files[4]{path,scope,note}:
+  src/sdk/generated/generated-error-code-catalog-part-2.ts,project,regenerated catalog rows
+  src/sdk/schema.ts,project,assertStoredItemsReadable throws the typed refusals
+  src/sdk/schema/stored-item-refusals.ts,project,typed refusals schema_field_unreadable_items and schema_field_unchecked_items with bounded details
+  tests/unit/sdk/schema/stored-item-refusals.spec.ts,project,"contract pin: shape, bounds, SDK and CLI JSON envelope"
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/schema/stored-item-refusals.spec.ts tests/unit/commands/workspace/schema-command.spec.ts,project,"harness:claude-code","2026-12-11T23:14:07.085Z",local_mutation,fix/gh1846-gh1847-sdk-consumer-contracts
+docs[2]{path,scope,note}:
+  docs/COMMANDS.md,project,add-field paragraph names both codes and details
+  docs/SDK.md,project,"Schema evolution: typed add-field refusals and details shape"
+close_reason: "Fixed: add-field's stored-item refusals carry typed codes schema_field_unreadable_items and schema_field_unchecked_items with bounded details on the SDK error and the CLI JSON envelope"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1846
+  gate_id: schema-add-field-refusal-contract
+  negative_control: "The GH-1846 reproduction (a Task holding a non-number example_state, then pm schema add-field example_state --type number --json) on the published 2026.12.11 CLI exits 4 with the fallback code invalid_argument_value and no details; on the branch build it exits 4 with code schema_field_unreadable_items and details {field, total 1, sample [{id, reason}], truncated false}, which stored-item-refusals.spec.ts pins for the SDK error and the CLI envelope."
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/schema/stored-item-refusals.spec.ts tests/unit/commands/workspace/schema-command.spec.ts
+  hosted_checks[2]: Gates (coverage),Gates (static)
+body: ""

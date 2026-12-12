@@ -1326,3 +1326,123 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     expect(performance.now() - started).toBeLessThan(3_000);
   });
 });
+
+describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
+  // Spelled by concatenation so no tool or editor decodes the escape before the rule reads it.
+  const AT = `${"\\"}u0040`;
+  const carries = (argv: string[]) => runWithUrlCredentialInvocation(argv, () => invocationCarriesUrlCredentials());
+  const cliPath = String.raw`C:\work\node_modules\@unbrained\pm-cli\dist\cli.js`;
+
+  it.each([
+    ["the reported JSON-escaped at sign", JSON.stringify([cliPath]).replace("@", AT)],
+    ["a percent-encoded at sign in a JSON document", JSON.stringify([cliPath]).replace("@", "%40")],
+    ["a literal at sign in a JSON document", JSON.stringify([cliPath])],
+    ["a literal at sign", String.raw`C:\work\x@y`],
+    ["a percent-encoded at sign", String.raw`C:\work\x%40y`],
+    ["cmd's caret-encoded at sign", String.raw`C:\work\x%^40y`],
+    ["forward slashes", "C:/work/node_modules/@scope/pkg"],
+    ["an inline option value", String.raw`--file=C:\x\@y`],
+    ["a quoted path", String.raw`"C:\x\@y"`],
+    ["backslashes as a C string escapes them", String.raw`C:\\work\\@scope`],
+    ["an escaped run inside a JSON string", JSON.stringify([String.raw`C:\\token@host`])],
+    ["several drive paths", String.raw`C:\a\@b D:/c/@d`],
+    ["a drive root that ends the token", "node_modules\\@scope\\pkg,C:\\"],
+    ["a forward-slash drive root that ends the token", "@scope/pkg;D:/"],
+  ])("leaves %s unchanged and registers nothing", (_case, token) => {
+    expect(redactUrlCredentialsInToken(token)).toBe(token);
+    expect(redactUrlCredentialsInText(token)).toBe(token);
+    expect(redactIdentityCredentials(token)).toBe(token);
+    expect(carries([token])).toBe(false);
+  });
+
+  it.each([
+    // A one-letter scheme with two slashes opens an authority, as any non-special scheme's does.
+    ["two slashes after a one-letter scheme", "c://user:pass@host", "c://[redacted]@host"],
+    ["a bare token after a one-letter scheme", "C://token@host", "C://[redacted]@host"],
+    // URL parsers drop a tab, so the slashes close up into an authority.
+    ["a tab between the slashes", "c:/\t/token@host", "c:/[redacted]@host"],
+    ["a tab before the letter", "x\tC:\\token@host", "x\tC:\\[redacted]@host"],
+    ["a slash then a backslash", "C:/\\token@host", "C:/\\[redacted]@host"],
+    ["a backslash then a slash", "C:\\/token@host", "C:\\/[redacted]@host"],
+    ["a longer scheme ending in the letter", "xC:\\a@b", "xC:\\[redacted]@b"],
+    ["a scheme with a digit before the letter", "1C:\\a@b", "1C:\\[redacted]@b"],
+    // Without a pair of slashes after it, the span starts at the first colon after the drive prefix.
+    ["a password colon inside the path", String.raw`C:\x:y@z`, String.raw`C:\x:[redacted]@z`],
+    ["a slashless special scheme after a drive path", String.raw`C:\x\https:token@h`, String.raw`C:\x\https:[redacted]@h`],
+    // A pair of slashes after it keeps the drive colon, whose span covers a scheme-relative authority too.
+    ["a credential URL after a drive path", String.raw`C:\work\https://u:p@h`, String.raw`C:\[redacted]@h`],
+    ["a credential URL after a drive path with an at sign", String.raw`C:\x\@y,https://u:p@h/x`, String.raw`C:\[redacted]@h/x`],
+    ["blanks between drive paths and a credential URL", String.raw`C:\x C:\y https://u:p@h`, String.raw`C:\[redacted]@h`],
+    ["a scheme-relative authority after a drive path", "C:/Temp///token@h/x", "C:/[redacted]@h/x"],
+    ["a scheme-relative authority after a tab-split pair of slashes", "C:\\x\\/\t/token@h", "C:\\[redacted]@h"],
+  ])("still removes the userinfo of %s", (_case, token, expected) => {
+    expect(redactUrlCredentialsInToken(token)).toBe(expected);
+    expect(redactUrlCredentialsInToken(expected)).toBe(expected);
+    expect(carries([token])).toBe(true);
+  });
+
+  it("reads a backslash as userinfo only behind slashes, so a UNC path in a JSON document survives", () => {
+    // Only a special parser opens an authority behind backslashes, and a backslash ends it there.
+    const unc = JSON.stringify([String.raw`\\server\share\node_modules\@scope\pkg`]);
+    expect(redactUrlCredentialsInToken(unc)).toBe(unc);
+    expect(carries([unc])).toBe(false);
+    for (const [token, expected] of [
+      [JSON.stringify([String.raw`\\token:pw@host/x`]), JSON.stringify([String.raw`\\[redacted]@host/x`])],
+      [JSON.stringify([String.raw`\\token@host`]), JSON.stringify([String.raw`\\[redacted]@host`])],
+      [JSON.stringify([String.raw`/\token@host`]), JSON.stringify([String.raw`/\[redacted]@host`])],
+      [JSON.stringify([String.raw`//\token@host`]), JSON.stringify(["//[redacted]@host"])],
+      [JSON.stringify([String.raw`git://a\b@host`]), JSON.stringify(["git://[redacted]@host"])],
+    ] as const) {
+      expect(redactUrlCredentialsInToken(token), token).toBe(expected);
+      expect(carries([token]), token).toBe(true);
+    }
+  });
+
+  it("keeps a drive path in argv from withholding the invocation's retries", () => {
+    expect(carries(["node", cliPath, "list", "--json"])).toBe(false);
+    expect(carries(["node", cliPath, "close", "pm-x", "--evidence", "https://u:fake@h"])).toBe(true);
+    const text = String.raw`node C:\work\node_modules\@unbrained\pm-cli\dist\cli.js list`;
+    expect(runWithUrlCredentialInvocation(["node", cliPath], () => redactUrlCredentialsInText(text))).toBe(text);
+  });
+
+  it("hides a spaced password after a quoted drive path", () => {
+    // The word opened at the drive colon before and was dropped as a drive, so the spaced password stayed.
+    expect(redactUrlCredentialsInText(String.raw`"C:\x/https://u:pass two@host/repo" now`)).toBe(String.raw`"C:\[redacted]@host/repo" now`);
+  });
+
+  it("judges free text to a fixed point", () => {
+    // A join that ends inside a word holding a later URL's opening consumes that opening; the next pass reads it.
+    const chained = "C://S1%^40h/https://u:S2 two%^40h/x/https://u:S3 two@h/x";
+    expect(redactUrlCredentialsInText(chained)).toBe("C://[redacted]@h/x");
+    // A word redacted inside a joined JSON document changes what the next join reads; the first pass now settles it.
+    for (const document of [JSON.stringify({ k: "x\tssh://deploy two words", n: "@scope/pkg" }), JSON.stringify({ k: "C:/Temp\tC:/Temp\ttwo words", n: "@scope/pkg" })]) {
+      const once = redactUrlCredentialsInText(document);
+      expect(once).toBe('{"k":[redacted]@scope/pkg"}');
+      expect(redactUrlCredentialsInText(once)).toBe(once);
+    }
+  });
+
+  it("hides every credential beside drive paths and stays a fixed point, on seeded tokens", () => {
+    // Drive paths, credential URLs and public words in any order and separation, bare, in a JSON document or after an option.
+    let seed = 1847;
+    const random = () => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed / 2_147_483_648;
+    };
+    const pick = <T,>(values: readonly T[]): T => values[Math.floor(random() * values.length)]!;
+    const drives = ["C:\\work\\", "c:/w/", "D:\\\\x\\\\", "e:\\a b\\"];
+    const credentials = ["https://u:SECRET@h.invalid/x", "ssh://SECRET@h", "c://u:SECRET@h", "u:SECRET@h", "https:SECRET@h", "git+https://SECRET@h/x"];
+    const publics = ["@scope/pkg", "x@y", "%40scope", "09:30", "two words"];
+    for (let index = 0; index < 2_000; index += 1) {
+      const parts = Array.from({ length: 1 + Math.floor(random() * 3) }, () => pick([pick(drives) + pick(publics), pick(credentials), pick(publics)]));
+      const token = parts.join(pick(["", " ", "\\", "/", ","]));
+      const wrapped = pick([token, JSON.stringify([token]), `--p=${token}`]);
+      const redacted = redactUrlCredentialsInToken(wrapped);
+      expect(redactUrlCredentialsInToken(redacted), wrapped).toBe(redacted);
+      if (wrapped.includes("SECRET")) {
+        // Every credential part is a URL a parser reads userinfo from, so its secret never survives.
+        expect(redacted, wrapped).not.toContain("SECRET");
+      }
+    }
+  });
+});

@@ -28083,6 +28083,40 @@
     },
     {
       "aliases": [],
+      "canonical_code": "schema_field_unchecked_items",
+      "class": "conflict",
+      "code": "schema_field_unchecked_items",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 4,
+      "meaning": "Schema field unchecked items condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/schema/stored-item-refusals.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
+      "canonical_code": "schema_field_unreadable_items",
+      "class": "conflict",
+      "code": "schema_field_unreadable_items",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 4,
+      "meaning": "Schema field unreadable items condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/schema/stored-item-refusals.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
       "canonical_code": "schema_migration_input_required",
       "class": "usage",
       "code": "schema_migration_input_required",
