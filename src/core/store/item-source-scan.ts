@@ -6,6 +6,7 @@
  * before it is stored.
  */
 import { isUtf8 } from "node:buffer";
+import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { getActiveExtensionRegistrations } from "../extensions/index.js";
@@ -86,23 +87,27 @@ export async function compareItemSourceFiles(
   );
   const readers = { today: itemReader(current, extensionFieldNames), proposed: itemReader(proposed, extensionFieldNames) };
   const result: ItemSourceComparison = { unreadable_folders: [], unchecked_files: [], stranded: [] };
-  for (const folder of typeFolders(pmRoot, typeToFolder)) {
-    let files: string[];
+  for (const folder of await typeFolders(pmRoot, typeToFolder)) {
+    let entries: Dirent[];
     try {
-      files = await fs.readdir(path.join(pmRoot, folder));
+      entries = await fs.readdir(path.join(pmRoot, folder), { withFileTypes: true });
     } catch (error: unknown) {
       // A type without items has no folder. Any other failure hides items.
       if (!isFileMissingError(error)) result.unreadable_folders.push(folder);
       continue;
     }
-    const itemFiles = files
+    // A directory named like an item file is no item, even one that cannot be opened: a nested type folder
+    // is judged as its own folder (Codex review rounds 26 and 27 on PR #1848).
+    const itemFiles = entries
+      .filter((entry) => !entry.isDirectory())
+      .map((entry) => entry.name)
       .filter((file) =>
         ITEM_FILE_EXTENSIONS.some((ext) => file.toLowerCase().endsWith(ext)),
       )
       .sort();
     for (const file of itemFiles) {
       const text = await readSourceText(path.join(pmRoot, folder, file));
-      // A directory named like an item file is no item: a nested type folder is judged as its own folder.
+      // A link to a directory is listed as a link: reading it tells.
       if (text !== DIRECTORY) judgeSource(result, readers, `${folder}/${file}`, text);
     }
   }
@@ -132,15 +137,27 @@ function judgeSource(
 
 /**
  * The type folders below the tracker root, each listed once: two spellings of
- * one folder (`tasks/` or `./tasks` beside `tasks`) would judge, and count, its
- * files twice (Codex review round 26 on PR #1848). Each is named by its path
- * from the root, with forward slashes, in name order.
+ * one folder (`tasks/` or `./tasks` beside `tasks`, or a link to it) would
+ * judge, and count, its files twice (Codex review rounds 26 and 27 on PR
+ * #1848). Each is named by its path from the root, with forward slashes (`.`
+ * for the root itself), and the first name in name order speaks for a folder
+ * that two names reach.
  */
-function typeFolders(pmRoot: string, typeToFolder: Record<string, string>): string[] {
-  const named = Object.values(typeToFolder).map((folder) =>
-    path.relative(pmRoot, path.resolve(pmRoot, folder)).split(path.sep).join("/"),
+async function typeFolders(pmRoot: string, typeToFolder: Record<string, string>): Promise<string[]> {
+  const named = Object.values(typeToFolder).map(
+    (folder) => path.relative(pmRoot, path.resolve(pmRoot, folder)).split(path.sep).join("/") || ".",
   );
-  return [...new Set(named)].sort();
+  const reached = new Set<string>();
+  const folders: string[] = [];
+  for (const folder of [...new Set(named)].sort()) {
+    const directory = path.join(pmRoot, folder);
+    // A folder that cannot be resolved is listed by its name, and the listing reports why it was not read.
+    const identity = await fs.realpath(directory).catch(() => directory);
+    if (reached.has(identity)) continue;
+    reached.add(identity);
+    folders.push(folder);
+  }
+  return folders;
 }
 
 /** What {@link readSourceText} returns for a directory, which is no item file. */

@@ -1,4 +1,4 @@
-import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { compareItemSourceFiles } from "../../../../src/core/store/item-source-scan.js";
@@ -85,6 +85,48 @@ describe("item source scan (pm-23lmm5)", () => {
       });
     });
   }, 60_000);
+
+  it("names a root-level type folder '.', never an absolute path (Codex review round 27 on PR #1848)", async () => {
+    await withTempPmPath(async (context) => {
+      const { schema } = await readSettings(context.pmPath);
+      await writeFile(path.join(context.pmPath, "pm-broken.toon"), "id: pm-broken\ntitle: [unterminated\n", "utf8");
+      const scan = await compareItemSourceFiles(context.pmPath, { Root: "./" }, schema, schema);
+      expect(scan.unchecked_files).toEqual(["./pm-broken.toon"]);
+    });
+  }, 60_000);
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "lists a folder two names reach once, and passes over a directory it cannot open (Codex review round 27 on PR #1848)",
+    async () => {
+      await withTempPmPath(async (context) => {
+        expect(context.runCli(["create", "--title", "one", "--type", "Task", "--description", "probe"]).code).toBe(0);
+        const { schema } = await readSettings(context.pmPath);
+        const requiring = {
+          ...schema,
+          fields: [...schema.fields, { key: "owner_team", type: "string" as const, commands: ["create" as const], required: true }],
+        };
+        const [task] = await readdir(path.join(context.pmPath, "tasks"));
+        await symlink(path.join(context.pmPath, "tasks"), path.join(context.pmPath, "alias"), "dir");
+        const sealed = path.join(context.pmPath, "tasks", "sealed.toon");
+        await mkdir(sealed);
+        // A link named like an item file that leads to a directory is no item either.
+        await mkdir(path.join(context.pmPath, "elsewhere"));
+        await symlink(path.join(context.pmPath, "elsewhere"), path.join(context.pmPath, "tasks", "pointer.toon"), "dir");
+        await chmod(sealed, 0o000);
+        try {
+          // The link sorts first, so it names the folder; the sealed directory is a folder that cannot be listed.
+          expect(await compareItemSourceFiles(context.pmPath, { Task: "tasks", Alias: "alias", Sealed: "tasks/sealed.toon" }, schema, requiring)).toEqual({
+            unreadable_folders: ["tasks/sealed.toon"],
+            unchecked_files: [],
+            stranded: [{ path: `alias/${task}`, reason: "missing required schema field: owner_team" }],
+          });
+        } finally {
+          await chmod(sealed, 0o755);
+        }
+      });
+    },
+    60_000,
+  );
 
   it("reads the files and writes nothing", async () => {
     await withTempPmPath(async (context) => {
