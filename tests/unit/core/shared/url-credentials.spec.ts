@@ -1605,23 +1605,20 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
     expect(redactUrlCredentialsInText('{"note":"See https://example.org","files":"[Docs]/@pkg"} README logo@2x.png')).toBe(
       '{"note":"See https://[redacted]@pkg"} README logo@2x.png',
     );
-    // An argument that spells the placeholder still registers its whole unread span, never a short fragment.
+    // An argument that spells the placeholder registers its whole unread span, never a short fragment.
     expect(runWithUrlCredentialInvocation(['["[redacted] Build: 5 @ 10"]'], () => redactUrlCredentialsInText("Found 5 files."))).toBe("Found 5 files.");
     // The whole process, fragment rounds included, is admitted against the word reading's (Codex review round 20).
     expect(runWithUrlCredentialInvocation(["Example: icon@2x.png @dev"], () => redactUrlCredentialsInText('["/bin:/lib","tag: @org src","@docs public","icon@2x.png"]'))).toBe(
       '["/bin:/[redacted]@org src","@docs public","[redacted]"]',
     );
-    // A placeholder after a document's leading blank is no opener either.
-    expect(runWithUrlCredentialInvocation(["Note: ΚΟΣΜΟΣ @design"], () => redactUrlCredentialsInText('["\\tΚΟΣΜΟΣapp/assets/logo@2x.png"]'))).toBe(
-      '["\\t[redacted]app/assets/logo@2x.png"]',
-    );
     // A surrogate pair written as two escapes is removed whole, so the document still decodes to well-formed text.
     const paired = runWithUrlCredentialInvocation(["Note: ΚΟΣΜΟΣ\\utils @design"], () => redactUrlCredentialsInText('["κοσμοσ\\ud83d\\ude00.png"]'));
     expect(paired).toBe('["[redacted].png"]');
     expect((JSON.parse(paired) as string[]).every((value) => value.isWellFormed())).toBe(true);
-    // A placeholder an earlier step wrote opens no nested document, so the text after it is read as any other.
-    expect(runWithUrlCredentialInvocation(["Note: ΚΟΣΜΟΣ @design"], () => redactUrlCredentialsInText('["ΚΟΣΜΟΣapp/assets/logo@2x.png"]'))).toBe(
-      '["[redacted]app/assets/logo@2x.png"]',
+    // A placeholder opens an unread document as any bracket does, whoever wrote it: an input that spells one keeps
+    // the reading 2026.12.11 gave it, so no later join reads on past it (Codex review round 21).
+    expect(redactUrlCredentialsInText('["[redacted]=file:/@app:42"] README.md ["[icons]/logo@2x.png"]')).toBe(
+      '["[redacted]@app:42"] README.md ["[redacted]@2x.png"]',
     );
     // A scheme-relative credential at a string's start is still removed, while the member after it is no longer taken.
     expect(redactUrlCredentialsInText('{"k":"//SECRET@h/x two","n":"@scope/pkg"}')).toBe('{"k":"//[redacted]@h/x two","n":"@scope/pkg"}');

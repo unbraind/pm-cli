@@ -579,13 +579,10 @@ function joinSpans(spans: readonly CredentialSpan[]): CredentialSpan[] {
  * register for a bare token before a host port.
  */
 function nestedStringSpans(text: string, valueStart: number, registering: boolean): CredentialSpan[] {
-  // A placeholder an earlier step wrote is no JSON value, so in redaction the text after it is read as any other
-  // string is. Registration never meets one an earlier step wrote: an argument that spells it registers the
-  // whole unread span as before, so no shorter fragment of it reaches other text (Codex review round 19).
-  const value = text.slice(valueStart);
-  if (JSON_DOCUMENT_OPENER.test(value) && (registering || !value.replace(/^[ \t\n\r]*/u, "").startsWith(URL_CREDENTIAL_PLACEHOLDER))) {
-    return unreadDocumentSpans(text, valueStart);
-  }
+  // A placeholder opens an unread document here as any bracket does: this reading cannot tell one an earlier
+  // step wrote from the same text in the input, and keeping the text after either let a later join read on
+  // (Codex review rounds 18 to 21 on PR #1848; the post-removal case is pm-diqpnn's).
+  if (JSON_DOCUMENT_OPENER.test(text.slice(valueStart))) return unreadDocumentSpans(text, valueStart);
   if (!AT_OR_ENCODED_AT.test(text)) return [];
   const spans = joinSpans([...wholeTokenSpans(text), ...authoritySpans(text)]);
   // Redaction needs where the spans lie; only the registry needs every spelling of their secrets.
