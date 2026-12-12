@@ -12,7 +12,15 @@ import path from "node:path";
 import { quoteCommandArg } from "../../core/shared/command-line.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
+import { redactUrlCredentialsInText } from "../../core/shared/url-credentials.js";
 import type { ItemSourceReadFailure } from "../../core/store/item-source-scan.js";
+
+/**
+ * The codes of these refusals. Their messages quote stored values and
+ * definitions, so a flag spelled there is data: the CLI infers no missing or
+ * rejected flag from them.
+ */
+export const STORED_ITEM_REFUSAL_CODES: ReadonlySet<string> = new Set(["schema_field_unreadable_items", "schema_field_unchecked_items"]);
 
 /** Entries named in a refusal's message and sampled in its details. */
 const MAX_REPORTED_ENTRIES = 5;
@@ -52,9 +60,13 @@ function jsonBodyLength(text: string): number {
   return JSON.stringify(text).length - 2;
 }
 
-/** {@link wellFormedText}, whole or cut with an ellipsis past the ceiling, by whole code points. */
+/**
+ * {@link wellFormedText}, whole or cut with an ellipsis past the ceiling, by
+ * whole code points. URL userinfo is removed first: a cut can drop the at sign
+ * that marks it, and no later reader would recognize the rest as a credential.
+ */
 function sampledText(text: string): string {
-  const wellFormed = wellFormedText(text);
+  const wellFormed = wellFormedText(redactUrlCredentialsInText(text));
   if (jsonBodyLength(wellFormed) <= MAX_SAMPLED_TEXT_LENGTH) return wellFormed;
   let cut = "";
   let length = 1; // the ellipsis
@@ -63,6 +75,10 @@ function sampledText(text: string): string {
     if (length > MAX_SAMPLED_TEXT_LENGTH) break;
     cut += point;
   }
+  // A word cut short can read as a URL credential the whole word was not (`{"pkg":"@org/pa`), so one that
+  // holds an at sign or an escape is dropped; the message keeps it whole.
+  const partial = /\S+$/u.exec(cut)?.[0] ?? "";
+  if (/[@%\\]/u.test(partial)) cut = cut.slice(0, cut.length - partial.length);
   return `${cut}…`;
 }
 

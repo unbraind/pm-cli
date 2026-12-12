@@ -1518,8 +1518,33 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
       });
     // A placeholder the URL rule inserts completes a fragment beside it.
     expect(settled(["Note: paths: file=C and D:/[redacted] @dev"], "file=C:/work/@scope")).not.toContain("file");
-    // A chain where each placeholder completes the next match settles in one call, past any fixed round count.
-    expect(settled(["See: -[redaction] banner @dev"], `C:/${"-".repeat(40)}banner@2x.png`)).toBe(`C:/${"[redacted]".repeat(41)}@2x.png`);
+  });
+
+  it("bounds a chain of placeholder-completed matches, so a call stays linear and a later call only removes more (CodeRabbit and Greptile on PR #1848)", () => {
+    runWithUrlCredentialInvocation(["See: -[redaction] banner @dev"], () => {
+      const once = redactUrlCredentialsInText(`C:/${"-".repeat(20000)}banner@2x.png`);
+      // Each round takes one more hyphen; the rounds are bounded, so nearly all of them stay.
+      expect(once).not.toContain("banner");
+      expect(once.match(/-/gu)!.length).toBeGreaterThan(19900);
+      const twice = redactUrlCredentialsInText(once);
+      expect(twice).not.toContain("banner");
+      expect(twice.match(/-/gu)!.length).toBeLessThanOrEqual(once.match(/-/gu)!.length);
+    });
+  });
+
+  it("keeps a JSON document's quotes and escapes, so a match never joins its members (Codex review round 10 on PR #1848)", () => {
+    runWithUrlCredentialInvocation(['Note: path: "C:/work" @dev'], () => {
+      const once = redactUrlCredentialsInText('{"p":"C:/work/@a","file":"docs/setup.md","pkg":"@b"}');
+      expect(JSON.parse(once)).toMatchObject({ file: "docs/setup.md", pkg: "@b" });
+      expect(once).not.toContain("C:/work");
+      expect(redactUrlCredentialsInText(once)).toBe(once);
+    });
+    // An escape sequence is replaced whole: no lone backslash is left to escape what follows it.
+    runWithUrlCredentialInvocation([String.raw`Note: x"secretword @dev`], () => {
+      const once = redactUrlCredentialsInText(JSON.stringify({ p: 'x"secretword', q: "public\nline" }));
+      expect(JSON.parse(once)).toMatchObject({ q: "public\nline" });
+      expect(once).not.toContain("secretword");
+    });
   });
 
   it("keeps a drive path whose slash pair follows its last at sign (Codex review on PR #1848)", () => {

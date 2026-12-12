@@ -717,6 +717,15 @@ const REDACTION_PASSES = 4;
 const TEXT_REDACTION_PASSES = 16;
 
 /**
+ * Most rounds of fragment removal and the URL rule that free text with a
+ * carried invocation is given to settle ({@link redactUrlCredentialsInText}).
+ * Every input of the differential settles within two; the bound keeps the
+ * cost linear in the text where a chain of placeholder-completed matches
+ * would otherwise take a round per character.
+ */
+const SETTLE_ROUNDS = 4;
+
+/**
  * Remove every span of one token that could be URL userinfo. Any URL a parser
  * accepts has a `:` after its scheme, and userinfo always ends at an `@`, so
  * a URL's userinfo lies inside the span between its first `:` and its last
@@ -1031,6 +1040,28 @@ function coverShortSpellings(lowered: string, covered: Uint8Array, length: numbe
   return found;
 }
 
+/**
+ * Keep what a JSON reader parses by: an escape sequence (`\"`, `\\`, `\u0040`)
+ * is replaced whole or not at all, and a quote that no backslash escapes is
+ * never replaced. A match that took a string's opening quote joined the
+ * document's members, and the next URL pass then read the damaged document as
+ * one word and removed public text (Codex review round 10 on PR #1848). Both
+ * rules only widen a run or keep one quote, so no more of a secret shows than
+ * that quote.
+ */
+function keepJsonStructure(text: string, covered: Uint8Array): void {
+  for (let index = 0; index < text.length; ) {
+    if (text[index] === "\\") {
+      const end = Math.min(text.length, index + (text[index + 1] === "u" ? 6 : 2));
+      if (covered.subarray(index, end).includes(1)) covered.fill(1, index, end);
+      index = end;
+    } else {
+      if (text[index] === '"') covered[index] = 0;
+      index += 1;
+    }
+  }
+}
+
 /** Whether a UTF-16 unit is the high or the low half of a surrogate pair. */
 function isSurrogateHalf(unit: number, high: boolean): boolean {
   return high ? unit >= 0xd800 && unit <= 0xdbff : unit >= 0xdc00 && unit <= 0xdfff;
@@ -1059,6 +1090,7 @@ function removeRegisteredFragments(text: string, invocation: InvocationCredentia
     if (coverShortSpellings(lowered, covered, length, spellings)) found = true;
   }
   if (!found) return text;
+  keepJsonStructure(text, covered);
   for (let at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER); at >= 0; at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER, at + 1)) {
     covered.fill(0, at, at + URL_CREDENTIAL_PLACEHOLDER.length);
   }
@@ -1506,12 +1538,11 @@ export function redactUrlCredentialsInText(text: string): string {
   // Fragment removal then scrubs split echoes, and a second URL pass judges what that removal exposed.
   const urlRedacted = redactUrlUserinfoInText(text);
   if (!invocation.carried) return urlRedacted;
-  // A placeholder either step inserts can complete a match for the other, so the two repeat until the
-  // text no longer changes, and a second call changes nothing. Each changing round either removes a
-  // character outside every placeholder or merges placeholders (neither step replaces a placeholder's
-  // own characters), so at most twice the text's length of rounds can change it.
+  // A placeholder either step inserts can complete a match for the other, so the two repeat while the
+  // text changes, at most SETTLE_ROUNDS times, so a call stays linear in the text. Only a secret that
+  // spells part of the placeholder chains past that bound, and then a later call removes more, never less.
   let current = urlRedacted;
-  for (let round = 0, rounds = 2 * urlRedacted.length + 2; round < rounds; round += 1) {
+  for (let round = 0; round < SETTLE_ROUNDS; round += 1) {
     const next = redactUrlUserinfoInText(removeRegisteredFragments(current, invocation));
     if (next === current) break;
     current = next;

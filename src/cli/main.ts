@@ -8,6 +8,7 @@ import { Command,CommanderError } from "commander";
 import { PM_COMMAND_ALIAS_CONTRACTS,findPmNamespacedCommand,resolvePmCommandOperation } from "../sdk/cli-contracts/command-aliases.js";
 import { STATIC_INVENTORY_COMMAND_PATHS } from "../sdk/cli-contracts/flag-contracts.js";
 import { createPmCliProgram } from "../sdk/cli-program.js";
+import { STORED_ITEM_REFUSAL_CODES } from "../sdk/schema/stored-item-refusals.js";
 import { runWithDiscoveredContextIntentContracts } from "../sdk/context-intent-runtime.js";
 import { createExtensionCommandError,describeUnknownError,isCommanderError,normalizeThrownExitCode,readThrownExitCode,wrapThrownErrorForSentry } from "../sdk/error-runtime.js";
 import { createExtensionCommandSdk } from "../sdk/extension-command-context.js";
@@ -325,9 +326,6 @@ function inferMissingFieldsFromErrorMessage(message: string): string[] | undefin
   /* c8 ignore next */
   return normalized.length > 0 ? normalized : undefined;
 }
-
-/** Field-registration refusals that name stored data in their message and own their next steps (GH-1846). */
-const STORED_ITEM_REFUSAL_CODES: ReadonlySet<string> = new Set(["schema_field_unreadable_items", "schema_field_unchecked_items"]);
 
 function inferMissingFieldsForRecovery(rawMessage: string, invocationArgv: string[], existingRecovery: PmCliErrorRecoveryPayload | undefined, code: string | undefined, reason: string | undefined): string[] | undefined {
   // The close-fields, annotation-option and strict-create-clear repairs own their retries, including one they withheld:

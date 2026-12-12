@@ -16,6 +16,7 @@ import {
   type PmCliErrorRecoveryPayload,
 } from "../sdk/runtime-primitives.js";
 import { resolveRecoveryCommandName } from "../sdk/agent/command-recovery.js";
+import { STORED_ITEM_REFUSAL_CODES } from "../sdk/schema/stored-item-refusals.js";
 import {
   estimatePmOutputTokens,
   isGenericRefusalRequired,
@@ -1077,10 +1078,12 @@ function attachStructuredGuidanceDetails<
 
 /** Prefer the producer flag, then an explicitly mentioned supplied flag; unrelated arguments cannot own a refusal. */
 function resolveRefusalCandidateFlag(
-  message: Pick<GuidanceMessage, "flag" | "title" | "happened">,
+  message: Pick<GuidanceMessage, "code" | "flag" | "title" | "happened">,
   normalizedArgs: readonly string[],
 ): string | undefined {
   if (message.flag) return message.flag;
+  // A refusal that quotes stored data spells flags as data, never as the invocation's own (GH-1846).
+  if (STORED_ITEM_REFUSAL_CODES.has(message.code)) return undefined;
   /** Admit a mentioned flag only when the invocation supplies it and it is not a presentation control. */
   const isAdmissibleCandidate = (flag: string): boolean => {
     const canonicalFlag = flag.split("=", 1)[0];

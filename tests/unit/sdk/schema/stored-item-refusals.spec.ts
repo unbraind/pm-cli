@@ -131,6 +131,17 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     // The message keeps the path as it is, as it always did; the text fields carry the well-formed copy.
     expect(uncheckedError.message).toContain(longFolder);
     expect(uncheckedError.context.required?.isWellFormed()).toBe(true);
+    // URL userinfo is removed before the cut, which could drop the at sign that marks it (CodeRabbit on PR #1848).
+    const credential = `https://u:${"p".repeat(300)}@example.test`;
+    const credentialReason = (thrown(() => refuseUnreadableStoredItems("reviews", [{ path: "tasks/pm-1.toon", reason: `reviews.${credential} is not allowed` }])).context.details as { sample: Array<{ reason: string }> }).sample[0]!.reason;
+    expect(credentialReason).not.toContain("ppppp");
+    expect(credentialReason).toContain("[redacted]@example.test");
+    // A word cut short that holds an at sign is dropped, so no reader takes it for a credential (Codex round 10).
+    const jsonWord = (thrown(() => refuseUnreadableStoredItems("mode", [{ path: "tasks/pm-1.toon", reason: `mode.${"A".repeat(215)} {"pkg":"@org/package-name"} is not allowed` }])).context.details as { sample: Array<{ reason: string }> }).sample[0]!.reason;
+    expect(jsonWord).toBe(`mode.${"A".repeat(215)} …`);
+    // A cut that ends on a blank keeps every whole word before it.
+    const blankCut = (thrown(() => refuseUnreadableStoredItems("mode", [{ path: "tasks/pm-1.toon", reason: `${"A".repeat(238)} ${"B".repeat(50)}` }])).context.details as { sample: Array<{ reason: string }> }).sample[0]!.reason;
+    expect(blankCut).toBe(`${"A".repeat(238)} …`);
     // A control character counts as its JSON escape, so the cut bounds what the text costs to send (Codex round 8).
     const controlled = thrown(() => refuseUncheckedStoredItems("reviews", [], [`tasks/0${"\u0001".repeat(205)}.toon`])).context.required ?? "";
     const controlledName = controlled.slice(0, controlled.indexOf("…") + 1);
@@ -214,6 +225,11 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
       expect(uncheckedEnvelope.code).toBe("schema_field_unchecked_items");
       expect(uncheckedEnvelope.details).toEqual({ field: "reviews", total: 1, sample: [{ path: "tasks/pm-broken.toon", kind: "file" }], truncated: false });
       // The stored file refused the registration, so no valid flag of it is blamed (Codex review round 9 on PR #1848).
+      // An enum literal cut short in the title (--type-check) was read as the supplied --type (Codex round 10).
+      const titled = runCli(["schema", "add-field", "alias", "--type", "string", "--definition", JSON.stringify({ enum: ["--type-check"] }), "--json"]);
+      const titledEnvelope = JSON.parse(titled.stdout.trim() === "" ? titled.stderr : titled.stdout) as Record<string, unknown>;
+      expect((titledEnvelope.refusal as { surface?: string; rejected_value?: string }).surface).not.toBe("--type");
+      expect(titledEnvelope.refusal).not.toHaveProperty("rejected_value");
       // A key that names one of add-field's own options (alias) was read as that flag.
       const aliased = runCli(["schema", "add-field", "alias", "--type", "string", "--alias", "points", "--json"]);
       const aliasedEnvelope = JSON.parse(aliased.stdout.trim() === "" ? aliased.stderr : aliased.stdout) as Record<string, unknown>;
