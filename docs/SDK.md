@@ -1715,13 +1715,17 @@ not be read, so their stored values were not checked. Both carry
 
 The message is unchanged and still names the first five as they are, and
 `required` and the first next step name the same five, each cut to 240
-characters, and count the rest. The CLI's `--json` error output
+characters, and count the rest. They name fewer when the URL rule would read
+across two cut names, and "the N listed in the message" when no name can
+stand there, so each such sentence is one the rule keeps unchanged. The CLI's `--json` error output
 carries the same `code` and `details`, under a fixed title that it keeps even
 where an argument repeats it, and infers no
 missing or rejected flag from these messages, since a flag spelled there
 belongs to a stored value or a definition (`STORED_ITEM_REFUSAL_CODES`). Where the CLI removes an invocation's
 URL credentials from the output, each removed run becomes `[redacted]`, so a
-redacted value can pass these bounds; the detail names and a `kind` of `file`
+redacted value can pass these bounds. A stored path that itself reads as a URL
+credential is masked in `details` without the credential-restoration step when
+the invocation carries no credentials; the detail names and a `kind` of `file`
 or `folder` are constants it keeps, under these two codes only
 (`PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE`,
 `PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE`). As for every refusal, the

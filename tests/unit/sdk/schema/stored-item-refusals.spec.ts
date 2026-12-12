@@ -157,7 +157,17 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
         expect(runWithUrlCredentialInvocation([], () => redactUrlCredentialsInText(reason))).toBe(reason);
       }
     }
-    // A cut that ends on a blank keeps every whole word before it.
+    // The sentences that name entries are fixed points of the URL rule too: a cut name that lost its closing
+    // bracket is not joined to a later name holding an at sign (Codex review round 13).
+    const joined = thrown(() => refuseUncheckedStoredItems("reviews", [], [`tasks/<ref:\\v1:${"a".repeat(230)}>.md`, "tasks/logo@2x.md"])).context;
+    for (const sentence of [joined.required ?? "", joined.nextSteps?.[0] ?? ""]) {
+      expect(runWithUrlCredentialInvocation([], () => redactUrlCredentialsInText(sentence))).toBe(sentence);
+    }
+    expect(joined.required).toMatch(/ and 1 more must be readable/u);
+    // Where even one name cannot stand in a sentence, the sentences count the entries the message lists.
+    const counted = thrown(() => refuseUnreadableStoredItems("b@h", [{ path: "tasks/ref:\\v1:a.toon", reason: "b@h is not allowed" }])).context;
+    expect(counted.required).toBe('the 1 listed in the message must still be read once "b@h" is registered as defined.');
+    expect(counted.nextSteps?.[0]).toBe('Change or set the stored "b@h" value of the 1 listed in the message, then retry the same registration.');
     const blankCut = (thrown(() => refuseUnreadableStoredItems("mode", [{ path: "tasks/pm-1.toon", reason: `${"A".repeat(238)} ${"B".repeat(50)}` }])).context.details as { sample: Array<{ reason: string }> }).sample[0]!.reason;
     expect(blankCut).toBe(`${"A".repeat(238)} …`);
     // A control character counts as its JSON escape, so the cut bounds what the text costs to send (Codex round 8).

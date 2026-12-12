@@ -75,6 +75,12 @@ interface RedactionPass {
   copies: Map<object, RedactedCopy[]>;
   changed: boolean;
   /**
+   * Whether anything outside the producer's `details` changed. A change
+   * confined to that stored evidence alters no command, so with no
+   * credential in the invocation nothing needs restoring.
+   */
+  changedOutsideDetails: boolean;
+  /**
    * Host constants of the guidance being redacted, left intact: this module's
    * own credential steps, never repeated, and the code's fixed title.
    */
@@ -198,11 +204,14 @@ function redactKey(key: string, copy: Record<string, unknown>, pass: RedactionPa
   return candidate;
 }
 
-function redactString(value: string, pass: RedactionPass, tokenField: boolean): string {
+function redactString(value: string, pass: RedactionPass, tokenField: boolean, position: Position): string {
   // A whole argv token loses its userinfo even when it contains whitespace; the
   // fragment rule then also catches a token a producer cut before its `@`.
   const redacted = redactUrlCredentialsInText(tokenField ? redactUrlCredentialsInToken(value) : value);
-  if (redacted !== value) pass.changed = true;
+  if (redacted !== value) {
+    pass.changed = true;
+    if (position !== "producer") pass.changedOutsideDetails = true;
+  }
   return redacted;
 }
 
@@ -217,7 +226,7 @@ function isVerbatimSchemaEntry(position: Position, key: string, entry: unknown):
 
 function redactValue(value: unknown, pass: RedactionPass, tokenField: boolean, position: Position, contract?: DetailContract): unknown {
   // The credential steps are this module's own text; redacting them again would garble and duplicate them.
-  if (typeof value === "string") return pass.ownTexts.has(value) ? value : redactString(value, pass, tokenField);
+  if (typeof value === "string") return pass.ownTexts.has(value) ? value : redactString(value, pass, tokenField, position);
   if (typeof value !== "object" || value === null) return value;
   return redactObject(value, pass, { tokenField, position, contract });
 }
@@ -282,9 +291,13 @@ export function redactGuidanceCredentials<
   const ownSteps = new Set([RESTORE_CREDENTIALS_STEP, leadingStep]);
   const fixedTitle = FIXED_REFUSAL_TITLES.get(guidance.code ?? "");
   const ownTexts = new Set(fixedTitle === undefined ? ownSteps : [...ownSteps, fixedTitle]);
-  const pass: RedactionPass = { copies: new Map(), changed: false, ownTexts, root: rootContractFor(guidance.code) };
+  const pass: RedactionPass = { copies: new Map(), changed: false, changedOutsideDetails: false, ownTexts, root: rootContractFor(guidance.code) };
   const safe = redactValue(guidance, pass, false, "schema") as T;
-  if (!pass.changed && !invocationCarriesUrlCredentials()) return guidance;
+  const carried = invocationCarriesUrlCredentials();
+  if (!pass.changed && !carried) return guidance;
+  // Only stored evidence under `details` changed (a stored path that reads as a URL credential) and the
+  // invocation carries none: the retry runs the same command and nothing needs restoring.
+  if (!pass.changedOutsideDetails && !carried) return safe;
   if (safe.recovery) safe.recovery = { ...safe.recovery, suggested_retry: undefined, suggested_retry_args: undefined };
   // First, so a bounded rendering that drops trailing steps keeps it.
   const steps = (safe.nextSteps ?? []).filter((step) => !ownSteps.has(step));

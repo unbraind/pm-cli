@@ -244,6 +244,14 @@ describe("refusal credential redaction (pm-nhauur)", () => {
     });
   });
 
+  it("masks stored evidence under details without a credential step when the invocation carries none (Codex review round 13 on PR #1848)", () => {
+    const guidance = { code: "schema_field_unchecked_items", nextSteps: ["Repair it."], recovery: { suggested_retry: "pm schema add-field reviews" }, details: { sample: [{ path: "tasks/https://u:p@h.example/x.md", kind: "file" }] } };
+    const safe = redactGuidanceCredentials(guidance);
+    expect(safe.details.sample[0]!.path).not.toContain("u:p");
+    expect(safe.nextSteps).toEqual(["Repair it."]);
+    expect(safe.recovery.suggested_retry).toBe("pm schema add-field reviews");
+  });
+
   it("redacts an object reached twice by the rules of each place it is read from", () => {
     const blockedCode = ["mutation_secret_guard", "blocked"].join("_");
     const guard = { finding_count: 1, findings: [{ rule: "npm_auth_token_assignment", location: "$[key 2]" }], findings_omitted: 0 };

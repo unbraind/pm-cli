@@ -1629,6 +1629,31 @@ export function redactUrlCredentialsInText(text: string): string {
 }
 
 /**
+ * Apply the token rule to each word of free text: each run of non-blanks,
+ * except that a JSON object or array holding a blank, standing as a word of
+ * its own, is one word, as an argument holding it is. Split at its blank, its
+ * first part is no document and was read as one conservative token, which
+ * took public members with a kept drive path such as `C:/Program Files/@x`
+ * (Codex review round 13 on PR #1848).
+ */
+function redactWords(text: string): string {
+  const documents = /\s/u.test(text) && /[[{]/u.test(text) ? jsonDocumentSpans(text).filter(([begin, end]) => isSpacedWordDocument(text, begin, end)) : [];
+  let redacted = "";
+  let cursor = 0;
+  for (const [begin, end] of documents) {
+    redacted += text.slice(cursor, begin).replaceAll(/\S+/gu, redactUrlCredentialsInToken) + redactUrlCredentialsInToken(text.slice(begin, end));
+    cursor = end;
+  }
+  return redacted + text.slice(cursor).replaceAll(/\S+/gu, redactUrlCredentialsInToken);
+}
+
+/** Whether `[begin, end)` is a JSON object or array that holds a blank and has a blank or an end of the text on each side. */
+function isSpacedWordDocument(text: string, begin: number, end: number): boolean {
+  const span = text.slice(begin, end);
+  return /^\s*[[{]/u.test(span) && /\s/u.test(span.trim()) && /^\s?$/u.test(text.charAt(begin - 1)) && /^\s?$/u.test(text.charAt(end));
+}
+
+/**
  * Apply the URL userinfo rules (spaced userinfo, then each word's token rule)
  * to free text, until the text no longer changes. One pass can leave a
  * userinfo for the next: a join that ends inside a word holding a later
@@ -1644,7 +1669,7 @@ function redactUrlUserinfoInText(text: string): string {
   if (!AT_OR_ENCODED_AT.test(text) && !text.includes(JSON_UNICODE_ESCAPE)) return text;
   let current = text;
   for (let pass = 0; pass < TEXT_REDACTION_PASSES; pass += 1) {
-    const next = redactSpacedUserinfo(current).replaceAll(/\S+/gu, redactUrlCredentialsInToken);
+    const next = redactWords(redactSpacedUserinfo(current));
     if (next === current) break;
     current = next;
   }

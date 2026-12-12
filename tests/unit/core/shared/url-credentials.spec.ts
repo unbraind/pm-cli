@@ -1411,10 +1411,13 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
     // 2026.12.11 left the second password visible after one call.
     const chained = '"ssh://u:a b%40h/x","ssh://u:a b%40h/x"';
     expect(redactUrlCredentialsInText(chained)).toBe('"ssh://[redacted]%40h/x"');
-    // A word redacted inside a joined JSON document changes what the next join reads; the first pass now settles it.
+    // A document holding a blank is one word, as an argument holding it is: each string is judged alone, so no
+    // join reads from one member's scheme to another member's at sign (Codex review round 13 on PR #1848).
     const document = JSON.stringify({ k: "x\tssh://deploy two words", n: "@scope/pkg" });
-    const once = redactUrlCredentialsInText(document);
-    expect(once).toBe('{"k":[redacted]@scope/pkg"}');
+    expect(redactUrlCredentialsInText(document)).toBe(document);
+    const spacedSecret = JSON.stringify({ k: "x\tssh://deploy two words@host/x", n: "@scope/pkg" });
+    const once = redactUrlCredentialsInText(spacedSecret);
+    expect(once).not.toContain("deploy");
     expect(redactUrlCredentialsInText(once)).toBe(once);
     // A chain of overlapping joins settles in one call however long it is (Codex review on PR #1848).
     for (const count of [16, 256]) {
@@ -1567,6 +1570,13 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
       expect(redactUrlCredentialsInText('{"n":12345678,"file":"README"}')).toBe('{"n":[redacted],"file":"README"}');
       expect(redactUrlCredentialsInText("Error: [12345678] rejected")).toBe("Error: [[redacted]] rejected");
     });
+    // A document holding a blank is one word for the token rule, as an argument holding it is, so a kept spaced
+    // drive path does not split it into a part that reads as one conservative token (Codex review round 13).
+    const spaced = '{"linux":"/bin:/usr/bin","pkg":"@org/pkg","win":".;C:/Program Files/@scope/pkg"}';
+    for (const text of [spaced, `Error: ${spaced} rejected`]) {
+      expect(redactUrlCredentialsInText(text)).toBe(text);
+    }
+    expect(redactUrlCredentialsInText('{"note":"see https://u:pass@h.example x"} done')).toBe('{"note":"see https://[redacted]@h.example x"} done');
     // Free text is no document, so a Windows path's backslash is matched as before (Codex review round 11).
     runWithUrlCredentialInvocation(["https://sample@example.invalid"], () => {
       expect(redactUrlCredentialsInText(String.raw`C:\ui: sample here`)).toBe(String.raw`C:\ui: [redacted] here`);

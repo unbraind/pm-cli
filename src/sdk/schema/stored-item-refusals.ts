@@ -31,11 +31,27 @@ const MAX_SAMPLED_TEXT_LENGTH = 240;
  */
 const MAX_DETAILS_BYTES = 2048;
 
-/** Name the first few of a list and count the rest. */
-function namedWithRest(entries: readonly string[]): string {
-  const shown = entries.slice(0, MAX_REPORTED_ENTRIES).join(", ");
-  const omitted = entries.length - MAX_REPORTED_ENTRIES;
+/** Name the first few of a list (`limit`, at most five) and count the rest. */
+function namedWithRest(entries: readonly string[], limit = MAX_REPORTED_ENTRIES): string {
+  const shown = entries.slice(0, limit).join(", ");
+  const omitted = entries.length - Math.min(limit, entries.length);
+  if (shown === "") return `the ${omitted} listed in the message`;
   return omitted > 0 ? `${shown} and ${omitted} more` : shown;
+}
+
+/**
+ * The names the guidance sentences carry: the first five cut samples, or
+ * fewer when the URL rule would read across two of them (a cut name that lost
+ * its closing bracket before a name holding `@`). Every sentence must be one
+ * the rule keeps as it is, so the CLI never reads joined names as a
+ * credential; the rule decides, as for each sample.
+ */
+function namedForGuidance(names: readonly string[], sentences: (named: string) => readonly string[]): string {
+  for (let limit = Math.min(names.length, MAX_REPORTED_ENTRIES); limit > 0; limit -= 1) {
+    const named = namedWithRest(names, limit);
+    if (sentences(named).every((sentence) => urlRuleAlone(sentence) === sentence)) return named;
+  }
+  return namedWithRest(names, 0);
 }
 
 /**
@@ -119,20 +135,22 @@ export function refuseUncheckedStoredItems(key: string, folders: readonly string
   // each path still names its entry; the message keeps the paths as they are, as it always did.
   const unread = [...folders.map((entry) => ({ path: wellFormedText(entry), kind: "folder" })), ...files.map((entry) => ({ path: wellFormedText(entry), kind: "file" }))];
   // The text fields cut each name like a sampled text, so the shortest rendering keeps the step whole.
-  const named = namedWithRest(unread.map((entry) => sampledText(entry.path)));
+  const sentences = (named: string) => [
+    `${named} must be readable, so each stored value can be judged before the field is registered.`,
+    `Repair or remove ${named} so the item reader reads them, then retry the same registration; pm validate reports most such files.`,
+  ];
+  const [required, step] = sentences(namedForGuidance(unread.map((entry) => sampledText(entry.path)), sentences));
   throw new PmCliError(
     `Field "${key}" was not registered: ${paths.length} item file(s) or folder(s) could not be read, so their stored values were not checked: ${namedWithRest(paths)}. Repair or remove them first, then register the field.`,
     EXIT_CODE.CONFLICT,
     {
       code: "schema_field_unchecked_items",
       // The entries lead, so the shortest rendering, which keeps a cut `required` and one step, still names them.
-      required: `${named} must be readable, so each stored value can be judged before the field is registered.`,
+      required,
       why: "An item file or folder the reader cannot read hides its stored values, so the registration cannot be judged against them.",
       examples: ["pm validate"],
-      nextSteps: [
-        // pm validate lists unreadable item files and items in a newer format, though not yet every refused file.
-        `Repair or remove ${named} so the item reader reads them, then retry the same registration; pm validate reports most such files.`,
-      ],
+      // pm validate lists unreadable item files and items in a newer format, though not yet every refused file.
+      nextSteps: [step!],
       details: boundedDetails(key, unread),
     },
   );
@@ -148,21 +166,26 @@ export function refuseUnreadableStoredItems(key: string, failures: readonly Item
     id: path.basename(entry.path, path.extname(entry.path)),
     reason: entry.reason.replace(/^metadata field "([^"]+)"/u, "$1"),
   }));
-  const named = namedWithRest(stranded.map((entry) => sampledText(entry.id)));
+  const sampledKey = sampledText(key);
+  const sentences = (named: string) => [
+    `${named} must still be read once "${sampledKey}" is registered as defined.`,
+    // pm get shows a value as the current definition reads it, which can differ from the stored text judged here.
+    `Change or set the stored "${sampledKey}" value of ${named}, then retry the same registration.`,
+  ];
+  const [required, step] = sentences(namedForGuidance(stranded.map((entry) => sampledText(entry.id)), sentences));
   throw new PmCliError(
     `Field "${key}" was not registered: as defined it would leave ${stranded.length} item(s) unreadable: ${namedWithRest(stranded.map((entry) => `${entry.id} (${entry.reason})`))}. Change or set those values first, then register the field.`,
     EXIT_CODE.CONFLICT,
     {
       code: "schema_field_unreadable_items",
-      required: `${named} must still be read once "${sampledText(key)}" is registered as defined.`,
+      required,
       why: "The item reader judges every stored value of a registered field, so an item it stops reading could not be repaired through update either.",
       // The key is in details.field: a top-level `field` reads as a CLI flag (Codex review round 9 on PR #1848).
       // pm schema show-field is no example: a first registration has no definition to show.
       examples: [`pm get ${quoteCommandArg(wellFormedText(stranded[0]!.id))}`],
       nextSteps: [
         // The key is cut like a sampled text, so the shortest rendering keeps this step whole.
-        // pm get shows a value as the current definition reads it, which can differ from the stored text judged here.
-        `Change or set the stored "${sampledText(key)}" value of ${named}, then retry the same registration.`,
+        step!,
         "Or register the field without the stricter rule first, set the values, then register the rule.",
       ],
       details: boundedDetails(
