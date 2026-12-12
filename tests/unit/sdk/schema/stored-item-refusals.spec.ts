@@ -166,8 +166,15 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     expect(joined.required).toMatch(/ and 1 more must be readable/u);
     // Where even one name cannot stand in a sentence, the sentences count the entries the message lists.
     const counted = thrown(() => refuseUnreadableStoredItems("b@h", [{ path: "tasks/ref:\\v1:a.toon", reason: "b@h is not allowed" }])).context;
-    expect(counted.required).toBe('the 1 listed in the message must still be read once "b@h" is registered as defined.');
-    expect(counted.nextSteps?.[0]).toBe('Change or set the stored "b@h" value of the 1 listed in the message, then retry the same registration.');
+    // Wording without the key comes before dropping a name, since the caller supplied the key (Codex review round 14).
+    expect(counted.required).toBe("ref:\\v1:a must still be read once the field is registered as defined.");
+    expect(counted.nextSteps?.[0]).toBe("Change or set the field's stored value of ref:\\v1:a, then retry the same registration.");
+    // A key that the URL rule changes on its own leaves the sentences without it.
+    const keyed = thrown(() => refuseUnreadableStoredItems('{"a":"@x"}', [{ path: "tasks/pm-1.toon", reason: "required" }])).context;
+    expect(keyed.required).toBe("pm-1 must still be read once the field is registered as defined.");
+    // An example the URL rule would change is no command to run, so none is offered (Codex review round 14).
+    expect(thrown(() => refuseUnreadableStoredItems("state", [{ path: "tasks/notes:team@v2.toon", reason: "plain" }])).context.examples).toEqual([]);
+    expect(thrown(() => refuseUnreadableStoredItems("state", [{ path: "tasks/pm-1.toon", reason: "plain" }])).context.examples).toEqual(["pm get pm-1"]);
     const blankCut = (thrown(() => refuseUnreadableStoredItems("mode", [{ path: "tasks/pm-1.toon", reason: `${"A".repeat(238)} ${"B".repeat(50)}` }])).context.details as { sample: Array<{ reason: string }> }).sample[0]!.reason;
     expect(blankCut).toBe(`${"A".repeat(238)} …`);
     // A control character counts as its JSON escape, so the cut bounds what the text costs to send (Codex round 8).

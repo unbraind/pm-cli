@@ -1577,6 +1577,27 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
       expect(redactUrlCredentialsInText(text)).toBe(text);
     }
     expect(redactUrlCredentialsInText('{"note":"see https://u:pass@h.example x"} done')).toBe('{"note":"see https://[redacted]@h.example x"} done');
+    // Each string is free text on its own: a clock's colon never pairs with a later at sign, a document after an
+    // inline option's = is read the same way, and spans that cannot be such a word spend no parse attempt (Codex
+    // review round 14 on PR #1848).
+    for (const text of [
+      '{"msg":"Built at 09:30 using C:/Program Files/node_modules/@scope/pkg"}',
+      '--gate-evidence={"env":"/bin:/lib","pkg":"@org","win":".;C:/My Files/@pkg"}',
+      `${"[] ".repeat(16)}{"env":"/bin:/lib","pkg":"@org","win":".;C:/My Files/@pkg"}`,
+    ]) {
+      expect(redactUrlCredentialsInText(text), text).toBe(text);
+    }
+    // A document glued to a prefix that is no inline option is read word by word, as 2026.12.11 reads it.
+    expect(redactUrlCredentialsInText('see:{"a":"x y","b":"@scope/pkg"}')).toBe('see:{"a":"x y","b":[redacted]@scope/pkg"}');
+    expect(redactUrlCredentialsInText('see {"a":"x y","b":"@scope/pkg"}')).toBe('see {"a":"x y","b":"@scope/pkg"}');
+    // A redacted word keeps the escapes around it, so the document still parses; an untouched string keeps its spelling.
+    const escaped = redactUrlCredentialsInText('{"a":"see https:\\/\\/u:p@h.example x","b":"\\u0041 b"}');
+    expect(JSON.parse(escaped)).toEqual({ a: "see https://[redacted]@h.example x", b: "A b" });
+    expect(escaped).toContain('"\\u0041 b"');
+    // A credential in a document nested in strings several levels deep is still removed.
+    let nested = '{"a":"https://u:p@h.example x"}';
+    for (let level = 0; level < 5; level += 1) nested = JSON.stringify({ n: `${nested} y` });
+    expect(redactUrlCredentialsInText(nested)).not.toContain("u:p");
     // Free text is no document, so a Windows path's backslash is matched as before (Codex review round 11).
     runWithUrlCredentialInvocation(["https://sample@example.invalid"], () => {
       expect(redactUrlCredentialsInText(String.raw`C:\ui: sample here`)).toBe(String.raw`C:\ui: [redacted] here`);

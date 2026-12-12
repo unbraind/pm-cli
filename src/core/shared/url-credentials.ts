@@ -1088,11 +1088,13 @@ function isJsonValue(text: string): boolean {
 /**
  * The parts of the text a JSON reader accepts: the whole text when it is one
  * value, else each outermost bracketed span that is one, the outermost first.
+ * `eligible` narrows the candidates before any is parsed.
  */
-function jsonDocumentSpans(text: string): Array<[number, number]> {
-  if (isJsonValue(text)) return [[0, text.length]];
+function jsonDocumentSpans(text: string, eligible: (begin: number, end: number) => boolean = () => true): Array<[number, number]> {
+  if (eligible(0, text.length) && isJsonValue(text)) return [[0, text.length]];
   // Each opening bracket starts at most one span, so ordering by start puts an outer span before those inside it.
-  const candidates = bracketedSpans(text).sort((left, right) => left[0] - right[0]);
+  // Only eligible spans spend the bounded parse attempts (Codex review round 14 on PR #1848).
+  const candidates = bracketedSpans(text).filter(([begin, end]) => eligible(begin, end)).sort((left, right) => left[0] - right[0]);
   const documents: Array<[number, number]> = [];
   let attempts = 0;
   for (const [begin, end] of candidates) {
@@ -1629,28 +1631,81 @@ export function redactUrlCredentialsInText(text: string): string {
 }
 
 /**
- * Apply the token rule to each word of free text: each run of non-blanks,
- * except that a JSON object or array holding a blank, standing as a word of
- * its own, is one word, as an argument holding it is. Split at its blank, its
- * first part is no document and was read as one conservative token, which
- * took public members with a kept drive path such as `C:/Program Files/@x`
- * (Codex review round 13 on PR #1848).
+ * Apply the token rule to each word of free text, one run of non-blanks at a
+ * time, as 2026.12.11 did. A JSON object or array that holds a blank and
+ * stands as a word of its own (or after an inline option's `=`) is the one
+ * exception: each of its strings is split at its own blanks, and each such
+ * word is read as a string of that document is, while the JSON between the
+ * strings is never read. Split at a blank across members, its first part was
+ * no document and read as one conservative token, which took public members
+ * with a kept drive path such as `C:/Program Files/@x`; read whole as one
+ * token, a clock's colon paired with a later at sign (Codex review rounds 13
+ * and 14 on PR #1848).
  */
 function redactWords(text: string): string {
-  const documents = /\s/u.test(text) && /[[{]/u.test(text) ? jsonDocumentSpans(text).filter(([begin, end]) => isSpacedWordDocument(text, begin, end)) : [];
+  const documents = /\s/u.test(text) && /[[{]/u.test(text) ? jsonDocumentSpans(text, spacedWordDocumentTest(text)) : [];
   let redacted = "";
   let cursor = 0;
   for (const [begin, end] of documents) {
-    redacted += text.slice(cursor, begin).replaceAll(/\S+/gu, redactUrlCredentialsInToken) + redactUrlCredentialsInToken(text.slice(begin, end));
+    redacted += redactPlainWords(text.slice(cursor, begin)) + redactDocumentStrings(text.slice(begin, end));
     cursor = end;
   }
-  return redacted + text.slice(cursor).replaceAll(/\S+/gu, redactUrlCredentialsInToken);
+  return redacted + redactPlainWords(text.slice(cursor));
 }
 
-/** Whether `[begin, end)` is a JSON object or array that holds a blank and has a blank or an end of the text on each side. */
-function isSpacedWordDocument(text: string, begin: number, end: number): boolean {
-  const span = text.slice(begin, end);
-  return /^\s*[[{]/u.test(span) && /\s/u.test(span.trim()) && /^\s?$/u.test(text.charAt(begin - 1)) && /^\s?$/u.test(text.charAt(end));
+/** The token rule over each run of non-blanks. */
+function redactPlainWords(text: string): string {
+  return text.replaceAll(/\S+/gu, redactUrlCredentialsInToken);
+}
+
+/**
+ * Each string of a JSON document (keys included), split at its blanks, with
+ * each word read as a string of the document is: decoded, so an escape that
+ * spells a separator counts, and a scheme-relative credential keeps its span.
+ * The structure between the strings is kept.
+ */
+function redactDocumentStrings(document: string): string {
+  let redacted = "";
+  let cursor = 0;
+  // The span parsed as a JSON object or array, so its literals are known.
+  for (const [start, end] of jsonStringLiterals(document)!) {
+    redacted += document.slice(cursor, start) + document.slice(start, end).replaceAll(/\S+/gu, redactDocumentWord);
+    cursor = end;
+  }
+  return redacted + document.slice(cursor);
+}
+
+/** One word of a document's string, read as that string is ({@link jsonLiteralSpans}), until it settles. */
+function redactDocumentWord(word: string): string {
+  let current = word;
+  for (let pass = 0; pass < REDACTION_PASSES; pass += 1) {
+    const next = replaceSpans(current, jsonLiteralSpans(current, 1, false).map(({ start, end }): Span => [start, end]));
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+/**
+ * Which spans {@link redactWords} reads as a document: a JSON object or array
+ * that holds a blank, with a blank or the end of the text after it, and a
+ * blank, the start of the text or an inline option's `=` before it. Blanks
+ * are counted once, so each test takes constant time.
+ */
+function spacedWordDocumentTest(text: string): (begin: number, end: number) => boolean {
+  const blanks = new Uint32Array(text.length + 1);
+  for (let index = 0; index < text.length; index += 1) blanks[index + 1] = blanks[index]! + (/\s/u.test(text.charAt(index)) ? 1 : 0);
+  return (begin, end) =>
+    (text[begin] === "{" || text[begin] === "[") && blanks[end]! > blanks[begin]! && /^\s?$/u.test(text.charAt(end)) && opensWord(text, begin);
+}
+
+/** Whether a word starts at `begin`, or an inline option's `=` (`--gate-evidence=`) ends right before it. */
+function opensWord(text: string, begin: number): boolean {
+  if (/^\s?$/u.test(text.charAt(begin - 1))) return true;
+  if (text[begin - 1] !== "=") return false;
+  let start = begin - 1;
+  while (start > 0 && /[\w-]/u.test(text.charAt(start - 1))) start -= 1;
+  return /^\s?$/u.test(text.charAt(start - 1)) && INLINE_OPTION_PREFIX.test(text.slice(start, begin));
 }
 
 /**

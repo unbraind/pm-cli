@@ -62,10 +62,11 @@ describe("refusal echo of a JSON option value (pm-3f6rre)", () => {
       const evidence = JSON.stringify({ note: "see @scope/pkg", url: `https://user:${secret}@host.invalid/x` });
       const { envelope, printed } = refuse(context, ["close", "pm-zzzz", REASON, "--gate-evidence", evidence, "--dry-run", "--json"]);
       expect(printed).not.toContain(secret);
-      // The other member and the host survive whole. The token rule removes the userinfo alone; the free-text
-      // rule then reads the echoed value word by word, and the URL's opening quote and scheme go with it (pm-9arkag).
+      // The other member, the host, and the URL's opening quote and scheme survive whole: the token rule removes
+      // the userinfo alone, and the free-text rule reads each string of the echoed document on its own (Codex
+      // review rounds 13 and 14 on PR #1848), where it had read the value word by word across members (pm-9arkag).
       const echoed = envelope.recovery.normalized_args.find((argument) => argument.startsWith("{"));
-      expect(echoed).toBe('{"note":"see @scope/pkg","url":[redacted]@host.invalid/x"}');
+      expect(echoed).toBe('{"note":"see @scope/pkg","url":"https://[redacted]@host.invalid/x"}');
       expect(envelope.recovery.attempted_command).toContain(`"${REASON}"`);
       expect(envelope.next_steps[0]).toContain("URL credentials in this invocation were replaced");
     });
