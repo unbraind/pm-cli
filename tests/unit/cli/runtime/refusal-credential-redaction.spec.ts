@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { runWithUrlCredentialInvocation } from "../../../../src/core/shared/url-credentials.js";
+import { PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE, PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE } from "../../../../src/sdk/errors.js";
 import { formatPmCliErrorForDisplay, formatPmCliErrorForJson } from "../../../../src/cli/error-guidance.js";
 import {
   RESTORE_CREDENTIALS_STEP,
@@ -202,6 +203,17 @@ describe("refusal credential redaction (pm-nhauur)", () => {
       expect(other.details).toEqual({ "[redacted]": "invalid" });
       expect(redactGuidanceCredentials({ details: { sample: "invalid" } }).details).toEqual({ "[redacted]": "invalid" });
     });
+  });
+
+  it("lists every closed vocabulary under a contract field of the same code", () => {
+    // A closed value is kept only where its code's contract keeps the field name, so the two tables move together.
+    for (const [code, members] of Object.entries(PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE)) {
+      for (const [member, fields] of Object.entries(members)) {
+        for (const field of Object.keys(fields)) expect(PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE[code]?.[member], `${code} ${member}.${field}`).toContain(field);
+      }
+    }
+    expect(Object.isFrozen(PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE)).toBe(true);
+    expect(Object.isFrozen(PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE)).toBe(true);
   });
 
   it("keeps a closed-vocabulary kind of an unchecked entry, at that code's place only (GH-1846)", () => {

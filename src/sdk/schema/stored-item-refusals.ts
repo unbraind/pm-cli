@@ -34,9 +34,9 @@ function namedWithRest(entries: readonly string[]): string {
 }
 
 /**
- * The rest of a list after its first entry, as a next step names it. The
- * step names the first entry itself, since the shortest rendering keeps that
- * step alone, without the message or the details.
+ * The rest of a list after its first entry, as `required` and a next step
+ * name it. Both name the first entry itself, since the shortest rendering
+ * keeps them alone, without the message or the details.
  */
 function andOthers(total: number): string {
   return total > 1 ? ` and the ${total - 1} other entr${total === 2 ? "y" : "ies"} in details.sample and the message` : "";
@@ -91,7 +91,8 @@ export function refuseUncheckedStoredItems(key: string, folders: readonly string
     {
       code: "schema_field_unchecked_items",
       field: key,
-      required: "Every item file and type folder must be readable, so each stored value can be judged before the field is registered.",
+      // The first entry leads, so the shortest rendering, which keeps a cut `required` and one step, still names it.
+      required: `${unread[0]!.path}${andOthers(unread.length)} must be readable, so each stored value can be judged before the field is registered.`,
       why: "An item file or folder the reader cannot read hides its stored values, so the registration cannot be judged against them.",
       examples: ["pm validate --check-storage-integrity"],
       nextSteps: [
@@ -118,7 +119,7 @@ export function refuseUnreadableStoredItems(key: string, failures: readonly Item
     {
       code: "schema_field_unreadable_items",
       field: key,
-      required: `Every item that is read today must still be read once "${key}" is registered as defined.`,
+      required: `${stranded[0]!.id}${andOthers(stranded.length)} must still be read once "${key}" is registered as defined.`,
       why: "The item reader judges every stored value of a registered field, so an item it stops reading could not be repaired through update either.",
       examples: [`pm get ${quoteCommandArg(stranded[0]!.id)}`, `pm schema show-field ${quoteCommandArg(key)}`],
       nextSteps: [

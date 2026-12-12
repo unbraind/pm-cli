@@ -1704,11 +1704,12 @@ not be read, so their stored values were not checked. Both carry
 - A reason, and `field`, are cut to 240 characters, and a lone surrogate in
   either becomes U+FFFD.
 
-The message is unchanged and still names the first five, and the first next
-step names the first entry. The CLI's `--json` error output carries the same
-`code` and `details`. Where the CLI removes an invocation's URL credentials
-from the output, these detail names and a `kind` of `file` or `folder` are
-constants it keeps, under these two codes only
+The message is unchanged and still names the first five, and `required` and
+the first next step name the first entry. The CLI's `--json` error output
+carries the same `code` and `details`. Where the CLI removes an invocation's
+URL credentials from the output, each removed run becomes `[redacted]`, so a
+redacted value can pass these bounds; the detail names and a `kind` of `file`
+or `folder` are constants it keeps, under these two codes only
 (`PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE`,
 `PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE`). As for every refusal, the
 `--json` output replaces `details` with `details_omitted` (reason
@@ -1716,9 +1717,9 @@ constants it keeps, under these two codes only
 for example beside a very long `--definition`; the SDK error keeps them
 ([Expected CLI Errors](#expected-cli-errors)). Releases up to 2026.12.11 raised
 both refusals without a code of their own: the SDK error had no `code`, and
-the CLI reported `invalid_argument_value` (a stored value of the wrong type)
-or `command_failed`, with no `details`. A caller that supports those releases
-also matches exit 4 there:
+the CLI derived its code from the message (for example
+`invalid_argument_value`, `command_failed` or `lock_conflict`), with no
+`details`. A caller that supports those releases matches exit 4 there:
 
 ```ts
 try {

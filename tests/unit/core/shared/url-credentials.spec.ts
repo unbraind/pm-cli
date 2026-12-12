@@ -1348,6 +1348,7 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
     ["several drive paths", String.raw`C:\a\@b D:/c/@d`],
     ["a drive root that ends the token", "node_modules\\@scope\\pkg,C:\\"],
     ["a forward-slash drive root that ends the token", "@scope/pkg;D:/"],
+    ["an escaped drive root that ends a JSON string", JSON.stringify(["node_modules\\@scope\\pkg,C:\\\\"])],
   ])("leaves %s unchanged and registers nothing", (_case, token) => {
     expect(redactUrlCredentialsInToken(token)).toBe(token);
     expect(redactUrlCredentialsInText(token)).toBe(token);
@@ -1366,10 +1367,9 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
     ["a backslash then a slash", "C:\\/token@host", "C:\\/[redacted]@host"],
     ["a longer scheme ending in the letter", "xC:\\a@b", "xC:\\[redacted]@b"],
     ["a scheme with a digit before the letter", "1C:\\a@b", "1C:\\[redacted]@b"],
-    // Without a pair of slashes after it, the span starts at the first colon after the drive prefix.
-    ["a password colon inside the path", String.raw`C:\x:y@z`, String.raw`C:\x:[redacted]@z`],
-    ["a slashless special scheme after a drive path", String.raw`C:\x\https:token@h`, String.raw`C:\x\https:[redacted]@h`],
-    // A pair of slashes after it keeps the drive colon, whose span covers a scheme-relative authority too.
+    // Any other colon, or a pair of slashes, before the at sign: read from the first colon, as it always was.
+    ["a password colon inside the path", String.raw`C:\x:y@z`, String.raw`C:\[redacted]@z`],
+    ["a slashless special scheme after a drive path", String.raw`C:\x\https:token@h`, String.raw`C:\[redacted]@h`],
     ["a credential URL after a drive path", String.raw`C:\work\https://u:p@h`, String.raw`C:\[redacted]@h`],
     ["a credential URL after a drive path with an at sign", String.raw`C:\x\@y,https://u:p@h/x`, String.raw`C:\[redacted]@h/x`],
     ["blanks between drive paths and a credential URL", String.raw`C:\x C:\y https://u:p@h`, String.raw`C:\[redacted]@h`],
@@ -1444,13 +1444,37 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
     }
   });
 
-  it("leaves its own placeholder alone when a registered fragment spells part of it (Codex review on PR #1848)", () => {
+  it("reads its own placeholder as a boundary no registered fragment matches into (Codex review on PR #1848)", () => {
     runWithUrlCredentialInvocation(["Note: redacted by @team"], () => {
       const once = redactUrlCredentialsInText("C:/work/redacted@scope/pkg");
       expect(once).toBe("C:/work/[redacted]@scope/pkg");
       expect(redactUrlCredentialsInText(once)).toBe(once);
-      // A fragment that runs into a placeholder still loses the text outside it.
-      expect(redactUrlCredentialsInText("redacted[redacted]")).toBe("[redacted][redacted]");
+      // Text outside a placeholder is judged on its own.
+      const beside = redactUrlCredentialsInText("redacted [redacted]");
+      expect(beside).toBe("[redacted][redacted]");
+      expect(redactUrlCredentialsInText(beside)).toBe(beside);
+    });
+    // A fragment that spans a placeholder's bracket no longer takes the public text beside it.
+    runWithUrlCredentialInvocation(["See: test[release] @dev"], () => {
+      const once = redactUrlCredentialsInText("C:/testrelease/logo@2x.png");
+      expect(once).toBe("C:/test[redacted]/logo@2x.png");
+      expect(redactUrlCredentialsInText(once)).toBe(once);
+    });
+  });
+
+  it("never ends a removed run inside a surrogate pair (Codex review on PR #1848)", () => {
+    // The registered secret and the text share an emoji's high surrogate only.
+    runWithUrlCredentialInvocation(["Example: alpha😀 from @scope/pkg"], () => {
+      const redacted = redactUrlCredentialsInText("score.alpha😃 is required");
+      expect(redacted).toBe("score.[redacted] is required");
+      expect(redacted.isWellFormed()).toBe(true);
+    });
+  });
+
+  it("registers what it always did for a drive path that holds another colon (Codex review on PR #1848)", () => {
+    // The span starts at the drive colon as before, so the secret is `10:5 `, never the bare `5 ` after it.
+    runWithUrlCredentialInvocation([String.raw`C:\src\app.ts:10:5 @dev`], () => {
+      expect(redactUrlCredentialsInText("Found 5 files.")).toBe("Found 5 files.");
     });
   });
 

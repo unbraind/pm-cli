@@ -85,37 +85,34 @@ function isDriveColon(token: string, colon: number): boolean {
   return end > colon + 1 && !SEPARATOR_OR_DROPPED.test(token[end] ?? "");
 }
 
-/** Where the last pair of slashes in a token before `end` starts, through any tab or line break between them, or -1. */
-function lastSlashPairBefore(token: string, end: number): number {
-  let last = -1;
-  for (const match of token.matchAll(/\/[\t\n\r]*\//gu)) {
-    if (match.index >= end) break;
-    last = match.index;
-  }
-  return last;
+/** Whether a pair of slashes, through any tab or line break between them, starts before `end`. */
+function slashPairBefore(token: string, end: number): boolean {
+  const pair = /\/[\t\n\r]*\//u.exec(token);
+  return pair !== null && pair.index < end;
 }
 
 /**
- * The first `:` of a token that ends no Windows drive prefix
- * ({@link isDriveColon}), or -1. A drive prefix that a pair of slashes
- * follows before the userinfo's end at `at` keeps its colon: the token rule
- * reads no scheme-relative authority of its own, so the span from that colon
- * is what covers one (`C:\x\//token@host`), as it did before drive prefixes
- * were read. A pair after `at` opens no authority that ends there
- * (`C:/w/@scope/pkg//dist`).
+ * The first `:` of a token, or -1 when every `:` before the userinfo's end
+ * at `at` ends a Windows drive prefix ({@link isDriveColon}): such a token is
+ * a path, not a URL (`C:\work\node_modules\@scope\pkg`, GH-1847). A token
+ * that holds any other colon before `at`, or a pair of slashes there, is read
+ * exactly as it always was, from its first colon, so what it redacts and
+ * registers does not change (`C:\x\//token@host`, `C:\x:y@z`).
  */
 function schemeColon(token: string, at: number): number {
-  const slashPair = lastSlashPairBefore(token, at);
-  let colon = token.indexOf(":");
-  while (colon > slashPair && isDriveColon(token, colon)) colon = token.indexOf(":", colon + 1);
-  return colon;
+  const first = token.indexOf(":");
+  if (first < 0 || at < first || slashPairBefore(token, at)) return first;
+  for (let colon = first; colon >= 0 && colon < at; colon = token.indexOf(":", colon + 1)) {
+    if (!isDriveColon(token, colon)) return first;
+  }
+  return -1;
 }
 
 /** Start and end (exclusive, at the last `@`) of one URL's possible userinfo span. */
 function userinfoBounds(token: string): readonly [start: number, end: number] | undefined {
   // Git decodes `%40` in an authority, so an encoded at sign ends userinfo too.
   const at = Math.max(token.lastIndexOf("@"), lastEncodedAtIndex(token));
-  // A drive prefix (`C:\work\@scope`) is a path, so the span starts at the first scheme colon after it.
+  // A token whose colons before the `@` are all drive prefixes' (`C:\work\@scope`) is a path.
   const colon = schemeColon(token, at);
   if (at < 0 || colon < 0 || colon > at) return undefined;
   // Skip at most the two authority delimiters. A non-special scheme accepts
@@ -704,8 +701,8 @@ const TEXT_REDACTION_PASSES = 16;
  * Remove every span of one token that could be URL userinfo. Any URL a parser
  * accepts has a `:` after its scheme, and userinfo always ends at an `@`, so
  * a URL's userinfo lies inside the span between its first `:` and its last
- * `@`; the colon of a Windows drive prefix is no scheme's, so the span starts
- * at the first colon after it (GH-1847). Replacing that whole span (after any scheme slashes) is complete for
+ * `@`; a token whose only colons before that `@` end Windows drive prefixes
+ * is a path and has no span (GH-1847). Replacing that whole span (after any scheme slashes) is complete for
  * every spelling a parser normalizes: backslash authorities, tabs inside a
  * scheme, wrapper chains such as `git+https:` or `npm:`, inline `--flag=value`
  * tokens and single-label or `host:port` authorities. In a token with blanks
@@ -1011,8 +1008,27 @@ function coverShortSpellings(lowered: string, covered: Uint8Array, length: numbe
   return found;
 }
 
-/** Replace every maximal run covered by a registered fragment or short spelling with the placeholder. */
+/**
+ * Replace every maximal run covered by a registered fragment or short spelling
+ * with the placeholder. The placeholder is this module's own constant and a
+ * boundary: no fragment matches into or across one, so removing the same
+ * fragments again changes nothing (`[redacted]` holds `redacted`).
+ */
 function removeRegisteredFragments(text: string, invocation: InvocationCredentials): string {
+  if (!text.includes(URL_CREDENTIAL_PLACEHOLDER)) return removeFragmentsInPart(text, invocation);
+  return text
+    .split(URL_CREDENTIAL_PLACEHOLDER)
+    .map((part) => removeFragmentsInPart(part, invocation))
+    .join(URL_CREDENTIAL_PLACEHOLDER);
+}
+
+/** Whether a UTF-16 unit is the high or the low half of a surrogate pair. */
+function isSurrogateHalf(unit: number, high: boolean): boolean {
+  return high ? unit >= 0xd800 && unit <= 0xdbff : unit >= 0xdc00 && unit <= 0xdfff;
+}
+
+/** {@link removeRegisteredFragments} for text that holds no placeholder. */
+function removeFragmentsInPart(text: string, invocation: InvocationCredentials): string {
   const lowered = lowerPreservingLength(text);
   const covered = new Uint8Array(text.length);
   let found = false;
@@ -1027,10 +1043,11 @@ function removeRegisteredFragments(text: string, invocation: InvocationCredentia
     if (coverShortSpellings(lowered, covered, length, spellings)) found = true;
   }
   if (!found) return text;
-  // The placeholder is this module's own constant: a fragment that spells part of it (`redacted`) leaves it
-  // as it is, so removing the same fragments again changes nothing.
-  for (let at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER); at >= 0; at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER, at + 1)) {
-    covered.fill(0, at, at + URL_CREDENTIAL_PLACEHOLDER.length);
+  // A run never ends inside a surrogate pair: its lone half would be malformed text.
+  for (let index = 1; index < text.length; index += 1) {
+    if (covered[index] !== covered[index - 1] && isSurrogateHalf(text.charCodeAt(index - 1), true) && isSurrogateHalf(text.charCodeAt(index), false)) {
+      covered.fill(1, index - 1, index + 1);
+    }
   }
   let result = "";
   for (let index = 0; index < text.length; index += 1) {

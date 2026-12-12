@@ -109,9 +109,9 @@ const CLOSED_VALUES: WeakMap<ReadonlySet<string>, ReadonlyMap<string, ReadonlySe
 const ROOT_CONTRACT_BY_CODE: ReadonlyMap<string, RootContract> = new Map(
   Object.entries(PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE).map(([code, table]) => {
     const own = contractMembers(table);
-    for (const [member, values] of Object.entries(PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE[code] ?? {})) {
-      const fields = own.get(member);
-      if (fields !== undefined) CLOSED_VALUES.set(fields, new Map(Object.entries(values).map(([field, list]) => [field, new Set(list)])));
+    for (const [member, fields] of own) {
+      const values = PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE[code]?.[member];
+      if (values !== undefined) CLOSED_VALUES.set(fields, new Map(Object.entries(values).map(([field, list]) => [field, new Set(list)])));
     }
     return [code, new Map([...DETAIL_CONTRACT_FIELDS, ...own])];
   }),

@@ -43,6 +43,11 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
       sample: [0, 1, 2, 3, 4].map((index) => ({ id: `pm-${index}`, reason: "evidence_state must be a number" })),
       truncated: true,
     });
+    // required and the first step name the first item: the shortest rendering keeps them alone.
+    expect(error.context.required).toBe('pm-0 and the 6 other entries in details.sample and the message must still be read once "evidence_state" is registered as defined.');
+    expect(thrown(() => refuseUncheckedStoredItems("reviews", [], ["tasks/pm-0.toon"])).context.required).toBe(
+      "tasks/pm-0.toon must be readable, so each stored value can be judged before the field is registered.",
+    );
     // The first step names the first item itself: the shortest rendering keeps that step alone.
     expect(error.context.nextSteps?.[0]).toBe(
       'Change or set the stored "evidence_state" value of pm-0 and the 6 other entries in details.sample and the message (pm get <id> shows it), then retry the same registration.',
