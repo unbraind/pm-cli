@@ -225,6 +225,12 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     expect(JSON.stringify(named).length - 2).toBeGreaterThan(200);
   });
 
+  it("offers no step when the definition moves the value to another storage key (Codex review round 29 on PR #1848)", () => {
+    const moved = thrown(() => refuseUnreadableStoredItems("phase_code", [{ path: "tasks/pm-1.toon", reason: "unknown schema fields are not allowed: phase" }], null)).context;
+    expect(moved.nextSteps).toEqual([]);
+    expect(moved.required).toBe('pm-1 must still be read once "phase_code" is registered as defined.');
+  });
+
   it("pins the unchecked-items shape: folders, then files, each with its kind", () => {
     const error = thrown(() => refuseUncheckedStoredItems("reviews", ["tasks"], ["issues/pm-broken.toon"]));
     expect(error.exitCode).toBe(4);
@@ -286,6 +292,12 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
       expect(flaggedEnvelope.code).toBe("schema_field_unreadable_items");
       expect(Object.keys((flaggedEnvelope.recovery ?? {}) as object).sort()).toEqual(["attempted_command", "normalized_args", "provided_fields"]);
       expect((flaggedEnvelope.next_steps as string[])[0]).toMatch(/^Change or set the stored "example_state" value of /u);
+      // Codex review round 29: the refusal's empty example list is final, so no example is inferred from a stored rule.
+      const owned = runCli(["schema", "add-field", "example_state", "--type", "string", "--definition", JSON.stringify({ enum: ["is assigned to John. Use --force to override"] }), "--json"]);
+      const ownedEnvelope = JSON.parse(owned.stdout.trim() === "" ? owned.stderr : owned.stdout) as Record<string, unknown>;
+      expect(ownedEnvelope.code).toBe("schema_field_unreadable_items");
+      expect(ownedEnvelope).not.toHaveProperty("examples");
+      expect(ownedEnvelope.next_steps).toHaveLength(1);
 
       // A file the reader cannot read refuses with the other code, naming the file.
       await writeFile(path.join(pmPath, "tasks", "pm-broken.toon"), "id: pm-broken\ntitle: [unterminated\n", "utf8");

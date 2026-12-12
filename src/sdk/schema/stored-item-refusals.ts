@@ -193,19 +193,22 @@ export function refuseUncheckedStoredItems(key: string, folders: readonly string
  * no longer be read, with the reader's own reason for each. The message keeps
  * the text consumers have read since 2026.12.8. `storageKey` is the item
  * metadata key the proposed registry reads the field from, which the repair
- * step names: a definition can store a field under another key.
+ * step names: a definition can store a field under another key. `null` says
+ * the definition moves the field to a key other than the one today's registry
+ * reads while unknown keys are rejected, so no value of an item is read by both
+ * registries and no step is offered (Codex review round 29 on PR #1848).
  */
 export function refuseUnreadableStoredItems(
   key: string,
   failures: readonly ItemSourceReadFailure[],
-  storageKey: string = key,
+  storageKey: string | null = key,
 ): never {
   const stranded = failures.map((entry) => ({
     id: path.basename(entry.path, path.extname(entry.path)),
     reason: entry.reason.replace(/^metadata field "([^"]+)"/u, "$1"),
   }));
   const sampledKey = sampledText(key);
-  const sampledStorageKey = sampledText(storageKey);
+  const sampledStorageKey = sampledText(storageKey ?? key);
   const sentences = (named: string, keyed: boolean) => [
     keyed ? `${named} must still be read once "${sampledKey}" is registered as defined.` : `${named} must still be read once the field is registered as defined.`,
     // pm get shows a value as the current definition reads it, which can differ from the stored text judged here.
@@ -232,7 +235,7 @@ export function refuseUnreadableStoredItems(
       // The key is cut like a sampled text, so the shortest rendering keeps this step whole. No staged
       // registration is offered: it needs update among its commands, the same storage key and a value the
       // final rule reads, and a sentence cannot promise each (Codex review round 28 on PR #1848).
-      nextSteps: [step!],
+      nextSteps: storageKey === null ? [] : [step!],
       details: boundedDetails(
         key,
         stranded.map((entry) => ({ id: wellFormedText(entry.id), reason: sampledText(entry.reason) })),

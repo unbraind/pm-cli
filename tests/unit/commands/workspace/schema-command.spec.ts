@@ -2354,6 +2354,29 @@ describe("schema custom field commands (GH-vhbf)", () => {
     });
   }, 60_000);
 
+  it("offers no value step, and the CLI infers no example or step, when the definition moves the stored key (Codex review round 29 on PR #1848)", async () => {
+    await withTempPmPath(async (context) => {
+      const settingsPath = path.join(context.pmPath, "settings.json");
+      const settings = JSON.parse(await readFile(settingsPath, "utf8")) as { schema?: Record<string, unknown> };
+      settings.schema = {
+        ...settings.schema,
+        unknown_field_policy: "reject",
+        fields: [{ key: "phase_code", type: "string", commands: ["create", "update"], metadata_key: "phase" }],
+      };
+      await writeFile(settingsPath, JSON.stringify(settings, null, 2), "utf8");
+      const created = context.runCli(["create", "--title", "phased", "--type", "Task", "--description", "probe", "--phase-code", "plain", "--json"], { expectJson: true });
+      expect(created.code).toBe(0);
+      // Today's registry reads "phase"; the registration stores the field under "phase_code", so no stored value
+      // is read under both, and the refusal says so by offering no step.
+      const refused = context.runCli(["schema", "add-field", "phase_code", "--type", "number", "--json"]);
+      expect(refused.code).toBe(4);
+      const error = JSON.parse(refused.stderr) as { code: string; examples?: string[]; next_steps?: string[] };
+      expect(error.code).toBe("schema_field_unreadable_items");
+      expect(error.examples ?? []).toEqual([]);
+      expect(error.next_steps ?? []).toEqual([]);
+    });
+  }, 60_000);
+
   it("reads each item file once for both registries, and reports one it could not read as unchecked (Codex review rounds 24 and 25 on PR #1848)", async () => {
     await withTempPmPath(async (context) => {
       const schema = await import("../../../../src/cli/commands/workspace/schema.js");

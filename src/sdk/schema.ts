@@ -1788,9 +1788,16 @@ async function assertStoredItemsReadable(
     refuseUncheckedStoredItems(key, scan.unreadable_folders, scan.unchecked_files);
   }
   if (scan.stranded.length > 0) {
-    // A key named twice reads as its last entry; the repair step names where that entry stores the value.
-    const storage = resolveRuntimeFieldRegistry(proposedSchema).definitions.filter((definition) => definition.key === key).at(-1);
-    refuseUnreadableStoredItems(key, scan.stranded, storage?.metadata_key ?? key);
+    // A key named twice reads as its last entry; the repair step names where that entry stores the value. Where
+    // the definition moves the value to another key and unknown keys are rejected, today's registry refuses the
+    // new key and the proposed one the old, so no value of an item is read by both and no step is offered
+    // (Codex review rounds 28 and 29 on PR #1848).
+    const storageKey = (registry: typeof schema): string | undefined =>
+      resolveRuntimeFieldRegistry(registry).definitions.filter((definition) => definition.key === key).at(-1)?.metadata_key;
+    const reads = storageKey(proposedSchema) ?? key;
+    const today = storageKey(schema);
+    const moved = today !== undefined && today !== reads && schema.unknown_field_policy === "reject";
+    refuseUnreadableStoredItems(key, scan.stranded, moved ? null : reads);
   }
 }
 

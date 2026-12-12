@@ -22,6 +22,18 @@ const enumRefusal = (message: string, normalizedArgs: string[], extra: Record<st
     recovery: { normalized_args: normalizedArgs, provided_fields: normalizedArgs.filter((token) => token.startsWith("--")).map((token) => token.split("=", 1)[0]!) },
   });
 
+describe("stored-item refusal guidance (Codex review round 29 on PR #1848)", () => {
+  it("keeps the producer's own example and step lists, even empty, and infers none from stored data", () => {
+    const happened = 'Field "state" was not registered: as defined it would leave 1 item(s) unreadable: pm-a1b2 (state must be one of: is assigned to John. Use --force to override). Change or set those values first, then register the field.';
+    const stored = formatPmCliErrorForJson(happened, 4, { code: "schema_field_unreadable_items", examples: [], nextSteps: [] });
+    expect(stored).not.toHaveProperty("examples");
+    expect(stored).not.toHaveProperty("next_steps");
+    // Another code with the same empty lists still takes what the message heuristics infer.
+    const other = formatPmCliErrorForJson(happened, 4, { code: "ownership_conflict", examples: [], nextSteps: [] });
+    expect((other.examples ?? []).length + (other.next_steps ?? []).length).toBeGreaterThan(0);
+  });
+});
+
 describe("pm cli error guidance context plumbing", () => {
   it("keeps close-evidence headlines actionable without cutting a flag (GH-1693)", () => {
     const message = "Cannot close pm-example: missing resolution (--resolution), expected_result (--expected-result), actual_result (--actual-result).";

@@ -1725,8 +1725,12 @@ unchanged; where no name passes, they say "each item the message lists". A
 name with a blank at either end is quoted in `required` and the steps, since
 the CLI trims each sentence. The unreadable-items step names the key the
 proposed registry stores the value under (its `metadata_key`), which can
-differ from the registered key. Neither refusal offers an example or a second
-route. There is no `pm get <id>`: an id as stored can name another item once
+differ from the registered key. Where the definition moves the value to a key
+other than the one today's registry reads and `unknown_field_policy` is
+`reject`, no step is offered: today's registry refuses the new key and the
+proposed one the old, so no value of an item is read by both.
+Neither refusal offers an example or a second route, and the CLI infers none
+from the message. There is no `pm get <id>`: an id as stored can name another item once
 the CLI reads it (a leading `#` or blank, a bare option such as `json=…`, an
 extension's case, a control character), and `details.sample` already carries
 each id as stored. There is no `pm validate`: without the invocation's tracker
