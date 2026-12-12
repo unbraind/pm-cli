@@ -823,6 +823,9 @@ describe("pm cli error guidance context plumbing", () => {
     const actionOnly = formatPmCliErrorForJson(`Wide diagnostics ${"w".repeat(20000)}`, 1, { code: "probe", details: wide, nextSteps: ["Retry."] });
     expect(actionOnly.diagnostic_output).toMatchObject({ degradation_steps: expect.arrayContaining(["action_only"]) });
     expect(actionOnly.details_omitted).toEqual({ reason: "diagnostic_budget", byte_limit: 4096 });
+    // Even the minimal fallback, past action_only, keeps it.
+    const minimal = formatPmCliErrorForJson("Wide diagnostics", 1, { code: "probe", details: wide, nextSteps: [`Retry ${"n".repeat(20000)}`] });
+    expect(minimal.details_omitted).toEqual({ reason: "diagnostic_budget", byte_limit: 4096 });
     // A host-recorded receipt (for example oversized at construction) renders as such.
     expect(formatPmCliErrorForJson("Recorded", 1, { code: "probe", details_omitted: { reason: "byte_limit", byte_limit: 4096 } }).details_omitted).toEqual({ reason: "byte_limit", byte_limit: 4096 });
     // A getter on the slot is reported, never run.

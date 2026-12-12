@@ -1708,7 +1708,8 @@ not be read, so their stored values were not checked. Both carry
   never cut.
 
 The message is unchanged and still names the first five as they are, and
-`required` and the first next step name the same five and count the rest. The CLI's `--json` error output
+`required` and the first next step name the same five, each cut to 240
+characters, and count the rest. The CLI's `--json` error output
 carries the same `code` and `details`. Where the CLI removes an invocation's
 URL credentials from the output, each removed run becomes `[redacted]`, so a
 redacted value can pass these bounds; the detail names and a `kind` of `file`

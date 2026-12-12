@@ -129,6 +129,11 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     // The message keeps the path as it is, as it always did; the text fields carry the well-formed copy.
     expect(uncheckedError.message).toContain(longFolder);
     expect(uncheckedError.context.required?.isWellFormed()).toBe(true);
+    // The text fields cut each name, so five long folders still leave a bounded first step (Greptile on PR #1848).
+    const folders = Array.from({ length: 5 }, (_, index) => `${index}${"f".repeat(1800)}`);
+    const longStep = thrown(() => refuseUncheckedStoredItems("reviews", folders, [])).context.nextSteps?.[0] ?? "";
+    expect(longStep.length).toBeLessThan(5 * 240 + 200);
+    expect(longStep).toContain(`0${"f".repeat(238)}…`);
     const stranded = thrown(() => refuseUnreadableStoredItems("reviews", [{ path: "tasks/pm-\udc00.toon", reason: "r" }])).context.details as { sample: Array<{ id: string }> };
     expect(stranded.sample[0]!.id).toBe("pm-\ufffd");
   });

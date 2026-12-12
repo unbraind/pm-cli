@@ -581,6 +581,10 @@ function createMinimalDiagnosticFallback(
     ...(projected.exit_code !== undefined
       ? { exit_code: projected.exit_code }
       : {}),
+    // The receipt is a few bytes and the one sign that structured details existed (pm-u13ml7).
+    ...(projected.details_omitted !== undefined
+      ? { details_omitted: projected.details_omitted }
+      : {}),
   };
   let fallback = attachDiagnosticReceipt(candidate, boundedReceipt);
   while (

@@ -83,7 +83,8 @@ export function refuseUncheckedStoredItems(key: string, folders: readonly string
   // The structured copy is well formed (a configured folder may hold a lone surrogate) and never cut, so
   // each path still names its entry; the message keeps the paths as they are, as it always did.
   const unread = [...folders.map((entry) => ({ path: wellFormedText(entry), kind: "folder" })), ...files.map((entry) => ({ path: wellFormedText(entry), kind: "file" }))];
-  const named = namedWithRest(unread.map((entry) => entry.path));
+  // The text fields cut each name like a sampled text, so the shortest rendering keeps the step whole.
+  const named = namedWithRest(unread.map((entry) => sampledText(entry.path)));
   throw new PmCliError(
     `Field "${key}" was not registered: ${paths.length} item file(s) or folder(s) could not be read, so their stored values were not checked: ${namedWithRest(paths)}. Repair or remove them first, then register the field.`,
     EXIT_CODE.CONFLICT,
@@ -113,18 +114,19 @@ export function refuseUnreadableStoredItems(key: string, failures: readonly Item
     id: path.basename(entry.path, path.extname(entry.path)),
     reason: entry.reason.replace(/^metadata field "([^"]+)"/u, "$1"),
   }));
-  const named = namedWithRest(stranded.map((entry) => wellFormedText(entry.id)));
+  const named = namedWithRest(stranded.map((entry) => sampledText(entry.id)));
   throw new PmCliError(
     `Field "${key}" was not registered: as defined it would leave ${stranded.length} item(s) unreadable: ${namedWithRest(stranded.map((entry) => `${entry.id} (${entry.reason})`))}. Change or set those values first, then register the field.`,
     EXIT_CODE.CONFLICT,
     {
       code: "schema_field_unreadable_items",
       field: key,
-      required: `${named} must still be read once "${key}" is registered as defined.`,
+      required: `${named} must still be read once "${sampledText(key)}" is registered as defined.`,
       why: "The item reader judges every stored value of a registered field, so an item it stops reading could not be repaired through update either.",
       examples: [`pm get ${quoteCommandArg(wellFormedText(stranded[0]!.id))}`, `pm schema show-field ${quoteCommandArg(key)}`],
       nextSteps: [
-        `Change or set the stored "${key}" value of ${named} (pm get <id> shows it), then retry the same registration.`,
+        // The key is cut like a sampled text, so the shortest rendering keeps this step whole.
+        `Change or set the stored "${sampledText(key)}" value of ${named} (pm get <id> shows it), then retry the same registration.`,
         "Or register the field without the stricter rule first, set the values, then register the rule.",
       ],
       details: boundedDetails(

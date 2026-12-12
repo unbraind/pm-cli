@@ -1349,6 +1349,7 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
     ["a drive root that ends the token", "node_modules\\@scope\\pkg,C:\\"],
     ["a forward-slash drive root that ends the token", "@scope/pkg;D:/"],
     ["an escaped drive root that ends a JSON string", JSON.stringify(["node_modules\\@scope\\pkg,C:\\\\"])],
+    ["a drive root that ends a drive path in a JSON string", JSON.stringify(["C:\\work\\@scope\\pkg;D:\\\\"])],
   ])("leaves %s unchanged and registers nothing", (_case, token) => {
     expect(redactUrlCredentialsInToken(token)).toBe(token);
     expect(redactUrlCredentialsInText(token)).toBe(token);
@@ -1502,6 +1503,23 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
     runWithUrlCredentialInvocation([String.raw`C:\src\app.ts:10:5 @dev`], () => {
       expect(redactUrlCredentialsInText("Found 5 files.")).toBe("Found 5 files.");
     });
+    // Inside a JSON string, a drive separator opens an authority reading as before unless the string is a drive path.
+    runWithUrlCredentialInvocation([JSON.stringify([String.raw`C:\\report.txt: HTTP: 5 @ 10:00`])], () => {
+      expect(redactUrlCredentialsInText("Found 5 files.")).toBe("Found 5 files.");
+    });
+  });
+
+  it("settles fragment removal and the URL rule together, so a second call changes nothing (Codex review on PR #1848)", () => {
+    const settled = (argv: string[], text: string) =>
+      runWithUrlCredentialInvocation(argv, () => {
+        const once = redactUrlCredentialsInText(text);
+        expect(redactUrlCredentialsInText(once), text).toBe(once);
+        return once;
+      });
+    // A placeholder the URL rule inserts completes a fragment beside it.
+    expect(settled(["Note: paths: file=C and D:/[redacted] @dev"], "file=C:/work/@scope")).not.toContain("file");
+    // A chain where each placeholder completes the next match settles in one call, past any fixed round count.
+    expect(settled(["See: -[redaction] banner @dev"], `C:/${"-".repeat(40)}banner@2x.png`)).toBe(`C:/${"[redacted]".repeat(41)}@2x.png`);
   });
 
   it("keeps a drive path whose slash pair follows its last at sign (Codex review on PR #1848)", () => {

@@ -1752,6 +1752,9 @@ function buildLockConflictGuidance(
   if (!message.includes("is locked")) {
     return null;
   }
+  // A producer's own code wins: a stored value or a definition may spell "is locked" (GH-1846).
+  const code = normalizeContextValue(context?.code, undefined);
+  if (code !== undefined && code !== "lock_conflict") return null;
   const args = normalizeRecoveryArgs(context?.recovery?.normalized_args);
   const retry = args ? renderPmCommand(args) : undefined;
   const guidance = applyPmCliErrorContext(

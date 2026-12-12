@@ -108,6 +108,18 @@ function schemeColon(token: string, at: number): number {
   return -1;
 }
 
+/**
+ * How a text reads before its last at sign: `drive` when every colon there
+ * ends a drive prefix ({@link schemeColon}), `path` when it holds no colon
+ * there (a UNC path such as `\\server\share`), and `url` otherwise.
+ */
+function pathKind(text: string): "drive" | "path" | "url" {
+  const at = Math.max(text.lastIndexOf("@"), lastEncodedAtIndex(text));
+  const first = text.indexOf(":");
+  if (first < 0 || first > at) return "path";
+  return schemeColon(text, at) < 0 ? "drive" : "url";
+}
+
 /** Start and end (exclusive, at the last `@`) of one URL's possible userinfo span. */
 function userinfoBounds(token: string): readonly [start: number, end: number] | undefined {
   // Git decodes `%40` in an authority, so an encoded at sign ends userinfo too.
@@ -405,16 +417,18 @@ function authoritySpan(text: string, start: number, end: number, encodedAt: bool
  * whatever it holds.
  */
 function authoritySpans(text: string): CredentialSpan[] {
-  const { all, slashOpened } = authorityStarts(text);
+  // A path's backslashes are separators (GH-1847); text that reads as a URL is segmented as it always was.
+  const kind = pathKind(text);
+  const { all, slashOpened } = authorityStarts(text, kind === "drive");
   const endings = WHITE_SPACE.test(text) ? [...AUTHORITY_ENDS, ...SENTENCE_ENDS] : AUTHORITY_ENDS;
   return endings.flatMap(({ ends, backslashIsUserinfo }) =>
-    [true, false].flatMap((encodedAt) => segmentSpans(text, backslashIsUserinfo ? slashOpened : all, ends, encodedAt)));
+    [true, false].flatMap((encodedAt) => segmentSpans(text, backslashIsUserinfo && kind !== "url" ? slashOpened : all, ends, encodedAt)));
 }
 
 /**
  * Every place an authority may start, in ascending order (`all`): behind a
  * special scheme and its slashes, behind each run of two or more slashes or
- * backslashes that is no Windows drive prefix's separator
+ * backslashes that is no drive prefix's separator in a `drivePath`
  * ({@link isDriveColon}), and at a backslash that follows exactly two slashes.
  * After a scheme that is not special a parser opens the authority behind
  * those two slashes and reads the backslash as userinfo (`git://\token@host`),
@@ -423,7 +437,7 @@ function authoritySpans(text: string): CredentialSpan[] {
  * a run of slashes alone, and at that backslash. Behind a run that holds a
  * backslash only a special parser reads an authority (GH-1847).
  */
-function authorityStarts(text: string): { all: number[]; slashOpened: number[] } {
+function authorityStarts(text: string, drivePath: boolean): { all: number[]; slashOpened: number[] } {
   const found = new Set<number>();
   const slashOpened = new Set<number>();
   const add = (start: number, bySlashes: boolean) => {
@@ -444,11 +458,16 @@ function authorityStarts(text: string): { all: number[]; slashOpened: number[] }
       index += 1;
     }
     // The backslashes of a drive prefix are path text (`C:\\work`), never an authority's opening (GH-1847).
-    if (run.length >= 2 && !isDriveColon(text, runStart - 1)) add(index, !backslash);
+    if (run.length >= 2 && !isDriveSeparator(text, runStart, drivePath)) add(index, !backslash);
     index = indexOfNext(AUTHORITY_SLASH, text, index);
   }
   const ascending = (starts: Set<number>) => [...starts].sort((left, right) => left - right);
   return { all: ascending(found), slashOpened: ascending(slashOpened) };
+}
+
+/** Whether the run of slashes at `runStart` is a drive prefix's separator in a drive path ({@link isDriveColon}). */
+function isDriveSeparator(text: string, runStart: number, drivePath: boolean): boolean {
+  return drivePath && isDriveColon(text, runStart - 1);
 }
 
 /** A slash or backslash, as {@link isAuthoritySlash} reads one. */
@@ -1012,34 +1031,20 @@ function coverShortSpellings(lowered: string, covered: Uint8Array, length: numbe
   return found;
 }
 
-/**
- * Replace every maximal run covered by a registered fragment or short spelling
- * with the placeholder, until the text no longer changes. Matching reads the
- * whole text, so a secret that holds the placeholder's own spelling is still
- * matched whole, but the characters of a placeholder are never replaced
- * (`[redacted]` holds `redacted`). A placeholder that a round inserts can
- * complete a match beside it (`test[r`), so a further round removes that
- * text too, and a second call changes nothing. Each changing round removes at
- * least one character outside every placeholder, and
- * {@link TEXT_REDACTION_PASSES} bounds the cost.
- */
-function removeRegisteredFragments(text: string, invocation: InvocationCredentials): string {
-  let current = text;
-  for (let round = 0; round < TEXT_REDACTION_PASSES; round += 1) {
-    const next = removeFragmentsOnce(current, invocation);
-    if (next === current) break;
-    current = next;
-  }
-  return current;
-}
-
 /** Whether a UTF-16 unit is the high or the low half of a surrogate pair. */
 function isSurrogateHalf(unit: number, high: boolean): boolean {
   return high ? unit >= 0xd800 && unit <= 0xdbff : unit >= 0xdc00 && unit <= 0xdfff;
 }
 
-/** One round of {@link removeRegisteredFragments}. */
-function removeFragmentsOnce(text: string, invocation: InvocationCredentials): string {
+/**
+ * Replace every maximal run covered by a registered fragment or short spelling
+ * with the placeholder. Matching reads the whole text, so a secret that holds
+ * the placeholder's own spelling is still matched whole, but the characters of
+ * a placeholder are never replaced (`[redacted]` holds `redacted`). A
+ * placeholder this inserts can complete a match beside it (`test[r`), which
+ * {@link redactUrlCredentialsInText} settles by repeating.
+ */
+function removeRegisteredFragments(text: string, invocation: InvocationCredentials): string {
   const lowered = lowerPreservingLength(text);
   const covered = new Uint8Array(text.length);
   let found = false;
@@ -1500,7 +1505,18 @@ export function redactUrlCredentialsInText(text: string): string {
   // separator (a password holding `%40` before an `a`-initial host) and would hide the userinfo end.
   // Fragment removal then scrubs split echoes, and a second URL pass judges what that removal exposed.
   const urlRedacted = redactUrlUserinfoInText(text);
-  return invocation.carried ? redactUrlUserinfoInText(removeRegisteredFragments(urlRedacted, invocation)) : urlRedacted;
+  if (!invocation.carried) return urlRedacted;
+  // A placeholder either step inserts can complete a match for the other, so the two repeat until the
+  // text no longer changes, and a second call changes nothing. Each changing round either removes a
+  // character outside every placeholder or merges placeholders (neither step replaces a placeholder's
+  // own characters), so at most twice the text's length of rounds can change it.
+  let current = urlRedacted;
+  for (let round = 0, rounds = 2 * urlRedacted.length + 2; round < rounds; round += 1) {
+    const next = redactUrlUserinfoInText(removeRegisteredFragments(current, invocation));
+    if (next === current) break;
+    current = next;
+  }
+  return current;
 }
 
 /**
