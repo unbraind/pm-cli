@@ -2323,27 +2323,44 @@ describe("schema custom field commands (GH-vhbf)", () => {
     });
   }, 60_000);
 
-  it("reports a folder the current-schema scan could not list as unchecked, never an item the field would strand (Codex review round 24 on PR #1848)", async () => {
+  it("reads each item file once for both registries, and reports one it could not read as unchecked (Codex review rounds 24 and 25 on PR #1848)", async () => {
     await withTempPmPath(async (context) => {
       const schema = await import("../../../../src/cli/commands/workspace/schema.js");
       const fsPromises = (await import("node:fs/promises")).default;
-      await writeFile(path.join(context.pmPath, "tasks", "pm-broken.toon"), "id: pm-broken\n", "utf8");
+      const created = context.runCli(["create", "--title", "plain", "--type", "Task", "--description", "probe", "--json"], { expectJson: true });
+      const id = (created.json as { item: { id: string } }).item.id;
       const tasks = path.join(context.pmPath, "tasks");
-      const readdirOf = fsPromises.readdir.bind(fsPromises);
-      let listings = 0;
-      // The proposed scan lists the folder; the current scan's listing of it fails.
-      const spy = vi.spyOn(fsPromises, "readdir").mockImplementation(((target: Parameters<typeof readdirOf>[0], ...rest: unknown[]) => {
-        if (target === tasks && rest.length === 0 && ++listings === 2) {
-          return Promise.reject(Object.assign(new Error("EIO: i/o error, scandir"), { code: "EIO" }));
-        }
-        return (readdirOf as (...args: unknown[]) => unknown)(target, ...rest);
+      const [file] = (await readdir(tasks)).filter((name) => name.startsWith(id));
+      const source = path.join(tasks, file as string);
+      await writeFile(source, `${(await readFile(source, "utf8")).trimEnd()}\nexample_state: plain\n`, "utf8");
+      const listOf = fsPromises.readdir.bind(fsPromises);
+      const readOf = fsPromises.readFile.bind(fsPromises);
+      const counts = { listings: 0, reads: 0 };
+      let failRead = false;
+      const lists = vi.spyOn(fsPromises, "readdir").mockImplementation(((target: Parameters<typeof listOf>[0], ...rest: unknown[]) => {
+        if (target === tasks) counts.listings += 1;
+        return (listOf as (...args: unknown[]) => unknown)(target, ...rest);
       }) as typeof fsPromises.readdir);
+      const reads = vi.spyOn(fsPromises, "readFile").mockImplementation(((target: Parameters<typeof readOf>[0], ...rest: unknown[]) => {
+        if (target === source) {
+          counts.reads += 1;
+          if (failRead) return Promise.reject(Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" }));
+        }
+        return (readOf as (...args: unknown[]) => unknown)(target, ...rest);
+      }) as typeof fsPromises.readFile);
       try {
-        const refusal = schema.runSchemaAddField("example_state", { type: "string" }, { path: context.pmPath });
-        await expect(refusal).rejects.toMatchObject({ exitCode: 4, context: { code: "schema_field_unchecked_items" } });
-        await expect(refusal).rejects.toThrow(/stored values were not checked: tasks\./);
+        // Today's registry reads the bytes the proposed one refuses: stranded, from one listing and one read.
+        const stranded = schema.runSchemaAddField("example_state", { type: "number" }, { path: context.pmPath });
+        await expect(stranded).rejects.toMatchObject({ exitCode: 4, context: { code: "schema_field_unreadable_items" } });
+        expect(counts).toEqual({ listings: 1, reads: 1 });
+        // A file that could not be read was never judged, so it is unchecked, never stranded.
+        failRead = true;
+        const unread = schema.runSchemaAddField("example_state", { type: "number" }, { path: context.pmPath });
+        await expect(unread).rejects.toMatchObject({ exitCode: 4, context: { code: "schema_field_unchecked_items" } });
+        await expect(unread).rejects.toThrow(`stored values were not checked: tasks/${file as string}.`);
       } finally {
-        spy.mockRestore();
+        lists.mockRestore();
+        reads.mockRestore();
       }
     });
   }, 60_000);

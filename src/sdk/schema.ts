@@ -68,7 +68,7 @@ import {
   type ResolvedItemTypeDefinition,
 } from "../core/item/type-registry.js";
 import { listAllItemMetadataLight } from "../core/store/item-store.js";
-import { scanItemSourceFiles } from "../core/store/item-source-scan.js";
+import { compareItemSourceFiles } from "../core/store/item-source-scan.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import type { GlobalOptions } from "../core/shared/command-types.js";
 import type { PmSettings } from "../types/index.js";
@@ -1764,11 +1764,13 @@ function readShapesOf(
  * a required one that is absent, so such an item could not be repaired through
  * update either.
  *
- * The item reader itself is the judge: every item source file is parsed under
- * the proposed registry. The files are read from disk, without the listing
- * caches, so a value is judged as it is stored and nothing read under a
- * registry that is only proposed is published. A file the reader refuses
- * already was not judged, which refuses the registration too.
+ * The item reader itself is the judge: every item source file is read once
+ * and its bytes parsed under the proposed registry, and under today's where
+ * the proposed one refuses them. The files are read from disk, without the
+ * listing caches, so a value is judged as it is stored and nothing read under a
+ * registry that is only proposed is published. A file that could not be read,
+ * or that the reader refuses already, was not judged, which refuses the
+ * registration too, as unchecked.
  */
 async function assertStoredItemsReadable(
   pmRoot: string,
@@ -1781,27 +1783,11 @@ async function assertStoredItemsReadable(
     settings,
     getActiveExtensionRegistrations(),
   ).type_to_folder;
-  const proposed = await scanItemSourceFiles(pmRoot, folders, proposedSchema);
-  if (proposed.unreadable_folders.length + proposed.failures.length === 0) {
-    return;
+  const scan = await compareItemSourceFiles(pmRoot, folders, schema, proposedSchema);
+  if (scan.unreadable_folders.length + scan.unchecked_files.length > 0) {
+    refuseUncheckedStoredItems(key, scan.unreadable_folders, scan.unchecked_files);
   }
-  const current = await scanItemSourceFiles(pmRoot, folders, schema);
-  const refusedAlready = new Set(current.failures.map((entry) => entry.path));
-  const unreadFiles = proposed.failures
-    .map((entry) => entry.path)
-    .filter((entry) => refusedAlready.has(entry));
-  // A folder the current scan could not list leaves its files unjudged today too, so a proposed failure in it
-  // is unchecked, never an item the field would strand (Codex review round 24 on PR #1848).
-  const unlistedToday = current.unreadable_folders.filter(
-    (folder) =>
-      !proposed.unreadable_folders.includes(folder) &&
-      proposed.failures.some((entry) => entry.path.startsWith(`${folder}/`)),
-  );
-  const uncheckedFolders = [...proposed.unreadable_folders, ...unlistedToday];
-  if (uncheckedFolders.length + unreadFiles.length > 0) {
-    refuseUncheckedStoredItems(key, uncheckedFolders, unreadFiles);
-  }
-  refuseUnreadableStoredItems(key, proposed.failures);
+  if (scan.stranded.length > 0) refuseUnreadableStoredItems(key, scan.stranded);
 }
 
 /**

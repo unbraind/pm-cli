@@ -215,6 +215,14 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     expect(quoted.startsWith('"pm\\"')).toBe(true);
     expect(JSON.stringify(quoted).length - 2).toBeLessThanOrEqual(240);
     expect(JSON.stringify(quoted).length - 2).toBeGreaterThan(200);
+    // The cut is measured before the URL rule drops words, so a word that would read as userinfo once cut
+    // costs the name only that word (round 25).
+    const id = `${JSON.stringify({ [`pm-${"a".repeat(220)}`]: "@org" })} `;
+    const word = thrown(() => refuseUnreadableStoredItems("state", [{ path: `tasks/${id}.toon`, reason: "plain" }])).context;
+    const named = String(word.required).slice(0, String(word.required).indexOf(" must still be read"));
+    expect(named.startsWith('"{\\"pm-aaaa')).toBe(true);
+    expect(JSON.stringify(named).length - 2).toBeLessThanOrEqual(240);
+    expect(JSON.stringify(named).length - 2).toBeGreaterThan(200);
   });
 
   it("pins the unchecked-items shape: folders, then files, each with its kind", () => {

@@ -1694,9 +1694,10 @@ Tracked by [pm-dijg](../.agents/pm/features/pm-dijg.toon) and
 tracker record excluded from npm). `schema_field_unreadable_items` means items
 that are read today would no longer be read once the field is registered as
 defined. `schema_field_unchecked_items` means item files or type folders could
-not be read, so their stored values were not checked. That includes a folder
-the scan under today's registry could not list: whether its items are read
-today was never established. Both carry
+not be read, so their stored values were not checked. Each file is read once
+and both registries judge the same bytes: an item counts as unreadable only
+when today's registry reads what the proposed one refuses, and a file that
+could not be read, or that today's registry refuses too, is unchecked. Both carry
 `error.context.details` as `{ field, total, sample, truncated }`:
 
 - `sample` holds at most five entries, as many as fit in 2048 bytes of JSON:

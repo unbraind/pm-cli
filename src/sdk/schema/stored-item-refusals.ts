@@ -40,23 +40,23 @@ function namedWithRest(entries: readonly string[], limit = MAX_REPORTED_ENTRIES)
 /**
  * One name as the guidance sentences spell it, within the sampled-text bound.
  * The CLI trims each sentence, so a name with a blank at either end is
- * quoted to keep its spelling; the quoted spelling is what the bound measures,
- * so the name is cut shorter until its quotes and escapes fit (Codex review
- * round 23 on PR #1848).
+ * quoted to keep its spelling. The quoted spelling is what the bound measures:
+ * each code point adds a fixed number of units to it, so the cut measures each
+ * point at that cost and keeps the longest prefix whose quotes and escapes fit,
+ * before the URL rule decides which words leave its end (Codex review rounds
+ * 23 to 25 on PR #1848).
  */
 function guidanceName(name: string): string {
   if (name.trim() === name) return sampledText(name);
-  const quoted = (limit: number): string => JSON.stringify(sampledText(name, limit));
-  // The longest cut whose quoted spelling fits: the quoted cost grows with the cut, so a binary search finds
-  // it, and a name whose escapes cost more than its units keeps as long a prefix as fits (Codex review round 24).
-  let fits = 1;
-  let over = MAX_SAMPLED_TEXT_LENGTH + 1;
-  while (over - fits > 1) {
-    const middle = Math.floor((fits + over) / 2);
-    if (jsonBodyLength(quoted(middle)) <= MAX_SAMPLED_TEXT_LENGTH) fits = middle;
-    else over = middle;
-  }
-  return quoted(fits);
+  return JSON.stringify(sampledText(name, quotedLength, MAX_SAMPLED_TEXT_LENGTH - QUOTE_PAIR_LENGTH));
+}
+
+/** The JSON units of the quotes {@link JSON.stringify} puts around a name, once that is serialized again. */
+const QUOTE_PAIR_LENGTH = jsonBodyLength('""');
+
+/** The JSON units text adds to its quoted spelling: the same for each code point wherever it stands. */
+function quotedLength(text: string): number {
+  return jsonBodyLength(JSON.stringify(text)) - QUOTE_PAIR_LENGTH;
 }
 
 /**
@@ -102,13 +102,13 @@ function jsonBodyLength(text: string): number {
  * whole code points. URL userinfo is removed first: a cut can drop the at sign
  * that marks it, and no later reader would recognize the rest as a credential.
  */
-function sampledText(text: string, limit = MAX_SAMPLED_TEXT_LENGTH): string {
+function sampledText(text: string, measure = jsonBodyLength, limit = MAX_SAMPLED_TEXT_LENGTH): string {
   const wellFormed = wellFormedText(urlRuleAlone(text));
-  if (jsonBodyLength(wellFormed) <= limit) return wellFormed;
+  if (measure(wellFormed) <= limit) return wellFormed;
   let cut = "";
-  let length = 1; // the ellipsis
+  let length = measure("…");
   for (const point of wellFormed) {
-    length += jsonBodyLength(point);
+    length += measure(point);
     if (length > limit) break;
     cut += point;
   }

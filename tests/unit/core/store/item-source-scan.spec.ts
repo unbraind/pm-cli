@@ -1,14 +1,14 @@
 import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { scanItemSourceFiles } from "../../../../src/core/store/item-source-scan.js";
+import { compareItemSourceFiles } from "../../../../src/core/store/item-source-scan.js";
 import { readSettings } from "../../../../src/core/store/settings.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 const FOLDERS = { Task: "tasks", Issue: "issues", Ghost: "ghosts" };
 
 describe("item source scan (pm-23lmm5)", () => {
-  it("parses every item file under the given schema and reports the ones the reader refuses", async () => {
+  it("judges every item file under the proposed schema and today's, and reports which it strands", async () => {
     await withTempPmPath(async (context) => {
       for (const type of ["Task", "Issue"]) {
         expect(
@@ -18,9 +18,10 @@ describe("item source scan (pm-23lmm5)", () => {
       const { schema } = await readSettings(context.pmPath);
       // A type without items has no folder, and a file that is no item is not judged.
       await writeFile(path.join(context.pmPath, "tasks", "notes.txt"), "not an item", "utf8");
-      expect(await scanItemSourceFiles(context.pmPath, FOLDERS, schema)).toEqual({
+      expect(await compareItemSourceFiles(context.pmPath, FOLDERS, schema, schema)).toEqual({
         unreadable_folders: [],
-        failures: [],
+        unchecked_files: [],
+        stranded: [],
       });
 
       // The same files under a schema that requires a field none of them holds.
@@ -30,17 +31,19 @@ describe("item source scan (pm-23lmm5)", () => {
       };
       const [issue] = await readdir(path.join(context.pmPath, "issues"));
       const [task] = (await readdir(path.join(context.pmPath, "tasks"))).filter((file) => file !== "notes.txt");
-      expect(await scanItemSourceFiles(context.pmPath, FOLDERS, requiring)).toEqual({
+      expect(await compareItemSourceFiles(context.pmPath, FOLDERS, schema, requiring)).toEqual({
         unreadable_folders: [],
+        unchecked_files: [],
         // Folders and files are read in name order.
-        failures: [
+        stranded: [
           { path: `issues/${issue}`, reason: "missing required schema field: owner_team" },
           { path: `tasks/${task}`, reason: "missing required schema field: owner_team" },
         ],
       });
 
       // The read of one item refuses bytes that are not UTF-8 and a format this
-      // runtime does not know, so the scan refuses them too.
+      // runtime does not know under any schema, so the proposed one was never
+      // shown to strand them: they are unchecked.
       const source = await readFile(path.join(context.pmPath, "tasks", task as string));
       await writeFile(path.join(context.pmPath, "tasks", "pm-bytes.toon"), Buffer.concat([source, Buffer.from([0xff])]));
       await writeFile(
@@ -48,17 +51,18 @@ describe("item source scan (pm-23lmm5)", () => {
         `${source.toString("utf8").replace(/^pm_format_version: .*\n/mu, "")}pm_format_version: 99\n`,
         "utf8",
       );
-      const strict = await scanItemSourceFiles(context.pmPath, FOLDERS, schema);
-      expect(strict.failures.map((failure) => failure.path)).toEqual(["tasks/pm-bytes.toon", "tasks/pm-future.toon"]);
-      expect(strict.failures[0]?.reason).toBe("the file is not valid UTF-8");
-      expect(strict.failures[1]?.reason).toContain("format");
+      const strict = await compareItemSourceFiles(context.pmPath, FOLDERS, schema, requiring);
+      expect(strict.unchecked_files).toEqual(["tasks/pm-bytes.toon", "tasks/pm-future.toon"]);
+      expect(strict.stranded.map((failure) => failure.path)).toEqual([`issues/${issue}`, `tasks/${task}`]);
       await Promise.all(["pm-bytes.toon", "pm-future.toon"].map((name) => rm(path.join(context.pmPath, "tasks", name))));
 
-      // A file that is no item document is refused under any schema, with the reader's reason.
+      // A file that is no item document is refused under any schema, so it is unchecked too.
       await writeFile(path.join(context.pmPath, "tasks", "pm-broken.toon"), "id: pm-broken\ntitle: [unterminated\n", "utf8");
-      const broken = await scanItemSourceFiles(context.pmPath, FOLDERS, schema);
-      expect(broken.failures.map((failure) => failure.path)).toEqual(["tasks/pm-broken.toon"]);
-      expect(broken.failures[0]?.reason.length).toBeGreaterThan(0);
+      expect(await compareItemSourceFiles(context.pmPath, FOLDERS, schema, schema)).toEqual({
+        unreadable_folders: [],
+        unchecked_files: ["tasks/pm-broken.toon"],
+        stranded: [],
+      });
     });
   }, 60_000);
 
@@ -77,7 +81,7 @@ describe("item source scan (pm-23lmm5)", () => {
         );
       const before = await snapshot();
       expect(before.length).toBeGreaterThan(0);
-      await scanItemSourceFiles(context.pmPath, FOLDERS, { ...schema, unknown_field_policy: "reject" });
+      await compareItemSourceFiles(context.pmPath, FOLDERS, schema, { ...schema, unknown_field_policy: "reject" });
       expect(await snapshot()).toEqual(before);
     });
   }, 60_000);
@@ -91,9 +95,10 @@ describe("item source scan (pm-23lmm5)", () => {
         await mkdir(folder, { recursive: true });
         await chmod(folder, 0o000);
         try {
-          expect(await scanItemSourceFiles(context.pmPath, FOLDERS, schema)).toEqual({
+          expect(await compareItemSourceFiles(context.pmPath, FOLDERS, schema, schema)).toEqual({
             unreadable_folders: ["tasks"],
-            failures: [],
+            unchecked_files: [],
+            stranded: [],
           });
         } finally {
           await chmod(folder, 0o755);
