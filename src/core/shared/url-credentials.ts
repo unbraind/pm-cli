@@ -1634,13 +1634,13 @@ export function redactUrlCredentialsInText(text: string): string {
  * Apply the token rule to each word of free text, one run of non-blanks at a
  * time, as 2026.12.11 did. A JSON object or array that holds a blank and
  * stands as a word of its own (or after an inline option's `=`) may instead
- * be read string by string ({@link readDocumentStrings}), but only where that
+ * be read another way ({@link redactSpacedDocument}), but only where that
  * reading keeps every unit the word reading keeps: it is admitted to keep
- * more, never to remove what 2026.12.11's reading of the same text kept.
+ * more, never to remove what 2026.12.11's word reading of the same text kept.
  * Split at blanks alone, a word ran across members and was read as one
  * conservative token, which took public members beside a kept drive path such
  * as `C:/Program Files/@x`; every reading of such a document tried alone
- * removed some public text 2026.12.11 kept (Codex review rounds 13 to 16 on
+ * removed some public text 2026.12.11 kept (Codex review rounds 13 to 17 on
  * PR #1848).
  */
 function redactWords(text: string): string {
@@ -1660,13 +1660,29 @@ function redactPlainWords(text: string): string {
 }
 
 /**
- * One spaced JSON document: read string by string where that keeps every unit
- * the word reading keeps, else read word by word as 2026.12.11 read it.
+ * One spaced JSON document. 2026.12.11 read a document word by word when a
+ * blank was left in it, and string by string when its URL rule had removed
+ * the blank with a spaced drive path, which GH-1847 now keeps. Of three
+ * readings, each free of reveals in the seeded differential on its own (the
+ * whole document as one token, which reads each string whole; each string's
+ * words after their JSON lead; each string's words as nested strings), the
+ * one that keeps most is used among those that keep every unit the word
+ * reading keeps; where none does, or none keeps more, the word reading is
+ * used byte for byte.
  */
 function redactSpacedDocument(document: string): string {
   const words = readPlainWords(document);
-  const strings = readDocumentStrings(document);
-  return words.kept.every((unit, index) => unit === 0 || strings.kept[index] === 1) ? strings.text : words.text;
+  const readings = [readToken(document), readDocumentStrings(document, readLedOrPlainWord), readDocumentStrings(document, readNestedWord)];
+  let best = words;
+  for (const reading of readings) {
+    if (keptCount(reading) > keptCount(best) && words.kept.every((unit, index) => unit === 0 || reading.kept[index] === 1)) best = reading;
+  }
+  return best.text;
+}
+
+/** How many units of the read text a reading keeps as written. */
+function keptCount(reading: Reading): number {
+  return reading.kept.reduce((count, unit) => count + unit, 0);
 }
 
 /** What the token rule makes of a text, and which of the text's units it keeps as written. */
@@ -1678,11 +1694,26 @@ interface Reading {
 
 /** The token rule over one token ({@link redactUrlCredentialsInToken} gives the same text), with the units it keeps. */
 function readToken(token: string): Reading {
+  return readWith(token, (current) => tokenSpans(current));
+}
+
+/** One word read as a string of a JSON document is ({@link jsonLiteralSpans}), until it settles. */
+function readNestedWord(_lead: string, word: string): Reading {
+  return readWith(word, (current) => jsonLiteralSpans(current, 1, false));
+}
+
+/** A string's first word read after its JSON lead ({@link readLedWord}), any other word by the token rule. */
+function readLedOrPlainWord(lead: string, word: string, offset: number): Reading {
+  return offset === 0 ? readLedWord(lead, word) : readToken(word);
+}
+
+/** Replace the spans a reader finds until the text settles, tracking which of the text's units are kept. */
+function readWith(token: string, spansOf: (current: string) => readonly CredentialSpan[]): Reading {
   let current = token;
   // Each unit of the current text is the token's unit at that index, or -1 for a placeholder's unit.
   let origins = Array.from({ length: token.length }, (_, index) => index);
   for (let pass = 0; pass < REDACTION_PASSES; pass += 1) {
-    const spans = tokenSpans(current).map(({ start, end }): Span => [start, end]);
+    const spans = spansOf(current).map(({ start, end }): Span => [start, end]);
     const next = replaceSpans(current, spans);
     if (next === current) break;
     origins = replacedOrigins(origins, spans);
@@ -1722,13 +1753,11 @@ function readPlainWords(text: string): Reading {
 
 /**
  * Each string of a JSON document (keys included), split at its blanks, with
- * each written word read by the token rule as 2026.12.11 read it. A string's
- * first word is read after the JSON text that leads to it (`":"`, `{"`), as
- * it was then, so a credential at a string's start keeps the reading it had;
- * the reading no longer runs on from the member before. The structure between
- * the strings is kept.
+ * each written word read by `readWord`, which is given the JSON text that
+ * leads to the string and the word's offset in it. The structure between the
+ * strings is kept.
  */
-function readDocumentStrings(document: string): Reading {
+function readDocumentStrings(document: string, readWord: (lead: string, word: string, offset: number) => Reading): Reading {
   const kept = new Uint8Array(document.length).fill(1);
   let redacted = "";
   let cursor = 0;
@@ -1736,7 +1765,7 @@ function readDocumentStrings(document: string): Reading {
   for (const [start, end] of jsonStringLiterals(document)!) {
     const lead = document.slice(cursor, start);
     redacted += lead + document.slice(start, end).replaceAll(/\S+/gu, (word: string, offset: number) => {
-      const read = offset === 0 ? readLedWord(lead, word) : readToken(word);
+      const read = readWord(lead, word, offset);
       kept.set(read.kept, start + offset);
       return read.text;
     });
@@ -1746,10 +1775,12 @@ function readDocumentStrings(document: string): Reading {
 }
 
 /**
- * A string's first word read after the JSON text that leads to it. That text
- * is the document's and stays: a replaced span that took only some of it
- * leaves the word as the word alone reads, and one that ran on into the word
- * leaves the placeholder and what follows the span.
+ * A string's first word read after the JSON text that leads to it (`":"`,
+ * `{"`), as 2026.12.11's word reading read it, so a credential at a string's
+ * start keeps the reading it had. That text is the document's and stays: a
+ * replaced span that took only some of it leaves the word as the word alone
+ * reads, and one that ran on into the word leaves the placeholder and what
+ * follows the span.
  */
 function readLedWord(lead: string, word: string): Reading {
   const read = readToken(`${lead}${word}`);

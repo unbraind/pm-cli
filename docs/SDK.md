@@ -1719,8 +1719,10 @@ characters, and count the rest. They name fewer, or leave out the quoted key,
 when the URL rule would otherwise read across two cut names, or a name and the
 key or the punctuation after it, so each such sentence is one the rule keeps
 unchanged; where no name passes, they say "each item the message lists". The
-example `pm get <id>` is left out when the rule would change the id, alone or
-shell-quoted, or when the id opens with a dash. The CLI's `--json` error output
+example `pm get <id>` is offered only for an id that `pm get` looks up as
+written (one file name, no blank at either end, no leading `#` or dash) and
+that the rule keeps, alone and shell-quoted. A name with a blank at either end
+is quoted in `required` and the steps, since the CLI trims each sentence. The CLI's `--json` error output
 carries the same `code` and `details`, under a fixed title that it keeps even
 where an argument repeats it, and infers no
 missing or rejected flag from these messages, since a flag spelled there

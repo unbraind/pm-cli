@@ -1593,12 +1593,14 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
       '{"const": "icons@2x.png"}',
       '[ {"image":"icons@2x.png"} ]',
       '{"const": {"image":"icons@2x.png"} }',
+      // 2026.12.11 read this document string by string, since it had removed the drive path's blank; the reading
+      // that keeps most among those keeping what the word reading keeps reads it so too (Codex review round 17).
+      '{"linux":"/bin:/lib","win":".;C:/Program Files/@org","file":"icon@2x.png"}',
     ]) {
       expect(redactUrlCredentialsInText(text), text).toBe(text);
     }
-    // A string's first word is read after the JSON text that leads to it, as 2026.12.11 read it, so a scheme-relative
-    // credential there keeps its reading, while the member after it is no longer taken.
-    expect(redactUrlCredentialsInText('{"k":"//SECRET@h/x two","n":"@scope/pkg"}')).toBe('{"k":"[redacted]@h/x two","n":"@scope/pkg"}');
+    // A scheme-relative credential at a string's start is still removed, while the member after it is no longer taken.
+    expect(redactUrlCredentialsInText('{"k":"//SECRET@h/x two","n":"@scope/pkg"}')).toBe('{"k":"//[redacted]@h/x two","n":"@scope/pkg"}');
     // A document glued to a prefix that is no inline option is read word by word, as 2026.12.11 reads it.
     expect(redactUrlCredentialsInText('see:{"a":"x y","b":"@scope/pkg"}')).toBe('see:{"a":"x y","b":[redacted]@scope/pkg"}');
     expect(redactUrlCredentialsInText('see {"a":"x y","b":"@scope/pkg"}')).toBe('see {"a":"x y","b":"@scope/pkg"}');

@@ -14,6 +14,7 @@ import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { redactUrlCredentialsInText, runWithUrlCredentialInvocation } from "../../core/shared/url-credentials.js";
 import type { ItemSourceReadFailure } from "../../core/store/item-source-scan.js";
+import { isSingleFileItemId } from "../../core/store/paths.js";
 
 /** Entries named in a refusal's message and sampled in its details. */
 const MAX_REPORTED_ENTRIES = 5;
@@ -52,9 +53,11 @@ function guidanceSentences(
   sentences: (named: string, keyed: boolean) => readonly string[],
   unnamed: readonly string[],
 ): readonly string[] {
+  // The CLI trims each sentence, so a name with a blank at either end is quoted to keep its spelling.
+  const shown = names.map((name) => (name.trim() === name ? name : JSON.stringify(name)));
   const candidates: Array<readonly string[]> = [];
-  for (let limit = Math.min(names.length, MAX_REPORTED_ENTRIES); limit >= 1; limit -= 1) {
-    for (const keyed of [true, false]) candidates.push(sentences(namedWithRest(names, limit), keyed));
+  for (let limit = Math.min(shown.length, MAX_REPORTED_ENTRIES); limit >= 1; limit -= 1) {
+    for (const keyed of [true, false]) candidates.push(sentences(namedWithRest(shown, limit), keyed));
   }
   candidates.push(unnamed);
   return candidates.find((rendered, index) => index === candidates.length - 1 || rendered.every((sentence) => urlRuleAlone(sentence) === sentence))!;
@@ -185,11 +188,14 @@ export function refuseUnreadableStoredItems(key: string, failures: readonly Item
     "Each item the message lists must still be read once the field is registered as defined.",
     "Change or set the field's stored value of each item the message lists, then retry the same registration.",
   ]);
-  // The example names the first item as it is stored; an id the URL rule would change, alone or quoted for a
-  // shell, is no command to run, and neither is one that opens with a dash, which reads as an option.
+  // The example names the first item as it is stored, so it is offered only where pm get looks that id up as
+  // written: one file name, with no blank at either end and no leading `#` (locateItem probes the id trimmed and
+  // without that shorthand first), and no leading dash, which reads as an option. An id the URL rule would
+  // change, alone or quoted for a shell, is no command to run either.
   const firstId = wellFormedText(stranded[0]!.id);
   const example = `pm get ${quoteCommandArg(firstId)}`;
-  const exampleKept = !firstId.startsWith("-") && urlRuleAlone(firstId) === firstId && urlRuleAlone(example) === example;
+  const lookedUpAsWritten = isSingleFileItemId(firstId) && firstId.trim() === firstId && !/^[#-]/u.test(firstId);
+  const exampleKept = lookedUpAsWritten && urlRuleAlone(firstId) === firstId && urlRuleAlone(example) === example;
   throw new PmCliError(
     `Field "${key}" was not registered: as defined it would leave ${stranded.length} item(s) unreadable: ${namedWithRest(stranded.map((entry) => `${entry.id} (${entry.reason})`))}. Change or set those values first, then register the field.`,
     EXIT_CODE.CONFLICT,

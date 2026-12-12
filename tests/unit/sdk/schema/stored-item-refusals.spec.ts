@@ -176,8 +176,11 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     expect(thrown(() => refuseUnreadableStoredItems("state", [{ path: "tasks/notes:team@v2.toon", reason: "plain" }])).context.examples).toEqual([]);
     // The id itself is checked too: shell quoting can hide a JSON word the rule changes (Codex review round 15).
     expect(thrown(() => refuseUnreadableStoredItems("state", [{ path: 'tasks/["[dev]@team"].toon', reason: "plain" }])).context.examples).toEqual([]);
-    // An id that opens with a dash reads as an option, so pm get would refuse it (Codex review round 16).
-    expect(thrown(() => refuseUnreadableStoredItems("state", [{ path: "tasks/--fields.toon", reason: "plain" }])).context.examples).toEqual([]);
+    // An id that opens with a dash reads as an option, so pm get would refuse it (Codex review round 16); a leading
+    // `#` or blank is dropped before the lookup, and a colon is no single file name (round 17).
+    for (const path of ["tasks/--fields.toon", "tasks/#pm-1.toon", "tasks/ pm-1.toon", "tasks/Task:42.toon"]) {
+      expect(thrown(() => refuseUnreadableStoredItems("state", [{ path, reason: "plain" }])).context.examples).toEqual([]);
+    }
     expect(thrown(() => refuseUnreadableStoredItems("state", [{ path: "tasks/pm-1.toon", reason: "plain" }])).context.examples).toEqual(["pm get pm-1"]);
     const blankCut = (thrown(() => refuseUnreadableStoredItems("mode", [{ path: "tasks/pm-1.toon", reason: `${"A".repeat(238)} ${"B".repeat(50)}` }])).context.details as { sample: Array<{ reason: string }> }).sample[0]!.reason;
     expect(blankCut).toBe(`${"A".repeat(238)} …`);
@@ -200,6 +203,12 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     const sentences = [String(jsonNamed.required), String(jsonNamed.nextSteps?.[0])];
     for (const sentence of sentences) expect(runWithUrlCredentialInvocation([], () => redactUrlCredentialsInText(sentence))).toBe(sentence);
     expect(sentences[1]).toBe('Change or set the field\'s stored value of {"pkg":"@org"} and retry the same registration.');
+  });
+
+  it("quotes a name with a blank at either end, since the CLI trims each sentence (Codex review round 17 on PR #1848)", () => {
+    const context = thrown(() => refuseUnreadableStoredItems("state", [{ path: "tasks/ pm-1.toon", reason: "plain" }])).context;
+    expect(context.required).toBe('" pm-1" must still be read once "state" is registered as defined.');
+    expect(context.nextSteps?.[0]).toBe('Change or set the stored "state" value of " pm-1", then retry the same registration.');
   });
 
   it("pins the unchecked-items shape: folders, then files, each with its kind", () => {
