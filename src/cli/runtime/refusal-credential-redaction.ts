@@ -14,7 +14,11 @@ import {
   redactUrlCredentialsInText,
   redactUrlCredentialsInToken,
 } from "../../sdk/command-line.js";
-import { PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS } from "../../sdk/errors.js";
+import {
+  PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE,
+  PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS,
+  PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE,
+} from "../../sdk/errors.js";
 
 /** Context and envelope fields holding one argv token per entry. */
 const ARGV_TOKEN_FIELDS: ReadonlySet<string> = new Set([
@@ -70,8 +74,13 @@ interface RedactionPass {
    */
   copies: Map<object, RedactedCopy[]>;
   changed: boolean;
-  /** This module's own credential steps for the guidance being redacted, left intact and never repeated. */
-  ownSteps: ReadonlySet<string>;
+  /**
+   * Host constants of the guidance being redacted, left intact: this module's
+   * own credential steps, never repeated, and the code's fixed title.
+   */
+  ownTexts: ReadonlySet<string>;
+  /** The contract members of the guidance's `details`, for its code ({@link rootContractFor}). */
+  root: RootContract;
 }
 
 /**
@@ -82,16 +91,57 @@ interface RedactionPass {
  * kept: they are constants from a frozen table, while every value under them
  * is redacted like any other producer text, whoever produced it.
  */
-const DETAIL_CONTRACT_FIELDS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
-  Object.entries(PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS).map(([member, fields]) => [member, new Set(fields)]),
+const DETAIL_CONTRACT_FIELDS: RootContract = contractMembers(PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS);
+
+/** The contract members of a `details` dictionary, each with the field names under it. */
+type RootContract = ReadonlyMap<string, ReadonlySet<string>>;
+
+/** A frozen contract table as members and field-name sets. */
+function contractMembers(table: Readonly<Record<string, readonly string[]>>): Map<string, ReadonlySet<string>> {
+  return new Map(Object.entries(table).map(([member, fields]) => [member, new Set(fields)]));
+}
+
+/**
+ * The closed vocabulary of each code's contract fields, keyed by the field-name
+ * set of the member they lie under, which is built once per code, so a value
+ * is kept only at that code's own place.
+ */
+const CLOSED_VALUES: WeakMap<ReadonlySet<string>, ReadonlyMap<string, ReadonlySet<string>>> = new WeakMap();
+
+/** Each code with members of its own: the shared members and its own, which only its details keep (GH-1846). */
+const ROOT_CONTRACT_BY_CODE: ReadonlyMap<string, RootContract> = new Map(
+  Object.entries(PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE).map(([code, table]) => {
+    const own = contractMembers(table);
+    for (const [member, fields] of own) {
+      const values = PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE[code]?.[member];
+      if (values !== undefined) CLOSED_VALUES.set(fields, new Map(Object.entries(values).map(([field, list]) => [field, new Set(list)])));
+    }
+    return [code, new Map([...DETAIL_CONTRACT_FIELDS, ...own])];
+  }),
 );
+
+/** Whether a producer value is a closed-vocabulary constant of its place's contract, kept as it is. */
+function isClosedValue(contract: DetailContract, key: string, entry: unknown): boolean {
+  if (typeof entry !== "string" || !isMemberContract(contract)) return false;
+  return CLOSED_VALUES.get(contract)?.get(key)?.has(entry) === true;
+}
+
+/** Whether a place's contract is the field-name set of one member, rather than none or the members of `details` itself. */
+function isMemberContract(contract: DetailContract): contract is ReadonlySet<string> {
+  return contract instanceof Set;
+}
+
+/** The contract members of the details of an error with this code. */
+function rootContractFor(code: unknown): RootContract {
+  return (typeof code === "string" ? ROOT_CONTRACT_BY_CODE.get(code) : undefined) ?? DETAIL_CONTRACT_FIELDS;
+}
 
 /**
  * Which producer keys keep their names at one place: none, the contract
- * members of a `details` dictionary itself (`root`), or the field names of
- * the contract member the place lies under.
+ * members of a `details` dictionary itself (a {@link RootContract}), or the
+ * field names of the contract member the place lies under.
  */
-type DetailContract = ReadonlySet<string> | "root" | undefined;
+type DetailContract = ReadonlySet<string> | RootContract | undefined;
 
 /** The rules one place applies to what is read from it: the token reading, the position and the contract. */
 interface Place {
@@ -107,7 +157,7 @@ interface RedactedCopy extends Place {
 
 /** Whether a producer key is a contract name where it stands. */
 function keepsContractName(contract: DetailContract, key: string): boolean {
-  return contract === "root" ? DETAIL_CONTRACT_FIELDS.has(key) : contract?.has(key) === true;
+  return contract?.has(key) === true;
 }
 
 /**
@@ -116,9 +166,9 @@ function keepsContractName(contract: DetailContract, key: string): boolean {
  * A key the contract does not list is a producer key, and so is everything
  * under it.
  */
-function childContract(position: Position, contract: DetailContract, key: string): DetailContract {
-  if (position !== "producer") return key === "details" ? "root" : undefined;
-  if (contract === "root") return DETAIL_CONTRACT_FIELDS.get(key);
+function childContract(position: Position, contract: DetailContract, key: string, root: RootContract): DetailContract {
+  if (position !== "producer") return key === "details" ? root : undefined;
+  if (contract instanceof Map) return contract.get(key);
   return keepsContractName(contract, key) ? contract : undefined;
 }
 
@@ -167,7 +217,7 @@ function isVerbatimSchemaEntry(position: Position, key: string, entry: unknown):
 
 function redactValue(value: unknown, pass: RedactionPass, tokenField: boolean, position: Position, contract?: DetailContract): unknown {
   // The credential steps are this module's own text; redacting them again would garble and duplicate them.
-  if (typeof value === "string") return pass.ownSteps.has(value) ? value : redactString(value, pass, tokenField);
+  if (typeof value === "string") return pass.ownTexts.has(value) ? value : redactString(value, pass, tokenField);
   if (typeof value !== "object" || value === null) return value;
   return redactObject(value, pass, { tokenField, position, contract });
 }
@@ -191,17 +241,29 @@ function redactObject(value: object, pass: RedactionPass, place: Place): unknown
 /** Fill a dictionary's copy: each key by the rules of its place, each value by the rules of the place its key opens. */
 function redactMembers(value: object, copy: Record<string, unknown>, pass: RedactionPass, { tokenField, position, contract }: Place): void {
   for (const [key, entry] of Object.entries(value)) {
-    if (isVerbatimSchemaEntry(position, key, entry)) {
+    if (isVerbatimSchemaEntry(position, key, entry) || (position === "producer" && isClosedValue(contract, key, entry))) {
       copy[key] = entry;
       continue;
     }
     const safeKey = position === "producer" && !keepsContractName(contract, key) ? redactKey(key, copy, pass) : key;
     const tokens = tokenField || ARGV_TOKEN_FIELDS.has(key);
-    copy[safeKey] = redactValue(entry, pass, tokens, childPosition(position, key), childContract(position, contract, key));
+    copy[safeKey] = redactValue(entry, pass, tokens, childPosition(position, key), childContract(position, contract, key, pass.root));
   }
 }
 
 type RecoveryShape = { suggested_retry?: string; suggested_retry_args?: string[] };
+
+/**
+ * Titles of typed refusals whose message is no good title: it holds evidence
+ * names, or stored values and definitions that a cut could turn into what reads
+ * as a URL credential (GH-1846). Each is a constant, so it says nothing about
+ * a secret and is kept even where an argument repeats it.
+ */
+export const FIXED_REFUSAL_TITLES: ReadonlyMap<string, string> = new Map([
+  ["close_validation_missing_fields", "Close is missing required evidence"],
+  ["schema_field_unreadable_items", "Field registration would leave stored items unreadable"],
+  ["schema_field_unchecked_items", "Field registration could not check every stored item"],
+]);
 
 /**
  * Redact one refusal's guidance before it becomes a JSON envelope or text,
@@ -213,12 +275,14 @@ type RecoveryShape = { suggested_retry?: string; suggested_retry_args?: string[]
  * (`urlCredentialsRejected`), replay without them. Returns the original object otherwise.
  */
 export function redactGuidanceCredentials<
-  T extends { recovery?: RecoveryShape; nextSteps?: string[]; urlCredentialsRejected?: { source: string } },
+  T extends { code?: string; recovery?: RecoveryShape; nextSteps?: string[]; urlCredentialsRejected?: { source: string } },
 >(guidance: T): T {
   const rejected = guidance.urlCredentialsRejected;
   const leadingStep = rejected === undefined ? RESTORE_CREDENTIALS_STEP : rejectedCredentialsStep(rejected.source);
   const ownSteps = new Set([RESTORE_CREDENTIALS_STEP, leadingStep]);
-  const pass: RedactionPass = { copies: new Map(), changed: false, ownSteps };
+  const fixedTitle = FIXED_REFUSAL_TITLES.get(guidance.code ?? "");
+  const ownTexts = new Set(fixedTitle === undefined ? ownSteps : [...ownSteps, fixedTitle]);
+  const pass: RedactionPass = { copies: new Map(), changed: false, ownTexts, root: rootContractFor(guidance.code) };
   const safe = redactValue(guidance, pass, false, "schema") as T;
   if (!pass.changed && !invocationCarriesUrlCredentials()) return guidance;
   if (safe.recovery) safe.recovery = { ...safe.recovery, suggested_retry: undefined, suggested_retry_args: undefined };

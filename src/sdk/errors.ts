@@ -16,8 +16,11 @@ export type {
   PmTokenBudgetRecovery,
 } from "../core/shared/errors.js";
 export {
+  PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE,
   PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS,
+  PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE,
   PM_CLI_ERROR_DETAILS_LIMITS,
+  STORED_ITEM_REFUSAL_CODES,
   isPmCliErrorDetails,
   projectPmCliErrorContextDetails,
   projectPmCliErrorContextDetailsSlot,

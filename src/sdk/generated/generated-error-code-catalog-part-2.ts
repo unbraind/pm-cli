@@ -8,11 +8,6 @@ import type { PmErrorCodeCatalogRow } from "./error-code-catalog-rows.js";
 /** Generated partition 2 of the exhaustive error-code catalog, as compact rows. */
 export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
   {
-    code: "merge_fence_missing",
-    exit_code: 1,
-    sources: ["core/diagnostics/remediation.ts"],
-  },
-  {
     code: "merge_git_config_unwritable",
     exit_code: 5,
     stable: true,
@@ -503,6 +498,16 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
     code: "schema_field_option_collision",
     exit_code: 2,
     sources: ["sdk/schema/field-option-collisions.ts"],
+  },
+  {
+    code: "schema_field_unchecked_items",
+    exit_code: 4,
+    sources: ["sdk/schema/stored-item-refusals.ts"],
+  },
+  {
+    code: "schema_field_unreadable_items",
+    exit_code: 4,
+    sources: ["sdk/schema/stored-item-refusals.ts"],
   },
   {
     code: "schema_migration_input_required",

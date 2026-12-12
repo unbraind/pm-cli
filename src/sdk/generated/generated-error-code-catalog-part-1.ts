@@ -1441,4 +1441,9 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     exit_code: 1,
     sources: ["core/diagnostics/remediation.ts"],
   },
+  {
+    code: "merge_fence_missing",
+    exit_code: 1,
+    sources: ["core/diagnostics/remediation.ts"],
+  },
 ];

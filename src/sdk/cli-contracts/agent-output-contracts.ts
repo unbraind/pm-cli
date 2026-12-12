@@ -448,6 +448,23 @@ const DIAGNOSTIC_COLLECTION_LIMIT_STAGES = new Set<PmDiagnosticDegradationStep>(
 const DIAGNOSTIC_RECOVERY_COMPACTION_STAGES =
   new Set<PmDiagnosticDegradationStep>(["compact_recovery", "action_only"]);
 
+/**
+ * A details receipt as the shortest renderings keep it: its reason and byte
+ * limit only, so its size is bounded whatever path it named (pm-u13ml7).
+ */
+function compactDetailsOmission(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { reason, byte_limit: byteLimit } = value as Record<string, unknown>;
+  if (typeof reason !== "string") return undefined;
+  return { reason: truncateDiagnosticUtf8Text(reason, 32), ...(typeof byteLimit === "number" ? { byte_limit: byteLimit } : {}) };
+}
+
+/** {@link compactDetailsOmission} as a spreadable field. */
+function detailsOmissionField(value: unknown): { details_omitted?: Record<string, unknown> } {
+  const omission = compactDetailsOmission(value);
+  return omission === undefined ? {} : { details_omitted: omission };
+}
+
 function actionOnlyDiagnostic(
   candidate: Record<string, unknown>,
 ): Record<string, unknown> {
@@ -466,6 +483,9 @@ function actionOnlyDiagnostic(
   if (candidate.exit_code !== undefined)
     actionOnly.exit_code = candidate.exit_code;
   if (candidate.type !== undefined) actionOnly.type = candidate.type;
+  // The receipt is the one sign that structured details existed (pm-u13ml7).
+  const omission = compactDetailsOmission(candidate.details_omitted);
+  if (omission !== undefined) actionOnly.details_omitted = omission;
   return actionOnly;
 }
 
@@ -579,6 +599,7 @@ function createMinimalDiagnosticFallback(
     ...(projected.exit_code !== undefined
       ? { exit_code: projected.exit_code }
       : {}),
+    ...detailsOmissionField(projected.details_omitted),
   };
   let fallback = attachDiagnosticReceipt(candidate, boundedReceipt);
   while (

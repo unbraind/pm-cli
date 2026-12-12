@@ -1326,3 +1326,293 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     expect(performance.now() - started).toBeLessThan(3_000);
   });
 });
+
+describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
+  // Spelled by concatenation so no tool or editor decodes the escape before the rule reads it.
+  const AT = `${"\\"}u0040`;
+  const carries = (argv: string[]) => runWithUrlCredentialInvocation(argv, () => invocationCarriesUrlCredentials());
+  const cliPath = String.raw`C:\work\node_modules\@unbrained\pm-cli\dist\cli.js`;
+
+  it.each([
+    ["the reported JSON-escaped at sign", JSON.stringify([cliPath]).replaceAll("@", AT)],
+    ["a percent-encoded at sign in a JSON document", JSON.stringify([cliPath]).replaceAll("@", "%40")],
+    ["a literal at sign in a JSON document", JSON.stringify([cliPath])],
+    ["a literal at sign", String.raw`C:\work\x@y`],
+    ["a percent-encoded at sign", String.raw`C:\work\x%40y`],
+    ["cmd's caret-encoded at sign", String.raw`C:\work\x%^40y`],
+    ["forward slashes", "C:/work/node_modules/@scope/pkg"],
+    ["an inline option value", String.raw`--file=C:\x\@y`],
+    ["a quoted path", String.raw`"C:\x\@y"`],
+    ["backslashes as a C string escapes them", String.raw`C:\\work\\@scope`],
+    ["an escaped run inside a JSON string", JSON.stringify([String.raw`C:\\token@host`])],
+    ["several drive paths", String.raw`C:\a\@b D:/c/@d`],
+    ["a drive root that ends the token", "node_modules\\@scope\\pkg,C:\\"],
+    ["a forward-slash drive root that ends the token", "@scope/pkg;D:/"],
+    ["an escaped drive root that ends a JSON string", JSON.stringify(["node_modules\\@scope\\pkg,C:\\\\"])],
+    ["a drive root that ends a drive path in a JSON string", JSON.stringify(["C:\\work\\@scope\\pkg;D:\\\\"])],
+  ])("leaves %s unchanged and registers nothing", (_case, token) => {
+    expect(redactUrlCredentialsInToken(token)).toBe(token);
+    expect(redactUrlCredentialsInText(token)).toBe(token);
+    expect(redactIdentityCredentials(token)).toBe(token);
+    expect(carries([token])).toBe(false);
+  });
+
+  it.each([
+    // A one-letter scheme with two slashes opens an authority, as any non-special scheme's does.
+    ["two slashes after a one-letter scheme", "c://user:pass@host", "c://[redacted]@host"],
+    ["a bare token after a one-letter scheme", "C://token@host", "C://[redacted]@host"],
+    // URL parsers drop a tab, so the slashes close up into an authority.
+    ["a tab between the slashes", "c:/\t/token@host", "c:/[redacted]@host"],
+    ["a tab before the letter", "x\tC:\\token@host", "x\tC:\\[redacted]@host"],
+    ["a slash then a backslash", "C:/\\token@host", "C:/\\[redacted]@host"],
+    ["a backslash then a slash", "C:\\/token@host", "C:\\/[redacted]@host"],
+    ["a longer scheme ending in the letter", "xC:\\a@b", "xC:\\[redacted]@b"],
+    ["a scheme with a digit before the letter", "1C:\\a@b", "1C:\\[redacted]@b"],
+    // Any other colon, or a pair of slashes, before the at sign: read from the first colon, as it always was.
+    ["a password colon inside the path", String.raw`C:\x:y@z`, String.raw`C:\[redacted]@z`],
+    ["a slashless special scheme after a drive path", String.raw`C:\x\https:token@h`, String.raw`C:\[redacted]@h`],
+    ["a credential URL after a drive path", String.raw`C:\work\https://u:p@h`, String.raw`C:\[redacted]@h`],
+    ["a credential URL after a drive path with an at sign", String.raw`C:\x\@y,https://u:p@h/x`, String.raw`C:\[redacted]@h/x`],
+    ["blanks between drive paths and a credential URL", String.raw`C:\x C:\y https://u:p@h`, String.raw`C:\[redacted]@h`],
+    ["a scheme-relative authority after a drive path", "C:/Temp///token@h/x", "C:/[redacted]@h/x"],
+    ["a scheme-relative authority after a tab-split pair of slashes", "C:\\x\\/\t/token@h", "C:\\[redacted]@h"],
+  ])("still removes the userinfo of %s", (_case, token, expected) => {
+    expect(redactUrlCredentialsInToken(token)).toBe(expected);
+    expect(redactUrlCredentialsInToken(expected)).toBe(expected);
+    expect(carries([token])).toBe(true);
+  });
+
+  it("reads a backslash as userinfo only behind slashes, so a UNC path in a JSON document survives", () => {
+    // Only a special parser opens an authority behind backslashes, and a backslash ends it there.
+    const unc = JSON.stringify([String.raw`\\server\share\node_modules\@scope\pkg`]);
+    expect(redactUrlCredentialsInToken(unc)).toBe(unc);
+    expect(carries([unc])).toBe(false);
+    for (const [token, expected] of [
+      [JSON.stringify([String.raw`\\token:pw@host/x`]), JSON.stringify([String.raw`\\[redacted]@host/x`])],
+      [JSON.stringify([String.raw`\\token@host`]), JSON.stringify([String.raw`\\[redacted]@host`])],
+      [JSON.stringify([String.raw`/\token@host`]), JSON.stringify([String.raw`/\[redacted]@host`])],
+      [JSON.stringify([String.raw`//\token@host`]), JSON.stringify(["//[redacted]@host"])],
+      [JSON.stringify([String.raw`git://a\b@host`]), JSON.stringify(["git://[redacted]@host"])],
+    ] as const) {
+      expect(redactUrlCredentialsInToken(token), token).toBe(expected);
+      expect(carries([token]), token).toBe(true);
+    }
+  });
+
+  it("keeps a drive path in argv from withholding the invocation's retries", () => {
+    expect(carries(["node", cliPath, "list", "--json"])).toBe(false);
+    expect(carries(["node", cliPath, "close", "pm-x", "--evidence", "https://u:fake@h"])).toBe(true);
+    const text = String.raw`node C:\work\node_modules\@unbrained\pm-cli\dist\cli.js list`;
+    expect(runWithUrlCredentialInvocation(["node", cliPath], () => redactUrlCredentialsInText(text))).toBe(text);
+  });
+
+  it("judges free text to a fixed point", () => {
+    // A join that ends inside a word holding a later URL's opening consumes that opening; the next pass reads it.
+    // 2026.12.11 left the second password visible after one call.
+    const chained = '"ssh://u:a b%40h/x","ssh://u:a b%40h/x"';
+    expect(redactUrlCredentialsInText(chained)).toBe('"ssh://[redacted]%40h/x"');
+    // A word redacted inside a joined JSON document changes what the next join reads; the first pass now settles it.
+    const document = JSON.stringify({ k: "x\tssh://deploy two words", n: "@scope/pkg" });
+    const once = redactUrlCredentialsInText(document);
+    expect(once).toBe('{"k":[redacted]@scope/pkg"}');
+    expect(redactUrlCredentialsInText(once)).toBe(once);
+    // A chain of overlapping joins settles in one call however long it is (Codex review on PR #1848).
+    for (const count of [16, 256]) {
+      for (const [unit, settled] of [['"ssh://u:a b%40h/x"', '"ssh://[redacted]%40h/x"'], ['"git://u:p q%^40h/x",', '"git://[redacted]%^40h/x",']] as const) {
+        const once = redactUrlCredentialsInText(Array(count).fill(unit).join(","));
+        expect(once, `${count} × ${unit}`).toBe(settled);
+        expect(redactUrlCredentialsInText(once)).toBe(once);
+      }
+    }
+  });
+
+  it("opens no spaced userinfo at a word's drive path, so a join never reaches another JSON member", () => {
+    // Codex review on PR #1848: skipping the drive let the search reach `bin:/` in the member before or after it.
+    const members = [
+      JSON.stringify({ linux: "/usr/bin:/bin", path: "C:/Program Files/node_modules/@scope/pkg", note: "two words" }),
+      JSON.stringify({ win: "C:/x", linux: "/bin:/usr/bin", note: "see @scope/pkg here" }),
+    ];
+    for (const text of [...members, Array(16).fill('"tag:/p=C:/x @dev"').join(",")]) expect(redactUrlCredentialsInText(text)).toBe(text);
+    for (const text of members) expect(carries([text])).toBe(false);
+  });
+
+  it("never registers white space alone, so a drive-prefixed note leaves the blanks of every message (Codex review on PR #1848)", () => {
+    // The span after `notes.txt:` holds only a blank after `reviewer:`; registered, it removed every space.
+    for (const argv of [[String.raw`C:\work\notes.txt: reviewer: @dev`], ["https://u: @h/x"]]) {
+      runWithUrlCredentialInvocation(argv, () => {
+        expect(redactUrlCredentialsInText("Item was not found")).toBe("Item was not found");
+      });
+    }
+  });
+
+  it("reads its own placeholder as a boundary no registered fragment matches into (Codex review on PR #1848)", () => {
+    runWithUrlCredentialInvocation(["Note: redacted by @team"], () => {
+      const once = redactUrlCredentialsInText("C:/work/redacted@scope/pkg");
+      expect(once).toBe("C:/work/[redacted]@scope/pkg");
+      expect(redactUrlCredentialsInText(once)).toBe(once);
+      // Text outside a placeholder is judged on its own.
+      const beside = redactUrlCredentialsInText("redacted [redacted]");
+      expect(beside).toBe("[redacted][redacted]");
+      expect(redactUrlCredentialsInText(beside)).toBe(beside);
+    });
+    // A match that an inserted placeholder completes is removed in the same call, so a second call changes nothing.
+    runWithUrlCredentialInvocation(["See: test[release] @dev"], () => {
+      const once = redactUrlCredentialsInText("C:/testrelease/logo@2x.png");
+      expect(once).toBe("C:/[redacted][redacted]/logo@2x.png");
+      expect(redactUrlCredentialsInText(once)).toBe(once);
+    });
+    // A secret that holds the placeholder's own spelling is still matched whole, so no part of it shows.
+    for (const password of ["ab[redacted]cd", "[redacted]tail", "head[redacted]"]) {
+      runWithUrlCredentialInvocation([`https://u:${password}@h`], () => {
+        const once = redactUrlCredentialsInText(`echo ${password}`);
+        expect(once.replaceAll("[redacted]", ""), password).toBe("echo ");
+        expect(redactUrlCredentialsInText(once)).toBe(once);
+      });
+    }
+  });
+
+  it("folds every sigma to one form, so removing a fragment never makes another match (Codex review on PR #1848)", () => {
+    runWithUrlCredentialInvocation(["Note: ΚΟΣΜΟΣ sample @dev"], () => {
+      const once = redactUrlCredentialsInText("C:/ΚΟΣΜΟΣSample@2x.png");
+      expect(redactUrlCredentialsInText(once)).toBe(once);
+      // Any case of the secret, final sigma included, still matches.
+      expect(redactUrlCredentialsInText("C:/κοσμος sample@2x.png")).not.toContain("sample");
+      expect(redactUrlCredentialsInText("C:/κοσμοσ sample@2x.png")).not.toContain("sample");
+    });
+    // Text whose lowercase form is longer (İ) takes the per-character path, which folds sigma the same way.
+    runWithUrlCredentialInvocation(["Note: ΚΌΣΜΟΣ İstanbul @dev"], () => {
+      const once = redactUrlCredentialsInText("κόσμος İstanbul");
+      expect(redactUrlCredentialsInText(once)).toBe(once);
+    });
+    runWithUrlCredentialInvocation(["https://u:abcde\u03C2@h/x"], () => {
+      expect(redactUrlCredentialsInText("\u0130 abcde\u03C2")).toBe("\u0130 [redacted]");
+    });
+  });
+
+  it("never ends a removed run inside a surrogate pair (Codex review on PR #1848)", () => {
+    // The registered secret and the text share an emoji's high surrogate only.
+    runWithUrlCredentialInvocation(["Example: alpha😀 from @scope/pkg"], () => {
+      const redacted = redactUrlCredentialsInText("score.alpha😃 is required");
+      expect(redacted).toBe("score.[redacted] is required");
+      expect(redacted.isWellFormed()).toBe(true);
+    });
+  });
+
+  it("registers what it always did for a drive path that holds another colon (Codex review on PR #1848)", () => {
+    // The span starts at the drive colon as before, so the secret is `10:5 `, never the bare `5 ` after it.
+    runWithUrlCredentialInvocation([String.raw`C:\src\app.ts:10:5 @dev`], () => {
+      expect(redactUrlCredentialsInText("Found 5 files.")).toBe("Found 5 files.");
+    });
+    // Inside a JSON string, a drive separator opens an authority reading as before unless the string is a drive path.
+    runWithUrlCredentialInvocation([JSON.stringify([String.raw`C:\\report.txt: HTTP: 5 @ 10:00`])], () => {
+      expect(redactUrlCredentialsInText("Found 5 files.")).toBe("Found 5 files.");
+    });
+  });
+
+  it("settles fragment removal and the URL rule together, so a second call changes nothing (Codex review on PR #1848)", () => {
+    const settled = (argv: string[], text: string) =>
+      runWithUrlCredentialInvocation(argv, () => {
+        const once = redactUrlCredentialsInText(text);
+        expect(redactUrlCredentialsInText(once), text).toBe(once);
+        return once;
+      });
+    // A placeholder the URL rule inserts completes a fragment beside it.
+    expect(settled(["Note: paths: file=C and D:/[redacted] @dev"], "file=C:/work/@scope")).not.toContain("file");
+  });
+
+  it("bounds a chain of placeholder-completed matches, so a call stays linear and a later call only removes more (CodeRabbit and Greptile on PR #1848)", () => {
+    runWithUrlCredentialInvocation(["See: -[redaction] banner @dev"], () => {
+      const once = redactUrlCredentialsInText(`C:/${"-".repeat(20000)}banner@2x.png`);
+      // Each round takes one more hyphen; the rounds are bounded, so nearly all of them stay.
+      expect(once).not.toContain("banner");
+      expect(once.match(/-/gu)!.length).toBeGreaterThan(19900);
+      const twice = redactUrlCredentialsInText(once);
+      expect(twice).not.toContain("banner");
+      expect(twice.match(/-/gu)!.length).toBeLessThanOrEqual(once.match(/-/gu)!.length);
+    });
+  });
+
+  it("keeps a JSON document's quotes and escapes, so a match never joins its members (Codex review round 10 on PR #1848)", () => {
+    runWithUrlCredentialInvocation(['Note: path: "C:/work" @dev'], () => {
+      const once = redactUrlCredentialsInText('{"p":"C:/work/@a","file":"docs/setup.md","pkg":"@b"}');
+      expect(JSON.parse(once)).toMatchObject({ file: "docs/setup.md", pkg: "@b" });
+      expect(once).not.toContain("C:/work");
+      expect(redactUrlCredentialsInText(once)).toBe(once);
+    });
+    // A comma or other punctuation outside its strings is kept too (Codex review round 11).
+    runWithUrlCredentialInvocation(['Compare: "C:/work/@a", @dev'], () => {
+      const once = redactUrlCredentialsInText('{"p":"C:/work/@a","file":"README","pkg":"@b"}');
+      expect(JSON.parse(once)).toMatchObject({ file: "README", pkg: "@b" });
+    });
+    // A document inside prose keeps its structure too: the span a JSON reader accepts is found by its brackets,
+    // past brackets and escapes inside its strings, and an inner span of a kept document is not asked again.
+    runWithUrlCredentialInvocation(['Compare: "C:/work/@a", @dev'], () => {
+      for (const document of [
+        '{"p":"C:/work/@a","file":"README","pkg":"@b"}',
+        '{"x":"a]}\\n","p":"C:/work/@a","file":"README","pkg":"@b"}',
+        '{"n":{"p":"C:/work/@a"},"file":"README","pkg":"@b","c":"\\u0001"}',
+      ]) {
+        const once = redactUrlCredentialsInText(`} Error: ${document} rejected`);
+        const kept = once.slice(once.indexOf("{"), once.lastIndexOf("}") + 1);
+        expect(JSON.parse(kept)).toMatchObject({ file: "README", pkg: "@b" });
+        expect(once).not.toContain("C:/work");
+      }
+      // Past a fixed number of spans a JSON reader rejects, no more are asked about, so the cost stays linear.
+      const crowded = redactUrlCredentialsInText(`${"[x] ".repeat(20)}"C:/work/@a", @dev`);
+      expect(crowded.startsWith("[x] ".repeat(20))).toBe(true);
+      expect(crowded).not.toContain("C:/work");
+    });
+    // Only quotes and punctuation are kept: a number or literal of a document that repeats a secret is removed.
+    runWithUrlCredentialInvocation(["https://u:12345678@localhost/x"], () => {
+      expect(redactUrlCredentialsInText('{"n":12345678,"file":"README"}')).toBe('{"n":[redacted],"file":"README"}');
+      expect(redactUrlCredentialsInText("Error: [12345678] rejected")).toBe("Error: [[redacted]] rejected");
+    });
+    // Free text is no document, so a Windows path's backslash is matched as before (Codex review round 11).
+    runWithUrlCredentialInvocation(["https://sample@example.invalid"], () => {
+      expect(redactUrlCredentialsInText(String.raw`C:\ui: sample here`)).toBe(String.raw`C:\ui: [redacted] here`);
+    });
+    // An escape sequence is replaced whole: no lone backslash is left to escape what follows it.
+    runWithUrlCredentialInvocation([String.raw`Note: x"secretword @dev`], () => {
+      const once = redactUrlCredentialsInText(JSON.stringify({ p: 'x"secretword', q: "public\nline" }));
+      expect(JSON.parse(once)).toMatchObject({ q: "public\nline" });
+      expect(once).not.toContain("secretword");
+    });
+  });
+
+  it("keeps a drive path whose slash pair follows its last at sign (Codex review on PR #1848)", () => {
+    // A slash pair after the userinfo's end opens no authority that ends there.
+    const path = "C:/work/node_modules/@scope/pkg//dist/cli.js";
+    for (const token of [path, JSON.stringify([path]), JSON.stringify([path]).replaceAll("@", AT), path.replaceAll("@", "%40"), path.replaceAll("@", "%^40")]) {
+      expect(redactUrlCredentialsInToken(token), token).toBe(token);
+      expect(redactUrlCredentialsInText(token), token).toBe(token);
+      expect(redactIdentityCredentials(token), token).toBe(token);
+      expect(carries([token]), token).toBe(false);
+    }
+    // A pair before it still keeps the conservative span.
+    expect(redactUrlCredentialsInToken("C:/x//token@host/a//b")).toBe("C:/[redacted]@host/a//b");
+  });
+
+  it("hides every credential beside drive paths and stays a fixed point, on seeded tokens", () => {
+    // Drive paths, credential URLs and public words in any order and separation, bare, in a JSON document or after an option.
+    let seed = 1847;
+    const random = () => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed / 2_147_483_648;
+    };
+    const pick = <T,>(values: readonly T[]): T => values[Math.floor(random() * values.length)]!;
+    const drives = ["C:\\work\\", "c:/w/", "D:\\\\x\\\\", "e:\\a b\\"];
+    const credentials = ["https://u:SECRET@h.invalid/x", "ssh://SECRET@h", "c://u:SECRET@h", "u:SECRET@h", "https:SECRET@h", "git+https://SECRET@h/x"];
+    const publics = ["@scope/pkg", "x@y", "%40scope", "09:30", "two words"];
+    for (let index = 0; index < 2_000; index += 1) {
+      const parts = Array.from({ length: 1 + Math.floor(random() * 3) }, () => pick([pick(drives) + pick(publics), pick(credentials), pick(publics)]));
+      const token = parts.join(pick(["", " ", "\\", "/", ","]));
+      const wrapped = pick([token, JSON.stringify([token]), `--p=${token}`]);
+      const redacted = redactUrlCredentialsInToken(wrapped);
+      expect(redactUrlCredentialsInToken(redacted), wrapped).toBe(redacted);
+      if (wrapped.includes("SECRET")) {
+        // Every credential part is a URL a parser reads userinfo from, so its secret never survives.
+        expect(redacted, wrapped).not.toContain("SECRET");
+      }
+    }
+  });
+});

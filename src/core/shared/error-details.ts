@@ -203,6 +203,47 @@ export const PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS: Readonly<Record<string, readon
 });
 
 /**
+ * Members of `details` whose names are the published contract of one error
+ * code only, with the field names under each. A host that redacts producer
+ * diagnostics keeps these names under that code alone, beside
+ * {@link PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS}; under any other code the same
+ * keys are a producer's and are redacted like any other. Frozen data, like
+ * that table: the stored-item refusals of a field registration (GH-1846).
+ */
+export const PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = Object.freeze({
+  schema_field_unreadable_items: Object.freeze({
+    field: Object.freeze([]),
+    total: Object.freeze([]),
+    sample: Object.freeze(["id", "reason"]),
+    truncated: Object.freeze([]),
+  }),
+  schema_field_unchecked_items: Object.freeze({
+    field: Object.freeze([]),
+    total: Object.freeze([]),
+    sample: Object.freeze(["path", "kind"]),
+    truncated: Object.freeze([]),
+  }),
+});
+
+/**
+ * The codes of the field-registration refusals that stored items decide
+ * (GH-1846). Their messages quote stored values and definitions, so a flag
+ * spelled there is data: the CLI infers no missing or rejected flag from them.
+ */
+export const STORED_ITEM_REFUSAL_CODES: ReadonlySet<string> = new Set(["schema_field_unreadable_items", "schema_field_unchecked_items"]);
+
+/**
+ * Closed vocabularies of one code's contract fields: under that code,
+ * `details.<member>[n].<field>` keeps a value from this list as it is, since
+ * a client dispatches on it and a listed value is a constant. Any other value
+ * there is redacted like other producer text. Frozen data, like
+ * {@link PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE}.
+ */
+export const PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, readonly string[]>>>>>> = Object.freeze({
+  schema_field_unchecked_items: Object.freeze({ sample: Object.freeze({ kind: Object.freeze(["file", "folder"]) }) }),
+});
+
+/**
  * Admit a diagnostics value: a plain object whose leaves are null, booleans,
  * finite numbers and well-formed strings, nested at most
  * {@link PM_CLI_ERROR_DETAILS_LIMITS}.max_depth containers deep and encoding

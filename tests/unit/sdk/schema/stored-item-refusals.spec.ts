@@ -1,0 +1,269 @@
+/**
+ * GH-1846: a field registration refused by stored items names the affected
+ * entries in a typed code and bounded structured details, on the SDK error and
+ * in the CLI's JSON error output, so a caller never parses the message. The
+ * message text is unchanged.
+ */
+import { appendFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { PmCliError } from "../../../../src/core/shared/errors.js";
+import { PmClient } from "../../../../src/sdk/index.js";
+import { refuseUncheckedStoredItems, refuseUnreadableStoredItems } from "../../../../src/sdk/schema/stored-item-refusals.js";
+import { redactUrlCredentialsInText, runWithUrlCredentialInvocation } from "../../../../src/core/shared/url-credentials.js";
+import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
+
+/** The error a refusal throws. */
+function thrown(refuse: () => never): PmCliError {
+  try {
+    refuse();
+  } catch (error) {
+    return error as PmCliError;
+  }
+  throw new Error("expected a refusal");
+}
+
+describe("typed refusals of a field registration stored items decide (GH-1846)", () => {
+  it("pins the unreadable-items shape: code, bounded sample, total and truncation", () => {
+    const failures = Array.from({ length: 7 }, (_, index) => ({
+      path: `tasks/pm-${index}.toon`,
+      reason: `metadata field "evidence_state" must be a number`,
+    }));
+    const error = thrown(() => refuseUnreadableStoredItems("evidence_state", failures));
+    expect(error).toBeInstanceOf(PmCliError);
+    expect(error.exitCode).toBe(4);
+    expect(error.code).toBe("schema_field_unreadable_items");
+    // The message consumers read since 2026.12.8 is unchanged.
+    expect(error.message).toBe(
+      'Field "evidence_state" was not registered: as defined it would leave 7 item(s) unreadable: pm-0 (evidence_state must be a number), pm-1 (evidence_state must be a number), pm-2 (evidence_state must be a number), pm-3 (evidence_state must be a number), pm-4 (evidence_state must be a number) and 2 more. Change or set those values first, then register the field.',
+    );
+    expect(error.context).toMatchObject({ code: "schema_field_unreadable_items", examples: ["pm get pm-0"] });
+    // The key is in details.field only: a top-level field reads as a CLI flag (Codex review round 9 on PR #1848).
+    expect(error.context).not.toHaveProperty("field");
+    expect(error.context.details).toEqual({
+      field: "evidence_state",
+      total: 7,
+      sample: [0, 1, 2, 3, 4].map((index) => ({ id: `pm-${index}`, reason: "evidence_state must be a number" })),
+      truncated: true,
+    });
+    // required and the first step name the first five and count the rest: the shortest rendering keeps them alone.
+    expect(error.context.required).toBe('pm-0, pm-1, pm-2, pm-3, pm-4 and 2 more must still be read once "evidence_state" is registered as defined.');
+    expect(thrown(() => refuseUncheckedStoredItems("reviews", [], ["tasks/pm-0.toon"])).context.required).toBe(
+      "tasks/pm-0.toon must be readable, so each stored value can be judged before the field is registered.",
+    );
+    expect(error.context.nextSteps?.[0]).toBe(
+      'Change or set the stored "evidence_state" value of pm-0, pm-1, pm-2, pm-3, pm-4 and 2 more, then retry the same registration.',
+    );
+  });
+
+  it("samples a long reason within the diagnostics ceiling and keeps it whole in the message", () => {
+    const reason = `reviews[0].${"x".repeat(400)} is required`;
+    const error = thrown(() => refuseUnreadableStoredItems("reviews", [{ path: "tasks/pm-a.toon", reason }]));
+    const [entry] = (error.context.details as { sample: Array<{ id: string; reason: string }> }).sample;
+    expect(entry!.reason).toHaveLength(240);
+    expect(entry!.reason.endsWith("…")).toBe(true);
+    expect(reason.startsWith(entry!.reason.slice(0, -1))).toBe(true);
+    expect(error.message).toContain(reason);
+    expect(error.context.details).toMatchObject({ total: 1, truncated: false });
+  });
+
+  it("never splits a surrogate pair where it cuts a sampled reason", () => {
+    // Codex review on PR #1848: a lone high surrogate made the host drop every detail as malformed text.
+    const reason = `reviews.${"x".repeat(230)}😀 is required`;
+    const error = thrown(() => refuseUnreadableStoredItems("reviews", [{ path: "tasks/pm-1.toon", reason }]));
+    const [entry] = (error.context.details as { sample: Array<{ reason: string }> }).sample;
+    expect(entry!.reason).toBe(`reviews.${"x".repeat(230)}…`);
+    expect(entry!.reason.isWellFormed()).toBe(true);
+    // A pair that ends before the cut stays whole.
+    const kept = `reviews.${"x".repeat(229)}😀 is required`;
+    const whole = thrown(() => refuseUnreadableStoredItems("reviews", [{ path: "tasks/pm-1.toon", reason: kept }]));
+    expect((whole.context.details as { sample: Array<{ reason: string }> }).sample[0]!.reason).toBe(`reviews.${"x".repeat(229)}😀…`);
+  });
+
+  it("keeps the sample within its byte budget, however wide the entries, and says it was cut", () => {
+    // Codex and Greptile review on PR #1848: five long ids with wide reasons passed 4096 bytes, and the CLI dropped the details.
+    const failures = Array.from({ length: 5 }, (_, index) => ({
+      path: `tasks/pm-${"a".repeat(80)}${index}.toon`,
+      reason: `metadata field "reviews" ${"界".repeat(240)}`,
+    }));
+    const error = thrown(() => refuseUnreadableStoredItems("reviews", failures));
+    const details = error.context.details as { total: number; sample: Array<{ id: string }>; truncated: boolean };
+    expect(Buffer.byteLength(JSON.stringify(details), "utf8")).toBeLessThanOrEqual(2048);
+    expect(details.total).toBe(5);
+    expect(details.truncated).toBe(true);
+    expect(details.sample.map((entry) => entry.id)).toEqual([0, 1].map((index) => `pm-${"a".repeat(80)}${index}`));
+    // The message still names all five.
+    expect(error.message).toContain(`pm-${"a".repeat(80)}4`);
+  });
+
+  it("measures each candidate with its own truncation flag, the first entry too", () => {
+    // Codex review on PR #1848: a candidate measured with "true" was kept as "false", one byte over the budget.
+    const reason = (width: number) => `metadata field "result_id" ${"界".repeat(width)}`;
+    for (const width of Array.from({ length: 51 }, (_, offset) => 180 + offset)) {
+      const failures = Array.from({ length: 3 }, (_, index) => ({ path: `tasks/pm-abc${index}.toon`, reason: reason(width) }));
+      const details = thrown(() => refuseUnreadableStoredItems("result_id", failures)).context.details as { sample: unknown[]; truncated: boolean };
+      expect(Buffer.byteLength(JSON.stringify(details), "utf8")).toBeLessThanOrEqual(2048);
+      expect(details.truncated).toBe(details.sample.length < 3);
+    }
+    // A field name is cut like a reason, so the details always fit and keep their first entry.
+    for (const length of [1800, 4096]) {
+      const key = "x".repeat(length);
+      const details = thrown(() => refuseUnreadableStoredItems(key, [{ path: "tasks/pm-abc0.toon", reason: "must be a number" }])).context.details;
+      expect(details).toEqual({ field: `${"x".repeat(239)}…`, total: 1, sample: [{ id: "pm-abc0", reason: "must be a number" }], truncated: false });
+    }
+  });
+
+  it("samples well-formed text when the source holds a lone surrogate (Codex review on PR #1848)", () => {
+    const details = thrown(() => refuseUnreadableStoredItems("reviews", [{ path: "tasks/pm-1.toon", reason: "reviews.\ud800 is required" }])).context.details as {
+      sample: Array<{ reason: string }>;
+    };
+    expect(details.sample[0]!.reason).toBe("reviews.\ufffd is required");
+    expect(details.sample[0]!.reason.isWellFormed()).toBe(true);
+    // A pair is kept whole.
+    const paired = thrown(() => refuseUnreadableStoredItems("reviews", [{ path: "tasks/pm-1.toon", reason: "reviews.😀 is required" }])).context.details as {
+      sample: Array<{ reason: string }>;
+    };
+    expect(paired.sample[0]!.reason).toBe("reviews.😀 is required");
+    // A path or id is made well formed too, and never cut, so it still names its entry.
+    const longFolder = `reports\ud800${"x".repeat(300)}`;
+    const uncheckedError = thrown(() => refuseUncheckedStoredItems("reviews", [longFolder], []));
+    const unchecked = uncheckedError.context.details as { sample: Array<{ path: string }> };
+    expect(unchecked.sample[0]!.path).toBe(`reports\ufffd${"x".repeat(300)}`);
+    // The message keeps the path as it is, as it always did; the text fields carry the well-formed copy.
+    expect(uncheckedError.message).toContain(longFolder);
+    expect(uncheckedError.context.required?.isWellFormed()).toBe(true);
+    // URL userinfo is removed before the cut, which could drop the at sign that marks it (CodeRabbit on PR #1848).
+    const credential = `https://u:${"p".repeat(300)}@example.test`;
+    const credentialReason = (thrown(() => refuseUnreadableStoredItems("reviews", [{ path: "tasks/pm-1.toon", reason: `reviews.${credential} is not allowed` }])).context.details as { sample: Array<{ reason: string }> }).sample[0]!.reason;
+    expect(credentialReason).not.toContain("ppppp");
+    expect(credentialReason).toContain("[redacted]@example.test");
+    // A word cut short that holds an at sign is dropped, so no reader takes it for a credential (Codex round 10).
+    const jsonWord = (thrown(() => refuseUnreadableStoredItems("mode", [{ path: "tasks/pm-1.toon", reason: `mode.${"A".repeat(215)} {"pkg":"@org/package-name"} is not allowed` }])).context.details as { sample: Array<{ reason: string }> }).sample[0]!.reason;
+    expect(jsonWord).toBe(`mode.${"A".repeat(215)} …`);
+    // A whole word that ends at the cut is kept, whatever it holds (Codex review round 11).
+    const wholeWord = thrown(() => refuseUncheckedStoredItems("reviews", [], [`tasks/@${"x".repeat(232)} v2.toon`])).context.required ?? "";
+    expect(wholeWord.startsWith(`tasks/@${"x".repeat(232)}… must be readable`)).toBe(true);
+    // The sample is cut from the URL rule's output alone, so an invocation's registered secrets never change which
+    // entries fit; the CLI removes them from its own copy afterwards (Codex review round 11).
+    const failures = Array.from({ length: 5 }, (_, index) => ({ path: `tasks/pm-000${index}.toon`, reason: `reviews.${"界".repeat(114)}sample is required` }));
+    const outside = thrown(() => refuseUnreadableStoredItems("reviews", failures)).context.details;
+    const inside = runWithUrlCredentialInvocation(["Example: sample from @scope/pkg"], () => thrown(() => refuseUnreadableStoredItems("reviews", failures)).context.details);
+    expect(inside).toEqual(outside);
+    // The URL rule decides where a cut sample ends: it keeps every sample as it is, wherever the cut falls in a
+    // JSON word, a whole one the ellipsis touches included (Codex review round 12).
+    for (let length = 180; length <= 240; length += 1) {
+      for (const tail of [' {"pkg":"@org/package-name"} and more', " version@1.2.3 and more"]) {
+        const reason = (thrown(() => refuseUnreadableStoredItems("mode", [{ path: "tasks/pm-1.toon", reason: `${"A".repeat(length)}${tail}${"z".repeat(40)}` }])).context.details as { sample: Array<{ reason: string }> }).sample[0]!.reason;
+        expect(runWithUrlCredentialInvocation([], () => redactUrlCredentialsInText(reason))).toBe(reason);
+      }
+    }
+    // A cut that ends on a blank keeps every whole word before it.
+    const blankCut = (thrown(() => refuseUnreadableStoredItems("mode", [{ path: "tasks/pm-1.toon", reason: `${"A".repeat(238)} ${"B".repeat(50)}` }])).context.details as { sample: Array<{ reason: string }> }).sample[0]!.reason;
+    expect(blankCut).toBe(`${"A".repeat(238)} …`);
+    // A control character counts as its JSON escape, so the cut bounds what the text costs to send (Codex round 8).
+    const controlled = thrown(() => refuseUncheckedStoredItems("reviews", [], [`tasks/0${"\u0001".repeat(205)}.toon`])).context.required ?? "";
+    const controlledName = controlled.slice(0, controlled.indexOf("…") + 1);
+    expect(JSON.stringify(controlledName).length - 2).toBeLessThanOrEqual(240);
+    expect(controlledName.startsWith("tasks/0\u0001")).toBe(true);
+    // The text fields cut each name, so five long folders still leave a bounded first step (Greptile on PR #1848).
+    const folders = Array.from({ length: 5 }, (_, index) => `${index}${"f".repeat(1800)}`);
+    const longStep = thrown(() => refuseUncheckedStoredItems("reviews", folders, [])).context.nextSteps?.[0] ?? "";
+    expect(longStep.length).toBeLessThan(5 * 240 + 200);
+    expect(longStep).toContain(`0${"f".repeat(238)}…`);
+    const stranded = thrown(() => refuseUnreadableStoredItems("reviews", [{ path: "tasks/pm-\udc00.toon", reason: "r" }])).context.details as { sample: Array<{ id: string }> };
+    expect(stranded.sample[0]!.id).toBe("pm-\ufffd");
+  });
+
+  it("pins the unchecked-items shape: folders, then files, each with its kind", () => {
+    const error = thrown(() => refuseUncheckedStoredItems("reviews", ["tasks"], ["issues/pm-broken.toon"]));
+    expect(error.exitCode).toBe(4);
+    expect(error.code).toBe("schema_field_unchecked_items");
+    expect(error.message).toBe(
+      'Field "reviews" was not registered: 2 item file(s) or folder(s) could not be read, so their stored values were not checked: tasks, issues/pm-broken.toon. Repair or remove them first, then register the field.',
+    );
+    expect(error.context.details).toEqual({
+      field: "reviews",
+      total: 2,
+      sample: [
+        { path: "tasks", kind: "folder" },
+        { path: "issues/pm-broken.toon", kind: "file" },
+      ],
+      truncated: false,
+    });
+    expect(error.context.examples).toEqual(["pm validate"]);
+    expect(error.context.nextSteps).toEqual([
+      "Repair or remove tasks, issues/pm-broken.toon so the item reader reads them, then retry the same registration; pm validate reports most such files.",
+    ]);
+    const single = thrown(() => refuseUncheckedStoredItems("reviews", [], ["tasks/pm-0.toon"]));
+    expect(single.context.nextSteps?.[0]).toBe("Repair or remove tasks/pm-0.toon so the item reader reads them, then retry the same registration; pm validate reports most such files.");
+    const many = thrown(() => refuseUncheckedStoredItems("reviews", [], Array.from({ length: 6 }, (_, index) => `tasks/pm-${index}.toon`)));
+    expect(many.context.details).toMatchObject({ total: 6, truncated: true });
+    expect((many.context.details as { sample: unknown[] }).sample).toHaveLength(5);
+  });
+
+  it("reaches an SDK caller and the CLI's JSON error output with the same code and details", async () => {
+    await withTempPmPath(async ({ pmPath, runCli }) => {
+      const created = runCli(["create", "--title", "holds an object", "--type", "Task", "--description", "probe", "--json"], { expectJson: true });
+      expect(created.code).toBe(0);
+      const id = (created.json as { item: { id: string } }).item.id;
+      // A value under a key no field declares yet, as an import or an older schema leaves it.
+      await appendFile(path.join(pmPath, "tasks", `${id}.toon`), "example_state: plain\n", "utf8");
+      const expected = { field: "example_state", total: 1, sample: [{ id, reason: "example_state must be a number" }], truncated: false };
+
+      const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
+      const refusal = await client.schemaAddField("example_state", { type: "number" }).then(
+        () => undefined,
+        (error: unknown) => error as PmCliError,
+      );
+      expect(refusal).toBeInstanceOf(PmCliError);
+      expect(refusal!.code).toBe("schema_field_unreadable_items");
+      expect(refusal!.context.details).toEqual(expected);
+
+      const cli = runCli(["schema", "add-field", "example_state", "--type", "number", "--json"]);
+      expect(cli.code).toBe(4);
+      const envelope = JSON.parse(cli.stdout.trim() === "" ? cli.stderr : cli.stdout) as Record<string, unknown>;
+      expect(envelope.code).toBe("schema_field_unreadable_items");
+      expect(envelope.details).toEqual(expected);
+      expect(envelope.next_steps).toEqual(refusal!.context.nextSteps);
+
+      // Codex review round 8 on PR #1848: a stored rule that spells a flag beside "required" is data, never a
+      // missing option, so no inferred retry displaces the refusal's own steps.
+      const flagged = runCli(["schema", "add-field", "example_state", "--type", "string", "--definition", JSON.stringify({ enum: ["--author required"] }), "--json"]);
+      expect(flagged.code).toBe(4);
+      const flaggedEnvelope = JSON.parse(flagged.stdout.trim() === "" ? flagged.stderr : flagged.stdout) as Record<string, unknown>;
+      expect(flaggedEnvelope.code).toBe("schema_field_unreadable_items");
+      expect(Object.keys((flaggedEnvelope.recovery ?? {}) as object).sort()).toEqual(["attempted_command", "normalized_args", "provided_fields"]);
+      expect((flaggedEnvelope.next_steps as string[])[0]).toMatch(/^Change or set the stored "example_state" value of /u);
+
+      // A file the reader cannot read refuses with the other code, naming the file.
+      await writeFile(path.join(pmPath, "tasks", "pm-broken.toon"), "id: pm-broken\ntitle: [unterminated\n", "utf8");
+      const unchecked = runCli(["schema", "add-field", "reviews", "--type", "array", "--json"]);
+      expect(unchecked.code).toBe(4);
+      const uncheckedEnvelope = JSON.parse(unchecked.stdout.trim() === "" ? unchecked.stderr : unchecked.stdout) as Record<string, unknown>;
+      expect(uncheckedEnvelope.code).toBe("schema_field_unchecked_items");
+      expect(uncheckedEnvelope.details).toEqual({ field: "reviews", total: 1, sample: [{ path: "tasks/pm-broken.toon", kind: "file" }], truncated: false });
+      // The stored file refused the registration, so no valid flag of it is blamed (Codex review round 9 on PR #1848).
+      // An enum literal cut short in the title (--type-check) was read as the supplied --type (Codex round 10).
+      const titled = runCli(["schema", "add-field", "alias", "--type", "string", "--definition", JSON.stringify({ enum: ["--type-check"] }), "--json"]);
+      const titledEnvelope = JSON.parse(titled.stdout.trim() === "" ? titled.stderr : titled.stdout) as Record<string, unknown>;
+      expect((titledEnvelope.refusal as { surface?: string; rejected_value?: string }).surface).not.toBe("--type");
+      expect(titledEnvelope.refusal).not.toHaveProperty("rejected_value");
+      // The title is fixed: a title cut from the message could read as a URL credential (Codex review round 11).
+      expect(titledEnvelope.title).toBe("Field registration could not check every stored item");
+      // A key that names one of add-field's own options (alias) was read as that flag.
+      const aliased = runCli(["schema", "add-field", "alias", "--type", "string", "--alias", "points", "--json"]);
+      const aliasedEnvelope = JSON.parse(aliased.stdout.trim() === "" ? aliased.stderr : aliased.stdout) as Record<string, unknown>;
+      expect(aliasedEnvelope.code).toBe("schema_field_unchecked_items");
+      expect(aliasedEnvelope).not.toHaveProperty("flag");
+      expect((aliasedEnvelope.refusal as { surface?: string }).surface).not.toBe("--alias");
+
+      // Codex review on PR #1848: a description the registry reads as a spaced userinfo registers "sample", and the
+      // CLI's redaction renamed the contract key. The detail names are constants, so they stay; values are still judged.
+      const registered = runCli(["schema", "add-field", "reviews", "--type", "array", "--description", "Example: sample from @scope/pkg", "--json"]);
+      expect(registered.code).toBe(4);
+      const registeredEnvelope = JSON.parse(registered.stdout.trim() === "" ? registered.stderr : registered.stdout) as Record<string, unknown>;
+      expect(Object.keys(registeredEnvelope.details as object)).toEqual(["field", "total", "sample", "truncated"]);
+      expect((registeredEnvelope.details as { sample: unknown }).sample).toEqual([{ path: "tasks/pm-broken.toon", kind: "file" }]);
+    });
+  }, 60_000);
+});

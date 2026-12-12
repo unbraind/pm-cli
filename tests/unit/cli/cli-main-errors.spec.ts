@@ -4301,6 +4301,15 @@ describe("CLI error guidance helpers", () => {
     expect(formatPmCliErrorForJson("pm-1 is locked by another command", EXIT_CODE.CONFLICT)).toMatchObject({
       code: "lock_conflict",
     });
+    // A producer's own code wins over the lock heuristic: a stored value may spell "is locked" (GH-1846).
+    const typed = formatPmCliErrorForJson('Field "phase" was not registered: pm-1 (phase must be one of: is locked)', EXIT_CODE.CONFLICT, {
+      code: "schema_field_unreadable_items",
+      nextSteps: ["Change or set the stored value."],
+      recovery: { normalized_args: ["schema", "add-field", "phase"] },
+    });
+    expect(typed.code).toBe("schema_field_unreadable_items");
+    expect(typed.recovery?.suggested_retry).toBeUndefined();
+    expect(typed.next_steps?.[0]).toBe("Change or set the stored value.");
     expect(formatPmCliErrorForJson("Missing required options --title, --type", EXIT_CODE.USAGE)).toMatchObject({
       code: "missing_required_option",
       title: "Missing required options",

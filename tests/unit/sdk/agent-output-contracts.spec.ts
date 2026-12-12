@@ -108,6 +108,17 @@ describe("agent output contracts", () => {
     ]);
   });
 
+  it("keeps a details receipt's reason and limit at the shortest renderings, and drops a malformed one (pm-u13ml7)", () => {
+    const project = (receipt: unknown) =>
+      projectPmDiagnosticOutput(
+        { code: "probe", title: "Probe", detail: "x".repeat(4_000), required: "Retry.", next_steps: ["Retry."], details_omitted: receipt, exit_code: 1 },
+        { maxEstimatedTokens: 192 },
+      ) as Record<string, unknown>;
+    expect(project({ reason: "diagnostic_budget", path: `$.${"q".repeat(2_000)}`, byte_limit: 4096 }).details_omitted).toEqual({ reason: "diagnostic_budget", byte_limit: 4096 });
+    expect(project({ reason: "byte_limit" }).details_omitted).toEqual({ reason: "byte_limit" });
+    for (const malformed of [{ reason: 7 }, null, "receipt"]) expect(project(malformed)).not.toHaveProperty("details_omitted");
+  });
+
   it("never truncates executable retry argv during recovery compaction", () => {
     const suggestedRetryArgs = [
       "get",

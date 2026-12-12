@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { runWithUrlCredentialInvocation } from "../../../../src/core/shared/url-credentials.js";
+import { PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE, PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE } from "../../../../src/sdk/errors.js";
 import { formatPmCliErrorForDisplay, formatPmCliErrorForJson } from "../../../../src/cli/error-guidance.js";
 import {
+  FIXED_REFUSAL_TITLES,
   RESTORE_CREDENTIALS_STEP,
   rejectedCredentialsStep,
   redactGuidanceCredentials,
@@ -182,6 +184,63 @@ describe("refusal credential redaction (pm-nhauur)", () => {
       const forged = { finding_count: 1, findings: [{ rule: "npm_auth_token_assignment", location: "$[12345678]" }], findings_omitted: 0 };
       const safe = redactGuidanceCredentials({ code: blockedCode, details: { secret_guard: forged } });
       expect(safe.details.secret_guard).toEqual({ finding_count: 1, findings: [{ rule: "[redacted]", location: "$[[redacted]]" }], findings_omitted: 0 });
+    });
+  });
+
+  it("keeps the stored-item refusal detail names under those codes only (GH-1846)", () => {
+    // A description the registry reads as a spaced userinfo registers "sample" (Codex review on PR #1848).
+    runWithUrlCredentialInvocation(["Example: sample from @scope/pkg"], () => {
+      const details = { field: "reviews", total: 1, sample: [{ path: "tasks/pm-broken.toon", kind: "file", sample: 1 }], truncated: false };
+      for (const code of ["schema_field_unreadable_items", "schema_field_unchecked_items"]) {
+        const safe = redactGuidanceCredentials({ code, details });
+        expect(Object.keys(safe.details)).toEqual(["field", "total", "sample", "truncated"]);
+        // A name the code's contract does not list under sample is still a producer key, and values are still judged.
+        expect(Object.keys(safe.details.sample[0]!)).toContain("[redacted]");
+      }
+      // The unreadable code lists id and reason under sample, the unchecked code path and kind.
+      expect(Object.keys(redactGuidanceCredentials({ code: "schema_field_unreadable_items", details: { sample: [{ id: "pm-a", reason: "x", kind: "file" }] } }).details.sample[0]!)).toEqual(["id", "reason", "kind"]);
+      // Under any other code the same keys are a producer's and are redacted like any other.
+      const other = redactGuidanceCredentials({ code: "invalid_argument_value", details: { sample: "invalid" } });
+      expect(other.details).toEqual({ "[redacted]": "invalid" });
+      expect(redactGuidanceCredentials({ details: { sample: "invalid" } }).details).toEqual({ "[redacted]": "invalid" });
+    });
+  });
+
+  it("lists every closed vocabulary under a contract field of the same code", () => {
+    // A closed value is kept only where its code's contract keeps the field name, so the two tables move together.
+    for (const [code, members] of Object.entries(PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE)) {
+      for (const [member, fields] of Object.entries(members)) {
+        for (const field of Object.keys(fields)) expect(PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE[code]?.[member], `${code} ${member}.${field}`).toContain(field);
+      }
+    }
+    expect(Object.isFrozen(PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE)).toBe(true);
+    expect(Object.isFrozen(PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE)).toBe(true);
+  });
+
+  it("keeps a closed-vocabulary kind of an unchecked entry, at that code's place only (GH-1846)", () => {
+    // Codex review on PR #1848: a description that registers "folder" turned the documented kind into [redacted].
+    runWithUrlCredentialInvocation(["Example: folder from @scope/pkg"], () => {
+      const details = { sample: [{ path: "tasks", kind: "folder" }], note: "folder", kinds: { kind: "folder" } };
+      const safe = redactGuidanceCredentials({ code: "schema_field_unchecked_items", details });
+      expect(safe.details.sample).toEqual([{ path: "tasks", kind: "folder" }]);
+      // The same value anywhere else is producer text.
+      expect(safe.details.note).toBe("[redacted]");
+      expect(Object.values(safe.details.kinds)).toEqual(["[redacted]"]);
+      // A value outside the vocabulary is redacted at that place too.
+      const other = redactGuidanceCredentials({ code: "schema_field_unchecked_items", details: { sample: [{ path: "tasks", kind: "folders" }] } });
+      expect(other.details.sample[0]!.kind).toBe("[redacted]s");
+      // Under the other stored-item code, or any other code, the kind is a producer's value.
+      for (const code of ["schema_field_unreadable_items", "invalid_argument_value"]) {
+        expect(JSON.stringify(redactGuidanceCredentials({ code, details }).details.sample)).not.toContain("folder");
+      }
+    });
+  });
+
+  it("keeps a code's fixed title where an argument repeats it, and only under that code (Codex review round 12 on PR #1848)", () => {
+    const title = FIXED_REFUSAL_TITLES.get("schema_field_unchecked_items")!;
+    runWithUrlCredentialInvocation([`Example: ${title} @scope/pkg`], () => {
+      expect(redactGuidanceCredentials({ code: "schema_field_unchecked_items", title }).title).toBe(title);
+      expect(redactGuidanceCredentials({ code: "command_failed", title }).title).not.toContain("stored item");
     });
   });
 

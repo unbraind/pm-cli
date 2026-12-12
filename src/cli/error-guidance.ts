@@ -6,6 +6,7 @@
 import { describeReadCompletenessControls, isReadProjectionRecoveryFlag, resolveReadCompletenessControls, resolveReadOptionRetryArgs, resolveLinkedResourcePositionalRecovery } from "../sdk/agent/command-recovery.js";
 import {
   PM_CLI_ERROR_DETAILS_LIMITS,
+  STORED_ITEM_REFUSAL_CODES,
   isPmTokenBudgetRecovery,
   projectPmCliErrorContextDetailsSlot,
   type PmCliErrorDetails,
@@ -39,7 +40,7 @@ import {
   resolvePmCommandAlias,
   resolvePmCommandOperation,
 } from "../sdk/cli-contracts/command-aliases.js";
-import { redactGuidanceCredentials } from "./runtime/refusal-credential-redaction.js";
+import { FIXED_REFUSAL_TITLES, redactGuidanceCredentials } from "./runtime/refusal-credential-redaction.js";
 import { resolveInvocationCommandPath } from "./runtime/invocation-command-path.js";
 import { scanOptionTokens } from "./runtime/projection-retry.js";
 import { resolveSubcommandFlagContractsForCommand } from "../sdk/cli-contracts/flag-contracts.js";
@@ -1077,10 +1078,12 @@ function attachStructuredGuidanceDetails<
 
 /** Prefer the producer flag, then an explicitly mentioned supplied flag; unrelated arguments cannot own a refusal. */
 function resolveRefusalCandidateFlag(
-  message: Pick<GuidanceMessage, "flag" | "title" | "happened">,
+  message: Pick<GuidanceMessage, "code" | "flag" | "title" | "happened">,
   normalizedArgs: readonly string[],
 ): string | undefined {
   if (message.flag) return message.flag;
+  // A refusal that quotes stored data spells flags as data, never as the invocation's own (GH-1846).
+  if (STORED_ITEM_REFUSAL_CODES.has(message.code)) return undefined;
   /** Admit a mentioned flag only when the invocation supplies it and it is not a presentation control. */
   const isAdmissibleCandidate = (flag: string): boolean => {
     const canonicalFlag = flag.split("=", 1)[0];
@@ -1502,9 +1505,8 @@ function resolveTypedRefusalTitle(
   context: PmCliErrorContext,
   normalizedRawMessage: string,
 ): string {
-  if (code === "close_validation_missing_fields") {
-    return "Close is missing required evidence";
-  }
+  const fixed = FIXED_REFUSAL_TITLES.get(code);
+  if (fixed !== undefined) return fixed;
   const generic =
     guidance.code === "command_failed" ||
     (guidance.code === "invalid_argument_value" && code !== guidance.code);
@@ -1752,6 +1754,9 @@ function buildLockConflictGuidance(
   if (!message.includes("is locked")) {
     return null;
   }
+  // A producer's own code wins: a stored value or a definition may spell "is locked" (GH-1846).
+  const code = normalizeContextValue(context?.code, undefined);
+  if (code !== undefined && code !== "lock_conflict") return null;
   const args = normalizeRecoveryArgs(context?.recovery?.normalized_args);
   const retry = args ? renderPmCommand(args) : undefined;
   const guidance = applyPmCliErrorContext(

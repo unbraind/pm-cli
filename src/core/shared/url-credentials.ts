@@ -59,11 +59,73 @@ function provablyWithoutUserinfo(token: string, colon: number): boolean {
   return !/[:@%]/u.test(token.slice(authority, authorityEnd)) && !/[:%]|[/\\][/\\]/u.test(token.slice(authorityEnd));
 }
 
+/** A character that may continue a URL scheme to the left, or that a URL parser drops from one (`ht<tab>tps:`). */
+const SCHEME_OR_DROPPED = /[A-Za-z0-9+.\-\t\n\r]/u;
+/** What may not follow a drive prefix's separator: another separator, or a tab or line break a URL parser drops. */
+const SEPARATOR_OR_DROPPED = /[/\\\t\n\r]/u;
+
+/**
+ * Whether `colon` is the index of a `:` that ends a Windows drive prefix, not a URL scheme
+ * (GH-1847). That holds for one ASCII letter that starts the token or
+ * follows a character no scheme holds and no URL parser drops, then the
+ * colon and its path separator: one `/`, or a run of backslashes (`\`, or
+ * `\\` and longer runs as JSON and C strings escape one). The text after
+ * the separator must be no further separator and no tab or line break. No
+ * URL parser reads an authority after such a prefix. A one-letter scheme
+ * is not special, so a backslash after it is path text, and only two
+ * slashes open its authority. That is why `c://user:pass@host`, `c:/\host`
+ * and `c:/` + tab + `/host` stay schemes. The spaced-userinfo rule reads a
+ * one-letter scheme as a drive too ({@link startsWithScheme}).
+ */
+function isDriveColon(token: string, colon: number): boolean {
+  if (token[colon] !== ":" || !/[A-Za-z]/u.test(token[colon - 1] ?? "") || SCHEME_OR_DROPPED.test(token[colon - 2] ?? "")) return false;
+  let end = colon + 1;
+  if (token[end] === "/") end += 1;
+  else while (token[end] === "\\") end += 1;
+  return end > colon + 1 && !SEPARATOR_OR_DROPPED.test(token[end] ?? "");
+}
+
+/** Whether a pair of slashes, through any tab or line break between them, starts before `end`. */
+function slashPairBefore(token: string, end: number): boolean {
+  const pair = /\/[\t\n\r]*\//u.exec(token);
+  return pair !== null && pair.index < end;
+}
+
+/**
+ * The first `:` of a token, or -1 when every `:` before the userinfo's end
+ * at `at` ends a Windows drive prefix ({@link isDriveColon}): such a token is
+ * a path, not a URL (`C:\work\node_modules\@scope\pkg`, GH-1847). A token
+ * that holds any other colon before `at`, or a pair of slashes there, is read
+ * exactly as it always was, from its first colon, so what it redacts and
+ * registers does not change (`C:\x\//token@host`, `C:\x:y@z`).
+ */
+function schemeColon(token: string, at: number): number {
+  const first = token.indexOf(":");
+  if (first < 0 || at < first || slashPairBefore(token, at)) return first;
+  for (let colon = first; colon >= 0 && colon < at; colon = token.indexOf(":", colon + 1)) {
+    if (!isDriveColon(token, colon)) return first;
+  }
+  return -1;
+}
+
+/**
+ * How a text reads before its last at sign: `drive` when every colon there
+ * ends a drive prefix ({@link schemeColon}), `path` when it holds no colon
+ * there (a UNC path such as `\\server\share`), and `url` otherwise.
+ */
+function pathKind(text: string): "drive" | "path" | "url" {
+  const at = Math.max(text.lastIndexOf("@"), lastEncodedAtIndex(text));
+  const first = text.indexOf(":");
+  if (first < 0 || first > at) return "path";
+  return schemeColon(text, at) < 0 ? "drive" : "url";
+}
+
 /** Start and end (exclusive, at the last `@`) of one URL's possible userinfo span. */
 function userinfoBounds(token: string): readonly [start: number, end: number] | undefined {
   // Git decodes `%40` in an authority, so an encoded at sign ends userinfo too.
   const at = Math.max(token.lastIndexOf("@"), lastEncodedAtIndex(token));
-  const colon = token.indexOf(":");
+  // A token whose colons before the `@` are all drive prefixes' (`C:\work\@scope`) is a path.
+  const colon = schemeColon(token, at);
   if (at < 0 || colon < 0 || colon > at) return undefined;
   // Skip at most the two authority delimiters. A non-special scheme accepts
   // further backslashes as userinfo, and extra slashes after a special scheme
@@ -346,39 +408,66 @@ function authoritySpan(text: string, start: number, end: number, encodedAt: bool
  * removes the text, and this reading adds the secret a parser takes from the
  * authority, which the token rule misses for a bare token before a host port
  * (`https://token@host:8443/path@tag`). The whole-document reading
- * registered that token, so an echo of it must stay removed. A fixed number
- * of reads of the text, whatever it holds.
+ * registered that token, so an echo of it must stay removed. A reading that
+ * takes a backslash for userinfo is a parser's for a scheme that is not
+ * special, which opens an authority only behind slashes, so it is read only
+ * from such a start: behind backslashes (a UNC path such as
+ * `\\server\share\@scope`) only a special parser reads an authority, and a
+ * backslash ends it there (GH-1847). A fixed number of reads of the text,
+ * whatever it holds.
  */
 function authoritySpans(text: string): CredentialSpan[] {
-  const starts = authorityStarts(text);
+  // A path's backslashes are separators (GH-1847); text that reads as a URL is segmented as it always was.
+  const kind = pathKind(text);
+  const { all, slashOpened } = authorityStarts(text, kind === "drive");
   const endings = WHITE_SPACE.test(text) ? [...AUTHORITY_ENDS, ...SENTENCE_ENDS] : AUTHORITY_ENDS;
-  return endings.flatMap((ends) => [true, false].flatMap((encodedAt) => segmentSpans(text, starts, ends, encodedAt)));
+  return endings.flatMap(({ ends, backslashIsUserinfo }) =>
+    [true, false].flatMap((encodedAt) => segmentSpans(text, backslashIsUserinfo && kind !== "url" ? slashOpened : all, ends, encodedAt)));
 }
 
 /**
- * Every place an authority may start, in ascending order: behind a special
- * scheme and its slashes, behind each run of two or more slashes or
- * backslashes, and at a backslash that follows exactly two slashes. After a
- * scheme that is not special a parser opens the authority behind those two
- * slashes and reads the backslash as userinfo (`git://\token@host`), where
- * after a special scheme it is one more slash to skip.
+ * Every place an authority may start, in ascending order (`all`): behind a
+ * special scheme and its slashes, behind each run of two or more slashes or
+ * backslashes that is no drive prefix's separator in a `drivePath`
+ * ({@link isDriveColon}), and at a backslash that follows exactly two slashes.
+ * After a scheme that is not special a parser opens the authority behind
+ * those two slashes and reads the backslash as userinfo (`git://\token@host`),
+ * where after a special scheme it is one more slash to skip. `slashOpened`
+ * keeps the starts such a parser also opens: behind a special scheme, behind
+ * a run of slashes alone, and at that backslash. Behind a run that holds a
+ * backslash only a special parser reads an authority (GH-1847).
  */
-function authorityStarts(text: string): number[] {
+function authorityStarts(text: string, drivePath: boolean): { all: number[]; slashOpened: number[] } {
   const found = new Set<number>();
+  const slashOpened = new Set<number>();
+  const add = (start: number, bySlashes: boolean) => {
+    found.add(start);
+    if (bySlashes) slashOpened.add(start);
+  };
   // After a special scheme a parser reads an authority behind any number of slashes, none included.
-  for (const scheme of text.matchAll(SPECIAL_SCHEME_COLON)) found.add(afterAuthoritySlashes(text, scheme.index + scheme[0].length));
+  for (const scheme of text.matchAll(SPECIAL_SCHEME_COLON)) add(afterAuthoritySlashes(text, scheme.index + scheme[0].length), true);
   let index = 0;
   while (index < text.length) {
+    const runStart = index;
     let run = "";
+    let backslash = false;
     while (isAuthoritySlash(text[index]) || (run !== "" && isDroppedByUrlParsers(text[index]))) {
-      if (run === "//" && text[index] === "\\") found.add(index);
+      if (run === "//" && text[index] === "\\") add(index, true);
+      backslash ||= text[index] === "\\";
       if (isAuthoritySlash(text[index]) && run.length < 3) run += text[index];
       index += 1;
     }
-    if (run.length >= 2) found.add(index);
+    // The backslashes of a drive prefix are path text (`C:\\work`), never an authority's opening (GH-1847).
+    if (run.length >= 2 && !isDriveSeparator(text, runStart, drivePath)) add(index, !backslash);
     index = indexOfNext(AUTHORITY_SLASH, text, index);
   }
-  return [...found].sort((left, right) => left - right);
+  const ascending = (starts: Set<number>) => [...starts].sort((left, right) => left - right);
+  return { all: ascending(found), slashOpened: ascending(slashOpened) };
+}
+
+/** Whether the run of slashes at `runStart` is a drive prefix's separator in a drive path ({@link isDriveColon}). */
+function isDriveSeparator(text: string, runStart: number, drivePath: boolean): boolean {
+  return drivePath && isDriveColon(text, runStart - 1);
 }
 
 /** A slash or backslash, as {@link isAuthoritySlash} reads one. */
@@ -393,7 +482,11 @@ const AUTHORITY_SLASH = /[/\\]/gu;
  * as the end of the userinfo, since a parser takes `%40` in a host for host
  * text (`token:@host%40name`).
  */
-const AUTHORITY_ENDS = [AUTHORITY_SLASH, /[/\\?#]/gu, /[/?#]/gu] as const;
+const AUTHORITY_ENDS = [
+  { ends: AUTHORITY_SLASH, backslashIsUserinfo: false },
+  { ends: /[/\\?#]/gu, backslashIsUserinfo: false },
+  { ends: /[/?#]/gu, backslashIsUserinfo: true },
+] as const;
 
 /**
  * The readings a sentence gives a URL: the two parser endings, and white
@@ -404,7 +497,10 @@ const AUTHORITY_ENDS = [AUTHORITY_SLASH, /[/\\?#]/gu, /[/?#]/gu] as const;
  * spans lies inside a wider one, so it adds a secret to register and removes
  * nothing more.
  */
-const SENTENCE_ENDS = [/[/\\?#\s]/gu, /[/?#\s]/gu] as const;
+const SENTENCE_ENDS = [
+  { ends: /[/\\?#\s]/gu, backslashIsUserinfo: false },
+  { ends: /[/?#\s]/gu, backslashIsUserinfo: true },
+] as const;
 
 /** White space of any kind: only a string that holds some has a sentence reading of its own. */
 const WHITE_SPACE = /\s/u;
@@ -617,11 +713,24 @@ function tokenSpans(token: string, depth = 0, registering = false): CredentialSp
 /** Most passes one token is given to settle; every pass only removes text, so stopping early never reveals any. */
 const REDACTION_PASSES = 4;
 
+/** Most passes free text is given to settle ({@link redactUrlUserinfoInText}); a pass runs only while the last one changed the text. */
+const TEXT_REDACTION_PASSES = 16;
+
+/**
+ * Most rounds of fragment removal and the URL rule that free text with a
+ * carried invocation is given to settle ({@link redactUrlCredentialsInText}).
+ * Every input of the differential settles within two; the bound keeps the
+ * cost linear in the text where a chain of placeholder-completed matches
+ * would otherwise take a round per character.
+ */
+const SETTLE_ROUNDS = 4;
+
 /**
  * Remove every span of one token that could be URL userinfo. Any URL a parser
  * accepts has a `:` after its scheme, and userinfo always ends at an `@`, so
  * a URL's userinfo lies inside the span between its first `:` and its last
- * `@`. Replacing that whole span (after any scheme slashes) is complete for
+ * `@`; a token whose only colons before that `@` end Windows drive prefixes
+ * is a path and has no span (GH-1847). Replacing that whole span (after any scheme slashes) is complete for
  * every spelling a parser normalizes: backslash authorities, tabs inside a
  * scheme, wrapper chains such as `git+https:` or `npm:`, inline `--flag=value`
  * tokens and single-label or `host:port` authorities. In a token with blanks
@@ -807,10 +916,14 @@ const invocations = new AsyncLocalStorage<InvocationCredentials>();
 
 /** Lower-case per UTF-16 unit so indexes stay aligned with the original text. */
 function lowerPreservingLength(text: string): string {
-  const lowered = text.toLowerCase();
-  if (lowered.length === text.length) return lowered;
+  // Fold every sigma to one form first: lowercasing picks final sigma from the
+  // letters around it, and removing a fragment changes those letters, so the
+  // next call would match what this one did not.
+  const folded = text.replaceAll(/[\u03A3\u03C2]/gu, "\u03C3");
+  const lowered = folded.toLowerCase();
+  if (lowered.length === folded.length) return lowered;
   let result = "";
-  for (const unit of text) {
+  for (const unit of folded) {
     const lower = unit.toLowerCase();
     result += lower.length === unit.length ? lower : unit;
   }
@@ -878,6 +991,8 @@ function describeInvocation(argv: readonly string[]): InvocationCredentials {
   const fragments = new Set<string>();
   const shortSpellings = new Map<number, Set<string>>();
   for (const spelling of spellings) {
+    // White space alone is no secret: registered, it would remove every blank of every message (`file.txt: note: @x`).
+    if (!/\S/u.test(spelling)) continue;
     if (spelling.length < fragmentLength) {
       // A secret shorter than MIN_FRAGMENT_LENGTH without whitespace is whole inside
       // one word, where the word rule removes it; anything longer, or containing
@@ -925,7 +1040,119 @@ function coverShortSpellings(lowered: string, covered: Uint8Array, length: numbe
   return found;
 }
 
-/** Replace every maximal run covered by a registered fragment or short spelling with the placeholder. */
+/** The most candidate spans a JSON reader is asked about per text, which keeps the cost linear. */
+const JSON_SPAN_ATTEMPTS = 16;
+
+/** What {@link bracketedSpans} has read so far. */
+interface BracketScan {
+  readonly spans: Array<[number, number]>;
+  readonly open: number[];
+  inString: boolean;
+}
+
+/** Read the unit at `index` into the scan; returns the index of the last unit read (an escape takes two). */
+function scanBracketUnit(text: string, index: number, scan: BracketScan): number {
+  const char = text[index];
+  if (scan.inString) {
+    if (char === "\\") return index + 1;
+    scan.inString = char !== '"';
+  } else if (char === '"') {
+    scan.inString = scan.open.length > 0;
+  } else if (char === "{" || char === "[") {
+    scan.open.push(index);
+  } else if (char === "}" || char === "]") {
+    const begin = scan.open.pop();
+    if (begin !== undefined) scan.spans.push([begin, index + 1]);
+  }
+  return index;
+}
+
+/** Bracketed spans of the text, each `[start, end)`, found in one pass that skips brackets inside JSON strings. */
+function bracketedSpans(text: string): Array<[number, number]> {
+  const scan: BracketScan = { spans: [], open: [], inString: false };
+  let index = 0;
+  while (index < text.length) index = scanBracketUnit(text, index, scan) + 1;
+  return scan.spans;
+}
+
+/** Whether a JSON reader accepts the text as one value. */
+function isJsonValue(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The parts of the text a JSON reader accepts: the whole text when it is one
+ * value, else each outermost bracketed span that is one, the outermost first.
+ */
+function jsonDocumentSpans(text: string): Array<[number, number]> {
+  if (isJsonValue(text)) return [[0, text.length]];
+  // Each opening bracket starts at most one span, so ordering by start puts an outer span before those inside it.
+  const candidates = bracketedSpans(text).sort((left, right) => left[0] - right[0]);
+  const documents: Array<[number, number]> = [];
+  let attempts = 0;
+  for (const [begin, end] of candidates) {
+    if (attempts >= JSON_SPAN_ATTEMPTS) break;
+    if (begin < (documents.at(-1)?.[1] ?? 0)) continue;
+    attempts += 1;
+    if (isJsonValue(text.slice(begin, end))) documents.push([begin, end]);
+  }
+  return documents;
+}
+
+/**
+ * Keep the structure of each JSON document in the text, a whole-text one or
+ * one inside prose: its quotes and the punctuation between its members are
+ * never replaced, and an escape sequence is replaced whole or not at all. A match that
+ * took a quote or a comma joined the document's members, and the next URL
+ * pass then read the damaged document as one word and removed public members
+ * (Codex review rounds 10 and 11 on PR #1848). A JSON reader decides what a
+ * document is, so other text, a Windows path included, is matched as before.
+ */
+function keepJsonStructure(text: string, covered: Uint8Array): void {
+  for (const [begin, end] of jsonDocumentSpans(text)) keepDocumentStructure(text, covered, begin, end);
+}
+
+/** The punctuation of a JSON document outside its strings: what separates its members. */
+const JSON_PUNCTUATION = ",:{}[]";
+
+/**
+ * {@link keepJsonStructure} for the one document at `[begin, end)`: its quotes
+ * and punctuation are kept, while a number, literal or string content that
+ * repeats a secret is still removed.
+ */
+function keepDocumentStructure(text: string, covered: Uint8Array, begin: number, end: number): void {
+  let inside = false;
+  for (let index = begin; index < end; ) {
+    const char = text.charAt(index);
+    const width = inside && char === "\\" ? (text[index + 1] === "u" ? 6 : 2) : 1;
+    if (char === '"' || (!inside && JSON_PUNCTUATION.includes(char))) {
+      if (char === '"') inside = !inside;
+      covered[index] = 0;
+    } else if (width > 1 && covered.subarray(index, index + width).includes(1)) {
+      covered.fill(1, index, index + width);
+    }
+    index += width;
+  }
+}
+
+/** Whether a UTF-16 unit is the high or the low half of a surrogate pair. */
+function isSurrogateHalf(unit: number, high: boolean): boolean {
+  return high ? unit >= 0xd800 && unit <= 0xdbff : unit >= 0xdc00 && unit <= 0xdfff;
+}
+
+/**
+ * Replace every maximal run covered by a registered fragment or short spelling
+ * with the placeholder. Matching reads the whole text, so a secret that holds
+ * the placeholder's own spelling is still matched whole, but the characters of
+ * a placeholder are never replaced (`[redacted]` holds `redacted`). A
+ * placeholder this inserts can complete a match beside it (`test[r`), which
+ * {@link redactUrlCredentialsInText} settles by repeating.
+ */
 function removeRegisteredFragments(text: string, invocation: InvocationCredentials): string {
   const lowered = lowerPreservingLength(text);
   const covered = new Uint8Array(text.length);
@@ -941,6 +1168,16 @@ function removeRegisteredFragments(text: string, invocation: InvocationCredentia
     if (coverShortSpellings(lowered, covered, length, spellings)) found = true;
   }
   if (!found) return text;
+  keepJsonStructure(text, covered);
+  for (let at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER); at >= 0; at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER, at + 1)) {
+    covered.fill(0, at, at + URL_CREDENTIAL_PLACEHOLDER.length);
+  }
+  // A run never ends inside a surrogate pair: its lone half would be malformed text.
+  for (let index = 1; index < text.length; index += 1) {
+    if (covered[index] !== covered[index - 1] && isSurrogateHalf(text.charCodeAt(index - 1), true) && isSurrogateHalf(text.charCodeAt(index), false)) {
+      covered.fill(1, index - 1, index + 1);
+    }
+  }
   let result = "";
   for (let index = 0; index < text.length; index += 1) {
     if (!covered[index]) result += text[index];
@@ -1378,15 +1615,40 @@ export function redactUrlCredentialsInText(text: string): string {
   // separator (a password holding `%40` before an `a`-initial host) and would hide the userinfo end.
   // Fragment removal then scrubs split echoes, and a second URL pass judges what that removal exposed.
   const urlRedacted = redactUrlUserinfoInText(text);
-  return invocation.carried ? redactUrlUserinfoInText(removeRegisteredFragments(urlRedacted, invocation)) : urlRedacted;
+  if (!invocation.carried) return urlRedacted;
+  // A placeholder either step inserts can complete a match for the other, so the two repeat while the
+  // text changes, at most SETTLE_ROUNDS times, so a call stays linear in the text. Only a secret that
+  // spells part of the placeholder chains past that bound, and then a later call removes more, never less.
+  let current = urlRedacted;
+  for (let round = 0; round < SETTLE_ROUNDS; round += 1) {
+    const next = redactUrlUserinfoInText(removeRegisteredFragments(current, invocation));
+    if (next === current) break;
+    current = next;
+  }
+  return current;
 }
 
-/** Apply the URL userinfo rules (spaced userinfo, then each word's token rule) to free text. */
+/**
+ * Apply the URL userinfo rules (spaced userinfo, then each word's token rule)
+ * to free text, until the text no longer changes. One pass can leave a
+ * userinfo for the next: a join that ends inside a word holding a later
+ * URL's opening consumes that opening, and a word redacted inside a joined
+ * JSON document changes what the next join reads (GH-1847). Each pass only
+ * removes text, so a further pass never reveals any. Most texts settle in
+ * one or two passes, and {@link TEXT_REDACTION_PASSES} bounds the cost at a
+ * fixed number of reads of the text.
+ */
 function redactUrlUserinfoInText(text: string): string {
   // The sign the token rule itself asks for, so every word it would read reaches it: a word that is a
   // document can spell its separator through escapes, at any depth.
-  const mayHoldSeparator = AT_OR_ENCODED_AT.test(text) || text.includes(JSON_UNICODE_ESCAPE);
-  return mayHoldSeparator ? redactSpacedUserinfo(text).replaceAll(/\S+/gu, redactUrlCredentialsInToken) : text;
+  if (!AT_OR_ENCODED_AT.test(text) && !text.includes(JSON_UNICODE_ESCAPE)) return text;
+  let current = text;
+  for (let pass = 0; pass < TEXT_REDACTION_PASSES; pass += 1) {
+    const next = redactSpacedUserinfo(current).replaceAll(/\S+/gu, redactUrlCredentialsInToken);
+    if (next === current) break;
+    current = next;
+  }
+  return current;
 }
 
 /** Test-only access to the position-keeping escape neutralization (GH-1774). */

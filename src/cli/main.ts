@@ -11,7 +11,7 @@ import { createPmCliProgram } from "../sdk/cli-program.js";
 import { runWithDiscoveredContextIntentContracts } from "../sdk/context-intent-runtime.js";
 import { createExtensionCommandError,describeUnknownError,isCommanderError,normalizeThrownExitCode,readThrownExitCode,wrapThrownErrorForSentry } from "../sdk/error-runtime.js";
 import { createExtensionCommandSdk } from "../sdk/extension-command-context.js";
-import { isPmCliExpectedError, snapshotPmCliErrorContext } from "../sdk/errors.js";
+import { STORED_ITEM_REFUSAL_CODES, isPmCliExpectedError, snapshotPmCliErrorContext } from "../sdk/errors.js";
 import { runExtensionMigrations } from "../sdk/extension/migrations.js";
 import { repairProjectionRecovery } from "./runtime/projection-retry.js";
 import { repairReadOutputMutationRecovery } from "./runtime/read-output-mutation-retry.js";
@@ -328,8 +328,9 @@ function inferMissingFieldsFromErrorMessage(message: string): string[] | undefin
 
 function inferMissingFieldsForRecovery(rawMessage: string, invocationArgv: string[], existingRecovery: PmCliErrorRecoveryPayload | undefined, code: string | undefined, reason: string | undefined): string[] | undefined {
   // The close-fields, annotation-option and strict-create-clear repairs own their retries, including one they withheld:
-  // message-text inference must not rebuild it (pm-gh1676, pm-y26mvc, GH-1838). Other refusals keep inference, even when they type their missing operand.
-  if (existingRecovery?.suggested_retry || code === CLOSE_FIELDS_REFUSAL_CODE || code === ANNOTATION_OPTION_REFUSAL_CODE || reason === STRICT_CREATE_CLEAR_REFUSAL_REASON || rawMessage.includes("failed in extension handler (") || !/\b(?:missing|required|requires)\b/i.test(rawMessage)) {
+  // message-text inference must not rebuild it (pm-gh1676, pm-y26mvc, GH-1838), nor read a flag into the stored data a
+  // stored-item refusal quotes (GH-1846). Other refusals keep inference, even when they type their missing operand.
+  if (existingRecovery?.suggested_retry || code === CLOSE_FIELDS_REFUSAL_CODE || code === ANNOTATION_OPTION_REFUSAL_CODE || STORED_ITEM_REFUSAL_CODES.has(String(code)) || reason === STRICT_CREATE_CLEAR_REFUSAL_REASON || rawMessage.includes("failed in extension handler (") || !/\b(?:missing|required|requires)\b/i.test(rawMessage)) {
     return undefined;
   }
   const providedFields = extractProvidedOptionFlags(invocationArgv);
