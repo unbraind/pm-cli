@@ -103,7 +103,6 @@ export function refuseUncheckedStoredItems(key: string, folders: readonly string
     EXIT_CODE.CONFLICT,
     {
       code: "schema_field_unchecked_items",
-      field: key,
       // The entries lead, so the shortest rendering, which keeps a cut `required` and one step, still names them.
       required: `${named} must be readable, so each stored value can be judged before the field is registered.`,
       why: "An item file or folder the reader cannot read hides its stored values, so the registration cannot be judged against them.",
@@ -133,13 +132,15 @@ export function refuseUnreadableStoredItems(key: string, failures: readonly Item
     EXIT_CODE.CONFLICT,
     {
       code: "schema_field_unreadable_items",
-      field: key,
       required: `${named} must still be read once "${sampledText(key)}" is registered as defined.`,
       why: "The item reader judges every stored value of a registered field, so an item it stops reading could not be repaired through update either.",
-      examples: [`pm get ${quoteCommandArg(wellFormedText(stranded[0]!.id))}`, `pm schema show-field ${quoteCommandArg(key)}`],
+      // The key is in details.field: a top-level `field` reads as a CLI flag (Codex review round 9 on PR #1848).
+      // pm schema show-field is no example: a first registration has no definition to show.
+      examples: [`pm get ${quoteCommandArg(wellFormedText(stranded[0]!.id))}`],
       nextSteps: [
         // The key is cut like a sampled text, so the shortest rendering keeps this step whole.
-        `Change or set the stored "${sampledText(key)}" value of ${named} (pm get <id> shows it), then retry the same registration.`,
+        // pm get shows a value as the current definition reads it, which can differ from the stored text judged here.
+        `Change or set the stored "${sampledText(key)}" value of ${named}, then retry the same registration.`,
         "Or register the field without the stricter rule first, set the values, then register the rule.",
       ],
       details: boundedDetails(

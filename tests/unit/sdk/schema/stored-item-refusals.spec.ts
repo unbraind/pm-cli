@@ -36,7 +36,9 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     expect(error.message).toBe(
       'Field "evidence_state" was not registered: as defined it would leave 7 item(s) unreadable: pm-0 (evidence_state must be a number), pm-1 (evidence_state must be a number), pm-2 (evidence_state must be a number), pm-3 (evidence_state must be a number), pm-4 (evidence_state must be a number) and 2 more. Change or set those values first, then register the field.',
     );
-    expect(error.context).toMatchObject({ code: "schema_field_unreadable_items", field: "evidence_state", examples: ["pm get pm-0", "pm schema show-field evidence_state"] });
+    expect(error.context).toMatchObject({ code: "schema_field_unreadable_items", examples: ["pm get pm-0"] });
+    // The key is in details.field only: a top-level field reads as a CLI flag (Codex review round 9 on PR #1848).
+    expect(error.context).not.toHaveProperty("field");
     expect(error.context.details).toEqual({
       field: "evidence_state",
       total: 7,
@@ -49,7 +51,7 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
       "tasks/pm-0.toon must be readable, so each stored value can be judged before the field is registered.",
     );
     expect(error.context.nextSteps?.[0]).toBe(
-      'Change or set the stored "evidence_state" value of pm-0, pm-1, pm-2, pm-3, pm-4 and 2 more (pm get <id> shows it), then retry the same registration.',
+      'Change or set the stored "evidence_state" value of pm-0, pm-1, pm-2, pm-3, pm-4 and 2 more, then retry the same registration.',
     );
   });
 
@@ -211,6 +213,13 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
       const uncheckedEnvelope = JSON.parse(unchecked.stdout.trim() === "" ? unchecked.stderr : unchecked.stdout) as Record<string, unknown>;
       expect(uncheckedEnvelope.code).toBe("schema_field_unchecked_items");
       expect(uncheckedEnvelope.details).toEqual({ field: "reviews", total: 1, sample: [{ path: "tasks/pm-broken.toon", kind: "file" }], truncated: false });
+      // The stored file refused the registration, so no valid flag of it is blamed (Codex review round 9 on PR #1848).
+      // A key that names one of add-field's own options (alias) was read as that flag.
+      const aliased = runCli(["schema", "add-field", "alias", "--type", "string", "--alias", "points", "--json"]);
+      const aliasedEnvelope = JSON.parse(aliased.stdout.trim() === "" ? aliased.stderr : aliased.stdout) as Record<string, unknown>;
+      expect(aliasedEnvelope.code).toBe("schema_field_unchecked_items");
+      expect(aliasedEnvelope).not.toHaveProperty("flag");
+      expect((aliasedEnvelope.refusal as { surface?: string }).surface).not.toBe("--alias");
 
       // Codex review on PR #1848: a description the registry reads as a spaced userinfo registers "sample", and the
       // CLI's redaction renamed the contract key. The detail names are constants, so they stay; values are still judged.

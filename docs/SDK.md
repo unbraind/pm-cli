@@ -1703,7 +1703,8 @@ not be read, so their stored values were not checked. Both carry
 - `total` counts every entry, and `truncated` says that `sample` holds fewer.
   An entry too long for the budget leaves `sample` empty; the message still
   names it.
-- A reason, and `field`, are cut to 240 characters. A lone surrogate in any
+- A reason, and `field`, are cut to 240 characters (JSON units). The key is
+  in `details.field` only, never a top-level `field`, which reads as a flag. A lone surrogate in any
   sampled text, ids and paths included, becomes U+FFFD; ids and paths are
   never cut.
 
