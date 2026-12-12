@@ -962,6 +962,8 @@ function describeInvocation(argv: readonly string[]): InvocationCredentials {
   const fragments = new Set<string>();
   const shortSpellings = new Map<number, Set<string>>();
   for (const spelling of spellings) {
+    // White space alone is no secret: registered, it would remove every blank of every message (`file.txt: note: @x`).
+    if (!/\S/u.test(spelling)) continue;
     if (spelling.length < fragmentLength) {
       // A secret shorter than MIN_FRAGMENT_LENGTH without whitespace is whole inside
       // one word, where the word rule removes it; anything longer, or containing
@@ -1025,6 +1027,11 @@ function removeRegisteredFragments(text: string, invocation: InvocationCredentia
     if (coverShortSpellings(lowered, covered, length, spellings)) found = true;
   }
   if (!found) return text;
+  // The placeholder is this module's own constant: a fragment that spells part of it (`redacted`) leaves it
+  // as it is, so removing the same fragments again changes nothing.
+  for (let at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER); at >= 0; at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER, at + 1)) {
+    covered.fill(0, at, at + URL_CREDENTIAL_PLACEHOLDER.length);
+  }
   let result = "";
   for (let index = 0; index < text.length; index += 1) {
     if (!covered[index]) result += text[index];

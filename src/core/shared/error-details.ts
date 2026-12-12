@@ -226,6 +226,17 @@ export const PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE: Readonly<Record<string
 });
 
 /**
+ * Closed vocabularies of one code's contract fields: under that code,
+ * `details.<member>[n].<field>` keeps a value from this list as it is, since
+ * a client dispatches on it and a listed value is a constant. Any other value
+ * there is redacted like other producer text. Frozen data, like
+ * {@link PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE}.
+ */
+export const PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, readonly string[]>>>>>> = Object.freeze({
+  schema_field_unchecked_items: Object.freeze({ sample: Object.freeze({ kind: Object.freeze(["file", "folder"]) }) }),
+});
+
+/**
  * Admit a diagnostics value: a plain object whose leaves are null, booleans,
  * finite numbers and well-formed strings, nested at most
  * {@link PM_CLI_ERROR_DETAILS_LIMITS}.max_depth containers deep and encoding

@@ -204,6 +204,25 @@ describe("refusal credential redaction (pm-nhauur)", () => {
     });
   });
 
+  it("keeps a closed-vocabulary kind of an unchecked entry, at that code's place only (GH-1846)", () => {
+    // Codex review on PR #1848: a description that registers "folder" turned the documented kind into [redacted].
+    runWithUrlCredentialInvocation(["Example: folder from @scope/pkg"], () => {
+      const details = { sample: [{ path: "tasks", kind: "folder" }], note: "folder", kinds: { kind: "folder" } };
+      const safe = redactGuidanceCredentials({ code: "schema_field_unchecked_items", details });
+      expect(safe.details.sample).toEqual([{ path: "tasks", kind: "folder" }]);
+      // The same value anywhere else is producer text.
+      expect(safe.details.note).toBe("[redacted]");
+      expect(Object.values(safe.details.kinds)).toEqual(["[redacted]"]);
+      // A value outside the vocabulary is redacted at that place too.
+      const other = redactGuidanceCredentials({ code: "schema_field_unchecked_items", details: { sample: [{ path: "tasks", kind: "folders" }] } });
+      expect(other.details.sample[0]!.kind).toBe("[redacted]s");
+      // Under the other stored-item code, or any other code, the kind is a producer's value.
+      for (const code of ["schema_field_unreadable_items", "invalid_argument_value"]) {
+        expect(JSON.stringify(redactGuidanceCredentials({ code, details }).details.sample)).not.toContain("folder");
+      }
+    });
+  });
+
   it("redacts an object reached twice by the rules of each place it is read from", () => {
     const blockedCode = ["mutation_secret_guard", "blocked"].join("_");
     const guard = { finding_count: 1, findings: [{ rule: "npm_auth_token_assignment", location: "$[key 2]" }], findings_omitted: 0 };

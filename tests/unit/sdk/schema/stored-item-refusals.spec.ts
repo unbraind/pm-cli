@@ -43,7 +43,10 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
       sample: [0, 1, 2, 3, 4].map((index) => ({ id: `pm-${index}`, reason: "evidence_state must be a number" })),
       truncated: true,
     });
-    expect(error.context.nextSteps?.[0]).toContain('Change or set the stored "evidence_state" value of each item in details.sample');
+    // The first step names the first item itself: the shortest rendering keeps that step alone.
+    expect(error.context.nextSteps?.[0]).toBe(
+      'Change or set the stored "evidence_state" value of pm-0 and the 6 other entries in details.sample and the message (pm get <id> shows it), then retry the same registration.',
+    );
   });
 
   it("samples a long reason within the diagnostics ceiling and keeps it whole in the message", () => {
@@ -89,16 +92,31 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
   it("measures each candidate with its own truncation flag, the first entry too", () => {
     // Codex review on PR #1848: a candidate measured with "true" was kept as "false", one byte over the budget.
     const reason = (width: number) => `metadata field "result_id" ${"界".repeat(width)}`;
-    for (let width = 180; width <= 230; width += 1) {
+    for (const width of Array.from({ length: 51 }, (_, offset) => 180 + offset)) {
       const failures = Array.from({ length: 3 }, (_, index) => ({ path: `tasks/pm-abc${index}.toon`, reason: reason(width) }));
       const details = thrown(() => refuseUnreadableStoredItems("result_id", failures)).context.details as { sample: unknown[]; truncated: boolean };
       expect(Buffer.byteLength(JSON.stringify(details), "utf8")).toBeLessThanOrEqual(2048);
       expect(details.truncated).toBe(details.sample.length < 3);
     }
-    // A key so long that no entry fits keeps an empty sample and says it was cut.
-    const key = "x".repeat(1800);
-    const details = thrown(() => refuseUnreadableStoredItems(key, [{ path: "tasks/pm-abc0.toon", reason: `${key} must be a number` }])).context.details;
-    expect(details).toEqual({ field: key, total: 1, sample: [], truncated: true });
+    // A field name is cut like a reason, so the details always fit and keep their first entry.
+    for (const length of [1800, 4096]) {
+      const key = "x".repeat(length);
+      const details = thrown(() => refuseUnreadableStoredItems(key, [{ path: "tasks/pm-abc0.toon", reason: "must be a number" }])).context.details;
+      expect(details).toEqual({ field: `${"x".repeat(239)}…`, total: 1, sample: [{ id: "pm-abc0", reason: "must be a number" }], truncated: false });
+    }
+  });
+
+  it("samples well-formed text when the source holds a lone surrogate (Codex review on PR #1848)", () => {
+    const details = thrown(() => refuseUnreadableStoredItems("reviews", [{ path: "tasks/pm-1.toon", reason: "reviews.\ud800 is required" }])).context.details as {
+      sample: Array<{ reason: string }>;
+    };
+    expect(details.sample[0]!.reason).toBe("reviews.\ufffd is required");
+    expect(details.sample[0]!.reason.isWellFormed()).toBe(true);
+    // A pair is kept whole.
+    const paired = thrown(() => refuseUnreadableStoredItems("reviews", [{ path: "tasks/pm-1.toon", reason: "reviews.😀 is required" }])).context.details as {
+      sample: Array<{ reason: string }>;
+    };
+    expect(paired.sample[0]!.reason).toBe("reviews.😀 is required");
   });
 
   it("pins the unchecked-items shape: folders, then files, each with its kind", () => {
@@ -118,6 +136,11 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
       truncated: false,
     });
     expect(error.context.examples).toEqual(["pm validate --check-storage-integrity"]);
+    expect(error.context.nextSteps).toEqual([
+      "Repair or remove tasks and the 1 other entry in details.sample and the message, for example with pm validate --check-storage-integrity, then retry the same registration.",
+    ]);
+    const single = thrown(() => refuseUncheckedStoredItems("reviews", [], ["tasks/pm-0.toon"]));
+    expect(single.context.nextSteps?.[0]).toBe("Repair or remove tasks/pm-0.toon, for example with pm validate --check-storage-integrity, then retry the same registration.");
     const many = thrown(() => refuseUncheckedStoredItems("reviews", [], Array.from({ length: 6 }, (_, index) => `tasks/pm-${index}.toon`)));
     expect(many.context.details).toMatchObject({ total: 6, truncated: true });
     expect((many.context.details as { sample: unknown[] }).sample).toHaveLength(5);

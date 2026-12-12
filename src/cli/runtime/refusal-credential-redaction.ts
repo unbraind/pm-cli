@@ -14,8 +14,11 @@ import {
   redactUrlCredentialsInText,
   redactUrlCredentialsInToken,
 } from "../../sdk/command-line.js";
-import { PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE } from "../../core/shared/error-details.js";
-import { PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS } from "../../sdk/errors.js";
+import {
+  PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE,
+  PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS,
+  PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE,
+} from "../../sdk/errors.js";
 
 /** Context and envelope fields holding one argv token per entry. */
 const ARGV_TOKEN_FIELDS: ReadonlySet<string> = new Set([
@@ -95,13 +98,35 @@ function contractMembers(table: Readonly<Record<string, readonly string[]>>): Ma
   return new Map(Object.entries(table).map(([member, fields]) => [member, new Set(fields)]));
 }
 
+/**
+ * The closed vocabulary of each code's contract fields, keyed by the field-name
+ * set of the member they lie under, which is built once per code, so a value
+ * is kept only at that code's own place.
+ */
+const CLOSED_VALUES: WeakMap<ReadonlySet<string>, ReadonlyMap<string, ReadonlySet<string>>> = new WeakMap();
+
 /** Each code with members of its own: the shared members and its own, which only its details keep (GH-1846). */
 const ROOT_CONTRACT_BY_CODE: ReadonlyMap<string, RootContract> = new Map(
-  Object.entries(PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE).map(([code, table]) => [
-    code,
-    new Map([...DETAIL_CONTRACT_FIELDS, ...contractMembers(table)]),
-  ]),
+  Object.entries(PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE).map(([code, table]) => {
+    const own = contractMembers(table);
+    for (const [member, values] of Object.entries(PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE[code] ?? {})) {
+      const fields = own.get(member);
+      if (fields !== undefined) CLOSED_VALUES.set(fields, new Map(Object.entries(values).map(([field, list]) => [field, new Set(list)])));
+    }
+    return [code, new Map([...DETAIL_CONTRACT_FIELDS, ...own])];
+  }),
 );
+
+/** Whether a producer value is a closed-vocabulary constant of its place's contract, kept as it is. */
+function isClosedValue(contract: DetailContract, key: string, entry: unknown): boolean {
+  if (typeof entry !== "string" || !isMemberContract(contract)) return false;
+  return CLOSED_VALUES.get(contract)?.get(key)?.has(entry) === true;
+}
+
+/** Whether a place's contract is the field-name set of one member, rather than none or the members of `details` itself. */
+function isMemberContract(contract: DetailContract): contract is ReadonlySet<string> {
+  return contract instanceof Set;
+}
 
 /** The contract members of the details of an error with this code. */
 function rootContractFor(code: unknown): RootContract {
@@ -213,7 +238,7 @@ function redactObject(value: object, pass: RedactionPass, place: Place): unknown
 /** Fill a dictionary's copy: each key by the rules of its place, each value by the rules of the place its key opens. */
 function redactMembers(value: object, copy: Record<string, unknown>, pass: RedactionPass, { tokenField, position, contract }: Place): void {
   for (const [key, entry] of Object.entries(value)) {
-    if (isVerbatimSchemaEntry(position, key, entry)) {
+    if (isVerbatimSchemaEntry(position, key, entry) || (position === "producer" && isClosedValue(contract, key, entry))) {
       copy[key] = entry;
       continue;
     }

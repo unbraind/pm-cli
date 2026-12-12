@@ -1695,20 +1695,30 @@ tracker record excluded from npm). `schema_field_unreadable_items` means items
 that are read today would no longer be read once the field is registered as
 defined. `schema_field_unchecked_items` means item files or type folders could
 not be read, so their stored values were not checked. Both carry
-`error.context.details` as `{ field, total, sample, truncated }`: `sample`
-holds at most five entries, as many as fit in 2048 bytes of JSON, `{ id,
-reason }` for an unreadable item (a reason is cut to 240 characters) and
-`{ path, kind }` with `kind` `file` or `folder` for an unchecked entry.
-`total` counts every entry, and `truncated` says that `sample` holds fewer.
-The message still names the first five. As for every refusal, the CLI's
+`error.context.details` as `{ field, total, sample, truncated }`:
+
+- `sample` holds at most five entries, as many as fit in 2048 bytes of JSON:
+  `{ id, reason }` for an unreadable item and `{ path, kind }` with `kind`
+  `file` or `folder` for an unchecked entry.
+- `total` counts every entry, and `truncated` says that `sample` holds fewer.
+- A reason, and `field`, are cut to 240 characters, and a lone surrogate in
+  either becomes U+FFFD.
+
+The message is unchanged and still names the first five, and the first next
+step names the first entry. The CLI's `--json` error output carries the same
+`code` and `details`. Where the CLI removes an invocation's URL credentials
+from the output, these detail names and a `kind` of `file` or `folder` are
+constants it keeps, under these two codes only
+(`PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE`,
+`PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE`). As for every refusal, the
 `--json` output replaces `details` with `details_omitted` (reason
 `diagnostic_budget`) when the whole envelope would pass its diagnostic budget,
 for example beside a very long `--definition`; the SDK error keeps them
-([Expected CLI Errors](#expected-cli-errors)). The CLI's `--json` error output carries the same `code`
-and `details`, and the message text is unchanged. Releases up to 2026.12.11
-reported both refusals with the fallback code `invalid_argument_value` and no
-`details`, so a caller that supports them matches that code and exit 4 as
-well:
+([Expected CLI Errors](#expected-cli-errors)). Releases up to 2026.12.11 raised
+both refusals without a code of their own: the SDK error had no `code`, and
+the CLI reported `invalid_argument_value` (a stored value of the wrong type)
+or `command_failed`, with no `details`. A caller that supports those releases
+also matches exit 4 there:
 
 ```ts
 try {

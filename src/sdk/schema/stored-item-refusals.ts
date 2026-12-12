@@ -16,8 +16,8 @@ import type { ItemSourceReadFailure } from "../../core/store/item-source-scan.js
 
 /** Entries named in a refusal's message and sampled in its details. */
 const MAX_REPORTED_ENTRIES = 5;
-/** Longest reason sampled in details, in UTF-16 code units. */
-const MAX_SAMPLED_REASON_LENGTH = 240;
+/** Longest reason or field name sampled in details, in UTF-16 code units. */
+const MAX_SAMPLED_TEXT_LENGTH = 240;
 /**
  * Most UTF-8 bytes of compact JSON a refusal's details take. The host admits
  * at most 4096, and the error envelope also carries the message, which names
@@ -34,26 +34,40 @@ function namedWithRest(entries: readonly string[]): string {
 }
 
 /**
- * A reason as the details sample it: whole, or cut with an ellipsis past the
- * ceiling. The cut never splits a surrogate pair, whose lone half the host
- * would refuse as malformed text and so drop every detail.
+ * The rest of a list after its first entry, as a next step names it. The
+ * step names the first entry itself, since the shortest rendering keeps that
+ * step alone, without the message or the details.
  */
-function sampledReason(reason: string): string {
-  if (reason.length <= MAX_SAMPLED_REASON_LENGTH) return reason;
-  let end = MAX_SAMPLED_REASON_LENGTH - 1;
-  const last = reason.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return `${reason.slice(0, end)}…`;
+function andOthers(total: number): string {
+  return total > 1 ? ` and the ${total - 1} other entr${total === 2 ? "y" : "ies"} in details.sample and the message` : "";
 }
 
 /**
- * Details a refusal carries: the field, how many entries it names, as many of
+ * Text as details sample it: well formed, since the host refuses a lone
+ * surrogate as malformed and would drop every detail (a schema may hold one),
+ * and whole or cut with an ellipsis past the ceiling, never inside a
+ * surrogate pair.
+ */
+function sampledText(text: string): string {
+  // With the u flag a pair is one code point, so only a lone surrogate matches.
+  const wellFormed = text.replaceAll(/[\uD800-\uDFFF]/gu, "\uFFFD");
+  if (wellFormed.length <= MAX_SAMPLED_TEXT_LENGTH) return wellFormed;
+  let end = MAX_SAMPLED_TEXT_LENGTH - 1;
+  const last = wellFormed.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return `${wellFormed.slice(0, end)}…`;
+}
+
+/**
+ * Details a refusal carries: the field name, how many entries it names, as many of
  * the first of them as fit, and whether that is fewer. Each candidate is
  * measured as it would be sent, its own truncation flag included, so the
  * first entry too is kept only when it fits.
  */
 function boundedDetails<Entry>(key: string, entries: readonly Entry[]): { field: string; total: number; sample: Entry[]; truncated: boolean } {
-  const shaped = (sample: Entry[]) => ({ field: key, total: entries.length, sample, truncated: sample.length < entries.length });
+  // The field name is cut like a reason, so the details without a sample always fit.
+  const field = sampledText(key);
+  const shaped = (sample: Entry[]) => ({ field, total: entries.length, sample, truncated: sample.length < entries.length });
   let details = shaped([]);
   for (const entry of entries.slice(0, MAX_REPORTED_ENTRIES)) {
     const candidate = shaped([...details.sample, entry]);
@@ -81,7 +95,7 @@ export function refuseUncheckedStoredItems(key: string, folders: readonly string
       why: "An item file or folder the reader cannot read hides its stored values, so the registration cannot be judged against them.",
       examples: ["pm validate --check-storage-integrity"],
       nextSteps: [
-        "Repair or remove each item file or folder in details.sample, for example with pm validate --check-storage-integrity, then retry the same registration.",
+        `Repair or remove ${unread[0]!.path}${andOthers(unread.length)}, for example with pm validate --check-storage-integrity, then retry the same registration.`,
       ],
       details: boundedDetails(key, unread),
     },
@@ -108,12 +122,12 @@ export function refuseUnreadableStoredItems(key: string, failures: readonly Item
       why: "The item reader judges every stored value of a registered field, so an item it stops reading could not be repaired through update either.",
       examples: [`pm get ${quoteCommandArg(stranded[0]!.id)}`, `pm schema show-field ${quoteCommandArg(key)}`],
       nextSteps: [
-        `Change or set the stored "${key}" value of each item in details.sample (pm get <id> shows it), then retry the same registration.`,
+        `Change or set the stored "${key}" value of ${stranded[0]!.id}${andOthers(stranded.length)} (pm get <id> shows it), then retry the same registration.`,
         "Or register the field without the stricter rule first, set the values, then register the rule.",
       ],
       details: boundedDetails(
         key,
-        stranded.map((entry) => ({ id: entry.id, reason: sampledReason(entry.reason) })),
+        stranded.map((entry) => ({ id: entry.id, reason: sampledText(entry.reason) })),
       ),
     },
   );

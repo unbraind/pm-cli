@@ -1435,10 +1435,29 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
     for (const text of members) expect(carries([text])).toBe(false);
   });
 
+  it("never registers white space alone, so a drive-prefixed note leaves the blanks of every message (Codex review on PR #1848)", () => {
+    // The span after `notes.txt:` holds only a blank after `reviewer:`; registered, it removed every space.
+    for (const argv of [[String.raw`C:\work\notes.txt: reviewer: @dev`], ["https://u: @h/x"]]) {
+      runWithUrlCredentialInvocation(argv, () => {
+        expect(redactUrlCredentialsInText("Item was not found")).toBe("Item was not found");
+      });
+    }
+  });
+
+  it("leaves its own placeholder alone when a registered fragment spells part of it (Codex review on PR #1848)", () => {
+    runWithUrlCredentialInvocation(["Note: redacted by @team"], () => {
+      const once = redactUrlCredentialsInText("C:/work/redacted@scope/pkg");
+      expect(once).toBe("C:/work/[redacted]@scope/pkg");
+      expect(redactUrlCredentialsInText(once)).toBe(once);
+      // A fragment that runs into a placeholder still loses the text outside it.
+      expect(redactUrlCredentialsInText("redacted[redacted]")).toBe("[redacted][redacted]");
+    });
+  });
+
   it("keeps a drive path whose slash pair follows its last at sign (Codex review on PR #1848)", () => {
     // A slash pair after the userinfo's end opens no authority that ends there.
     const path = "C:/work/node_modules/@scope/pkg//dist/cli.js";
-    for (const token of [path, JSON.stringify([path]), JSON.stringify([path]).replaceAll("@", AT), path.replace("@", "%40"), path.replace("@", "%^40")]) {
+    for (const token of [path, JSON.stringify([path]), JSON.stringify([path]).replaceAll("@", AT), path.replaceAll("@", "%40"), path.replaceAll("@", "%^40")]) {
       expect(redactUrlCredentialsInToken(token), token).toBe(token);
       expect(redactUrlCredentialsInText(token), token).toBe(token);
       expect(redactIdentityCredentials(token), token).toBe(token);
