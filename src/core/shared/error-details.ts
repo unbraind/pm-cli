@@ -181,20 +181,15 @@ function classifyAdmissionFault(error: unknown): DetailsShapeError {
 }
 
 /**
- * Members of an error's `details` whose names are part of the published
- * contract, with the field names under each. A host that redacts producer
- * diagnostics keeps exactly these names, because a client reads
- * `details.secret_guard.findings[n].location` or `details.sample[n].id` by
- * name, and still redacts every value under them. The table is frozen data
- * and no registry: a package cannot add to it, and a name listed here is a
- * constant, so printing it says nothing about an invocation.
+ * Members of an error's `details` whose own field names are part of the
+ * published contract, with those names. A host that redacts producer
+ * diagnostics keeps exactly these names under that member, because a client
+ * reads `details.secret_guard.findings[n].location` by name, and still
+ * redacts every value under them. The table is frozen data and no registry:
+ * a package cannot add to it, and a name listed here is a constant, so
+ * printing it says nothing about an invocation.
  */
 export const PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  // The stored-item refusals of a field registration (GH-1846): schema_field_unreadable_items, schema_field_unchecked_items.
-  field: Object.freeze([]),
-  total: Object.freeze([]),
-  sample: Object.freeze(["id", "reason", "path", "kind"]),
-  truncated: Object.freeze([]),
   secret_guard: Object.freeze([
     "finding_count",
     "findings",
@@ -205,6 +200,29 @@ export const PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS: Readonly<Record<string, readon
     "normalizations",
     "normalization_incomplete",
   ]),
+});
+
+/**
+ * Members of `details` whose names are the published contract of one error
+ * code only, with the field names under each. A host that redacts producer
+ * diagnostics keeps these names under that code alone, beside
+ * {@link PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS}; under any other code the same
+ * keys are a producer's and are redacted like any other. Frozen data, like
+ * that table: the stored-item refusals of a field registration (GH-1846).
+ */
+export const PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = Object.freeze({
+  schema_field_unreadable_items: Object.freeze({
+    field: Object.freeze([]),
+    total: Object.freeze([]),
+    sample: Object.freeze(["id", "reason"]),
+    truncated: Object.freeze([]),
+  }),
+  schema_field_unchecked_items: Object.freeze({
+    field: Object.freeze([]),
+    total: Object.freeze([]),
+    sample: Object.freeze(["path", "kind"]),
+    truncated: Object.freeze([]),
+  }),
 });
 
 /**

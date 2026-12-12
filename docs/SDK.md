@@ -1700,7 +1700,11 @@ holds at most five entries, as many as fit in 2048 bytes of JSON, `{ id,
 reason }` for an unreadable item (a reason is cut to 240 characters) and
 `{ path, kind }` with `kind` `file` or `folder` for an unchecked entry.
 `total` counts every entry, and `truncated` says that `sample` holds fewer.
-The message still names the first five. The CLI's `--json` error output carries the same `code`
+The message still names the first five. As for every refusal, the CLI's
+`--json` output replaces `details` with `details_omitted` (reason
+`diagnostic_budget`) when the whole envelope would pass its diagnostic budget,
+for example beside a very long `--definition`; the SDK error keeps them
+([Expected CLI Errors](#expected-cli-errors)). The CLI's `--json` error output carries the same `code`
 and `details`, and the message text is unchanged. Releases up to 2026.12.11
 reported both refusals with the fallback code `invalid_argument_value` and no
 `details`, so a caller that supports them matches that code and exit 4 as

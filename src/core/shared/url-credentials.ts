@@ -85,22 +85,27 @@ function isDriveColon(token: string, colon: number): boolean {
   return end > colon + 1 && !SEPARATOR_OR_DROPPED.test(token[end] ?? "");
 }
 
-/** Where the last pair of slashes in a token starts, through any tab or line break between them, or -1. */
-function lastSlashPair(token: string): number {
+/** Where the last pair of slashes in a token before `end` starts, through any tab or line break between them, or -1. */
+function lastSlashPairBefore(token: string, end: number): number {
   let last = -1;
-  for (const match of token.matchAll(/\/[\t\n\r]*\//gu)) last = match.index;
+  for (const match of token.matchAll(/\/[\t\n\r]*\//gu)) {
+    if (match.index >= end) break;
+    last = match.index;
+  }
   return last;
 }
 
 /**
  * The first `:` of a token that ends no Windows drive prefix
  * ({@link isDriveColon}), or -1. A drive prefix that a pair of slashes
- * follows keeps its colon: the token rule reads no scheme-relative authority
- * of its own, so the span from that colon is what covers one
- * (`C:\x\//token@host`), as it did before drive prefixes were read.
+ * follows before the userinfo's end at `at` keeps its colon: the token rule
+ * reads no scheme-relative authority of its own, so the span from that colon
+ * is what covers one (`C:\x\//token@host`), as it did before drive prefixes
+ * were read. A pair after `at` opens no authority that ends there
+ * (`C:/w/@scope/pkg//dist`).
  */
-function schemeColon(token: string): number {
-  const slashPair = lastSlashPair(token);
+function schemeColon(token: string, at: number): number {
+  const slashPair = lastSlashPairBefore(token, at);
   let colon = token.indexOf(":");
   while (colon > slashPair && isDriveColon(token, colon)) colon = token.indexOf(":", colon + 1);
   return colon;
@@ -111,7 +116,7 @@ function userinfoBounds(token: string): readonly [start: number, end: number] | 
   // Git decodes `%40` in an authority, so an encoded at sign ends userinfo too.
   const at = Math.max(token.lastIndexOf("@"), lastEncodedAtIndex(token));
   // A drive prefix (`C:\work\@scope`) is a path, so the span starts at the first scheme colon after it.
-  const colon = schemeColon(token);
+  const colon = schemeColon(token, at);
   if (at < 0 || colon < 0 || colon > at) return undefined;
   // Skip at most the two authority delimiters. A non-special scheme accepts
   // further backslashes as userinfo, and extra slashes after a special scheme
@@ -1096,6 +1101,8 @@ function spacedUserinfoOpening(word: string, droppedBlankAfter = false): SpacedO
   const colon = lastSchemeSeparator(word);
   if (colon < 0) return undefined;
   const schemeStart = schemeStartBefore(word, colon);
+  // A one-letter scheme is a Windows drive (`C:/Temp`), never a URL.
+  if (colon - schemeStart < 2) return undefined;
   const closer = URL_CLOSERS[word[schemeStart - 1] ?? ""];
   const special = SPECIAL_SCHEMES.has(word.slice(schemeStart, colon).toLowerCase());
   let start = colon + 1;
@@ -1222,24 +1229,14 @@ function unescapedIndexOf(text: string, character: string): number {
  * query, fragment or opening character (`…?next=https://u:p`, `{"url":"https://…`),
  * so a URL nested in another one's query is judged; otherwise the first such
  * `:`, so a `:/` inside userinfo (`ssh://ci:pa:/ss`) is that userinfo's text.
- * A one-letter scheme is a Windows drive (`C:/Temp`), never a URL, so its
- * `:` is skipped; where a URL of its own would open, the drive path opens
- * there instead, so only a separator after it is the word's
- * (`"C:\x/https://u:p`), never one before it in an earlier JSON member
- * (`"/usr/bin:/bin","C:/x`). Returns -1 when the word has none.
+ * Returns -1 when the word has none.
  */
 function lastSchemeSeparator(word: string): number {
   let first = -1;
   for (let index = word.length - 2; index >= 0; index -= 1) {
     if (word[index] !== ":" || (word[index + 1] !== "/" && word[index + 1] !== "\\")) continue;
     const start = schemeStartBefore(word, index);
-    const opens = start === 0 || /[=?&#"'`(<[{,]/u.test(word[start - 1]!);
-    // A one-letter scheme is a Windows drive, never the URL a word opens (GH-1847): `"C:\x/https://u:p` opens at `https:`.
-    if (index - start < 2) {
-      if (opens) return first;
-      continue;
-    }
-    if (opens) return index;
+    if (start === 0 || /[=?&#"'`(<[{,]/u.test(word[start - 1]!)) return index;
     first = index;
   }
   return first;

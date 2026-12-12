@@ -185,6 +185,25 @@ describe("refusal credential redaction (pm-nhauur)", () => {
     });
   });
 
+  it("keeps the stored-item refusal detail names under those codes only (GH-1846)", () => {
+    // A description the registry reads as a spaced userinfo registers "sample" (Codex review on PR #1848).
+    runWithUrlCredentialInvocation(["Example: sample from @scope/pkg"], () => {
+      const details = { field: "reviews", total: 1, sample: [{ path: "tasks/pm-broken.toon", kind: "file", sample: 1 }], truncated: false };
+      for (const code of ["schema_field_unreadable_items", "schema_field_unchecked_items"]) {
+        const safe = redactGuidanceCredentials({ code, details });
+        expect(Object.keys(safe.details)).toEqual(["field", "total", "sample", "truncated"]);
+        // A name the code's contract does not list under sample is still a producer key, and values are still judged.
+        expect(Object.keys(safe.details.sample[0]!)).toContain("[redacted]");
+      }
+      // The unreadable code lists id and reason under sample, the unchecked code path and kind.
+      expect(Object.keys(redactGuidanceCredentials({ code: "schema_field_unreadable_items", details: { sample: [{ id: "pm-a", reason: "x", kind: "file" }] } }).details.sample[0]!)).toEqual(["id", "reason", "kind"]);
+      // Under any other code the same keys are a producer's and are redacted like any other.
+      const other = redactGuidanceCredentials({ code: "invalid_argument_value", details: { sample: "invalid" } });
+      expect(other.details).toEqual({ "[redacted]": "invalid" });
+      expect(redactGuidanceCredentials({ details: { sample: "invalid" } }).details).toEqual({ "[redacted]": "invalid" });
+    });
+  });
+
   it("redacts an object reached twice by the rules of each place it is read from", () => {
     const blockedCode = ["mutation_secret_guard", "blocked"].join("_");
     const guard = { finding_count: 1, findings: [{ rule: "npm_auth_token_assignment", location: "$[key 2]" }], findings_omitted: 0 };

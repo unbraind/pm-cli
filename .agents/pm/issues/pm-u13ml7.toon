@@ -1,0 +1,23 @@
+id: pm-u13ml7
+title: "The JSON error envelope drops producer details before the recovery echo of a long argument, so a typed refusal's bounded sample disappears beside a long --definition"
+description: "Found by the Codex review of PR #1848 (pm-gh1846). Five stored items fail a new object field whose definition requires a 240-character CJK property name. The SDK error then carries 1517 bytes of bounded details: total 5, two sampled ids, truncated true. The CLI JSON envelope instead carries details_omitted with reason diagnostic_budget. withinDiagnosticBudget in src/cli/error-guidance.ts drops details first when the pretty-printed envelope passes the error JSON budget (2000 estimated tokens). The recovery block keeps attempted_command and normalized_args, which repeat the long definition. The generic contract is documented in docs/SDK.md (Expected CLI Errors, Rendering), so this is no regression, and the schema evolution section now says so. It does mean that the structured part a caller branches on is dropped while the echo of its own input stays. Fix direction: degrade the optional invocation echo (attempted_command, normalized_args, provided_fields) to a compact form before dropping producer details. Keep the order deterministic and disclose each stage in the diagnostic_output receipt."
+type: Issue
+status: open
+priority: 3
+tags[4]: "area:cli",diagnostic-budget,refusal-contract,structured-errors
+created_at: "2026-12-12T01:07:34.645Z"
+updated_at: "2026-12-12T01:12:05.612Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "With a long argument beside admitted details, the JSON envelope keeps details and compacts or drops the recovery echo first, and its receipt names that stage; Details are still replaced by details_omitted with reason diagnostic_budget when they alone would pass the budget; docs/SDK.md Rendering lists the degradation order"
+parent: pm-8jdc
+risk: low
+confidence: high
+severity: low
+expected_result: A long --definition beside admitted details still yields details in the JSON envelope; the recovery echo is compacted first and the receipt names that stage
+actual_result: details is replaced by details_omitted (reason diagnostic_budget) while recovery.attempted_command and normalized_args repeat the long definition
+component: cli/error-guidance
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1808,related,"2026-12-12T01:07:34.645Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1846,discovered_from,"2026-12-12T01:07:34.645Z","harness:claude-code","cli:create:dep",detected
+body: ""

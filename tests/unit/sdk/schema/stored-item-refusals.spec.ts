@@ -86,6 +86,21 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     expect(error.message).toContain(`pm-${"a".repeat(80)}4`);
   });
 
+  it("measures each candidate with its own truncation flag, the first entry too", () => {
+    // Codex review on PR #1848: a candidate measured with "true" was kept as "false", one byte over the budget.
+    const reason = (width: number) => `metadata field "result_id" ${"界".repeat(width)}`;
+    for (let width = 180; width <= 230; width += 1) {
+      const failures = Array.from({ length: 3 }, (_, index) => ({ path: `tasks/pm-abc${index}.toon`, reason: reason(width) }));
+      const details = thrown(() => refuseUnreadableStoredItems("result_id", failures)).context.details as { sample: unknown[]; truncated: boolean };
+      expect(Buffer.byteLength(JSON.stringify(details), "utf8")).toBeLessThanOrEqual(2048);
+      expect(details.truncated).toBe(details.sample.length < 3);
+    }
+    // A key so long that no entry fits keeps an empty sample and says it was cut.
+    const key = "x".repeat(1800);
+    const details = thrown(() => refuseUnreadableStoredItems(key, [{ path: "tasks/pm-abc0.toon", reason: `${key} must be a number` }])).context.details;
+    expect(details).toEqual({ field: key, total: 1, sample: [], truncated: true });
+  });
+
   it("pins the unchecked-items shape: folders, then files, each with its kind", () => {
     const error = thrown(() => refuseUncheckedStoredItems("reviews", ["tasks"], ["issues/pm-broken.toon"]));
     expect(error.exitCode).toBe(4);

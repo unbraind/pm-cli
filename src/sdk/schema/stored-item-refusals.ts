@@ -46,16 +46,21 @@ function sampledReason(reason: string): string {
   return `${reason.slice(0, end)}…`;
 }
 
-/** Details a refusal carries: the field, how many entries it names, as many of the first of them as fit, and whether that is fewer. */
+/**
+ * Details a refusal carries: the field, how many entries it names, as many of
+ * the first of them as fit, and whether that is fewer. Each candidate is
+ * measured as it would be sent, its own truncation flag included, so the
+ * first entry too is kept only when it fits.
+ */
 function boundedDetails<Entry>(key: string, entries: readonly Entry[]): { field: string; total: number; sample: Entry[]; truncated: boolean } {
-  const sample: Entry[] = [];
+  const shaped = (sample: Entry[]) => ({ field: key, total: entries.length, sample, truncated: sample.length < entries.length });
+  let details = shaped([]);
   for (const entry of entries.slice(0, MAX_REPORTED_ENTRIES)) {
-    const candidate = { field: key, total: entries.length, sample: [...sample, entry], truncated: true };
-    // The first entry is always kept: an id or a relative path and one capped reason fit far below the ceiling.
-    if (sample.length > 0 && Buffer.byteLength(JSON.stringify(candidate), "utf8") > MAX_DETAILS_BYTES) break;
-    sample.push(entry);
+    const candidate = shaped([...details.sample, entry]);
+    if (Buffer.byteLength(JSON.stringify(candidate), "utf8") > MAX_DETAILS_BYTES) break;
+    details = candidate;
   }
-  return { field: key, total: entries.length, sample, truncated: sample.length < entries.length };
+  return details;
 }
 
 /**

@@ -1405,21 +1405,16 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
     expect(runWithUrlCredentialInvocation(["node", cliPath], () => redactUrlCredentialsInText(text))).toBe(text);
   });
 
-  it("hides a spaced password after a quoted drive path", () => {
-    // The word opened at the drive colon before and was dropped as a drive, so the spaced password stayed.
-    expect(redactUrlCredentialsInText(String.raw`"C:\x/https://u:pass two@host/repo" now`)).toBe(String.raw`"C:\[redacted]@host/repo" now`);
-  });
-
   it("judges free text to a fixed point", () => {
     // A join that ends inside a word holding a later URL's opening consumes that opening; the next pass reads it.
-    const chained = "C://S1%^40h/https://u:S2 two%^40h/x/https://u:S3 two@h/x";
-    expect(redactUrlCredentialsInText(chained)).toBe("C://[redacted]@h/x");
+    // 2026.12.11 left the second password visible after one call.
+    const chained = '"ssh://u:a b%40h/x","ssh://u:a b%40h/x"';
+    expect(redactUrlCredentialsInText(chained)).toBe('"ssh://[redacted]%40h/x"');
     // A word redacted inside a joined JSON document changes what the next join reads; the first pass now settles it.
-    for (const document of [JSON.stringify({ k: "x\tssh://deploy two words", n: "@scope/pkg" }), JSON.stringify({ k: "C:/Temp\tC:/Temp\ttwo words", n: "@scope/pkg" })]) {
-      const once = redactUrlCredentialsInText(document);
-      expect(once).toBe('{"k":[redacted]@scope/pkg"}');
-      expect(redactUrlCredentialsInText(once)).toBe(once);
-    }
+    const document = JSON.stringify({ k: "x\tssh://deploy two words", n: "@scope/pkg" });
+    const once = redactUrlCredentialsInText(document);
+    expect(once).toBe('{"k":[redacted]@scope/pkg"}');
+    expect(redactUrlCredentialsInText(once)).toBe(once);
     // A chain of overlapping joins settles in one call however long it is (Codex review on PR #1848).
     for (const count of [16, 256]) {
       for (const [unit, settled] of [['"ssh://u:a b%40h/x"', '"ssh://[redacted]%40h/x"'], ['"git://u:p q%^40h/x",', '"git://[redacted]%^40h/x",']] as const) {
@@ -1430,12 +1425,27 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
     }
   });
 
-  it("opens a spaced userinfo only after a quote-led drive path, never in an earlier JSON member", () => {
-    // Codex review on PR #1848: skipping the drive let the search reach `bin:/` in the previous member.
-    const members = JSON.stringify({ linux: "/usr/bin:/bin", path: "C:/Program Files/node_modules/@scope/pkg", note: "two words" });
-    const repeated = Array(16).fill('"tag:/p=C:/x @dev"').join(",");
-    for (const text of [members, repeated]) expect(redactUrlCredentialsInText(text)).toBe(text);
-    expect(carries([members])).toBe(false);
+  it("opens no spaced userinfo at a word's drive path, so a join never reaches another JSON member", () => {
+    // Codex review on PR #1848: skipping the drive let the search reach `bin:/` in the member before or after it.
+    const members = [
+      JSON.stringify({ linux: "/usr/bin:/bin", path: "C:/Program Files/node_modules/@scope/pkg", note: "two words" }),
+      JSON.stringify({ win: "C:/x", linux: "/bin:/usr/bin", note: "see @scope/pkg here" }),
+    ];
+    for (const text of [...members, Array(16).fill('"tag:/p=C:/x @dev"').join(",")]) expect(redactUrlCredentialsInText(text)).toBe(text);
+    for (const text of members) expect(carries([text])).toBe(false);
+  });
+
+  it("keeps a drive path whose slash pair follows its last at sign (Codex review on PR #1848)", () => {
+    // A slash pair after the userinfo's end opens no authority that ends there.
+    const path = "C:/work/node_modules/@scope/pkg//dist/cli.js";
+    for (const token of [path, JSON.stringify([path]), JSON.stringify([path]).replaceAll("@", AT), path.replace("@", "%40"), path.replace("@", "%^40")]) {
+      expect(redactUrlCredentialsInToken(token), token).toBe(token);
+      expect(redactUrlCredentialsInText(token), token).toBe(token);
+      expect(redactIdentityCredentials(token), token).toBe(token);
+      expect(carries([token]), token).toBe(false);
+    }
+    // A pair before it still keeps the conservative span.
+    expect(redactUrlCredentialsInToken("C:/x//token@host/a//b")).toBe("C:/[redacted]@host/a//b");
   });
 
   it("hides every credential beside drive paths and stays a fixed point, on seeded tokens", () => {
