@@ -84,10 +84,9 @@ export async function compareItemSourceFiles(
   const extensionFieldNames = collectRegisteredItemFieldNames(
     getActiveExtensionRegistrations(),
   );
-  const readsToday = itemReader(current, extensionFieldNames);
-  const readsProposed = itemReader(proposed, extensionFieldNames);
+  const readers = { today: itemReader(current, extensionFieldNames), proposed: itemReader(proposed, extensionFieldNames) };
   const result: ItemSourceComparison = { unreadable_folders: [], unchecked_files: [], stranded: [] };
-  for (const folder of [...new Set(Object.values(typeToFolder))].sort()) {
+  for (const folder of typeFolders(pmRoot, typeToFolder)) {
     let files: string[];
     try {
       files = await fs.readdir(path.join(pmRoot, folder));
@@ -102,25 +101,60 @@ export async function compareItemSourceFiles(
       )
       .sort();
     for (const file of itemFiles) {
-      const source = `${folder}/${file}`;
       const text = await readSourceText(path.join(pmRoot, folder, file));
-      const reason = text === undefined ? undefined : readsProposed(text, file);
-      if (text === undefined || (reason !== undefined && readsToday(text, file) !== undefined)) {
-        result.unchecked_files.push(source);
-      } else if (reason !== undefined) {
-        result.stranded.push({ path: source, reason });
-      }
+      // A directory named like an item file is no item: a nested type folder is judged as its own folder.
+      if (text !== DIRECTORY) judgeSource(result, readers, `${folder}/${file}`, text);
     }
   }
   return result;
 }
 
-/** The file's text, or undefined when it cannot be read or is not UTF-8, so the reader refuses it under any schema. */
-async function readSourceText(file: string): Promise<string | undefined> {
+type SourceReader = (text: string, file: string) => string | undefined;
+
+/**
+ * Record one source file in the comparison: unchecked when it could not be
+ * read or today's reader refuses it too, stranded when only the proposed
+ * reader refuses it.
+ */
+function judgeSource(
+  result: ItemSourceComparison,
+  readers: { today: SourceReader; proposed: SourceReader },
+  source: string,
+  text: string | undefined,
+): void {
+  const reason = text === undefined ? undefined : readers.proposed(text, source);
+  if (text === undefined || (reason !== undefined && readers.today(text, source) !== undefined)) {
+    result.unchecked_files.push(source);
+  } else if (reason !== undefined) {
+    result.stranded.push({ path: source, reason });
+  }
+}
+
+/**
+ * The type folders below the tracker root, each listed once: two spellings of
+ * one folder (`tasks/` or `./tasks` beside `tasks`) would judge, and count, its
+ * files twice (Codex review round 26 on PR #1848). Each is named by its path
+ * from the root, with forward slashes, in name order.
+ */
+function typeFolders(pmRoot: string, typeToFolder: Record<string, string>): string[] {
+  const named = Object.values(typeToFolder).map((folder) =>
+    path.relative(pmRoot, path.resolve(pmRoot, folder)).split(path.sep).join("/"),
+  );
+  return [...new Set(named)].sort();
+}
+
+/** What {@link readSourceText} returns for a directory, which is no item file. */
+const DIRECTORY = Symbol("directory");
+
+/**
+ * The file's text; undefined when it cannot be read or is not UTF-8, so the
+ * reader refuses it under any schema; or {@link DIRECTORY} for a directory.
+ */
+async function readSourceText(file: string): Promise<string | undefined | typeof DIRECTORY> {
   try {
     const bytes = await fs.readFile(file);
     return isUtf8(bytes) ? bytes.toString("utf8") : undefined;
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    return (error as { code?: unknown }).code === "EISDIR" ? DIRECTORY : undefined;
   }
 }

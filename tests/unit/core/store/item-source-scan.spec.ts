@@ -66,6 +66,26 @@ describe("item source scan (pm-23lmm5)", () => {
     });
   }, 60_000);
 
+  it("lists each type folder once, however it is spelled, and passes over a directory named like an item (Codex review round 26 on PR #1848)", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["create", "--title", "one", "--type", "Task", "--description", "probe"]).code).toBe(0);
+      const { schema } = await readSettings(context.pmPath);
+      const requiring = {
+        ...schema,
+        fields: [...schema.fields, { key: "owner_team", type: "string" as const, commands: ["create" as const], required: true }],
+      };
+      // A nested type folder whose name ends like an item file is judged as its own folder, never as a file.
+      await mkdir(path.join(context.pmPath, "tasks", "reports.toon"));
+      const [task] = (await readdir(path.join(context.pmPath, "tasks"))).filter((name) => name !== "reports.toon");
+      const spellings = { Task: "tasks", Spike: "tasks/", Probe: "./tasks", Report: "tasks/reports.toon" };
+      expect(await compareItemSourceFiles(context.pmPath, spellings, schema, requiring)).toEqual({
+        unreadable_folders: [],
+        unchecked_files: [],
+        stranded: [{ path: `tasks/${task}`, reason: "missing required schema field: owner_team" }],
+      });
+    });
+  }, 60_000);
+
   it("reads the files and writes nothing", async () => {
     await withTempPmPath(async (context) => {
       expect(context.runCli(["create", "--title", "one", "--type", "Task", "--description", "probe"]).code).toBe(0);
