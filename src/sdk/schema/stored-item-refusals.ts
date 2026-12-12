@@ -36,21 +36,26 @@ function namedWithRest(entries: readonly string[]): string {
 /**
  * The rest of a list after its first entry, as `required` and a next step
  * name it. Both name the first entry itself, since the shortest rendering
- * keeps them alone, without the message or the details.
+ * keeps them alone, without the message or the details. The message and the
+ * sample name only the first few, so the rest is counted, not claimed to be listed.
  */
 function andOthers(total: number): string {
-  return total > 1 ? ` and the ${total - 1} other entr${total === 2 ? "y" : "ies"} in details.sample and the message` : "";
+  return total > 1 ? ` and ${total - 1} more (see the message and details.sample)` : "";
 }
 
 /**
- * Text as details sample it: well formed, since the host refuses a lone
- * surrogate as malformed and would drop every detail (a schema may hold one),
- * and whole or cut with an ellipsis past the ceiling, never inside a
- * surrogate pair.
+ * Text as details carry it: well formed, since the host refuses a lone
+ * surrogate as malformed and would drop every detail (a schema or a
+ * configured folder may hold one).
  */
-function sampledText(text: string): string {
+function wellFormedText(text: string): string {
   // With the u flag a pair is one code point, so only a lone surrogate matches.
-  const wellFormed = text.replaceAll(/[\uD800-\uDFFF]/gu, "\uFFFD");
+  return text.replaceAll(/[\uD800-\uDFFF]/gu, "\uFFFD");
+}
+
+/** {@link wellFormedText}, whole or cut with an ellipsis past the ceiling, never inside a surrogate pair. */
+function sampledText(text: string): string {
+  const wellFormed = wellFormedText(text);
   if (wellFormed.length <= MAX_SAMPLED_TEXT_LENGTH) return wellFormed;
   let end = MAX_SAMPLED_TEXT_LENGTH - 1;
   const last = wellFormed.charCodeAt(end - 1);
@@ -84,7 +89,8 @@ function boundedDetails<Entry>(key: string, entries: readonly Entry[]): { field:
  * `<folder>/<file>`, that the reader refuses under the current registry too.
  */
 export function refuseUncheckedStoredItems(key: string, folders: readonly string[], files: readonly string[]): never {
-  const unread = [...folders.map((entry) => ({ path: entry, kind: "folder" })), ...files.map((entry) => ({ path: entry, kind: "file" }))];
+  // A path is never cut, so it still names its entry; a configured folder may hold a lone surrogate.
+  const unread = [...folders.map((entry) => ({ path: wellFormedText(entry), kind: "folder" })), ...files.map((entry) => ({ path: wellFormedText(entry), kind: "file" }))];
   throw new PmCliError(
     `Field "${key}" was not registered: ${unread.length} item file(s) or folder(s) could not be read, so their stored values were not checked: ${namedWithRest(unread.map((entry) => entry.path))}. Repair or remove them first, then register the field.`,
     EXIT_CODE.CONFLICT,
@@ -94,9 +100,10 @@ export function refuseUncheckedStoredItems(key: string, folders: readonly string
       // The first entry leads, so the shortest rendering, which keeps a cut `required` and one step, still names it.
       required: `${unread[0]!.path}${andOthers(unread.length)} must be readable, so each stored value can be judged before the field is registered.`,
       why: "An item file or folder the reader cannot read hides its stored values, so the registration cannot be judged against them.",
-      examples: ["pm validate --check-storage-integrity"],
+      examples: ["pm validate"],
       nextSteps: [
-        `Repair or remove ${unread[0]!.path}${andOthers(unread.length)}, for example with pm validate --check-storage-integrity, then retry the same registration.`,
+        // The default validation lists both causes: unreadable item files and items in a newer format.
+        `Repair or remove ${unread[0]!.path}${andOthers(unread.length)}, which pm validate lists, then retry the same registration.`,
       ],
       details: boundedDetails(key, unread),
     },
@@ -110,7 +117,7 @@ export function refuseUncheckedStoredItems(key: string, folders: readonly string
  */
 export function refuseUnreadableStoredItems(key: string, failures: readonly ItemSourceReadFailure[]): never {
   const stranded = failures.map((entry) => ({
-    id: path.basename(entry.path, path.extname(entry.path)),
+    id: wellFormedText(path.basename(entry.path, path.extname(entry.path))),
     reason: entry.reason.replace(/^metadata field "([^"]+)"/u, "$1"),
   }));
   throw new PmCliError(

@@ -888,7 +888,10 @@ const invocations = new AsyncLocalStorage<InvocationCredentials>();
 
 /** Lower-case per UTF-16 unit so indexes stay aligned with the original text. */
 function lowerPreservingLength(text: string): string {
-  const lowered = text.toLowerCase();
+  // Fold every sigma to one form first: lowercasing picks final sigma from the
+  // letters around it, and removing a fragment changes those letters, so the
+  // next call would match what this one did not.
+  const lowered = text.replaceAll(/[\u03A3\u03C2]/gu, "\u03C3").toLowerCase();
   if (lowered.length === text.length) return lowered;
   let result = "";
   for (const unit of text) {

@@ -1462,6 +1462,16 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
     });
   });
 
+  it("folds every sigma to one form, so removing a fragment never makes another match (Codex review on PR #1848)", () => {
+    runWithUrlCredentialInvocation(["Note: ΚΟΣΜΟΣ sample @dev"], () => {
+      const once = redactUrlCredentialsInText("C:/ΚΟΣΜΟΣSample@2x.png");
+      expect(redactUrlCredentialsInText(once)).toBe(once);
+      // Any case of the secret, final sigma included, still matches.
+      expect(redactUrlCredentialsInText("C:/κοσμος sample@2x.png")).not.toContain("sample");
+      expect(redactUrlCredentialsInText("C:/κοσμοσ sample@2x.png")).not.toContain("sample");
+    });
+  });
+
   it("never ends a removed run inside a surrogate pair (Codex review on PR #1848)", () => {
     // The registered secret and the text share an emoji's high surrogate only.
     runWithUrlCredentialInvocation(["Example: alpha😀 from @scope/pkg"], () => {

@@ -44,13 +44,13 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
       truncated: true,
     });
     // required and the first step name the first item: the shortest rendering keeps them alone.
-    expect(error.context.required).toBe('pm-0 and the 6 other entries in details.sample and the message must still be read once "evidence_state" is registered as defined.');
+    expect(error.context.required).toBe('pm-0 and 6 more (see the message and details.sample) must still be read once "evidence_state" is registered as defined.');
     expect(thrown(() => refuseUncheckedStoredItems("reviews", [], ["tasks/pm-0.toon"])).context.required).toBe(
       "tasks/pm-0.toon must be readable, so each stored value can be judged before the field is registered.",
     );
     // The first step names the first item itself: the shortest rendering keeps that step alone.
     expect(error.context.nextSteps?.[0]).toBe(
-      'Change or set the stored "evidence_state" value of pm-0 and the 6 other entries in details.sample and the message (pm get <id> shows it), then retry the same registration.',
+      'Change or set the stored "evidence_state" value of pm-0 and 6 more (see the message and details.sample) (pm get <id> shows it), then retry the same registration.',
     );
   });
 
@@ -122,6 +122,12 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
       sample: Array<{ reason: string }>;
     };
     expect(paired.sample[0]!.reason).toBe("reviews.😀 is required");
+    // A path or id is made well formed too, and never cut, so it still names its entry.
+    const longFolder = `reports\ud800${"x".repeat(300)}`;
+    const unchecked = thrown(() => refuseUncheckedStoredItems("reviews", [longFolder], [])).context.details as { sample: Array<{ path: string }> };
+    expect(unchecked.sample[0]!.path).toBe(`reports\ufffd${"x".repeat(300)}`);
+    const stranded = thrown(() => refuseUnreadableStoredItems("reviews", [{ path: "tasks/pm-\udc00.toon", reason: "r" }])).context.details as { sample: Array<{ id: string }> };
+    expect(stranded.sample[0]!.id).toBe("pm-\ufffd");
   });
 
   it("pins the unchecked-items shape: folders, then files, each with its kind", () => {
@@ -140,12 +146,12 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
       ],
       truncated: false,
     });
-    expect(error.context.examples).toEqual(["pm validate --check-storage-integrity"]);
+    expect(error.context.examples).toEqual(["pm validate"]);
     expect(error.context.nextSteps).toEqual([
-      "Repair or remove tasks and the 1 other entry in details.sample and the message, for example with pm validate --check-storage-integrity, then retry the same registration.",
+      "Repair or remove tasks and 1 more (see the message and details.sample), which pm validate lists, then retry the same registration.",
     ]);
     const single = thrown(() => refuseUncheckedStoredItems("reviews", [], ["tasks/pm-0.toon"]));
-    expect(single.context.nextSteps?.[0]).toBe("Repair or remove tasks/pm-0.toon, for example with pm validate --check-storage-integrity, then retry the same registration.");
+    expect(single.context.nextSteps?.[0]).toBe("Repair or remove tasks/pm-0.toon, which pm validate lists, then retry the same registration.");
     const many = thrown(() => refuseUncheckedStoredItems("reviews", [], Array.from({ length: 6 }, (_, index) => `tasks/pm-${index}.toon`)));
     expect(many.context.details).toMatchObject({ total: 6, truncated: true });
     expect((many.context.details as { sample: unknown[] }).sample).toHaveLength(5);
