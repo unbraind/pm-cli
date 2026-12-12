@@ -209,6 +209,12 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     const name = String(escaped.required).slice(0, String(escaped.required).indexOf(" must still be read"));
     expect(name.startsWith('" x\\"')).toBe(true);
     expect(JSON.stringify(name).length - 2).toBeLessThanOrEqual(240);
+    // A name whose escapes cost more than its units keeps as long a prefix as fits, never a bare ellipsis (round 24).
+    const quotes = thrown(() => refuseUnreadableStoredItems("state", [{ path: `tasks/pm${'"'.repeat(118)} .toon`, reason: "plain" }])).context;
+    const quoted = String(quotes.required).slice(0, String(quotes.required).indexOf(" must still be read"));
+    expect(quoted.startsWith('"pm\\"')).toBe(true);
+    expect(JSON.stringify(quoted).length - 2).toBeLessThanOrEqual(240);
+    expect(JSON.stringify(quoted).length - 2).toBeGreaterThan(200);
   });
 
   it("pins the unchecked-items shape: folders, then files, each with its kind", () => {

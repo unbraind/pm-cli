@@ -1790,8 +1790,16 @@ async function assertStoredItemsReadable(
   const unreadFiles = proposed.failures
     .map((entry) => entry.path)
     .filter((entry) => refusedAlready.has(entry));
-  if (proposed.unreadable_folders.length + unreadFiles.length > 0) {
-    refuseUncheckedStoredItems(key, proposed.unreadable_folders, unreadFiles);
+  // A folder the current scan could not list leaves its files unjudged today too, so a proposed failure in it
+  // is unchecked, never an item the field would strand (Codex review round 24 on PR #1848).
+  const unlistedToday = current.unreadable_folders.filter(
+    (folder) =>
+      !proposed.unreadable_folders.includes(folder) &&
+      proposed.failures.some((entry) => entry.path.startsWith(`${folder}/`)),
+  );
+  const uncheckedFolders = [...proposed.unreadable_folders, ...unlistedToday];
+  if (uncheckedFolders.length + unreadFiles.length > 0) {
+    refuseUncheckedStoredItems(key, uncheckedFolders, unreadFiles);
   }
   refuseUnreadableStoredItems(key, proposed.failures);
 }

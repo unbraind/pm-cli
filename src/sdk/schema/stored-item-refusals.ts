@@ -46,13 +46,17 @@ function namedWithRest(entries: readonly string[], limit = MAX_REPORTED_ENTRIES)
  */
 function guidanceName(name: string): string {
   if (name.trim() === name) return sampledText(name);
-  let limit = MAX_SAMPLED_TEXT_LENGTH;
-  let quoted = JSON.stringify(sampledText(name, limit));
-  while (jsonBodyLength(quoted) > MAX_SAMPLED_TEXT_LENGTH) {
-    limit -= jsonBodyLength(quoted) - MAX_SAMPLED_TEXT_LENGTH;
-    quoted = JSON.stringify(sampledText(name, limit));
+  const quoted = (limit: number): string => JSON.stringify(sampledText(name, limit));
+  // The longest cut whose quoted spelling fits: the quoted cost grows with the cut, so a binary search finds
+  // it, and a name whose escapes cost more than its units keeps as long a prefix as fits (Codex review round 24).
+  let fits = 1;
+  let over = MAX_SAMPLED_TEXT_LENGTH + 1;
+  while (over - fits > 1) {
+    const middle = Math.floor((fits + over) / 2);
+    if (jsonBodyLength(quoted(middle)) <= MAX_SAMPLED_TEXT_LENGTH) fits = middle;
+    else over = middle;
   }
-  return quoted;
+  return quoted(fits);
 }
 
 /**

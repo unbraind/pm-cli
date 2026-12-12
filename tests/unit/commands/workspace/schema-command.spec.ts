@@ -2323,6 +2323,31 @@ describe("schema custom field commands (GH-vhbf)", () => {
     });
   }, 60_000);
 
+  it("reports a folder the current-schema scan could not list as unchecked, never an item the field would strand (Codex review round 24 on PR #1848)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const fsPromises = (await import("node:fs/promises")).default;
+      await writeFile(path.join(context.pmPath, "tasks", "pm-broken.toon"), "id: pm-broken\n", "utf8");
+      const tasks = path.join(context.pmPath, "tasks");
+      const readdirOf = fsPromises.readdir.bind(fsPromises);
+      let listings = 0;
+      // The proposed scan lists the folder; the current scan's listing of it fails.
+      const spy = vi.spyOn(fsPromises, "readdir").mockImplementation(((target: Parameters<typeof readdirOf>[0], ...rest: unknown[]) => {
+        if (target === tasks && rest.length === 0 && ++listings === 2) {
+          return Promise.reject(Object.assign(new Error("EIO: i/o error, scandir"), { code: "EIO" }));
+        }
+        return (readdirOf as (...args: unknown[]) => unknown)(target, ...rest);
+      }) as typeof fsPromises.readdir);
+      try {
+        const refusal = schema.runSchemaAddField("example_state", { type: "string" }, { path: context.pmPath });
+        await expect(refusal).rejects.toMatchObject({ exitCode: 4, context: { code: "schema_field_unchecked_items" } });
+        await expect(refusal).rejects.toThrow(/stored values were not checked: tasks\./);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  }, 60_000);
+
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "refuses to register a field while a type folder cannot be read (pm-23lmm5)",
     async () => {
