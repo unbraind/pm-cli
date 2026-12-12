@@ -165,11 +165,11 @@ export function refuseUncheckedStoredItems(key: string, folders: readonly string
   // The text fields cut each name like a sampled text, so the shortest rendering keeps the step whole.
   const sentences = (named: string) => [
     `${named} must be readable, so each stored value can be judged before the field is registered.`,
-    `Repair or remove ${named} so the item reader reads them, then retry the same registration; pm validate reports most such files.`,
+    `Repair or remove ${named} so the item reader reads them, then retry the same registration.`,
   ];
   const [required, step] = guidanceSentences(unread.map((entry) => entry.path), sentences, [
     "Each item file or folder the message lists must be readable, so each stored value can be judged before the field is registered.",
-    "Repair or remove each item file or folder the message lists so the item reader reads them, then retry the same registration; pm validate reports most such files.",
+    "Repair or remove each item file or folder the message lists so the item reader reads them, then retry the same registration.",
   ]);
   throw new PmCliError(
     `Field "${key}" was not registered: ${paths.length} item file(s) or folder(s) could not be read, so their stored values were not checked: ${namedWithRest(paths)}. Repair or remove them first, then register the field.`,
@@ -179,8 +179,9 @@ export function refuseUncheckedStoredItems(key: string, folders: readonly string
       // The entries lead, so the shortest rendering, which keeps a cut `required` and one step, still names them.
       required,
       why: "An item file or folder the reader cannot read hides its stored values, so the registration cannot be judged against them.",
-      examples: ["pm validate"],
-      // pm validate lists unreadable item files and items in a newer format, though not yet every refused file.
+      // pm validate is no example: written without the invocation's tracker scope it judges another tracker
+      // (Codex review round 28 on PR #1848), and the message already lists every path.
+      examples: [],
       nextSteps: [step!],
       details: boundedDetails(key, unread),
     },
@@ -190,18 +191,26 @@ export function refuseUncheckedStoredItems(key: string, folders: readonly string
 /**
  * Refuse a registration under which stored items that are read today would
  * no longer be read, with the reader's own reason for each. The message keeps
- * the text consumers have read since 2026.12.8.
+ * the text consumers have read since 2026.12.8. `storageKey` is the item
+ * metadata key the proposed registry reads the field from, which the repair
+ * step names: a definition can store a field under another key.
  */
-export function refuseUnreadableStoredItems(key: string, failures: readonly ItemSourceReadFailure[]): never {
+export function refuseUnreadableStoredItems(
+  key: string,
+  failures: readonly ItemSourceReadFailure[],
+  storageKey: string = key,
+): never {
   const stranded = failures.map((entry) => ({
     id: path.basename(entry.path, path.extname(entry.path)),
     reason: entry.reason.replace(/^metadata field "([^"]+)"/u, "$1"),
   }));
   const sampledKey = sampledText(key);
+  const sampledStorageKey = sampledText(storageKey);
   const sentences = (named: string, keyed: boolean) => [
     keyed ? `${named} must still be read once "${sampledKey}" is registered as defined.` : `${named} must still be read once the field is registered as defined.`,
     // pm get shows a value as the current definition reads it, which can differ from the stored text judged here.
-    keyed ? `Change or set the stored "${sampledKey}" value of ${named}, then retry the same registration.` : `Change or set the field's stored value of ${named} and retry the same registration.`,
+    // The step names the key the value is stored under (Codex review round 28 on PR #1848).
+    keyed ? `Change or set the stored "${sampledStorageKey}" value of ${named}, then retry the same registration.` : `Change or set the field's stored value of ${named} and retry the same registration.`,
   ];
   const [required, step] = guidanceSentences(stranded.map((entry) => entry.id), sentences, [
     "Each item the message lists must still be read once the field is registered as defined.",
@@ -220,11 +229,10 @@ export function refuseUnreadableStoredItems(key: string, failures: readonly Item
       // json=…, an extension's case, a control character, a credential-shaped spelling), and details.sample
       // already carries each id as stored (Codex review rounds 14 to 18 on PR #1848).
       examples: [],
-      nextSteps: [
-        // The key is cut like a sampled text, so the shortest rendering keeps this step whole.
-        step!,
-        "Or register the field without the stricter rule first, set the values, then register the rule.",
-      ],
+      // The key is cut like a sampled text, so the shortest rendering keeps this step whole. No staged
+      // registration is offered: it needs update among its commands, the same storage key and a value the
+      // final rule reads, and a sentence cannot promise each (Codex review round 28 on PR #1848).
+      nextSteps: [step!],
       details: boundedDetails(
         key,
         stranded.map((entry) => ({ id: wellFormedText(entry.id), reason: sampledText(entry.reason) })),

@@ -1723,11 +1723,16 @@ when the URL rule would otherwise read across two cut names, or a name and the
 key or the punctuation after it, so each such sentence is one the rule keeps
 unchanged; where no name passes, they say "each item the message lists". A
 name with a blank at either end is quoted in `required` and the steps, since
-the CLI trims each sentence. The unreadable-items refusal offers no
-`pm get <id>` example: an id as stored can name another item once the CLI
-reads it (a leading `#` or blank, a bare option such as `json=…`, an
+the CLI trims each sentence. The unreadable-items step names the key the
+proposed registry stores the value under (its `metadata_key`), which can
+differ from the registered key. Neither refusal offers an example or a second
+route. There is no `pm get <id>`: an id as stored can name another item once
+the CLI reads it (a leading `#` or blank, a bare option such as `json=…`, an
 extension's case, a control character), and `details.sample` already carries
-each id as stored. The CLI's `--json` error output
+each id as stored. There is no `pm validate`: without the invocation's tracker
+scope it judges another tracker. There is no staged registration either: it
+needs `update` among its commands, the same storage key, and a value the final
+rule reads. The CLI's `--json` error output
 carries the same `code` and `details`, under a fixed title that it keeps even
 where an argument repeats it, and infers no
 missing or rejected flag from these messages, since a flag spelled there

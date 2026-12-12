@@ -1787,7 +1787,11 @@ async function assertStoredItemsReadable(
   if (scan.unreadable_folders.length + scan.unchecked_files.length > 0) {
     refuseUncheckedStoredItems(key, scan.unreadable_folders, scan.unchecked_files);
   }
-  if (scan.stranded.length > 0) refuseUnreadableStoredItems(key, scan.stranded);
+  if (scan.stranded.length > 0) {
+    // A key named twice reads as its last entry; the repair step names where that entry stores the value.
+    const storage = resolveRuntimeFieldRegistry(proposedSchema).definitions.filter((definition) => definition.key === key).at(-1);
+    refuseUnreadableStoredItems(key, scan.stranded, storage?.metadata_key ?? key);
+  }
 }
 
 /**

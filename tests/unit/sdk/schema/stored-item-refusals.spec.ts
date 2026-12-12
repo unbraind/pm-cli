@@ -241,12 +241,13 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
       ],
       truncated: false,
     });
-    expect(error.context.examples).toEqual(["pm validate"]);
+    expect(error.context.examples).toEqual([]);
     expect(error.context.nextSteps).toEqual([
-      "Repair or remove tasks, issues/pm-broken.toon so the item reader reads them, then retry the same registration; pm validate reports most such files.",
+      "Repair or remove tasks, issues/pm-broken.toon so the item reader reads them, then retry the same registration.",
     ]);
     const single = thrown(() => refuseUncheckedStoredItems("reviews", [], ["tasks/pm-0.toon"]));
-    expect(single.context.nextSteps?.[0]).toBe("Repair or remove tasks/pm-0.toon so the item reader reads them, then retry the same registration; pm validate reports most such files.");
+    expect(single.context.nextSteps?.[0]).toBe("Repair or remove tasks/pm-0.toon so the item reader reads them, then retry the same registration.");
+    expect(single.context.nextSteps).toHaveLength(1);
     const many = thrown(() => refuseUncheckedStoredItems("reviews", [], Array.from({ length: 6 }, (_, index) => `tasks/pm-${index}.toon`)));
     expect(many.context.details).toMatchObject({ total: 6, truncated: true });
     expect((many.context.details as { sample: unknown[] }).sample).toHaveLength(5);

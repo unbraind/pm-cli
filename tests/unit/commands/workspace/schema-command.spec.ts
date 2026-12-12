@@ -2323,6 +2323,37 @@ describe("schema custom field commands (GH-vhbf)", () => {
     });
   }, 60_000);
 
+  it("names the key the proposed registry stores the value under, and offers no staged registration (Codex review round 28 on PR #1848)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      await writeFile(
+        path.join(context.pmPath, "schema", "fields.json"),
+        JSON.stringify({
+          fields: [
+            { key: "phase_code", type: "string", commands: ["create", "update"], metadata_key: "phase" },
+            { key: "phase_code", type: "string", commands: ["create", "update"] },
+          ],
+        }),
+        "utf8",
+      );
+      const created = context.runCli(["create", "--title", "phased", "--type", "Task", "--description", "probe", "--json"], { expectJson: true });
+      const id = (created.json as { item: { id: string } }).item.id;
+      const [file] = (await readdir(path.join(context.pmPath, "tasks"))).filter((name) => name.startsWith(id));
+      const source = path.join(context.pmPath, "tasks", file as string);
+      await writeFile(source, `${(await readFile(source, "utf8")).trimEnd()}\nphase: hello\n`, "utf8");
+      // The upsert keeps the first entry's metadata_key, so the proposed registry reads "phase", not "phase_code".
+      const refusal = schema.runSchemaAddField("phase_code", { type: "number" }, { path: context.pmPath });
+      await expect(refusal).rejects.toMatchObject({
+        exitCode: 4,
+        context: {
+          code: "schema_field_unreadable_items",
+          examples: [],
+          nextSteps: [`Change or set the stored "phase" value of ${id}, then retry the same registration.`],
+        },
+      });
+    });
+  }, 60_000);
+
   it("reads each item file once for both registries, and reports one it could not read as unchecked (Codex review rounds 24 and 25 on PR #1848)", async () => {
     await withTempPmPath(async (context) => {
       const schema = await import("../../../../src/cli/commands/workspace/schema.js");
