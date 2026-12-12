@@ -41,17 +41,22 @@ function namedWithRest(entries: readonly string[], limit = MAX_REPORTED_ENTRIES)
 /**
  * The guidance sentences, rendered with as many of the first five cut names
  * as the URL rule allows: every sentence must be one the rule keeps as it is,
- * so the CLI never reads joined names, or a quoted key beside them, as a
- * credential. At each count the key is tried first, then wording without it;
- * the names count for more, since the caller supplied the key. The last
- * candidate, one name without the key, needs no check: each name is a fixed
- * point on its own, and no at sign follows it in that wording.
+ * so the CLI never reads joined names, or a name and the punctuation or
+ * quoted key beside it, as a credential. At each count the key is tried
+ * first, then wording without it; the names count for more, since the caller
+ * supplied the key. The last resort names no entry: its constant wording
+ * needs no check.
  */
-function guidanceSentences(names: readonly string[], sentences: (named: string, keyed: boolean) => readonly string[]): readonly string[] {
+function guidanceSentences(
+  names: readonly string[],
+  sentences: (named: string, keyed: boolean) => readonly string[],
+  unnamed: readonly string[],
+): readonly string[] {
   const candidates: Array<readonly string[]> = [];
   for (let limit = Math.min(names.length, MAX_REPORTED_ENTRIES); limit >= 1; limit -= 1) {
     for (const keyed of [true, false]) candidates.push(sentences(namedWithRest(names, limit), keyed));
   }
+  candidates.push(unnamed);
   return candidates.find((rendered, index) => index === candidates.length - 1 || rendered.every((sentence) => urlRuleAlone(sentence) === sentence))!;
 }
 
@@ -140,7 +145,10 @@ export function refuseUncheckedStoredItems(key: string, folders: readonly string
     `${named} must be readable, so each stored value can be judged before the field is registered.`,
     `Repair or remove ${named} so the item reader reads them, then retry the same registration; pm validate reports most such files.`,
   ];
-  const [required, step] = guidanceSentences(unread.map((entry) => sampledText(entry.path)), sentences);
+  const [required, step] = guidanceSentences(unread.map((entry) => sampledText(entry.path)), sentences, [
+    "Each item file or folder the message lists must be readable, so each stored value can be judged before the field is registered.",
+    "Repair or remove each item file or folder the message lists so the item reader reads them, then retry the same registration; pm validate reports most such files.",
+  ]);
   throw new PmCliError(
     `Field "${key}" was not registered: ${paths.length} item file(s) or folder(s) could not be read, so their stored values were not checked: ${namedWithRest(paths)}. Repair or remove them first, then register the field.`,
     EXIT_CODE.CONFLICT,
@@ -171,11 +179,17 @@ export function refuseUnreadableStoredItems(key: string, failures: readonly Item
   const sentences = (named: string, keyed: boolean) => [
     keyed ? `${named} must still be read once "${sampledKey}" is registered as defined.` : `${named} must still be read once the field is registered as defined.`,
     // pm get shows a value as the current definition reads it, which can differ from the stored text judged here.
-    keyed ? `Change or set the stored "${sampledKey}" value of ${named}, then retry the same registration.` : `Change or set the field's stored value of ${named}, then retry the same registration.`,
+    keyed ? `Change or set the stored "${sampledKey}" value of ${named}, then retry the same registration.` : `Change or set the field's stored value of ${named} and retry the same registration.`,
   ];
-  const [required, step] = guidanceSentences(stranded.map((entry) => sampledText(entry.id)), sentences);
-  // The example names the first item as it is stored; one the URL rule would change is no command to run.
-  const example = `pm get ${quoteCommandArg(wellFormedText(stranded[0]!.id))}`;
+  const [required, step] = guidanceSentences(stranded.map((entry) => sampledText(entry.id)), sentences, [
+    "Each item the message lists must still be read once the field is registered as defined.",
+    "Change or set the field's stored value of each item the message lists, then retry the same registration.",
+  ]);
+  // The example names the first item as it is stored; an id the URL rule would change, alone or quoted for a
+  // shell, is no command to run.
+  const firstId = wellFormedText(stranded[0]!.id);
+  const example = `pm get ${quoteCommandArg(firstId)}`;
+  const exampleKept = urlRuleAlone(firstId) === firstId && urlRuleAlone(example) === example;
   throw new PmCliError(
     `Field "${key}" was not registered: as defined it would leave ${stranded.length} item(s) unreadable: ${namedWithRest(stranded.map((entry) => `${entry.id} (${entry.reason})`))}. Change or set those values first, then register the field.`,
     EXIT_CODE.CONFLICT,
@@ -185,7 +199,7 @@ export function refuseUnreadableStoredItems(key: string, failures: readonly Item
       why: "The item reader judges every stored value of a registered field, so an item it stops reading could not be repaired through update either.",
       // The key is in details.field: a top-level `field` reads as a CLI flag (Codex review round 9 on PR #1848).
       // pm schema show-field is no example: a first registration has no definition to show.
-      examples: urlRuleAlone(example) === example ? [example] : [],
+      examples: exampleKept ? [example] : [],
       nextSteps: [
         // The key is cut like a sampled text, so the shortest rendering keeps this step whole.
         step!,

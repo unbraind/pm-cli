@@ -1716,9 +1716,11 @@ not be read, so their stored values were not checked. Both carry
 The message is unchanged and still names the first five as they are, and
 `required` and the first next step name the same five, each cut to 240
 characters, and count the rest. They name fewer, or leave out the quoted key,
-when the URL rule would otherwise read across two cut names or a name and the
-key, so each such sentence is one the rule keeps unchanged. The example
-`pm get <id>` is left out when the rule would change the id. The CLI's `--json` error output
+when the URL rule would otherwise read across two cut names, or a name and the
+key or the punctuation after it, so each such sentence is one the rule keeps
+unchanged; where no name passes, they say "each item the message lists". The
+example `pm get <id>` is left out when the rule would change the id, alone or
+shell-quoted. The CLI's `--json` error output
 carries the same `code` and `details`, under a fixed title that it keeps even
 where an argument repeats it, and infers no
 missing or rejected flag from these messages, since a flag spelled there

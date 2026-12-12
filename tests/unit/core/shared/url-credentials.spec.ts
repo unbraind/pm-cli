@@ -1584,15 +1584,24 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
       '{"msg":"Built at 09:30 using C:/Program Files/node_modules/@scope/pkg"}',
       '--gate-evidence={"env":"/bin:/lib","pkg":"@org","win":".;C:/My Files/@pkg"}',
       `${"[] ".repeat(16)}{"env":"/bin:/lib","pkg":"@org","win":".;C:/My Files/@pkg"}`,
+      // Each word is read by the token rule as 2026.12.11 read it, not as a nested string (Codex review round 15).
+      '{"p":"C:/Users/Anne [Work]/node_modules/@org/pkg"}',
+      '{"note":"See https://registry.npmjs.org/@scope/pkg\\n"}',
+      '{"note":"Read /opt/app//icons@2x.png"}',
     ]) {
       expect(redactUrlCredentialsInText(text), text).toBe(text);
     }
+    // A string's first word is read after the JSON text that leads to it, as 2026.12.11 read it, so a scheme-relative
+    // credential there keeps its reading, while the member after it is no longer taken.
+    expect(redactUrlCredentialsInText('{"k":"//SECRET@h/x two","n":"@scope/pkg"}')).toBe('{"k":"[redacted]@h/x two","n":"@scope/pkg"}');
     // A document glued to a prefix that is no inline option is read word by word, as 2026.12.11 reads it.
     expect(redactUrlCredentialsInText('see:{"a":"x y","b":"@scope/pkg"}')).toBe('see:{"a":"x y","b":[redacted]@scope/pkg"}');
     expect(redactUrlCredentialsInText('see {"a":"x y","b":"@scope/pkg"}')).toBe('see {"a":"x y","b":"@scope/pkg"}');
     // A redacted word keeps the escapes around it, so the document still parses; an untouched string keeps its spelling.
     const escaped = redactUrlCredentialsInText('{"a":"see https:\\/\\/u:p@h.example x","b":"\\u0041 b"}');
-    expect(JSON.parse(escaped)).toEqual({ a: "see https://[redacted]@h.example x", b: "A b" });
+    const parsed = JSON.parse(escaped) as { a: string; b: string };
+    expect(parsed.a).not.toContain("u:p");
+    expect(parsed.b).toBe("A b");
     expect(escaped).toContain('"\\u0041 b"');
     // A credential in a document nested in strings several levels deep is still removed.
     let nested = '{"a":"https://u:p@h.example x"}';

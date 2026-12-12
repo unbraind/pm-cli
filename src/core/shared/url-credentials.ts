@@ -1634,13 +1634,13 @@ export function redactUrlCredentialsInText(text: string): string {
  * Apply the token rule to each word of free text, one run of non-blanks at a
  * time, as 2026.12.11 did. A JSON object or array that holds a blank and
  * stands as a word of its own (or after an inline option's `=`) is the one
- * exception: each of its strings is split at its own blanks, and each such
- * word is read as a string of that document is, while the JSON between the
- * strings is never read. Split at a blank across members, its first part was
- * no document and read as one conservative token, which took public members
- * with a kept drive path such as `C:/Program Files/@x`; read whole as one
- * token, a clock's colon paired with a later at sign (Codex review rounds 13
- * and 14 on PR #1848).
+ * exception: its words are cut at its strings' ends as well as at blanks, so
+ * no word runs from one member into the next, and each is read by the same
+ * token rule as before. Split at blanks alone, a word ran across members and
+ * was read as one conservative token, which took public members with a kept
+ * drive path such as `C:/Program Files/@x` (Codex review rounds 13 to 15 on
+ * PR #1848); a document read as one token, or its strings read as nested
+ * strings, removed public text 2026.12.11 kept.
  */
 function redactWords(text: string): string {
   const documents = /\s/u.test(text) && /[[{]/u.test(text) ? jsonDocumentSpans(text, spacedWordDocumentTest(text)) : [];
@@ -1660,30 +1660,35 @@ function redactPlainWords(text: string): string {
 
 /**
  * Each string of a JSON document (keys included), split at its blanks, with
- * each word read as a string of the document is: decoded, so an escape that
- * spells a separator counts, and a scheme-relative credential keeps its span.
- * The structure between the strings is kept.
+ * each written word read by the token rule as 2026.12.11 read it. A string's
+ * first word is read after the JSON text that leads to it (`":"`, `{"`), as
+ * it was then, so a credential at a string's start keeps the reading it had;
+ * the reading no longer runs on from the member before. The structure between
+ * the strings is kept.
  */
 function redactDocumentStrings(document: string): string {
   let redacted = "";
   let cursor = 0;
   // The span parsed as a JSON object or array, so its literals are known.
   for (const [start, end] of jsonStringLiterals(document)!) {
-    redacted += document.slice(cursor, start) + document.slice(start, end).replaceAll(/\S+/gu, redactDocumentWord);
+    const lead = document.slice(cursor, start);
+    redacted += lead + document.slice(start, end).replaceAll(/\S+/gu, (word: string, offset: number) => (offset === 0 ? redactLedWord(lead, word) : redactUrlCredentialsInToken(word)));
     cursor = end;
   }
   return redacted + document.slice(cursor);
 }
 
-/** One word of a document's string, read as that string is ({@link jsonLiteralSpans}), until it settles. */
-function redactDocumentWord(word: string): string {
-  let current = word;
-  for (let pass = 0; pass < REDACTION_PASSES; pass += 1) {
-    const next = replaceSpans(current, jsonLiteralSpans(current, 1, false).map(({ start, end }): Span => [start, end]));
-    if (next === current) break;
-    current = next;
-  }
-  return current;
+/**
+ * A string's first word read after the JSON text that leads to it. That text
+ * is the document's and stays: a replaced span that took only some of it
+ * leaves the word as the word alone reads, and one that ran on into the word
+ * leaves the placeholder and what follows the span.
+ */
+function redactLedWord(lead: string, word: string): string {
+  const read = redactUrlCredentialsInToken(`${lead}${word}`);
+  if (read.startsWith(lead)) return read.slice(lead.length);
+  if (read.endsWith(word)) return redactUrlCredentialsInToken(word);
+  return read.slice(read.indexOf(URL_CREDENTIAL_PLACEHOLDER));
 }
 
 /**
