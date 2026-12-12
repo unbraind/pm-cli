@@ -1,0 +1,20 @@
+id: pm-hz2o6h
+title: "pm validate reports an item file that is not valid UTF-8 as readable, while pm get, mutations and schema add-field refuse it"
+description: "Storage integrity (src/core/validate/storage-integrity.ts, run by the default pm validate and by --check-storage-integrity) decodes item files with replacement characters. An item file holding a byte that is not valid UTF-8 (0xff inside a quoted title) therefore counts as parsed, and pm validate returns ok with unreadable_item_files []. pm list also reads it, showing U+FFFD. But readLocatedItemSnapshot (item-store.ts) refuses it with item_document_encoding_invalid, so pm get, every mutation and the item source scan used by schema add-field (item-source-scan.ts isUtf8) refuse the same file. The validation an agent runs to find what blocks a write misses exactly this cause. Found in Codex review round 6 on PR #1848: the schema_field_unchecked_items refusal had to qualify its 'pm validate reports most such files' hint."
+type: Issue
+status: open
+priority: 2
+tags[4]: "area:validate",encoding,storage-integrity,ux
+created_at: "2026-12-12T02:45:45.710Z"
+updated_at: "2026-12-12T02:50:00.745Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "storage-integrity's unreadable_item_files includes every item file the item store refuses as invalid UTF-8, with a test that writes a 0xff byte into an otherwise valid item; pm list and pm get agree on whether such a file is readable, and the choice is documented in docs/COMMANDS.md; the schema_field_unchecked_items next step can then say pm validate lists the files, with no qualification"
+parent: pm-8jdc
+risk: medium
+confidence: high
+expected_result: "pm validate (storage integrity) lists an item file that is not valid UTF-8 under unreadable_item_files, with a reason naming the encoding, the same files the item store refuses. pm list reports it as unreadable instead of rendering replacement characters, or the two readers agree some other declared way."
+actual_result: "In a sandbox: printf a 0xff byte into a task's title. pm list shows title 'a � b' and completeness unreadable_item_count 0. pm validate --json has no unreadable_item_files entry. pm get <id> and schema add-field refuse it (item_document_encoding_invalid and schema_field_unchecked_items)."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1846,discovered_from,"2026-12-12T02:45:45.710Z","harness:claude-code","cli:create:dep",detected
+body: ""

@@ -891,10 +891,11 @@ function lowerPreservingLength(text: string): string {
   // Fold every sigma to one form first: lowercasing picks final sigma from the
   // letters around it, and removing a fragment changes those letters, so the
   // next call would match what this one did not.
-  const lowered = text.replaceAll(/[\u03A3\u03C2]/gu, "\u03C3").toLowerCase();
-  if (lowered.length === text.length) return lowered;
+  const folded = text.replaceAll(/[\u03A3\u03C2]/gu, "\u03C3");
+  const lowered = folded.toLowerCase();
+  if (lowered.length === folded.length) return lowered;
   let result = "";
-  for (const unit of text) {
+  for (const unit of folded) {
     const lower = unit.toLowerCase();
     result += lower.length === unit.length ? lower : unit;
   }
@@ -1013,16 +1014,23 @@ function coverShortSpellings(lowered: string, covered: Uint8Array, length: numbe
 
 /**
  * Replace every maximal run covered by a registered fragment or short spelling
- * with the placeholder. The placeholder is this module's own constant and a
- * boundary: no fragment matches into or across one, so removing the same
- * fragments again changes nothing (`[redacted]` holds `redacted`).
+ * with the placeholder, until the text no longer changes. Matching reads the
+ * whole text, so a secret that holds the placeholder's own spelling is still
+ * matched whole, but the characters of a placeholder are never replaced
+ * (`[redacted]` holds `redacted`). A placeholder that a round inserts can
+ * complete a match beside it (`test[r`), so a further round removes that
+ * text too, and a second call changes nothing. Each changing round removes at
+ * least one character outside every placeholder, and
+ * {@link TEXT_REDACTION_PASSES} bounds the cost.
  */
 function removeRegisteredFragments(text: string, invocation: InvocationCredentials): string {
-  if (!text.includes(URL_CREDENTIAL_PLACEHOLDER)) return removeFragmentsInPart(text, invocation);
-  return text
-    .split(URL_CREDENTIAL_PLACEHOLDER)
-    .map((part) => removeFragmentsInPart(part, invocation))
-    .join(URL_CREDENTIAL_PLACEHOLDER);
+  let current = text;
+  for (let round = 0; round < TEXT_REDACTION_PASSES; round += 1) {
+    const next = removeFragmentsOnce(current, invocation);
+    if (next === current) break;
+    current = next;
+  }
+  return current;
 }
 
 /** Whether a UTF-16 unit is the high or the low half of a surrogate pair. */
@@ -1030,8 +1038,8 @@ function isSurrogateHalf(unit: number, high: boolean): boolean {
   return high ? unit >= 0xd800 && unit <= 0xdbff : unit >= 0xdc00 && unit <= 0xdfff;
 }
 
-/** {@link removeRegisteredFragments} for text that holds no placeholder. */
-function removeFragmentsInPart(text: string, invocation: InvocationCredentials): string {
+/** One round of {@link removeRegisteredFragments}. */
+function removeFragmentsOnce(text: string, invocation: InvocationCredentials): string {
   const lowered = lowerPreservingLength(text);
   const covered = new Uint8Array(text.length);
   let found = false;
@@ -1046,6 +1054,9 @@ function removeFragmentsInPart(text: string, invocation: InvocationCredentials):
     if (coverShortSpellings(lowered, covered, length, spellings)) found = true;
   }
   if (!found) return text;
+  for (let at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER); at >= 0; at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER, at + 1)) {
+    covered.fill(0, at, at + URL_CREDENTIAL_PLACEHOLDER.length);
+  }
   // A run never ends inside a surrogate pair: its lone half would be malformed text.
   for (let index = 1; index < text.length; index += 1) {
     if (covered[index] !== covered[index - 1] && isSurrogateHalf(text.charCodeAt(index - 1), true) && isSurrogateHalf(text.charCodeAt(index), false)) {

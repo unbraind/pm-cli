@@ -466,6 +466,8 @@ function actionOnlyDiagnostic(
   if (candidate.exit_code !== undefined)
     actionOnly.exit_code = candidate.exit_code;
   if (candidate.type !== undefined) actionOnly.type = candidate.type;
+  // The receipt is a few bytes and the one sign that structured details existed (pm-u13ml7).
+  if (candidate.details_omitted !== undefined) actionOnly.details_omitted = candidate.details_omitted;
   return actionOnly;
 }
 

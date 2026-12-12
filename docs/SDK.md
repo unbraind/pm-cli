@@ -1701,11 +1701,14 @@ not be read, so their stored values were not checked. Both carry
   `{ id, reason }` for an unreadable item and `{ path, kind }` with `kind`
   `file` or `folder` for an unchecked entry.
 - `total` counts every entry, and `truncated` says that `sample` holds fewer.
-- A reason, and `field`, are cut to 240 characters, and a lone surrogate in
-  either becomes U+FFFD.
+  An entry too long for the budget leaves `sample` empty; the message still
+  names it.
+- A reason, and `field`, are cut to 240 characters. A lone surrogate in any
+  sampled text, ids and paths included, becomes U+FFFD; ids and paths are
+  never cut.
 
-The message is unchanged and still names the first five, and `required` and
-the first next step name the first entry. The CLI's `--json` error output
+The message is unchanged and still names the first five as they are, and
+`required` and the first next step name the same five and count the rest. The CLI's `--json` error output
 carries the same `code` and `details`. Where the CLI removes an invocation's
 URL credentials from the output, each removed run becomes `[redacted]`, so a
 redacted value can pass these bounds; the detail names and a `kind` of `file`
@@ -1715,7 +1718,9 @@ or `folder` are constants it keeps, under these two codes only
 `--json` output replaces `details` with `details_omitted` (reason
 `diagnostic_budget`) when the whole envelope would pass its diagnostic budget,
 for example beside a very long `--definition`; the SDK error keeps them
-([Expected CLI Errors](#expected-cli-errors)). Releases up to 2026.12.11 raised
+([Expected CLI Errors](#expected-cli-errors)). Its shortest rendering keeps
+the code, a `required` cut to 160 characters, the first next step and that
+receipt. Releases up to 2026.12.11 raised
 both refusals without a code of their own: the SDK error had no `code`, and
 the CLI derived its code from the message (for example
 `invalid_argument_value`, `command_failed` or `lock_conflict`), with no
@@ -4566,7 +4571,8 @@ throw createPmCliExpectedError("No changelog section for 2026.11.1", {
   envelope carries `details_omitted: { reason, path?, byte_limit }` instead.
   Admitted details that would push the pretty-printed `--json` envelope past
   the error diagnostic budget are replaced the same way, with reason
-  `diagnostic_budget`.
+  `diagnostic_budget`, and the receipt stays at every degradation stage,
+  `action_only` included.
   The size is counted while walking and the walk stops at the ceiling, so
   shared or repeated structures cannot amplify the work; `path` is capped at
   160 bytes. The CLI and MCP read a separately bundled error's context once as

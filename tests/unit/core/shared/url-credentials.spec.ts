@@ -1454,12 +1454,20 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
       expect(beside).toBe("[redacted][redacted]");
       expect(redactUrlCredentialsInText(beside)).toBe(beside);
     });
-    // A fragment that spans a placeholder's bracket no longer takes the public text beside it.
+    // A match that an inserted placeholder completes is removed in the same call, so a second call changes nothing.
     runWithUrlCredentialInvocation(["See: test[release] @dev"], () => {
       const once = redactUrlCredentialsInText("C:/testrelease/logo@2x.png");
-      expect(once).toBe("C:/test[redacted]/logo@2x.png");
+      expect(once).toBe("C:/[redacted][redacted]/logo@2x.png");
       expect(redactUrlCredentialsInText(once)).toBe(once);
     });
+    // A secret that holds the placeholder's own spelling is still matched whole, so no part of it shows.
+    for (const password of ["ab[redacted]cd", "[redacted]tail", "head[redacted]"]) {
+      runWithUrlCredentialInvocation([`https://u:${password}@h`], () => {
+        const once = redactUrlCredentialsInText(`echo ${password}`);
+        expect(once.replaceAll("[redacted]", ""), password).toBe("echo ");
+        expect(redactUrlCredentialsInText(once)).toBe(once);
+      });
+    }
   });
 
   it("folds every sigma to one form, so removing a fragment never makes another match (Codex review on PR #1848)", () => {
@@ -1469,6 +1477,14 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
       // Any case of the secret, final sigma included, still matches.
       expect(redactUrlCredentialsInText("C:/κοσμος sample@2x.png")).not.toContain("sample");
       expect(redactUrlCredentialsInText("C:/κοσμοσ sample@2x.png")).not.toContain("sample");
+    });
+    // Text whose lowercase form is longer (İ) takes the per-character path, which folds sigma the same way.
+    runWithUrlCredentialInvocation(["Note: ΚΌΣΜΟΣ İstanbul @dev"], () => {
+      const once = redactUrlCredentialsInText("κόσμος İstanbul");
+      expect(redactUrlCredentialsInText(once)).toBe(once);
+    });
+    runWithUrlCredentialInvocation(["https://u:abcde\u03C2@h/x"], () => {
+      expect(redactUrlCredentialsInText("\u0130 abcde\u03C2")).toBe("\u0130 [redacted]");
     });
   });
 

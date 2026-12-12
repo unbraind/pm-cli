@@ -34,16 +34,6 @@ function namedWithRest(entries: readonly string[]): string {
 }
 
 /**
- * The rest of a list after its first entry, as `required` and a next step
- * name it. Both name the first entry itself, since the shortest rendering
- * keeps them alone, without the message or the details. The message and the
- * sample name only the first few, so the rest is counted, not claimed to be listed.
- */
-function andOthers(total: number): string {
-  return total > 1 ? ` and ${total - 1} more (see the message and details.sample)` : "";
-}
-
-/**
  * Text as details carry it: well formed, since the host refuses a lone
  * surrogate as malformed and would drop every detail (a schema or a
  * configured folder may hold one).
@@ -89,21 +79,24 @@ function boundedDetails<Entry>(key: string, entries: readonly Entry[]): { field:
  * `<folder>/<file>`, that the reader refuses under the current registry too.
  */
 export function refuseUncheckedStoredItems(key: string, folders: readonly string[], files: readonly string[]): never {
-  // A path is never cut, so it still names its entry; a configured folder may hold a lone surrogate.
+  const paths = [...folders, ...files];
+  // The structured copy is well formed (a configured folder may hold a lone surrogate) and never cut, so
+  // each path still names its entry; the message keeps the paths as they are, as it always did.
   const unread = [...folders.map((entry) => ({ path: wellFormedText(entry), kind: "folder" })), ...files.map((entry) => ({ path: wellFormedText(entry), kind: "file" }))];
+  const named = namedWithRest(unread.map((entry) => entry.path));
   throw new PmCliError(
-    `Field "${key}" was not registered: ${unread.length} item file(s) or folder(s) could not be read, so their stored values were not checked: ${namedWithRest(unread.map((entry) => entry.path))}. Repair or remove them first, then register the field.`,
+    `Field "${key}" was not registered: ${paths.length} item file(s) or folder(s) could not be read, so their stored values were not checked: ${namedWithRest(paths)}. Repair or remove them first, then register the field.`,
     EXIT_CODE.CONFLICT,
     {
       code: "schema_field_unchecked_items",
       field: key,
-      // The first entry leads, so the shortest rendering, which keeps a cut `required` and one step, still names it.
-      required: `${unread[0]!.path}${andOthers(unread.length)} must be readable, so each stored value can be judged before the field is registered.`,
+      // The entries lead, so the shortest rendering, which keeps a cut `required` and one step, still names them.
+      required: `${named} must be readable, so each stored value can be judged before the field is registered.`,
       why: "An item file or folder the reader cannot read hides its stored values, so the registration cannot be judged against them.",
       examples: ["pm validate"],
       nextSteps: [
-        // The default validation lists both causes: unreadable item files and items in a newer format.
-        `Repair or remove ${unread[0]!.path}${andOthers(unread.length)}, which pm validate lists, then retry the same registration.`,
+        // pm validate lists unreadable item files and items in a newer format, though not yet every refused file.
+        `Repair or remove ${named} so the item reader reads them, then retry the same registration; pm validate reports most such files.`,
       ],
       details: boundedDetails(key, unread),
     },
@@ -117,25 +110,26 @@ export function refuseUncheckedStoredItems(key: string, folders: readonly string
  */
 export function refuseUnreadableStoredItems(key: string, failures: readonly ItemSourceReadFailure[]): never {
   const stranded = failures.map((entry) => ({
-    id: wellFormedText(path.basename(entry.path, path.extname(entry.path))),
+    id: path.basename(entry.path, path.extname(entry.path)),
     reason: entry.reason.replace(/^metadata field "([^"]+)"/u, "$1"),
   }));
+  const named = namedWithRest(stranded.map((entry) => wellFormedText(entry.id)));
   throw new PmCliError(
     `Field "${key}" was not registered: as defined it would leave ${stranded.length} item(s) unreadable: ${namedWithRest(stranded.map((entry) => `${entry.id} (${entry.reason})`))}. Change or set those values first, then register the field.`,
     EXIT_CODE.CONFLICT,
     {
       code: "schema_field_unreadable_items",
       field: key,
-      required: `${stranded[0]!.id}${andOthers(stranded.length)} must still be read once "${key}" is registered as defined.`,
+      required: `${named} must still be read once "${key}" is registered as defined.`,
       why: "The item reader judges every stored value of a registered field, so an item it stops reading could not be repaired through update either.",
-      examples: [`pm get ${quoteCommandArg(stranded[0]!.id)}`, `pm schema show-field ${quoteCommandArg(key)}`],
+      examples: [`pm get ${quoteCommandArg(wellFormedText(stranded[0]!.id))}`, `pm schema show-field ${quoteCommandArg(key)}`],
       nextSteps: [
-        `Change or set the stored "${key}" value of ${stranded[0]!.id}${andOthers(stranded.length)} (pm get <id> shows it), then retry the same registration.`,
+        `Change or set the stored "${key}" value of ${named} (pm get <id> shows it), then retry the same registration.`,
         "Or register the field without the stricter rule first, set the values, then register the rule.",
       ],
       details: boundedDetails(
         key,
-        stranded.map((entry) => ({ id: entry.id, reason: sampledText(entry.reason) })),
+        stranded.map((entry) => ({ id: wellFormedText(entry.id), reason: sampledText(entry.reason) })),
       ),
     },
   );

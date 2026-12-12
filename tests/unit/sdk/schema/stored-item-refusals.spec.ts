@@ -43,14 +43,13 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
       sample: [0, 1, 2, 3, 4].map((index) => ({ id: `pm-${index}`, reason: "evidence_state must be a number" })),
       truncated: true,
     });
-    // required and the first step name the first item: the shortest rendering keeps them alone.
-    expect(error.context.required).toBe('pm-0 and 6 more (see the message and details.sample) must still be read once "evidence_state" is registered as defined.');
+    // required and the first step name the first five and count the rest: the shortest rendering keeps them alone.
+    expect(error.context.required).toBe('pm-0, pm-1, pm-2, pm-3, pm-4 and 2 more must still be read once "evidence_state" is registered as defined.');
     expect(thrown(() => refuseUncheckedStoredItems("reviews", [], ["tasks/pm-0.toon"])).context.required).toBe(
       "tasks/pm-0.toon must be readable, so each stored value can be judged before the field is registered.",
     );
-    // The first step names the first item itself: the shortest rendering keeps that step alone.
     expect(error.context.nextSteps?.[0]).toBe(
-      'Change or set the stored "evidence_state" value of pm-0 and 6 more (see the message and details.sample) (pm get <id> shows it), then retry the same registration.',
+      'Change or set the stored "evidence_state" value of pm-0, pm-1, pm-2, pm-3, pm-4 and 2 more (pm get <id> shows it), then retry the same registration.',
     );
   });
 
@@ -124,8 +123,12 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     expect(paired.sample[0]!.reason).toBe("reviews.😀 is required");
     // A path or id is made well formed too, and never cut, so it still names its entry.
     const longFolder = `reports\ud800${"x".repeat(300)}`;
-    const unchecked = thrown(() => refuseUncheckedStoredItems("reviews", [longFolder], [])).context.details as { sample: Array<{ path: string }> };
+    const uncheckedError = thrown(() => refuseUncheckedStoredItems("reviews", [longFolder], []));
+    const unchecked = uncheckedError.context.details as { sample: Array<{ path: string }> };
     expect(unchecked.sample[0]!.path).toBe(`reports\ufffd${"x".repeat(300)}`);
+    // The message keeps the path as it is, as it always did; the text fields carry the well-formed copy.
+    expect(uncheckedError.message).toContain(longFolder);
+    expect(uncheckedError.context.required?.isWellFormed()).toBe(true);
     const stranded = thrown(() => refuseUnreadableStoredItems("reviews", [{ path: "tasks/pm-\udc00.toon", reason: "r" }])).context.details as { sample: Array<{ id: string }> };
     expect(stranded.sample[0]!.id).toBe("pm-\ufffd");
   });
@@ -148,10 +151,10 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     });
     expect(error.context.examples).toEqual(["pm validate"]);
     expect(error.context.nextSteps).toEqual([
-      "Repair or remove tasks and 1 more (see the message and details.sample), which pm validate lists, then retry the same registration.",
+      "Repair or remove tasks, issues/pm-broken.toon so the item reader reads them, then retry the same registration; pm validate reports most such files.",
     ]);
     const single = thrown(() => refuseUncheckedStoredItems("reviews", [], ["tasks/pm-0.toon"]));
-    expect(single.context.nextSteps?.[0]).toBe("Repair or remove tasks/pm-0.toon, which pm validate lists, then retry the same registration.");
+    expect(single.context.nextSteps?.[0]).toBe("Repair or remove tasks/pm-0.toon so the item reader reads them, then retry the same registration; pm validate reports most such files.");
     const many = thrown(() => refuseUncheckedStoredItems("reviews", [], Array.from({ length: 6 }, (_, index) => `tasks/pm-${index}.toon`)));
     expect(many.context.details).toMatchObject({ total: 6, truncated: true });
     expect((many.context.details as { sample: unknown[] }).sample).toHaveLength(5);
