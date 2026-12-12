@@ -583,7 +583,9 @@ function nestedStringSpans(text: string, valueStart: number, registering: boolea
   // string is. Registration never meets one an earlier step wrote: an argument that spells it registers the
   // whole unread span as before, so no shorter fragment of it reaches other text (Codex review round 19).
   const value = text.slice(valueStart);
-  if (JSON_DOCUMENT_OPENER.test(value) && (registering || !value.startsWith(URL_CREDENTIAL_PLACEHOLDER))) return unreadDocumentSpans(text, valueStart);
+  if (JSON_DOCUMENT_OPENER.test(value) && (registering || !value.replace(/^[ \t\n\r]*/u, "").startsWith(URL_CREDENTIAL_PLACEHOLDER))) {
+    return unreadDocumentSpans(text, valueStart);
+  }
   if (!AT_OR_ENCODED_AT.test(text)) return [];
   const spans = joinSpans([...wholeTokenSpans(text), ...authoritySpans(text)]);
   // Redaction needs where the spans lie; only the registry needs every spelling of their secrets.
@@ -1135,7 +1137,7 @@ function keepDocumentStructure(text: string, covered: Uint8Array, begin: number,
   let inside = false;
   for (let index = begin; index < end; ) {
     const char = text.charAt(index);
-    const width = inside && char === "\\" ? (text[index + 1] === "u" ? 6 : 2) : 1;
+    const width = inside && char === "\\" ? escapeWidth(text, index) : 1;
     if (char === '"' || (!inside && JSON_PUNCTUATION.includes(char))) {
       if (char === '"') inside = !inside;
       covered[index] = 0;
@@ -1144,6 +1146,16 @@ function keepDocumentStructure(text: string, covered: Uint8Array, begin: number,
     }
     index += width;
   }
+}
+
+/**
+ * How many units of a JSON string's escape start at `index`: a surrogate pair
+ * written as two `\u` escapes is one unit, so a removal never leaves either
+ * half alone (Codex review round 20 on PR #1848).
+ */
+function escapeWidth(text: string, index: number): number {
+  if (text[index + 1] !== "u") return 2;
+  return /^\\u[dD][89abAB][\da-fA-F]{2}\\u[dD][c-fC-F][\da-fA-F]{2}/u.test(text.slice(index, index + 12)) ? 12 : 6;
 }
 
 /** Whether a UTF-16 unit is the high or the low half of a surrogate pair. */
@@ -1160,6 +1172,30 @@ function isSurrogateHalf(unit: number, high: boolean): boolean {
  * {@link redactUrlCredentialsInText} settles by repeating.
  */
 function removeRegisteredFragments(text: string, invocation: InvocationCredentials): string {
+  const covered = registeredFragmentCover(text, invocation);
+  if (covered === undefined) return text;
+  let result = "";
+  for (let index = 0; index < text.length; index += 1) {
+    if (!covered[index]) result += text[index];
+    else if (index === 0 || !covered[index - 1]) result += URL_CREDENTIAL_PLACEHOLDER;
+  }
+  return result;
+}
+
+/** {@link removeRegisteredFragments} with its origins. */
+function readRegisteredFragments(text: string, invocation: InvocationCredentials): Reading {
+  const covered = registeredFragmentCover(text, invocation);
+  if (covered === undefined) return { text };
+  const builder = new ReadingBuilder();
+  for (let index = 0; index < text.length; index += 1) {
+    if (!covered[index]) builder.keep(text, index, index + 1);
+    else if (index === 0 || !covered[index - 1]) builder.placeholder();
+  }
+  return builder.build();
+}
+
+/** Which units of a text {@link removeRegisteredFragments} removes, or nothing where no fragment matches. */
+function registeredFragmentCover(text: string, invocation: InvocationCredentials): Uint8Array | undefined {
   const lowered = lowerPreservingLength(text);
   const covered = new Uint8Array(text.length);
   let found = false;
@@ -1173,7 +1209,7 @@ function removeRegisteredFragments(text: string, invocation: InvocationCredentia
   for (const [length, spellings] of invocation.shortSpellings) {
     if (coverShortSpellings(lowered, covered, length, spellings)) found = true;
   }
-  if (!found) return text;
+  if (!found) return undefined;
   keepJsonStructure(text, covered);
   for (let at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER); at >= 0; at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER, at + 1)) {
     covered.fill(0, at, at + URL_CREDENTIAL_PLACEHOLDER.length);
@@ -1184,12 +1220,7 @@ function removeRegisteredFragments(text: string, invocation: InvocationCredentia
       covered.fill(1, index - 1, index + 1);
     }
   }
-  let result = "";
-  for (let index = 0; index < text.length; index += 1) {
-    if (!covered[index]) result += text[index];
-    else if (index === 0 || !covered[index - 1]) result += URL_CREDENTIAL_PLACEHOLDER;
-  }
-  return result;
+  return covered;
 }
 
 /**
@@ -1642,19 +1673,58 @@ export function redactUrlCredentialsInText(text: string): string {
   // The URL rule runs first, while every separator is still in place: a registered fragment can span a
   // separator (a password holding `%40` before an `a`-initial host) and would hide the userinfo end.
   // Fragment removal then scrubs split echoes, and a second URL pass judges what that removal exposed.
-  const urlRedacted = redactUrlUserinfoInText(text);
-  if (!invocation.carried) return urlRedacted;
+  if (!invocation.carried) return redactUrlUserinfoInText(text);
   // A placeholder either step inserts can complete a match for the other, so the two repeat while the
   // text changes, at most SETTLE_ROUNDS times, so a call stays linear in the text. Only a secret that
   // spells part of the placeholder chains past that bound, and then a later call removes more, never less.
-  let current = urlRedacted;
+  let current = documentPass(text);
+  let admitted = current.admitted;
   for (let round = 0; round < SETTLE_ROUNDS; round += 1) {
-    const next = redactUrlUserinfoInText(removeRegisteredFragments(current, invocation));
-    if (next === current) break;
+    const next = documentPass(removeRegisteredFragments(current.text, invocation));
+    admitted ||= next.admitted;
+    if (next.text === current.text) break;
+    current = next;
+  }
+  if (!admitted) return current.text;
+  // A document reading admitted before fragment removal can change where a later join ends, so the whole
+  // process is admitted against the word reading's (Codex review round 20 on PR #1848).
+  return admitWhole(text, (readDocuments) => carriedReading(text, invocation, readDocuments));
+}
+
+/** The URL userinfo rules with spaced documents read, as text, and whether any document took another reading. */
+function documentPass(text: string): { text: string; admitted: boolean } {
+  // The sign the token rule itself asks for, so every word it would read reaches it: a word that is a
+  // document can spell its separator through escapes, at any depth.
+  if (!AT_OR_ENCODED_AT.test(text) && !text.includes(JSON_UNICODE_ESCAPE)) return { text, admitted: false };
+  // A spaced document needs a blank and a brace or bracket in the text itself: passes never add a blank or
+  // a brace, and a placeholder's bracket never opens a JSON value. A text without one is read word by word.
+  if (spacedDocumentSpans(text).length === 0) return { text: settleWords(text), admitted: false };
+  return settleDocuments(text);
+}
+
+/**
+ * The text as read with spaced documents read another way, where that whole
+ * reading keeps every unit the word reading alone keeps, else as the word
+ * reading gives it.
+ */
+function admitWhole(text: string, readingOf: (readDocuments: boolean) => Reading): string {
+  const read = readingOf(true);
+  const plain = readingOf(false);
+  return keepsAll(keptUnits(read, text.length), keptUnits(plain, text.length)) ? read.text : plain.text;
+}
+
+/** {@link redactUrlCredentialsInText}'s rounds for one invocation, spaced documents read or not, traced back to the text. */
+function carriedReading(text: string, invocation: InvocationCredentials, readDocuments: boolean): Reading {
+  let current = settleReading(text, readDocuments);
+  for (let round = 0; round < SETTLE_ROUNDS; round += 1) {
+    const fragments = readRegisteredFragments(current.text, invocation);
+    const next = composeReadings(current, composeReadings(fragments, settleReading(fragments.text, readDocuments)));
+    if (next.text === current.text) break;
     current = next;
   }
   return current;
 }
+
 
 /**
  * Apply the token rule to each word of free text, one run of non-blanks at a
@@ -1765,6 +1835,12 @@ class ReadingBuilder {
       return;
     }
     for (const origin of reading.origins) this.origins.push(origin < 0 ? -1 : origin + offset);
+  }
+
+  /** Append a placeholder, which stands for no unit of the read text. */
+  placeholder(): void {
+    this.text += URL_CREDENTIAL_PLACEHOLDER;
+    for (let index = 0; index < URL_CREDENTIAL_PLACEHOLDER.length; index += 1) this.origins.push(-1);
   }
 
   /** The reading collected so far. */
@@ -1934,21 +2010,13 @@ function opensWord(text: string, begin: number): boolean {
  * fixed number of reads of the text.
  */
 function redactUrlUserinfoInText(text: string): string {
-  // The sign the token rule itself asks for, so every word it would read reaches it: a word that is a
-  // document can spell its separator through escapes, at any depth.
-  if (!AT_OR_ENCODED_AT.test(text) && !text.includes(JSON_UNICODE_ESCAPE)) return text;
-  // A spaced document needs a blank and a brace or bracket in the text itself: passes never add a blank or
-  // a brace, and a placeholder's bracket never opens a JSON value. A text without one is read word by word.
-  if (spacedDocumentSpans(text).length === 0) return settleWords(text);
   // Where no document took another reading in any pass, the result is the word reading's.
-  const settled = settleDocuments(text);
+  const settled = documentPass(text);
   if (!settled.admitted) return settled.text;
   // A reading admitted in one pass can change what a later pass reads, as a replaced span that took the
   // slash ending an authority lets the next spaced join read on (Codex review round 18 on PR #1848). So the
   // settled result is admitted as a whole, only where it keeps every unit the word reading alone keeps.
-  const read = settleReading(text, true);
-  const plain = settleReading(text, false);
-  return keepsAll(keptUnits(read, text.length), keptUnits(plain, text.length)) ? read.text : plain.text;
+  return admitWhole(text, (readDocuments) => settleReading(text, readDocuments));
 }
 
 /** The URL userinfo rules applied until the text settles, spaced documents read as {@link redactWords} reads them, and whether any took another reading. */
