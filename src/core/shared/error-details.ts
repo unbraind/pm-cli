@@ -226,6 +226,13 @@ export const PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE: Readonly<Record<string
 });
 
 /**
+ * The codes of the field-registration refusals that stored items decide
+ * (GH-1846). Their messages quote stored values and definitions, so a flag
+ * spelled there is data: the CLI infers no missing or rejected flag from them.
+ */
+export const STORED_ITEM_REFUSAL_CODES: ReadonlySet<string> = new Set(["schema_field_unreadable_items", "schema_field_unchecked_items"]);
+
+/**
  * Closed vocabularies of one code's contract fields: under that code,
  * `details.<member>[n].<field>` keeps a value from this list as it is, since
  * a client dispatches on it and a listed value is a constant. Any other value

@@ -1539,6 +1539,38 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
       expect(once).not.toContain("C:/work");
       expect(redactUrlCredentialsInText(once)).toBe(once);
     });
+    // A comma or other punctuation outside its strings is kept too (Codex review round 11).
+    runWithUrlCredentialInvocation(['Compare: "C:/work/@a", @dev'], () => {
+      const once = redactUrlCredentialsInText('{"p":"C:/work/@a","file":"README","pkg":"@b"}');
+      expect(JSON.parse(once)).toMatchObject({ file: "README", pkg: "@b" });
+    });
+    // A document inside prose keeps its structure too: the span a JSON reader accepts is found by its brackets,
+    // past brackets and escapes inside its strings, and an inner span of a kept document is not asked again.
+    runWithUrlCredentialInvocation(['Compare: "C:/work/@a", @dev'], () => {
+      for (const document of [
+        '{"p":"C:/work/@a","file":"README","pkg":"@b"}',
+        '{"x":"a]}\\n","p":"C:/work/@a","file":"README","pkg":"@b"}',
+        '{"n":{"p":"C:/work/@a"},"file":"README","pkg":"@b","c":"\\u0001"}',
+      ]) {
+        const once = redactUrlCredentialsInText(`} Error: ${document} rejected`);
+        const kept = once.slice(once.indexOf("{"), once.lastIndexOf("}") + 1);
+        expect(JSON.parse(kept)).toMatchObject({ file: "README", pkg: "@b" });
+        expect(once).not.toContain("C:/work");
+      }
+      // Past a fixed number of spans a JSON reader rejects, no more are asked about, so the cost stays linear.
+      const crowded = redactUrlCredentialsInText(`${"[x] ".repeat(20)}"C:/work/@a", @dev`);
+      expect(crowded.startsWith("[x] ".repeat(20))).toBe(true);
+      expect(crowded).not.toContain("C:/work");
+    });
+    // Only quotes and punctuation are kept: a number or literal of a document that repeats a secret is removed.
+    runWithUrlCredentialInvocation(["https://u:12345678@localhost/x"], () => {
+      expect(redactUrlCredentialsInText('{"n":12345678,"file":"README"}')).toBe('{"n":[redacted],"file":"README"}');
+      expect(redactUrlCredentialsInText("Error: [12345678] rejected")).toBe("Error: [[redacted]] rejected");
+    });
+    // Free text is no document, so a Windows path's backslash is matched as before (Codex review round 11).
+    runWithUrlCredentialInvocation(["https://sample@example.invalid"], () => {
+      expect(redactUrlCredentialsInText(String.raw`C:\ui: sample here`)).toBe(String.raw`C:\ui: [redacted] here`);
+    });
     // An escape sequence is replaced whole: no lone backslash is left to escape what follows it.
     runWithUrlCredentialInvocation([String.raw`Note: x"secretword @dev`], () => {
       const once = redactUrlCredentialsInText(JSON.stringify({ p: 'x"secretword', q: "public\nline" }));

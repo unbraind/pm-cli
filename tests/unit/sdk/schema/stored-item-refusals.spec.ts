@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
 import { PmClient } from "../../../../src/sdk/index.js";
 import { refuseUncheckedStoredItems, refuseUnreadableStoredItems } from "../../../../src/sdk/schema/stored-item-refusals.js";
+import { runWithUrlCredentialInvocation } from "../../../../src/core/shared/url-credentials.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 /** The error a refusal throws. */
@@ -139,6 +140,15 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     // A word cut short that holds an at sign is dropped, so no reader takes it for a credential (Codex round 10).
     const jsonWord = (thrown(() => refuseUnreadableStoredItems("mode", [{ path: "tasks/pm-1.toon", reason: `mode.${"A".repeat(215)} {"pkg":"@org/package-name"} is not allowed` }])).context.details as { sample: Array<{ reason: string }> }).sample[0]!.reason;
     expect(jsonWord).toBe(`mode.${"A".repeat(215)} …`);
+    // A whole word that ends at the cut is kept, whatever it holds (Codex review round 11).
+    const wholeWord = thrown(() => refuseUncheckedStoredItems("reviews", [], [`tasks/@${"x".repeat(232)} v2.toon`])).context.required ?? "";
+    expect(wholeWord.startsWith(`tasks/@${"x".repeat(232)}… must be readable`)).toBe(true);
+    // The sample is cut from the URL rule's output alone, so an invocation's registered secrets never change which
+    // entries fit; the CLI removes them from its own copy afterwards (Codex review round 11).
+    const failures = Array.from({ length: 5 }, (_, index) => ({ path: `tasks/pm-000${index}.toon`, reason: `reviews.${"界".repeat(114)}sample is required` }));
+    const outside = thrown(() => refuseUnreadableStoredItems("reviews", failures)).context.details;
+    const inside = runWithUrlCredentialInvocation(["Example: sample from @scope/pkg"], () => thrown(() => refuseUnreadableStoredItems("reviews", failures)).context.details);
+    expect(inside).toEqual(outside);
     // A cut that ends on a blank keeps every whole word before it.
     const blankCut = (thrown(() => refuseUnreadableStoredItems("mode", [{ path: "tasks/pm-1.toon", reason: `${"A".repeat(238)} ${"B".repeat(50)}` }])).context.details as { sample: Array<{ reason: string }> }).sample[0]!.reason;
     expect(blankCut).toBe(`${"A".repeat(238)} …`);
@@ -230,6 +240,8 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
       const titledEnvelope = JSON.parse(titled.stdout.trim() === "" ? titled.stderr : titled.stdout) as Record<string, unknown>;
       expect((titledEnvelope.refusal as { surface?: string; rejected_value?: string }).surface).not.toBe("--type");
       expect(titledEnvelope.refusal).not.toHaveProperty("rejected_value");
+      // The title is fixed: a title cut from the message could read as a URL credential (Codex review round 11).
+      expect(titledEnvelope.title).toBe("Field registration could not check every stored item");
       // A key that names one of add-field's own options (alias) was read as that flag.
       const aliased = runCli(["schema", "add-field", "alias", "--type", "string", "--alias", "points", "--json"]);
       const aliasedEnvelope = JSON.parse(aliased.stdout.trim() === "" ? aliased.stderr : aliased.stdout) as Record<string, unknown>;

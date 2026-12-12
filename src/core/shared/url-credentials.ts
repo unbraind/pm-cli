@@ -1040,25 +1040,103 @@ function coverShortSpellings(lowered: string, covered: Uint8Array, length: numbe
   return found;
 }
 
+/** The most candidate spans a JSON reader is asked about per text, which keeps the cost linear. */
+const JSON_SPAN_ATTEMPTS = 16;
+
+/** What {@link bracketedSpans} has read so far. */
+interface BracketScan {
+  readonly spans: Array<[number, number]>;
+  readonly open: number[];
+  inString: boolean;
+}
+
+/** Read the unit at `index` into the scan; returns the index of the last unit read (an escape takes two). */
+function scanBracketUnit(text: string, index: number, scan: BracketScan): number {
+  const char = text[index];
+  if (scan.inString) {
+    if (char === "\\") return index + 1;
+    scan.inString = char !== '"';
+  } else if (char === '"') {
+    scan.inString = scan.open.length > 0;
+  } else if (char === "{" || char === "[") {
+    scan.open.push(index);
+  } else if (char === "}" || char === "]") {
+    const begin = scan.open.pop();
+    if (begin !== undefined) scan.spans.push([begin, index + 1]);
+  }
+  return index;
+}
+
+/** Bracketed spans of the text, each `[start, end)`, found in one pass that skips brackets inside JSON strings. */
+function bracketedSpans(text: string): Array<[number, number]> {
+  const scan: BracketScan = { spans: [], open: [], inString: false };
+  let index = 0;
+  while (index < text.length) index = scanBracketUnit(text, index, scan) + 1;
+  return scan.spans;
+}
+
+/** Whether a JSON reader accepts the text as one value. */
+function isJsonValue(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Keep what a JSON reader parses by: an escape sequence (`\"`, `\\`, `\u0040`)
- * is replaced whole or not at all, and a quote that no backslash escapes is
- * never replaced. A match that took a string's opening quote joined the
- * document's members, and the next URL pass then read the damaged document as
- * one word and removed public text (Codex review round 10 on PR #1848). Both
- * rules only widen a run or keep one quote, so no more of a secret shows than
- * that quote.
+ * The parts of the text a JSON reader accepts: the whole text when it is one
+ * value, else each outermost bracketed span that is one, the outermost first.
+ */
+function jsonDocumentSpans(text: string): Array<[number, number]> {
+  if (isJsonValue(text)) return [[0, text.length]];
+  // Each opening bracket starts at most one span, so ordering by start puts an outer span before those inside it.
+  const candidates = bracketedSpans(text).sort((left, right) => left[0] - right[0]);
+  const documents: Array<[number, number]> = [];
+  let attempts = 0;
+  for (const [begin, end] of candidates) {
+    if (attempts >= JSON_SPAN_ATTEMPTS) break;
+    if (begin < (documents.at(-1)?.[1] ?? 0)) continue;
+    attempts += 1;
+    if (isJsonValue(text.slice(begin, end))) documents.push([begin, end]);
+  }
+  return documents;
+}
+
+/**
+ * Keep the structure of each JSON document in the text, a whole-text one or
+ * one inside prose: its quotes and the punctuation between its members are
+ * never replaced, and an escape sequence is replaced whole or not at all. A match that
+ * took a quote or a comma joined the document's members, and the next URL
+ * pass then read the damaged document as one word and removed public members
+ * (Codex review rounds 10 and 11 on PR #1848). A JSON reader decides what a
+ * document is, so other text, a Windows path included, is matched as before.
  */
 function keepJsonStructure(text: string, covered: Uint8Array): void {
-  for (let index = 0; index < text.length; ) {
-    if (text[index] === "\\") {
-      const end = Math.min(text.length, index + (text[index + 1] === "u" ? 6 : 2));
-      if (covered.subarray(index, end).includes(1)) covered.fill(1, index, end);
-      index = end;
-    } else {
-      if (text[index] === '"') covered[index] = 0;
-      index += 1;
+  for (const [begin, end] of jsonDocumentSpans(text)) keepDocumentStructure(text, covered, begin, end);
+}
+
+/** The punctuation of a JSON document outside its strings: what separates its members. */
+const JSON_PUNCTUATION = ",:{}[]";
+
+/**
+ * {@link keepJsonStructure} for the one document at `[begin, end)`: its quotes
+ * and punctuation are kept, while a number, literal or string content that
+ * repeats a secret is still removed.
+ */
+function keepDocumentStructure(text: string, covered: Uint8Array, begin: number, end: number): void {
+  let inside = false;
+  for (let index = begin; index < end; ) {
+    const char = text.charAt(index);
+    const width = inside && char === "\\" ? (text[index + 1] === "u" ? 6 : 2) : 1;
+    if (char === '"' || (!inside && JSON_PUNCTUATION.includes(char))) {
+      if (char === '"') inside = !inside;
+      covered[index] = 0;
+    } else if (width > 1 && covered.subarray(index, index + width).includes(1)) {
+      covered.fill(1, index, index + width);
     }
+    index += width;
   }
 }
 

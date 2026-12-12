@@ -6,6 +6,7 @@
 import { describeReadCompletenessControls, isReadProjectionRecoveryFlag, resolveReadCompletenessControls, resolveReadOptionRetryArgs, resolveLinkedResourcePositionalRecovery } from "../sdk/agent/command-recovery.js";
 import {
   PM_CLI_ERROR_DETAILS_LIMITS,
+  STORED_ITEM_REFUSAL_CODES,
   isPmTokenBudgetRecovery,
   projectPmCliErrorContextDetailsSlot,
   type PmCliErrorDetails,
@@ -16,7 +17,6 @@ import {
   type PmCliErrorRecoveryPayload,
 } from "../sdk/runtime-primitives.js";
 import { resolveRecoveryCommandName } from "../sdk/agent/command-recovery.js";
-import { STORED_ITEM_REFUSAL_CODES } from "../sdk/schema/stored-item-refusals.js";
 import {
   estimatePmOutputTokens,
   isGenericRefusalRequired,
@@ -1499,15 +1499,25 @@ function resolveErrorContextFlag(context: PmCliErrorContext, recovery: PmCliErro
  * A generic classification title describes the message-text heuristic, not
  * the producer's typed condition; the message's first line names the latter.
  */
+/**
+ * Titles of typed refusals whose message is no good title: it holds evidence
+ * names, or stored values and definitions that a cut could turn into what reads
+ * as a URL credential (GH-1846).
+ */
+const FIXED_REFUSAL_TITLES: ReadonlyMap<string, string> = new Map([
+  ["close_validation_missing_fields", "Close is missing required evidence"],
+  ["schema_field_unreadable_items", "Field registration would leave stored items unreadable"],
+  ["schema_field_unchecked_items", "Field registration could not check every stored item"],
+]);
+
 function resolveTypedRefusalTitle(
   guidance: GuidanceMessage,
   code: string,
   context: PmCliErrorContext,
   normalizedRawMessage: string,
 ): string {
-  if (code === "close_validation_missing_fields") {
-    return "Close is missing required evidence";
-  }
+  const fixed = FIXED_REFUSAL_TITLES.get(code);
+  if (fixed !== undefined) return fixed;
   const generic =
     guidance.code === "command_failed" ||
     (guidance.code === "invalid_argument_value" && code !== guidance.code);

@@ -1703,15 +1703,20 @@ not be read, so their stored values were not checked. Both carry
 - `total` counts every entry, and `truncated` says that `sample` holds fewer.
   An entry too long for the budget leaves `sample` empty; the message still
   names it.
-- A reason, and `field`, are cut to 240 characters (JSON units). The key is
-  in `details.field` only, never a top-level `field`, which reads as a flag. A lone surrogate in any
-  sampled text, ids and paths included, becomes U+FFFD; ids and paths are
-  never cut.
+- A reason, and `field`, are cut to 240 characters (JSON units). URL userinfo
+  is removed before the cut, so a cut never keeps part of a password, and a
+  word the cut splits is dropped when it holds `@`, `%` or `\`. The cut does
+  not depend on the invocation, so the SDK and the CLI keep the same entries.
+  The key is in `details.field` only, never a top-level `field`, which reads
+  as a flag. A lone surrogate in any sampled text, ids and paths included,
+  becomes U+FFFD; ids and paths are never cut.
 
 The message is unchanged and still names the first five as they are, and
 `required` and the first next step name the same five, each cut to 240
 characters, and count the rest. The CLI's `--json` error output
-carries the same `code` and `details`. Where the CLI removes an invocation's
+carries the same `code` and `details`, under a fixed title, and infers no
+missing or rejected flag from these messages, since a flag spelled there
+belongs to a stored value or a definition (`STORED_ITEM_REFUSAL_CODES`). Where the CLI removes an invocation's
 URL credentials from the output, each removed run becomes `[redacted]`, so a
 redacted value can pass these bounds; the detail names and a `kind` of `file`
 or `folder` are constants it keeps, under these two codes only
@@ -1722,7 +1727,7 @@ or `folder` are constants it keeps, under these two codes only
 for example beside a very long `--definition`; the SDK error keeps them
 ([Expected CLI Errors](#expected-cli-errors)). Its shortest rendering keeps
 the code, a `required` cut to 160 characters, the first next step and that
-receipt. Releases up to 2026.12.11 raised
+receipt as `{ reason, byte_limit }`. Releases up to 2026.12.11 raised
 both refusals without a code of their own: the SDK error had no `code`, and
 the CLI derived its code from the message (for example
 `invalid_argument_value`, `command_failed` or `lock_conflict`), with no
