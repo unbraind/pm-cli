@@ -326,10 +326,14 @@ function inferMissingFieldsFromErrorMessage(message: string): string[] | undefin
   return normalized.length > 0 ? normalized : undefined;
 }
 
+/** Field-registration refusals that name stored data in their message and own their next steps (GH-1846). */
+const STORED_ITEM_REFUSAL_CODES: ReadonlySet<string> = new Set(["schema_field_unreadable_items", "schema_field_unchecked_items"]);
+
 function inferMissingFieldsForRecovery(rawMessage: string, invocationArgv: string[], existingRecovery: PmCliErrorRecoveryPayload | undefined, code: string | undefined, reason: string | undefined): string[] | undefined {
   // The close-fields, annotation-option and strict-create-clear repairs own their retries, including one they withheld:
-  // message-text inference must not rebuild it (pm-gh1676, pm-y26mvc, GH-1838). Other refusals keep inference, even when they type their missing operand.
-  if (existingRecovery?.suggested_retry || code === CLOSE_FIELDS_REFUSAL_CODE || code === ANNOTATION_OPTION_REFUSAL_CODE || reason === STRICT_CREATE_CLEAR_REFUSAL_REASON || rawMessage.includes("failed in extension handler (") || !/\b(?:missing|required|requires)\b/i.test(rawMessage)) {
+  // message-text inference must not rebuild it (pm-gh1676, pm-y26mvc, GH-1838), nor read a flag into the stored data a
+  // stored-item refusal quotes (GH-1846). Other refusals keep inference, even when they type their missing operand.
+  if (existingRecovery?.suggested_retry || code === CLOSE_FIELDS_REFUSAL_CODE || code === ANNOTATION_OPTION_REFUSAL_CODE || STORED_ITEM_REFUSAL_CODES.has(String(code)) || reason === STRICT_CREATE_CLEAR_REFUSAL_REASON || rawMessage.includes("failed in extension handler (") || !/\b(?:missing|required|requires)\b/i.test(rawMessage)) {
     return undefined;
   }
   const providedFields = extractProvidedOptionFlags(invocationArgv);

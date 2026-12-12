@@ -16,7 +16,11 @@ import type { ItemSourceReadFailure } from "../../core/store/item-source-scan.js
 
 /** Entries named in a refusal's message and sampled in its details. */
 const MAX_REPORTED_ENTRIES = 5;
-/** Longest reason or field name sampled in details, in UTF-16 code units. */
+/**
+ * Longest sampled text, as UTF-16 code units of its JSON string body: a
+ * control character counts as the six its escape takes, so a sample costs
+ * what it is measured at.
+ */
 const MAX_SAMPLED_TEXT_LENGTH = 240;
 /**
  * Most UTF-8 bytes of compact JSON a refusal's details take. The host admits
@@ -43,14 +47,23 @@ function wellFormedText(text: string): string {
   return text.replaceAll(/[\uD800-\uDFFF]/gu, "\uFFFD");
 }
 
-/** {@link wellFormedText}, whole or cut with an ellipsis past the ceiling, never inside a surrogate pair. */
+/** The length of a text's JSON string body, escapes included. */
+function jsonBodyLength(text: string): number {
+  return JSON.stringify(text).length - 2;
+}
+
+/** {@link wellFormedText}, whole or cut with an ellipsis past the ceiling, by whole code points. */
 function sampledText(text: string): string {
   const wellFormed = wellFormedText(text);
-  if (wellFormed.length <= MAX_SAMPLED_TEXT_LENGTH) return wellFormed;
-  let end = MAX_SAMPLED_TEXT_LENGTH - 1;
-  const last = wellFormed.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return `${wellFormed.slice(0, end)}…`;
+  if (jsonBodyLength(wellFormed) <= MAX_SAMPLED_TEXT_LENGTH) return wellFormed;
+  let cut = "";
+  let length = 1; // the ellipsis
+  for (const point of wellFormed) {
+    length += jsonBodyLength(point);
+    if (length > MAX_SAMPLED_TEXT_LENGTH) break;
+    cut += point;
+  }
+  return `${cut}…`;
 }
 
 /**

@@ -129,6 +129,11 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     // The message keeps the path as it is, as it always did; the text fields carry the well-formed copy.
     expect(uncheckedError.message).toContain(longFolder);
     expect(uncheckedError.context.required?.isWellFormed()).toBe(true);
+    // A control character counts as its JSON escape, so the cut bounds what the text costs to send (Codex round 8).
+    const controlled = thrown(() => refuseUncheckedStoredItems("reviews", [], [`tasks/0${"\u0001".repeat(205)}.toon`])).context.required ?? "";
+    const controlledName = controlled.slice(0, controlled.indexOf("…") + 1);
+    expect(JSON.stringify(controlledName).length - 2).toBeLessThanOrEqual(240);
+    expect(controlledName.startsWith("tasks/0\u0001")).toBe(true);
     // The text fields cut each name, so five long folders still leave a bounded first step (Greptile on PR #1848).
     const folders = Array.from({ length: 5 }, (_, index) => `${index}${"f".repeat(1800)}`);
     const longStep = thrown(() => refuseUncheckedStoredItems("reviews", folders, [])).context.nextSteps?.[0] ?? "";
@@ -189,6 +194,15 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
       expect(envelope.code).toBe("schema_field_unreadable_items");
       expect(envelope.details).toEqual(expected);
       expect(envelope.next_steps).toEqual(refusal!.context.nextSteps);
+
+      // Codex review round 8 on PR #1848: a stored rule that spells a flag beside "required" is data, never a
+      // missing option, so no inferred retry displaces the refusal's own steps.
+      const flagged = runCli(["schema", "add-field", "example_state", "--type", "string", "--definition", JSON.stringify({ enum: ["--author required"] }), "--json"]);
+      expect(flagged.code).toBe(4);
+      const flaggedEnvelope = JSON.parse(flagged.stdout.trim() === "" ? flagged.stderr : flagged.stdout) as Record<string, unknown>;
+      expect(flaggedEnvelope.code).toBe("schema_field_unreadable_items");
+      expect(Object.keys((flaggedEnvelope.recovery ?? {}) as object).sort()).toEqual(["attempted_command", "normalized_args", "provided_fields"]);
+      expect((flaggedEnvelope.next_steps as string[])[0]).toMatch(/^Change or set the stored "example_state" value of /u);
 
       // A file the reader cannot read refuses with the other code, naming the file.
       await writeFile(path.join(pmPath, "tasks", "pm-broken.toon"), "id: pm-broken\ntitle: [unterminated\n", "utf8");
