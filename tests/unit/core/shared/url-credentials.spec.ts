@@ -1615,6 +1615,12 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
     const paired = runWithUrlCredentialInvocation(["Note: ΚΟΣΜΟΣ\\utils @design"], () => redactUrlCredentialsInText('["κοσμοσ\\ud83d\\ude00.png"]'));
     expect(paired).toBe('["[redacted].png"]');
     expect((JSON.parse(paired) as string[]).every((value) => value.isWellFormed())).toBe(true);
+    // One URL pass runs before fragment removal, as in 2026.12.11, so a registered fragment keeps a later join
+    // from taking public words before it (Codex review round 22).
+    const description = ["--description", "Example: label: my-images: @design"];
+    expect(runWithUrlCredentialInvocation(description, () => redactUrlCredentialsInText("https://docs.example.org README.md images:icons/logo@2x.png"))).toBe(
+      "https://docs.example.org README.md [redacted][redacted]@2x.png",
+    );
     // A placeholder opens an unread document as any bracket does, whoever wrote it: an input that spells one keeps
     // the reading 2026.12.11 gave it, so no later join reads on past it (Codex review round 21).
     expect(redactUrlCredentialsInText('["[redacted]=file:/@app:42"] README.md ["[icons]/logo@2x.png"]')).toBe(

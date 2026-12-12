@@ -1667,14 +1667,16 @@ function wordStartsUrl(word: string): boolean {
  */
 export function redactUrlCredentialsInText(text: string): string {
   const invocation = invocations.getStore() ?? NO_INVOCATION;
-  // The URL rule runs first, while every separator is still in place: a registered fragment can span a
-  // separator (a password holding `%40` before an `a`-initial host) and would hide the userinfo end.
-  // Fragment removal then scrubs split echoes, and a second URL pass judges what that removal exposed.
   if (!invocation.carried) return redactUrlUserinfoInText(text);
-  // A placeholder either step inserts can complete a match for the other, so the two repeat while the
-  // text changes, at most SETTLE_ROUNDS times, so a call stays linear in the text. Only a secret that
-  // spells part of the placeholder chains past that bound, and then a later call removes more, never less.
-  let current = documentPass(text);
+  // One URL pass runs first, while every separator is still in place: a registered fragment can span a
+  // separator (a password holding `%40` before an `a`-initial host) and would hide the userinfo end. It is
+  // one pass, as 2026.12.11 ran it: settled first, a second join could take text that removing a fragment
+  // would have kept apart (Codex review round 22 on PR #1848). Fragment removal then scrubs split echoes,
+  // and the URL rule settles what that removal exposed. A placeholder either step inserts can complete a
+  // match for the other, so the two repeat while the text changes, at most SETTLE_ROUNDS times, so a call
+  // stays linear in the text. Only a secret that spells part of the placeholder chains past that bound, and
+  // then a later call removes more, never less.
+  let current = documentStep(text);
   let admitted = current.admitted;
   for (let round = 0; round < SETTLE_ROUNDS; round += 1) {
     const next = documentPass(removeRegisteredFragments(current.text, invocation));
@@ -1686,6 +1688,11 @@ export function redactUrlCredentialsInText(text: string): string {
   // A document reading admitted before fragment removal can change where a later join ends, so the whole
   // process is admitted against the word reading's (Codex review round 20 on PR #1848).
   return admitWhole(text, (readDocuments) => carriedReading(text, invocation, readDocuments));
+}
+
+/** One pass of the URL userinfo rules with spaced documents read, and whether any document took another reading. */
+function documentStep(text: string): { text: string; admitted: boolean } {
+  return !AT_OR_ENCODED_AT.test(text) && !text.includes(JSON_UNICODE_ESCAPE) ? { text, admitted: false } : redactWords(redactSpacedUserinfo(text));
 }
 
 /** The URL userinfo rules with spaced documents read, as text, and whether any document took another reading. */
@@ -1712,7 +1719,7 @@ function admitWhole(text: string, readingOf: (readDocuments: boolean) => Reading
 
 /** {@link redactUrlCredentialsInText}'s rounds for one invocation, spaced documents read or not, traced back to the text. */
 function carriedReading(text: string, invocation: InvocationCredentials, readDocuments: boolean): Reading {
-  let current = settleReading(text, readDocuments);
+  let current = readStep(text, readDocuments);
   for (let round = 0; round < SETTLE_ROUNDS; round += 1) {
     const fragments = readRegisteredFragments(current.text, invocation);
     const next = composeReadings(current, composeReadings(fragments, settleReading(fragments.text, readDocuments)));
@@ -2044,12 +2051,17 @@ function settleWords(text: string): string {
 function settleReading(text: string, readDocuments: boolean): Reading {
   let current: Reading = { text };
   for (let pass = 0; pass < TEXT_REDACTION_PASSES; pass += 1) {
-    const joined = readSpacedUserinfo(current.text);
-    const words = readWords(joined.text, readDocuments);
-    if (words.text === current.text) break;
-    current = composeReadings(current, composeReadings(joined, words));
+    const step = readStep(current.text, readDocuments);
+    if (step.text === current.text) break;
+    current = composeReadings(current, step);
   }
   return current;
+}
+
+/** One pass of the URL userinfo rules (spaced userinfo, then each word), with its origins. */
+function readStep(text: string, readDocuments: boolean): Reading {
+  const joined = readSpacedUserinfo(text);
+  return composeReadings(joined, readWords(joined.text, readDocuments));
 }
 
 /** Test-only access to the position-keeping escape neutralization (GH-1774). */
