@@ -38,6 +38,24 @@ function namedWithRest(entries: readonly string[], limit = MAX_REPORTED_ENTRIES)
 }
 
 /**
+ * One name as the guidance sentences spell it, within the sampled-text bound.
+ * The CLI trims each sentence, so a name with a blank at either end is
+ * quoted to keep its spelling; the quoted spelling is what the bound measures,
+ * so the name is cut shorter until its quotes and escapes fit (Codex review
+ * round 23 on PR #1848).
+ */
+function guidanceName(name: string): string {
+  if (name.trim() === name) return sampledText(name);
+  let limit = MAX_SAMPLED_TEXT_LENGTH;
+  let quoted = JSON.stringify(sampledText(name, limit));
+  while (jsonBodyLength(quoted) > MAX_SAMPLED_TEXT_LENGTH) {
+    limit -= jsonBodyLength(quoted) - MAX_SAMPLED_TEXT_LENGTH;
+    quoted = JSON.stringify(sampledText(name, limit));
+  }
+  return quoted;
+}
+
+/**
  * The guidance sentences, rendered with as many of the first five cut names
  * as the URL rule allows: every sentence must be one the rule keeps as it is,
  * so the CLI never reads joined names, or a name and the punctuation or
@@ -51,8 +69,7 @@ function guidanceSentences(
   sentences: (named: string, keyed: boolean) => readonly string[],
   unnamed: readonly string[],
 ): readonly string[] {
-  // The CLI trims each sentence, so a name with a blank at either end is quoted to keep its spelling.
-  const shown = names.map((name) => (name.trim() === name ? name : JSON.stringify(name)));
+  const shown = names.map(guidanceName);
   const candidates: Array<readonly string[]> = [];
   for (let limit = Math.min(shown.length, MAX_REPORTED_ENTRIES); limit >= 1; limit -= 1) {
     for (const keyed of [true, false]) candidates.push(sentences(namedWithRest(shown, limit), keyed));
@@ -81,14 +98,14 @@ function jsonBodyLength(text: string): number {
  * whole code points. URL userinfo is removed first: a cut can drop the at sign
  * that marks it, and no later reader would recognize the rest as a credential.
  */
-function sampledText(text: string): string {
+function sampledText(text: string, limit = MAX_SAMPLED_TEXT_LENGTH): string {
   const wellFormed = wellFormedText(urlRuleAlone(text));
-  if (jsonBodyLength(wellFormed) <= MAX_SAMPLED_TEXT_LENGTH) return wellFormed;
+  if (jsonBodyLength(wellFormed) <= limit) return wellFormed;
   let cut = "";
   let length = 1; // the ellipsis
   for (const point of wellFormed) {
     length += jsonBodyLength(point);
-    if (length > MAX_SAMPLED_TEXT_LENGTH) break;
+    if (length > limit) break;
     cut += point;
   }
   // The CLI reads the sample with the URL rule again, and a cut can end in what it reads as a credential the
@@ -146,7 +163,7 @@ export function refuseUncheckedStoredItems(key: string, folders: readonly string
     `${named} must be readable, so each stored value can be judged before the field is registered.`,
     `Repair or remove ${named} so the item reader reads them, then retry the same registration; pm validate reports most such files.`,
   ];
-  const [required, step] = guidanceSentences(unread.map((entry) => sampledText(entry.path)), sentences, [
+  const [required, step] = guidanceSentences(unread.map((entry) => entry.path), sentences, [
     "Each item file or folder the message lists must be readable, so each stored value can be judged before the field is registered.",
     "Repair or remove each item file or folder the message lists so the item reader reads them, then retry the same registration; pm validate reports most such files.",
   ]);
@@ -182,7 +199,7 @@ export function refuseUnreadableStoredItems(key: string, failures: readonly Item
     // pm get shows a value as the current definition reads it, which can differ from the stored text judged here.
     keyed ? `Change or set the stored "${sampledKey}" value of ${named}, then retry the same registration.` : `Change or set the field's stored value of ${named} and retry the same registration.`,
   ];
-  const [required, step] = guidanceSentences(stranded.map((entry) => sampledText(entry.id)), sentences, [
+  const [required, step] = guidanceSentences(stranded.map((entry) => entry.id), sentences, [
     "Each item the message lists must still be read once the field is registered as defined.",
     "Change or set the field's stored value of each item the message lists, then retry the same registration.",
   ]);

@@ -204,6 +204,11 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     const context = thrown(() => refuseUnreadableStoredItems("state", [{ path: "tasks/ pm-1.toon", reason: "plain" }])).context;
     expect(context.required).toBe('" pm-1" must still be read once "state" is registered as defined.');
     expect(context.nextSteps?.[0]).toBe('Change or set the stored "state" value of " pm-1", then retry the same registration.');
+    // The bound measures the quoted spelling, escapes included (Codex review round 23).
+    const escaped = thrown(() => refuseUnreadableStoredItems("state", [{ path: `tasks/ ${'x"'.repeat(79)}xx.toon`, reason: "plain" }])).context;
+    const name = String(escaped.required).slice(0, String(escaped.required).indexOf(" must still be read"));
+    expect(name.startsWith('" x\\"')).toBe(true);
+    expect(JSON.stringify(name).length - 2).toBeLessThanOrEqual(240);
   });
 
   it("pins the unchecked-items shape: folders, then files, each with its kind", () => {
