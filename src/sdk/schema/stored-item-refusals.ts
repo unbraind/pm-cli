@@ -16,8 +16,15 @@ import type { ItemSourceReadFailure } from "../../core/store/item-source-scan.js
 
 /** Entries named in a refusal's message and sampled in its details. */
 const MAX_REPORTED_ENTRIES = 5;
-/** Longest reason sampled in details, so five of them always fit the host's diagnostics ceiling. */
+/** Longest reason sampled in details, in UTF-16 code units. */
 const MAX_SAMPLED_REASON_LENGTH = 240;
+/**
+ * Most UTF-8 bytes of compact JSON a refusal's details take. The host admits
+ * at most 4096, and the error envelope also carries the message, which names
+ * the same entries in full, within one diagnostic budget, so the sample keeps
+ * as many entries as fit here and says it was cut.
+ */
+const MAX_DETAILS_BYTES = 2048;
 
 /** Name the first few of a list and count the rest. */
 function namedWithRest(entries: readonly string[]): string {
@@ -26,9 +33,29 @@ function namedWithRest(entries: readonly string[]): string {
   return omitted > 0 ? `${shown} and ${omitted} more` : shown;
 }
 
-/** A reason as the details sample it: whole, or cut with an ellipsis past the ceiling. */
+/**
+ * A reason as the details sample it: whole, or cut with an ellipsis past the
+ * ceiling. The cut never splits a surrogate pair, whose lone half the host
+ * would refuse as malformed text and so drop every detail.
+ */
 function sampledReason(reason: string): string {
-  return reason.length > MAX_SAMPLED_REASON_LENGTH ? `${reason.slice(0, MAX_SAMPLED_REASON_LENGTH - 1)}…` : reason;
+  if (reason.length <= MAX_SAMPLED_REASON_LENGTH) return reason;
+  let end = MAX_SAMPLED_REASON_LENGTH - 1;
+  const last = reason.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return `${reason.slice(0, end)}…`;
+}
+
+/** Details a refusal carries: the field, how many entries it names, as many of the first of them as fit, and whether that is fewer. */
+function boundedDetails<Entry>(key: string, entries: readonly Entry[]): { field: string; total: number; sample: Entry[]; truncated: boolean } {
+  const sample: Entry[] = [];
+  for (const entry of entries.slice(0, MAX_REPORTED_ENTRIES)) {
+    const candidate = { field: key, total: entries.length, sample: [...sample, entry], truncated: true };
+    // The first entry is always kept: an id or a relative path and one capped reason fit far below the ceiling.
+    if (sample.length > 0 && Buffer.byteLength(JSON.stringify(candidate), "utf8") > MAX_DETAILS_BYTES) break;
+    sample.push(entry);
+  }
+  return { field: key, total: entries.length, sample, truncated: sample.length < entries.length };
 }
 
 /**
@@ -51,12 +78,7 @@ export function refuseUncheckedStoredItems(key: string, folders: readonly string
       nextSteps: [
         "Repair or remove each item file or folder in details.sample, for example with pm validate --check-storage-integrity, then retry the same registration.",
       ],
-      details: {
-        field: key,
-        total: unread.length,
-        sample: unread.slice(0, MAX_REPORTED_ENTRIES),
-        truncated: unread.length > MAX_REPORTED_ENTRIES,
-      },
+      details: boundedDetails(key, unread),
     },
   );
 }
@@ -84,12 +106,10 @@ export function refuseUnreadableStoredItems(key: string, failures: readonly Item
         `Change or set the stored "${key}" value of each item in details.sample (pm get <id> shows it), then retry the same registration.`,
         "Or register the field without the stricter rule first, set the values, then register the rule.",
       ],
-      details: {
-        field: key,
-        total: stranded.length,
-        sample: stranded.slice(0, MAX_REPORTED_ENTRIES).map((entry) => ({ id: entry.id, reason: sampledReason(entry.reason) })),
-        truncated: stranded.length > MAX_REPORTED_ENTRIES,
-      },
+      details: boundedDetails(
+        key,
+        stranded.map((entry) => ({ id: entry.id, reason: sampledReason(entry.reason) })),
+      ),
     },
   );
 }

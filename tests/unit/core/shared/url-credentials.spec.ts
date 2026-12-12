@@ -1334,8 +1334,8 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
   const cliPath = String.raw`C:\work\node_modules\@unbrained\pm-cli\dist\cli.js`;
 
   it.each([
-    ["the reported JSON-escaped at sign", JSON.stringify([cliPath]).replace("@", AT)],
-    ["a percent-encoded at sign in a JSON document", JSON.stringify([cliPath]).replace("@", "%40")],
+    ["the reported JSON-escaped at sign", JSON.stringify([cliPath]).replaceAll("@", AT)],
+    ["a percent-encoded at sign in a JSON document", JSON.stringify([cliPath]).replaceAll("@", "%40")],
     ["a literal at sign in a JSON document", JSON.stringify([cliPath])],
     ["a literal at sign", String.raw`C:\work\x@y`],
     ["a percent-encoded at sign", String.raw`C:\work\x%40y`],
@@ -1420,6 +1420,22 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
       expect(once).toBe('{"k":[redacted]@scope/pkg"}');
       expect(redactUrlCredentialsInText(once)).toBe(once);
     }
+    // A chain of overlapping joins settles in one call however long it is (Codex review on PR #1848).
+    for (const count of [16, 256]) {
+      for (const [unit, settled] of [['"ssh://u:a b%40h/x"', '"ssh://[redacted]%40h/x"'], ['"git://u:p q%^40h/x",', '"git://[redacted]%^40h/x",']] as const) {
+        const once = redactUrlCredentialsInText(Array(count).fill(unit).join(","));
+        expect(once, `${count} × ${unit}`).toBe(settled);
+        expect(redactUrlCredentialsInText(once)).toBe(once);
+      }
+    }
+  });
+
+  it("opens a spaced userinfo only after a quote-led drive path, never in an earlier JSON member", () => {
+    // Codex review on PR #1848: skipping the drive let the search reach `bin:/` in the previous member.
+    const members = JSON.stringify({ linux: "/usr/bin:/bin", path: "C:/Program Files/node_modules/@scope/pkg", note: "two words" });
+    const repeated = Array(16).fill('"tag:/p=C:/x @dev"').join(",");
+    for (const text of [members, repeated]) expect(redactUrlCredentialsInText(text)).toBe(text);
+    expect(carries([members])).toBe(false);
   });
 
   it("hides every credential beside drive paths and stays a fixed point, on seeded tokens", () => {

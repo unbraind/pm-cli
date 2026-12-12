@@ -57,6 +57,35 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     expect(error.context.details).toMatchObject({ total: 1, truncated: false });
   });
 
+  it("never splits a surrogate pair where it cuts a sampled reason", () => {
+    // Codex review on PR #1848: a lone high surrogate made the host drop every detail as malformed text.
+    const reason = `reviews.${"x".repeat(230)}😀 is required`;
+    const error = thrown(() => refuseUnreadableStoredItems("reviews", [{ path: "tasks/pm-1.toon", reason }]));
+    const [entry] = (error.context.details as { sample: Array<{ reason: string }> }).sample;
+    expect(entry!.reason).toBe(`reviews.${"x".repeat(230)}…`);
+    expect(entry!.reason.isWellFormed()).toBe(true);
+    // A pair that ends before the cut stays whole.
+    const kept = `reviews.${"x".repeat(229)}😀 is required`;
+    const whole = thrown(() => refuseUnreadableStoredItems("reviews", [{ path: "tasks/pm-1.toon", reason: kept }]));
+    expect((whole.context.details as { sample: Array<{ reason: string }> }).sample[0]!.reason).toBe(`reviews.${"x".repeat(229)}😀…`);
+  });
+
+  it("keeps the sample within its byte budget, however wide the entries, and says it was cut", () => {
+    // Codex and Greptile review on PR #1848: five long ids with wide reasons passed 4096 bytes, and the CLI dropped the details.
+    const failures = Array.from({ length: 5 }, (_, index) => ({
+      path: `tasks/pm-${"a".repeat(80)}${index}.toon`,
+      reason: `metadata field "reviews" ${"界".repeat(240)}`,
+    }));
+    const error = thrown(() => refuseUnreadableStoredItems("reviews", failures));
+    const details = error.context.details as { total: number; sample: Array<{ id: string }>; truncated: boolean };
+    expect(Buffer.byteLength(JSON.stringify(details), "utf8")).toBeLessThanOrEqual(2048);
+    expect(details.total).toBe(5);
+    expect(details.truncated).toBe(true);
+    expect(details.sample.map((entry) => entry.id)).toEqual([0, 1].map((index) => `pm-${"a".repeat(80)}${index}`));
+    // The message still names all five.
+    expect(error.message).toContain(`pm-${"a".repeat(80)}4`);
+  });
+
   it("pins the unchecked-items shape: folders, then files, each with its kind", () => {
     const error = thrown(() => refuseUncheckedStoredItems("reviews", ["tasks"], ["issues/pm-broken.toon"]));
     expect(error.exitCode).toBe(4);
@@ -111,6 +140,14 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
       const uncheckedEnvelope = JSON.parse(unchecked.stdout.trim() === "" ? unchecked.stderr : unchecked.stdout) as Record<string, unknown>;
       expect(uncheckedEnvelope.code).toBe("schema_field_unchecked_items");
       expect(uncheckedEnvelope.details).toEqual({ field: "reviews", total: 1, sample: [{ path: "tasks/pm-broken.toon", kind: "file" }], truncated: false });
+
+      // Codex review on PR #1848: a description the registry reads as a spaced userinfo registers "sample", and the
+      // CLI's redaction renamed the contract key. The detail names are constants, so they stay; values are still judged.
+      const registered = runCli(["schema", "add-field", "reviews", "--type", "array", "--description", "Example: sample from @scope/pkg", "--json"]);
+      expect(registered.code).toBe(4);
+      const registeredEnvelope = JSON.parse(registered.stdout.trim() === "" ? registered.stderr : registered.stdout) as Record<string, unknown>;
+      expect(Object.keys(registeredEnvelope.details as object)).toEqual(["field", "total", "sample", "truncated"]);
+      expect((registeredEnvelope.details as { sample: unknown }).sample).toEqual([{ path: "tasks/pm-broken.toon", kind: "file" }]);
     });
   }, 60_000);
 });

@@ -181,15 +181,20 @@ function classifyAdmissionFault(error: unknown): DetailsShapeError {
 }
 
 /**
- * Members of an error's `details` whose own field names are part of the
- * published contract, with those names. A host that redacts producer
- * diagnostics keeps exactly these names under that member, because a client
- * reads `details.secret_guard.findings[n].location` by name, and still
- * redacts every value under them. The table is frozen data and no registry:
- * a package cannot add to it, and a name listed here is a constant, so
- * printing it says nothing about an invocation.
+ * Members of an error's `details` whose names are part of the published
+ * contract, with the field names under each. A host that redacts producer
+ * diagnostics keeps exactly these names, because a client reads
+ * `details.secret_guard.findings[n].location` or `details.sample[n].id` by
+ * name, and still redacts every value under them. The table is frozen data
+ * and no registry: a package cannot add to it, and a name listed here is a
+ * constant, so printing it says nothing about an invocation.
  */
 export const PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  // The stored-item refusals of a field registration (GH-1846): schema_field_unreadable_items, schema_field_unchecked_items.
+  field: Object.freeze([]),
+  total: Object.freeze([]),
+  sample: Object.freeze(["id", "reason", "path", "kind"]),
+  truncated: Object.freeze([]),
   secret_guard: Object.freeze([
     "finding_count",
     "findings",

@@ -692,6 +692,9 @@ function tokenSpans(token: string, depth = 0, registering = false): CredentialSp
 /** Most passes one token is given to settle; every pass only removes text, so stopping early never reveals any. */
 const REDACTION_PASSES = 4;
 
+/** Most passes free text is given to settle ({@link redactUrlUserinfoInText}); a pass runs only while the last one changed the text. */
+const TEXT_REDACTION_PASSES = 16;
+
 /**
  * Remove every span of one token that could be URL userinfo. Any URL a parser
  * accepts has a `:` after its scheme, and userinfo always ends at an `@`, so
@@ -1220,16 +1223,23 @@ function unescapedIndexOf(text: string, character: string): number {
  * so a URL nested in another one's query is judged; otherwise the first such
  * `:`, so a `:/` inside userinfo (`ssh://ci:pa:/ss`) is that userinfo's text.
  * A one-letter scheme is a Windows drive (`C:/Temp`), never a URL, so its
- * `:` is skipped. Returns -1 when the word has none.
+ * `:` is skipped; where a URL of its own would open, the drive path opens
+ * there instead, so only a separator after it is the word's
+ * (`"C:\x/https://u:p`), never one before it in an earlier JSON member
+ * (`"/usr/bin:/bin","C:/x`). Returns -1 when the word has none.
  */
 function lastSchemeSeparator(word: string): number {
   let first = -1;
   for (let index = word.length - 2; index >= 0; index -= 1) {
     if (word[index] !== ":" || (word[index + 1] !== "/" && word[index + 1] !== "\\")) continue;
     const start = schemeStartBefore(word, index);
+    const opens = start === 0 || /[=?&#"'`(<[{,]/u.test(word[start - 1]!);
     // A one-letter scheme is a Windows drive, never the URL a word opens (GH-1847): `"C:\x/https://u:p` opens at `https:`.
-    if (index - start < 2) continue;
-    if (start === 0 || /[=?&#"'`(<[{,]/u.test(word[start - 1]!)) return index;
+    if (index - start < 2) {
+      if (opens) return first;
+      continue;
+    }
+    if (opens) return index;
     first = index;
   }
   return first;
@@ -1464,15 +1474,16 @@ export function redactUrlCredentialsInText(text: string): string {
  * userinfo for the next: a join that ends inside a word holding a later
  * URL's opening consumes that opening, and a word redacted inside a joined
  * JSON document changes what the next join reads (GH-1847). Each pass only
- * removes text, so a further pass never reveals any, and a text settles in
- * one or two.
+ * removes text, so a further pass never reveals any. Most texts settle in
+ * one or two passes, and {@link TEXT_REDACTION_PASSES} bounds the cost at a
+ * fixed number of reads of the text.
  */
 function redactUrlUserinfoInText(text: string): string {
   // The sign the token rule itself asks for, so every word it would read reaches it: a word that is a
   // document can spell its separator through escapes, at any depth.
   if (!AT_OR_ENCODED_AT.test(text) && !text.includes(JSON_UNICODE_ESCAPE)) return text;
   let current = text;
-  for (let pass = 0; pass < REDACTION_PASSES; pass += 1) {
+  for (let pass = 0; pass < TEXT_REDACTION_PASSES; pass += 1) {
     const next = redactSpacedUserinfo(current).replaceAll(/\S+/gu, redactUrlCredentialsInToken);
     if (next === current) break;
     current = next;

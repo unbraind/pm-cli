@@ -1696,10 +1696,11 @@ that are read today would no longer be read once the field is registered as
 defined. `schema_field_unchecked_items` means item files or type folders could
 not be read, so their stored values were not checked. Both carry
 `error.context.details` as `{ field, total, sample, truncated }`: `sample`
-holds at most five entries, `{ id, reason }` for an unreadable item (a reason
-is cut to 240 characters) and `{ path, kind }` with `kind` `file` or `folder`
-for an unchecked entry. `total` counts every entry, and `truncated` says that
-`sample` holds fewer. The CLI's `--json` error output carries the same `code`
+holds at most five entries, as many as fit in 2048 bytes of JSON, `{ id,
+reason }` for an unreadable item (a reason is cut to 240 characters) and
+`{ path, kind }` with `kind` `file` or `folder` for an unchecked entry.
+`total` counts every entry, and `truncated` says that `sample` holds fewer.
+The message still names the first five. The CLI's `--json` error output carries the same `code`
 and `details`, and the message text is unchanged. Releases up to 2026.12.11
 reported both refusals with the fallback code `invalid_argument_value` and no
 `details`, so a caller that supports them matches that code and exit 4 as

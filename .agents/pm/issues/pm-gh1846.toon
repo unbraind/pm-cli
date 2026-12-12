@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[5]: "area:schema","area:sdk","gh:1846",refusal-contract,structured-errors
 created_at: "2026-12-11T22:55:16.388Z"
-updated_at: "2026-12-12T00:16:13.681Z"
+updated_at: "2026-12-12T00:47:28.863Z"
 closed_at: "2026-12-12T00:16:13.582Z"
 completed_at: "2026-12-12T00:16:13.582Z"
 author: "harness:claude-code"
@@ -22,9 +22,12 @@ actual_result: "stored-item-refusals.spec.ts pins the shape and bounds and drive
 component: sdk/schema
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-23lmm5,discovered_from,"2026-12-11T22:55:16.388Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-12T00:47:28.173Z","harness:claude-code","Codex review round 1 on PR #1848 (gpt-6.3-astra, xhigh); Greptile repeated finding 3.\n1. P2, fixed. The CLI renamed the new detail key \"sample\" to [redacted] when a description such as \"Example: sample from @scope/pkg\" registered it as a spaced-userinfo fragment. 2026.12.11 registers the fragment too, but it had no detail key to rewrite. field, total, sample (with id, reason, path and kind) and truncated join the frozen PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS table, so the names stay while every value is still redacted.\n2. P2, fixed. A reason cut at 239 code units could split a surrogate pair. The host then refused the details as malformed_unicode and dropped them all. The cut now steps back over a high surrogate.\n3. P3, fixed (Codex and Greptile). Five 80-character ids with 240-character CJK reasons passed the 4096-byte ceiling, and the CLI emitted details_omitted. The sample now keeps as many leading entries as fit in 2048 bytes of compact JSON, with truncated set; the docs say so. The message still names the first five."
 learnings[1]{created_at,author,text}:
   "2026-12-12T00:15:52.447Z","harness:claude-code","A refusal without a code already has one in the contract: the CLI envelope reports the fallback (invalid_argument_value for exit 4). A typed code changes what consumers match, so run the negative control on the published CLI, read the old envelope, and name the old code in the docs for callers that support both releases."
-files[4]{path,scope,note}:
+files[5]{path,scope,note}:
+  src/core/shared/error-details.ts,project,detail contract names for the stored-item refusals
   src/sdk/generated/generated-error-code-catalog-part-2.ts,project,regenerated catalog rows
   src/sdk/schema.ts,project,assertStoredItemsReadable throws the typed refusals
   src/sdk/schema/stored-item-refusals.ts,project,typed refusals schema_field_unreadable_items and schema_field_unchecked_items with bounded details
