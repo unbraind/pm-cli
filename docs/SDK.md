@@ -1704,9 +1704,11 @@ not be read, so their stored values were not checked. Both carry
   An entry too long for the budget leaves `sample` empty; the message still
   names it.
 - A reason, and `field`, are cut to 240 characters (JSON units). URL userinfo
-  is removed before the cut, so a cut never keeps part of a password, and a
-  word the cut splits is dropped when it holds `@`, `%` or `\`. The cut does
-  not depend on the invocation, so the SDK and the CLI keep the same entries.
+  is removed before the cut, so a cut never keeps part of a password. Then the
+  URL rule decides where the cut ends: words leave its end until the rule keeps
+  the sample unchanged, so the CLI never reads a cut, or a whole JSON word the
+  ellipsis touches, as a credential. The cut does not depend on the
+  invocation, so the SDK and the CLI keep the same entries.
   The key is in `details.field` only, never a top-level `field`, which reads
   as a flag. A lone surrogate in any sampled text, ids and paths included,
   becomes U+FFFD; ids and paths are never cut.
@@ -1714,7 +1716,8 @@ not be read, so their stored values were not checked. Both carry
 The message is unchanged and still names the first five as they are, and
 `required` and the first next step name the same five, each cut to 240
 characters, and count the rest. The CLI's `--json` error output
-carries the same `code` and `details`, under a fixed title, and infers no
+carries the same `code` and `details`, under a fixed title that it keeps even
+where an argument repeats it, and infers no
 missing or rejected flag from these messages, since a flag spelled there
 belongs to a stored value or a definition (`STORED_ITEM_REFUSAL_CODES`). Where the CLI removes an invocation's
 URL credentials from the output, each removed run becomes `[redacted]`, so a

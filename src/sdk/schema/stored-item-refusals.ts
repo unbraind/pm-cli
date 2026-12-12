@@ -59,9 +59,7 @@ function jsonBodyLength(text: string): number {
  * that marks it, and no later reader would recognize the rest as a credential.
  */
 function sampledText(text: string): string {
-  // The URL rule alone, without the invocation's registered secrets: the SDK and the CLI then cut and sample the
-  // same text, and the CLI removes the invocation's secrets from its own copy afterwards.
-  const wellFormed = wellFormedText(runWithUrlCredentialInvocation([], () => redactUrlCredentialsInText(text)));
+  const wellFormed = wellFormedText(urlRuleAlone(text));
   if (jsonBodyLength(wellFormed) <= MAX_SAMPLED_TEXT_LENGTH) return wellFormed;
   let cut = "";
   let length = 1; // the ellipsis
@@ -70,12 +68,24 @@ function sampledText(text: string): string {
     if (length > MAX_SAMPLED_TEXT_LENGTH) break;
     cut += point;
   }
-  // A word cut short can read as a URL credential the whole word was not (`{"pkg":"@org/pa`), so one that
-  // holds an at sign or an escape is dropped; the message keeps it whole.
-  const splitsWord = /\S/u.test(wellFormed.charAt(cut.length));
-  const partial = splitsWord ? (/\S+$/u.exec(cut)?.[0] ?? "") : "";
-  if (/[@%\\]/u.test(partial)) cut = cut.slice(0, cut.length - partial.length);
-  return `${cut}…`;
+  // The CLI reads the sample with the URL rule again, and a cut can end in what it reads as a credential the
+  // whole text was not (`{"pkg":"@org/pa`, or a whole JSON word the ellipsis breaks). The rule itself decides:
+  // words leave the end until it keeps the sample as it is. The message keeps the text whole.
+  let sample = `${cut}…`;
+  while (cut !== "" && urlRuleAlone(sample) !== sample) {
+    cut = cut.replace(/\S*\s*$/u, "");
+    sample = `${cut}…`;
+  }
+  return sample;
+}
+
+/**
+ * The URL rule without the invocation's registered secrets: the SDK and the CLI
+ * then cut and sample the same text, and the CLI removes the invocation's
+ * secrets from its own copy afterwards.
+ */
+function urlRuleAlone(text: string): string {
+  return runWithUrlCredentialInvocation([], () => redactUrlCredentialsInText(text));
 }
 
 /**

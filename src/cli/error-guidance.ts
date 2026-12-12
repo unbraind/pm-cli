@@ -40,7 +40,7 @@ import {
   resolvePmCommandAlias,
   resolvePmCommandOperation,
 } from "../sdk/cli-contracts/command-aliases.js";
-import { redactGuidanceCredentials } from "./runtime/refusal-credential-redaction.js";
+import { FIXED_REFUSAL_TITLES, redactGuidanceCredentials } from "./runtime/refusal-credential-redaction.js";
 import { resolveInvocationCommandPath } from "./runtime/invocation-command-path.js";
 import { scanOptionTokens } from "./runtime/projection-retry.js";
 import { resolveSubcommandFlagContractsForCommand } from "../sdk/cli-contracts/flag-contracts.js";
@@ -1499,17 +1499,6 @@ function resolveErrorContextFlag(context: PmCliErrorContext, recovery: PmCliErro
  * A generic classification title describes the message-text heuristic, not
  * the producer's typed condition; the message's first line names the latter.
  */
-/**
- * Titles of typed refusals whose message is no good title: it holds evidence
- * names, or stored values and definitions that a cut could turn into what reads
- * as a URL credential (GH-1846).
- */
-const FIXED_REFUSAL_TITLES: ReadonlyMap<string, string> = new Map([
-  ["close_validation_missing_fields", "Close is missing required evidence"],
-  ["schema_field_unreadable_items", "Field registration would leave stored items unreadable"],
-  ["schema_field_unchecked_items", "Field registration could not check every stored item"],
-]);
-
 function resolveTypedRefusalTitle(
   guidance: GuidanceMessage,
   code: string,

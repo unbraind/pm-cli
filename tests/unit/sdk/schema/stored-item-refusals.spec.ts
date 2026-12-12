@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
 import { PmClient } from "../../../../src/sdk/index.js";
 import { refuseUncheckedStoredItems, refuseUnreadableStoredItems } from "../../../../src/sdk/schema/stored-item-refusals.js";
-import { runWithUrlCredentialInvocation } from "../../../../src/core/shared/url-credentials.js";
+import { redactUrlCredentialsInText, runWithUrlCredentialInvocation } from "../../../../src/core/shared/url-credentials.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 /** The error a refusal throws. */
@@ -149,6 +149,14 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     const outside = thrown(() => refuseUnreadableStoredItems("reviews", failures)).context.details;
     const inside = runWithUrlCredentialInvocation(["Example: sample from @scope/pkg"], () => thrown(() => refuseUnreadableStoredItems("reviews", failures)).context.details);
     expect(inside).toEqual(outside);
+    // The URL rule decides where a cut sample ends: it keeps every sample as it is, wherever the cut falls in a
+    // JSON word, a whole one the ellipsis touches included (Codex review round 12).
+    for (let length = 180; length <= 240; length += 1) {
+      for (const tail of [' {"pkg":"@org/package-name"} and more', " version@1.2.3 and more"]) {
+        const reason = (thrown(() => refuseUnreadableStoredItems("mode", [{ path: "tasks/pm-1.toon", reason: `${"A".repeat(length)}${tail}${"z".repeat(40)}` }])).context.details as { sample: Array<{ reason: string }> }).sample[0]!.reason;
+        expect(runWithUrlCredentialInvocation([], () => redactUrlCredentialsInText(reason))).toBe(reason);
+      }
+    }
     // A cut that ends on a blank keeps every whole word before it.
     const blankCut = (thrown(() => refuseUnreadableStoredItems("mode", [{ path: "tasks/pm-1.toon", reason: `${"A".repeat(238)} ${"B".repeat(50)}` }])).context.details as { sample: Array<{ reason: string }> }).sample[0]!.reason;
     expect(blankCut).toBe(`${"A".repeat(238)} …`);

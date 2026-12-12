@@ -74,8 +74,11 @@ interface RedactionPass {
    */
   copies: Map<object, RedactedCopy[]>;
   changed: boolean;
-  /** This module's own credential steps for the guidance being redacted, left intact and never repeated. */
-  ownSteps: ReadonlySet<string>;
+  /**
+   * Host constants of the guidance being redacted, left intact: this module's
+   * own credential steps, never repeated, and the code's fixed title.
+   */
+  ownTexts: ReadonlySet<string>;
   /** The contract members of the guidance's `details`, for its code ({@link rootContractFor}). */
   root: RootContract;
 }
@@ -214,7 +217,7 @@ function isVerbatimSchemaEntry(position: Position, key: string, entry: unknown):
 
 function redactValue(value: unknown, pass: RedactionPass, tokenField: boolean, position: Position, contract?: DetailContract): unknown {
   // The credential steps are this module's own text; redacting them again would garble and duplicate them.
-  if (typeof value === "string") return pass.ownSteps.has(value) ? value : redactString(value, pass, tokenField);
+  if (typeof value === "string") return pass.ownTexts.has(value) ? value : redactString(value, pass, tokenField);
   if (typeof value !== "object" || value === null) return value;
   return redactObject(value, pass, { tokenField, position, contract });
 }
@@ -251,6 +254,18 @@ function redactMembers(value: object, copy: Record<string, unknown>, pass: Redac
 type RecoveryShape = { suggested_retry?: string; suggested_retry_args?: string[] };
 
 /**
+ * Titles of typed refusals whose message is no good title: it holds evidence
+ * names, or stored values and definitions that a cut could turn into what reads
+ * as a URL credential (GH-1846). Each is a constant, so it says nothing about
+ * a secret and is kept even where an argument repeats it.
+ */
+export const FIXED_REFUSAL_TITLES: ReadonlyMap<string, string> = new Map([
+  ["close_validation_missing_fields", "Close is missing required evidence"],
+  ["schema_field_unreadable_items", "Field registration would leave stored items unreadable"],
+  ["schema_field_unchecked_items", "Field registration could not check every stored item"],
+]);
+
+/**
  * Redact one refusal's guidance before it becomes a JSON envelope or text,
  * so the diagnostic budget and output accounting measure what is delivered.
  * When anything was removed or the invocation carried credentials, the
@@ -265,7 +280,9 @@ export function redactGuidanceCredentials<
   const rejected = guidance.urlCredentialsRejected;
   const leadingStep = rejected === undefined ? RESTORE_CREDENTIALS_STEP : rejectedCredentialsStep(rejected.source);
   const ownSteps = new Set([RESTORE_CREDENTIALS_STEP, leadingStep]);
-  const pass: RedactionPass = { copies: new Map(), changed: false, ownSteps, root: rootContractFor(guidance.code) };
+  const fixedTitle = FIXED_REFUSAL_TITLES.get(guidance.code ?? "");
+  const ownTexts = new Set(fixedTitle === undefined ? ownSteps : [...ownSteps, fixedTitle]);
+  const pass: RedactionPass = { copies: new Map(), changed: false, ownTexts, root: rootContractFor(guidance.code) };
   const safe = redactValue(guidance, pass, false, "schema") as T;
   if (!pass.changed && !invocationCarriesUrlCredentials()) return guidance;
   if (safe.recovery) safe.recovery = { ...safe.recovery, suggested_retry: undefined, suggested_retry_args: undefined };

@@ -3,6 +3,7 @@ import { runWithUrlCredentialInvocation } from "../../../../src/core/shared/url-
 import { PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE, PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE } from "../../../../src/sdk/errors.js";
 import { formatPmCliErrorForDisplay, formatPmCliErrorForJson } from "../../../../src/cli/error-guidance.js";
 import {
+  FIXED_REFUSAL_TITLES,
   RESTORE_CREDENTIALS_STEP,
   rejectedCredentialsStep,
   redactGuidanceCredentials,
@@ -232,6 +233,14 @@ describe("refusal credential redaction (pm-nhauur)", () => {
       for (const code of ["schema_field_unreadable_items", "invalid_argument_value"]) {
         expect(JSON.stringify(redactGuidanceCredentials({ code, details }).details.sample)).not.toContain("folder");
       }
+    });
+  });
+
+  it("keeps a code's fixed title where an argument repeats it, and only under that code (Codex review round 12 on PR #1848)", () => {
+    const title = FIXED_REFUSAL_TITLES.get("schema_field_unchecked_items")!;
+    runWithUrlCredentialInvocation([`Example: ${title} @scope/pkg`], () => {
+      expect(redactGuidanceCredentials({ code: "schema_field_unchecked_items", title }).title).toBe(title);
+      expect(redactGuidanceCredentials({ code: "command_failed", title }).title).not.toContain("stored item");
     });
   });
 
