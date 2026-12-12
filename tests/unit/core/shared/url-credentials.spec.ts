@@ -1605,6 +1605,8 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
     expect(redactUrlCredentialsInText('{"note":"See https://example.org","files":"[Docs]/@pkg"} README logo@2x.png')).toBe(
       '{"note":"See https://[redacted]@pkg"} README logo@2x.png',
     );
+    // An argument that spells the placeholder still registers its whole unread span, never a short fragment.
+    expect(runWithUrlCredentialInvocation(['["[redacted] Build: 5 @ 10"]'], () => redactUrlCredentialsInText("Found 5 files."))).toBe("Found 5 files.");
     // A placeholder an earlier step wrote opens no nested document, so the text after it is read as any other.
     expect(runWithUrlCredentialInvocation(["Note: ΚΟΣΜΟΣ @design"], () => redactUrlCredentialsInText('["ΚΟΣΜΟΣapp/assets/logo@2x.png"]'))).toBe(
       '["[redacted]app/assets/logo@2x.png"]',

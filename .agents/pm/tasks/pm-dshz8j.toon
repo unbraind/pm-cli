@@ -6,7 +6,7 @@ status: open
 priority: 3
 tags[4]: "area:sdk",idempotence,performance,redaction
 created_at: "2026-12-12T04:42:11.334Z"
-updated_at: "2026-12-12T04:46:19.547Z"
+updated_at: "2026-12-12T08:51:26.278Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "redaction of text with a registered secret that spells part of the placeholder reaches a fixed point in one call, in time linear in the text (a 100k-character chain within a fixed time budget in a test); the seeded differential still reports 0 genuine reveals and 0 non-idempotent results, and SETTLE_ROUNDS is gone or documented as a worklist bound"
@@ -17,4 +17,6 @@ expected_result: "One call to redactUrlCredentialsInText reaches the fixed point
 actual_result: "Each call stops after SETTLE_ROUNDS (4) rounds. A 20000-hyphen chain beside a secret spelling -[redaction] loses only a few hyphens per call, and each later call removes a few more."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1847,discovered_from,"2026-12-12T04:42:11.334Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-12T08:51:26.278Z","harness:claude-code","From Codex round 19 on PR #1848 (pm-gh1847): a second chain shape for this item. Free-text URL passes (TEXT_REDACTION_PASSES, 16) settle a backward-propagating spaced-userinfo chain one link per pass: 'ref:https://server ' repeated 17 times, then 'by:@team', leaves 'ref:https://server ref:[redacted]@team' after one call, and a second call removes the rest. 2026.12.11 shows the same with an empty argv. Settling it in linear time needs the spaced join to revisit earlier openings within one pass (a bounded worklist), the same goal as the fragment chain here."
 body: ""
