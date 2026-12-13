@@ -1,0 +1,39 @@
+id: pm-726s6i
+title: "pm-changelog 2026.12.12 drops 686 published entries from CHANGELOG.md: each released section is copied from its own tag, losing corrections later tags published (upstream pm-changelog#472)"
+description: "Greptile on PR 1848 found that the regenerated CHANGELOG.md drops published entries, for example pm-wv47pf and pm-r8yytk from 2026.9.3, which then appear nowhere in the file. Root cause, verified against main's own tracker: pm-changelog 2026.12.11 reproduces main's committed file byte for byte (3026 item links), while 2026.12.12 gives 2354. Its fix for pm-changelog#451 (#453) made planTaggedReleases tagged-first, so each released section is copied from its own release tag's file. Corrections that later tags published are lost: items moved into an older section by a later regeneration end up in no section, and whole old sections (2026.5.1 with 387 items, 2026.5.2, 2026.5.3, 2026.3.12) revert to tag-time prose. Per the maintainer rule, the fix lands upstream (unbraind/pm-changelog issue 472, PR 473: read released bytes from the newest release tag that holds the section). This repo only regenerates with the fixed release. Our 2026-12-12 regeneration (commit 33cbc2daa) already carried the drop on the PR 1848 branch, and main is unaffected."
+type: Issue
+status: closed
+priority: 1
+tags[4]: changelog,pm-changelog,release,upstream
+created_at: "2026-12-13T03:59:49.260Z"
+updated_at: "2026-12-13T12:18:19.795Z"
+closed_at: "2026-12-13T12:17:52.102Z"
+completed_at: "2026-12-13T12:17:52.102Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "The latest pm-changelog regenerates main's CHANGELOG.md with every item link of the committed file present; PR 1848's CHANGELOG.md is regenerated with that release and changelog:pm:check passes in CI"
+parent: pm-u9d0
+risk: medium
+confidence: high
+severity: high
+resolution: "The upstream generator now reads each released section's bytes from the newest release tag that holds it, through refs/tags, so corrections that later tags published survive regeneration. pm-cli main regenerates byte-identical with the published 2026.12.13 dist (3026 of 3026 links, --check exit 0). PR 1848's regenerated CHANGELOG.md keeps all 3026 of main's links and adds the 3 items closed on the branch (pm-gh1846, pm-gh1847, pm-p1ohqh); changelog:pm:check exits 0 locally. Contrived ranking edge cases from the last Codex round are deferred upstream to pm-changelog#482; restoring changelogs that fleet packages already published in shortened form is pm-changelog#476 (PR #483, ships in 12.14)."
+expected_result: The latest pm-changelog regenerates main's CHANGELOG.md with every committed item link present
+actual_result: 2026.12.13 regenerates 3026 of 3026 links byte-identical; the branch keeps all 3026 plus 3 newly closed items; check exits 0
+component: release/changelog
+dependencies[6]{id,kind,created_at,author,source_kind,author_source}:
+  pm-dqzodm,related,"2026-12-13T03:59:49.260Z","harness:claude-code","cli:create:dep",detected
+  pm-p1ohqh,related,"2026-12-13T03:59:49.260Z","harness:claude-code","cli:create:dep",detected
+  pm-r8yytk,related,"2026-12-13T03:59:49.260Z","harness:claude-code","cli:create:dep",detected
+  pm-wv47pf,related,"2026-12-13T03:59:49.260Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1846,related,"2026-12-13T12:18:19.393Z","harness:claude-code","cli:update:dep",detected
+  pm-gh1847,related,"2026-12-13T12:18:19.393Z","harness:claude-code","cli:update:dep",detected
+close_reason: "Fixed upstream: pm-changelog#472 merged as PR #473 (squash 3656917) and published in pm-changelog 2026.12.13; PR 1848's CHANGELOG.md is regenerated with it"
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-726s6i
+  gate_id: pm-changelog-released-corrections
+  negative_control: "pm-changelog test/released-rendering.test.ts adds 19 real-Git regression tests for #472 that fail on 2026.12.12 (a section corrected in a later tag regenerates from its own older tag). On pm-cli main d3ec3d6fe, 2026.12.12 regenerates 2354 of the committed 3026 item links while the published 2026.12.13 dist regenerates 3026 of 3026, byte-identical, with --check exit 0."
+  local_checks[3]: "pnpm changelog:pm","pnpm changelog:pm:check","verify-pub: published 2026.12.13 dist against a scratch worktree of origin/main"
+  hosted_checks[3]: pm-changelog test (22),pm-changelog test (26),pm-cli Changelog check
+body: ""
