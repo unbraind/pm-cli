@@ -117,6 +117,15 @@ describe("agent output contracts", () => {
     expect(project({ reason: "diagnostic_budget", path: `$.${"q".repeat(2_000)}`, byte_limit: 4096 }).details_omitted).toEqual({ reason: "diagnostic_budget", byte_limit: 4096 });
     expect(project({ reason: "byte_limit" }).details_omitted).toEqual({ reason: "byte_limit" });
     for (const malformed of [{ reason: 7 }, null, "receipt"]) expect(project(malformed)).not.toHaveProperty("details_omitted");
+    // The reason is bounded as written: 32 control characters would be 192 bytes of JSON escapes (CodeRabbit on PR #1848).
+    const escaped = project({ reason: "\u0001".repeat(32), byte_limit: 4096 }).details_omitted as { reason: string };
+    expect(Buffer.byteLength(JSON.stringify(escaped.reason)) - 2).toBeLessThanOrEqual(32);
+    expect(escaped.reason.endsWith("...")).toBe(true);
+    const bundle = projectPmDiagnosticOutput(
+      { code: "\u0001".repeat(4), required: "\u0001".repeat(4), details_omitted: { reason: "\u0001".repeat(32), byte_limit: 4096 }, detail: "z".repeat(4_000) },
+      { maxEstimatedTokens: 192, diagnosticClass: "recovery_bundle" },
+    ) as Record<string, unknown> & { diagnostic_output?: { estimated_tokens: number } };
+    expect(Buffer.byteLength(JSON.stringify((bundle.details_omitted as { reason: string }).reason)) - 2).toBeLessThanOrEqual(32);
   });
 
   it("never truncates executable retry argv during recovery compaction", () => {

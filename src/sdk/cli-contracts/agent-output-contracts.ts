@@ -399,8 +399,9 @@ function truncateDiagnosticString(value: unknown, maximum: number): unknown {
 function truncateDiagnosticUtf8Text(
   value: string,
   maximumBytes: number,
+  measure: (text: string) => number = (text) => Buffer.byteLength(text, "utf8"),
 ): string {
-  if (Buffer.byteLength(value, "utf8") <= maximumBytes) return value;
+  if (measure(value) <= maximumBytes) return value;
   const suffix = "...";
   const codePoints = Array.from(value);
   let lower = 0;
@@ -408,7 +409,7 @@ function truncateDiagnosticUtf8Text(
   while (lower < upper) {
     const middle = Math.ceil((lower + upper) / 2);
     const candidate = `${codePoints.slice(0, middle).join("")}${suffix}`;
-    if (Buffer.byteLength(candidate, "utf8") <= maximumBytes) lower = middle;
+    if (measure(candidate) <= maximumBytes) lower = middle;
     else upper = middle - 1;
   }
   return `${codePoints.slice(0, lower).join("")}${suffix}`;
@@ -448,15 +449,25 @@ const DIAGNOSTIC_COLLECTION_LIMIT_STAGES = new Set<PmDiagnosticDegradationStep>(
 const DIAGNOSTIC_RECOVERY_COMPACTION_STAGES =
   new Set<PmDiagnosticDegradationStep>(["compact_recovery", "action_only"]);
 
+/** A text's size once written as a JSON string, its escapes included and its quotes not. */
+function serializedJsonTextBytes(text: string): number {
+  return Buffer.byteLength(JSON.stringify(text), "utf8") - 2;
+}
+
 /**
  * A details receipt as the shortest renderings keep it: its reason and byte
- * limit only, so its size is bounded whatever path it named (pm-u13ml7).
+ * limit only, so its size is bounded whatever path it named (pm-u13ml7). The
+ * reason is bounded as written, since a control character takes six bytes of
+ * JSON (CodeRabbit on PR #1848).
  */
 function compactDetailsOmission(value: unknown): Record<string, unknown> | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const { reason, byte_limit: byteLimit } = value as Record<string, unknown>;
   if (typeof reason !== "string") return undefined;
-  return { reason: truncateDiagnosticUtf8Text(reason, 32), ...(typeof byteLimit === "number" ? { byte_limit: byteLimit } : {}) };
+  return {
+    reason: truncateDiagnosticUtf8Text(reason, 32, serializedJsonTextBytes),
+    ...(typeof byteLimit === "number" ? { byte_limit: byteLimit } : {}),
+  };
 }
 
 /** {@link compactDetailsOmission} as a spreadable field. */

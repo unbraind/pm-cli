@@ -1017,28 +1017,38 @@ function describeInvocation(argv: readonly string[]): InvocationCredentials {
 const DIRECT_SEARCH_SPELLINGS = 64;
 
 /**
- * Mark every occurrence of the short spellings of one length, and record
- * each as a match. A few spellings are each searched for directly, so
- * an invocation with one secret of every length costs what it always did. A
- * large group is looked up in one read of the text instead, so the cost does
- * not grow with the number of registered secrets.
+ * Visit every occurrence of the short spellings of one length. A few
+ * spellings are each searched for directly, so an invocation with one secret
+ * of every length costs what it always did. A large group is looked up in one
+ * read of the text instead, so the cost does not grow with the number of
+ * registered secrets.
  */
-function coverShortSpellings(lowered: string, covered: Uint8Array, length: number, spellings: ReadonlySet<string>, matches: number[]): void {
+function forEachShortSpelling(lowered: string, length: number, spellings: ReadonlySet<string>, visit: (start: number, end: number) => void): void {
   if (spellings.size <= DIRECT_SEARCH_SPELLINGS) {
     for (const spelling of spellings) {
-      for (let index = lowered.indexOf(spelling); index >= 0; index = lowered.indexOf(spelling, index + 1)) {
-        covered.fill(1, index, index + length);
-        matches.push(index, index + length);
-      }
+      for (let index = lowered.indexOf(spelling); index >= 0; index = lowered.indexOf(spelling, index + 1)) visit(index, index + length);
     }
     return;
   }
   for (let index = 0; index + length <= lowered.length; index += 1) {
-    if (spellings.has(lowered.slice(index, index + length))) {
-      covered.fill(1, index, index + length);
-      matches.push(index, index + length);
-    }
+    if (spellings.has(lowered.slice(index, index + length))) visit(index, index + length);
   }
+}
+
+/** Visit every registered fragment and short spelling that occurs in the lowered text, as a start and an end. */
+function forEachRegisteredMatch(lowered: string, invocation: InvocationCredentials, visit: (start: number, end: number) => void): void {
+  const width = invocation.fragmentLength;
+  for (let index = 0; index + width <= lowered.length; index += 1) {
+    if (invocation.fragments.has(lowered.slice(index, index + width))) visit(index, index + width);
+  }
+  for (const [length, spellings] of invocation.shortSpellings) forEachShortSpelling(lowered, length, spellings, visit);
+}
+
+/** How many units the mask covers. */
+function coveredCount(covered: Uint8Array): number {
+  let count = 0;
+  for (const unit of covered) count += unit;
+  return count;
 }
 
 /**
@@ -1052,17 +1062,16 @@ function coverShortSpellings(lowered: string, covered: Uint8Array, length: numbe
  * match still loses a unit, which keeps the bound of at most fragmentLength - 1
  * consecutive secret characters.
  */
-function coverWhollyKeptMatches(covered: Uint8Array, matches: readonly number[], placeholders: Uint8Array): void {
+function coverWhollyKeptMatches(lowered: string, invocation: InvocationCredentials, covered: Uint8Array, placeholders: Uint8Array): void {
   // Each match is judged against the result of both exemptions, never against a match covered again here.
+  // The matches are found again rather than kept, so a dense echo costs no memory per match (CodeRabbit on PR #1848).
   const kept = covered.slice();
-  for (let index = 0; index < matches.length; index += 2) {
-    const start = matches[index]!;
-    const end = matches[index + 1]!;
-    if (kept.subarray(start, end).includes(1)) continue;
+  forEachRegisteredMatch(lowered, invocation, (start, end) => {
+    if (kept.subarray(start, end).includes(1)) return;
     for (let unit = start; unit < end; unit += 1) {
       if (!placeholders[unit]) covered[unit] = 1;
     }
-  }
+  });
 }
 
 /** The most candidate spans a JSON reader is asked about per text, which keeps the cost linear. */
@@ -1100,14 +1109,13 @@ function bracketedSpans(text: string): Array<[number, number]> {
   return scan.spans;
 }
 
-/** Whether a JSON reader accepts the text as one value. */
+/**
+ * Whether a JSON reader accepts the text as one value, read with the same
+ * linear-time guard as a token (CodeRabbit on PR #1848): many long member
+ * names of one length would otherwise make one parse quadratic.
+ */
 function isJsonValue(text: string): boolean {
-  try {
-    JSON.parse(text);
-    return true;
-  } catch {
-    return false;
-  }
+  return parsesAsJsonDocument(text, 0);
 }
 
 /**
@@ -1218,26 +1226,21 @@ function readRegisteredFragments(text: string, invocation: InvocationCredentials
 function registeredFragmentCover(text: string, invocation: InvocationCredentials): Uint8Array | undefined {
   const lowered = lowerPreservingLength(text);
   const covered = new Uint8Array(text.length);
-  // Each match as a start and end pair, so a match the structure rule would leave whole is found again.
-  const matches: number[] = [];
-  const width = invocation.fragmentLength;
-  for (let index = 0; index + width <= lowered.length; index += 1) {
-    if (invocation.fragments.has(lowered.slice(index, index + width))) {
-      covered.fill(1, index, index + width);
-      matches.push(index, index + width);
-    }
-  }
-  for (const [length, spellings] of invocation.shortSpellings) {
-    coverShortSpellings(lowered, covered, length, spellings, matches);
-  }
-  if (matches.length === 0) return undefined;
+  let found = false;
+  forEachRegisteredMatch(lowered, invocation, (start, end) => {
+    covered.fill(1, start, end);
+    found = true;
+  });
+  if (!found) return undefined;
+  const coveredBeforeExemptions = coveredCount(covered);
   keepJsonStructure(text, covered);
   const placeholders = new Uint8Array(text.length);
   for (let at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER); at >= 0; at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER, at + 1)) {
     placeholders.fill(1, at, at + URL_CREDENTIAL_PLACEHOLDER.length);
     covered.fill(0, at, at + URL_CREDENTIAL_PLACEHOLDER.length);
   }
-  coverWhollyKeptMatches(covered, matches, placeholders);
+  // Only an exemption can leave a match whole, so a text it did not change needs no second scan.
+  if (coveredCount(covered) !== coveredBeforeExemptions) coverWhollyKeptMatches(lowered, invocation, covered, placeholders);
   // A run never ends inside a surrogate pair: its lone half would be malformed text.
   for (let index = 1; index < text.length; index += 1) {
     if (covered[index] !== covered[index - 1] && isSurrogateHalf(text.charCodeAt(index - 1), true) && isSurrogateHalf(text.charCodeAt(index), false)) {

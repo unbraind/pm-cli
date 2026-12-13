@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[5]: adversarial,assurance,redaction,secret-guard,security
 created_at: "2026-11-12T14:41:22.089Z"
-updated_at: "2026-12-11T23:21:07.970Z"
+updated_at: "2026-12-13T03:20:01.624Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "A declared adversarial corpus with a measured escape rate exists for credential_key_assignment and URL-userinfo redaction; Escaped JSON literals are judged for entropy on their decoded original value; Env-style lines with an all-caps key detect unquoted credentials holding ? : or | without re-flagging code"
@@ -25,7 +25,7 @@ dependencies[9]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1773,related,"2026-11-23T21:45:32.032Z","harness:claude-code","cli:update:dep",detected
   pm-gh1775,related,"2026-11-23T21:45:32.032Z","harness:claude-code","cli:update:dep",detected
   pm-gh1847,related,"2026-12-11T23:21:07.469Z","harness:claude-code","cli:update:dep",detected
-comments[13]:
+comments[14]:
   - created_at: "2026-11-17T00:41:32.325Z"
     author: "harness:claude-code"
     text: "Residuals for the adversarial corpus, from the pm-ycgb5g and pm-3fbj1f review loop (Codex rounds 1 to 3, 2026-11-17). (1) password_assignment follows references nested one level in an unquoted value. A literal default nested three or more levels deep (password=${A:-${B:-${C:-<literal>}}}), or a literal after such a reference, is missed in the flat and quoted-key spellings, while quoted values and elements follow any depth through expandRuntimeReferences. Closing it needs a code tokenizer in place of the declared regex value grammar. (2) An unquoted password value may hold at most four whitespace-free quoted pieces; a literal spread over more pieces is missed. That bound keeps each structured scan to a few later keys. (3) A bare $VAR is still read as literal text by password_assignment and as a reference by credential_key_assignment; pm-hw00c2 owns aligning the two.\n"
@@ -67,4 +67,7 @@ comments[13]:
   - created_at: "2026-12-11T23:21:06.489Z"
     author: "harness:claude-code"
     text: "Residual measured while fixing pm-gh1847 (differential against 2026.12.11). Both builds leak it. A credential whose at sign is written as the JSON escape u0040 leaks in free text when the JSON holds a blank. The blank splits the document into words, no word parses as a document, and an escaped separator is read only inside a document. Example: a JSON array holding https://u:secret, the escaped at sign and h.invalid/x, followed by a second string a b. No mainstream encoder escapes the at sign (JSON.stringify, Go, Python and PHP all write it literally), so this is an adversarial spelling for this item's corpus, not a default-path leak."
+  - created_at: "2026-12-13T03:20:01.623Z"
+    author: "harness:claude-code"
+    text: "CodeRabbit on PR #1848 (recorded under that PR's stopping rule, not fixed there): fragment removal splits a surrogate pair written half raw and half escaped. With alpha followed by an emoji registered, the echo 'alpha' + a raw high surrogate + the escape \\ude03 becomes '[redacted]\\ude03', which decodes to a lone low surrogate. 2026.12.12 gives the same output and no secret character survives, so it is a malformed-output defect, not a leak. Fix direction: find pair boundaries in decoded code units, then widen the cover across both halves' written offsets, keeping the raw/raw and escape/escape cases."
 body: ""

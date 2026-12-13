@@ -1686,11 +1686,15 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
 
   it("hides every credential beside drive paths and stays a fixed point, on seeded tokens", () => {
     // Drive paths, credential URLs and public words in any order and separation, bare, in a JSON document or after an option.
+    // The same exact 32-bit generator as the URL-parser oracle test: a product past 2^53 would repeat the stream (CodeRabbit on PR #1848).
     let seed = 1847;
     const random = () => {
-      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
-      return seed / 2_147_483_648;
+      seed = (seed + 0x6d_2b_79_f5) >>> 0;
+      let mixed = Math.imul(seed ^ (seed >>> 15), seed | 1);
+      mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+      return ((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296;
     };
+    const seen = new Set<string>();
     const pick = <T,>(values: readonly T[]): T => values[Math.floor(random() * values.length)]!;
     const drives = ["C:\\work\\", "c:/w/", "D:\\\\x\\\\", "e:\\a b\\"];
     const credentials = ["https://u:SECRET@h.invalid/x", "ssh://SECRET@h", "c://u:SECRET@h", "u:SECRET@h", "https:SECRET@h", "git+https://SECRET@h/x"];
@@ -1699,6 +1703,7 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
       const parts = Array.from({ length: 1 + Math.floor(random() * 3) }, () => pick([pick(drives) + pick(publics), pick(credentials), pick(publics)]));
       const token = parts.join(pick(["", " ", "\\", "/", ","]));
       const wrapped = pick([token, JSON.stringify([token]), `--p=${token}`]);
+      seen.add(wrapped);
       const redacted = redactUrlCredentialsInToken(wrapped);
       expect(redactUrlCredentialsInToken(redacted), wrapped).toBe(redacted);
       if (wrapped.includes("SECRET")) {
@@ -1706,5 +1711,7 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
         expect(redacted, wrapped).not.toContain("SECRET");
       }
     }
+    // A generator or fixture change that collapses the inputs fails here instead of silently testing less.
+    expect(seen.size).toBeGreaterThan(1_200);
   });
 });
