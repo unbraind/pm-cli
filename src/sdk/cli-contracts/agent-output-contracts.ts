@@ -119,13 +119,13 @@ export interface PmCompactDetailsOmission {
  * receipt comes back as written or in its compact form, so a caller narrows
  * before reading a path from it.
  */
-export type PmProjectedDiagnostic<TDiagnostic extends object> =
-  Partial<Omit<TDiagnostic, "details_omitted">> &
-    Pick<TDiagnostic, Extract<keyof TDiagnostic, "code" | "required">> & {
-      diagnostic_output?: PmDiagnosticOutputReceipt;
-    } & ("details_omitted" extends keyof TDiagnostic
-      ? { details_omitted?: TDiagnostic["details_omitted"] | PmCompactDetailsOmission }
-      : unknown);
+export type PmProjectedDiagnostic<TDiagnostic extends object> = {
+  // Homomorphic, as Partial is, so unions, index signatures and constrained generics keep every field;
+  // only the receipt's value is widened (Codex review on PR #1848).
+  [Key in keyof TDiagnostic]?: Key extends "details_omitted" ? TDiagnostic[Key] | PmCompactDetailsOmission : TDiagnostic[Key];
+} & Pick<TDiagnostic, Extract<keyof TDiagnostic, "code" | "required">> & {
+  diagnostic_output?: PmDiagnosticOutputReceipt;
+};
 
 /** Describes one command's default agent-output budget and degradation policy. */
 export interface PmCommandOutputBudgetContract {

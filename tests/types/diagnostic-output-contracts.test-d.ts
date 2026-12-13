@@ -143,3 +143,18 @@ if (projectedOmission !== undefined) {
     void omissionPath;
   }
 }
+
+// The widening keeps what Partial kept: declared fields beside an index signature, union variants, and
+// receipts read through a constrained generic (Codex review on PR #1848).
+const indexedProjection = projectPmDiagnosticOutput<{ code: string; [key: string]: unknown }>({ code: "x" });
+void indexedProjection.code?.toUpperCase();
+type VariantDiagnostic = { code: "a"; extra: string } | { code: "b" };
+const variantProjection = projectPmDiagnosticOutput<VariantDiagnostic>({ code: "a", extra: "kept" });
+if (variantProjection.code === "a") {
+  const variantExtra: string | undefined = variantProjection.extra;
+  void variantExtra;
+}
+function projectedReason<T extends { code: string; details_omitted: { reason: string } }>(diagnostic: T): string | undefined {
+  return projectPmDiagnosticOutput(diagnostic).details_omitted?.reason;
+}
+void projectedReason;
