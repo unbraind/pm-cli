@@ -663,6 +663,10 @@ function withParserSecrets(text: string, spans: CredentialSpan[]): CredentialSpa
  */
 function jsonLiteralSpans(written: string, depth: number, registering: boolean): CredentialSpan[] {
   if (!written.includes("\\")) return tokenSpans(written, depth, registering);
+  // Decoding spells an at sign or its encoding only through a unicode escape, so a literal with neither
+  // has no span and is not decoded: a long escaped log beside a credential cost a decoded copy and an
+  // offset per unit in every reading (Codex review on PR #1848).
+  if (!AT_OR_ENCODED_AT.test(written) && !written.includes(JSON_UNICODE_ESCAPE)) return [];
   const { decoded, offsets } = decodeJsonLiteral(written);
   return tokenSpans(decoded, depth, registering).map(({ start, secretStart, end, secrets }): CredentialSpan => {
     const writtenSecret = written.slice(offsets[secretStart]!, offsets[end]!);
@@ -1071,7 +1075,7 @@ function coverWhollyKeptMatches(lowered: string, invocation: InvocationCredentia
 const JSON_SPAN_ATTEMPTS = 16;
 
 /**
- * The bracketed spans of the text that pass `eligible` and that the walk in
+ * The bracketed spans of the text that pass `test` and that the walk in
  * {@link jsonDocumentSpans} can reach, each `[start, end)`, found in one pass
  * that skips brackets inside JSON strings. The walk asks about spans
  * outermost first and at most {@link JSON_SPAN_ATTEMPTS} times, and it asks
@@ -1081,17 +1085,44 @@ const JSON_SPAN_ATTEMPTS = 16;
  * however many brackets the text holds (CodeRabbit on PR #1848: a pair per
  * bracket span held 181 MiB for two million of them).
  */
-function reachableSpans(text: string, eligible: (begin: number, end: number) => boolean): Array<[number, number]> {
-  const scan: SpanScan = { openBegins: [], openOutermost: [], kept: [], outermost: 0, inString: false, eligible };
+function reachableSpans(text: string, test: SpanTest): Array<[number, number]> {
+  const scan: SpanScan = { open: new ChunkedIntStack(), candidates: 0, levels: [], kept: [], outermost: 0, inString: false, test };
   for (let index = 0; index < text.length; index += 1) index = scanSpanUnit(text, index, scan);
   return scan.kept.flatMap((root) => root.spans.map(([start, end]): [number, number] => [start, end])).sort((left, right) => left[0] - right[0]);
 }
 
+/**
+ * Which bracketed spans a caller reads as documents: `opens` judges where a
+ * span starts, when its bracket opens, and `closes` the whole span, when it
+ * closes, so in order of its end.
+ */
+interface SpanTest {
+  readonly opens: (begin: number) => boolean;
+  readonly closes: (begin: number, end: number) => boolean;
+}
+
+/** Every bracketed span. */
+const EVERY_SPAN: SpanTest = { opens: () => true, closes: () => true };
+
 /** What {@link reachableSpans} has read so far. */
 interface SpanScan {
-  /** Each open bracket's index, and how many outermost eligible spans had closed before it opened. */
-  readonly openBegins: number[];
-  readonly openOutermost: number[];
+  /**
+   * The open brackets, innermost last: a candidate's start, or minus the
+   * count of a run of brackets that can start no kept span (one `opens`
+   * refuses, or one behind {@link JSON_SPAN_ATTEMPTS} outermost spans). Only
+   * a candidate's start is kept, so unmatched brackets cost nothing each
+   * (Codex review on PR #1848: two numbers per bracket held 337 MiB for
+   * eight million of them).
+   */
+  readonly open: ChunkedIntStack;
+  /** How many candidates are open. */
+  candidates: number;
+  /**
+   * How many outermost eligible spans had closed before each open candidate
+   * opened, as the candidate count from which each value holds: the values
+   * never fall up the stack and stay below {@link JSON_SPAN_ATTEMPTS}.
+   */
+  readonly levels: Array<[from: number, before: number]>;
   /**
    * The closed outermost eligible spans with kept spans in them, each kept
    * span with how many more enclosing spans it can take before the walk
@@ -1101,7 +1132,7 @@ interface SpanScan {
   /** How many outermost eligible spans have closed. */
   outermost: number;
   inString: boolean;
-  readonly eligible: (begin: number, end: number) => boolean;
+  readonly test: SpanTest;
 }
 
 /** Read the unit at `index` into the scan; returns the index of the last unit read (an escape takes two). */
@@ -1111,28 +1142,74 @@ function scanSpanUnit(text: string, index: number, scan: SpanScan): number {
     if (char === "\\") return index + 1;
     scan.inString = char !== '"';
   } else if (char === '"') {
-    scan.inString = scan.openBegins.length > 0;
+    scan.inString = scan.open.size > 0;
   } else if (char === "{" || char === "[") {
-    scan.openBegins.push(index);
-    scan.openOutermost.push(scan.outermost);
-  } else if ((char === "}" || char === "]") && scan.openBegins.length > 0) {
-    closeSpan(scan, scan.openBegins.pop()!, index + 1, scan.openOutermost.pop()!);
+    openSpan(scan, index);
+  } else if ((char === "}" || char === "]") && scan.open.size > 0) {
+    const top = scan.open.pop();
+    // A bracket of a run closes alone, and the rest of its run stays open.
+    if (top < -1) scan.open.push(top + 1);
+    else if (top >= 0) closeCandidate(scan, top, index + 1);
   }
   return index;
 }
 
-/** Record the span `[begin, end)` that just closed, `before` outermost eligible spans having closed before it opened. */
-function closeSpan(scan: SpanScan, begin: number, end: number, before: number): void {
-  if (!scan.eligible(begin, end)) return;
+/** Open a bracket at `begin`: a candidate when a kept span can start there, else one more of a run. */
+function openSpan(scan: SpanScan, begin: number): void {
+  if (scan.outermost < JSON_SPAN_ATTEMPTS && scan.test.opens(begin)) {
+    if (scan.levels.at(-1)?.[1] !== scan.outermost) scan.levels.push([scan.candidates, scan.outermost]);
+    scan.candidates += 1;
+    scan.open.push(begin);
+  } else if (scan.open.size > 0 && scan.open.top() < 0) {
+    scan.open.push(scan.open.pop() - 1);
+  } else {
+    scan.open.push(-1);
+  }
+}
+
+/** Close the candidate that opened at `begin` with the bracket ending at `end`. */
+function closeCandidate(scan: SpanScan, begin: number, end: number): void {
+  scan.candidates -= 1;
+  const [from, before] = scan.levels.at(-1)!;
+  if (from === scan.candidates) scan.levels.pop();
+  if (!scan.test.closes(begin, end)) return;
   // Every outermost span that closed since this one opened is inside it.
   scan.outermost = before + 1;
-  const spans: Array<[number, number, number]> = before < JSON_SPAN_ATTEMPTS ? [[begin, end, JSON_SPAN_ATTEMPTS - 1 - before]] : [];
+  const spans: Array<[number, number, number]> = [[begin, end, JSON_SPAN_ATTEMPTS - 1 - before]];
   let inner = scan.kept.length;
   while (inner > 0 && scan.kept[inner - 1]!.begin >= begin) inner -= 1;
   for (const root of scan.kept.splice(inner)) {
     for (const [start, stop, slack] of root.spans) if (slack > 0) spans.push([start, stop, slack - 1]);
   }
-  if (spans.length > 0) scan.kept.push({ begin, spans });
+  scan.kept.push({ begin, spans });
+}
+
+/** How many entries each chunk of a {@link ChunkedIntStack} holds. */
+const STACK_CHUNK = 4096;
+
+/** A stack of 32-bit integers in fixed-size chunks: four bytes an entry, and it grows without copying. */
+class ChunkedIntStack {
+  private readonly chunks: Int32Array[] = [];
+  size = 0;
+
+  push(value: number): void {
+    const chunk = Math.floor(this.size / STACK_CHUNK);
+    if (chunk === this.chunks.length) this.chunks.push(new Int32Array(STACK_CHUNK));
+    this.chunks[chunk]![this.size % STACK_CHUNK] = value;
+    this.size += 1;
+  }
+
+  /** The innermost entry; the stack holds one. */
+  top(): number {
+    return this.chunks[Math.floor((this.size - 1) / STACK_CHUNK)]![(this.size - 1) % STACK_CHUNK]!;
+  }
+
+  /** Remove and return the innermost entry; the stack holds one. */
+  pop(): number {
+    const value = this.top();
+    this.size -= 1;
+    return value;
+  }
 }
 
 /**
@@ -1149,8 +1226,8 @@ function isJsonValue(text: string): boolean {
  * value, else each outermost bracketed span that is one, the outermost first.
  * `eligible` narrows the candidates before any is parsed.
  */
-function jsonDocumentSpans(text: string, eligible: (begin: number, end: number) => boolean = () => true): Array<[number, number]> {
-  if (eligible(0, text.length) && isJsonValue(text)) return [[0, text.length]];
+function jsonDocumentSpans(text: string, eligible: SpanTest = EVERY_SPAN): Array<[number, number]> {
+  if (eligible.opens(0) && eligible.closes(0, text.length) && isJsonValue(text)) return [[0, text.length]];
   // Each opening bracket starts at most one span, so ordering by start puts an outer span before those inside it.
   // Only eligible spans spend the bounded parse attempts (Codex review round 14 on PR #1848).
   const candidates = reachableSpans(text, eligible);
@@ -2122,10 +2199,12 @@ function runsAfterLead(reading: Reading, start: number, leadLength: number): Run
  * that holds a blank, with a blank or the end of the text after it, and a
  * blank, the start of the text or an inline option's `=` before it.
  */
-function spacedWordDocumentTest(text: string): (begin: number, end: number) => boolean {
+function spacedWordDocumentTest(text: string): SpanTest {
   const holdsBlank = blankWithin(text);
-  return (begin, end) =>
-    (text[begin] === "{" || text[begin] === "[") && /^\s?$/u.test(text.charAt(end)) && opensWord(text, begin) && holdsBlank(begin, end);
+  return {
+    opens: (begin) => (text[begin] === "{" || text[begin] === "[") && opensWord(text, begin),
+    closes: (begin, end) => /^\s?$/u.test(text.charAt(end)) && holdsBlank(begin, end),
+  };
 }
 
 /**

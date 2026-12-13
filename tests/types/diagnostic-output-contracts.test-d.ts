@@ -165,3 +165,12 @@ const dictionaryProjection = projectPmDiagnosticOutput<Record<string, { reason: 
 // @ts-expect-error a compact receipt may have dropped its path
 void dictionaryProjection.details_omitted?.path.toUpperCase();
 void dictionaryProjection.details_omitted?.reason.toUpperCase();
+// The same holds for a dynamic key and for a generic dictionary (Codex review on PR #1848).
+const dynamicKey: string = "details_omitted";
+// @ts-expect-error a value read by a dynamic key may be a compact receipt
+void dictionaryProjection[dynamicKey]?.path.toUpperCase();
+function genericDictionaryPath<T extends Record<string, { reason: string; path: string }>>(diagnostic: T): string | undefined {
+  // @ts-expect-error a compact receipt may have dropped its path
+  return projectPmDiagnosticOutput(diagnostic).details_omitted?.path.toUpperCase();
+}
+void genericDictionaryPath;

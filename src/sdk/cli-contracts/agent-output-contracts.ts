@@ -120,15 +120,13 @@ export interface PmCompactDetailsOmission {
  * before reading a path from it.
  */
 export type PmProjectedDiagnostic<TDiagnostic extends object> = {
-  // Homomorphic, as Partial is, so unions, index signatures and constrained generics keep every field;
-  // only the receipt's value is widened (Codex review on PR #1848).
-  [Key in keyof TDiagnostic]?: Key extends "details_omitted" ? TDiagnostic[Key] | PmCompactDetailsOmission : TDiagnostic[Key];
+  // Homomorphic, as Partial is, so unions, index signatures and constrained generics keep every field.
+  // Every key that can name the receipt is widened: the literal one, and an index signature's `string`, so a
+  // dictionary read by name, by a dynamic key or through a generic narrows too (Codex and Greptile on PR #1848).
+  [Key in keyof TDiagnostic]?: "details_omitted" extends Key ? TDiagnostic[Key] | PmCompactDetailsOmission : TDiagnostic[Key];
 } & Pick<TDiagnostic, Extract<keyof TDiagnostic, "code" | "required">> & {
   diagnostic_output?: PmDiagnosticOutputReceipt;
-} & (string extends keyof TDiagnostic
-    ? // A dictionary's keys are all `string`, so its receipt is named here to be widened too (Greptile review on PR #1848).
-      { details_omitted?: TDiagnostic[keyof TDiagnostic & string] | PmCompactDetailsOmission }
-    : unknown);
+};
 
 /** Describes one command's default agent-output budget and degradation policy. */
 export interface PmCommandOutputBudgetContract {

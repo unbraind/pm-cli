@@ -1334,23 +1334,33 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
   });
 
   it("keeps only the JSON span candidates the bounded walk can reach", () => {
+    const everySpan = { opens: () => true, closes: () => true };
     // CodeRabbit on PR #1848: a pair per bracket span held 181 MiB for two million `[x]` pairs, though none of them
     // is a spaced document and the walk asks about at most sixteen. An ineligible span is never kept.
     const pairs = `a@b ${"[x]".repeat(100_000)}`;
     expect(urlCredentialsTestOnly.reachableSpans(pairs, urlCredentialsTestOnly.spacedWordDocumentTest(pairs))).toEqual([]);
     // With every span eligible, a span behind sixteen outermost spans, or inside sixteen enclosing ones, is never
     // reached, so only the reachable ones are kept, outermost first.
-    const siblings = urlCredentialsTestOnly.reachableSpans("[x]".repeat(100_000), () => true);
+    const siblings = urlCredentialsTestOnly.reachableSpans("[x]".repeat(100_000), everySpan);
     expect(siblings).toEqual(Array.from({ length: 16 }, (_unused, index) => [index * 3, index * 3 + 3]));
-    const nested = urlCredentialsTestOnly.reachableSpans(`${"[".repeat(100_000)}${"]".repeat(100_000)}`, () => true);
+    const nested = urlCredentialsTestOnly.reachableSpans(`${"[".repeat(100_000)}${"]".repeat(100_000)}`, everySpan);
     expect(nested).toEqual(Array.from({ length: 16 }, (_unused, index) => [index, 200_000 - index]));
     // A span is kept while the enclosing spans and earlier outermost ones it needs asked about first stay under the
     // bound, so sixteen outermost spans keep fifteen children: the walk itself stops after sixteen questions.
-    const pairs16 = urlCredentialsTestOnly.reachableSpans("[[x]] ".repeat(20), () => true);
+    const pairs16 = urlCredentialsTestOnly.reachableSpans("[[x]] ".repeat(20), everySpan);
     expect(pairs16).toHaveLength(31);
     runWithUrlCredentialInvocation(["https://u:secret12@h/x"], () => {
       expect(redactUrlCredentialsInText(`${"[[x]] ".repeat(20)}secret12`)).toBe(`${"[[x]] ".repeat(20)}[redacted]`);
     });
+    // An unmatched bracket keeps nothing of its own: only a bracket where a kept span can start keeps its index, so
+    // eight million unmatched brackets no longer hold two numbers each (Codex review on PR #1848).
+    const unmatched = `a@b ${"[".repeat(1_000_000)}x]`;
+    expect(urlCredentialsTestOnly.reachableSpans(unmatched, urlCredentialsTestOnly.spacedWordDocumentTest(unmatched))).toEqual([]);
+    expect(urlCredentialsTestOnly.reachableSpans(`${"[".repeat(100_000)}x]`, everySpan)).toEqual([[99_999, 100_002]]);
+    // A run of brackets that can start no span closes one bracket at a time around a candidate.
+    expect(urlCredentialsTestOnly.reachableSpans("x[[ [ x] ] ] y", urlCredentialsTestOnly.spacedWordDocumentTest("x[[ [ x] ] ] y"))).toEqual([
+      [4, 8],
+    ]);
     // A blank anywhere in a span is found however the spans are asked about.
     const spaced = '[ "a"] x [1] {"b": 2}';
     expect(urlCredentialsTestOnly.reachableSpans(spaced, urlCredentialsTestOnly.spacedWordDocumentTest(spaced))).toEqual([
