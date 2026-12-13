@@ -531,7 +531,7 @@ function whileReading<T>(text: string, read: () => T): T {
  * other's verdict out and were each read twice).
  */
 function carryDocumentVerdict(document: string, replaced: string): void {
-  if (replaced.length >= JUDGED_TEXT_LENGTH && JSON_DOCUMENT_OPENER.test(document) && judgedEntry(document)?.valid === true) {
+  if (replaced.length >= JUDGED_TEXT_LENGTH && documentOpenerEnd(document) >= 0 && judgedEntry(document)?.valid === true) {
     rememberVerdict(replaced, true);
   }
 }
@@ -565,9 +565,9 @@ const judged: JudgedText[] = [];
  * so the token keeps its one conservative span.
  */
 function jsonStringLiterals(text: string): Iterable<Span> | undefined {
-  const opener = JSON_DOCUMENT_OPENER.exec(text);
-  if (opener === null || !parsesAsJsonDocument(text)) return undefined;
-  return literalsFrom(text, opener[0].length);
+  const opened = documentOpenerEnd(text);
+  if (opened < 0 || !parsesAsJsonDocument(text)) return undefined;
+  return literalsFrom(text, opened);
 }
 
 /**
@@ -638,8 +638,17 @@ interface CredentialSpan {
 
 /** How many JSON documents deep a string is still read as a document of its own; a deeper string keeps its one conservative span. */
 const JSON_DOCUMENT_DEPTH = 4;
-/** Text that opens a JSON object or array, whether or not it then parses as one. */
-const JSON_DOCUMENT_OPENER = /^[ \t\n\r]*[[{]/u;
+/**
+ * Where text from `from` on opens a JSON object or array, whether or not it
+ * then parses as one: the index after its bracket, or -1. Blanks are skipped
+ * unit by unit: a unicode pattern over a run of millions of blanks in a
+ * two-byte text exhausted V8's regexp stack on Node 24 (Codex review on PR
+ * #1848).
+ */
+function documentOpenerEnd(text: string, from = 0): number {
+  const at = skipJsonBlanks(text, from);
+  return text[at] === "[" || text[at] === "{" ? at + 1 : -1;
+}
 
 /** The tabs and line breaks a URL parser drops wherever they stand, a scheme's letters included. */
 const DROPPED_BY_URL_PARSERS = String.raw`[\t\n\r]*`;
@@ -886,7 +895,7 @@ function nestedStringSpans(text: string, valueStart: number, registering: boolea
   // A placeholder opens an unread document here as any bracket does: this reading cannot tell one an earlier
   // step wrote from the same text in the input, and keeping the text after either let a later join read on
   // (Codex review rounds 18 to 21 on PR #1848; the post-removal case is pm-diqpnn's).
-  if (JSON_DOCUMENT_OPENER.test(text.slice(valueStart))) return unreadDocumentSpans(text, valueStart);
+  if (documentOpenerEnd(text, valueStart) >= 0) return unreadDocumentSpans(text, valueStart);
   if (!AT_OR_ENCODED_AT.test(text)) return [];
   const spans = joinSpans([...wholeTokenSpans(text), ...authoritySpans(text)]);
   // Redaction needs where the spans lie; only the registry needs every spelling of their secrets.

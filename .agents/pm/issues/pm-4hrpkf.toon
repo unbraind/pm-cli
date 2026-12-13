@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[4]: redaction,robustness,security,url-credentials
 created_at: "2026-12-13T20:52:55.589Z"
-updated_at: "2026-12-13T20:56:42.933Z"
+updated_at: "2026-12-13T21:48:01.704Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "A text holding a word of at least 9,000,000 two-byte units, alone or beside a credential, is redacted without throwing in redactUrlCredentialsInText, redactUrlCredentialsInToken and the invocation path, with a regression test that fails on 2026.12.12; No whole-word or whole-text regular expression in the URL redaction module uses the unicode flag with a quantifier over unbounded input, enforced by a test that scans the module's patterns; A redaction rule that throws makes its caller fail closed with a typed refusal instead of passing the unredacted text on"
@@ -18,4 +18,6 @@ expected_result: "Redacting a text that holds a word of millions of two-byte uni
 actual_result: "On 2026.12.11, 2026.12.12 and the PR #1848 head, a word of 9,000,000 two-byte units throws RangeError: Maximum call stack size exceeded from the word scan; 4,000,000 units still redact."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1847,discovered_from,"2026-12-13T20:52:55.589Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-13T21:48:01.704Z","harness:claude-code","Scope note from PR #1848's CI. On Node 24, both releases and the PR head also threw on the token form of a JSON string holding nine million blanks and a two-byte character. The cause was the document-opener pattern, a unicode blank run before a bracket, applied to the decoded literal. Node 26 did not throw there.\n\nPR #1848 replaced that pattern with a code-unit blank scan, since its own regression test asserts the token form returns on every CI Node version.\n\nWhat remains here is the word scan: a non-blank unicode run throws on a word of nine million two-byte units, on Node 24 and on Node 26 alike. The other whole-text patterns of the module still need the same review.\n"
 body: ""
