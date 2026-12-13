@@ -1,12 +1,12 @@
 id: pm-4ayw5a
-title: "The calibration gate's real-entrypoint spec never settles inside a local vitest worker, while the gate itself passes in 11 seconds, so every local exact-coverage run on this host ends EXIT 3"
-description: "tests/unit/scripts/release/context-intent-calibration-gate.spec.ts 'executes the real top-level entrypoint' imports scripts/release/context-intent-calibration-gate.mjs in-process and waits for its pass line. On this maintainer host it times out at 120 s, alone or in the full suite, on the PR #1848 branch as well as on the GH-1850..1855 receipts branch, while CI shard 2/4 passes the same file on the same head. node scripts/release/context-intent-calibration-gate.mjs run directly on the same checkout passes in 11 s (9 s user CPU). Raising the limit to 600 s still times out after 16 s of CPU, so the run is stalled, not slow. A Node diagnostic report of the hung vitest fork shows an empty JavaScript stack, no worker threads, and only the 5 ms waitForCondition timer plus unreferenced async handles: the gate awaits a promise that never settles and has no pending I/O handle. Ruled out: stdin (same hang with stdin from /dev/null), telemetry export (same hang with PM_TELEMETRY_DISABLED=1), fake timers (the spec uses none), and vitest-specific env branches in src (only Sentry and telemetry opt-outs read VITEST). The consequence is that the local merge-evidence route (exact-head local coverage, pm-amy32s) cannot produce a green verdict on this host, and the unhandled process.exit from fail() also suppresses coverage-summary.json, so the coverage verdict of the whole run is lost, not just this test. Same class as pm-93hfja: a spec whose verdict depends on the host."
+title: "The calibration gate's real-entrypoint spec intermittently never settles inside a local vitest worker, while the gate itself passes in 11 seconds, so a local exact-coverage run that hits the stall loses its verdict"
+description: "tests/unit/scripts/release/context-intent-calibration-gate.spec.ts 'executes the real top-level entrypoint' imports scripts/release/context-intent-calibration-gate.mjs in-process and waits for its pass line. On this maintainer host it intermittently times out at 120 s, alone or in the full suite, on the PR #1848 branch as well as on the GH-1850..1855 receipts branch, while CI shard 2/4 passes the same file on the same head; later full runs passed it. node scripts/release/context-intent-calibration-gate.mjs run directly on the same checkout passes in 11 s (9 s user CPU). Raising the limit to 600 s still times out after 16 s of CPU, so the run is stalled, not slow. A Node diagnostic report of the hung vitest fork shows an empty JavaScript stack, no worker threads, and only the 5 ms waitForCondition timer plus unreferenced async handles: the gate awaits a promise that never settles and has no pending I/O handle. Ruled out: stdin (same hang with stdin from /dev/null), telemetry export (same hang with PM_TELEMETRY_DISABLED=1), fake timers (the spec uses none), and vitest-specific env branches in src (only Sentry and telemetry opt-outs read VITEST). The consequence: when it stalls, the local merge-evidence route (exact-head local coverage, pm-amy32s) gets no green verdict from that run. Vitest writes no coverage-summary.json when any test fails, so the coverage verdict of the whole run is lost, not just this test's; --coverage.reportOnFailure=true keeps the summary. Same class as pm-93hfja: a spec whose verdict depends on the host."
 type: Issue
 status: open
 priority: 2
 tags[4]: coverage,hermeticity,local-hosted-parity,testing
 created_at: "2026-12-13T05:40:02.657Z"
-updated_at: "2026-12-13T06:07:35.953Z"
+updated_at: "2026-12-13T14:25:01.276Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "The real-entrypoint spec passes in a local vitest worker on a host where the direct gate passes, or the spec runs the gate as a child process with a bounded wait and reports the child's stderr; A gate failure inside the spec fails that test without an unhandled process.exit, so coverage-summary.json is still written; The root cause of the in-process stall is named in the resolution"
@@ -14,7 +14,7 @@ parent: pm-u9d0
 risk: medium
 confidence: 60
 expected_result: Local exact coverage on a healthy host reaches the same verdict as CI for this file
-actual_result: The spec times out at 120 s locally on every run; the coverage run exits 3 without a summary
+actual_result: The spec intermittently times out at 120 s locally; a run that hits the stall ends without a coverage summary unless --coverage.reportOnFailure=true is passed
 dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-93hfja,related,"2026-12-13T05:40:02.657Z","harness:claude-code","cli:create:dep",detected
   pm-amy32s,related,"2026-12-13T05:40:02.657Z","harness:claude-code","cli:create:dep",detected

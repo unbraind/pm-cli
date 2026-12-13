@@ -1781,20 +1781,22 @@ function readSpacedUserinfo(text: string): Reading {
   return builder.build();
 }
 
-/** Each joined URL span whose userinfo holds blanks, from the word that opens it to its end. */
-function spacedUserinfoSegments(text: string): Array<[number, number]> {
-  const segments: Array<[number, number]> = [];
-  if (!/:[/\\]/u.test(text)) return segments;
+/**
+ * Each joined URL span whose userinfo holds blanks, from the word that opens
+ * it to its end, in order. The spans are yielded as they are found, so a text
+ * of many joins holds no list of them (CodeRabbit on PR #1848).
+ */
+function* spacedUserinfoSegments(text: string): Generator<[number, number]> {
+  if (!/:[/\\]/u.test(text)) return;
   const word = /\S+/gu;
   for (let match = word.exec(text); match !== null; match = word.exec(text)) {
     const opened = openingAt(text, match[0], match.index + match[0].length);
     if (opened === undefined) continue;
     const end = opened.final ? opened.seed : spacedUserinfoEnd(text, opened.from, opened.opening, opened.seed);
     if (end === -1) continue;
-    segments.push([match.index, end]);
     word.lastIndex = end;
+    yield [match.index, end];
   }
-  return segments;
 }
 
 /** Whether a word starts a URL: its text up to its first scheme separator is a scheme, optionally after one opening quote or bracket. */
