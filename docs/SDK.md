@@ -4411,8 +4411,14 @@ token given by
 itself is unchanged, as before. A secret written with a JSON escape is registered
 as it decodes and as it is written. Identity values keep the whole-value
 rule. The text rule judges whitespace-delimited
-words, so a JSON value inside a rendered command line is still read word by
-word. It first joins a URL whose authority opens with a `user:` prefix, or
+words. A JSON object or array that holds a blank and stands as a word of its
+own, or follows an inline option's `=`
+(`--gate-evidence={"msg":"two words","pkg":"@org/pkg"}`), may instead be read
+in one of three other ways: as one token, which reads each string whole; as
+each string's words after their JSON lead; or as each string's words read as
+nested strings. The reading that keeps the most text is used, but only among
+readings that keep every unit the word-by-word reading keeps. Where no such
+reading exists, the document is read word by word, byte for byte as before. It first joins a URL whose authority opens with a `user:` prefix, or
 with a single-label username, across whitespace through the word that holds
 its last `@` or `%40`
 ([pm-gh1773](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1773.toon);

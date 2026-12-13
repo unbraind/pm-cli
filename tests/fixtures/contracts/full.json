@@ -28096,7 +28096,7 @@
       "sources": [
         "sdk/schema/stored-item-refusals.ts"
       ],
-      "stability": "provisional"
+      "stability": "stable"
     },
     {
       "aliases": [],
@@ -28113,7 +28113,7 @@
       "sources": [
         "sdk/schema/stored-item-refusals.ts"
       ],
-      "stability": "provisional"
+      "stability": "stable"
     },
     {
       "aliases": [],

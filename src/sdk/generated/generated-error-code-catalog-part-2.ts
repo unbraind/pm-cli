@@ -502,11 +502,13 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
   {
     code: "schema_field_unchecked_items",
     exit_code: 4,
+    stable: true,
     sources: ["sdk/schema/stored-item-refusals.ts"],
   },
   {
     code: "schema_field_unreadable_items",
     exit_code: 4,
+    stable: true,
     sources: ["sdk/schema/stored-item-refusals.ts"],
   },
   {
