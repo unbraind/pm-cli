@@ -303,27 +303,48 @@ function* literalsFrom(text: string, from: number): Generator<Span> {
   }
 }
 
-/** A valid JSON string literal's text as decoded, with the written index of each decoded code unit and, last, of the literal's end. */
-function decodeJsonLiteral(written: string): { decoded: string; offsets: number[] } {
-  let decoded = "";
-  const offsets: number[] = [];
-  let index = 0;
-  while (index < written.length) {
-    offsets.push(index);
-    const escape = written[index] === "\\" ? written[index + 1]! : undefined;
-    if (escape === undefined) {
-      decoded += written[index];
-      index += 1;
-    } else if (escape === "u") {
-      decoded += String.fromCharCode(Number.parseInt(written.slice(index + 2, index + 6), 16));
-      index += 6;
-    } else {
-      decoded += JSON_CONTROL_ESCAPES[escape] ?? escape;
-      index += 2;
-    }
+/**
+ * A valid JSON string literal's text as decoded, and the written index of a
+ * decoded unit or of the decoded text's end. The text between escapes is
+ * copied whole and an offset is kept for each escape only, so a long literal
+ * with few escapes costs one copy (Codex review on PR #1848: a 2 MiB log with
+ * one escape held 487 MiB when each unit was appended and kept an offset).
+ */
+function decodeJsonLiteral(written: string): { decoded: string; offsetOf: (unit: number) => number } {
+  const parts: string[] = [];
+  // For each escape: its one decoded unit's index, and where it starts and ends as written.
+  const decodedAt: number[] = [];
+  const writtenAt: number[] = [];
+  const writtenEnd: number[] = [];
+  let decodedLength = 0;
+  let copied = 0;
+  for (let index = written.indexOf("\\"); index >= 0; index = written.indexOf("\\", copied)) {
+    parts.push(written.slice(copied, index));
+    decodedLength += index - copied;
+    const escape = written[index + 1]!;
+    const end = index + (escape === "u" ? 6 : 2);
+    parts.push(escape === "u" ? String.fromCharCode(Number.parseInt(written.slice(index + 2, end), 16)) : (JSON_CONTROL_ESCAPES[escape] ?? escape));
+    decodedAt.push(decodedLength);
+    writtenAt.push(index);
+    writtenEnd.push(end);
+    decodedLength += 1;
+    copied = end;
   }
-  offsets.push(written.length);
-  return { decoded, offsets };
+  parts.push(written.slice(copied));
+  const offsetOf = (unit: number): number => {
+    // The number of escapes whose decoded unit lies at or before this one.
+    let low = 0;
+    let high = decodedAt.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (decodedAt[middle]! <= unit) low = middle + 1;
+      else high = middle;
+    }
+    if (low === 0) return unit;
+    const last = low - 1;
+    return decodedAt[last] === unit ? writtenAt[last]! : writtenEnd[last]! + (unit - decodedAt[last]! - 1);
+  };
+  return { decoded: parts.join(""), offsetOf };
 }
 
 /**
@@ -675,13 +696,13 @@ function jsonLiteralSpans(written: string, depth: number, registering: boolean):
   // offset per unit in every reading (Codex review on PR #1848). An escape at any depth is a `\u` and four
   // hex digits as written here, so a Windows path's `\\users` is no escape.
   if (!AT_OR_ENCODED_AT.test(written) && !JSON_UNICODE_ESCAPE_SPELLING.test(written)) return [];
-  const { decoded, offsets } = decodeJsonLiteral(written);
+  const { decoded, offsetOf } = decodeJsonLiteral(written);
   return tokenSpans(decoded, depth, registering).map(({ start, secretStart, end, secrets }): CredentialSpan => {
-    const writtenSecret = written.slice(offsets[secretStart]!, offsets[end]!);
+    const writtenSecret = written.slice(offsetOf(secretStart), offsetOf(end));
     return {
-      start: offsets[start]!,
-      secretStart: offsets[secretStart]!,
-      end: offsets[end]!,
+      start: offsetOf(start),
+      secretStart: offsetOf(secretStart),
+      end: offsetOf(end),
       secrets: secrets.includes(writtenSecret) ? secrets : [...secrets, writtenSecret],
     };
   });
@@ -709,15 +730,17 @@ function jsonLiteralSpans(written: string, depth: number, registering: boolean):
 const JSON_UNICODE_ESCAPE = "\\u";
 
 /**
- * Whether the text holds an at sign, an encoded at sign or the start of a
- * unicode escape in `[start, end)`, for the string literals of a JSON text,
- * asked about in order: one forward scan finds each next mark, so a document
- * of many strings is read once and no string is copied to be tested. A
- * literal ends at a quote, which no mark holds, so a mark found inside it
- * lies wholly inside.
+ * Whether the text holds an at sign, an encoded at sign or a unicode escape
+ * spelling (as {@link JSON_UNICODE_ESCAPE_SPELLING}) in `[start, end)`, for
+ * the string literals of a JSON text, asked about in order: one forward scan
+ * finds each next mark, so a document of many strings is read once and no
+ * string is copied to be tested. A literal ends at a quote, which no mark
+ * holds, so a mark found inside it lies wholly inside, and a literal without
+ * one is never decoded (Codex review on PR #1848: half a million `\\users`
+ * members were each cut out and rebuilt).
  */
 function markWithin(text: string): (start: number, end: number) => boolean {
-  const marks = /@|%\^?40|\\u/giu;
+  const marks = /@|%\^?40|\\u[\dA-Fa-f]{4}/giu;
   // The first mark at or after the last start asked about: -1 for none, -2 before the first question.
   let mark = -2;
   return (start, end) => {
@@ -1889,8 +1912,9 @@ function documentPass(text: string): { text: string; admitted: boolean } {
   if (!AT_OR_ENCODED_AT.test(text) && !text.includes(JSON_UNICODE_ESCAPE)) return { text, admitted: false };
   // A spaced document needs a blank and a brace or bracket in the text itself: passes never add a blank or
   // a brace, and a placeholder's bracket never opens a JSON value. A text without one is read word by word.
-  if (spacedDocumentSpans(text).length === 0) return { text: settleWords(text), admitted: false };
-  return settleDocuments(text);
+  const spans = spacedDocumentSpans(text);
+  if (spans.length === 0) return { text: settleWords(text), admitted: false };
+  return settleDocuments(text, spans);
 }
 
 /**
@@ -1951,11 +1975,11 @@ function readWords(text: string, readDocuments: boolean): Reading {
 }
 
 /** {@link readWords} with documents read, as text only, and whether any document took a reading other than the word reading. */
-function redactWords(text: string): { text: string; admitted: boolean } {
+function redactWords(text: string, spans = spacedDocumentSpans(text)): { text: string; admitted: boolean } {
   let redacted = "";
   let admitted = false;
   let cursor = 0;
-  for (const [begin, end] of spacedDocumentSpans(text)) {
+  for (const [begin, end] of spans) {
     const chosen = chooseSpacedReading(text.slice(begin, end));
     redacted += redactPlainWords(text.slice(cursor, begin)) + chosen.reading.text;
     admitted ||= chosen.admitted;
@@ -2098,30 +2122,50 @@ function composeReadings(first: Reading, second: Reading): Reading {
     position += length;
   }
   const runs: Run[] = [];
+  let cursor = 0;
   for (const [length, source] of runsOf(second)) {
     if (source < 0) {
       appendRun(runs, length, -1);
       continue;
     }
-    let low = 0;
-    let high = starts.length - 1;
-    while (low < high) {
-      const middle = (low + high + 1) >> 1;
-      if (starts[middle]! <= source) low = middle;
-      else high = middle - 1;
-    }
     let at = source;
     let remaining = length;
-    for (let index = low; remaining > 0; index += 1) {
+    for (let index = runHolding(starts, source, cursor); remaining > 0; index += 1) {
       const [runLength, runSource] = firstRuns[index]!;
       const within = at - starts[index]!;
       const take = Math.min(remaining, runLength - within);
       appendRun(runs, take, runSource < 0 ? -1 : runSource + within);
       at += take;
       remaining -= take;
+      cursor = index;
     }
   }
   return { text: second.text, runs };
+}
+
+/**
+ * The index of the run whose start is the last at or before `source`, among
+ * run starts that rise from 0. The search gallops forward from `from`, or
+ * from the first run where the source lies before that run's start, so the
+ * sources of a reading, which mostly rise, cost linear time in all (Codex
+ * review on PR #1848: a fresh binary search per run made composition
+ * n log n).
+ */
+function runHolding(starts: readonly number[], source: number, from: number): number {
+  let low = starts[from]! <= source ? from : 0;
+  let step = 1;
+  while (low + step < starts.length && starts[low + step]! <= source) {
+    low += step;
+    step *= 2;
+  }
+  // Every start past `low + step - 1` lies after the source.
+  let high = Math.min(low + step, starts.length) - 1;
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if (starts[middle]! <= source) low = middle;
+    else high = middle - 1;
+  }
+  return low;
 }
 
 /** The token rule over one token ({@link redactUrlCredentialsInToken} gives the same text), with its runs. */
@@ -2334,11 +2378,15 @@ function redactUrlUserinfoInText(text: string): string {
 }
 
 /** The URL userinfo rules applied until the text settles, spaced documents read as {@link redactWords} reads them, and whether any took another reading. */
-function settleDocuments(text: string): { text: string; admitted: boolean } {
+function settleDocuments(text: string, spans: Array<[number, number]>): { text: string; admitted: boolean } {
   let current = text;
   let admitted = false;
   for (let pass = 0; pass < TEXT_REDACTION_PASSES; pass += 1) {
-    const next = redactWords(redactSpacedUserinfo(current));
+    const joined = redactSpacedUserinfo(current);
+    // The first pass reads the caller's text again where no join changed it, so it takes the spaced documents
+    // the caller found there instead of parsing each again (Codex review on PR #1848: a million members
+    // parsed twice peaked at 234 MiB against the releases' 93 MiB).
+    const next = redactWords(joined, joined === text ? spans : spacedDocumentSpans(joined));
     admitted ||= next.admitted;
     if (next.text === current) break;
     current = next.text;
@@ -2380,4 +2428,4 @@ function removeCurrentFragments(text: string): string {
 }
 
 /** Test-only access to the position-keeping escape neutralization (GH-1774), the spaced-document reading choice, one fragment pass and the JSON span candidates. */
-export const urlCredentialsTestOnly = { neutralizeEscapedQuotes, chooseSpacedReading, removeCurrentFragments, reachableSpans, spacedWordDocumentTest };
+export const urlCredentialsTestOnly = { neutralizeEscapedQuotes, chooseSpacedReading, removeCurrentFragments, reachableSpans, spacedWordDocumentTest, runHolding };

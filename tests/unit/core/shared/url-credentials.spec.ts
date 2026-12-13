@@ -1378,6 +1378,40 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     expect(redactUrlCredentialsInText(many)).toBe(many.replace("u:secret", "[redacted]"));
   });
 
+  it("maps a span in an escaped string back through its escapes, and reads a spaced document's members in order", () => {
+    // Codex review round 41 on PR #1848: offsets are kept per escape, a backslash before letters is no escape
+    // mark, and the runs of the joined reading are composed by a forward search.
+    const escaped = JSON.stringify({ m: "\u0001\tsee https://u:secret12@h/x\u001b[0m end" });
+    expect(redactUrlCredentialsInText(escaped)).toBe(escaped.replace("u:secret12", "[redacted]"));
+    const sparse = JSON.stringify({ note: "see https://u:p@h/x", log: `${"x".repeat(4096)}\u0001` });
+    expect(redactUrlCredentialsInText(sparse)).toBe(sparse.replace("u:p", "[redacted]"));
+    const paths = JSON.stringify({ note: "see https://u:p@h/x", items: Array.from({ length: 1000 }, () => String.raw`\users`) });
+    expect(redactUrlCredentialsInText(paths)).toBe(paths.replace("u:p", "[redacted]"));
+    const members = `["see @org/pkg",${"{},".repeat(1000)}{}]`;
+    expect(redactUrlCredentialsInText(members)).toBe(members);
+    const joins = `{"pkg":"@org/pkg","n":"two words"} ${"https://a:b c@host/ https://a:b@host/ ".repeat(64)}`;
+    expect(redactUrlCredentialsInText(joins)).toBe(`{"pkg":"@org/pkg","n":"two words"} ${"https://[redacted]@host/ ".repeat(128)}`);
+  });
+
+  it("finds the run holding a source from any cursor, forward or back", () => {
+    let seed = 41;
+    const random = (limit: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % limit;
+    };
+    for (let round = 0; round < 400; round += 1) {
+      const starts = [0];
+      for (let count = 1 + random(40); starts.length < count; ) starts.push(starts.at(-1)! + 1 + random(9));
+      const end = starts.at(-1)! + 1 + random(9);
+      for (let probe = 0; probe < 20; probe += 1) {
+        const source = random(end);
+        const from = random(starts.length);
+        const expected = starts.findLastIndex((start) => start <= source);
+        expect(urlCredentialsTestOnly.runHolding(starts, source, from)).toBe(expected);
+      }
+    }
+  });
+
   it("recovers a wholly exempted match when escape widening adds as many units as the exemption cleared", () => {
     // CodeRabbit on PR #1848: the recovery scan was skipped when the covered count was unchanged, and widening the
     // three partly covered escapes adds the six units the exemption cleared from the punctuation-only match.

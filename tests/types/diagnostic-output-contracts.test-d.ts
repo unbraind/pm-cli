@@ -181,3 +181,7 @@ function genericKeyPath<T extends Record<string, { reason: string; path: string 
 void genericKeyPath;
 // A dictionary of primitives is never compacted, so its values keep their type.
 void projectPmDiagnosticOutput<Record<string, string>>({ code: "x" }).code?.toUpperCase();
+// Codex review on PR #1848: a dictionary of primitives behind a constraint keeps its value type too.
+export function constrainedPrimitiveCode<T extends Record<string, string>>(diagnostic: T): string | undefined {
+  return projectPmDiagnosticOutput(diagnostic).code?.toUpperCase();
+}

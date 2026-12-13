@@ -138,10 +138,19 @@ export type PmProjectedDiagnostic<TDiagnostic extends object> = {
  * generic narrows before reading a path (Codex and Greptile on PR #1848).
  */
 type PmProjectedDiagnosticValue<TDiagnostic extends object, Key extends keyof TDiagnostic> = "details_omitted" extends Key
-  ? TDiagnostic[Key] extends string | number | boolean | bigint | symbol | null | undefined
-    ? TDiagnostic[Key]
-    : TDiagnostic[Key] | PmCompactDetailsOmission
+  ? PmCompactableValue<TDiagnostic[Key]>
   : TDiagnostic[Key];
+
+/**
+ * A value that may come back as the compact details receipt, unless it is a
+ * primitive. The check type is a bare parameter, so the conditional
+ * distributes: under a generic, TypeScript reads it through the value's
+ * constraint, and a dictionary of strings behind a constraint keeps its
+ * string values (Codex review on PR #1848).
+ */
+type PmCompactableValue<Value> = Value extends string | number | boolean | bigint | symbol | null | undefined
+  ? Value
+  : Value | PmCompactDetailsOmission;
 
 /** Describes one command's default agent-output budget and degradation policy. */
 export interface PmCommandOutputBudgetContract {
@@ -577,11 +586,12 @@ function attachDiagnosticReceipt(
 
 function shrinkMinimalDiagnosticCandidate(
   candidate: Record<string, unknown>,
-  receipt: Omit<PmDiagnosticOutputReceipt, "estimated_tokens">,
+  render: (rendering: Record<string, unknown>) => Record<string, unknown>,
   budget: number,
 ): Record<string, unknown> {
-  let fallback = attachDiagnosticReceipt(candidate, receipt);
-  for (const optionalField of ["recovery", "exit_code"]) {
+  let fallback = render(candidate);
+  // The details receipt goes first: once left out, the receipt still names it.
+  for (const optionalField of ["details_omitted", "recovery", "exit_code"]) {
     if (
       estimateJsonDiagnosticTokens(fallback) <= budget ||
       candidate[optionalField] === undefined
@@ -589,7 +599,7 @@ function shrinkMinimalDiagnosticCandidate(
       continue;
     }
     delete candidate[optionalField];
-    fallback = attachDiagnosticReceipt(candidate, receipt);
+    fallback = render(candidate);
   }
   let maximumActionBytes = 40;
   while (
@@ -605,7 +615,7 @@ function shrinkMinimalDiagnosticCandidate(
       String(candidate.required),
       maximumActionBytes,
     );
-    fallback = attachDiagnosticReceipt(candidate, receipt);
+    fallback = render(candidate);
   }
   return fallback;
 }
@@ -617,6 +627,17 @@ function createMinimalDiagnosticFallback(
   const receipt = projected.diagnostic_output as PmDiagnosticOutputReceipt;
   const { estimated_tokens: _estimatedTokens, ...receiptWithoutEstimate } =
     receipt;
+  // Every rendering takes its receipt from what it holds, so the receipt names every field of the rendering
+  // this replaces that it leaves out, shrinking included. The details receipt is the first field a shortest
+  // rendering gives up (its name stays): kept since pm-u13ml7, it could push an action-only rendering that
+  // fitted without it here, losing a corrective action the releases kept (Codex review on PR #1848).
+  const render = (rendering: Record<string, unknown>) =>
+    renderMinimalDiagnostic(projected, rendering, receiptWithoutEstimate, budget);
+  if (projected.details_omitted !== undefined) {
+    const { details_omitted: _details, diagnostic_output: _output, ...actionOnly } = projected;
+    const rendering = render(actionOnly);
+    if (estimateJsonDiagnosticTokens(rendering) <= budget) return rendering;
+  }
   const recoveryCandidate = compactDiagnosticRecovery(projected.recovery);
   const recovery =
     recoveryCandidate && estimateJsonDiagnosticTokens(recoveryCandidate) <= 48
@@ -631,67 +652,57 @@ function createMinimalDiagnosticFallback(
       : {}),
     ...detailsOmissionField(projected.details_omitted),
   };
-  // Every field of the rendering this replaces that it leaves out is reported too, and the first corrective
-  // action is kept where it fits: the details receipt kept since pm-u13ml7 can push an action-only rendering
-  // that fitted without it here (Codex review on PR #1848).
-  const omittedFields = [...receiptWithoutEstimate.omitted_fields];
+  // The first step is kept wherever it fits, beside the whole minimal rendering or beside the shrunk one.
+  const firstStep =
+    Array.isArray(projected.next_steps) && projected.next_steps.length > 0
+      ? (projected.next_steps[0] as unknown)
+      : undefined;
+  const withFirstStep = (): Record<string, unknown> | undefined => {
+    if (firstStep === undefined) return undefined;
+    const rendering = render({ ...candidate, next_steps: [firstStep] });
+    return estimateJsonDiagnosticTokens(rendering) <= budget ? rendering : undefined;
+  };
+  const whole = withFirstStep();
+  if (whole !== undefined) return whole;
+  const shrunk = shrinkMinimalDiagnosticCandidate(candidate, render, budget);
+  return withFirstStep() ?? shrunk;
+}
+
+/**
+ * A minimal rendering with its receipt: the replaced rendering's omissions
+ * and every field of that rendering this one leaves out, at most eight names
+ * of 32 bytes, with names dropped into the overflow count while the
+ * rendering exceeds the budget.
+ */
+function renderMinimalDiagnostic(
+  projected: Record<string, unknown>,
+  rendering: Record<string, unknown>,
+  receipt: Omit<PmDiagnosticOutputReceipt, "estimated_tokens">,
+  budget: number,
+): Record<string, unknown> {
+  const omittedFields = [...receipt.omitted_fields];
   for (const field of Object.keys(projected)) {
-    if (field !== "diagnostic_output" && !Object.hasOwn(candidate, field) && !omittedFields.includes(field)) {
+    if (field !== "diagnostic_output" && !Object.hasOwn(rendering, field) && !omittedFields.includes(field)) {
       omittedFields.push(field);
     }
   }
-  const withStep = minimalDiagnosticWithFirstStep(projected, candidate, receiptWithoutEstimate, omittedFields, budget);
-  if (withStep !== undefined) return withStep;
-  const boundedReceipt = boundedOmissionReceipt(receiptWithoutEstimate, omittedFields);
-  let fallback = attachDiagnosticReceipt(candidate, boundedReceipt);
-  while (
-    estimateJsonDiagnosticTokens(fallback) > budget &&
-    boundedReceipt.omitted_fields.length > 0
-  ) {
-    boundedReceipt.omitted_fields.pop();
-    boundedReceipt.omitted_fields_overflow_count =
-      omittedFields.length - boundedReceipt.omitted_fields.length;
-    fallback = attachDiagnosticReceipt(candidate, boundedReceipt);
-  }
-  fallback = shrinkMinimalDiagnosticCandidate(
-    candidate,
-    boundedReceipt,
-    budget,
-  );
-  return fallback;
-}
-
-/** A receipt naming at most eight omitted fields, each cut to 32 bytes, and counting the rest. */
-function boundedOmissionReceipt(
-  receipt: Omit<PmDiagnosticOutputReceipt, "estimated_tokens">,
-  omittedFields: readonly string[],
-): Omit<PmDiagnosticOutputReceipt, "estimated_tokens"> & { omitted_fields: string[] } {
-  const omitted = omittedFields
+  const named = omittedFields
     .slice(0, 8)
     .map((field) => truncateDiagnosticUtf8Text(field, 32));
-  return {
-    ...receipt,
-    omitted_fields: omitted,
-    ...(omittedFields.length > omitted.length
-      ? { omitted_fields_overflow_count: omittedFields.length - omitted.length }
-      : {}),
-  };
-}
-
-/** The minimal rendering with the projected first next step, when that fits the budget as it stands. */
-function minimalDiagnosticWithFirstStep(
-  projected: Record<string, unknown>,
-  candidate: Record<string, unknown>,
-  receipt: Omit<PmDiagnosticOutputReceipt, "estimated_tokens">,
-  omittedFields: readonly string[],
-  budget: number,
-): Record<string, unknown> | undefined {
-  if (!Array.isArray(projected.next_steps) || projected.next_steps.length === 0) return undefined;
-  const fallback = attachDiagnosticReceipt(
-    { ...candidate, next_steps: projected.next_steps.slice(0, 1) },
-    boundedOmissionReceipt(receipt, omittedFields.filter((field) => field !== "next_steps")),
-  );
-  return estimateJsonDiagnosticTokens(fallback) <= budget ? fallback : undefined;
+  const render = (): Record<string, unknown> =>
+    attachDiagnosticReceipt(rendering, {
+      ...receipt,
+      omitted_fields: named,
+      ...(omittedFields.length > named.length
+        ? { omitted_fields_overflow_count: omittedFields.length - named.length }
+        : {}),
+    });
+  let fallback = render();
+  while (estimateJsonDiagnosticTokens(fallback) > budget && named.length > 0) {
+    named.pop();
+    fallback = render();
+  }
+  return fallback;
 }
 
 /**

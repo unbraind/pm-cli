@@ -248,25 +248,53 @@ describe("agent output contracts", () => {
     );
   });
 
-  it("keeps a fitting first step in the minimal fallback and reports every field it leaves out", () => {
-    // Codex review on PR #1848: the details receipt pushed an action-only rendering that fitted without it into
-    // the minimal fallback, which dropped the step and reported neither it nor `type`.
-    const projected = projectPmDiagnosticOutput(
-      {
-        code: "probe",
-        required: "Retry.",
-        detail: "x".repeat(9000),
-        type: "x".repeat(160),
-        next_steps: ["Repair the file and retry."],
-        details_omitted: { reason: "diagnostic_budget", byte_limit: 4096 },
-      },
+  it("gives up the details receipt first in the shortest renderings and reports every field it leaves out", () => {
+    // Codex review rounds 40 and 41 on PR #1848: the details receipt pushed an action-only rendering that fitted
+    // without it into the minimal fallback, which lost the first step or recovery and misreported its omissions.
+    const receipt = { reason: "diagnostic_budget", byte_limit: 4096 };
+    const omittedReceipt = ["detail", "details_omitted"];
+    const step = projectPmDiagnosticOutput(
+      { code: "probe", required: "Retry.", detail: "x".repeat(9000), type: "x".repeat(160), next_steps: ["Repair the file and retry."], details_omitted: receipt },
       { maxEstimatedTokens: 192 },
     );
-    expect(projected.next_steps).toEqual(["Repair the file and retry."]);
-    expect(projected.details_omitted).toEqual({ reason: "diagnostic_budget", byte_limit: 4096 });
-    expect(projected).not.toHaveProperty("type");
-    expect(projected.diagnostic_output!.omitted_fields).toEqual(["detail", "type"]);
-    expect(projected.diagnostic_output!.estimated_tokens).toBeLessThanOrEqual(192);
+    expect(step.next_steps).toEqual(["Repair the file and retry."]);
+    expect(step.type).toBe("x".repeat(160));
+    expect(step).not.toHaveProperty("details_omitted");
+    expect(step.diagnostic_output!.omitted_fields).toEqual(omittedReceipt);
+    const recovery = projectPmDiagnosticOutput(
+      { code: "probe", required: "x".repeat(160), detail: "x".repeat(9000), recovery: { suggested_retry: "pm list --status open" }, details_omitted: receipt },
+      { maxEstimatedTokens: 192 },
+    );
+    expect(recovery.recovery).toEqual({ suggested_retry: "pm list --status open" });
+    expect(recovery.diagnostic_output!.omitted_fields).toEqual(omittedReceipt);
+    const wide = projectPmDiagnosticOutput(
+      { code: "probe", required: "界".repeat(70), detail: "x".repeat(9000), next_steps: ["Run pm list."], details_omitted: receipt },
+      { maxEstimatedTokens: 192 },
+    );
+    expect(wide.next_steps).toEqual(["Run pm list."]);
+    expect(wide.diagnostic_output!.omitted_fields).toEqual(omittedReceipt);
+    for (const projected of [step, recovery, wide]) expect(projected.diagnostic_output!.estimated_tokens).toBeLessThanOrEqual(192);
+  });
+
+  it("keeps the details receipt and a first step that fit beside the minimal rendering, naming what shrinking left out", () => {
+    const receipt = { reason: "diagnostic_budget", byte_limit: 4096 };
+    const whole = projectPmDiagnosticOutput(
+      { code: "probe", required: "Retry.", detail: "x".repeat(9000), type: "t".repeat(600), exit_code: 1, next_steps: ["Run pm list."], details_omitted: receipt },
+      { maxEstimatedTokens: 192 },
+    );
+    expect(whole).toMatchObject({ code: "probe", required: "Retry.", exit_code: 1, next_steps: ["Run pm list."], details_omitted: receipt });
+    expect(whole).not.toHaveProperty("type");
+    expect(whole.diagnostic_output!.omitted_fields).toEqual(["detail", "type"]);
+    // Shrinking leaves out the receipt and the exit code, and the step is tried again beside the shrunk rendering.
+    const shrunk = projectPmDiagnosticOutput(
+      { code: "c".repeat(600), required: "界".repeat(120), detail: "x".repeat(9000), exit_code: 1, next_steps: ["Run pm list."], details_omitted: receipt },
+      { maxEstimatedTokens: 192 },
+    );
+    expect(shrunk.next_steps).toEqual(["Run pm list."]);
+    expect(shrunk.code).toHaveLength(36);
+    expect(shrunk.diagnostic_output!.omitted_fields).toEqual(["detail", "exit_code", "details_omitted"]);
+    expect(shrunk.diagnostic_output).not.toHaveProperty("omitted_fields_overflow_count");
+    for (const projected of [whole, shrunk]) expect(projected.diagnostic_output!.estimated_tokens).toBeLessThanOrEqual(192);
   });
 
   it("bounds receipt field names when a diagnostic has many top-level fields", () => {
