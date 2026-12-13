@@ -1581,6 +1581,13 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
     runWithUrlCredentialInvocation(["https://u:[[[]]]x@host/x"], () => {
       expect(redactUrlCredentialsInText('echo {"a":[[[]]]}')).toBe('echo {"a":[redacted]}');
     });
+    // A placeholder inside such a match is never replaced, and the rest of the match still is (Codex review round 32).
+    runWithUrlCredentialInvocation(['https://u:["","[redacted]",""]@h'], () => {
+      const once = redactUrlCredentialsInText('echo ["","[redacted]",""]');
+      expect(once).not.toContain('["","');
+      expect(once).not.toContain('",""]');
+      expect(redactUrlCredentialsInText(once)).toBe(once);
+    });
     // A document holding a blank is one word for the token rule, as an argument holding it is, so a kept spaced
     // drive path does not split it into a part that reads as one conservative token (Codex review round 13).
     const spaced = '{"linux":"/bin:/usr/bin","pkg":"@org/pkg","win":".;C:/Program Files/@scope/pkg"}';

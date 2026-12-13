@@ -1042,20 +1042,26 @@ function coverShortSpellings(lowered: string, covered: Uint8Array, length: numbe
 }
 
 /**
- * Cover again each match that keeping a document's structure left with no
- * unit removed. A secret spelled only in a document's quotes and punctuation
- * (`[[[]]]`, `["",[]]`) would otherwise survive whole, where 2026.12.12
- * removed it (Greptile and CodeRabbit on PR #1848). Structure is kept only
- * where the same match still loses a unit, which keeps the bound of at most
- * fragmentLength - 1 consecutive secret characters.
+ * Cover again each match that keeping a document's structure, and its own
+ * placeholders, left with no unit removed. A secret spelled only in a
+ * document's quotes and punctuation (`[[[]]]`, `["",[]]`), or in those and the
+ * placeholder's spelling (`["","[redacted]",""]`), would otherwise survive
+ * whole, where 2026.12.12 removed it (Greptile, CodeRabbit and Codex review
+ * round 32 on PR #1848). Every unit of such a match is removed except a
+ * placeholder's, which is never replaced. Structure is kept only where the same
+ * match still loses a unit, which keeps the bound of at most fragmentLength - 1
+ * consecutive secret characters.
  */
-function coverWhollyKeptMatches(covered: Uint8Array, matches: readonly number[]): void {
-  // Each match is judged against the structure rule's result, never against a match covered again here.
+function coverWhollyKeptMatches(covered: Uint8Array, matches: readonly number[], placeholders: Uint8Array): void {
+  // Each match is judged against the result of both exemptions, never against a match covered again here.
   const kept = covered.slice();
   for (let index = 0; index < matches.length; index += 2) {
     const start = matches[index]!;
     const end = matches[index + 1]!;
-    if (!kept.subarray(start, end).includes(1)) covered.fill(1, start, end);
+    if (kept.subarray(start, end).includes(1)) continue;
+    for (let unit = start; unit < end; unit += 1) {
+      if (!placeholders[unit]) covered[unit] = 1;
+    }
   }
 }
 
@@ -1226,10 +1232,12 @@ function registeredFragmentCover(text: string, invocation: InvocationCredentials
   }
   if (matches.length === 0) return undefined;
   keepJsonStructure(text, covered);
-  coverWhollyKeptMatches(covered, matches);
+  const placeholders = new Uint8Array(text.length);
   for (let at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER); at >= 0; at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER, at + 1)) {
+    placeholders.fill(1, at, at + URL_CREDENTIAL_PLACEHOLDER.length);
     covered.fill(0, at, at + URL_CREDENTIAL_PLACEHOLDER.length);
   }
+  coverWhollyKeptMatches(covered, matches, placeholders);
   // A run never ends inside a surrogate pair: its lone half would be malformed text.
   for (let index = 1; index < text.length; index += 1) {
     if (covered[index] !== covered[index - 1] && isSurrogateHalf(text.charCodeAt(index - 1), true) && isSurrogateHalf(text.charCodeAt(index), false)) {

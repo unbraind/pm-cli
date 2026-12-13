@@ -1762,12 +1762,17 @@ the CLI derived its code from the message (for example
 try {
   await pm.schemaAddField("evidence_state", { type: "number" });
 } catch (error) {
-  if (error instanceof Error && (error as PmCliError).code === "schema_field_unreadable_items") {
-    const { sample, total } = (error as PmCliError).context.details as {
+  const refusal = error as PmCliError;
+  if (refusal.code === "schema_field_unreadable_items") {
+    const { sample, total } = refusal.context.details as {
       sample: Array<{ id: string; reason: string }>;
       total: number;
     };
     // Correct evidence_state on sample[].id (total items in all), then retry.
+  } else if (refusal.code === undefined && refusal.exitCode === 4) {
+    // Up to 2026.12.12: the same refusal without a code or details. Its message names the items.
+  } else {
+    throw error;
   }
 }
 ```
