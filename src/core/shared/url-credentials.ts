@@ -216,13 +216,6 @@ function wholeValueSpans(token: string): Span[] {
 const INLINE_OPTION_PREFIX = /^-{1,2}[A-Za-z0-9][A-Za-z0-9_-]*=/u;
 
 /**
- * A string literal longer than this is checked alone before the text around
- * it is parsed ({@link parsesAsJsonDocument}), far below the 16,384 code
- * units from which V8 hashes a string by its length alone.
- */
-const LONG_JSON_STRING = 1_024;
-
-/**
  * The index of the quote that closes the double-quoted run opened at `open`,
  * or the text's length when none does. A quote behind an odd number of
  * backslashes is escaped, which is how a JSON tokenizer reads it. The quotes
@@ -238,28 +231,20 @@ function closingQuote(text: string, open: number): number {
   return text.length;
 }
 
-/** Whether JSON.parse accepts a text as it stands. */
-function parsesWhole(text: string): boolean {
-  try {
-    JSON.parse(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /**
- * Whether JSON.parse accepts a text, in linear time. JSON.parse interns the
- * member names it builds, and V8 hashes a long string by its length alone,
- * so many long names of one length would each be compared with every earlier
- * one. Each long double-quoted run is therefore parsed alone, as a value,
- * which is never interned, and the text is parsed with `""` in its place: one
- * string token in place of another leaves validity unchanged. Runs are read
- * as a JSON tokenizer reads a valid text: a quote opens or closes one, and a
- * backslash escapes the next code unit.
+ * Whether JSON.parse accepts the text, decided by reading its syntax without
+ * building its value. A parse built every member first, so a text that
+ * fails late (a lead that ends inside a string, an enclosing span with prose
+ * inside it) built a million members before failing, and every parse of a
+ * document built them again (Codex review on PR #1848). This reads the
+ * grammar JSON.parse reads (RFC 8259): blanks are space, tab, line feed and
+ * carriage return, and a string holds no unescaped control character. V8
+ * reads any depth, so the open brackets are kept on a stack of their own,
+ * four bytes a level. A long text's verdict is kept for the turn
+ * ({@link rememberVerdict}).
  */
-function parsesAsJsonDocument(text: string, from: number): boolean {
-  if (text.length < JUDGED_TEXT_LENGTH) return parsesOutline(text, from);
+function parsesAsJsonDocument(text: string): boolean {
+  if (text.length < JUDGED_TEXT_LENGTH) return jsonSyntax.accepts(text);
   const known = judged.get(text);
   if (known !== undefined) {
     // The verdict asked about last is kept longest.
@@ -267,9 +252,156 @@ function parsesAsJsonDocument(text: string, from: number): boolean {
     judged.set(text, known);
     return known;
   }
-  const valid = parsesOutline(text, from);
+  const valid = jsonSyntax.accepts(text);
   rememberVerdict(text, valid);
   return valid;
+}
+
+/** The syntax reader {@link parsesAsJsonDocument} asks, held on an object so a test can count what it reads. */
+const jsonSyntax = { accepts: isJsonText };
+
+/** Whether the text is one JSON value with only blanks around it. */
+function isJsonText(text: string): boolean {
+  const open = new ChunkedIntStack();
+  let at = jsonValueEnd(text, skipJsonBlanks(text, 0), open);
+  while (at >= 0) {
+    at = skipJsonBlanks(text, at);
+    if (open.size === 0) return at === text.length;
+    at = afterJsonValue(text, at, open);
+  }
+  return false;
+}
+
+/** An open array's mark on the stack of {@link isJsonText}; an open object's is 1. */
+const JSON_ARRAY = 0;
+const JSON_OBJECT = 1;
+
+/**
+ * Read what follows a value inside an open array or object at `at`: a comma
+ * and the next member, or the closing bracket. Returns the index after it,
+ * or -1 where the text is no JSON.
+ */
+function afterJsonValue(text: string, at: number, open: ChunkedIntStack): number {
+  const unit = text[at];
+  if (unit === (open.top() === JSON_ARRAY ? "]" : "}")) {
+    open.pop();
+    return at + 1;
+  }
+  if (unit !== ",") return -1;
+  const next = skipJsonBlanks(text, at + 1);
+  const value = open.top() === JSON_OBJECT ? afterJsonKey(text, next) : next;
+  return value < 0 ? -1 : jsonValueEnd(text, value, open);
+}
+
+/**
+ * Read one value at `at`. A scalar is read whole; an opening bracket is kept
+ * open, and the value read is its first member's, or the bracket closes at
+ * once where it is empty. Returns the index after what was read, or -1.
+ */
+function jsonValueEnd(text: string, start: number, open: ChunkedIntStack): number {
+  let at = start;
+  for (;;) {
+    const unit = text[at];
+    if (unit !== "[" && unit !== "{") return jsonScalarEnd(text, at);
+    const object = unit === "{";
+    at = skipJsonBlanks(text, at + 1);
+    if (text[at] === (object ? "}" : "]")) return at + 1;
+    open.push(object ? JSON_OBJECT : JSON_ARRAY);
+    if (object) at = afterJsonKey(text, at);
+    if (at < 0) return -1;
+  }
+}
+
+/** Read a member name and its colon at `at`; returns the index of the value after them, or -1. */
+function afterJsonKey(text: string, at: number): number {
+  if (text[at] !== '"') return -1;
+  const end = jsonStringEnd(text, at);
+  if (end < 0) return -1;
+  const colon = skipJsonBlanks(text, end);
+  return text[colon] === ":" ? skipJsonBlanks(text, colon + 1) : -1;
+}
+
+/** The index after the string, number, `true`, `false` or `null` at `at`, or -1. */
+function jsonScalarEnd(text: string, at: number): number {
+  const unit = text[at];
+  if (unit === '"') return jsonStringEnd(text, at);
+  for (const word of JSON_WORDS) if (text.startsWith(word, at)) return at + word.length;
+  return unit === "-" || isAsciiDigit(text.charCodeAt(at)) ? jsonNumberEnd(text, at) : -1;
+}
+
+const JSON_WORDS = ["true", "false", "null"];
+
+/**
+ * The index after the JSON string opened at `open`, or -1 where it does not
+ * close or holds what JSON forbids. Each run of plain units is skipped by a
+ * native search, so a long string costs one search, not one step per unit.
+ */
+function jsonStringEnd(text: string, open: number): number {
+  let at = open + 1;
+  for (;;) {
+    JSON_STRING_RUN.lastIndex = at;
+    JSON_STRING_RUN.test(text);
+    at = JSON_STRING_RUN.lastIndex;
+    const unit = text.charCodeAt(at);
+    if (unit === 0x22) return at + 1;
+    // DEL and the C1 controls end a run but are plain in JSON; anything else is a C0 control character, the
+    // text's end, or an escape.
+    if (unit >= 0x7f) at += 1;
+    else if (unit === 0x5c) at = jsonEscapeEnd(text, at + 1);
+    else return -1;
+    if (at < 0) return -1;
+  }
+}
+
+/** A run of units a JSON string holds as written: no quote, backslash or control character. It always matches. */
+const JSON_STRING_RUN = /[^"\\\p{Cc}]*/uy;
+
+/** The index after a JSON escape whose letter is at `at`, or -1. */
+function jsonEscapeEnd(text: string, at: number): number {
+  if (text[at] !== "u") return at < text.length && JSON_SINGLE_ESCAPES.includes(text[at]!) ? at + 1 : -1;
+  for (let digit = 1; digit <= 4; digit += 1) if (!isAsciiHexDigit(text.charCodeAt(at + digit))) return -1;
+  return at + 5;
+}
+
+/** The characters that may follow a backslash in a JSON string, `u` aside. */
+const JSON_SINGLE_ESCAPES = '"\\/bfnrt';
+
+/** The index after the JSON number at `at`, or -1: an optional minus, an integer without a leading zero, a fraction, an exponent. */
+function jsonNumberEnd(text: string, start: number): number {
+  let at = text[start] === "-" ? start + 1 : start;
+  if (text[at] === "0") at += 1;
+  else if (isAsciiDigit(text.charCodeAt(at))) at = asciiDigitsEnd(text, at);
+  else return -1;
+  if (text[at] === ".") {
+    const fraction = asciiDigitsEnd(text, at + 1);
+    if (fraction === at + 1) return -1;
+    at = fraction;
+  }
+  if (text[at] !== "e" && text[at] !== "E") return at;
+  const exponent = text[at + 1] === "+" || text[at + 1] === "-" ? at + 2 : at + 1;
+  const end = asciiDigitsEnd(text, exponent);
+  return end === exponent ? -1 : end;
+}
+
+function asciiDigitsEnd(text: string, from: number): number {
+  let at = from;
+  while (isAsciiDigit(text.charCodeAt(at))) at += 1;
+  return at;
+}
+
+function isAsciiDigit(unit: number): boolean {
+  return unit >= 0x30 && unit <= 0x39;
+}
+
+function isAsciiHexDigit(unit: number): boolean {
+  return isAsciiDigit(unit) || (unit >= 0x41 && unit <= 0x46) || (unit >= 0x61 && unit <= 0x66);
+}
+
+/** The index of the first unit from `at` on that is no JSON blank. */
+function skipJsonBlanks(text: string, from: number): number {
+  let at = from;
+  while (at < text.length && JSON_BLANKS.includes(text[at]!)) at += 1;
+  return at;
 }
 
 /**
@@ -317,9 +449,9 @@ function whileReading<T>(text: string, read: () => T): T {
  * the token rule read as such: the rule's spans then lie inside its strings,
  * between whole escapes, and a placeholder holds no quote, backslash or
  * control character, so each string stays a string. The token rule's next
- * pass then reads the replaced document without parsing it again (Codex
- * review on PR #1848: a document and its replacement pushed each other's
- * verdict out and were each parsed twice).
+ * pass then reads the replaced document without reading its syntax again
+ * (Codex review on PR #1848: a document and its replacement pushed each
+ * other's verdict out and were each read twice).
  */
 function carryDocumentVerdict(document: string, replaced: string): void {
   if (replaced.length >= JUDGED_TEXT_LENGTH && JSON_DOCUMENT_OPENER.test(document) && judged.get(document) === true) {
@@ -330,52 +462,30 @@ function carryDocumentVerdict(document: string, replaced: string): void {
 /**
  * The shortest text whose verdict {@link parsesAsJsonDocument} keeps, how
  * many such verdicts it keeps, and the verdicts, the one asked about least
- * recently first. Thirty-two is twice the candidates one text's discovery
- * parses ({@link JSON_SPAN_ATTEMPTS}), so a text's documents and their
- * replacements are all still known when the next settle pass finds them
- * again: with eight, that pass parsed a million-member document again behind
- * eight longer ones (Codex review on PR #1848). One redaction
- * reads a spaced document in several readings, and each parse builds the
- * document's whole value: a million members were parsed eight times and
- * peaked at 456 MiB (Codex review on PR #1848). A reading that changes the
- * document parses each text it settles through, so the document and those
- * texts are all kept: with one verdict they pushed each other out, and the
- * document was parsed four times (Codex review on PR #1848). A shorter text
- * is parsed again, cheaply, so the many words a reading tries never push a
- * document's verdict out. The verdict depends on the text alone, since
- * `from` only skips the blanks and the bracket before its first quote.
+ * recently first. One redaction reads a spaced document in several readings
+ * and passes, each asking whether it is JSON, so a long document's verdict
+ * is kept for the turn: a syntax read builds nothing, but reading a million
+ * members again in every reading doubled the time. A reading that changes
+ * the document carries its verdict to the replacement
+ * ({@link carryDocumentVerdict}). Thirty-two is twice the candidates one
+ * text's discovery reads ({@link JSON_SPAN_ATTEMPTS}), so a text's documents
+ * and their replacements are all still known when the next settle pass finds
+ * them again. A shorter text is read again, cheaply, so the many words a
+ * reading tries never push a document's verdict out.
  */
 const JUDGED_TEXT_LENGTH = 65_536;
 const JUDGED_TEXTS = 32;
 const judged = new Map<string, boolean>();
 
-/** {@link parsesAsJsonDocument}'s parse, with each long string parsed alone. */
-function parsesOutline(text: string, from: number): boolean {
-  let outline = "";
-  let copied = 0;
-  let open = text.indexOf("\"", from);
-  while (open >= 0) {
-    const close = closingQuote(text, open);
-    if (close - open > LONG_JSON_STRING) {
-      if (!parsesWhole(text.slice(open, close + 1))) return false;
-      outline += `${text.slice(copied, open)}""`;
-      copied = close + 1;
-    }
-    open = text.indexOf("\"", close + 1);
-  }
-  return parsesWhole(copied === 0 ? text : outline + text.slice(copied));
-}
-
 /**
  * Where each string literal of a JSON document starts and ends (exclusive of
  * its quotes), keys included, or undefined when the text is not one whole JSON
- * object or array. A parse that fails for any reason, a nesting too deep to
- * parse included, reads as not a document, so the token keeps its one
- * conservative span.
+ * object or array. A text JSON.parse would refuse reads as not a document,
+ * so the token keeps its one conservative span.
  */
 function jsonStringLiterals(text: string): Iterable<Span> | undefined {
   const opener = JSON_DOCUMENT_OPENER.exec(text);
-  if (opener === null || !parsesAsJsonDocument(text, opener[0].length)) return undefined;
+  if (opener === null || !parsesAsJsonDocument(text)) return undefined;
   return literalsFrom(text, opener[0].length);
 }
 
@@ -1401,22 +1511,19 @@ class ChunkedIntStack {
   }
 }
 
-/**
- * Whether a JSON reader accepts the text as one value, read with the same
- * linear-time guard as a token (CodeRabbit on PR #1848): many long member
- * names of one length would otherwise make one parse quadratic.
- */
+/** Whether a JSON reader accepts the text as one value, judged as a token's is ({@link parsesAsJsonDocument}). */
 function isJsonValue(text: string): boolean {
-  return parsesAsJsonDocument(text, 0);
+  return parsesAsJsonDocument(text);
 }
 
 /**
  * Whether a text that opens with a bracket closes that bracket at its end,
  * JSON blanks aside; a text that opens otherwise is left to the JSON reader.
  * A whole text whose first bracket closes before its end, prose or another
- * document after it, cannot be one value, so it is not parsed: the failed
- * parse built every member of the document first (Codex review on PR
- * #1848). Brackets are counted outside strings, as a JSON reader reads them,
+ * document after it, cannot be one value, so the syntax reader is not asked
+ * about it (Codex review on PR #1848: a parse built every member of the
+ * document before failing). Brackets are counted outside strings, as a JSON
+ * reader reads them,
  * so every text the reader accepts passes; the count stops where the first
  * bracket closes.
  */
@@ -2194,7 +2301,7 @@ function redactPlainWords(text: string): string {
  * used byte for byte.
  */
 function chooseSpacedReading(document: string): { reading: Reading; admitted: boolean } {
-  // Every reading parses the document, so its verdict is kept until the last one is done.
+  // Every reading asks whether the document is JSON, so its verdict is kept until the last one is done.
   return whileReading(document, () => chooseReadingOf(document));
 }
 
@@ -2758,4 +2865,4 @@ function removeCurrentFragments(text: string): string {
 }
 
 /** Test-only access to the position-keeping escape neutralization (GH-1774), the spaced-document reading choice, one fragment pass and the JSON span candidates. */
-export const urlCredentialsTestOnly = { neutralizeEscapedQuotes, chooseSpacedReading, removeCurrentFragments, reachableSpans, spacedWordDocumentTest, runHolding, decodeJsonLiteral };
+export const urlCredentialsTestOnly = { neutralizeEscapedQuotes, chooseSpacedReading, removeCurrentFragments, reachableSpans, spacedWordDocumentTest, runHolding, decodeJsonLiteral, isJsonText, jsonSyntax };

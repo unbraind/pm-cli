@@ -1487,7 +1487,7 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     const kids = Array.from({ length: 8 }, (_, index) => `[${"1,".repeat(33_000)}"@${index}"]`);
     const text = `{"msg":"abc:def@x", "items":[${"{},".repeat(30_000)}{}],"kids":${JSON.stringify(kids)}}`;
     await Promise.resolve();
-    const parse = vi.spyOn(JSON, "parse");
+    const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
     try {
       expect(redactUrlCredentialsInText(text)).toBe(text.replace("abc:def@x", "abc:[redacted]@x"));
       expect(parse.mock.calls.filter(([read]) => typeof read === "string" && read.length > 70_000)).toHaveLength(1);
@@ -1504,7 +1504,7 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     const siblings = Array.from({ length: 8 }, (_, index) => `[${index}, "${"f".repeat(document.length + 100)}@"]`);
     const text = `${siblings.join(" ")} ${document}`;
     await Promise.resolve();
-    const parse = vi.spyOn(JSON, "parse");
+    const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
     try {
       expect(redactUrlCredentialsInText(text)).toBe(text.replace("abc:def@x", "abc:[redacted]@x"));
       const parsesOf = (prefix: string) => parse.mock.calls.filter(([read]) => typeof read === "string" && read.startsWith(prefix)).length;
@@ -1523,12 +1523,80 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     const kids = Array.from({ length: 33 }, (_, index) => `[${"1,".repeat(33_000)}"@${index}"]`);
     const text = `{"msg":"abc:def@x", "kids":${JSON.stringify(kids)}}`;
     await Promise.resolve();
-    const parse = vi.spyOn(JSON, "parse");
+    const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
     try {
       expect(redactUrlCredentialsInText(text)).toBe(text.replace("abc:def@x", "abc:[redacted]@x"));
       const parsesOf = (prefix: string) => parse.mock.calls.filter(([read]) => typeof read === "string" && read.startsWith(prefix)).length;
       expect(parsesOf('{"msg":"abc:def@x", "kids"')).toBe(1);
       expect(parsesOf('{"msg":"abc:[redacted]@x", "kids"')).toBeLessThanOrEqual(1);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("decides JSON syntax as JSON.parse does, at any depth, without building a value", () => {
+    // Codex review round 46 on PR #1848: a parse built every member before a late failure. The syntax reader
+    // must accept exactly what JSON.parse accepts.
+    let state = 46;
+    const random = () => {
+      state = (state + 0x6d2b79f5) | 0;
+      let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+      mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+      return ((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296;
+    };
+    const pick = <T,>(choices: readonly T[]): T => choices[Math.floor(random() * choices.length)]!;
+    const scalars = ['"a"', '""', String.raw`"\u00e9"`, String.raw`"\n"`, String.raw`"\""`, String.raw`"\\"`, String.raw`"\/"`, "0", "-0", "12", "-3.5", "1e5", "2E-3", "0.0e+0", "true", "false", "null", '"\ud800"', '"a\u007fb\u0085c\u009f"'];
+    const blanks = ["", "", " ", "\t", "\n", "\r"];
+    const listOf = (depth: number, member: (depth: number) => string) =>
+      Array.from({ length: Math.floor(random() * 4) }, () => member(depth + 1)).join(`${pick(blanks)},${pick(blanks)}`);
+    const value = (depth: number): string => {
+      const roll = random();
+      if (depth > 4 || roll < 0.45) return pick(scalars);
+      if (roll < 0.72) return `[${pick(blanks)}${listOf(depth, value)}${pick(blanks)}]`;
+      return `{${pick(blanks)}${listOf(depth, (inner) => `${pick(['"k"', '""', '"a b"'])}${pick(blanks)}:${pick(blanks)}${value(inner)}`)}${pick(blanks)}}`;
+    };
+    const noise = ["[", "]", "{", "}", ",", ":", '"', "\\", "u", "0", "1", "-", "+", ".", "e", " ", "\n", "\u0001", "\u007f", "\u009f", "\u00a0", "\ufeff", "\u2028", "t", "x"];
+    const mutate = (text: string): string => {
+      const at = Math.floor(random() * (text.length + 1));
+      const roll = random();
+      if (roll < 0.4) return text.slice(0, at) + pick(noise) + text.slice(at);
+      return roll < 0.7 ? text.slice(0, at) + text.slice(at + 1) : text.slice(0, at) + pick(noise) + text.slice(at + 1);
+    };
+    const accepted = (text: string) => {
+      try {
+        JSON.parse(text);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const texts = Array.from({ length: 20_000 }, () => {
+      const text = `${pick(blanks)}${value(0)}${pick(blanks)}`;
+      return random() < 0.5 ? text : mutate(mutate(text));
+    });
+    texts.push("[".repeat(200_000) + "]".repeat(200_000), "[".repeat(200_000) + "]".repeat(199_999), `["${"x".repeat(100_000)}"]`, "", " ", "1", "[01]", "[1.]", "[1.e5]", "[-]", String.raw`["\u00"]`, String.raw`["\x"]`, "\ufeff[]", "[]\u00a0", `[${"\u0001"}]`, `["${"\u0001"}"]`);
+    const disagreements = texts.filter((text) => urlCredentialsTestOnly.isJsonText(text) !== accepted(text));
+    expect(disagreements).toEqual([]);
+    expect(texts.filter((text) => accepted(text)).length).toBeGreaterThan(5_000);
+  });
+
+  it("builds no value of a long text to decide that it is a document", () => {
+    // Codex review round 46 on PR #1848: a lead that ends inside a string, eight enclosing spans with a word after
+    // their document, a document read again once long words pushed its verdict out, and a carried invocation's
+    // structure exemption each built a million members, against 6 to 14 MiB on both releases.
+    const members = "{},".repeat(30_000);
+    const document = `["@", ${members}{}]`;
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      const led = `[${members} "a:b@c"]`;
+      expect(redactUrlCredentialsInText(led)).toBe(led.replace("a:b@c", "a:[redacted]@c"));
+      const enclosing = `${"[ ".repeat(8)}${document} note${" ]".repeat(8)}`;
+      expect(redactUrlCredentialsInText(enclosing)).toBe(enclosing);
+      const words = `${document} ${Array.from({ length: 3 }, (_, index) => `["${index}${"f".repeat(65_536)}@"]`).join(" ")} ab:y@h`;
+      expect(redactUrlCredentialsInText(words)).toBe(words.replace("ab:y@h", "ab:[redacted]@h"));
+      const structure = `[ ${members}{}]`;
+      expect(runWithUrlCredentialInvocation(["abc:{},{},@x"], () => redactUrlCredentialsInText(structure))).toBe("[ [redacted]{}]");
+      expect(parse.mock.calls.filter(([text]) => typeof text === "string" && text.length >= 65_536)).toEqual([]);
     } finally {
       parse.mockRestore();
     }
@@ -1542,7 +1610,7 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     const prose = `{"pkg":"@org/pkg","items": [${members}{}]} rejected`;
     const unmarked = `@bob [ ${members}{}]`;
     await Promise.resolve();
-    const parse = vi.spyOn(JSON, "parse");
+    const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
     try {
       const longParses = () => parse.mock.calls.filter(([read]) => typeof read === "string" && read.length >= 65_536).map(([read]) => (read as string).length);
       expect(redactUrlCredentialsInText(prose)).toBe(prose);
@@ -1602,7 +1670,7 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     // the parses to be counted, so dropping the cache fails here).
     const members = `{"pkg":"@org/pkg", "items":[${"{},".repeat(30_000)}{}]}`;
     expect(members.length).toBeGreaterThan(65_536);
-    const parse = vi.spyOn(JSON, "parse");
+    const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
     try {
       const parsesOfMembers = () => parse.mock.calls.filter(([text]) => text === members).length;
       expect(redactUrlCredentialsInText(members)).toBe(members);
