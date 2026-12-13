@@ -1482,8 +1482,8 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
 
   it("keeps a document's verdict while the long documents inside it are read", async () => {
     // Codex review round 44 on PR #1848: eight long strings that are documents pushed their parent's verdict
-    // out before its replacement could carry it, so the parent and its replacement were parsed five times. The
-    // shortest verdict gives way now, and every text read inside a document is shorter than it.
+    // out before its replacement could carry it, so the parent and its replacement were parsed five times. A text
+    // a reading is still reading keeps its verdict now, whatever is judged meanwhile.
     const kids = Array.from({ length: 8 }, (_, index) => `[${"1,".repeat(33_000)}"@${index}"]`);
     const text = `{"msg":"abc:def@x", "items":[${"{},".repeat(30_000)}{}],"kids":${JSON.stringify(kids)}}`;
     await Promise.resolve();
@@ -1491,6 +1491,44 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     try {
       expect(redactUrlCredentialsInText(text)).toBe(text.replace("abc:def@x", "abc:[redacted]@x"));
       expect(parse.mock.calls.filter(([read]) => typeof read === "string" && read.length > 70_000)).toHaveLength(1);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("keeps a text's documents known between settle passes, behind longer documents read before them", async () => {
+    // Codex review round 45 on PR #1848: eight longer documents kept for their length left a later one no room,
+    // so it and its replacement were parsed nine times. The verdicts asked about least recently give way now,
+    // and there is room for every candidate a discovery parses and its replacement.
+    const document = `{"msg":"abc:def@x", "items":[${"{},".repeat(22_000)}{}]}`;
+    const siblings = Array.from({ length: 8 }, (_, index) => `[${index}, "${"f".repeat(document.length + 100)}@"]`);
+    const text = `${siblings.join(" ")} ${document}`;
+    await Promise.resolve();
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      expect(redactUrlCredentialsInText(text)).toBe(text.replace("abc:def@x", "abc:[redacted]@x"));
+      const parsesOf = (prefix: string) => parse.mock.calls.filter(([read]) => typeof read === "string" && read.startsWith(prefix)).length;
+      expect(parsesOf('{"msg":"abc:def@x", "items"')).toBe(1);
+      expect(parsesOf('{"msg":"abc:[redacted]@x", "items"')).toBe(0);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("keeps the verdict of a document being read when more long documents inside it are judged than are kept", async () => {
+    // Thirty-three long strings that are documents fill the verdicts kept while their parent is read; the
+    // parent's verdict, asked about least recently, stays, and the oldest of the others gives way. Its
+    // replacement, read no more once carried, may give way to the later readings' strings, and is parsed at
+    // most once, as on both releases for the document as one token.
+    const kids = Array.from({ length: 33 }, (_, index) => `[${"1,".repeat(33_000)}"@${index}"]`);
+    const text = `{"msg":"abc:def@x", "kids":${JSON.stringify(kids)}}`;
+    await Promise.resolve();
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      expect(redactUrlCredentialsInText(text)).toBe(text.replace("abc:def@x", "abc:[redacted]@x"));
+      const parsesOf = (prefix: string) => parse.mock.calls.filter(([read]) => typeof read === "string" && read.startsWith(prefix)).length;
+      expect(parsesOf('{"msg":"abc:def@x", "kids"')).toBe(1);
+      expect(parsesOf('{"msg":"abc:[redacted]@x", "kids"')).toBeLessThanOrEqual(1);
     } finally {
       parse.mockRestore();
     }
@@ -1512,6 +1550,12 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
       parse.mockClear();
       expect(redactUrlCredentialsInText(unmarked)).toBe(unmarked);
       expect(longParses()).toEqual([]);
+      // Nor is a whole text whose first bracket closes before its end, another document after it (Codex review
+      // round 45 on PR #1848): only the document is parsed.
+      const suffixed = `["@org/pkg", ${members}{}] []`;
+      parse.mockClear();
+      expect(redactUrlCredentialsInText(suffixed)).toBe(suffixed);
+      expect(longParses()).toEqual([suffixed.length - " []".length]);
       // The whole text is still read as one document where only blanks follow its closing bracket.
       const trailingBlanks = `{"pkg":"@org/pkg","items": [${members}{}]} \n`;
       parse.mockClear();

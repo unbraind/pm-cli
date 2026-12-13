@@ -403,6 +403,11 @@ describe("agent output contracts", () => {
     expect(projected).toMatchObject({ code: "oops", exit_code: 1 });
     expect(projected).not.toHaveProperty("recovery");
     expect(projected.diagnostic_output!.omitted_fields).toEqual(["detail", "recovery", "type"]);
+    // The text is cut again from what it was before any cut, so a code that fits whole once the corrective
+    // action is given up stays whole, as on both releases (Codex review round 45 on PR #1848).
+    const named = projectPmDiagnosticOutput({ ...diagnostic, code: "lock_conflict" }, { maxEstimatedTokens: 192, diagnosticClass: "validation_summary" });
+    expect(named).toMatchObject({ code: "lock_conflict", exit_code: 1 });
+    expect(named.diagnostic_output!.estimated_tokens).toBeLessThanOrEqual(192);
   });
 
   it("keeps the details receipt and a first step that fit beside the minimal rendering, naming what shrinking left out", () => {

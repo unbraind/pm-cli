@@ -261,7 +261,12 @@ function parsesWhole(text: string): boolean {
 function parsesAsJsonDocument(text: string, from: number): boolean {
   if (text.length < JUDGED_TEXT_LENGTH) return parsesOutline(text, from);
   const known = judged.get(text);
-  if (known !== undefined) return known;
+  if (known !== undefined) {
+    // The verdict asked about last is kept longest.
+    judged.delete(text);
+    judged.set(text, known);
+    return known;
+  }
   const valid = parsesOutline(text, from);
   rememberVerdict(text, valid);
   return valid;
@@ -269,21 +274,42 @@ function parsesAsJsonDocument(text: string, from: number): boolean {
 
 /**
  * Keep a long text's verdict for the current synchronous turn only, so no
- * text outlives the call that read it. Where all are taken, the shortest
- * text's verdict gives way, or the new one is not kept: every text read
- * inside a document is shorter than it, so the documents of a reading keep
- * their verdicts however many nested documents it parses (Codex review on
- * PR #1848: eight nested documents pushed their parent's verdict out).
+ * text outlives the call that read it. Where all are taken, the verdict
+ * asked about least recently gives way, unless a reading is still reading
+ * its text ({@link whileReading}). So a document keeps its verdict however many
+ * documents inside it are parsed meanwhile (Codex review on PR #1848: eight
+ * nested documents pushed their parent's out), and documents already read
+ * make way for the next (a later shorter document found no room among eight
+ * longer ones kept for their length).
  */
 function rememberVerdict(text: string, valid: boolean): void {
   if (judged.size === 0) queueMicrotask(() => judged.clear());
-  if (judged.size >= JUDGED_TEXTS) {
-    let shortest = text;
-    for (const known of judged.keys()) if (known.length < shortest.length) shortest = known;
-    if (shortest === text) return;
-    judged.delete(shortest);
+  // The texts being read do not count against the bound, so at least JUDGED_TEXTS kept texts are not being
+  // read whenever one must give way.
+  if (judged.size >= JUDGED_TEXTS + beingRead.size) {
+    for (const known of judged.keys()) {
+      if (beingRead.has(known)) continue;
+      judged.delete(known);
+      break;
+    }
   }
   judged.set(text, valid);
+}
+
+/** The long texts a reading is reading now, each with how many readings read it. */
+const beingRead = new Map<string, number>();
+
+/** Run `read` with `text`'s verdict kept, where it is long, whatever else is judged meanwhile. */
+function whileReading<T>(text: string, read: () => T): T {
+  if (text.length < JUDGED_TEXT_LENGTH) return read();
+  beingRead.set(text, (beingRead.get(text) ?? 0) + 1);
+  try {
+    return read();
+  } finally {
+    const readers = beingRead.get(text)! - 1;
+    if (readers === 0) beingRead.delete(text);
+    else beingRead.set(text, readers);
+  }
 }
 
 /**
@@ -303,7 +329,12 @@ function carryDocumentVerdict(document: string, replaced: string): void {
 
 /**
  * The shortest text whose verdict {@link parsesAsJsonDocument} keeps, how
- * many such verdicts it keeps, and the verdicts, oldest first. One redaction
+ * many such verdicts it keeps, and the verdicts, the one asked about least
+ * recently first. Thirty-two is twice the candidates one text's discovery
+ * parses ({@link JSON_SPAN_ATTEMPTS}), so a text's documents and their
+ * replacements are all still known when the next settle pass finds them
+ * again: with eight, that pass parsed a million-member document again behind
+ * eight longer ones (Codex review on PR #1848). One redaction
  * reads a spaced document in several readings, and each parse builds the
  * document's whole value: a million members were parsed eight times and
  * peaked at 456 MiB (Codex review on PR #1848). A reading that changes the
@@ -315,7 +346,7 @@ function carryDocumentVerdict(document: string, replaced: string): void {
  * `from` only skips the blanks and the bracket before its first quote.
  */
 const JUDGED_TEXT_LENGTH = 65_536;
-const JUDGED_TEXTS = 8;
+const JUDGED_TEXTS = 32;
 const judged = new Map<string, boolean>();
 
 /** {@link parsesAsJsonDocument}'s parse, with each long string parsed alone. */
@@ -1380,18 +1411,31 @@ function isJsonValue(text: string): boolean {
 }
 
 /**
- * Whether a text that opens with a bracket ends with its closing one, JSON
- * blanks aside; a text that opens otherwise is left to the JSON reader. A
- * whole text with prose after its document cannot be one value, so it is
- * not parsed, which built every member of the document before failing
- * (Codex review on PR #1848).
+ * Whether a text that opens with a bracket closes that bracket at its end,
+ * JSON blanks aside; a text that opens otherwise is left to the JSON reader.
+ * A whole text whose first bracket closes before its end, prose or another
+ * document after it, cannot be one value, so it is not parsed: the failed
+ * parse built every member of the document first (Codex review on PR
+ * #1848). Brackets are counted outside strings, as a JSON reader reads them,
+ * so every text the reader accepts passes; the count stops where the first
+ * bracket closes.
  */
 function closesAsOpened(text: string): boolean {
-  const closing = text[0] === "{" ? "}" : text[0] === "[" ? "]" : undefined;
-  if (closing === undefined) return true;
-  let last = text.length - 1;
-  while (last > 0 && JSON_BLANKS.includes(text[last]!)) last -= 1;
-  return text[last] === closing;
+  if (text[0] !== "{" && text[0] !== "[") return true;
+  let depth = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === '"') index = closingQuote(text, index);
+    else if (char === "{" || char === "[") depth += 1;
+    else if ((char === "}" || char === "]") && --depth === 0) return onlyJsonBlanksFrom(text, index + 1);
+  }
+  return false;
+}
+
+/** Whether only JSON blanks follow `from`. */
+function onlyJsonBlanksFrom(text: string, from: number): boolean {
+  for (let index = from; index < text.length; index += 1) if (!JSON_BLANKS.includes(text[index]!)) return false;
+  return true;
 }
 
 /** The blanks a JSON reader skips between tokens. */
@@ -2150,6 +2194,12 @@ function redactPlainWords(text: string): string {
  * used byte for byte.
  */
 function chooseSpacedReading(document: string): { reading: Reading; admitted: boolean } {
+  // Every reading parses the document, so its verdict is kept until the last one is done.
+  return whileReading(document, () => chooseReadingOf(document));
+}
+
+/** {@link chooseSpacedReading}'s choice. */
+function chooseReadingOf(document: string): { reading: Reading; admitted: boolean } {
   // A word reading that keeps the whole document leaves no unit for another reading to keep more of, so
   // the other readings are never built for it, and a word reading that changed nothing carries no runs
   // (Codex review on PR #1848 measured 120 MiB and 0.4 s for an unchanged 1 MiB document without this). The
@@ -2406,10 +2456,15 @@ function readLedOrPlainWord(lead: string, word: string, offset: number): Reading
 function readWith(token: string, spansOf: (current: string) => Iterable<CredentialSpan>, carriesDocuments = false): Reading {
   let current: Reading = { text: token };
   for (let pass = 0; pass < REDACTION_PASSES; pass += 1) {
-    // Each unit of the current text traces back to the token's unit, a placeholder's to none.
-    const next = replaceSpansTraced(current.text, spansOf(current.text), true);
-    if (next.text === current.text) break;
-    if (carriesDocuments) carryDocumentVerdict(current.text, next.text);
+    // Each unit of the current text traces back to the token's unit, a placeholder's to none. The text keeps
+    // its verdict while its spans are found and until its replacement carries it.
+    const read = current.text;
+    const next = whileReading(read, () => {
+      const replaced = replaceSpansTraced(read, spansOf(read), true);
+      if (carriesDocuments && replaced.text !== read) carryDocumentVerdict(read, replaced.text);
+      return replaced;
+    });
+    if (next.text === read) break;
     current = composeReadings(current, next);
   }
   return current;

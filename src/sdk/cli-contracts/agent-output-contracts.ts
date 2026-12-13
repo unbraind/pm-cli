@@ -545,13 +545,16 @@ function shrinkMinimalDiagnosticCandidate(
     if (fits(render(candidate, false)) || candidate[optionalField] === undefined) continue;
     delete candidate[optionalField];
   }
+  const uncut = { code: candidate.code, required: candidate.required };
   fallback = cutActionText(candidate, render, budget, 4);
   // Where even the shortest cut does not fit beside the accurate receipt, as where control characters grow
-  // when written as JSON, the remaining fields go in the same order, each before the text is cut again, so
-  // the rendering never passes the budget the release kept (Codex review on PR #1848).
+  // when written as JSON, the remaining fields go in the same order, each before the text is cut again from
+  // what it was before any cut, so the cut is still as short as fits (Codex review on PR #1848: a cut kept
+  // from the failed attempt left `l...` where the whole code fitted once the field was given up).
   for (const optionalField of ["recovery", "exit_code"]) {
     if (fits(fallback) || candidate[optionalField] === undefined) continue;
     delete candidate[optionalField];
+    Object.assign(candidate, uncut);
     fallback = cutActionText(candidate, render, budget, 4);
   }
   return fallback;
