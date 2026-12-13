@@ -1574,10 +1574,17 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
       const text = `${pick(blanks)}${value(0)}${pick(blanks)}`;
       return random() < 0.5 ? text : mutate(mutate(text));
     });
+    // A stack that grows past its first chunk, falls back into it and grows into the kept chunk again.
+    texts.push(`${"[".repeat(40)}${"]".repeat(30)},${"[".repeat(30)}${"]".repeat(40)}`, `${"[".repeat(40)}${"]".repeat(30)},${"[".repeat(30)}${"]".repeat(39)}`);
     texts.push("[".repeat(200_000) + "]".repeat(200_000), "[".repeat(200_000) + "]".repeat(199_999), `["${"x".repeat(100_000)}"]`, "", " ", "1", "[01]", "[1.]", "[1.e5]", "[-]", String.raw`["\u00"]`, String.raw`["\x"]`, "\ufeff[]", "[]\u00a0", `[${"\u0001"}]`, `["${"\u0001"}"]`);
     const disagreements = texts.filter((text) => urlCredentialsTestOnly.isJsonText(text) !== accepted(text));
     expect(disagreements).toEqual([]);
     expect(texts.filter((text) => accepted(text)).length).toBeGreaterThan(5_000);
+  });
+
+  it("keeps every unit of a reading that changed nothing", () => {
+    expect([...urlCredentialsTestOnly.keptUnits({ text: "abc" }, 3)]).toEqual([1, 1, 1]);
+    expect([...urlCredentialsTestOnly.keptUnits({ text: "a[redacted]", runs: [1, 0, 10, -1] }, 3)]).toEqual([1, 0, 0]);
   });
 
   it("builds no value of a long text to decide that it is a document", () => {
@@ -1600,6 +1607,36 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     } finally {
       parse.mockRestore();
     }
+  });
+
+  it("reads a JSON string of millions of two-byte units without exhausting the regexp stack", () => {
+    // Codex review round 47 on PR #1848: a unicode class over a nine-million-unit two-byte run threw a
+    // RangeError where both releases returned the text.
+    const text = JSON.stringify([`${" ".repeat(9_000_000)}@\u754c`]);
+    expect(urlCredentialsTestOnly.isJsonText(text)).toBe(true);
+    expect(redactUrlCredentialsInToken(text)).toBe(text);
+    expect(redactUrlCredentialsInText(text)).toBe(text);
+  });
+
+  it("keeps a bounded number of units of the versions a settle pass leaves behind", () => {
+    // Codex review round 47 on PR #1848: each settle pass of a long document left a version in the verdict
+    // memo, and fourteen versions of a 12 MiB document stayed reachable until the turn ended.
+    const text = `[${'"ssh://u:a b%40h/x",'.repeat(64)}"${"x".repeat(2 ** 21)}"]`;
+    // 2026.12.12 reaches the same text when called again on its own output until it settles.
+    expect(redactUrlCredentialsInText(text)).toBe(`[${'"ssh://[redacted]%40h/x",'.repeat(2)}"${"x".repeat(2 ** 21)}"]`);
+    expect(urlCredentialsTestOnly.keptVerdictUnits()).toBeLessThanOrEqual(4 * 1024 * 1024);
+  });
+
+  it("removes nothing, and rebuilds nothing, where the exemptions uncover every matched unit", () => {
+    // Codex review round 47 on PR #1848: a mask with no unit covered still rebuilt three million unchanged
+    // units one by one.
+    const text = `[ "${"[redacted]".repeat(1_000)}"]`;
+    expect(urlCredentialsTestOnly.currentFragmentCover(text)).toBeUndefined();
+    runWithUrlCredentialInvocation(["https://u:[redacted]@example.invalid"], () => {
+      expect(urlCredentialsTestOnly.currentFragmentCover(text)).toBeUndefined();
+      expect(urlCredentialsTestOnly.removeCurrentFragments(text)).toBe(text);
+      expect(redactUrlCredentialsInText(text)).toBe(text);
+    });
   });
 
   it("parses neither a whole text with prose after its document nor a spaced document with no mark", async () => {

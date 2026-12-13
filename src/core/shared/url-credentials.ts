@@ -245,12 +245,12 @@ function closingQuote(text: string, open: number): number {
  */
 function parsesAsJsonDocument(text: string): boolean {
   if (text.length < JUDGED_TEXT_LENGTH) return jsonSyntax.accepts(text);
-  const known = judged.get(text);
-  if (known !== undefined) {
+  const known = judgedEntry(text);
+  if (known?.valid !== undefined) {
     // The verdict asked about last is kept longest.
-    judged.delete(text);
-    judged.set(text, known);
-    return known;
+    judged.splice(judged.indexOf(known), 1);
+    judged.push(known);
+    return known.valid;
   }
   const valid = jsonSyntax.accepts(text);
   rememberVerdict(text, valid);
@@ -342,19 +342,22 @@ function jsonStringEnd(text: string, open: number): number {
     JSON_STRING_RUN.lastIndex = at;
     JSON_STRING_RUN.test(text);
     at = JSON_STRING_RUN.lastIndex;
-    const unit = text.charCodeAt(at);
-    if (unit === 0x22) return at + 1;
-    // DEL and the C1 controls end a run but are plain in JSON; anything else is a C0 control character, the
-    // text's end, or an escape.
-    if (unit >= 0x7f) at += 1;
-    else if (unit === 0x5c) at = jsonEscapeEnd(text, at + 1);
-    else return -1;
+    // A run ends at a quote, an escape, a C0 control character or the text's end.
+    if (text[at] === '"') return at + 1;
+    if (text[at] !== "\\") return -1;
+    at = jsonEscapeEnd(text, at + 1);
     if (at < 0) return -1;
   }
 }
 
-/** A run of units a JSON string holds as written: no quote, backslash or control character. It always matches. */
-const JSON_STRING_RUN = /[^"\\\p{Cc}]*/uy;
+/**
+ * A run of code units a JSON string holds as written: any but a quote, a
+ * backslash or a C0 control character. It always matches. It reads code
+ * units, without the unicode flag: a unicode class can match one unit or a
+ * pair, so V8 keeps a backtrack entry per character and a nine-million-unit
+ * two-byte run exhausted its stack (Codex review on PR #1848).
+ */
+const JSON_STRING_RUN = /[\x20\x21\x23-\x5b\x5d-\uffff]*/y;
 
 /** The index after a JSON escape whose letter is at `at`, or -1. */
 function jsonEscapeEnd(text: string, at: number): number {
@@ -409,38 +412,88 @@ function skipJsonBlanks(text: string, from: number): number {
  * text outlives the call that read it. Where all are taken, the verdict
  * asked about least recently gives way, unless a reading is still reading
  * its text ({@link whileReading}). So a document keeps its verdict however many
- * documents inside it are parsed meanwhile (Codex review on PR #1848: eight
+ * documents inside it are judged meanwhile (Codex review on PR #1848: eight
  * nested documents pushed their parent's out), and documents already read
  * make way for the next (a later shorter document found no room among eight
  * longer ones kept for their length).
  */
 function rememberVerdict(text: string, valid: boolean): void {
-  if (judged.size === 0) queueMicrotask(() => judged.clear());
-  // The texts being read do not count against the bound, so at least JUDGED_TEXTS kept texts are not being
-  // read whenever one must give way.
-  if (judged.size >= JUDGED_TEXTS + beingRead.size) {
-    for (const known of judged.keys()) {
-      if (beingRead.has(known)) continue;
-      judged.delete(known);
-      break;
+  // A kept text keeps its place, and its units are already counted, or it is held by its readers whatever the
+  // memo keeps and counts against neither bound.
+  const entry = judgedEntry(text);
+  if (entry !== undefined) {
+    entry.valid = valid;
+    forgetVerdictsAfterTurn();
+    return;
+  }
+  // A longer text no reading holds is read again where it is asked about.
+  if (text.length > JUDGED_UNITS) return;
+  let unread = 0;
+  for (const known of judged) if (known.readers === 0) unread += known.text.length;
+  for (let index = 0; index < judged.length && (unreadVerdicts() >= JUDGED_TEXTS || unread + text.length > JUDGED_UNITS); ) {
+    const known = judged[index]!;
+    if (known.readers > 0) index += 1;
+    else {
+      judged.splice(index, 1);
+      unread -= known.text.length;
     }
   }
-  judged.set(text, valid);
+  judged.push({ text, valid, readers: 0 });
+  forgetVerdictsAfterTurn();
 }
 
-/** The long texts a reading is reading now, each with how many readings read it. */
-const beingRead = new Map<string, number>();
+/** How many kept verdicts no reading holds. */
+function unreadVerdicts(): number {
+  return judged.filter((known) => known.readers === 0).length;
+}
+
+/** Whether a microtask is queued to forget every verdict once the current turn ends. */
+let forgetQueued = false;
+
+/** Forget every verdict once the current turn ends; no reading spans a turn, so none holds a text then. */
+function forgetVerdictsAfterTurn(): void {
+  if (forgetQueued) return;
+  forgetQueued = true;
+  queueMicrotask(() => {
+    judged.splice(0);
+    forgetQueued = false;
+  });
+}
+
+/**
+ * A long text {@link parsesAsJsonDocument} has judged or a reading is
+ * reading, with its verdict once judged and how many readings read it.
+ */
+interface JudgedText {
+  readonly text: string;
+  valid: boolean | undefined;
+  readers: number;
+}
+
+/**
+ * The kept entry for a text. Entries are found by comparing texts, never by
+ * hashing them: a hash of a long slice of a text copies the slice first, and
+ * looking one up in a map copied a 64 MiB document twice (Codex review on PR
+ * #1848). Few entries are kept, and the texts no reading holds are bounded in
+ * units, so a lookup compares a bounded number of units beside the texts
+ * being read.
+ */
+function judgedEntry(text: string): JudgedText | undefined {
+  return judged.find((known) => known.text === text);
+}
 
 /** Run `read` with `text`'s verdict kept, where it is long, whatever else is judged meanwhile. */
 function whileReading<T>(text: string, read: () => T): T {
   if (text.length < JUDGED_TEXT_LENGTH) return read();
-  beingRead.set(text, (beingRead.get(text) ?? 0) + 1);
+  let entry = judgedEntry(text);
+  if (entry === undefined) judged.push((entry = { text, valid: undefined, readers: 0 }));
+  entry.readers += 1;
   try {
     return read();
   } finally {
-    const readers = beingRead.get(text)! - 1;
-    if (readers === 0) beingRead.delete(text);
-    else beingRead.set(text, readers);
+    entry.readers -= 1;
+    // A text read without a verdict leaves no entry behind.
+    if (entry.readers === 0 && entry.valid === undefined) judged.splice(judged.indexOf(entry), 1);
   }
 }
 
@@ -454,7 +507,7 @@ function whileReading<T>(text: string, read: () => T): T {
  * other's verdict out and were each read twice).
  */
 function carryDocumentVerdict(document: string, replaced: string): void {
-  if (replaced.length >= JUDGED_TEXT_LENGTH && JSON_DOCUMENT_OPENER.test(document) && judged.get(document) === true) {
+  if (replaced.length >= JUDGED_TEXT_LENGTH && JSON_DOCUMENT_OPENER.test(document) && judgedEntry(document)?.valid === true) {
     rememberVerdict(replaced, true);
   }
 }
@@ -471,11 +524,15 @@ function carryDocumentVerdict(document: string, replaced: string): void {
  * text's discovery reads ({@link JSON_SPAN_ATTEMPTS}), so a text's documents
  * and their replacements are all still known when the next settle pass finds
  * them again. A shorter text is read again, cheaply, so the many words a
- * reading tries never push a document's verdict out.
+ * reading tries never push a document's verdict out. The texts no reading is
+ * reading hold at most four million units: each settle pass of a long
+ * document left a version behind, and fourteen versions of a 12 MiB document
+ * peaked at 282 MiB (Codex review on PR #1848).
  */
 const JUDGED_TEXT_LENGTH = 65_536;
 const JUDGED_TEXTS = 32;
-const judged = new Map<string, boolean>();
+const JUDGED_UNITS = 4 * 1024 * 1024;
+const judged: JudgedText[] = [];
 
 /**
  * Where each string literal of a JSON document starts and ends (exclusive of
@@ -1483,30 +1540,51 @@ function closeCandidate(scan: SpanScan, begin: number, end: number): void {
   scan.kept.push({ begin, spans });
 }
 
-/** How many entries each chunk of a {@link ChunkedIntStack} holds. */
+/**
+ * How many entries the first chunk of a {@link ChunkedIntStack} holds, and
+ * the most any chunk holds. Each chunk holds twice the last, so a shallow
+ * stack costs a few bytes: every bracket-led word of a text built one, and a
+ * first chunk of 4,096 entries cost 16 KiB a word (Codex review on PR #1848).
+ */
+const FIRST_STACK_CHUNK = 16;
 const STACK_CHUNK = 4096;
 
-/** A stack of 32-bit integers in fixed-size chunks: four bytes an entry, and it grows without copying. */
+/** A stack of 32-bit integers in chunks: four bytes an entry, and it grows without copying. */
 class ChunkedIntStack {
   private readonly chunks: Int32Array[] = [];
+  /** The chunk that holds the innermost entry, and how many entries it holds. */
+  private chunk = 0;
+  private filled = 0;
   size = 0;
 
   push(value: number): void {
-    const chunk = Math.floor(this.size / STACK_CHUNK);
-    if (chunk === this.chunks.length) this.chunks.push(new Int32Array(STACK_CHUNK));
-    this.chunks[chunk]![this.size % STACK_CHUNK] = value;
+    let current = this.chunks[this.chunk];
+    if (current === undefined) this.chunks.push((current = new Int32Array(FIRST_STACK_CHUNK)));
+    if (this.filled === current.length) {
+      this.chunk += 1;
+      this.filled = 0;
+      if (this.chunk === this.chunks.length) this.chunks.push(new Int32Array(Math.min(current.length * 2, STACK_CHUNK)));
+      current = this.chunks[this.chunk]!;
+    }
+    current[this.filled] = value;
+    this.filled += 1;
     this.size += 1;
   }
 
   /** The innermost entry; the stack holds one. */
   top(): number {
-    return this.chunks[Math.floor((this.size - 1) / STACK_CHUNK)]![(this.size - 1) % STACK_CHUNK]!;
+    return this.chunks[this.chunk]![this.filled - 1]!;
   }
 
   /** Remove and return the innermost entry; the stack holds one. */
   pop(): number {
     const value = this.top();
     this.size -= 1;
+    this.filled -= 1;
+    if (this.filled === 0 && this.chunk > 0) {
+      this.chunk -= 1;
+      this.filled = this.chunks[this.chunk]!.length;
+    }
     return value;
   }
 }
@@ -1687,7 +1765,9 @@ function registeredFragmentCover(text: string, invocation: InvocationCredentials
       covered.fill(1, index - 1, index + 1);
     }
   }
-  return covered;
+  // Where the exemptions left no unit covered, nothing is removed, so the text is not rebuilt (Codex review on
+  // PR #1848: three million placeholder units were copied one by one).
+  return covered.includes(1) ? covered : undefined;
 }
 
 /**
@@ -2319,10 +2399,12 @@ function chooseReadingOf(document: string): { reading: Reading; admitted: boolea
   // Each reading is judged only once the last is, so a rejected one is never held beside the next (Codex
   // review on PR #1848: three dense readings held together peaked at three times the release). The token
   // reading is built to be judged; a string reading is judged by the units it keeps, and built only if chosen.
-  const judges: Array<() => { kept: Uint8Array; reading: Reading | (() => Reading) }> = [
+  // A reading that changed nothing keeps every unit, which no other reading can better, so it carries no
+  // mask (Codex review on PR #1848: two more document-sized masks were built after an unchanged token reading).
+  const judges: Array<() => { kept: Uint8Array | undefined; reading: Reading | (() => Reading) }> = [
     () => {
       const reading = readToken(document);
-      return { kept: keptUnits(reading, document.length), reading };
+      return { kept: reading.runs === undefined ? undefined : keptUnits(reading, document.length), reading };
     },
     ...[readLedOrPlainWord, readNestedWord].map((readWord) => () => ({
       kept: documentStringsKept(document, readWord),
@@ -2331,11 +2413,12 @@ function chooseReadingOf(document: string): { reading: Reading; admitted: boolea
   ];
   for (const judge of judges) {
     const { kept, reading } = judge();
-    const count = countKept(kept);
-    if (count > bestCount && keepsAll(kept, wordsKept)) {
+    const count = kept === undefined ? document.length : countKept(kept);
+    if (count > bestCount && (kept === undefined || keepsAll(kept, wordsKept))) {
       best = reading;
       bestCount = count;
     }
+    if (bestCount === document.length) break;
   }
   const chosen = typeof best === "function" ? best() : best;
   return { reading: chosen, admitted: chosen !== words };
@@ -2864,5 +2947,28 @@ function removeCurrentFragments(text: string): string {
   return removeRegisteredFragments(text, invocations.getStore() ?? NO_INVOCATION);
 }
 
+/** The units that pass removes from a text, or nothing where it removes none. */
+function currentFragmentCover(text: string): Uint8Array | undefined {
+  return registeredFragmentCover(text, invocations.getStore() ?? NO_INVOCATION);
+}
+
+/** The units of the kept texts; between calls no reading holds one, and the turn's end forgets them. */
+function keptVerdictUnits(): number {
+  return judged.reduce((units, known) => units + known.text.length, 0);
+}
+
 /** Test-only access to the position-keeping escape neutralization (GH-1774), the spaced-document reading choice, one fragment pass and the JSON span candidates. */
-export const urlCredentialsTestOnly = { neutralizeEscapedQuotes, chooseSpacedReading, removeCurrentFragments, reachableSpans, spacedWordDocumentTest, runHolding, decodeJsonLiteral, isJsonText, jsonSyntax };
+export const urlCredentialsTestOnly = {
+  neutralizeEscapedQuotes,
+  chooseSpacedReading,
+  removeCurrentFragments,
+  currentFragmentCover,
+  reachableSpans,
+  spacedWordDocumentTest,
+  runHolding,
+  decodeJsonLiteral,
+  isJsonText,
+  jsonSyntax,
+  keptVerdictUnits,
+  keptUnits,
+};

@@ -1,0 +1,21 @@
+id: pm-4hrpkf
+title: "URL redaction throws a RangeError on a word of millions of two-byte units, because the word scan's unicode regular expression overflows V8's regexp stack"
+description: "URL redaction throws a RangeError (Maximum call stack size exceeded) when a text holds one word of millions of two-byte units. Measured on 2026.12.11, 2026.12.12 and the PR #1848 head: a word of 9,000,000 CJK units followed by a credential throws on all three, and 4,000,000 units still redact. The word scan matches whole words with a unicode regular expression (a non-blank class with the unicode flag). A unicode class can match one code unit or a surrogate pair, so V8 keeps a backtrack entry per character and the regexp stack overflows on a long two-byte run.\n\nCodex review round 47 on PR #1848 found the same mechanism in the new JSON syntax reader, which PR #1848 fixed by matching code units without the unicode flag. The word scan is shared behaviour of both releases, so it was left to this item under the PR's stopping rule.\n\nFix direction: find word boundaries with a code-unit scan or a non-unicode pattern (blanks are a fixed set of code units), for every whole-word and whole-text regular expression in src/core/shared/url-credentials.ts that runs over unbounded input. Then decide what a redaction caller does when a rule throws: fail closed with a typed refusal, never echo the unredacted text."
+type: Issue
+status: open
+priority: 2
+tags[4]: redaction,robustness,security,url-credentials
+created_at: "2026-12-13T20:52:55.589Z"
+updated_at: "2026-12-13T20:56:42.933Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "A text holding a word of at least 9,000,000 two-byte units, alone or beside a credential, is redacted without throwing in redactUrlCredentialsInText, redactUrlCredentialsInToken and the invocation path, with a regression test that fails on 2026.12.12; No whole-word or whole-text regular expression in the URL redaction module uses the unicode flag with a quantifier over unbounded input, enforced by a test that scans the module's patterns; A redaction rule that throws makes its caller fail closed with a typed refusal instead of passing the unredacted text on"
+parent: pm-doxj
+risk: low
+confidence: high
+severity: medium
+expected_result: "Redacting a text that holds a word of millions of two-byte units returns the text with every credential removed, and never throws."
+actual_result: "On 2026.12.11, 2026.12.12 and the PR #1848 head, a word of 9,000,000 two-byte units throws RangeError: Maximum call stack size exceeded from the word scan; 4,000,000 units still redact."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1847,discovered_from,"2026-12-13T20:52:55.589Z","harness:claude-code","cli:create:dep",detected
+body: ""
