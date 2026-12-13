@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { quoteCommandArg } from "../../../../src/core/shared/command-line.js";
 import {
   URL_CREDENTIAL_PLACEHOLDER,
@@ -1491,13 +1491,24 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     );
   });
 
-  it("parses a long spaced document once per call and keeps a long string's unchanged words together", () => {
+  it("parses a long spaced document once per turn and keeps a long string's unchanged words together", async () => {
     // Codex review round 42 on PR #1848: each reading parsed the document again, and one mark made every word of
-    // a long string a part of its own.
+    // a long string a part of its own. The verdict is kept for the synchronous turn only (CodeRabbit asked for
+    // the parses to be counted, so dropping the cache fails here).
     const members = `{"pkg":"@org/pkg", "items":[${"{},".repeat(30_000)}{}]}`;
     expect(members.length).toBeGreaterThan(65_536);
-    expect(redactUrlCredentialsInText(members)).toBe(members);
-    expect(redactUrlCredentialsInText(members)).toBe(members);
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      const parsesOfMembers = () => parse.mock.calls.filter(([text]) => text === members).length;
+      expect(redactUrlCredentialsInText(members)).toBe(members);
+      expect(redactUrlCredentialsInText(members)).toBe(members);
+      expect(parsesOfMembers()).toBe(1);
+      await Promise.resolve();
+      expect(redactUrlCredentialsInText(members)).toBe(members);
+      expect(parsesOfMembers()).toBe(2);
+    } finally {
+      parse.mockRestore();
+    }
     const words = JSON.stringify({ pkg: "@org/pkg", m: `${"a ".repeat(2_000)}@org/pkg` });
     expect(redactUrlCredentialsInText(words)).toBe(words);
     const credentials = `{"pkg":"@org/pkg", "note":1} ${"abc:def@x ".repeat(50)}`;
