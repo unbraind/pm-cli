@@ -283,17 +283,24 @@ function parsesAsJsonDocument(text: string, from: number): boolean {
  * parse included, reads as not a document, so the token keeps its one
  * conservative span.
  */
-function jsonStringLiterals(text: string): Span[] | undefined {
+function jsonStringLiterals(text: string): Iterable<Span> | undefined {
   const opener = /^[ \t\n\r]*[[{]/u.exec(text);
   if (opener === null || !parsesAsJsonDocument(text, opener[0].length)) return undefined;
-  const literals: Span[] = [];
+  return literalsFrom(text, opener[0].length);
+}
+
+/**
+ * The string literals of a valid JSON text from `from` on, yielded as they are
+ * found, so a document of many strings holds no list of them (Codex review on
+ * PR #1848).
+ */
+function* literalsFrom(text: string, from: number): Generator<Span> {
   // The text is valid JSON, so every quote outside a literal opens one and every literal closes.
-  for (let open = text.indexOf("\"", opener[0].length); open >= 0; ) {
+  for (let open = text.indexOf("\"", from); open >= 0; ) {
     const close = closingQuote(text, open);
-    literals.push([open + 1, close]);
+    yield [open + 1, close];
     open = text.indexOf("\"", close + 1);
   }
-  return literals;
 }
 
 /** A valid JSON string literal's text as decoded, with the written index of each decoded code unit and, last, of the literal's end. */
@@ -665,8 +672,9 @@ function jsonLiteralSpans(written: string, depth: number, registering: boolean):
   if (!written.includes("\\")) return tokenSpans(written, depth, registering);
   // Decoding spells an at sign or its encoding only through a unicode escape, so a literal with neither
   // has no span and is not decoded: a long escaped log beside a credential cost a decoded copy and an
-  // offset per unit in every reading (Codex review on PR #1848).
-  if (!AT_OR_ENCODED_AT.test(written) && !written.includes(JSON_UNICODE_ESCAPE)) return [];
+  // offset per unit in every reading (Codex review on PR #1848). An escape at any depth is a `\u` and four
+  // hex digits as written here, so a Windows path's `\\users` is no escape.
+  if (!AT_OR_ENCODED_AT.test(written) && !JSON_UNICODE_ESCAPE_SPELLING.test(written)) return [];
   const { decoded, offsets } = decodeJsonLiteral(written);
   return tokenSpans(decoded, depth, registering).map(({ start, secretStart, end, secrets }): CredentialSpan => {
     const writtenSecret = written.slice(offsets[secretStart]!, offsets[end]!);
@@ -700,6 +708,34 @@ function jsonLiteralSpans(written: string, depth: number, registering: boolean):
  */
 const JSON_UNICODE_ESCAPE = "\\u";
 
+/**
+ * Whether the text holds an at sign, an encoded at sign or the start of a
+ * unicode escape in `[start, end)`, for the string literals of a JSON text,
+ * asked about in order: one forward scan finds each next mark, so a document
+ * of many strings is read once and no string is copied to be tested. A
+ * literal ends at a quote, which no mark holds, so a mark found inside it
+ * lies wholly inside.
+ */
+function markWithin(text: string): (start: number, end: number) => boolean {
+  const marks = /@|%\^?40|\\u/giu;
+  // The first mark at or after the last start asked about: -1 for none, -2 before the first question.
+  let mark = -2;
+  return (start, end) => {
+    if (mark === -2 || (mark >= 0 && mark < start)) {
+      marks.lastIndex = start;
+      mark = marks.exec(text)?.index ?? -1;
+    }
+    return mark >= 0 && mark < end;
+  };
+}
+
+/**
+ * A JSON unicode escape as written at any depth: a `\u` and four hex digits.
+ * A deeper escape doubles only its backslash, and a digit or the `u` written
+ * as an escape of its own is one of these too.
+ */
+const JSON_UNICODE_ESCAPE_SPELLING = /\\u[\dA-Fa-f]{4}/u;
+
 function tokenSpans(token: string, depth = 0, registering = false): CredentialSpan[] {
   const separatorWritten = AT_OR_ENCODED_AT.test(token);
   if (!separatorWritten && !token.includes(JSON_UNICODE_ESCAPE)) return [];
@@ -707,11 +743,17 @@ function tokenSpans(token: string, depth = 0, registering = false): CredentialSp
   const value = valueStart === 0 ? token : token.slice(valueStart);
   const literals = depth < JSON_DOCUMENT_DEPTH ? jsonStringLiterals(value) : undefined;
   if (literals !== undefined) {
-    return literals.flatMap(([literalStart, literalEnd]) => {
+    const spans: CredentialSpan[] = [];
+    const marked = markWithin(value);
+    for (const [literalStart, literalEnd] of literals) {
+      // A string with no at sign, encoded at sign or unicode escape has no span, so it is not cut out.
+      if (!marked(literalStart, literalEnd)) continue;
       const at = valueStart + literalStart;
-      return jsonLiteralSpans(value.slice(literalStart, literalEnd), depth + 1, registering).map(({ start, secretStart, end, secrets }): CredentialSpan =>
-        ({ start: at + start, secretStart: at + secretStart, end: at + end, secrets }));
-    });
+      for (const { start, secretStart, end, secrets } of jsonLiteralSpans(value.slice(literalStart, literalEnd), depth + 1, registering)) {
+        spans.push({ start: at + start, secretStart: at + secretStart, end: at + end, secrets });
+      }
+    }
+    return spans;
   }
   if (depth > 0) return nestedStringSpans(token, valueStart, registering);
   return separatorWritten ? wholeTokenSpans(token) : [];
@@ -1832,7 +1874,7 @@ export function redactUrlCredentialsInText(text: string): string {
   if (!admitted) return current.text;
   // A document reading admitted before fragment removal can change where a later join ends, so the whole
   // process is admitted against the word reading's (Codex review round 20 on PR #1848).
-  return admitWhole(text, (readDocuments) => carriedReading(text, invocation, readDocuments));
+  return admitWhole(text, (readDocuments, joined) => carriedReading(text, invocation, readDocuments, joined));
 }
 
 /** One pass of the URL userinfo rules with spaced documents read, and whether any document took another reading. */
@@ -1856,15 +1898,24 @@ function documentPass(text: string): { text: string; admitted: boolean } {
  * reading keeps every unit the word reading alone keeps, else as the word
  * reading gives it.
  */
-function admitWhole(text: string, readingOf: (readDocuments: boolean) => Reading): string {
-  const read = readingOf(true);
-  const plain = readingOf(false);
-  return keepsAll(keptUnits(read, text.length), keptUnits(plain, text.length)) ? read.text : plain.text;
+function admitWhole(text: string, readingOf: (readDocuments: boolean, joined: Reading) => Reading): string {
+  // Both readings start with the same spaced-userinfo join, which is read once. They are then taken one at a
+  // time, each reduced to its text and kept units, so the two are never held whole together (Codex review on
+  // PR #1848).
+  const joined = readSpacedUserinfo(text);
+  const plain = keptReading(readingOf(false, joined), text.length);
+  const read = keptReading(readingOf(true, joined), text.length);
+  return keepsAll(read.kept, plain.kept) ? read.text : plain.text;
+}
+
+/** A reading's text and which of the read text's `length` units it keeps. */
+function keptReading(reading: Reading, length: number): { text: string; kept: Uint8Array } {
+  return { text: reading.text, kept: keptUnits(reading, length) };
 }
 
 /** {@link redactUrlCredentialsInText}'s rounds for one invocation, spaced documents read or not, traced back to the text. */
-function carriedReading(text: string, invocation: InvocationCredentials, readDocuments: boolean): Reading {
-  let current = readStep(text, readDocuments);
+function carriedReading(text: string, invocation: InvocationCredentials, readDocuments: boolean, joined: Reading): Reading {
+  let current = readStep(text, readDocuments, joined);
   for (let round = 0; round < SETTLE_ROUNDS; round += 1) {
     const fragments = readRegisteredFragments(current.text, invocation);
     const next = composeReadings(current, composeReadings(fragments, settleReading(fragments.text, readDocuments)));
@@ -2025,7 +2076,9 @@ function keptUnits(reading: Reading, length: number): Uint8Array {
 
 /** How many units a kept mask keeps. */
 function countKept(kept: Uint8Array): number {
-  return kept.reduce((count, unit) => count + unit, 0);
+  let count = 0;
+  for (const unit of kept) count += unit;
+  return count;
 }
 
 /** Whether the `wider` mask keeps every unit the `narrower` one keeps. */
@@ -2139,10 +2192,17 @@ function readPlainWords(text: string): Reading {
  */
 function readDocumentStrings(document: string, readWord: (lead: string, word: string, offset: number) => Reading): Reading {
   const builder = new ReadingBuilder();
+  const marked = markWithin(document);
   let cursor = 0;
+  let leadStart = 0;
   // The span parsed as a JSON object or array, so its literals are known.
   for (const [start, end] of jsonStringLiterals(document)!) {
-    const lead = document.slice(cursor, start);
+    const lead = document.slice(leadStart, start);
+    leadStart = end;
+    // A string with no at sign, encoded at sign or unicode escape is left whole by every word reader (its lead
+    // is JSON structure, which holds none), so it stays in the kept stretch and costs nothing of its own
+    // (Codex review on PR #1848: a quarter million short members held 174 MiB).
+    if (!marked(start, end)) continue;
     builder.keep(document, cursor, start);
     let inner = start;
     for (const match of document.slice(start, end).matchAll(/\S+/gu)) {
@@ -2270,7 +2330,7 @@ function redactUrlUserinfoInText(text: string): string {
   // A reading admitted in one pass can change what a later pass reads, as a replaced span that took the
   // slash ending an authority lets the next spaced join read on (Codex review round 18 on PR #1848). So the
   // settled result is admitted as a whole, only where it keeps every unit the word reading alone keeps.
-  return admitWhole(text, (readDocuments) => settleReading(text, readDocuments));
+  return admitWhole(text, (readDocuments, joined) => settleReading(text, readDocuments, joined));
 }
 
 /** The URL userinfo rules applied until the text settles, spaced documents read as {@link redactWords} reads them, and whether any took another reading. */
@@ -2298,10 +2358,11 @@ function settleWords(text: string): string {
 }
 
 /** The URL userinfo rules applied until the text settles, spaced documents read as {@link readWords} reads them when `readDocuments` is set, with each unit traced back to the text. */
-function settleReading(text: string, readDocuments: boolean): Reading {
+function settleReading(text: string, readDocuments: boolean, joined?: Reading): Reading {
   let current: Reading = { text };
   for (let pass = 0; pass < TEXT_REDACTION_PASSES; pass += 1) {
-    const step = readStep(current.text, readDocuments);
+    // The first pass reads the text itself, whose join the caller may already hold.
+    const step = readStep(current.text, readDocuments, pass === 0 ? joined : undefined);
     if (step.text === current.text) break;
     current = composeReadings(current, step);
   }
@@ -2309,8 +2370,7 @@ function settleReading(text: string, readDocuments: boolean): Reading {
 }
 
 /** One pass of the URL userinfo rules (spaced userinfo, then each word), with its runs. */
-function readStep(text: string, readDocuments: boolean): Reading {
-  const joined = readSpacedUserinfo(text);
+function readStep(text: string, readDocuments: boolean, joined = readSpacedUserinfo(text)): Reading {
   return composeReadings(joined, readWords(joined.text, readDocuments));
 }
 

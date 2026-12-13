@@ -1369,6 +1369,15 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     ]);
   });
 
+  it("reads only the strings of a document that can hold a credential, with the same result", () => {
+    // Codex review on PR #1848: every string was cut out and read in each reading, and a Windows path's
+    // backslash before `users` was decoded as if it began a unicode escape.
+    const text = JSON.stringify({ note: "see https://u:secret@h.example/x", items: ["a", "b"], log: String.raw`C:\users\alice` });
+    expect(redactUrlCredentialsInText(text)).toBe(text.replace("u:secret", "[redacted]"));
+    const many = JSON.stringify({ note: "see https://u:secret@h.example/x", items: Array.from({ length: 50_000 }, () => "a") });
+    expect(redactUrlCredentialsInText(many)).toBe(many.replace("u:secret", "[redacted]"));
+  });
+
   it("recovers a wholly exempted match when escape widening adds as many units as the exemption cleared", () => {
     // CodeRabbit on PR #1848: the recovery scan was skipped when the covered count was unchanged, and widening the
     // three partly covered escapes adds the six units the exemption cleared from the punctuation-only match.

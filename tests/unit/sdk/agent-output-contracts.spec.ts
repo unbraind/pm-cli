@@ -248,6 +248,27 @@ describe("agent output contracts", () => {
     );
   });
 
+  it("keeps a fitting first step in the minimal fallback and reports every field it leaves out", () => {
+    // Codex review on PR #1848: the details receipt pushed an action-only rendering that fitted without it into
+    // the minimal fallback, which dropped the step and reported neither it nor `type`.
+    const projected = projectPmDiagnosticOutput(
+      {
+        code: "probe",
+        required: "Retry.",
+        detail: "x".repeat(9000),
+        type: "x".repeat(160),
+        next_steps: ["Repair the file and retry."],
+        details_omitted: { reason: "diagnostic_budget", byte_limit: 4096 },
+      },
+      { maxEstimatedTokens: 192 },
+    );
+    expect(projected.next_steps).toEqual(["Repair the file and retry."]);
+    expect(projected.details_omitted).toEqual({ reason: "diagnostic_budget", byte_limit: 4096 });
+    expect(projected).not.toHaveProperty("type");
+    expect(projected.diagnostic_output!.omitted_fields).toEqual(["detail", "type"]);
+    expect(projected.diagnostic_output!.estimated_tokens).toBeLessThanOrEqual(192);
+  });
+
   it("bounds receipt field names when a diagnostic has many top-level fields", () => {
     const noisyFields = Object.fromEntries(
       Array.from({ length: 200 }, (_, index) => [

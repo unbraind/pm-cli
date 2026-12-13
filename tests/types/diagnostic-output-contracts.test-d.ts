@@ -174,3 +174,10 @@ function genericDictionaryPath<T extends Record<string, { reason: string; path: 
   return projectPmDiagnosticOutput(diagnostic).details_omitted?.path.toUpperCase();
 }
 void genericDictionaryPath;
+function genericKeyPath<T extends Record<string, { reason: string; path: string }>>(diagnostic: T, key: keyof T): string | undefined {
+  // @ts-expect-error a value read by a generic key may be a compact receipt
+  return projectPmDiagnosticOutput(diagnostic)[key]?.path.toUpperCase();
+}
+void genericKeyPath;
+// A dictionary of primitives is never compacted, so its values keep their type.
+void projectPmDiagnosticOutput<Record<string, string>>({ code: "x" }).code?.toUpperCase();
