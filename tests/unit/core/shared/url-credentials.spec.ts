@@ -1412,6 +1412,54 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     }
   });
 
+  it("maps every decoded unit of an escaped literal to where it is written, asked about in any order", () => {
+    let seed = 42;
+    const random = (limit: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % limit;
+    };
+    const pieces = ["a", "@", " ", "\\n", "\\\\", '\\"', "\\/", "\\u0041", "\\u0040", "\\ud83d", "xyz"];
+    // Each piece spells one unit per written character, or one unit where it is an escape.
+    const unitOffsets = (piece: string, at: number) =>
+      piece.startsWith("\\") ? [at] : Array.from(piece, (_, unit) => at + unit);
+    for (let round = 0; round < 300; round += 1) {
+      const chosen = Array.from({ length: random(12) }, () => pieces[random(pieces.length)]!);
+      const written = chosen.join("");
+      let at = 0;
+      const offsets = chosen.flatMap((piece) => {
+        const units = unitOffsets(piece, at);
+        at += piece.length;
+        return units;
+      });
+      offsets.push(written.length);
+      const { decoded, offsetOf } = urlCredentialsTestOnly.decodeJsonLiteral(written);
+      expect(decoded).toBe(JSON.parse(`"${written}"`));
+      expect(offsets).toHaveLength(decoded.length + 1);
+      const probes = Array.from({ length: 12 }, () => random(offsets.length));
+      for (const unit of probes) expect(offsetOf(unit)).toBe(offsets[unit]);
+      for (const [unit, offset] of offsets.entries()) expect(offsetOf(unit)).toBe(offset);
+    }
+  });
+
+  it("reads a document again as a whole where a later pass read what an earlier pass changed", () => {
+    // The admission is built only where more than one pass changed the text; both releases read this the same.
+    const text = '{"""""":"@" {"":" ","":"@"}';
+    expect(redactUrlCredentialsInText(text)).toBe('{"""""":[redacted]@" {"":" ","":[redacted]@"}');
+  });
+
+  it("parses a long spaced document once per call and keeps a long string's unchanged words together", () => {
+    // Codex review round 42 on PR #1848: each reading parsed the document again, and one mark made every word of
+    // a long string a part of its own.
+    const members = `{"pkg":"@org/pkg", "items":[${"{},".repeat(30_000)}{}]}`;
+    expect(members.length).toBeGreaterThan(65_536);
+    expect(redactUrlCredentialsInText(members)).toBe(members);
+    expect(redactUrlCredentialsInText(members)).toBe(members);
+    const words = JSON.stringify({ pkg: "@org/pkg", m: `${"a ".repeat(2_000)}@org/pkg` });
+    expect(redactUrlCredentialsInText(words)).toBe(words);
+    const credentials = `{"pkg":"@org/pkg", "note":1} ${"abc:def@x ".repeat(50)}`;
+    expect(redactUrlCredentialsInText(credentials)).toBe(`{"pkg":"@org/pkg", "note":1} ${"abc:[redacted]@x ".repeat(50)}`);
+  });
+
   it("recovers a wholly exempted match when escape widening adds as many units as the exemption cleared", () => {
     // CodeRabbit on PR #1848: the recovery scan was skipped when the covered count was unchanged, and widening the
     // three partly covered escapes adds the six units the exemption cleared from the punctuation-only match.

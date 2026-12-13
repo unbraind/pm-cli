@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2216,
+    "covered_symbols": 2215,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2217
+    "required_symbols": 2216
   },
   "breaking_acknowledgements": [
     {
@@ -3793,6 +3793,18 @@
       ],
       "package_version": "2026.12.12",
       "reason": "PmProjectedDiagnostic keeps code and required required through a key-remapped part with the same projected value, so a generic keyof read narrows too, and leaves a primitive dictionary value unwidened since only an object receipt is compacted (Codex review on PR #1848)"
+    },
+    {
+      "changes": [
+        "signature ./sdk:PmProjectedDiagnostic",
+        "signature ./sdk/contracts:PmProjectedDiagnostic",
+        "signature ./sdk/runtime:PmProjectedDiagnostic",
+        "symbol ./sdk:PmCompactDetailsOmission removed",
+        "symbol ./sdk/contracts:PmCompactDetailsOmission removed",
+        "symbol ./sdk/runtime:PmCompactDetailsOmission removed"
+      ],
+      "package_version": "2026.12.12",
+      "reason": "PR #1848 round 42: PmProjectedDiagnostic returns to the 2026.12.12 Partial view and the unreleased PmCompactDetailsOmission is withdrawn, so no released consumer type changes"
     }
   ],
   "entrypoints": {
@@ -16358,12 +16370,6 @@
           "signature": "export type PmCommandVisibilityTier = \"core\" | \"standard\" | \"full\" | \"internal\";"
         },
         {
-          "classification": "contract_data",
-          "kind": "interface",
-          "name": "PmCompactDetailsOmission",
-          "signature": "export interface PmCompactDetailsOmission { reason: string; byte_limit?: number; }"
-        },
-        {
           "classification": "supported",
           "kind": "interface",
           "name": "PmCompleteListCertificate",
@@ -17063,7 +17069,7 @@
           "classification": "contract_data",
           "kind": "type",
           "name": "PmProjectedDiagnostic",
-          "signature": "export type PmProjectedDiagnostic<TDiagnostic extends object> = { [Key in keyof TDiagnostic]?: PmProjectedDiagnosticValue<TDiagnostic, Key>; } & { [Key in keyof TDiagnostic as Key extends \"code\" | \"required\" ? Key : never]: PmProjectedDiagnosticValue<TDiagnostic, Key>; } & { diagnostic_output?: PmDiagnosticOutputReceipt; };"
+          "signature": "export type PmProjectedDiagnostic<TDiagnostic extends object> = Partial<TDiagnostic> & Pick<TDiagnostic, Extract<keyof TDiagnostic, \"code\" | \"required\">> & { diagnostic_output?: PmDiagnosticOutputReceipt; };"
         },
         {
           "classification": "contract_data",
@@ -28395,12 +28401,6 @@
         },
         {
           "classification": "contract_data",
-          "kind": "interface",
-          "name": "PmCompactDetailsOmission",
-          "signature": "export interface PmCompactDetailsOmission { reason: string; byte_limit?: number; }"
-        },
-        {
-          "classification": "contract_data",
           "kind": "type",
           "name": "PmContextIntentCommand",
           "signature": "export type PmContextIntentCommand = \"context\" | \"get\" | \"list\" | \"next\" | \"search\" | (string & {});"
@@ -28625,7 +28625,7 @@
           "classification": "contract_data",
           "kind": "type",
           "name": "PmProjectedDiagnostic",
-          "signature": "export type PmProjectedDiagnostic<TDiagnostic extends object> = { [Key in keyof TDiagnostic]?: PmProjectedDiagnosticValue<TDiagnostic, Key>; } & { [Key in keyof TDiagnostic as Key extends \"code\" | \"required\" ? Key : never]: PmProjectedDiagnosticValue<TDiagnostic, Key>; } & { diagnostic_output?: PmDiagnosticOutputReceipt; };"
+          "signature": "export type PmProjectedDiagnostic<TDiagnostic extends object> = Partial<TDiagnostic> & Pick<TDiagnostic, Extract<keyof TDiagnostic, \"code\" | \"required\">> & { diagnostic_output?: PmDiagnosticOutputReceipt; };"
         },
         {
           "classification": "contract_data",
@@ -39392,12 +39392,6 @@
           "signature": "export interface PmCommandOutputBudgetContract { command: string; budget_class: PmOutputBudgetClass; default_max_estimated_tokens: number; default_max_estimated_tokens_by_format: Readonly<{ toon: number; json: number; }>; degradation_ladder: readonly PmOutputDegradationStep[]; allows_unbounded_opt_out: boolean; token_estimate: \"ceil(utf8_bytes / 4)\"; }"
         },
         {
-          "classification": "contract_data",
-          "kind": "interface",
-          "name": "PmCompactDetailsOmission",
-          "signature": "export interface PmCompactDetailsOmission { reason: string; byte_limit?: number; }"
-        },
-        {
           "classification": "supported",
           "kind": "interface",
           "name": "PmCompleteListCertificate",
@@ -39503,7 +39497,7 @@
           "classification": "contract_data",
           "kind": "type",
           "name": "PmProjectedDiagnostic",
-          "signature": "export type PmProjectedDiagnostic<TDiagnostic extends object> = { [Key in keyof TDiagnostic]?: PmProjectedDiagnosticValue<TDiagnostic, Key>; } & { [Key in keyof TDiagnostic as Key extends \"code\" | \"required\" ? Key : never]: PmProjectedDiagnosticValue<TDiagnostic, Key>; } & { diagnostic_output?: PmDiagnosticOutputReceipt; };"
+          "signature": "export type PmProjectedDiagnostic<TDiagnostic extends object> = Partial<TDiagnostic> & Pick<TDiagnostic, Extract<keyof TDiagnostic, \"code\" | \"required\">> & { diagnostic_output?: PmDiagnosticOutputReceipt; };"
         },
         {
           "classification": "contract_data",

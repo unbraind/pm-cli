@@ -103,54 +103,15 @@ export interface PmDiagnosticOutputReceipt {
 }
 
 /**
- * A details receipt as the compact renderings keep it: its reason, shortened
- * to at most 32 bytes of JSON text, and its byte limit when it named one. Any
- * path it named is dropped, so its size stays bounded (pm-u13ml7).
+ * JSON diagnostic after binding it to a declared output contract. Every value
+ * it keeps is the diagnostic's own, a details receipt included, so the type
+ * is the releases' `Partial` view (Codex review on PR #1848: a compact receipt
+ * changed the type of every dictionary and generic consumer).
  */
-export interface PmCompactDetailsOmission {
-  /** The receipt's reason, shortened to at most 32 bytes of JSON text. */
-  reason: string;
-  /** The receipt's byte ceiling, when it named one. */
-  byte_limit?: number;
-}
-
-/**
- * JSON diagnostic after binding it to a declared output contract. A details
- * receipt comes back as written or in its compact form, so a caller narrows
- * before reading a path from it.
- */
-export type PmProjectedDiagnostic<TDiagnostic extends object> = {
-  // Homomorphic, as Partial is, so unions, index signatures and constrained generics keep every field.
-  [Key in keyof TDiagnostic]?: PmProjectedDiagnosticValue<TDiagnostic, Key>;
-} & {
-  // `code` and `required` keep their requiredness, with the same projected value, so no generic read of a key
-  // meets the unprojected value through this part (Codex review on PR #1848).
-  [Key in keyof TDiagnostic as Key extends "code" | "required" ? Key : never]: PmProjectedDiagnosticValue<TDiagnostic, Key>;
-} & {
-  diagnostic_output?: PmDiagnosticOutputReceipt;
-};
-
-/**
- * A projected diagnostic's value at `Key`. Every key that can name the details
- * receipt, the literal one or an index signature's `string`, may come back as
- * the compact receipt, unless its value is a primitive, which is never
- * compacted. So a dictionary read by name, by a dynamic key or through a
- * generic narrows before reading a path (Codex and Greptile on PR #1848).
- */
-type PmProjectedDiagnosticValue<TDiagnostic extends object, Key extends keyof TDiagnostic> = "details_omitted" extends Key
-  ? PmCompactableValue<TDiagnostic[Key]>
-  : TDiagnostic[Key];
-
-/**
- * A value that may come back as the compact details receipt, unless it is a
- * primitive. The check type is a bare parameter, so the conditional
- * distributes: under a generic, TypeScript reads it through the value's
- * constraint, and a dictionary of strings behind a constraint keeps its
- * string values (Codex review on PR #1848).
- */
-type PmCompactableValue<Value> = Value extends string | number | boolean | bigint | symbol | null | undefined
-  ? Value
-  : Value | PmCompactDetailsOmission;
+export type PmProjectedDiagnostic<TDiagnostic extends object> = Partial<TDiagnostic> &
+  Pick<TDiagnostic, Extract<keyof TDiagnostic, "code" | "required">> & {
+    diagnostic_output?: PmDiagnosticOutputReceipt;
+  };
 
 /** Describes one command's default agent-output budget and degradation policy. */
 export interface PmCommandOutputBudgetContract {
@@ -492,33 +453,6 @@ const DIAGNOSTIC_COLLECTION_LIMIT_STAGES = new Set<PmDiagnosticDegradationStep>(
 const DIAGNOSTIC_RECOVERY_COMPACTION_STAGES =
   new Set<PmDiagnosticDegradationStep>(["compact_recovery", "action_only"]);
 
-/** A text's size once written as a JSON string, its escapes included and its quotes not. */
-function serializedJsonTextBytes(text: string): number {
-  return Buffer.byteLength(JSON.stringify(text), "utf8") - 2;
-}
-
-/**
- * A details receipt as the shortest renderings keep it: its reason and byte
- * limit only, so its size is bounded whatever path it named (pm-u13ml7). The
- * reason is bounded as written, since a control character takes six bytes of
- * JSON (CodeRabbit on PR #1848).
- */
-function compactDetailsOmission(value: unknown): Record<string, unknown> | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const { reason, byte_limit: byteLimit } = value as Record<string, unknown>;
-  if (typeof reason !== "string") return undefined;
-  return {
-    reason: truncateDiagnosticUtf8Text(reason, 32, serializedJsonTextBytes),
-    ...(typeof byteLimit === "number" ? { byte_limit: byteLimit } : {}),
-  };
-}
-
-/** {@link compactDetailsOmission} as a spreadable field. */
-function detailsOmissionField(value: unknown): { details_omitted?: Record<string, unknown> } {
-  const omission = compactDetailsOmission(value);
-  return omission === undefined ? {} : { details_omitted: omission };
-}
-
 function actionOnlyDiagnostic(
   candidate: Record<string, unknown>,
 ): Record<string, unknown> {
@@ -537,9 +471,9 @@ function actionOnlyDiagnostic(
   if (candidate.exit_code !== undefined)
     actionOnly.exit_code = candidate.exit_code;
   if (candidate.type !== undefined) actionOnly.type = candidate.type;
-  // The receipt is the one sign that structured details existed (pm-u13ml7).
-  const omission = compactDetailsOmission(candidate.details_omitted);
-  if (omission !== undefined) actionOnly.details_omitted = omission;
+  // The receipt is the one sign that structured details existed (pm-u13ml7). It is kept as written: where it
+  // does not fit, the shortest renderings give it up first and name it.
+  if (candidate.details_omitted !== undefined) actionOnly.details_omitted = candidate.details_omitted;
   return actionOnly;
 }
 
@@ -591,7 +525,17 @@ function shrinkMinimalDiagnosticCandidate(
 ): Record<string, unknown> {
   let fallback = render(candidate);
   // The details receipt goes first: once left out, the receipt still names it.
-  for (const optionalField of ["details_omitted", "recovery", "exit_code"]) {
+  if (estimateJsonDiagnosticTokens(fallback) > budget && candidate.details_omitted !== undefined) {
+    delete candidate.details_omitted;
+    fallback = render(candidate);
+  }
+  // Then code and required are cut, to no less than 40 bytes, before the corrective action or the exit code is
+  // given up: an accurate receipt can cost the few bytes a release's rendering kept them in (Codex review on
+  // PR #1848).
+  if (estimateJsonDiagnosticTokens(fallback) > budget) {
+    fallback = cutActionText(candidate, render, budget) ?? fallback;
+  }
+  for (const optionalField of ["recovery", "exit_code"]) {
     if (
       estimateJsonDiagnosticTokens(fallback) <= budget ||
       candidate[optionalField] === undefined
@@ -618,6 +562,35 @@ function shrinkMinimalDiagnosticCandidate(
     fallback = render(candidate);
   }
   return fallback;
+}
+
+/**
+ * The rendering with code and required cut to the most bytes, between 40 and
+ * 320, at which it fits the budget, the cut kept in the candidate; undefined
+ * when it does not fit even at 40.
+ */
+function cutActionText(
+  candidate: Record<string, unknown>,
+  render: (rendering: Record<string, unknown>) => Record<string, unknown>,
+  budget: number,
+): Record<string, unknown> | undefined {
+  const code = String(candidate.code);
+  const required = String(candidate.required);
+  const cut = (bytes: number) => ({
+    ...candidate,
+    code: truncateDiagnosticUtf8Text(code, bytes),
+    required: truncateDiagnosticUtf8Text(required, bytes),
+  });
+  if (estimateJsonDiagnosticTokens(render(cut(40))) > budget) return undefined;
+  let low = 40;
+  let high = 320;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (estimateJsonDiagnosticTokens(render(cut(middle))) <= budget) low = middle;
+    else high = middle - 1;
+  }
+  Object.assign(candidate, cut(low));
+  return render(candidate);
 }
 
 function createMinimalDiagnosticFallback(
@@ -650,9 +623,11 @@ function createMinimalDiagnosticFallback(
     ...(projected.exit_code !== undefined
       ? { exit_code: projected.exit_code }
       : {}),
-    ...detailsOmissionField(projected.details_omitted),
+    ...(projected.details_omitted !== undefined
+      ? { details_omitted: projected.details_omitted }
+      : {}),
   };
-  // The first step is kept wherever it fits, beside the whole minimal rendering or beside the shrunk one.
+  // The first step is kept wherever it fits: beside the whole minimal rendering, or beside the shrunk one.
   const firstStep =
     Array.isArray(projected.next_steps) && projected.next_steps.length > 0
       ? (projected.next_steps[0] as unknown)
@@ -665,7 +640,12 @@ function createMinimalDiagnosticFallback(
   const whole = withFirstStep();
   if (whole !== undefined) return whole;
   const shrunk = shrinkMinimalDiagnosticCandidate(candidate, render, budget);
-  return withFirstStep() ?? shrunk;
+  // Beside the shrunk rendering the step may need code and required cut further, to no less than 40 bytes.
+  const cutWithStep = (): Record<string, unknown> | undefined =>
+    firstStep === undefined
+      ? undefined
+      : cutActionText({ ...candidate, next_steps: [firstStep] }, render, budget);
+  return withFirstStep() ?? cutWithStep() ?? shrunk;
 }
 
 /**

@@ -1752,11 +1752,10 @@ or `folder` are constants it keeps, under these two codes only
 for example beside a very long `--definition`; the SDK error keeps them
 ([Expected CLI Errors](#expected-cli-errors)). Its shortest rendering keeps
 the code, a `required` cut to 160 characters, the first next step and that
-receipt as `{ reason, byte_limit }`. `projectPmDiagnosticOutput` types the
-receipt as written or as that compact `PmCompactDetailsOmission` (reason
-shortened to 32 bytes of JSON, `byte_limit` optional, no `path`), so a caller
-narrows with `"path" in receipt` before reading a path, from a diagnostic typed
-as a dictionary too, read by name, by a dynamic key or through a generic. Releases up to 2026.12.12 raised
+receipt as written where they fit. Where they do not, the receipt is the
+first field given up and its name stays in `diagnostic_output.omitted_fields`.
+Every value `projectPmDiagnosticOutput` keeps is the diagnostic's own, so its
+type is the `Partial` view the releases had. Releases up to 2026.12.12 raised
 both refusals without a code of their own: the SDK error had no `code`, and
 the CLI derived its code from the message (for example
 `invalid_argument_value`, `command_failed` or `lock_conflict`), with no
@@ -4619,7 +4618,8 @@ throw createPmCliExpectedError("No changelog section for 2026.11.1", {
   Admitted details that would push the pretty-printed `--json` envelope past
   the error diagnostic budget are replaced the same way, with reason
   `diagnostic_budget`, and the receipt stays at every degradation stage,
-  `action_only` included.
+  `action_only` included, wherever it fits. The shortest renderings give it up
+  first and name it among the omitted fields.
   The size is counted while walking and the walk stops at the ceiling, so
   shared or repeated structures cannot amplify the work; `path` is capped at
   160 bytes. The CLI and MCP read a separately bundled error's context once as

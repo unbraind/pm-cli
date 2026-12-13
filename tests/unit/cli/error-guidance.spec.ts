@@ -838,10 +838,11 @@ describe("pm cli error guidance context plumbing", () => {
     // Even the minimal fallback, past action_only, keeps it.
     const minimal = formatPmCliErrorForJson("Wide diagnostics", 1, { code: "probe", details: wide, nextSteps: [`Retry ${"n".repeat(20000)}`] });
     expect(minimal.details_omitted).toEqual({ reason: "diagnostic_budget", byte_limit: 4096 });
-    // The shortest renderings keep the receipt's reason and limit only, so a long path cannot outgrow the budget.
+    // The shortest renderings keep the host's receipt as written, its path already bounded, within the budget.
     const pathReceipt = { reason: "malformed_unicode", path: `$.${"q".repeat(3000)}`, byte_limit: 4096 };
-    const compactReceipt = formatPmCliErrorForJson(`Wide ${"w".repeat(20000)}`, 1, { code: "probe", details_omitted: pathReceipt, nextSteps: [`Retry ${"n".repeat(20000)}`] });
-    expect(compactReceipt.details_omitted).toEqual({ reason: "malformed_unicode", byte_limit: 4096 });
+    const longPath = formatPmCliErrorForJson(`Wide ${"w".repeat(20000)}`, 1, { code: "probe", details_omitted: pathReceipt, nextSteps: [`Retry ${"n".repeat(20000)}`] });
+    expect(longPath.details_omitted).toMatchObject({ reason: "malformed_unicode", byte_limit: 4096 });
+    expect(longPath.diagnostic_output!.estimated_tokens).toBeLessThanOrEqual(longPath.diagnostic_output!.budget);
     // A host-recorded receipt (for example oversized at construction) renders as such.
     expect(formatPmCliErrorForJson("Recorded", 1, { code: "probe", details_omitted: { reason: "byte_limit", byte_limit: 4096 } }).details_omitted).toEqual({ reason: "byte_limit", byte_limit: 4096 });
     // A getter on the slot is reported, never run.

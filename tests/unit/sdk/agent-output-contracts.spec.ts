@@ -108,24 +108,33 @@ describe("agent output contracts", () => {
     ]);
   });
 
-  it("keeps a details receipt's reason and limit at the shortest renderings, and drops a malformed one (pm-u13ml7)", () => {
-    const project = (receipt: unknown) =>
+  it("keeps a details receipt as written where it fits the shortest renderings, else gives it up first and names it (pm-u13ml7)", () => {
+    // Codex review round 42 on PR #1848: a compacted receipt changed the type of every dictionary and generic
+    // consumer, so every value the projector keeps is the diagnostic's own.
+    const project = (receipt: unknown, diagnosticClass?: "recovery_bundle") =>
       projectPmDiagnosticOutput(
         { code: "probe", title: "Probe", detail: "x".repeat(4_000), required: "Retry.", next_steps: ["Retry."], details_omitted: receipt, exit_code: 1 },
-        { maxEstimatedTokens: 192 },
-      ) as Record<string, unknown>;
-    expect(project({ reason: "diagnostic_budget", path: `$.${"q".repeat(2_000)}`, byte_limit: 4096 }).details_omitted).toEqual({ reason: "diagnostic_budget", byte_limit: 4096 });
+        { maxEstimatedTokens: 192, ...(diagnosticClass === undefined ? {} : { diagnosticClass }) },
+      ) as Record<string, unknown> & { diagnostic_output: { estimated_tokens: number; omitted_fields: string[]; omitted_fields_overflow_count?: number } };
+    const accounted = (projected: ReturnType<typeof project>) => {
+      const receipt = projected.diagnostic_output;
+      expect(receipt.estimated_tokens).toBeLessThanOrEqual(192);
+      const missing = ["code", "title", "detail", "required", "next_steps", "details_omitted", "exit_code"].filter((field) => !Object.hasOwn(projected, field));
+      expect(receipt.omitted_fields.length + (receipt.omitted_fields_overflow_count ?? 0)).toBe(missing.length);
+      for (const name of receipt.omitted_fields) expect(missing).toContain(name);
+    };
+    const longPath = project({ reason: "diagnostic_budget", path: `$.${"q".repeat(2_000)}`, byte_limit: 4096 });
+    expect(longPath).not.toHaveProperty("details_omitted");
+    expect(longPath.next_steps).toEqual(["Retry."]);
+    accounted(longPath);
+    for (const receipt of [{ reason: "byte_limit" }, { reason: 7 }, null, "receipt", { reason: "\u0001".repeat(32), byte_limit: 4096 }]) {
+      for (const diagnosticClass of [undefined, "recovery_bundle"] as const) {
+        const projected = project(receipt, diagnosticClass);
+        if (Object.hasOwn(projected, "details_omitted")) expect(projected.details_omitted).toEqual(receipt);
+        accounted(projected);
+      }
+    }
     expect(project({ reason: "byte_limit" }).details_omitted).toEqual({ reason: "byte_limit" });
-    for (const malformed of [{ reason: 7 }, null, "receipt"]) expect(project(malformed)).not.toHaveProperty("details_omitted");
-    // The reason is bounded as written: 32 control characters would be 192 bytes of JSON escapes (CodeRabbit on PR #1848).
-    const escaped = project({ reason: "\u0001".repeat(32), byte_limit: 4096 }).details_omitted as { reason: string };
-    expect(Buffer.byteLength(JSON.stringify(escaped.reason)) - 2).toBeLessThanOrEqual(32);
-    expect(escaped.reason.endsWith("...")).toBe(true);
-    const bundle = projectPmDiagnosticOutput(
-      { code: "\u0001".repeat(4), required: "\u0001".repeat(4), details_omitted: { reason: "\u0001".repeat(32), byte_limit: 4096 }, detail: "z".repeat(4_000) },
-      { maxEstimatedTokens: 192, diagnosticClass: "recovery_bundle" },
-    ) as Record<string, unknown> & { diagnostic_output?: { estimated_tokens: number } };
-    expect(Buffer.byteLength(JSON.stringify((bundle.details_omitted as { reason: string }).reason)) - 2).toBeLessThanOrEqual(32);
   });
 
   it("never truncates executable retry argv during recovery compaction", () => {
@@ -276,6 +285,32 @@ describe("agent output contracts", () => {
     for (const projected of [step, recovery, wide]) expect(projected.diagnostic_output!.estimated_tokens).toBeLessThanOrEqual(192);
   });
 
+  it("gives up the corrective action and the exit code, then cuts code and required, where an accurate receipt leaves no room (pm-u13ml7)", () => {
+    const extras = Object.fromEntries(
+      Array.from({ length: 10 }, (_, index) => [`extra_field_${index}_${"e".repeat(25)}`, "v".repeat(300)]),
+    );
+    const diagnostic = {
+      code: "c".repeat(541),
+      required: "r".repeat(355),
+      detail: "x".repeat(9_000),
+      recovery: { suggested_retry: "p".repeat(150) },
+      exit_code: 1,
+      ...extras,
+      details_omitted: { reason: "diagnostic_budget", byte_limit: 4_096 },
+    };
+    for (const diagnosticClass of ["error", "recovery_bundle"] as const) {
+      const projected = projectPmDiagnosticOutput(diagnostic, { maxEstimatedTokens: 192, diagnosticClass });
+      // 2026.12.12 kept code and required at 36 bytes each here, and counted 12 of the 14 fields it gave up.
+      expect(Object.keys(projected).sort()).toEqual(["code", "diagnostic_output", "required"]);
+      expect(String(projected.code)).toHaveLength(36);
+      expect(String(projected.required)).toHaveLength(36);
+      const receipt = projected.diagnostic_output!;
+      expect(receipt.omitted_fields.length + (receipt.omitted_fields_overflow_count ?? 0)).toBe(14);
+      expect(receipt.omitted_fields[0]).toBe("detail");
+      expect(receipt.estimated_tokens).toBeLessThanOrEqual(192);
+    }
+  });
+
   it("keeps the details receipt and a first step that fit beside the minimal rendering, naming what shrinking left out", () => {
     const receipt = { reason: "diagnostic_budget", byte_limit: 4096 };
     const whole = projectPmDiagnosticOutput(
@@ -285,16 +320,25 @@ describe("agent output contracts", () => {
     expect(whole).toMatchObject({ code: "probe", required: "Retry.", exit_code: 1, next_steps: ["Run pm list."], details_omitted: receipt });
     expect(whole).not.toHaveProperty("type");
     expect(whole.diagnostic_output!.omitted_fields).toEqual(["detail", "type"]);
-    // Shrinking leaves out the receipt and the exit code, and the step is tried again beside the shrunk rendering.
+    // Shrinking gives up the receipt, and code and required are cut, to no less than 40 bytes, to keep the exit
+    // code and the step beside it.
     const shrunk = projectPmDiagnosticOutput(
       { code: "c".repeat(600), required: "界".repeat(120), detail: "x".repeat(9000), exit_code: 1, next_steps: ["Run pm list."], details_omitted: receipt },
       { maxEstimatedTokens: 192 },
     );
-    expect(shrunk.next_steps).toEqual(["Run pm list."]);
-    expect(shrunk.code).toHaveLength(36);
-    expect(shrunk.diagnostic_output!.omitted_fields).toEqual(["detail", "exit_code", "details_omitted"]);
-    expect(shrunk.diagnostic_output).not.toHaveProperty("omitted_fields_overflow_count");
-    for (const projected of [whole, shrunk]) expect(projected.diagnostic_output!.estimated_tokens).toBeLessThanOrEqual(192);
+    expect(shrunk).toMatchObject({ exit_code: 1, next_steps: ["Run pm list."] });
+    expect(shrunk).not.toHaveProperty("details_omitted");
+    expect(Buffer.byteLength(String(shrunk.code))).toBeGreaterThanOrEqual(40);
+    expect(shrunk.diagnostic_output!.omitted_fields.length + (shrunk.diagnostic_output!.omitted_fields_overflow_count ?? 0)).toBe(2);
+    // An accurate receipt costs a few bytes the releases kept recovery in: required is cut, recovery is kept (Codex
+    // review round 42 on PR #1848).
+    const recovery = projectPmDiagnosticOutput(
+      { code: "probe", required: "界".repeat(76), detail: "x".repeat(9000), type: "error", recovery: { suggested_retry: "pm list --status open" } },
+      { maxEstimatedTokens: 192 },
+    );
+    expect(recovery.recovery).toEqual({ suggested_retry: "pm list --status open" });
+    expect(recovery.diagnostic_output!.omitted_fields).toEqual(["detail", "type"]);
+    for (const projected of [whole, shrunk, recovery]) expect(projected.diagnostic_output!.estimated_tokens).toBeLessThanOrEqual(192);
   });
 
   it("bounds receipt field names when a diagnostic has many top-level fields", () => {

@@ -124,28 +124,16 @@ void textReceipt;
 void declaredCount;
 void invalidClass;
 
-// A projection returns a details receipt as written or in its compact form, which drops the path, so a
-// caller narrows before reading one (Codex review on PR #1848).
+// Every value a projection keeps is the diagnostic's own, a details receipt included, so the type is the
+// releases' Partial view and every consumer the releases accepted still compiles (Codex review round 42 on
+// PR #1848, after rounds 37 to 41 found a compact receipt's widening broke one consumer shape after another).
 const projectedReceipt = projectPmDiagnosticOutput({
   code: "probe",
   required: "Retry.",
   detail: "x".repeat(9000),
   details_omitted: { reason: "unsupported_value", path: "$.example", byte_limit: 4096 },
 });
-// @ts-expect-error a compact receipt may have dropped its path
 void projectedReceipt.details_omitted?.path.toUpperCase();
-const projectedOmission = projectedReceipt.details_omitted;
-if (projectedOmission !== undefined) {
-  const omissionReason: string = projectedOmission.reason;
-  void omissionReason;
-  if ("path" in projectedOmission) {
-    const omissionPath: string = projectedOmission.path;
-    void omissionPath;
-  }
-}
-
-// The widening keeps what Partial kept: declared fields beside an index signature, union variants, and
-// receipts read through a constrained generic (Codex review on PR #1848).
 const indexedProjection = projectPmDiagnosticOutput<{ code: string; [key: string]: unknown }>({ code: "x" });
 void indexedProjection.code?.toUpperCase();
 type VariantDiagnostic = { code: "a"; extra: string } | { code: "b" };
@@ -158,30 +146,25 @@ function projectedReason<T extends { code: string; details_omitted: { reason: st
   return projectPmDiagnosticOutput(diagnostic).details_omitted?.reason;
 }
 void projectedReason;
-// A diagnostic typed as a dictionary has its receipt widened as well (Greptile review on PR #1848).
 const dictionaryProjection = projectPmDiagnosticOutput<Record<string, { reason: string; path: string }>>({
   details_omitted: { reason: "byte_limit", path: "x".repeat(9000) },
 });
-// @ts-expect-error a compact receipt may have dropped its path
 void dictionaryProjection.details_omitted?.path.toUpperCase();
-void dictionaryProjection.details_omitted?.reason.toUpperCase();
-// The same holds for a dynamic key and for a generic dictionary (Codex review on PR #1848).
 const dynamicKey: string = "details_omitted";
-// @ts-expect-error a value read by a dynamic key may be a compact receipt
 void dictionaryProjection[dynamicKey]?.path.toUpperCase();
-function genericDictionaryPath<T extends Record<string, { reason: string; path: string }>>(diagnostic: T): string | undefined {
-  // @ts-expect-error a compact receipt may have dropped its path
-  return projectPmDiagnosticOutput(diagnostic).details_omitted?.path.toUpperCase();
-}
-void genericDictionaryPath;
-function genericKeyPath<T extends Record<string, { reason: string; path: string }>>(diagnostic: T, key: keyof T): string | undefined {
-  // @ts-expect-error a value read by a generic key may be a compact receipt
+export function genericKeyPath<T extends Record<string, { reason: string; path: string }>>(diagnostic: T, key: keyof T): string | undefined {
   return projectPmDiagnosticOutput(diagnostic)[key]?.path.toUpperCase();
 }
-void genericKeyPath;
-// A dictionary of primitives is never compacted, so its values keep their type.
 void projectPmDiagnosticOutput<Record<string, string>>({ code: "x" }).code?.toUpperCase();
-// Codex review on PR #1848: a dictionary of primitives behind a constraint keeps its value type too.
 export function constrainedPrimitiveCode<T extends Record<string, string>>(diagnostic: T): string | undefined {
   return projectPmDiagnosticOutput(diagnostic).code?.toUpperCase();
+}
+export function constrainedPrimitiveSubtype<V extends string>(diagnostic: Record<string, V>): V | undefined {
+  return projectPmDiagnosticOutput(diagnostic).tag;
+}
+export function numericReason(diagnostic: Record<string, { reason: number }>): number | undefined {
+  return projectPmDiagnosticOutput(diagnostic).failure?.reason;
+}
+export function receiptFreePartial<T extends { code: string; details_omitted?: never }>(diagnostic: T): Partial<T> {
+  return projectPmDiagnosticOutput(diagnostic);
 }
