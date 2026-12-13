@@ -2,11 +2,13 @@ id: pm-gh1852
 title: "GH-1852: pm init prints telemetry enabled (max) while PM_TELEMETRY_DISABLED turns runtime telemetry off"
 description: "Reported on GH-1852 (pm 2026.12.12). With PM_TELEMETRY_DISABLED=1, pm init (first and repeated) prints telemetry: enabled (max) while pm telemetry status reports enabled false, configured_enabled true. First-run output must state the effective state and its cause, for example: telemetry: disabled by PM_TELEMETRY_DISABLED (configured: enabled, max). A privacy-conscious user who set the opt-out variable is told the opposite of what happens. pm-gh1660 (closed) made the init telemetry block effective; this item owns the printed summary."
 type: Issue
-status: open
+status: in_progress
 priority: 2
 tags[4]: "area:init","area:telemetry","gh:1852",privacy
 created_at: "2026-12-13T02:04:21.578Z"
-updated_at: "2026-12-13T02:04:21.578Z"
+updated_at: "2026-12-13T02:51:17.767Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#a95f19c68a8836396beb4440"
 author: "harness:claude-code"
 estimated_minutes: 60
 acceptance_criteria: "pm init text and JSON output report the effective telemetry state from the same resolver telemetry status uses, and name the override when an environment variable disables it; Without an override the output is unchanged; A spec runs init with PM_TELEMETRY_DISABLED set and unset and asserts both outputs"

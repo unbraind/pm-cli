@@ -35,10 +35,14 @@ import {
   type CloseOperationResult,
   type CloseEvidenceFollowUp,
   type CloseCompletionReceipt,
+  type ReleasedClaimReceipt,
   type TerminalTransitionPolicy,
 } from "../lifecycle-policy.js";
 import type { ItemDeferredField, ItemMetadata } from "../../types/index.js";
 import { deferrableItemFieldByKey, outstandingDeferredFields } from "../../core/item/deferred-fields.js";
+import { hashDocument } from "../../core/history/history.js";
+import { resolveClaimPrincipal } from "../../core/shared/author.js";
+import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning } from "./released-claim.js";
 import { nowIso } from "../../core/shared/time.js";
 import { isPmCliErrorDetails } from "../../core/shared/error-details.js";
 import { unicodeSafePrefix } from "../../core/shared/text-normalization.js";
@@ -81,6 +85,8 @@ export interface CloseResult {
   follow_up?: CloseEvidenceFollowUp;
   /** Validation and lifecycle receipts. */
   warnings: string[];
+  /** Present when this close cleared an active claim another principal held (GH-1851). */
+  released_claim?: ReleasedClaimReceipt;
 }
 
 interface AutoUnblockCandidate {
@@ -103,6 +109,12 @@ interface CloseMutationContext {
   closedAt: string;
   completedAt: string;
   lifecyclePolicy: TerminalTransitionPolicy;
+  /** The revision of the locked document this close decides on, read only when a refusal needs it. */
+  observedRevision: () => string;
+  /** The closing caller's claim principal, judged by the same rule as pm claim. */
+  claimPrincipal: string;
+  /** Receives the claim this close clears from another principal. */
+  onReleasedClaim: (receipt: ReleasedClaimReceipt) => void;
 }
 
 type ValidateCloseMode = "off" | "warn" | "strict";
@@ -161,13 +173,20 @@ function findMissingCloseValidationFields(
   return missing;
 }
 
-/** Build an argv-safe update that appends acceptance evidence without repeating a terminal transition. */
-function closeEvidenceRecovery(metadata: ItemMetadata, commandScope: readonly string[], options: CloseCommandOptions = {}): { missing: string[]; suggested_retry: string; suggested_retry_args: string[] } | undefined {
+/**
+ * Build an argv-safe update that appends acceptance evidence without repeating
+ * a terminal transition. Given the revision the decision observed, the update
+ * carries it as `--expect-hash`, so it is refused with item_revision_conflict
+ * when another writer changed the item first, instead of replacing evidence
+ * that writer added (GH-1850).
+ */
+function closeEvidenceRecovery(metadata: ItemMetadata, commandScope: readonly string[], options: CloseCommandOptions = {}, observedRevision?: string): { missing: string[]; suggested_retry: string; suggested_retry_args: string[] } | undefined {
   const missing = findMissingCloseValidationFields(metadata);
   if (missing.length === 0) return undefined;
   const values = { resolution: options.resolution, expected_result: options.expectedResult, actual_result: options.actualResult };
   const missingFlags = missing.map((field) => `--${field.key.replaceAll("_", "-")}`);
-  const args = [...commandScope, "update", metadata.id, ...missing.flatMap((field, index) => [missingFlags[index]!, values[field.key]?.trim() || "<value>"])];
+  const guard = observedRevision === undefined ? [] : ["--expect-hash", observedRevision];
+  const args = [...commandScope, "update", metadata.id, ...missing.flatMap((field, index) => [missingFlags[index]!, values[field.key]?.trim() || "<value>"]), ...guard];
   return { missing: missingFlags, suggested_retry: renderPmCommand(args), suggested_retry_args: args };
 }
 
@@ -793,14 +812,6 @@ function applyCloseReason(
  * so a closed item never keeps an active owner that only `pm release` could
  * remove later.
  */
-function clearCloseAssignee(metadata: ItemMetadata): string[] {
-  const cleared = (["assignee", "claim_principal"] as const).filter(
-    (key) => metadata[key] !== undefined,
-  );
-  for (const key of cleared) delete metadata[key];
-  return [...cleared];
-}
-
 /** Enforce terminal and closure policies before applying acceptance fields and the atomic lifecycle transition. */
 function mutateCloseMetadata(
   metadata: ItemMetadata,
@@ -813,7 +824,7 @@ function mutateCloseMetadata(
     throw new PmCliError(
       `Item ${metadata.id} is already terminal; use pm update to append acceptance evidence, or --force only for an intentional repeat closure.`,
       EXIT_CODE.CONFLICT,
-      { recovery: closeEvidenceRecovery(metadata, context.commandScope, context.options) },
+      { recovery: closeEvidenceRecovery(metadata, context.commandScope, context.options, context.observedRevision()) },
     );
   }
   const inlineChangedFields = applyInlineCloseFields(metadata, context.options);
@@ -856,7 +867,12 @@ function mutateCloseMetadata(
       /* v8 ignore stop */
     }
   }
-  changedFields.push(...clearCloseAssignee(metadata));
+  const releasedClaim = releasedClaimByOther(metadata, context.claimPrincipal);
+  if (releasedClaim !== undefined) {
+    context.onReleasedClaim(releasedClaim);
+    mutationWarnings.push(releasedClaimWarning(metadata.id, releasedClaim));
+  }
+  changedFields.push(...clearClaimOwnership(metadata));
   const blockerCleanup = applyTerminalOrderingPolicy(
     metadata,
     context.lifecyclePolicy,
@@ -981,6 +997,8 @@ export async function closeItem(
     source: options.completedAt === undefined ? "close_time" : "asserted",
     ...(options.completedAt === undefined ? { hint: `completed_at defaults to the close time. If work finished earlier, correct it with ${renderPmCommand([...commandScope, "update", located.id, "--completed-at", "<ISO>"])}.` } : {}),
   };
+  // A retried mutate callback starts again from the locked read, so only its last decision is reported.
+  let releasedClaim: ReleasedClaimReceipt | undefined;
   const result = await mutateItemWithHistoryContextResolver({
     pmRoot,
     settings,
@@ -991,6 +1009,7 @@ export async function closeItem(
     force: options.force,
     resolveHistoryContext: () => ({ completion: { timestamp: completion.timestamp, source: completion.source } }),
     mutate(document) {
+      releasedClaim = undefined;
       if (options.completedAt === undefined && document.metadata.completed_at !== undefined) {
         completion = { timestamp: document.metadata.completed_at, source: "existing" };
       }
@@ -1007,6 +1026,11 @@ export async function closeItem(
         closedAt,
         completedAt,
         lifecyclePolicy,
+        observedRevision: () => hashDocument(document),
+        claimPrincipal: resolveClaimPrincipal(author),
+        onReleasedClaim: (receipt) => {
+          releasedClaim = receipt;
+        },
       });
     },
   });
@@ -1021,6 +1045,7 @@ export async function closeItem(
       suggested_command: evidence.suggested_retry,
       suggested_command_args: evidence.suggested_retry_args,
     } } : {}),
+    ...(releasedClaim === undefined ? {} : { released_claim: releasedClaim }),
     warnings: [
       ...result.warnings,
       // A journal-proven rollback close retires only the step's own item: it completes no work, so it must not rewrite

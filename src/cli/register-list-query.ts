@@ -1251,7 +1251,7 @@ export function registerListQueryCommands(
         "--parent <id>",
         "Scope the snapshot to one item's subtree (the item plus all descendants)",
       )
-      .option("--limit <n>", "Limit focus and agenda rows per section")
+      .option("--limit <n>", "Limit rows per section; both focus groups share one")
       .option(
         "--after <cursor>",
         "Query next_cursor; output_cursor uses --output-cursor",

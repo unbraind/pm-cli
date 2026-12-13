@@ -152,6 +152,33 @@ describe("query cursor pagination", () => {
     });
   });
 
+  it("reports has_more on every page, true exactly when next_cursor is present, to the last page (GH-1854)", async () => {
+    await withTempPmPath(async ({ runCli }) => {
+      createPaginationItems(runCli);
+      for (const base of [
+        ["search", "Pagination", "--limit", "2"],
+        ["context", "--limit", "2"],
+        ["list", "--status", "open", "--limit", "2"],
+      ]) {
+        const seen: string[] = [];
+        let cursor: string | undefined;
+        let pages = 0;
+        do {
+          const run = runCli([...base, ...(cursor === undefined ? [] : ["--after", cursor]), "--json"], { expectJson: true });
+          expect(run.code, base.join(" ")).toBe(0);
+          const page = run.json as PageResult;
+          pages += 1;
+          seen.push(...(page.items ?? []).map((item) => item.id), ...focusIds(page));
+          cursor = typeof page.next_cursor === "string" ? page.next_cursor : undefined;
+          // A first page with more rows says so, and every resumed page says whether more follow.
+          if (pages > 1 || cursor !== undefined) expect(page.has_more, `${base[0]} page ${pages}`).toBe(cursor !== undefined);
+        } while (cursor !== undefined && pages < 10);
+        expect(pages, base[0]).toBe(3);
+        expect(new Set(seen).size, base[0]).toBe(6);
+      }
+    });
+  });
+
   it("rejects cursor conflicts and query mismatches with usage errors", async () => {
     await withTempPmPath(async ({ runCli }) => {
       createPaginationItems(runCli);

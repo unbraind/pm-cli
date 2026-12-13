@@ -161,8 +161,12 @@ convenience functions return sparse metadata when `after` resumes a producer
 page. Retain the first page's filters, projection, sorting, totals and completeness
 certificate. Subsequent pages carry `continuation_contract` with
 `metadata: "reference"` and `restore_with: "omit --after"`; repeated metadata
-is optional in `PmReadOutputProducerContinuation<Result>`. Follow `next_cursor`
-until it is empty, rather than relying on the optional `has_more` field.
+is optional in `PmReadOutputProducerContinuation<Result>`. Whether more rows
+follow describes the page itself, so every resumed page carries `has_more`,
+true exactly when `next_cursor` is present and false on the last page.
+`truncated` stays first-page metadata, so a loop follows `has_more`
+([pm-gh1854](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1854.toon);
+tracker record excluded from npm).
 An extension command's `--after` continues a page only when its value carries
 the SDK query-cursor envelope. A package operand that happens to be named
 `--after` keeps its first-page metadata

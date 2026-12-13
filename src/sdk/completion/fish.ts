@@ -623,7 +623,7 @@ complete -c pm -n '__pm_history_operation context' -l assignee-filter -d 'Filter
 complete -c pm -n '__pm_history_operation context' -l sprint    -d 'Filter by sprint' -r
 complete -c pm -n '__pm_history_operation context' -l release   -d 'Filter by release' -r
 complete -c pm -n '__pm_history_operation context' -l parent    -d 'Scope snapshot to one item subtree' -r
-complete -c pm -n '__pm_history_operation context' -l limit     -d 'Limit focus and agenda rows per section' -r
+complete -c pm -n '__pm_history_operation context' -l limit     -d 'Limit rows per section; both focus groups share one' -r
 complete -c pm -n '__pm_history_operation context' -l depth     -d 'Context depth' -r -a 'brief standard deep full'
 complete -c pm -n '__pm_history_operation context' -l format    -d 'Output override' -r -a 'markdown toon json'
 ${fishContextRuntimeFieldFlags}

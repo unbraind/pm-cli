@@ -10,7 +10,7 @@ import {
   EXIT_CODE,
   PmCliError
 } from "../../sdk/runtime-primitives.js";
-import { redactSensitiveCommandArgs,renderPmCommand } from "../argv-utils.js";
+import { extractProvidedOptionFlags,redactSensitiveCommandArgs,renderPmCommand } from "../argv-utils.js";
 import {
   findBootstrapCommandTokenIndex,
   normalizeBootstrapInvocation,
@@ -311,8 +311,9 @@ function shouldRegisterRuntimeSchemaFlags(invocationArgv: string[]): boolean {
  * Project a typo trace and its canonical target into disclosure-safe source,
  * target, and retry values before they are copied into error diagnostics.
  */
-function redactSensitiveFlagTypo(params: { argv: string[]; normalizedDisplay: string; normalizedTokens: string[]; rawFrom: unknown }): {
+function redactSensitiveFlagTypo(params: { argv: string[]; rawArgv: readonly string[]; normalizedDisplay: string; normalizedTokens: string[]; rawFrom: unknown }): {
   argv: string[];
+  typedArgv: string[];
   normalizedDisplay: string;
   sourceDisplay: string;
 } {
@@ -337,13 +338,30 @@ function redactSensitiveFlagTypo(params: { argv: string[]; normalizedDisplay: st
   const safeNormalizedDisplay = sensitiveCanonicalFlag && params.normalizedDisplay.includes("=") ? `${sensitiveCanonicalFlag}=[redacted]` : params.normalizedDisplay;
   return {
     argv: safeArgv,
+    typedArgv: redactTypedInvocation(params.rawArgv, rawTypoFlag, sensitiveCanonicalFlag),
     normalizedDisplay: safeNormalizedDisplay,
     sourceDisplay: safeTypoDisplay,
   };
 }
 
+/**
+ * The invocation as the caller typed it, typo included, with the values
+ * redacted that the canonical flag's own redaction removes: a mistyped
+ * sensitive flag (`--literl`) is redacted as `--literal` would be, then shown
+ * under the name the caller typed (GH-1855).
+ */
+function redactTypedInvocation(rawArgv: readonly string[], typoFlag: string, sensitiveCanonicalFlag: string | undefined): string[] {
+  const flagOf = (token: string): string => token.split("=", 1)[0]!;
+  if (sensitiveCanonicalFlag === undefined) return redactSensitiveCommandArgs(rawArgv);
+  const canonical = rawArgv.map((token) => (flagOf(token) === typoFlag ? `${sensitiveCanonicalFlag}${token.slice(typoFlag.length)}` : token));
+  // Redaction keeps one token per token, so each typo flag is put back at its own place.
+  return redactSensitiveCommandArgs(canonical).map((token, index) =>
+    flagOf(rawArgv[index]!) === typoFlag ? `${typoFlag}${token.slice(sensitiveCanonicalFlag.length)}` : token,
+  );
+}
+
 /** Refuse unknown flags with correction guidance while requiring an explicit retry for mutations. */
-function enforceExplicitRetryForFlagTypos(bootstrapInvocation: ReturnType<typeof normalizeBootstrapInvocation>): void {
+function enforceExplicitRetryForFlagTypos(bootstrapInvocation: ReturnType<typeof normalizeBootstrapInvocation>, rawArgv: readonly string[]): void {
   const commandName = bootstrapInvocation.commandName;
   if (!commandName) {
     return;
@@ -359,6 +377,7 @@ function enforceExplicitRetryForFlagTypos(bootstrapInvocation: ReturnType<typeof
   const commandScope = mutatingCommand ? "mutating option" : "option";
   const safeTypo = redactSensitiveFlagTypo({
     argv: bootstrapInvocation.argv,
+    rawArgv,
     normalizedDisplay,
     normalizedTokens,
     rawFrom: typoEvent.from,
@@ -370,8 +389,11 @@ function enforceExplicitRetryForFlagTypos(bootstrapInvocation: ReturnType<typeof
       code,
       examples: [renderPmCommand(safeTypo.argv)],
       nextSteps: ["Retry the command with the canonical flag shown in examples."],
+      // What the caller sent stays as typed; only the retry carries the correction (GH-1855).
       recovery: {
+        attempted_command: renderPmCommand(safeTypo.typedArgv),
         normalized_args: safeTypo.argv,
+        provided_fields: extractProvidedOptionFlags(safeTypo.typedArgv),
         suggested_retry: renderPmCommand(safeTypo.argv),
       },
     },

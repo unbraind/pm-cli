@@ -2,11 +2,13 @@ id: pm-gh1853
 title: "GH-1853: update --status open on a closed item clears closure evidence silently, and neither help nor receipt points to pm item reopen"
 description: "Reported on GH-1853 (pm 2026.12.12). pm update <id> --status open on a closed item succeeds, clears close_reason, resolution, expected_result and actual_result, and records an ordinary update history event. pm item reopen (pm-83cz0o, GH-796) instead keeps the previous closure as evidence and records a reopen event with the recurrence reason. Agents choose the generic update path and lose the recurrence record with no hint. The update receipt and help must say what a terminal-to-open status change does to closure fields and point to pm item reopen, or the transition must route through reopen semantics."
 type: Issue
-status: open
+status: in_progress
 priority: 1
 tags[4]: "area:agent-ux","area:lifecycle","gh:1853",receipt-contract
 created_at: "2026-12-13T02:04:48.078Z"
 updated_at: "2026-12-13T21:08:36.448Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#a95f19c68a8836396beb4440"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "An update that moves a terminal item to a non-terminal status reports the closure fields it cleared in its JSON receipt and a warning that names pm item reopen as the evidence-preserving route; pm update --help documents the difference; pm item reopen is unchanged, and a spec covers both routes on the GH-1853 reproduction"

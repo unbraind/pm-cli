@@ -932,6 +932,30 @@ describe("runInit", () => {
     }
   });
 
+  it("prints the effective telemetry state on first run and names the input that turns it off (GH-1852)", async () => {
+    const tempRoot = await mkdtemp(path.join(os.tmpdir(), "pm-init-telemetry-"));
+    const signals = ["VITEST", "VITEST_WORKER_ID", "NODE_TEST_CONTEXT", "NODE_ENV", "PM_TELEMETRY_DISABLED", "DO_NOT_TRACK", "PM_NO_TELEMETRY", "PM_TELEMETRY_ENDPOINT", "PM_TELEMETRY_SOURCE_CONTEXT", "PM_TELEMETRY_SEND_TEST_EVENTS"];
+    const saved = new Map(signals.map((key) => [key, process.env[key]]));
+    try {
+      const result = await runInit("acme", { path: tempRoot }, { defaults: true });
+      const enabled = { ...result, settings: { ...result.settings, telemetry: { ...result.settings.telemetry, enabled: true, capture_level: "max" as const } } };
+      const disabled = { ...enabled, settings: { ...enabled.settings, telemetry: { ...enabled.settings.telemetry, enabled: false } } };
+      // The test runner's own signals are cleared, so the environment decides nothing unless a case sets it.
+      for (const key of signals) delete process.env[key];
+      expect(summarizeInitResult(enabled, true).telemetry).toBe("enabled (max)");
+      process.env.PM_TELEMETRY_DISABLED = "1";
+      expect(summarizeInitResult(enabled, true).telemetry).toBe("disabled by PM_TELEMETRY_DISABLED (configured: enabled (max))");
+      // A configured decline needs no cause: it already reads disabled.
+      expect(summarizeInitResult(disabled, true).telemetry).toBe("disabled (max)");
+    } finally {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   it("summarizes an init result into a concise projection without the full settings tree", async () => {
     const tempRoot = await mkdtemp(path.join(os.tmpdir(), "pm-init-summary-"));
     try {

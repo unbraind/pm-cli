@@ -175,7 +175,7 @@ export type {
   PmSettings,
 } from "../types/index.js";
 
-export type { CloseCompletionReceipt, CloseEvidenceFollowUp } from "./lifecycle-policy.js";
+export type { CloseCompletionReceipt, CloseEvidenceFollowUp, ReleasedClaimReceipt } from "./lifecycle-policy.js";
 export { assertWellFormedOutputText, toWellFormedText } from "../core/shared/output-unicode.js";
 
 // Types named by this entrypoint's exported function signatures, so consumers can import them (pm-gh1667).

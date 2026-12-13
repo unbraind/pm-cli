@@ -1241,6 +1241,16 @@ describe("runUpdate", () => {
       expect(reopenNullClosedAtDocument.metadata.status).toBe("open");
       expect(reopenNullClosedAtDocument.metadata.closed_at).toBeUndefined();
       expect(reopenNullClosedAtDocument.metadata.completed_at).toBeUndefined();
+
+      // GH-1853: only a terminal-to-active move that cleared closure evidence warns, naming exactly what it cleared.
+      const warn = (status: string, from: string, fields: string[]) =>
+        _testOnlyUpdateCommand.clearedTerminalEvidenceWarnings({ ...reopenNullClosedAtDocument.metadata, status }, from, fields, statusRegistry);
+      expect(warn("open", "closed", ["status", "closed_at", "resolution"])).toEqual([
+        'terminal_evidence_cleared:pm-direct-reopen-null:closed_at,resolution:pm item reopen pm-direct-reopen-null "<reason>" keeps the closure as recurrence evidence',
+      ]);
+      expect(warn("open", "closed", ["status"])).toEqual([]);
+      expect(warn("in_progress", "open", ["status", "closed_at"])).toEqual([]);
+      expect(warn("canceled", "closed", ["status", "close_reason"])).toEqual([]);
     });
   });
 

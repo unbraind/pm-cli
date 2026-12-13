@@ -2,11 +2,13 @@ id: pm-gh1850
 title: "GH-1850: the suggested retry after an already-terminal close refusal is not bound to the refused state, so it overwrites closure evidence another agent added meanwhile"
 description: "Reported on GH-1850 (pm 2026.12.12, two agents on one tracker without git). When agent B closes an item agent A already closed, the refusal (exit 4, already terminal) correctly suggests an update that appends only the acceptance-evidence fields that are empty at refusal time (recovery.suggested_retry_args). If agent A fills those fields first, B's suggested retry still exits 0 and replaces all three, so the item pairs A's close_reason with B's evidence. The retry must be bound to the state the refusal observed: carry the global --expect-hash revision precondition that GH-1576 (pm-gh1576) shipped, or select only fields that are still empty when it runs."
 type: Issue
-status: open
+status: in_progress
 priority: 1
 tags[4]: "area:multi-agent","area:recovery","gh:1850",refusal-contract
 created_at: "2026-12-13T02:03:45.073Z"
 updated_at: "2026-12-13T21:08:35.079Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#a95f19c68a8836396beb4440"
 author: "harness:claude-code"
 estimated_minutes: 150
 acceptance_criteria: "The already-terminal close refusal's suggested retry carries the expected revision of the item as observed by the refusal; Running that retry after another writer changed the item is refused with the existing stale-revision code and names the current revision; Running it with no intervening write succeeds exactly as today, proven by a two-author spec for both orders"

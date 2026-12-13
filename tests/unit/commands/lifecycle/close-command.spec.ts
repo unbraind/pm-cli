@@ -1889,6 +1889,107 @@ describe("runClose", () => {
     });
   });
 
+  it("binds the already-terminal refusal's evidence retry to the revision it observed, in both write orders (GH-1850)", async () => {
+    await withTempPmPath(async (context) => {
+      // Agent A closed the item without evidence; agent B's close is refused and offered an evidence update.
+      const refusedRetry = async (id: string): Promise<string[]> => {
+        const refusal = await runClose(id, "agent B closes too", {}, { path: context.pmPath }).then(
+          () => undefined,
+          (error: unknown) => error as PmCliError,
+        );
+        expect(refusal?.exitCode).toBe(EXIT_CODE.CONFLICT);
+        const recovery = refusal!.context.recovery as { suggested_retry_args: string[] };
+        const guard = recovery.suggested_retry_args.indexOf("--expect-hash");
+        expect(guard).toBeGreaterThan(0);
+        const observed = context.runCli(["get", id, "--json"], { expectJson: true }).json as { item_hash: string };
+        expect(recovery.suggested_retry_args[guard + 1]).toBe(observed.item_hash);
+        return recovery.suggested_retry_args.map((arg) => (arg === "<value>" ? "agent B evidence" : arg));
+      };
+      const closedByA = async (title: string) => {
+        const id = createTask(context, title);
+        await runClose(id, "agent A closes", {}, { path: context.pmPath });
+        return id;
+      };
+
+      // No intervening write: the retry records B's evidence exactly as before.
+      const quiet = await closedByA("gh1850 quiet");
+      const quietRetry = context.runCli(await refusedRetry(quiet));
+      expect(quietRetry.code, quietRetry.stderr).toBe(0);
+      const quietItem = context.runCli(["get", quiet, "--full", "--json"], { expectJson: true }).json as { item: Record<string, unknown> };
+      expect(quietItem.item.resolution).toBe("agent B evidence");
+
+      // A fills the evidence first: B's retry is refused as stale and A's evidence stays.
+      const raced = await closedByA("gh1850 raced");
+      const racedRetry = await refusedRetry(raced);
+      expect(context.runCli(["update", raced, "--resolution", "agent A resolution", "--expected-result", "agent A expectation", "--actual-result", "agent A observation"]).code).toBe(0);
+      const current = (context.runCli(["get", raced, "--json"], { expectJson: true }).json as { item_hash: string }).item_hash;
+      const stale = context.runCli([...racedRetry, "--json"]);
+      expect(stale.code).toBe(EXIT_CODE.CONFLICT);
+      expect(stale.stdout + stale.stderr).toContain("item_revision_conflict");
+      expect(stale.stdout + stale.stderr).toContain(current);
+      const racedItem = context.runCli(["get", raced, "--full", "--json"], { expectJson: true }).json as { item: Record<string, unknown> };
+      expect(racedItem.item.resolution).toBe("agent A resolution");
+    });
+  });
+
+  it("reports a claim another principal held when close, close-many or the SDK close clears it, and nothing for the holder (GH-1851)", async () => {
+    await withTempPmPath(async (context) => {
+      const { runClaim } = await import("../../../../src/sdk/lifecycle/claim.js");
+      const { runCloseMany } = await import("../../../../src/cli/commands/lifecycle/close-many.js");
+      const claimedByA = async (title: string) => {
+        const id = createTask(context, title);
+        await runClaim(id, false, { path: context.pmPath }, { author: "agent-a", start: true });
+        return id;
+      };
+      const released = { previous_assignee: "agent-a", previous_principal: "agent-a" };
+
+      // SDK close by another principal.
+      const sdk = await claimedByA("gh1851 sdk");
+      const sdkClosed = await closeItem(sdk, "agent B closes", { author: "agent-b" }, { path: context.pmPath });
+      expect(sdkClosed.released_claim).toEqual(released);
+      expect(sdkClosed.warnings).toContain(`claim_released:${sdk}:agent-a`);
+
+      // CLI close by another principal, as JSON and as text.
+      const cli = await claimedByA("gh1851 cli");
+      const cliClosed = context.runCli(["close", cli, "agent B closes", "--author", "agent-b", "--json"], { expectJson: true });
+      expect(cliClosed.code, cliClosed.stderr).toBe(0);
+      expect((cliClosed.json as { released_claim?: unknown }).released_claim).toEqual(released);
+      const text = await claimedByA("gh1851 text");
+      const textClosed = context.runCli(["close", text, "agent B closes", "--author", "agent-b"], { preserveDefaultMutationOutput: true });
+      expect(textClosed.stdout).toContain(`claim_released:${text}:agent-a`);
+
+      // close-many by another principal.
+      const many = await claimedByA("gh1851 many");
+      const manyClosed = await runCloseMany({ list: { ids: many }, reason: "agent B closes", author: "agent-b" }, { path: context.pmPath }) as { rows?: Array<{ id: string; released_claim?: unknown }> };
+      expect(manyClosed.rows?.find((row) => row.id === many)?.released_claim).toEqual(released);
+
+      // Other terminal transitions report through the same rule: an update to canceled, and an update routed to close.
+      const { runUpdate } = await import("../../../../src/sdk/lifecycle/update.js");
+      const canceled = await claimedByA("gh1851 canceled");
+      const canceledResult = await runUpdate(canceled, { status: "canceled", author: "agent-b" }, { path: context.pmPath });
+      expect(canceledResult.released_claim).toEqual(released);
+      expect(canceledResult.warnings).toContain(`claim_released:${canceled}:agent-a`);
+      const canceledItem = context.runCli(["get", canceled, "--full", "--json"], { expectJson: true }).json as { item: Record<string, unknown> };
+      expect(canceledItem.item).not.toHaveProperty("assignee");
+      expect(canceledItem.item).not.toHaveProperty("claim_principal");
+      const routed = await claimedByA("gh1851 routed");
+      const routedResult = await runUpdate(routed, { status: "closed", closeReason: "agent B closes", author: "agent-b" }, { path: context.pmPath });
+      expect(routedResult.released_claim).toEqual(released);
+      expect(routedResult.warnings).toContain(`claim_released:${routed}:agent-a`);
+      // A claim the same update wrote is the caller's own and is not reported.
+      const rewritten = await claimedByA("gh1851 rewritten");
+      const rewrittenResult = await runUpdate(rewritten, { status: "closed", closeReason: "agent B closes", assignee: "agent-c", author: "agent-b" }, { path: context.pmPath });
+      expect(rewrittenResult).not.toHaveProperty("released_claim");
+      expect(rewrittenResult.warnings.some((warning) => warning.startsWith("claim_released:"))).toBe(false);
+
+      // The holder closing its own claim releases nothing to report.
+      const own = await claimedByA("gh1851 own");
+      const ownClosed = await closeItem(own, "agent A finishes", { author: "agent-a" }, { path: context.pmPath });
+      expect(ownClosed).not.toHaveProperty("released_claim");
+      expect(ownClosed.warnings.some((warning) => warning.startsWith("claim_released:"))).toBe(false);
+    });
+  });
+
   it("rejects terminal items unless forced and supports unknown author fallback", async () => {
     await withTempPmPath(async (context) => {
       const id = createTask(context, "close-terminal-item", {

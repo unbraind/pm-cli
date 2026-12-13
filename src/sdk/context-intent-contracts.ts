@@ -1144,16 +1144,24 @@ function intentBudgetOutcome(
   };
 }
 
+/**
+ * Metadata a resumed producer page references from the first page. Whether
+ * more rows follow (`has_more`) describes the page itself, so every page
+ * carries it, recomputed from its own cursor: an agent that loops on
+ * `has_more` would otherwise stop after the second page (GH-1854).
+ */
 const CONTINUATION_METADATA_KEYS = [
   "applied_limit", "completeness", "context_intent", "count", "filters",
-  "has_more", "now", "omission_receipt", "projection", "row_contract",
+  "now", "omission_receipt", "projection", "row_contract",
   "sorting", "total", "truncated",
 ] as const;
 
 /** Producer page whose repeated metadata is referenced from the original page. */
 export type PmReadOutputProducerContinuation<Result> = Result extends unknown
-  ? Omit<Result, (typeof CONTINUATION_METADATA_KEYS)[number]> &
+  ? Omit<Result, (typeof CONTINUATION_METADATA_KEYS)[number] | "has_more"> &
       Partial<Pick<Result, Extract<keyof Result, (typeof CONTINUATION_METADATA_KEYS)[number]>>> & {
+        /** Whether another page follows: true exactly when `next_cursor` is present (GH-1854). */
+        has_more: boolean;
         /** Identity and recovery for metadata served by the initial producer page. */
         continuation_contract: {
           /** Query identity carried by the producer cursor. */
@@ -1200,6 +1208,8 @@ function collapseContinuationMetadata(
   for (const key of CONTINUATION_METADATA_KEYS) {
     delete projected[key];
   }
+  // A last page says so explicitly, so has_more is present on every resumed page (GH-1854).
+  projected.has_more = result.has_more === true || typeof result.next_cursor === "string";
   projected.continuation_contract = {
     fingerprint,
     metadata: "reference",

@@ -28,6 +28,7 @@ import {
   readSettings,
 } from "../runtime-primitives.js";
 import { committedCloseDependentConflict, runClose, type CloseCommandOptions, type DependentRevisionConflict } from "./close.js";
+import type { ReleasedClaimReceipt } from "../lifecycle-policy.js";
 import type { CloseCompletionReceipt } from "../lifecycle-policy.js";
 import { hasListFilters } from "../query/list-filter-shared.js";
 import { runList, type ListOptions, type ListedItem } from "../query/list.js";
@@ -107,6 +108,8 @@ interface CloseManyApplyRow extends ItemRevisionConflictRowFields {
   error?: string;
   /** A guarded dependent whose auto-unblock refused after this row's close committed. */
   dependent_revision_conflict?: DependentRevisionConflict;
+  /** The claim this row's close cleared from another principal (GH-1851). */
+  released_claim?: ReleasedClaimReceipt;
 }
 
 interface CloseManyPlanContext {
@@ -463,6 +466,7 @@ async function applyCloseManyRows(params: {
         status: "closed",
         completion: result.completion,
         changed_fields: result.changed_fields,
+        ...(result.released_claim === undefined ? {} : { released_claim: result.released_claim }),
         ...(result.warnings && result.warnings.length > 0
           ? { warnings: result.warnings }
           : {}),

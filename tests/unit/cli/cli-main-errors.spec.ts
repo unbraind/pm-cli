@@ -1231,7 +1231,8 @@ describe("CLI bootstrap entrypoints", () => {
       expect(typoPayload).toMatchObject({
         code: "mutating_flag_typo_requires_retry",
         recovery: {
-          attempted_command: 'pm --no-extensions --json create --title "Needs retry"',
+          // GH-1855: the attempt is echoed as typed; only the retry is corrected.
+          attempted_command: 'pm --no-extensions --json create --titel "Needs retry"',
           suggested_retry: 'pm --no-extensions --json create --title "Needs retry"',
         },
       });
@@ -3682,6 +3683,10 @@ export default {
   });
 
   it("builds default preflight decisions and rejects canonicalized flag typos explicitly", () => {
+    // The tests pass the argv they build as the typed one too, unless a case says otherwise.
+    type TypoInvocation = Parameters<typeof _testOnly.enforceExplicitRetryForFlagTypos>[0];
+    const enforceTypo = (invocation: TypoInvocation, rawArgv: readonly string[] = invocation.argv): void =>
+      _testOnly.enforceExplicitRetryForFlagTypos(invocation, rawArgv);
     expect(_testOnly.defaultPreflightDecision()).toEqual({
       enforce_item_format_gate: true,
       run_preflight_item_format_sync: true,
@@ -3689,28 +3694,28 @@ export default {
       enforce_mandatory_migration_gate: true,
     });
     expect(() =>
-      _testOnly.enforceExplicitRetryForFlagTypos({
+      enforceTypo({
         commandName: "list",
         argv: ["list", "--status", "open"],
         trace: [{ reason: "flag_typo", from: "--stats", to: "--status" }],
       }),
     ).toThrow("Refusing to auto-correct option --stats to --status");
     expect(() =>
-      _testOnly.enforceExplicitRetryForFlagTypos({
+      enforceTypo({
         commandName: "create",
         argv: ["create", "--title", "bug"],
         trace: [{ reason: "flag_typo", from: "--titel", to: ["--title"] }],
       }),
     ).toThrow("Refusing to auto-correct mutating option --titel to --title");
     expect(
-      _testOnly.enforceExplicitRetryForFlagTypos({
+      enforceTypo({
         commandName: undefined,
         argv: [],
         trace: [{ reason: "flag_typo", from: "--titel", to: ["--title"] }],
       }),
     ).toBeUndefined();
     expect(() =>
-      _testOnly.enforceExplicitRetryForFlagTypos({
+      enforceTypo({
         commandName: "list",
         argv: ["list", "--status", "open"],
         trace: [{ reason: "flag_typo", from: "--stats", to: undefined } as never],
@@ -3725,7 +3730,7 @@ export default {
       const canary = `${canonical.slice(2)}-typo-canary-864`;
       let thrown: unknown;
       try {
-        _testOnly.enforceExplicitRetryForFlagTypos({
+        enforceTypo({
           commandName: "history-redact",
           argv: ["history-redact", "pm-example", `${typo}=${canary}`],
           trace: [
@@ -3759,7 +3764,7 @@ export default {
     const separateValueCanary = "separate-typo-canary-864";
     let separateValueError: unknown;
     try {
-      _testOnly.enforceExplicitRetryForFlagTypos({
+      enforceTypo({
         commandName: "history-redact",
         argv: ["history-redact", "pm-example", "--litteral", separateValueCanary],
         trace: [{ reason: "flag_typo", from: "--litteral", to: "--literal" }],
@@ -3776,8 +3781,41 @@ export default {
     });
     expect(JSON.stringify(separateValueError)).not.toContain(separateValueCanary);
 
+    // The recovery keeps what the caller typed; only the retry carries the correction (GH-1855).
+    const typed = ["--pm-path", "/tmp/t", "get", "pm-1", "--deph", "full", "--json"];
     expect(() =>
-      _testOnly.enforceExplicitRetryForFlagTypos({
+      enforceTypo(
+        { commandName: "get", argv: ["--pm-path", "/tmp/t", "get", "pm-1", "--depth", "full", "--json"], trace: [{ reason: "flag_typo", from: "--deph", to: "--depth" }] },
+        typed,
+      ),
+    ).toThrow(
+      expect.objectContaining({
+        context: expect.objectContaining({
+          recovery: {
+            attempted_command: "pm --pm-path /tmp/t get pm-1 --deph full --json",
+            normalized_args: ["--pm-path", "/tmp/t", "get", "pm-1", "--depth", "full", "--json"],
+            provided_fields: ["--pm-path", "--deph", "--json"],
+            suggested_retry: "pm --pm-path /tmp/t get pm-1 --depth full --json",
+          },
+        }),
+      }),
+    );
+    // A mistyped sensitive flag is shown as typed with its value redacted, in either spelling.
+    for (const rawArgv of [["history-redact", "pm-example", `--litteral=${separateValueCanary}`], ["history-redact", "pm-example", "--litteral", separateValueCanary]]) {
+      let typedError: unknown;
+      try {
+        enforceTypo({ commandName: "history-redact", argv: ["history-redact", "pm-example", "--literal", separateValueCanary], trace: [{ reason: "flag_typo", from: rawArgv[2], to: "--literal" }] }, rawArgv);
+      } catch (error) {
+        typedError = error;
+      }
+      expect(JSON.stringify(typedError)).not.toContain(separateValueCanary);
+      expect(typedError).toMatchObject({
+        context: { recovery: { attempted_command: expect.stringContaining("--litteral"), provided_fields: ["--litteral"] } },
+      });
+    }
+
+    expect(() =>
+      enforceTypo({
         commandName: "history-redact",
         argv: ["history-redact", "--literal", "value"],
         trace: [{ reason: "flag_typo", from: undefined, to: "--literal" } as never],

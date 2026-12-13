@@ -209,7 +209,11 @@ export interface InitDisplayResult {
   path: string;
   /** Governance policy selected for this workspace. */
   governance_preset: GovernancePreset;
-  /** Telemetry consent and capture level from the global profile, which the runtime reads. */
+  /**
+   * The effective telemetry state: the global profile's consent and capture
+   * level, which the runtime reads, and the environment input that turns it
+   * off when one does (GH-1852).
+   */
   telemetry: string;
   /** Number of created directories and schema files. */
   created_count: number;
@@ -219,6 +223,20 @@ export interface InitDisplayResult {
   warnings?: string;
   /** How to retrieve the complete settings, setup details, and routine notices. */
   details: string;
+}
+
+/**
+ * The first-run telemetry line: the configured state, or, when an environment
+ * input such as PM_TELEMETRY_DISABLED turns configured telemetry off, that
+ * input and the configured state, read by the resolver `pm telemetry status`
+ * uses (GH-1852).
+ */
+function describeEffectiveTelemetry(telemetry: { enabled: boolean; capture_level: string }): string {
+  const configured = `${telemetry.enabled ? "enabled" : "disabled"} (${telemetry.capture_level})`;
+  const policy = resolveTelemetryEnvironmentPolicy();
+  if (!telemetry.enabled || !policy.telemetry_disabled) return configured;
+  // A policy that disables telemetry always names the input that decided it.
+  return `disabled by ${String(policy.decided_by).slice("env:".length)} (configured: ${configured})`;
 }
 
 /** Select a compact display without changing the full initialization result. */
@@ -236,7 +254,7 @@ export function summarizeInitResult(result: InitResult, display = false): InitCo
       ok: result.ok,
       path: result.path,
       governance_preset: result.governance_preset,
-      telemetry: `${result.settings.telemetry.enabled ? "enabled" : "disabled"} (${result.settings.telemetry.capture_level})`,
+      telemetry: describeEffectiveTelemetry(result.settings.telemetry),
       created_count: result.created_dirs.length,
       next_steps: [...guidanceSteps, ...result.next_steps.filter((step) => !guidanceSteps.includes(step))].slice(0, 3),
       ...(warnings.length > 0 ? { warnings: warnings.join("; ") } : {}),

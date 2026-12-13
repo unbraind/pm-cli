@@ -51,9 +51,11 @@ describe("default list ordering context (pm-zd46m7)", () => {
       for (const page of [second, cliSecond.json, mcpSecond.structuredContent.result]) {
         expect(page).toMatchObject({ items: [{ id: low.item.id }], next_cursor: null,
           continuation_contract: { metadata: "reference", restore_with: "omit --after" } });
-        for (const key of ["count", "total", "has_more", "sorting", "projection", "completeness"]) {
+        for (const key of ["count", "total", "sorting", "projection", "completeness"]) {
           expect(Object.hasOwn(page as object, key), key).toBe(false);
         }
+        // The last resumed page says so, so an agent that loops on has_more stops there and not earlier (GH-1854).
+        expect(page).toMatchObject({ has_more: false });
       }
       const contracts = await client.run("contracts", { options: { command: "list", full: true } }) as ContractsResult;
       expect(contracts.list_projections?.find((entry) => entry.command === "list")?.brief_fields)

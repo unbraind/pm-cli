@@ -657,7 +657,7 @@ ${zshCalendarRuntimeFieldFlags}            '--include[Include event sources]:(al
             '--sprint[Filter by sprint]:sprint' \\
             '--release[Filter by release]:release' \\
             '--parent[Scope snapshot to one item subtree]:id' \\
-            '--limit[Limit focus and agenda rows per section]:number' \\
+            '--limit[Limit rows per section; both focus groups share one]:number' \\
             '--depth[Context depth]:(brief standard deep full)' \\
             '--format[Output override]:(markdown toon json)' \\
 ${zshContextRuntimeFieldFlags}            '--json[Output JSON]' \\
