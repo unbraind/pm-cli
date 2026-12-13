@@ -10,6 +10,7 @@
  */
 import path from "node:path";
 import { EXIT_CODE } from "../../core/shared/constants.js";
+import { STORED_ITEM_DETAILS_MAX_BYTES } from "../../core/shared/error-details.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { redactUrlCredentialsInText, runWithUrlCredentialInvocation } from "../../core/shared/url-credentials.js";
 import type { ItemSourceReadFailure } from "../../core/store/item-source-scan.js";
@@ -22,13 +23,6 @@ const MAX_REPORTED_ENTRIES = 5;
  * what it is measured at.
  */
 const MAX_SAMPLED_TEXT_LENGTH = 240;
-/**
- * Most UTF-8 bytes of compact JSON a refusal's details take. The host admits
- * at most 4096, and the error envelope also carries the message, which names
- * the same entries in full, within one diagnostic budget, so the sample keeps
- * as many entries as fit here and says it was cut.
- */
-const MAX_DETAILS_BYTES = 2048;
 
 /** Name the first few of a list (`limit`, at most five) and count the rest. */
 function namedWithRest(entries: readonly string[], limit = MAX_REPORTED_ENTRIES): string {
@@ -145,7 +139,7 @@ function boundedDetails<Entry>(key: string, entries: readonly Entry[]): { field:
   let details = shaped([]);
   for (const entry of entries.slice(0, MAX_REPORTED_ENTRIES)) {
     const candidate = shaped([...details.sample, entry]);
-    if (Buffer.byteLength(JSON.stringify(candidate), "utf8") > MAX_DETAILS_BYTES) break;
+    if (Buffer.byteLength(JSON.stringify(candidate), "utf8") > STORED_ITEM_DETAILS_MAX_BYTES) break;
     details = candidate;
   }
   return details;

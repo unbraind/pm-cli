@@ -1403,10 +1403,13 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
   });
 
   it("finds the run holding a source from any cursor, forward or back", () => {
+    // Exact 32-bit draws: a float product of the seed lost precision and reached few counts (CodeRabbit on PR #1848).
     let seed = 41;
     const random = (limit: number) => {
-      seed = (seed * 1103515245 + 12345) % 2147483648;
-      return seed % limit;
+      seed = (seed + 0x6d_2b_79_f5) >>> 0;
+      let mixed = Math.imul(seed ^ (seed >>> 15), seed | 1);
+      mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+      return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296) * limit);
     };
     for (let round = 0; round < 400; round += 1) {
       const starts = [0];
@@ -1422,10 +1425,13 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
   });
 
   it("maps every decoded unit of an escaped literal to where it is written, asked about in any order", () => {
+    // Exact 32-bit draws: a float product of the seed lost precision and reached few counts (CodeRabbit on PR #1848).
     let seed = 42;
     const random = (limit: number) => {
-      seed = (seed * 1103515245 + 12345) % 2147483648;
-      return seed % limit;
+      seed = (seed + 0x6d_2b_79_f5) >>> 0;
+      let mixed = Math.imul(seed ^ (seed >>> 15), seed | 1);
+      mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+      return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296) * limit);
     };
     const pieces = ["a", "@", " ", "\\n", "\\\\", '\\"', "\\/", "\\u0041", "\\u0040", "\\ud83d", "xyz"];
     // Each piece spells one unit per written character, or one unit where it is an escape.
@@ -1622,9 +1628,22 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     // Codex review round 47 on PR #1848: each settle pass of a long document left a version in the verdict
     // memo, and fourteen versions of a 12 MiB document stayed reachable until the turn ended.
     const text = `[${'"ssh://u:a b%40h/x",'.repeat(64)}"${"x".repeat(2 ** 21)}"]`;
-    // 2026.12.12 reaches the same text when called again on its own output until it settles.
-    expect(redactUrlCredentialsInText(text)).toBe(`[${'"ssh://[redacted]%40h/x",'.repeat(2)}"${"x".repeat(2 ** 21)}"]`);
-    expect(urlCredentialsTestOnly.keptVerdictUnits()).toBeLessThanOrEqual(4 * 1024 * 1024);
+    const read = urlCredentialsTestOnly.jsonSyntax.accepts;
+    let mostKept = 0;
+    const accepts = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts").mockImplementation((candidate) => {
+      mostKept = Math.max(mostKept, urlCredentialsTestOnly.keptVerdictUnits());
+      return read(candidate);
+    });
+    try {
+      // 2026.12.12 reaches the same text when called again on its own output until it settles.
+      expect(redactUrlCredentialsInText(text)).toBe(`[${'"ssh://[redacted]%40h/x",'.repeat(2)}"${"x".repeat(2 ** 21)}"]`);
+    } finally {
+      accepts.mockRestore();
+    }
+    expect(mostKept).toBeGreaterThan(0);
+    expect(mostKept).toBeLessThanOrEqual(4 * 1024 * 1024);
+    // Nothing is kept once the redaction returns (CodeRabbit on PR #1848).
+    expect(urlCredentialsTestOnly.keptVerdictUnits()).toBe(0);
   });
 
   it("removes nothing, and rebuilds nothing, where the exemptions uncover every matched unit", () => {
@@ -1701,21 +1720,23 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     );
   });
 
-  it("parses a long spaced document once per turn and keeps a long string's unchanged words together", async () => {
+  it("parses a long spaced document once per redaction and keeps a long string's unchanged words together", async () => {
     // Codex review round 42 on PR #1848: each reading parsed the document again, and one mark made every word of
-    // a long string a part of its own. The verdict is kept for the synchronous turn only (CodeRabbit asked for
-    // the parses to be counted, so dropping the cache fails here).
+    // a long string a part of its own. The verdict is kept for one redaction only (CodeRabbit asked for the parses
+    // to be counted, so dropping the cache fails here, and later for no kept text to outlive its redaction).
     const members = `{"pkg":"@org/pkg", "items":[${"{},".repeat(30_000)}{}]}`;
     expect(members.length).toBeGreaterThan(65_536);
     const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
     try {
       const parsesOfMembers = () => parse.mock.calls.filter(([text]) => text === members).length;
       expect(redactUrlCredentialsInText(members)).toBe(members);
-      expect(redactUrlCredentialsInText(members)).toBe(members);
       expect(parsesOfMembers()).toBe(1);
-      await Promise.resolve();
+      expect(urlCredentialsTestOnly.keptVerdictUnits()).toBe(0);
       expect(redactUrlCredentialsInText(members)).toBe(members);
       expect(parsesOfMembers()).toBe(2);
+      await Promise.resolve();
+      expect(redactUrlCredentialsInText(members)).toBe(members);
+      expect(parsesOfMembers()).toBe(3);
     } finally {
       parse.mockRestore();
     }

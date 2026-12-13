@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[4]: agent-ux,"area:recovery","gh:1855",refusal-contract
 created_at: "2026-12-13T02:05:08.448Z"
-updated_at: "2026-12-13T02:05:08.448Z"
+updated_at: "2026-12-13T21:08:37.956Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "A flag-typo refusal's recovery.attempted_command and provided_fields preserve the flag as typed; suggested_retry carries the corrected flag; A spec runs the GH-1855 reproduction and asserts all three fields, including a typo with an inline value (--deph=full)"
@@ -14,7 +14,7 @@ parent: pm-mpbb
 risk: low
 confidence: high
 severity: medium
-repro_steps: "p init; id=$(p create Task 'Flag recovery' --json | jq -er .id); p get $id --deph full --json 2>refusal.json; jq '{code,attempted:.recovery.attempted_command,retry:.recovery.suggested_retry,provided:.recovery.provided_fields}' refusal.json"
+repro_steps: "pm init; id=$(pm create Task 'Flag recovery' --json | jq -er .id); pm get $id --deph full --json 2>refusal.json; jq '{code,attempted:.recovery.attempted_command,retry:.recovery.suggested_retry,provided:.recovery.provided_fields}' refusal.json"
 expected_result: attempted_command and provided_fields show --deph; suggested_retry shows --depth.
 actual_result: All three show --depth.
 component: cli/recovery

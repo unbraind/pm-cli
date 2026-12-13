@@ -18,6 +18,8 @@ import {
   PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE,
   PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS,
   PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE,
+  STORED_ITEM_DETAILS_MAX_BYTES,
+  STORED_ITEM_REFUSAL_CODES,
 } from "../../sdk/errors.js";
 
 /** Context and envelope fields holding one argv token per entry. */
@@ -263,6 +265,25 @@ function redactMembers(value: object, copy: Record<string, unknown>, pass: Redac
 type RecoveryShape = { suggested_retry?: string; suggested_retry_args?: string[] };
 
 /**
+ * Fit a stored-item refusal's redacted details to
+ * {@link STORED_ITEM_DETAILS_MAX_BYTES} again, in place: removing URL userinfo
+ * can lengthen an entry (`a:b@h` becomes `[redacted]@h`). Trailing sample
+ * entries leave first, `total` still counts every entry, and `truncated` says
+ * the sample holds fewer (CodeRabbit on PR #1848).
+ */
+function refitStoredItemDetails(details: unknown): void {
+  if (typeof details !== "object" || details === null) return;
+  const fitted = details as { sample?: unknown; truncated?: unknown };
+  if (!Array.isArray(fitted.sample)) return;
+  let sample: unknown[] = fitted.sample;
+  while (sample.length > 0 && Buffer.byteLength(JSON.stringify(fitted), "utf8") > STORED_ITEM_DETAILS_MAX_BYTES) {
+    sample = sample.slice(0, -1);
+    fitted.sample = sample;
+    fitted.truncated = true;
+  }
+}
+
+/**
  * Titles of typed refusals whose message is no good title: it holds evidence
  * names, or stored values and definitions that a cut could turn into what reads
  * as a URL credential (GH-1846). Each is a constant, so it says nothing about
@@ -295,6 +316,8 @@ export function redactGuidanceCredentials<
   const safe = redactValue(guidance, pass, false, "schema") as T;
   const carried = invocationCarriesUrlCredentials();
   if (!pass.changed && !carried) return guidance;
+  // Removing a credential can lengthen a stored-item sample past the bytes its producer fitted it to.
+  if (STORED_ITEM_REFUSAL_CODES.has(guidance.code ?? "")) refitStoredItemDetails((safe as { details?: unknown }).details);
   // Only stored evidence under `details` changed (a stored path that reads as a URL credential) and the
   // invocation carries none: the retry runs the same command and nothing needs restoring.
   if (!pass.changedOutsideDetails && !carried) return safe;

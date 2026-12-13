@@ -233,6 +233,16 @@ export const PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE: Readonly<Record<string
 export const STORED_ITEM_REFUSAL_CODES: ReadonlySet<string> = new Set(["schema_field_unreadable_items", "schema_field_unchecked_items"]);
 
 /**
+ * Most UTF-8 bytes of compact JSON the details of a refusal in
+ * {@link STORED_ITEM_REFUSAL_CODES} take. The host admits at most 4096, and
+ * the error envelope also carries the message, which names the same entries
+ * in full, within one diagnostic budget, so the sample keeps as many entries
+ * as fit here and says it was cut. The CLI fits its redacted copy to the same
+ * bytes again.
+ */
+export const STORED_ITEM_DETAILS_MAX_BYTES = 2048;
+
+/**
  * Closed vocabularies of one code's contract fields: under that code,
  * `details.<member>[n].<field>` keeps a value from this list as it is, since
  * a client dispatches on it and a listed value is a constant. Any other value

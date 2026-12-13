@@ -841,7 +841,8 @@ describe("pm cli error guidance context plumbing", () => {
     // The shortest renderings keep the host's receipt as written, its path already bounded, within the budget.
     const pathReceipt = { reason: "malformed_unicode", path: `$.${"q".repeat(3000)}`, byte_limit: 4096 };
     const longPath = formatPmCliErrorForJson(`Wide ${"w".repeat(20000)}`, 1, { code: "probe", details_omitted: pathReceipt, nextSteps: [`Retry ${"n".repeat(20000)}`] });
-    expect(longPath.details_omitted).toMatchObject({ reason: "malformed_unicode", byte_limit: 4096 });
+    // The host bounds the receipt's path to 160 bytes with an ellipsis; the minimal fallback keeps that path.
+    expect(longPath.details_omitted).toEqual({ reason: "malformed_unicode", path: `$.${"q".repeat(155)}…`, byte_limit: 4096 });
     expect(longPath.diagnostic_output!.estimated_tokens).toBeLessThanOrEqual(longPath.diagnostic_output!.budget);
     // A host-recorded receipt (for example oversized at construction) renders as such.
     expect(formatPmCliErrorForJson("Recorded", 1, { code: "probe", details_omitted: { reason: "byte_limit", byte_limit: 4096 } }).details_omitted).toEqual({ reason: "byte_limit", byte_limit: 4096 });

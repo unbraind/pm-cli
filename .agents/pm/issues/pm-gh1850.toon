@@ -6,7 +6,7 @@ status: open
 priority: 1
 tags[4]: "area:multi-agent","area:recovery","gh:1850",refusal-contract
 created_at: "2026-12-13T02:03:45.073Z"
-updated_at: "2026-12-13T02:04:19.424Z"
+updated_at: "2026-12-13T21:08:35.079Z"
 author: "harness:claude-code"
 estimated_minutes: 150
 acceptance_criteria: "The already-terminal close refusal's suggested retry carries the expected revision of the item as observed by the refusal; Running that retry after another writer changed the item is refused with the existing stale-revision code and names the current revision; Running it with no intervening write succeeds exactly as today, proven by a two-author spec for both orders"
@@ -14,7 +14,7 @@ parent: pm-dj98
 risk: medium
 confidence: high
 severity: high
-repro_steps: "p init; id=$(p create Task 'Closure evidence' --json | jq -er .id); PM_AUTHOR=alice p close $id 'Alice reason' --json; PM_AUTHOR=bob p close $id 'Bob reason' --json (exit 4, suggested_retry_args); PM_AUTHOR=alice p update $id --resolution A --expected-result A --actual-result A; PM_AUTHOR=bob runs the suggested retry with B values; p get $id --full --json"
+repro_steps: "pm init; id=$(pm create Task 'Closure evidence' --json | jq -er .id); PM_AUTHOR=alice pm close $id 'Alice reason' --json; PM_AUTHOR=bob pm close $id 'Bob reason' --json (exit 4, suggested_retry_args); PM_AUTHOR=alice pm update $id --resolution A --expected-result A --actual-result A; PM_AUTHOR=bob runs the suggested retry with B values; pm get $id --full --json"
 expected_result: "Bob's suggested retry is refused as stale once Alice has filled the evidence, because it carries the revision the refusal saw."
 actual_result: "Bob's retry exits 0 and replaces Alice's resolution, expected_result and actual_result."
 component: cli/close

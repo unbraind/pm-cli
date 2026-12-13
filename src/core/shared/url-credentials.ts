@@ -408,8 +408,8 @@ function skipJsonBlanks(text: string, from: number): number {
 }
 
 /**
- * Keep a long text's verdict for the current synchronous turn only, so no
- * text outlives the call that read it. Where all are taken, the verdict
+ * Keep a long text's verdict until the outermost redaction returns
+ * ({@link oneRedaction}), so no text outlives the call that read it. Where all are taken, the verdict
  * asked about least recently gives way, unless a reading is still reading
  * its text ({@link whileReading}). So a document keeps its verdict however many
  * documents inside it are judged meanwhile (Codex review on PR #1848: eight
@@ -447,10 +447,34 @@ function unreadVerdicts(): number {
   return judged.filter((known) => known.readers === 0).length;
 }
 
+/** How many redactions are running, one inside another; the outermost forgets the kept verdicts as it returns. */
+let redactionDepth = 0;
+
+/**
+ * Run one redaction, and forget every kept verdict once the outermost one
+ * returns. A kept text can be a slice that holds the whole text it was cut
+ * from, so an SDK caller redacting several diagnostics in one turn kept each
+ * alive until the turn ended (CodeRabbit on PR #1848). The readings and
+ * passes of one redaction still share verdicts.
+ */
+function oneRedaction(redact: (text: string) => string, text: string): string {
+  redactionDepth += 1;
+  try {
+    return redact(text);
+  } finally {
+    redactionDepth -= 1;
+    if (redactionDepth === 0) judged.splice(0);
+  }
+}
+
 /** Whether a microtask is queued to forget every verdict once the current turn ends. */
 let forgetQueued = false;
 
-/** Forget every verdict once the current turn ends; no reading spans a turn, so none holds a text then. */
+/**
+ * Forget every verdict once the current turn ends, where a reading ran
+ * outside any redaction (an invocation's registration); no reading spans a
+ * turn, so none holds a text then.
+ */
 function forgetVerdictsAfterTurn(): void {
   if (forgetQueued) return;
   forgetQueued = true;
@@ -517,7 +541,7 @@ function carryDocumentVerdict(document: string, replaced: string): void {
  * many such verdicts it keeps, and the verdicts, the one asked about least
  * recently first. One redaction reads a spaced document in several readings
  * and passes, each asking whether it is JSON, so a long document's verdict
- * is kept for the turn: a syntax read builds nothing, but reading a million
+ * is kept for the redaction: a syntax read builds nothing, but reading a million
  * members again in every reading doubled the time. A reading that changes
  * the document carries its verdict to the replacement
  * ({@link carryDocumentVerdict}). Thirty-two is twice the candidates one
@@ -1082,6 +1106,11 @@ const SETTLE_ROUNDS = 4;
  * no longer changes.
  */
 export function redactUrlCredentialsInToken(token: string): string {
+  return oneRedaction(redactToken, token);
+}
+
+/** {@link redactUrlCredentialsInToken} inside its redaction. */
+function redactToken(token: string): string {
   // Inside a JSON document a replaced span can take the slash that ended an authority with it, so a
   // further pass would read on into the host. The passes repeat until the text is stable, which is what
   // makes the rule idempotent there too; each pass only removes text, and a token settles in two or three.
@@ -2218,6 +2247,11 @@ function wordStartsUrl(word: string): boolean {
  * and joining each URL userinfo that holds blanks into one word.
  */
 export function redactUrlCredentialsInText(text: string): string {
+  return oneRedaction(redactText, text);
+}
+
+/** {@link redactUrlCredentialsInText} inside its redaction. */
+function redactText(text: string): string {
   const invocation = invocations.getStore() ?? NO_INVOCATION;
   if (!invocation.carried) return redactUrlUserinfoInText(text);
   // One URL pass runs first, while every separator is still in place: a registered fragment can span a
@@ -2952,9 +2986,9 @@ function currentFragmentCover(text: string): Uint8Array | undefined {
   return registeredFragmentCover(text, invocations.getStore() ?? NO_INVOCATION);
 }
 
-/** The units of the kept texts; between calls no reading holds one, and the turn's end forgets them. */
+/** The units of the kept texts that no reading holds. */
 function keptVerdictUnits(): number {
-  return judged.reduce((units, known) => units + known.text.length, 0);
+  return judged.reduce((units, known) => units + (known.readers === 0 ? known.text.length : 0), 0);
 }
 
 /** Test-only access to the position-keeping escape neutralization (GH-1774), the spaced-document reading choice, one fragment pass and the JSON span candidates. */

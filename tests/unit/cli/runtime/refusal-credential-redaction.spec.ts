@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { PmCliError } from "../../../../src/core/shared/errors.js";
 import { runWithUrlCredentialInvocation } from "../../../../src/core/shared/url-credentials.js";
+import { refuseUncheckedStoredItems } from "../../../../src/sdk/schema/stored-item-refusals.js";
 import { PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE, PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE } from "../../../../src/sdk/errors.js";
 import { formatPmCliErrorForDisplay, formatPmCliErrorForJson } from "../../../../src/cli/error-guidance.js";
 import {
@@ -215,6 +217,45 @@ describe("refusal credential redaction (pm-nhauur)", () => {
     }
     expect(Object.isFrozen(PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE)).toBe(true);
     expect(Object.isFrozen(PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE)).toBe(true);
+  });
+
+  it("fits a stored-item sample to its 2,048 bytes again once credentials are removed", () => {
+    // CodeRabbit on PR #1848: four paths of 34 spaced a:b@h words fit at 1,026 bytes and grew to 2,250 once each
+    // userinfo became [redacted].
+    const files = Array.from({ length: 4 }, (_unused, index) => `tasks/${"a:b@h ".repeat(34)}${index}.toon`);
+    let refusal: PmCliError | undefined;
+    try {
+      refuseUncheckedStoredItems("reviews", [], files);
+    } catch (error) {
+      refusal = error as PmCliError;
+    }
+    const details = refusal!.context.details as { total: number; sample: Array<{ path: string }>; truncated: boolean };
+    expect(details.sample).toHaveLength(4);
+    const safe = redactGuidanceCredentials({ code: "schema_field_unchecked_items", details });
+    expect(Buffer.byteLength(JSON.stringify(safe.details), "utf8")).toBeLessThanOrEqual(2048);
+    expect(safe.details.sample.length).toBeGreaterThan(0);
+    expect(safe.details.sample.length).toBeLessThan(4);
+    expect(safe.details).toMatchObject({ field: "reviews", total: 4, truncated: true });
+    for (const entry of safe.details.sample) expect(entry.path).not.toContain("a:b@");
+    // The producer's own object is left as it was, and a sample that still fits is kept whole.
+    expect(details.sample).toHaveLength(4);
+    const short = { field: "reviews", total: 1, sample: [{ path: "tasks/a:b@h.toon", kind: "file" }], truncated: false };
+    expect(redactGuidanceCredentials({ code: "schema_field_unchecked_items", details: short }).details).toMatchObject({ total: 1, truncated: false, sample: [{ kind: "file" }] });
+    // Under any other code, details are not a stored-item sample.
+    const other = { sample: Array.from({ length: 4 }, (_unused, index) => ({ note: `${"a:b@h ".repeat(80)}${index}` })) };
+    expect(redactGuidanceCredentials({ code: "invalid_argument_value", details: other }).details.sample).toHaveLength(4);
+  });
+
+  it("refits only a stored-item details object that holds a sample list", () => {
+    // The invocation carries a credential, so every shape reaches the refit.
+    runWithUrlCredentialInvocation(["https://u:secretpass@h/x"], () => {
+      for (const details of [undefined, null, "sample", { sample: "x" }, { total: 1 }]) {
+        expect(redactGuidanceCredentials({ code: "schema_field_unchecked_items", details }).details).toEqual(details);
+      }
+      const wide = { field: "f", total: 1, sample: [{ path: "x".repeat(3000) }], truncated: false };
+      expect(redactGuidanceCredentials({ code: "schema_field_unreadable_items", details: wide }).details).toEqual({ field: "f", total: 1, sample: [], truncated: true });
+      expect(wide.sample).toHaveLength(1);
+    });
   });
 
   it("keeps a closed-vocabulary kind of an unchecked entry, at that code's place only (GH-1846)", () => {

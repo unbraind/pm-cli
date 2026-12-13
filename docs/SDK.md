@@ -1700,12 +1700,14 @@ when today's registry reads what the proposed one refuses, and a file that
 could not be read, or that today's registry refuses too, is unchecked. Both carry
 `error.context.details` as `{ field, total, sample, truncated }`:
 
-- `sample` holds at most five entries, as many as fit in 2048 bytes of JSON:
+- `sample` holds at most five entries, as many as fit in 2048 bytes of JSON
+  (`STORED_ITEM_DETAILS_MAX_BYTES`):
   `{ id, reason }` for an unreadable item and `{ path, kind }` with `kind`
   `file` or `folder` for an unchecked entry.
 - `total` counts every entry, and `truncated` says that `sample` holds fewer.
   An entry too long for the budget leaves `sample` empty; the message still
-  names it.
+  names it. The CLI fits its redacted copy to the same 2048 bytes again,
+  dropping trailing entries, since removing a credential can lengthen one.
 - A reason, and `field`, are cut to 240 characters (JSON units). URL userinfo
   is removed before the cut, so a cut never keeps part of a password. Then the
   URL rule decides where the cut ends: words leave its end until the rule keeps
