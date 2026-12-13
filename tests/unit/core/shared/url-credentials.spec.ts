@@ -1359,15 +1359,23 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     expect(urlCredentialsTestOnly.reachableSpans(unmatched, urlCredentialsTestOnly.spacedWordDocumentTest(unmatched))).toEqual([]);
     expect(urlCredentialsTestOnly.reachableSpans(`${"[".repeat(100_000)}x]`, everySpan)).toEqual([[99_999, 100_002]]);
     // A run of brackets that can start no span closes one bracket at a time around a candidate.
-    expect(urlCredentialsTestOnly.reachableSpans("x[[ [ x] ] ] y", urlCredentialsTestOnly.spacedWordDocumentTest("x[[ [ x] ] ] y"))).toEqual([
+    expect(urlCredentialsTestOnly.reachableSpans("x[[ [ @] ] ] y", urlCredentialsTestOnly.spacedWordDocumentTest("x[[ [ @] ] ] y"))).toEqual([
       [4, 8],
     ]);
-    // A blank anywhere in a span is found however the spans are asked about.
-    const spaced = '[ "a"] x [1] {"b": 2}';
+    // A blank and a mark anywhere in a span are found however the spans are asked about.
+    const spaced = '[ "@a"] x [1] {"%40b": 2} [ "\\u0040"]';
     expect(urlCredentialsTestOnly.reachableSpans(spaced, urlCredentialsTestOnly.spacedWordDocumentTest(spaced))).toEqual([
-      [0, 6],
-      [13, 21],
+      [0, 7],
+      [14, 25],
+      [26, 37],
     ]);
+    // A spaced span with no mark is no candidate, however many marks the text holds elsewhere (Codex review
+    // round 44 on PR #1848): no reading can change it.
+    const unmarked = '@x [ "a"] [1] {"b": 2} @y';
+    expect(urlCredentialsTestOnly.reachableSpans(unmarked, urlCredentialsTestOnly.spacedWordDocumentTest(unmarked))).toEqual([]);
+    // A bracket after a letter or a control character starts no word, outside printable ASCII too.
+    const glued = '\u00e9[ "@a"] \u0001[ "@b"] =[ "@c"]';
+    expect(urlCredentialsTestOnly.reachableSpans(glued, urlCredentialsTestOnly.spacedWordDocumentTest(glued))).toEqual([]);
   });
 
   it("reads only the strings of a document that can hold a credential, with the same result", () => {
@@ -1470,6 +1478,59 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
       const document = `{"n${index}":"u:p@h", "items":[${members}{}]}`;
       expect(redactUrlCredentialsInToken(document)).toBe(`{"n${index}":"u:[redacted]@h", "items":[${members}{}]}`);
     }
+  });
+
+  it("keeps a document's verdict while the long documents inside it are read", async () => {
+    // Codex review round 44 on PR #1848: eight long strings that are documents pushed their parent's verdict
+    // out before its replacement could carry it, so the parent and its replacement were parsed five times. The
+    // shortest verdict gives way now, and every text read inside a document is shorter than it.
+    const kids = Array.from({ length: 8 }, (_, index) => `[${"1,".repeat(33_000)}"@${index}"]`);
+    const text = `{"msg":"abc:def@x", "items":[${"{},".repeat(30_000)}{}],"kids":${JSON.stringify(kids)}}`;
+    await Promise.resolve();
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      expect(redactUrlCredentialsInText(text)).toBe(text.replace("abc:def@x", "abc:[redacted]@x"));
+      expect(parse.mock.calls.filter(([read]) => typeof read === "string" && read.length > 70_000)).toHaveLength(1);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("parses neither a whole text with prose after its document nor a spaced document with no mark", async () => {
+    // Codex review round 44 on PR #1848: the whole text was parsed, building every member, though prose after
+    // the document meant it could be no value; and a mark elsewhere in the text had a mark-free document
+    // parsed, which no reading can change.
+    const members = "{},".repeat(30_000);
+    const prose = `{"pkg":"@org/pkg","items": [${members}{}]} rejected`;
+    const unmarked = `@bob [ ${members}{}]`;
+    await Promise.resolve();
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      const longParses = () => parse.mock.calls.filter(([read]) => typeof read === "string" && read.length >= 65_536).map(([read]) => (read as string).length);
+      expect(redactUrlCredentialsInText(prose)).toBe(prose);
+      expect(longParses()).toEqual([prose.length - " rejected".length]);
+      parse.mockClear();
+      expect(redactUrlCredentialsInText(unmarked)).toBe(unmarked);
+      expect(longParses()).toEqual([]);
+      // The whole text is still read as one document where only blanks follow its closing bracket.
+      const trailingBlanks = `{"pkg":"@org/pkg","items": [${members}{}]} \n`;
+      parse.mockClear();
+      expect(redactUrlCredentialsInText(trailingBlanks)).toBe(trailingBlanks);
+      expect(longParses()).toEqual([trailingBlanks.length]);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("builds a string reading only once it is chosen, judged by the units it keeps", () => {
+    // Codex review round 44 on PR #1848: each losing string reading was built whole beside the word reading. A
+    // string reading is now judged by its kept units alone, and built where it keeps the most.
+    const document = String.raw`{"\\C:/My Files/@pkg@": ["@teama:", {":":"@\"abc:def@x y%40"}]}`;
+    const chosen = urlCredentialsTestOnly.chooseSpacedReading(document);
+    expect(chosen.admitted).toBe(true);
+    expect(chosen.reading.text).toBe(String.raw`{"\\C:/My Files/@pkg@": ["@teama:", {":":"@\"abc:[redacted]@x y%40"}]}`);
+    expect(redactUrlCredentialsInToken(document)).toBe(String.raw`{"\\C:/My Files/@pkg@": ["@teama:", {":":"@\"abc:[redacted]%40"}]}`);
+    expect(redactUrlCredentialsInText(document)).toBe(chosen.reading.text);
   });
 
   it("collects the words of a long changed stretch in folded parts, traced or not", () => {

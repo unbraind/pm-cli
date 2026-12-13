@@ -455,7 +455,7 @@ const DIAGNOSTIC_RECOVERY_COMPACTION_STAGES =
 
 function actionOnlyDiagnostic(
   candidate: Record<string, unknown>,
-  diagnostic: Record<string, unknown>,
+  detailsOmitted: unknown,
 ): Record<string, unknown> {
   const actionOnly: Record<string, unknown> = {
     code: typeof candidate.code === "string" ? candidate.code : "diagnostic",
@@ -472,10 +472,11 @@ function actionOnlyDiagnostic(
   if (candidate.exit_code !== undefined)
     actionOnly.exit_code = candidate.exit_code;
   if (candidate.type !== undefined) actionOnly.type = candidate.type;
-  // The receipt is the one sign that structured details existed (pm-u13ml7). It is kept as written, taken from
-  // the diagnostic itself rather than the collection-limited candidate, so a tuple keeps its declared length
-  // (Codex review on PR #1848); where it does not fit, the shortest renderings give it up first and name it.
-  if (diagnostic.details_omitted !== undefined) actionOnly.details_omitted = structuredClone(diagnostic.details_omitted);
+  // The receipt is the one sign that structured details existed (pm-u13ml7). It is kept as cloned, before
+  // collections were limited, so a tuple keeps its declared length; the clone reads only what JSON would, so
+  // a getter or a non-enumerable property is never read (Codex review on PR #1848). Where it does not fit,
+  // the shortest renderings give it up first and name it.
+  if (detailsOmitted !== undefined) actionOnly.details_omitted = detailsOmitted;
   return actionOnly;
 }
 
@@ -484,6 +485,7 @@ function diagnosticCandidate(
   stage: PmDiagnosticDegradationStep,
 ): Record<string, unknown> {
   const candidate = structuredClone(diagnostic);
+  const detailsOmitted = candidate.details_omitted;
   if (stage !== "full") {
     delete candidate.why;
     delete candidate.examples;
@@ -499,7 +501,7 @@ function diagnosticCandidate(
     else delete candidate.recovery;
   }
   if (stage !== "action_only") return prioritizeDiagnosticFields(candidate);
-  return actionOnlyDiagnostic(candidate, diagnostic);
+  return actionOnlyDiagnostic(candidate, detailsOmitted);
 }
 
 function attachDiagnosticReceipt(
@@ -543,7 +545,16 @@ function shrinkMinimalDiagnosticCandidate(
     if (fits(render(candidate, false)) || candidate[optionalField] === undefined) continue;
     delete candidate[optionalField];
   }
-  return cutActionText(candidate, render, budget, 4);
+  fallback = cutActionText(candidate, render, budget, 4);
+  // Where even the shortest cut does not fit beside the accurate receipt, as where control characters grow
+  // when written as JSON, the remaining fields go in the same order, each before the text is cut again, so
+  // the rendering never passes the budget the release kept (Codex review on PR #1848).
+  for (const optionalField of ["recovery", "exit_code"]) {
+    if (fits(fallback) || candidate[optionalField] === undefined) continue;
+    delete candidate[optionalField];
+    fallback = cutActionText(candidate, render, budget, 4);
+  }
+  return fallback;
 }
 
 /** A minimal rendering with its receipt; `nameLeftOut: false` renders the receipt as 2026.12.12 did. */

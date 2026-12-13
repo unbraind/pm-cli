@@ -364,6 +364,47 @@ describe("agent output contracts", () => {
     expect(projected.details_omitted?.[3].toUpperCase()).toBe("D");
   });
 
+  it("reads the details receipt as JSON would, so a getter or a hidden property is never read (Codex review on PR #1848)", () => {
+    const getter = Object.defineProperty({ code: "x", required: "retry", detail: "d".repeat(9_000) }, "details_omitted", {
+      enumerable: true,
+      get() {
+        throw new Error("not a JSON field");
+      },
+    });
+    // An enumerable getter is a JSON field, read by the clone, and throws as on both releases.
+    expect(() => projectPmDiagnosticOutput(getter, { maxEstimatedTokens: 192 })).toThrow("not a JSON field");
+    const lazy = Object.defineProperty({ code: "x", required: "retry", detail: "d".repeat(9_000) }, "details_omitted", {
+      get() {
+        throw new Error("not a JSON field");
+      },
+    });
+    const hidden = Object.defineProperty({ code: "x", required: "retry", detail: "d".repeat(9_000) }, "details_omitted", { value: ["a"] });
+    for (const diagnostic of [lazy, hidden]) {
+      const projected = projectPmDiagnosticOutput(diagnostic, { maxEstimatedTokens: 192 });
+      expect(projected.diagnostic_output!.degradation_steps.at(-1)).toBe("action_only");
+      expect(projected).not.toHaveProperty("details_omitted");
+    }
+  });
+
+  it("keeps the minimal rendering within the budget where control characters grow beside an accurate receipt (Codex review on PR #1848)", () => {
+    // 2026.12.12 kept the corrective action here, in 189 tokens, by leaving the dropped type unnamed; an
+    // accurate receipt with every field passed the budget even with code and required cut to four bytes, as
+    // each control character is written as six. The corrective action goes, and is named.
+    const diagnostic = {
+      code: "oops",
+      required: "\u0001".repeat(4),
+      type: "error",
+      detail: "x".repeat(1_000),
+      recovery: { suggested_retry_args: Array<string>(17).fill("a") },
+      exit_code: 1,
+    };
+    const projected = projectPmDiagnosticOutput(diagnostic, { maxEstimatedTokens: 192, diagnosticClass: "validation_summary" });
+    expect(projected.diagnostic_output!.estimated_tokens).toBeLessThanOrEqual(192);
+    expect(projected).toMatchObject({ code: "oops", exit_code: 1 });
+    expect(projected).not.toHaveProperty("recovery");
+    expect(projected.diagnostic_output!.omitted_fields).toEqual(["detail", "recovery", "type"]);
+  });
+
   it("keeps the details receipt and a first step that fit beside the minimal rendering, naming what shrinking left out", () => {
     const receipt = { reason: "diagnostic_budget", byte_limit: 4096 };
     const whole = projectPmDiagnosticOutput(

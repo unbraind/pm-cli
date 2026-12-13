@@ -267,10 +267,22 @@ function parsesAsJsonDocument(text: string, from: number): boolean {
   return valid;
 }
 
-/** Keep a long text's verdict for the current synchronous turn only, so no text outlives the call that read it. */
+/**
+ * Keep a long text's verdict for the current synchronous turn only, so no
+ * text outlives the call that read it. Where all are taken, the shortest
+ * text's verdict gives way, or the new one is not kept: every text read
+ * inside a document is shorter than it, so the documents of a reading keep
+ * their verdicts however many nested documents it parses (Codex review on
+ * PR #1848: eight nested documents pushed their parent's verdict out).
+ */
 function rememberVerdict(text: string, valid: boolean): void {
   if (judged.size === 0) queueMicrotask(() => judged.clear());
-  if (judged.size >= JUDGED_TEXTS) judged.delete(judged.keys().next().value!);
+  if (judged.size >= JUDGED_TEXTS) {
+    let shortest = text;
+    for (const known of judged.keys()) if (known.length < shortest.length) shortest = known;
+    if (shortest === text) return;
+    judged.delete(shortest);
+  }
   judged.set(text, valid);
 }
 
@@ -806,26 +818,35 @@ function markWithin(text: string): (start: number, end: number) => boolean {
 const JSON_UNICODE_ESCAPE_SPELLING = /\\u[\dA-Fa-f]{4}/u;
 
 function tokenSpans(token: string, depth = 0, registering = false): CredentialSpan[] {
+  return [...tokenSpanSequence(token, depth, registering)];
+}
+
+/**
+ * {@link tokenSpans}, one span at a time, so a reader that replaces them as
+ * they come never holds a document's spans at once: a dense document of
+ * 300k credentials held one span, one bound pair and two parts for each
+ * (Codex review on PR #1848).
+ */
+function* tokenSpanSequence(token: string, depth = 0, registering = false): Generator<CredentialSpan> {
   const separatorWritten = AT_OR_ENCODED_AT.test(token);
-  if (!separatorWritten && !token.includes(JSON_UNICODE_ESCAPE)) return [];
+  if (!separatorWritten && !token.includes(JSON_UNICODE_ESCAPE)) return;
   const valueStart = INLINE_OPTION_PREFIX.exec(token)?.[0].length ?? 0;
   const value = valueStart === 0 ? token : token.slice(valueStart);
   const literals = depth < JSON_DOCUMENT_DEPTH ? jsonStringLiterals(value) : undefined;
   if (literals !== undefined) {
-    const spans: CredentialSpan[] = [];
     const marked = markWithin(value);
     for (const [literalStart, literalEnd] of literals) {
       // A string with no at sign, encoded at sign or unicode escape has no span, so it is not cut out.
       if (!marked(literalStart, literalEnd)) continue;
       const at = valueStart + literalStart;
       for (const { start, secretStart, end, secrets } of jsonLiteralSpans(value.slice(literalStart, literalEnd), depth + 1, registering)) {
-        spans.push({ start: at + start, secretStart: at + secretStart, end: at + end, secrets });
+        yield { start: at + start, secretStart: at + secretStart, end: at + end, secrets };
       }
     }
-    return spans;
+    return;
   }
-  if (depth > 0) return nestedStringSpans(token, valueStart, registering);
-  return separatorWritten ? wholeTokenSpans(token) : [];
+  if (depth > 0) yield* nestedStringSpans(token, valueStart, registering);
+  else if (separatorWritten) yield* wholeTokenSpans(token);
 }
 
 /** Most passes one token is given to settle; every pass only removes text, so stopping early never reveals any. */
@@ -868,7 +889,7 @@ export function redactUrlCredentialsInToken(token: string): string {
   // makes the rule idempotent there too; each pass only removes text, and a token settles in two or three.
   let current = token;
   for (let pass = 0; pass < REDACTION_PASSES; pass += 1) {
-    const next = replaceSpans(current, tokenSpans(current).map(({ start, end }): Span => [start, end]));
+    const next = replaceSpans(current, tokenSpanSequence(current));
     if (next === current) break;
     current = next;
   }
@@ -876,14 +897,40 @@ export function redactUrlCredentialsInToken(token: string): string {
 }
 
 /** The text with each of its ascending spans replaced by the placeholder. */
-function replaceSpans(text: string, spans: readonly Span[]): string {
-  const parts: string[] = [];
+function replaceSpans(text: string, spans: Iterable<SpanBounds>): string {
+  return replaceSpansTraced(text, spans, false).text;
+}
+
+/** A span's bounds: a credential span, or a start and an end exclusive. */
+type SpanBounds = Span | { readonly start: number; readonly end: number };
+
+/**
+ * {@link replaceSpans}, with the replaced text's runs where `traced` is set:
+ * each kept stretch traces back to the text, each placeholder to none. The
+ * spans are read once, as they come, and the parts fold as they come
+ * ({@link TextParts}).
+ */
+function replaceSpansTraced(text: string, spans: Iterable<SpanBounds>, traced: boolean): { text: string; runs?: Runs } {
+  const parts = new TextParts();
+  const runs: Runs = [];
   let cursor = 0;
-  for (const [start, end] of spans) {
-    parts.push(text.slice(cursor, start), URL_CREDENTIAL_PLACEHOLDER);
+  let replaced = false;
+  for (const span of spans) {
+    const start = "start" in span ? span.start : span[0];
+    const end = "start" in span ? span.end : span[1];
+    parts.push(text.slice(cursor, start));
+    parts.push(URL_CREDENTIAL_PLACEHOLDER);
+    if (traced) {
+      appendRun(runs, start - cursor, cursor);
+      appendRun(runs, URL_CREDENTIAL_PLACEHOLDER.length, -1);
+    }
     cursor = end;
+    replaced = true;
   }
-  return cursor === 0 ? text : `${parts.join("")}${text.slice(cursor)}`;
+  if (!replaced) return { text };
+  parts.push(text.slice(cursor));
+  if (traced) appendRun(runs, text.length - cursor, cursor);
+  return { text: parts.join(), runs };
 }
 
 /**
@@ -1333,12 +1380,30 @@ function isJsonValue(text: string): boolean {
 }
 
 /**
+ * Whether a text that opens with a bracket ends with its closing one, JSON
+ * blanks aside; a text that opens otherwise is left to the JSON reader. A
+ * whole text with prose after its document cannot be one value, so it is
+ * not parsed, which built every member of the document before failing
+ * (Codex review on PR #1848).
+ */
+function closesAsOpened(text: string): boolean {
+  const closing = text[0] === "{" ? "}" : text[0] === "[" ? "]" : undefined;
+  if (closing === undefined) return true;
+  let last = text.length - 1;
+  while (last > 0 && JSON_BLANKS.includes(text[last]!)) last -= 1;
+  return text[last] === closing;
+}
+
+/** The blanks a JSON reader skips between tokens. */
+const JSON_BLANKS = " \t\n\r";
+
+/**
  * The parts of the text a JSON reader accepts: the whole text when it is one
  * value, else each outermost bracketed span that is one, the outermost first.
  * `eligible` narrows the candidates before any is parsed.
  */
 function jsonDocumentSpans(text: string, eligible: SpanTest = EVERY_SPAN): Array<[number, number]> {
-  if (eligible.opens(0) && eligible.closes(0, text.length) && isJsonValue(text)) return [[0, text.length]];
+  if (eligible.opens(0) && eligible.closes(0, text.length) && closesAsOpened(text) && isJsonValue(text)) return [[0, text.length]];
   // Each opening bracket starts at most one span, so ordering by start puts an outer span before those inside it.
   // Only eligible spans spend the bounded parse attempts (Codex review round 14 on PR #1848).
   const candidates = reachableSpans(text, eligible);
@@ -2092,21 +2157,31 @@ function chooseSpacedReading(document: string): { reading: Reading; admitted: bo
   const words = readPlainWords(document);
   if (words.runs === undefined) return { reading: words, admitted: false };
   const wordsKept = keptUnits(words, document.length);
-  let best = words;
+  let best: Reading | (() => Reading) = words;
   let bestCount = countKept(wordsKept);
-  // Each reading is built only once the last is judged, so a rejected one is never held beside the next
-  // (Codex review on PR #1848: three dense readings held together peaked at three times the release).
-  const readers = [() => readToken(document), () => readDocumentStrings(document, readLedOrPlainWord), () => readDocumentStrings(document, readNestedWord)];
-  for (const read of readers) {
-    const reading = read();
-    const kept = keptUnits(reading, document.length);
+  // Each reading is judged only once the last is, so a rejected one is never held beside the next (Codex
+  // review on PR #1848: three dense readings held together peaked at three times the release). The token
+  // reading is built to be judged; a string reading is judged by the units it keeps, and built only if chosen.
+  const judges: Array<() => { kept: Uint8Array; reading: Reading | (() => Reading) }> = [
+    () => {
+      const reading = readToken(document);
+      return { kept: keptUnits(reading, document.length), reading };
+    },
+    ...[readLedOrPlainWord, readNestedWord].map((readWord) => () => ({
+      kept: documentStringsKept(document, readWord),
+      reading: () => readDocumentStrings(document, readWord),
+    })),
+  ];
+  for (const judge of judges) {
+    const { kept, reading } = judge();
     const count = countKept(kept);
     if (count > bestCount && keepsAll(kept, wordsKept)) {
       best = reading;
       bestCount = count;
     }
   }
-  return { reading: best, admitted: best !== words };
+  const chosen = typeof best === "function" ? best() : best;
+  return { reading: chosen, admitted: chosen !== words };
 }
 
 /**
@@ -2314,7 +2389,7 @@ function runHolding(starts: readonly number[], source: number, from: number): nu
 
 /** The token rule over one token ({@link redactUrlCredentialsInToken} gives the same text), with its runs. */
 function readToken(token: string): Reading {
-  return readWith(token, (current) => tokenSpans(current), true);
+  return readWith(token, (current) => tokenSpanSequence(current), true);
 }
 
 /** One word read as a string of a JSON document is ({@link jsonLiteralSpans}), until it settles. */
@@ -2328,30 +2403,16 @@ function readLedOrPlainWord(lead: string, word: string, offset: number): Reading
 }
 
 /** Replace the spans a reader finds until the text settles, tracking where each unit came from. */
-function readWith(token: string, spansOf: (current: string) => readonly CredentialSpan[], carriesDocuments = false): Reading {
+function readWith(token: string, spansOf: (current: string) => Iterable<CredentialSpan>, carriesDocuments = false): Reading {
   let current: Reading = { text: token };
   for (let pass = 0; pass < REDACTION_PASSES; pass += 1) {
-    const spans = spansOf(current.text).map(({ start, end }): Span => [start, end]);
-    const next = replaceSpans(current.text, spans);
-    if (next === current.text) break;
-    if (carriesDocuments) carryDocumentVerdict(current.text, next);
     // Each unit of the current text traces back to the token's unit, a placeholder's to none.
-    current = composeReadings(current, { text: next, runs: replacedRuns(current.text.length, spans) });
+    const next = replaceSpansTraced(current.text, spansOf(current.text), true);
+    if (next.text === current.text) break;
+    if (carriesDocuments) carryDocumentVerdict(current.text, next.text);
+    current = composeReadings(current, next);
   }
   return current;
-}
-
-/** The runs of a text of `length` units after {@link replaceSpans} replaced the spans with placeholders. */
-function replacedRuns(length: number, spans: readonly Span[]): Runs {
-  const runs: Runs = [];
-  let cursor = 0;
-  for (const [start, end] of spans) {
-    appendRun(runs, start - cursor, cursor);
-    appendRun(runs, URL_CREDENTIAL_PLACEHOLDER.length, -1);
-    cursor = end;
-  }
-  appendRun(runs, length - cursor, cursor);
-  return runs;
 }
 
 /** {@link redactPlainWords} with its runs. */
@@ -2383,16 +2444,48 @@ function addPlainWords(builder: ReadingBuilder, text: string, from: number, to: 
   return changed;
 }
 
+/** Reads one word of a JSON string, given the JSON text that leads to the string and the word's offset in it. */
+type WordReader = (lead: string, word: string, offset: number) => Reading;
+
 /**
  * Each string of a JSON document (keys included), split at its blanks, with
- * each written word read by `readWord`, which is given the JSON text that
- * leads to the string and the word's offset in it. The structure between the
- * strings is kept.
+ * each written word read by `readWord`. The structure between the strings is
+ * kept.
  */
-function readDocumentStrings(document: string, readWord: (lead: string, word: string, offset: number) => Reading): Reading {
+function readDocumentStrings(document: string, readWord: WordReader): Reading {
   const builder = new ReadingBuilder();
-  const marked = markWithin(document);
   let cursor = 0;
+  for (const [at, length, reading] of changedStringWords(document, readWord)) {
+    builder.keep(document, cursor, at);
+    builder.add(reading, at);
+    cursor = at + length;
+  }
+  builder.keep(document, cursor, document.length);
+  return builder.build();
+}
+
+/**
+ * Which units {@link readDocumentStrings} keeps, found without building its
+ * text: a reading that loses the comparison is never built, where building
+ * each one held a dense document's text and runs beside the word reading's
+ * (Codex review on PR #1848).
+ */
+function documentStringsKept(document: string, readWord: WordReader): Uint8Array {
+  const kept = new Uint8Array(document.length).fill(1);
+  for (const [at, length, reading] of changedStringWords(document, readWord)) {
+    kept.fill(0, at, at + length);
+    const runs = runsOf(reading);
+    for (let index = 0; index < runs.length; index += 2) {
+      const source = runs[index + 1]!;
+      if (source >= 0) kept.fill(1, at + source, at + source + runs[index]!);
+    }
+  }
+  return kept;
+}
+
+/** Each word of a JSON document's strings that `readWord` changes: where it starts, its length, and its reading. */
+function* changedStringWords(document: string, readWord: WordReader): Generator<[at: number, length: number, reading: Reading]> {
+  const marked = markWithin(document);
   let leadStart = 0;
   // The span parsed as a JSON object or array, so its literals are known.
   for (const [start, end] of jsonStringLiterals(document)!) {
@@ -2408,13 +2501,9 @@ function readDocumentStrings(document: string, readWord: (lead: string, word: st
       // one mark made every word and blank of a long string a part of its own, and a first word read after
       // its lead carries one run from its start even where it is unchanged).
       if (reading.text === match[0] && keepsInPlace(reading)) continue;
-      builder.keep(document, cursor, start + match.index);
-      builder.add(reading, start + match.index);
-      cursor = start + match.index + match[0].length;
+      yield [start + match.index, match[0].length, reading];
     }
   }
-  builder.keep(document, cursor, document.length);
-  return builder.build();
 }
 
 /**
@@ -2465,24 +2554,35 @@ function runsAfterLead(reading: Reading, start: number, leadLength: number): Run
  * blank, the start of the text or an inline option's `=` before it.
  */
 function spacedWordDocumentTest(text: string): SpanTest {
-  const holdsBlank = blankWithin(text);
+  const holdsBlank = occurrenceWithin(text, /\s/gu);
+  const holdsMark = occurrenceWithin(text, DOCUMENT_MARKS);
   return {
     opens: (begin) => (text[begin] === "{" || text[begin] === "[") && opensWord(text, begin),
-    closes: (begin, end) => /^\s?$/u.test(text.charAt(end)) && holdsBlank(begin, end),
+    closes: (begin, end) => /^\s?$/u.test(text.charAt(end)) && holdsBlank(begin, end) && holdsMark(begin, end),
   };
 }
 
 /**
- * Whether the text holds a blank in `[begin, end)`, for spans asked about in
- * order of their end, as a bracket scan closes them: one forward walk finds
- * the latest blank before each end, so each test takes constant time on
- * average, where a count per unit held four bytes for each unit of the text
- * (CodeRabbit on PR #1848). A span that ends before the last one asked about
- * starts the walk again.
+ * What the token rule needs to find a span in a word ({@link tokenSpans}): a
+ * literal or encoded at sign, or a backslash and `u`. A spaced document
+ * without one is left whole by every reading, so it is not parsed: a mark
+ * elsewhere in the text had a mark-free document of a million members
+ * parsed (Codex review on PR #1848). A mark cannot hold a bracket, so one
+ * that starts inside a bracketed span ends inside it.
  */
-function blankWithin(text: string): (begin: number, end: number) => boolean {
-  const blanks = /\s/gu;
-  // The latest blank before `walked`, and the first at or after it: -1 for none, -2 while not looked for.
+const DOCUMENT_MARKS = /@|%\^?40|\\u/gu;
+
+/**
+ * Whether a match of a global `pattern` starts in `[begin, end)` of the text,
+ * for spans asked about in order of their end, as a bracket scan closes
+ * them: one forward walk finds the latest match start before each end, so
+ * each test takes constant time on average, where a count per unit held
+ * four bytes for each unit of the text (CodeRabbit on PR #1848). A span that
+ * ends before the last one asked about starts the walk again.
+ */
+function occurrenceWithin(text: string, pattern: RegExp): (begin: number, end: number) => boolean {
+  const occurrences = new RegExp(pattern.source, pattern.flags);
+  // The latest match start before `walked`, and the first at or after it: -1 for none, -2 while not looked for.
   let latest = -1;
   let upcoming = -2;
   let walked = 0;
@@ -2494,8 +2594,8 @@ function blankWithin(text: string): (begin: number, end: number) => boolean {
     }
     for (;;) {
       if (upcoming === -2) {
-        blanks.lastIndex = walked;
-        upcoming = blanks.exec(text)?.index ?? -1;
+        occurrences.lastIndex = walked;
+        upcoming = occurrences.exec(text)?.index ?? -1;
       }
       if (upcoming < 0 || upcoming >= end) break;
       latest = upcoming;
@@ -2509,6 +2609,10 @@ function blankWithin(text: string): (begin: number, end: number) => boolean {
 
 /** Whether a word starts at `begin`, or an inline option's `=` (`--gate-evidence=`) ends right before it. */
 function opensWord(text: string, begin: number): boolean {
+  // A printable ASCII unit other than `=` is no blank, and most brackets follow one, so they are refused
+  // without a pattern match: a test per bracket was most of a bracket scan's cost (Codex review on PR #1848).
+  const before = text.charCodeAt(begin - 1);
+  if (before > 0x20 && before < 0x7f && before !== 0x3d) return false;
   if (/^\s?$/u.test(text.charAt(begin - 1))) return true;
   if (text[begin - 1] !== "=") return false;
   let start = begin - 1;

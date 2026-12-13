@@ -1755,8 +1755,11 @@ the code, a `required` cut to 160 characters, the first next step and that
 receipt as written where they fit. Where they do not, the receipt is the
 first field given up and its name stays in `diagnostic_output.omitted_fields`.
 The corrective action and the exit code are given up only where 2026.12.12
-gave them up; the receipt's further names are paid for by cutting `code` and
-`required` instead.
+gave them up. The receipt's further names are paid for by cutting `code` and
+`required` instead. The one exception is where a field cannot fit beside an
+accurate receipt even with both cut to four bytes, as when control characters
+are written six bytes each. There the field is given up and named, and the
+rendering stays within the budget.
 Every value `projectPmDiagnosticOutput` keeps is the diagnostic's own, so its
 type is the `Partial` view the releases had. Releases up to 2026.12.12 raised
 both refusals without a code of their own: the SDK error had no `code`, and
