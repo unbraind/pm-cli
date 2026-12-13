@@ -1,0 +1,21 @@
+id: pm-gh1854
+title: "GH-1854: pm context --limit help says per section while the focus groups share one cap, and later context and search pages drop has_more while returning next_cursor"
+description: "Reported on GH-1854 (pm 2026.12.12). (1) pm context --help says Limit focus and agenda rows per section, but high_level and low_level share one focus limit (--limit 2 on two Epics and two Tasks returns one of each). Either the help says the focus groups share one limit or the limit applies per section. (2) Paging pm context and pm search <query> with --limit 2 on a six-item fixture returns next_cursor on later pages while has_more is missing although another page exists, so agents that loop on has_more stop early. Every page that returns next_cursor must carry has_more true, and the last page has_more false."
+type: Issue
+status: open
+priority: 1
+tags[4]: "area:agent-ux","area:pagination","gh:1854",read-contract
+created_at: "2026-12-13T02:05:00.375Z"
+updated_at: "2026-12-13T02:05:00.375Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "pm context --help describes the focus limit as one cap shared by high_level and low_level, matching the runtime; On every page of pm context and pm search, has_more is present and is true exactly when next_cursor is present; A paging spec walks a six-item fixture to the end on both commands and asserts has_more and next_cursor on every page"
+parent: pm-mpbb
+risk: low
+confidence: high
+severity: medium
+repro_steps: "p init; for kind in Epic Task Epic Task; do p create $kind \"Orientation fixture $kind\" --json; done; p context --help; p context --limit 2 --output-budget unbounded --json | jq '{high:(.high_level|length),low:(.low_level|length),applied_limit,has_more}'; then page context and search with --limit 2 --after <next_cursor> on six items"
+expected_result: "Help matches the shared focus cap, and every page with next_cursor reports has_more true while the last page reports has_more false."
+actual_result: "Help says per section, and later pages omit has_more while still returning next_cursor."
+component: cli/context
+body: ""
