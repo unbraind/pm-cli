@@ -455,6 +455,7 @@ const DIAGNOSTIC_RECOVERY_COMPACTION_STAGES =
 
 function actionOnlyDiagnostic(
   candidate: Record<string, unknown>,
+  diagnostic: Record<string, unknown>,
 ): Record<string, unknown> {
   const actionOnly: Record<string, unknown> = {
     code: typeof candidate.code === "string" ? candidate.code : "diagnostic",
@@ -471,9 +472,10 @@ function actionOnlyDiagnostic(
   if (candidate.exit_code !== undefined)
     actionOnly.exit_code = candidate.exit_code;
   if (candidate.type !== undefined) actionOnly.type = candidate.type;
-  // The receipt is the one sign that structured details existed (pm-u13ml7). It is kept as written: where it
-  // does not fit, the shortest renderings give it up first and name it.
-  if (candidate.details_omitted !== undefined) actionOnly.details_omitted = candidate.details_omitted;
+  // The receipt is the one sign that structured details existed (pm-u13ml7). It is kept as written, taken from
+  // the diagnostic itself rather than the collection-limited candidate, so a tuple keeps its declared length
+  // (Codex review on PR #1848); where it does not fit, the shortest renderings give it up first and name it.
+  if (diagnostic.details_omitted !== undefined) actionOnly.details_omitted = structuredClone(diagnostic.details_omitted);
   return actionOnly;
 }
 
@@ -497,7 +499,7 @@ function diagnosticCandidate(
     else delete candidate.recovery;
   }
   if (stage !== "action_only") return prioritizeDiagnosticFields(candidate);
-  return actionOnlyDiagnostic(candidate);
+  return actionOnlyDiagnostic(candidate, diagnostic);
 }
 
 function attachDiagnosticReceipt(
@@ -520,76 +522,61 @@ function attachDiagnosticReceipt(
 
 function shrinkMinimalDiagnosticCandidate(
   candidate: Record<string, unknown>,
-  render: (rendering: Record<string, unknown>) => Record<string, unknown>,
+  render: MinimalRender,
   budget: number,
 ): Record<string, unknown> {
+  const fits = (rendering: Record<string, unknown>) => estimateJsonDiagnosticTokens(rendering) <= budget;
   let fallback = render(candidate);
-  // The details receipt goes first: once left out, the receipt still names it.
-  if (estimateJsonDiagnosticTokens(fallback) > budget && candidate.details_omitted !== undefined) {
+  // The details receipt goes first: no release rendered it here, and once left out the receipt names it.
+  if (!fits(fallback) && candidate.details_omitted !== undefined) {
     delete candidate.details_omitted;
     fallback = render(candidate);
   }
-  // Then code and required are cut, to no less than 40 bytes, before the corrective action or the exit code is
-  // given up: an accurate receipt can cost the few bytes a release's rendering kept them in (Codex review on
-  // PR #1848).
-  if (estimateJsonDiagnosticTokens(fallback) > budget) {
-    fallback = cutActionText(candidate, render, budget) ?? fallback;
-  }
+  if (fits(fallback)) return fallback;
+  // Every field is kept where code and required cut to no less than 40 bytes make the rendering fit.
+  if (fits(render(cutActionFields(candidate, 40)))) return cutActionText(candidate, render, budget, 40);
+  // Otherwise the corrective action and the exit code are given up as 2026.12.12 gave them up, judged with its
+  // receipt, which named only the replaced rendering's omissions. This receipt also names what this rendering
+  // leaves out, and code and required pay for those names, cut by as few bytes as they need, so no field the
+  // release kept is lost for them (Codex review on PR #1848).
   for (const optionalField of ["recovery", "exit_code"]) {
-    if (
-      estimateJsonDiagnosticTokens(fallback) <= budget ||
-      candidate[optionalField] === undefined
-    ) {
-      continue;
-    }
+    if (fits(render(candidate, false)) || candidate[optionalField] === undefined) continue;
     delete candidate[optionalField];
-    fallback = render(candidate);
   }
-  let maximumActionBytes = 40;
-  while (
-    estimateJsonDiagnosticTokens(fallback) > budget &&
-    maximumActionBytes > 4
-  ) {
-    maximumActionBytes -= 4;
-    candidate.code = truncateDiagnosticUtf8Text(
-      String(candidate.code),
-      maximumActionBytes,
-    );
-    candidate.required = truncateDiagnosticUtf8Text(
-      String(candidate.required),
-      maximumActionBytes,
-    );
-    fallback = render(candidate);
-  }
-  return fallback;
+  return cutActionText(candidate, render, budget, 4);
+}
+
+/** A minimal rendering with its receipt; `nameLeftOut: false` renders the receipt as 2026.12.12 did. */
+type MinimalRender = (rendering: Record<string, unknown>, nameLeftOut?: boolean) => Record<string, unknown>;
+
+/** The rendering with code and required cut to at most `bytes` UTF-8 bytes each. */
+function cutActionFields(rendering: Record<string, unknown>, bytes: number): Record<string, unknown> {
+  return {
+    ...rendering,
+    code: truncateDiagnosticUtf8Text(String(rendering.code), bytes),
+    required: truncateDiagnosticUtf8Text(String(rendering.required), bytes),
+  };
 }
 
 /**
- * The rendering with code and required cut to the most bytes, between 40 and
- * 320, at which it fits the budget, the cut kept in the candidate; undefined
- * when it does not fit even at 40.
+ * The rendering with code and required cut to the most bytes, between
+ * `floor` and 320, at which it fits the budget, or to `floor` where none
+ * fits; the cut is kept in the candidate.
  */
 function cutActionText(
   candidate: Record<string, unknown>,
-  render: (rendering: Record<string, unknown>) => Record<string, unknown>,
+  render: MinimalRender,
   budget: number,
-): Record<string, unknown> | undefined {
-  const code = String(candidate.code);
-  const required = String(candidate.required);
-  const cut = (bytes: number) => ({
-    ...candidate,
-    code: truncateDiagnosticUtf8Text(code, bytes),
-    required: truncateDiagnosticUtf8Text(required, bytes),
-  });
-  if (estimateJsonDiagnosticTokens(render(cut(40))) > budget) return undefined;
-  let low = 40;
+  floor: number,
+): Record<string, unknown> {
+  let low = floor;
   let high = 320;
   while (low < high) {
     const middle = Math.ceil((low + high) / 2);
-    if (estimateJsonDiagnosticTokens(render(cut(middle))) <= budget) low = middle;
+    if (estimateJsonDiagnosticTokens(render(cutActionFields(candidate, middle))) <= budget) low = middle;
     else high = middle - 1;
   }
-  Object.assign(candidate, cut(low));
+  Object.assign(candidate, cutActionFields(candidate, low));
   return render(candidate);
 }
 
@@ -604,8 +591,8 @@ function createMinimalDiagnosticFallback(
   // this replaces that it leaves out, shrinking included. The details receipt is the first field a shortest
   // rendering gives up (its name stays): kept since pm-u13ml7, it could push an action-only rendering that
   // fitted without it here, losing a corrective action the releases kept (Codex review on PR #1848).
-  const render = (rendering: Record<string, unknown>) =>
-    renderMinimalDiagnostic(projected, rendering, receiptWithoutEstimate, budget);
+  const render: MinimalRender = (rendering, nameLeftOut = true) =>
+    renderMinimalDiagnostic(projected, rendering, receiptWithoutEstimate, budget, nameLeftOut);
   if (projected.details_omitted !== undefined) {
     const { details_omitted: _details, diagnostic_output: _output, ...actionOnly } = projected;
     const rendering = render(actionOnly);
@@ -632,36 +619,48 @@ function createMinimalDiagnosticFallback(
     Array.isArray(projected.next_steps) && projected.next_steps.length > 0
       ? (projected.next_steps[0] as unknown)
       : undefined;
-  const withFirstStep = (): Record<string, unknown> | undefined => {
-    if (firstStep === undefined) return undefined;
-    const rendering = render({ ...candidate, next_steps: [firstStep] });
-    return estimateJsonDiagnosticTokens(rendering) <= budget ? rendering : undefined;
-  };
-  const whole = withFirstStep();
-  if (whole !== undefined) return whole;
+  if (firstStep === undefined) return shrinkMinimalDiagnosticCandidate(candidate, render, budget);
+  return renderWithFirstStep(candidate, firstStep, render, budget);
+}
+
+/**
+ * The minimal rendering with the first step beside it where the step fits:
+ * beside the whole rendering, beside the shrunk one, or beside the shrunk one
+ * with code and required cut further, to no less than 40 bytes; else the
+ * shrunk rendering alone.
+ */
+function renderWithFirstStep(
+  candidate: Record<string, unknown>,
+  firstStep: unknown,
+  render: MinimalRender,
+  budget: number,
+): Record<string, unknown> {
+  const fits = (rendering: Record<string, unknown>) => estimateJsonDiagnosticTokens(rendering) <= budget;
+  const whole = render({ ...candidate, next_steps: [firstStep] });
+  if (fits(whole)) return whole;
   const shrunk = shrinkMinimalDiagnosticCandidate(candidate, render, budget);
-  // Beside the shrunk rendering the step may need code and required cut further, to no less than 40 bytes.
-  const cutWithStep = (): Record<string, unknown> | undefined =>
-    firstStep === undefined
-      ? undefined
-      : cutActionText({ ...candidate, next_steps: [firstStep] }, render, budget);
-  return withFirstStep() ?? cutWithStep() ?? shrunk;
+  const stepped = { ...candidate, next_steps: [firstStep] };
+  const beside = render(stepped);
+  if (fits(beside)) return beside;
+  return fits(render(cutActionFields(stepped, 40))) ? cutActionText(stepped, render, budget, 40) : shrunk;
 }
 
 /**
  * A minimal rendering with its receipt: the replaced rendering's omissions
- * and every field of that rendering this one leaves out, at most eight names
- * of 32 bytes, with names dropped into the overflow count while the
- * rendering exceeds the budget.
+ * and, where `nameLeftOut` holds, every field of that rendering this one
+ * leaves out, at most eight names of 32 bytes, with names dropped into the
+ * overflow count while the rendering exceeds the budget. Without
+ * `nameLeftOut` the receipt is the one 2026.12.12 rendered.
  */
 function renderMinimalDiagnostic(
   projected: Record<string, unknown>,
   rendering: Record<string, unknown>,
   receipt: Omit<PmDiagnosticOutputReceipt, "estimated_tokens">,
   budget: number,
+  nameLeftOut: boolean,
 ): Record<string, unknown> {
   const omittedFields = [...receipt.omitted_fields];
-  for (const field of Object.keys(projected)) {
+  for (const field of nameLeftOut ? Object.keys(projected) : []) {
     if (field !== "diagnostic_output" && !Object.hasOwn(rendering, field) && !omittedFields.includes(field)) {
       omittedFields.push(field);
     }

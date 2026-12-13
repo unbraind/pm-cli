@@ -285,7 +285,7 @@ describe("agent output contracts", () => {
     for (const projected of [step, recovery, wide]) expect(projected.diagnostic_output!.estimated_tokens).toBeLessThanOrEqual(192);
   });
 
-  it("gives up the corrective action and the exit code, then cuts code and required, where an accurate receipt leaves no room (pm-u13ml7)", () => {
+  it("gives up the corrective action and the exit code where 2026.12.12 did, and cuts code and required only as far as the receipt needs (pm-u13ml7)", () => {
     const extras = Object.fromEntries(
       Array.from({ length: 10 }, (_, index) => [`extra_field_${index}_${"e".repeat(25)}`, "v".repeat(300)]),
     );
@@ -302,13 +302,66 @@ describe("agent output contracts", () => {
       const projected = projectPmDiagnosticOutput(diagnostic, { maxEstimatedTokens: 192, diagnosticClass });
       // 2026.12.12 kept code and required at 36 bytes each here, and counted 12 of the 14 fields it gave up.
       expect(Object.keys(projected).sort()).toEqual(["code", "diagnostic_output", "required"]);
-      expect(String(projected.code)).toHaveLength(36);
-      expect(String(projected.required)).toHaveLength(36);
+      expect(String(projected.code).length).toBeGreaterThan(36);
+      expect(String(projected.required).length).toBeGreaterThan(36);
       const receipt = projected.diagnostic_output!;
+      // As in 2026.12.12, names go into the overflow count before code and required are cut.
       expect(receipt.omitted_fields.length + (receipt.omitted_fields_overflow_count ?? 0)).toBe(14);
-      expect(receipt.omitted_fields[0]).toBe("detail");
       expect(receipt.estimated_tokens).toBeLessThanOrEqual(192);
     }
+  });
+
+  it("keeps every field 2026.12.12 kept where an accurate receipt names more, cutting code and required instead (Codex review on PR #1848)", () => {
+    // 2026.12.12 kept the corrective action and the exit code here, but its receipt left out the fields it dropped.
+    const recovery = projectPmDiagnosticOutput(
+      { code: "c".repeat(40), required: "r".repeat(40), type: "error", exit_code: 1, detail: "d".repeat(1_000), recovery: { suggested_retry: "p".repeat(160) } },
+      { maxEstimatedTokens: 192 },
+    );
+    expect(recovery.recovery).toEqual({ suggested_retry: "p".repeat(160) });
+    expect(recovery.exit_code).toBe(1);
+    expect(String(recovery.code).length).toBeLessThan(40);
+    expect(recovery.diagnostic_output!.omitted_fields).toEqual(["detail", "type"]);
+    expect(recovery.diagnostic_output!.estimated_tokens).toBeLessThanOrEqual(192);
+    const exitCode = projectPmDiagnosticOutput(
+      { code: "c".repeat(145), required: "r".repeat(145), type: "t".repeat(1_000), exit_code: 1, recovery: { suggested_retry_args: Array<string>(17).fill("a") } },
+      { maxEstimatedTokens: 192 },
+    );
+    expect(exitCode.exit_code).toBe(1);
+    expect(exitCode).not.toHaveProperty("recovery");
+    expect(String(exitCode.code).length).toBeGreaterThanOrEqual(100);
+    expect(exitCode.diagnostic_output!.omitted_fields).toEqual(["recovery", "type"]);
+    expect(exitCode.diagnostic_output!.estimated_tokens).toBeLessThanOrEqual(192);
+  });
+
+  it("keeps the first step beside the shrunk rendering once the details receipt is given up", () => {
+    // 2026.12.12 kept code and required alone here; the step fits once the long receipt goes, and the receipt
+    // names it.
+    const projected = projectPmDiagnosticOutput(
+      {
+        code: "probe",
+        required: "Retry.",
+        type: "t".repeat(300),
+        detail: "x".repeat(9_000),
+        next_steps: ["Run pm get it"],
+        details_omitted: { reason: "diagnostic_budget", byte_limit: 4_096, path: `$.${"q".repeat(200)}` },
+      },
+      { maxEstimatedTokens: 192 },
+    );
+    expect(Object.keys(projected)).toEqual(["code", "required", "next_steps", "diagnostic_output"]);
+    expect(projected.next_steps).toEqual(["Run pm get it"]);
+    expect(projected.diagnostic_output!.omitted_fields).toEqual(["detail", "type", "details_omitted"]);
+  });
+
+  it("keeps a details receipt of any shape whole in the action-only rendering, never the collection-limited copy (Codex review on PR #1848)", () => {
+    const receipt = ["a", "b", "c", "d"] as const;
+    const projected = projectPmDiagnosticOutput(
+      { code: "probe", required: "Retry.", detail: "x".repeat(9_000), details_omitted: receipt },
+      { maxEstimatedTokens: 192 },
+    );
+    expect(projected.diagnostic_output!.degradation_steps.at(-1)).toBe("action_only");
+    expect(projected.details_omitted).toEqual(receipt);
+    expect(projected.details_omitted).not.toBe(receipt);
+    expect(projected.details_omitted?.[3].toUpperCase()).toBe("D");
   });
 
   it("keeps the details receipt and a first step that fit beside the minimal rendering, naming what shrinking left out", () => {

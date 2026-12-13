@@ -260,26 +260,51 @@ function parsesWhole(text: string): boolean {
  */
 function parsesAsJsonDocument(text: string, from: number): boolean {
   if (text.length < JUDGED_TEXT_LENGTH) return parsesOutline(text, from);
-  if (lastJudged?.text === text) return lastJudged.valid;
+  const known = judged.get(text);
+  if (known !== undefined) return known;
   const valid = parsesOutline(text, from);
-  // Kept for the current synchronous turn only, so no text outlives the call that read it.
-  if (lastJudged === undefined) queueMicrotask(() => (lastJudged = undefined));
-  lastJudged = { text, valid };
+  rememberVerdict(text, valid);
   return valid;
 }
 
+/** Keep a long text's verdict for the current synchronous turn only, so no text outlives the call that read it. */
+function rememberVerdict(text: string, valid: boolean): void {
+  if (judged.size === 0) queueMicrotask(() => judged.clear());
+  if (judged.size >= JUDGED_TEXTS) judged.delete(judged.keys().next().value!);
+  judged.set(text, valid);
+}
+
 /**
- * The shortest text whose verdict {@link parsesAsJsonDocument} keeps, and
- * the last such text with its verdict. One redaction reads a spaced
- * document in several readings, and each parse builds the document's whole
- * value: a million members were parsed eight times and peaked at 456 MiB
- * (Codex review on PR #1848). A shorter text is parsed again, cheaply, so
- * the many words a reading tries never push the document's verdict out. The
- * verdict depends on the text alone, since `from` only skips the blanks and
- * the bracket before its first quote.
+ * Record that `replaced` is a JSON document where `document` is a long one
+ * the token rule read as such: the rule's spans then lie inside its strings,
+ * between whole escapes, and a placeholder holds no quote, backslash or
+ * control character, so each string stays a string. The token rule's next
+ * pass then reads the replaced document without parsing it again (Codex
+ * review on PR #1848: a document and its replacement pushed each other's
+ * verdict out and were each parsed twice).
+ */
+function carryDocumentVerdict(document: string, replaced: string): void {
+  if (replaced.length >= JUDGED_TEXT_LENGTH && JSON_DOCUMENT_OPENER.test(document) && judged.get(document) === true) {
+    rememberVerdict(replaced, true);
+  }
+}
+
+/**
+ * The shortest text whose verdict {@link parsesAsJsonDocument} keeps, how
+ * many such verdicts it keeps, and the verdicts, oldest first. One redaction
+ * reads a spaced document in several readings, and each parse builds the
+ * document's whole value: a million members were parsed eight times and
+ * peaked at 456 MiB (Codex review on PR #1848). A reading that changes the
+ * document parses each text it settles through, so the document and those
+ * texts are all kept: with one verdict they pushed each other out, and the
+ * document was parsed four times (Codex review on PR #1848). A shorter text
+ * is parsed again, cheaply, so the many words a reading tries never push a
+ * document's verdict out. The verdict depends on the text alone, since
+ * `from` only skips the blanks and the bracket before its first quote.
  */
 const JUDGED_TEXT_LENGTH = 65_536;
-let lastJudged: { readonly text: string; readonly valid: boolean } | undefined;
+const JUDGED_TEXTS = 8;
+const judged = new Map<string, boolean>();
 
 /** {@link parsesAsJsonDocument}'s parse, with each long string parsed alone. */
 function parsesOutline(text: string, from: number): boolean {
@@ -306,7 +331,7 @@ function parsesOutline(text: string, from: number): boolean {
  * conservative span.
  */
 function jsonStringLiterals(text: string): Iterable<Span> | undefined {
-  const opener = /^[ \t\n\r]*[[{]/u.exec(text);
+  const opener = JSON_DOCUMENT_OPENER.exec(text);
   if (opener === null || !parsesAsJsonDocument(text, opener[0].length)) return undefined;
   return literalsFrom(text, opener[0].length);
 }
@@ -338,19 +363,24 @@ function* literalsFrom(text: string, from: number): Generator<Span> {
 function decodeJsonLiteral(written: string): { decoded: string; offsetOf: (unit: number) => number } {
   let unitAt = 0;
   let writtenAt = 0;
+  // The first escape at or after `writtenAt`: -1 for none, -2 while not looked for. It is looked for again only
+  // once passed, so units asked about in order search the literal once (Codex review on PR #1848: a search per
+  // question scanned the rest of an escape-free literal at every span boundary).
+  let escapeAt = -2;
   const offsetOf = (unit: number): number => {
     if (unit < unitAt) {
       unitAt = 0;
       writtenAt = 0;
+      escapeAt = -2;
     }
     while (unitAt < unit) {
-      if (written[writtenAt] === "\\") {
+      if (escapeAt !== -1 && escapeAt < writtenAt) escapeAt = written.indexOf("\\", writtenAt);
+      if (escapeAt === writtenAt) {
         writtenAt += written[writtenAt + 1] === "u" ? 6 : 2;
         unitAt += 1;
         continue;
       }
-      const escape = written.indexOf("\\", writtenAt);
-      const step = Math.min((escape < 0 ? written.length : escape) - writtenAt, unit - unitAt);
+      const step = Math.min((escapeAt < 0 ? written.length : escapeAt) - writtenAt, unit - unitAt);
       writtenAt += step;
       unitAt += step;
     }
@@ -1993,11 +2023,11 @@ function readWords(text: string, readDocuments: boolean): Reading {
   const builder = new ReadingBuilder();
   let cursor = 0;
   for (const [begin, end] of readDocuments ? spacedDocumentSpans(text) : []) {
-    builder.add(readPlainWords(text.slice(cursor, begin)), cursor);
+    addPlainWords(builder, text, cursor, begin);
     builder.add(chooseSpacedReading(text.slice(begin, end)).reading, begin);
     cursor = end;
   }
-  builder.add(readPlainWords(text.slice(cursor)), cursor);
+  addPlainWords(builder, text, cursor, text.length);
   return builder.build();
 }
 
@@ -2020,9 +2050,27 @@ function spacedDocumentSpans(text: string): Array<[number, number]> {
   return /\s/u.test(text) && /[[{]/u.test(text) ? jsonDocumentSpans(text, spacedWordDocumentTest(text)) : [];
 }
 
-/** The token rule over each run of non-blanks. */
+/**
+ * The token rule over each run of non-blanks. Only a changed word and the
+ * stretch before it are collected, so a pass that changes nothing holds no
+ * part of its own: a replacement callback held every word and its result to
+ * the end of each pass, and the settle loop's repeated passes over a long
+ * stretch of words pushed the peak to twice the releases' (Codex review on
+ * PR #1848).
+ */
 function redactPlainWords(text: string): string {
-  return text.replaceAll(/\S+/gu, redactUrlCredentialsInToken);
+  const parts = new TextParts();
+  let cursor = 0;
+  for (const match of text.matchAll(/\S+/gu)) {
+    const redacted = redactUrlCredentialsInToken(match[0]);
+    if (redacted === match[0]) continue;
+    parts.push(text.slice(cursor, match.index));
+    parts.push(redacted);
+    cursor = match.index + match[0].length;
+  }
+  if (parts.empty) return text;
+  parts.push(text.slice(cursor));
+  return parts.join();
 }
 
 /**
@@ -2038,14 +2086,19 @@ function redactPlainWords(text: string): string {
  */
 function chooseSpacedReading(document: string): { reading: Reading; admitted: boolean } {
   // A word reading that keeps the whole document leaves no unit for another reading to keep more of, so
-  // the traced readings are never built for it: one untraced token pass, as 2026.12.11 made (Codex review
-  // on PR #1848 measured 120 MiB and 0.4 s for an unchanged 1 MiB document without this).
-  if (redactPlainWords(document) === document) return { reading: { text: document }, admitted: false };
+  // the other readings are never built for it, and a word reading that changed nothing carries no runs
+  // (Codex review on PR #1848 measured 120 MiB and 0.4 s for an unchanged 1 MiB document without this). The
+  // word reading is taken once, traced: an untraced pass before it read every changed word twice.
   const words = readPlainWords(document);
+  if (words.runs === undefined) return { reading: words, admitted: false };
   const wordsKept = keptUnits(words, document.length);
   let best = words;
   let bestCount = countKept(wordsKept);
-  for (const reading of [readToken(document), readDocumentStrings(document, readLedOrPlainWord), readDocumentStrings(document, readNestedWord)]) {
+  // Each reading is built only once the last is judged, so a rejected one is never held beside the next
+  // (Codex review on PR #1848: three dense readings held together peaked at three times the release).
+  const readers = [() => readToken(document), () => readDocumentStrings(document, readLedOrPlainWord), () => readDocumentStrings(document, readNestedWord)];
+  for (const read of readers) {
+    const reading = read();
     const kept = keptUnits(reading, document.length);
     const count = countKept(kept);
     if (count > bestCount && keepsAll(kept, wordsKept)) {
@@ -2057,11 +2110,14 @@ function chooseSpacedReading(document: string): { reading: Reading; admitted: bo
 }
 
 /**
- * A stretch of a reading's units: `length` units that are the read text's
- * units from `source` on, or placeholder units, which stand for none, where
- * `source` is -1.
+ * A reading's stretches of units, flat: each stretch is its `length` and its
+ * `source`, so a stretch of `length` units is the read text's units from
+ * `source` on, or placeholder units, which stand for none, where `source` is
+ * -1. Two numbers in one array cost a sixteenth of a pair array per stretch,
+ * so a reading of hundreds of thousands of changed words stays near the
+ * releases' cost for the same text (Codex review on PR #1848).
  */
-type Run = [length: number, source: number];
+type Runs = number[];
 
 /**
  * What a reader makes of a text: the text it gives, and its units as runs
@@ -2072,48 +2128,86 @@ type Run = [length: number, source: number];
  */
 interface Reading {
   readonly text: string;
-  readonly runs?: readonly Run[];
+  readonly runs?: Readonly<Runs>;
 }
 
-/** A reading's runs, its whole text one run of its own units where it changed nothing. */
-function runsOf(reading: Reading): readonly Run[] {
-  return reading.runs ?? (reading.text.length === 0 ? [] : [[reading.text.length, 0]]);
+/** A reading's runs, its whole text one run of its own units where it changed nothing (an empty run adds none). */
+function runsOf(reading: Reading): Readonly<Runs> {
+  return reading.runs ?? [reading.text.length, 0];
 }
 
 /** Append a run, joined to the last one where it continues it. */
-function appendRun(runs: Run[], length: number, source: number): void {
+function appendRun(runs: Runs, length: number, source: number): void {
   if (length === 0) return;
-  const last = runs.at(-1);
-  if (last !== undefined && (source < 0 ? last[1] < 0 : last[1] >= 0 && last[1] + last[0] === source)) last[0] += length;
-  else runs.push([length, source < 0 ? -1 : source]);
+  const last = runs.length - 2;
+  if (last >= 0 && (source < 0 ? runs[last + 1]! < 0 : runs[last + 1]! >= 0 && runs[last + 1]! + runs[last]! === source)) {
+    runs[last] += length;
+  } else {
+    runs.push(length, source < 0 ? -1 : source);
+  }
+}
+
+/**
+ * Collects a text part by part, in order. Every 1,024 parts are joined into
+ * one flat string as they come, and those strings once at the end, so a text
+ * of hundreds of thousands of short parts never holds them all: held to the
+ * end, the parts outlived the young generation and doubled a dense reading's
+ * peak (Codex review on PR #1848).
+ */
+class TextParts {
+  private readonly joined: string[] = [];
+  private parts: string[] = [];
+
+  /** Append a part. */
+  push(part: string): void {
+    this.parts.push(part);
+    if (this.parts.length < 1_024) return;
+    this.joined.push(this.parts.join(""));
+    this.parts = [];
+  }
+
+  /** Whether no part was appended. */
+  get empty(): boolean {
+    return this.joined.length === 0 && this.parts.length === 0;
+  }
+
+  /** The text collected so far. */
+  join(): string {
+    return this.joined.join("") + this.parts.join("");
+  }
 }
 
 /** Collects a reading's text and runs, part by part, in order. */
 class ReadingBuilder {
-  private text = "";
-  private readonly runs: Run[] = [];
+  private readonly parts = new TextParts();
+  private readonly runs: Runs = [];
 
   /** Keep the units `from` to `to` of the read text as written. */
   keep(source: string, from: number, to: number): void {
-    this.text += source.slice(from, to);
+    if (to === from) return;
+    this.parts.push(source.slice(from, to));
     appendRun(this.runs, to - from, from);
   }
 
   /** Append a reading of the read text's units from `offset` on. */
   add(reading: Reading, offset: number): void {
-    this.text += reading.text;
-    for (const [length, source] of runsOf(reading)) appendRun(this.runs, length, source < 0 ? -1 : source + offset);
+    this.parts.push(reading.text);
+    const runs = runsOf(reading);
+    for (let index = 0; index < runs.length; index += 2) {
+      const source = runs[index + 1]!;
+      appendRun(this.runs, runs[index]!, source < 0 ? -1 : source + offset);
+    }
   }
 
   /** Append a placeholder, which stands for no unit of the read text. */
   placeholder(): void {
-    this.text += URL_CREDENTIAL_PLACEHOLDER;
+    this.parts.push(URL_CREDENTIAL_PLACEHOLDER);
     appendRun(this.runs, URL_CREDENTIAL_PLACEHOLDER.length, -1);
   }
 
   /** The reading collected so far. */
   build(): Reading {
-    return { text: this.text, runs: this.runs };
+    return { text: this.parts.join(), runs: this.runs };
   }
 }
 
@@ -2121,7 +2215,11 @@ class ReadingBuilder {
 function keptUnits(reading: Reading, length: number): Uint8Array {
   if (reading.runs === undefined) return new Uint8Array(length).fill(1);
   const kept = new Uint8Array(length);
-  for (const [runLength, source] of reading.runs) if (source >= 0) kept.fill(1, source, source + runLength);
+  const runs = reading.runs;
+  for (let index = 0; index < runs.length; index += 2) {
+    const source = runs[index + 1]!;
+    if (source >= 0) kept.fill(1, source, source + runs[index]!);
+  }
   return kept;
 }
 
@@ -2142,24 +2240,33 @@ function keepsAll(wider: Uint8Array, narrower: Uint8Array): boolean {
   return narrower.every((unit, index) => unit === 0 || wider[index] === 1);
 }
 
+/** Whether a reading keeps each unit where it was: no runs, or one run from the start. */
+function keepsInPlace(reading: Reading): boolean {
+  return reading.runs === undefined || reading.runs.length === 0 || (reading.runs.length === 2 && reading.runs[1] === 0);
+}
+
 /** A reading of a reading's text, with each unit traced back to the text the first reading read. */
 function composeReadings(first: Reading, second: Reading): Reading {
   // A first reading that keeps each unit where it was (no runs, or one run from the start) passes the second
   // through, and a second reading that changed nothing leaves the first: an unchanged join is one such run,
   // and composing through it copied every run of the reading after it (Codex review on PR #1848).
-  if (first.runs === undefined || (first.runs.length <= 1 && first.runs.every(([, source]) => source === 0))) return second;
+  if (keepsInPlace(first)) return second;
   if (second.runs === undefined) return first;
-  const firstRuns = first.runs;
+  // A reading that does not keep each unit in place carries runs.
+  const firstRuns = first.runs!;
   // Where each of the first reading's runs starts in its text, for a binary search.
   const starts: number[] = [];
   let position = 0;
-  for (const [length] of firstRuns) {
+  for (let index = 0; index < firstRuns.length; index += 2) {
     starts.push(position);
-    position += length;
+    position += firstRuns[index]!;
   }
-  const runs: Run[] = [];
+  const runs: Runs = [];
   let cursor = 0;
-  for (const [length, source] of runsOf(second)) {
+  const secondRuns = second.runs;
+  for (let pair = 0; pair < secondRuns.length; pair += 2) {
+    const length = secondRuns[pair]!;
+    const source = secondRuns[pair + 1]!;
     if (source < 0) {
       appendRun(runs, length, -1);
       continue;
@@ -2167,7 +2274,8 @@ function composeReadings(first: Reading, second: Reading): Reading {
     let at = source;
     let remaining = length;
     for (let index = runHolding(starts, source, cursor); remaining > 0; index += 1) {
-      const [runLength, runSource] = firstRuns[index]!;
+      const runLength = firstRuns[2 * index]!;
+      const runSource = firstRuns[2 * index + 1]!;
       const within = at - starts[index]!;
       const take = Math.min(remaining, runLength - within);
       appendRun(runs, take, runSource < 0 ? -1 : runSource + within);
@@ -2206,7 +2314,7 @@ function runHolding(starts: readonly number[], source: number, from: number): nu
 
 /** The token rule over one token ({@link redactUrlCredentialsInToken} gives the same text), with its runs. */
 function readToken(token: string): Reading {
-  return readWith(token, (current) => tokenSpans(current));
+  return readWith(token, (current) => tokenSpans(current), true);
 }
 
 /** One word read as a string of a JSON document is ({@link jsonLiteralSpans}), until it settles. */
@@ -2220,12 +2328,13 @@ function readLedOrPlainWord(lead: string, word: string, offset: number): Reading
 }
 
 /** Replace the spans a reader finds until the text settles, tracking where each unit came from. */
-function readWith(token: string, spansOf: (current: string) => readonly CredentialSpan[]): Reading {
+function readWith(token: string, spansOf: (current: string) => readonly CredentialSpan[], carriesDocuments = false): Reading {
   let current: Reading = { text: token };
   for (let pass = 0; pass < REDACTION_PASSES; pass += 1) {
     const spans = spansOf(current.text).map(({ start, end }): Span => [start, end]);
     const next = replaceSpans(current.text, spans);
     if (next === current.text) break;
+    if (carriesDocuments) carryDocumentVerdict(current.text, next);
     // Each unit of the current text traces back to the token's unit, a placeholder's to none.
     current = composeReadings(current, { text: next, runs: replacedRuns(current.text.length, spans) });
   }
@@ -2233,8 +2342,8 @@ function readWith(token: string, spansOf: (current: string) => readonly Credenti
 }
 
 /** The runs of a text of `length` units after {@link replaceSpans} replaced the spans with placeholders. */
-function replacedRuns(length: number, spans: readonly Span[]): Run[] {
-  const runs: Run[] = [];
+function replacedRuns(length: number, spans: readonly Span[]): Runs {
+  const runs: Runs = [];
   let cursor = 0;
   for (const [start, end] of spans) {
     appendRun(runs, start - cursor, cursor);
@@ -2248,20 +2357,30 @@ function replacedRuns(length: number, spans: readonly Span[]): Run[] {
 /** {@link redactPlainWords} with its runs. */
 function readPlainWords(text: string): Reading {
   const builder = new ReadingBuilder();
-  let cursor = 0;
+  return addPlainWords(builder, text, 0, text.length) ? builder.build() : { text };
+}
+
+/**
+ * Append {@link readPlainWords}'s reading of the units `from` to `to` of a
+ * text to a builder that reads the whole text, and tell whether any word
+ * changed. A caller that collects a longer reading appends to its own
+ * builder, so the runs of a long stretch of changed words are not built
+ * once and then copied (Codex review on PR #1848).
+ */
+function addPlainWords(builder: ReadingBuilder, text: string, from: number, to: number): boolean {
+  let cursor = from;
   let changed = false;
-  for (const match of text.matchAll(/\S+/gu)) {
+  for (const match of text.slice(from, to).matchAll(/\S+/gu)) {
     const read = readToken(match[0]);
     // A word the rule left whole joins the kept stretch, so the builder grows only where a word changed.
     if (read.runs === undefined) continue;
-    builder.keep(text, cursor, match.index);
-    builder.add(read, match.index);
-    cursor = match.index + match[0].length;
+    builder.keep(text, cursor, from + match.index);
+    builder.add(read, from + match.index);
+    cursor = from + match.index + match[0].length;
     changed = true;
   }
-  if (!changed) return { text };
-  builder.keep(text, cursor, text.length);
-  return builder.build();
+  builder.keep(text, cursor, to);
+  return changed;
 }
 
 /**
@@ -2286,8 +2405,9 @@ function readDocumentStrings(document: string, readWord: (lead: string, word: st
     for (const match of document.slice(start, end).matchAll(/\S+/gu)) {
       const reading = readWord(lead, match[0], match.index);
       // A word read unchanged stays in the kept stretch, as readPlainWords keeps it (Codex review on PR #1848:
-      // one mark made every word and blank of a long string a part of its own).
-      if (reading.runs === undefined && reading.text === match[0]) continue;
+      // one mark made every word and blank of a long string a part of its own, and a first word read after
+      // its lead carries one run from its start even where it is unchanged).
+      if (reading.text === match[0] && keepsInPlace(reading)) continue;
       builder.keep(document, cursor, start + match.index);
       builder.add(reading, start + match.index);
       cursor = start + match.index + match[0].length;
@@ -2317,10 +2437,13 @@ function readLedWord(lead: string, word: string): Reading {
  * The runs of a reading's units from `start` on, traced to the word after a
  * lead of `leadLength` units: a unit of the lead stands for none.
  */
-function runsAfterLead(reading: Reading, start: number, leadLength: number): Run[] {
-  const runs: Run[] = [];
+function runsAfterLead(reading: Reading, start: number, leadLength: number): Runs {
+  const runs: Runs = [];
   let position = 0;
-  for (const [length, source] of runsOf(reading)) {
+  const read = runsOf(reading);
+  for (let index = 0; index < read.length; index += 2) {
+    const length = read[index]!;
+    const source = read[index + 1]!;
     const skip = Math.max(0, Math.min(length, start - position));
     position += length;
     let count = length - skip;
@@ -2412,6 +2535,11 @@ function redactUrlUserinfoInText(text: string): string {
   // admission below would choose this very text; its two traced readings cost several times one pass, so
   // they are built only where a later pass read what an earlier one changed (Codex review on PR #1848).
   if (settled.changedPasses <= 1) return settled.text;
+  // The admission gives either the settled text or the word reading's settled text, so where the two are one
+  // text its traced readings are not built: a later pass that read a document as words left it as the word
+  // reading leaves it, and tracing a long stretch of changed words beside it cost two and a half times the
+  // releases (Codex review on PR #1848).
+  if (settled.text === settleWords(text)) return settled.text;
   // A reading admitted in one pass can change what a later pass reads, as a replaced span that took the
   // slash ending an authority lets the next spaced join read on (Codex review round 18 on PR #1848). So the
   // settled result is admitted as a whole, only where it keeps every unit the word reading alone keeps.

@@ -1330,7 +1330,8 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     const long = JSON.stringify({ note: "see https://user:secret@example.test/x", log: "word ".repeat(20_000) });
     const traced = urlCredentialsTestOnly.chooseSpacedReading(long).reading;
     expect(traced.text).not.toContain("secret");
-    expect(traced.runs!.length).toBeLessThan(8);
+    // Runs are flat: a length and a source for each.
+    expect(traced.runs!.length / 2).toBeLessThan(8);
   });
 
   it("keeps only the JSON span candidates the bounded walk can reach", () => {
@@ -1441,10 +1442,53 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     }
   });
 
+  it("admits a document's reading over a whole carried call where it keeps every unit the word reading keeps", () => {
+    // Under an invocation every admitted call is judged whole; here the document keeps a public "@team" that both
+    // releases removed, and the invocation's secret is not in the text.
+    const text = '{"a": "C:/My Files/@pkg","b":"@team"}\t';
+    expect(runWithUrlCredentialInvocation(["https://u:secret12@h/x"], () => redactUrlCredentialsInText(text))).toBe(text);
+  });
+
   it("reads a document again as a whole where a later pass read what an earlier pass changed", () => {
     // The admission is built only where more than one pass changed the text; both releases read this the same.
     const text = '{"""""":"@" {"":" ","":"@"}';
     expect(redactUrlCredentialsInText(text)).toBe('{"""""":[redacted]@" {"":" ","":[redacted]@"}');
+  });
+
+  it("carries a long document's verdict through its own redaction, and keeps a bounded number of verdicts per turn", () => {
+    // Codex review round 43 on PR #1848: the redacted document pushed the original's verdict out, and each was
+    // parsed twice. The token rule's spans lie inside strings, so the redacted text is a document too.
+    const members = "{},".repeat(22_000);
+    const spaced = `{"msg":"abc:def@x", "items":[${members}{}]}`;
+    expect(spaced.length).toBeGreaterThan(65_536);
+    expect(redactUrlCredentialsInText(spaced)).toBe(`{"msg":"abc:[redacted]@x", "items":[${members}{}]}`);
+    expect(redactUrlCredentialsInToken(`{"msg":"abc:def@x","items":[${members}{}]}`)).toBe(
+      `{"msg":"abc:[redacted]@x","items":[${members}{}]}`,
+    );
+    // More long documents in one turn than the verdicts kept: each is still judged on its own.
+    for (let index = 0; index < 12; index += 1) {
+      const document = `{"n${index}":"u:p@h", "items":[${members}{}]}`;
+      expect(redactUrlCredentialsInToken(document)).toBe(`{"n${index}":"u:[redacted]@h", "items":[${members}{}]}`);
+    }
+  });
+
+  it("collects the words of a long changed stretch in folded parts, traced or not", () => {
+    // Codex review round 43 on PR #1848: hundreds of thousands of short parts held to the end doubled the peak.
+    expect(redactUrlCredentialsInText("ab:y@h ".repeat(600))).toBe("ab:[redacted]@h ".repeat(600));
+    const document = JSON.stringify(["ab:y@h ".repeat(600)]);
+    const chosen = urlCredentialsTestOnly.chooseSpacedReading(document);
+    expect(chosen).toMatchObject({ admitted: false });
+    expect(chosen.reading.text).toBe(JSON.stringify(["ab:[redacted]@h ".repeat(600)]));
+    expect(redactUrlCredentialsInText(document)).toBe(chosen.reading.text);
+  });
+
+  it("skips the whole-text admission where the settled text is the word reading's own", () => {
+    // A later pass read the document as words and left it as the word reading leaves it (Codex review round 43
+    // on PR #1848); both releases give the same text.
+    const text = `{"x":"@a" {"k":"@usr", "other":1} ${"ab:y@h ".repeat(3)}`;
+    expect(redactUrlCredentialsInText(text)).toBe(
+      `{"x":[redacted]@a" {"k":[redacted]@usr", "other":1} ${"ab:[redacted]@h ".repeat(3)}`,
+    );
   });
 
   it("parses a long spaced document once per call and keeps a long string's unchanged words together", () => {
