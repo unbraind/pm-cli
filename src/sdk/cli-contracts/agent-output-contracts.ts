@@ -102,12 +102,30 @@ export interface PmDiagnosticOutputReceipt {
   omitted_fields_overflow_count?: number;
 }
 
-/** JSON diagnostic after binding it to a declared output contract. */
+/**
+ * A details receipt as the compact renderings keep it: its reason, shortened
+ * to at most 32 bytes of JSON text, and its byte limit when it named one. Any
+ * path it named is dropped, so its size stays bounded (pm-u13ml7).
+ */
+export interface PmCompactDetailsOmission {
+  /** The receipt's reason, shortened to at most 32 bytes of JSON text. */
+  reason: string;
+  /** The receipt's byte ceiling, when it named one. */
+  byte_limit?: number;
+}
+
+/**
+ * JSON diagnostic after binding it to a declared output contract. A details
+ * receipt comes back as written or in its compact form, so a caller narrows
+ * before reading a path from it.
+ */
 export type PmProjectedDiagnostic<TDiagnostic extends object> =
-  Partial<TDiagnostic> &
+  Partial<Omit<TDiagnostic, "details_omitted">> &
     Pick<TDiagnostic, Extract<keyof TDiagnostic, "code" | "required">> & {
       diagnostic_output?: PmDiagnosticOutputReceipt;
-    };
+    } & ("details_omitted" extends keyof TDiagnostic
+      ? { details_omitted?: TDiagnostic["details_omitted"] | PmCompactDetailsOmission }
+      : unknown);
 
 /** Describes one command's default agent-output budget and degradation policy. */
 export interface PmCommandOutputBudgetContract {

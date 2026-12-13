@@ -683,6 +683,7 @@ export type {
   PmDiagnosticOutputReceipt,
   PmOutputBudgetClass,
   PmOutputDegradationStep,
+  PmCompactDetailsOmission,
   PmProjectedDiagnostic,
   PmProjectedTextDiagnostic,
   PmUpdateActionFields,

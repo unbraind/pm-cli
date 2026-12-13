@@ -276,6 +276,7 @@ export {
   type PmDiagnosticOutputReceipt,
   type PmOutputBudgetClass,
   type PmOutputDegradationStep,
+  type PmCompactDetailsOmission,
   type PmProjectedDiagnostic,
   type PmProjectedTextDiagnostic,
   PM_GENERIC_REFUSAL_GUIDANCE,

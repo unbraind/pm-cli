@@ -123,3 +123,23 @@ void text;
 void textReceipt;
 void declaredCount;
 void invalidClass;
+
+// A projection returns a details receipt as written or in its compact form, which drops the path, so a
+// caller narrows before reading one (Codex review on PR #1848).
+const projectedReceipt = projectPmDiagnosticOutput({
+  code: "probe",
+  required: "Retry.",
+  detail: "x".repeat(9000),
+  details_omitted: { reason: "unsupported_value", path: "$.example", byte_limit: 4096 },
+});
+// @ts-expect-error a compact receipt may have dropped its path
+void projectedReceipt.details_omitted?.path.toUpperCase();
+const projectedOmission = projectedReceipt.details_omitted;
+if (projectedOmission !== undefined) {
+  const omissionReason: string = projectedOmission.reason;
+  void omissionReason;
+  if ("path" in projectedOmission) {
+    const omissionPath: string = projectedOmission.path;
+    void omissionPath;
+  }
+}

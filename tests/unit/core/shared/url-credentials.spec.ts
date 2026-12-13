@@ -1314,6 +1314,19 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     expect(redacted.startsWith("plain words here. plain words here. ")).toBe(true);
   });
 
+  it("builds no traced reading for a spaced document the token rule leaves whole", () => {
+    // Codex review on PR #1848: an unchanged 1 MiB document cost 120 MiB and 0.4 s when the three alternative
+    // readings were built anyway, though none can keep more than a word reading that keeps every unit.
+    const unchanged = JSON.stringify({ log: "x".repeat(4096), note: "see @scope/pkg" });
+    expect(urlCredentialsTestOnly.chooseSpacedReading(unchanged)).toEqual({ reading: { text: unchanged }, admitted: false });
+    expect(redactUrlCredentialsInText(unchanged)).toBe(unchanged);
+    // A document the word reading changes still weighs the other readings, each with its origins.
+    const changed = JSON.stringify({ note: "see https://user:secret@example.test/x" });
+    const chosen = urlCredentialsTestOnly.chooseSpacedReading(changed);
+    expect(chosen.reading.text).not.toContain("secret");
+    expect(chosen.reading.origins).toBeDefined();
+  });
+
   it("stays linear over many strings and falls back when a document cannot be parsed", () => {
     const many = `[${Array.from({ length: 20_000 }, (_unused, index) => `"n${index} @scope/pkg ${String.raw`\n`} https://u:fake@h"`).join(",")}]`;
     const started = performance.now();

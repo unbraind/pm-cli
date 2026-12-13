@@ -1752,7 +1752,10 @@ or `folder` are constants it keeps, under these two codes only
 for example beside a very long `--definition`; the SDK error keeps them
 ([Expected CLI Errors](#expected-cli-errors)). Its shortest rendering keeps
 the code, a `required` cut to 160 characters, the first next step and that
-receipt as `{ reason, byte_limit }`. Releases up to 2026.12.12 raised
+receipt as `{ reason, byte_limit }`. `projectPmDiagnosticOutput` types the
+receipt as written or as that compact `PmCompactDetailsOmission` (reason
+shortened to 32 bytes of JSON, `byte_limit` optional, no `path`), so a caller
+narrows with `"path" in receipt` before reading a path. Releases up to 2026.12.12 raised
 both refusals without a code of their own: the SDK error had no `code`, and
 the CLI derived its code from the message (for example
 `invalid_argument_value`, `command_failed` or `lock_conflict`), with no

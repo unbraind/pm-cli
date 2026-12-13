@@ -1820,6 +1820,10 @@ function redactPlainWords(text: string): string {
  * used byte for byte.
  */
 function chooseSpacedReading(document: string): { reading: Reading; admitted: boolean } {
+  // A word reading that keeps the whole document leaves no unit for another reading to keep more of, so
+  // the traced readings are never built for it: one untraced token pass, as 2026.12.11 made (Codex review
+  // on PR #1848 measured 120 MiB and 0.4 s for an unchanged 1 MiB document without this).
+  if (redactPlainWords(document) === document) return { reading: { text: document }, admitted: false };
   const words = readPlainWords(document);
   const wordsKept = keptUnits(words, document.length);
   let best = words;
@@ -2094,5 +2098,5 @@ function readStep(text: string, readDocuments: boolean): Reading {
   return composeReadings(joined, readWords(joined.text, readDocuments));
 }
 
-/** Test-only access to the position-keeping escape neutralization (GH-1774). */
-export const urlCredentialsTestOnly = { neutralizeEscapedQuotes };
+/** Test-only access to the position-keeping escape neutralization (GH-1774) and the spaced-document reading choice. */
+export const urlCredentialsTestOnly = { neutralizeEscapedQuotes, chooseSpacedReading };
