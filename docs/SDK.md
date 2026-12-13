@@ -1755,7 +1755,8 @@ the code, a `required` cut to 160 characters, the first next step and that
 receipt as `{ reason, byte_limit }`. `projectPmDiagnosticOutput` types the
 receipt as written or as that compact `PmCompactDetailsOmission` (reason
 shortened to 32 bytes of JSON, `byte_limit` optional, no `path`), so a caller
-narrows with `"path" in receipt` before reading a path. Releases up to 2026.12.12 raised
+narrows with `"path" in receipt` before reading a path, a diagnostic typed as a
+dictionary included. Releases up to 2026.12.12 raised
 both refusals without a code of their own: the SDK error had no `code`, and
 the CLI derived its code from the message (for example
 `invalid_argument_value`, `command_failed` or `lock_conflict`), with no

@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[5]: adversarial,assurance,redaction,secret-guard,security
 created_at: "2026-11-12T14:41:22.089Z"
-updated_at: "2026-12-13T03:37:39.832Z"
+updated_at: "2026-12-13T13:27:00.663Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "A declared adversarial corpus with a measured escape rate exists for credential_key_assignment and URL-userinfo redaction; Escaped JSON literals are judged for entropy on their decoded original value; Env-style lines with an all-caps key detect unquoted credentials holding ? : or | without re-flagging code"
@@ -25,7 +25,7 @@ dependencies[9]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1773,related,"2026-11-23T21:45:32.032Z","harness:claude-code","cli:update:dep",detected
   pm-gh1775,related,"2026-11-23T21:45:32.032Z","harness:claude-code","cli:update:dep",detected
   pm-gh1847,related,"2026-12-11T23:21:07.469Z","harness:claude-code","cli:update:dep",detected
-comments[15]:
+comments[16]:
   - created_at: "2026-11-17T00:41:32.325Z"
     author: "harness:claude-code"
     text: "Residuals for the adversarial corpus, from the pm-ycgb5g and pm-3fbj1f review loop (Codex rounds 1 to 3, 2026-11-17). (1) password_assignment follows references nested one level in an unquoted value. A literal default nested three or more levels deep (password=${A:-${B:-${C:-<literal>}}}), or a literal after such a reference, is missed in the flat and quoted-key spellings, while quoted values and elements follow any depth through expandRuntimeReferences. Closing it needs a code tokenizer in place of the declared regex value grammar. (2) An unquoted password value may hold at most four whitespace-free quoted pieces; a literal spread over more pieces is missed. That bound keeps each structured scan to a few later keys. (3) A bare $VAR is still read as literal text by password_assignment and as a reference by credential_key_assignment; pm-hw00c2 owns aligning the two.\n"
@@ -73,4 +73,7 @@ comments[15]:
   - created_at: "2026-12-13T03:37:39.832Z"
     author: "harness:claude-code"
     text: "Codex review round 33 on PR #1848, recorded under that PR's stopping rule and not fixed there: inside JSON, a drive or UNC path with a doubled internal backslash and a JSON-escaped at sign, such as the JSON string of C:\\work\\\\logo@2x.png with the at sign written as \\u0040, is still redacted and registered. The doubled backslash opens another authority in the decoded path. The PR head removes less than 2026.12.12 (the drive and first folder survive), and both withhold the retry. Outside JSON the branch keeps both paths. Fix direction: inside an established drive or UNC path, treat repeated backslash separators as path separators, and keep the URL and slash-opened authority cases."
+  - created_at: "2026-12-13T13:27:00.663Z"
+    author: "harness:claude-code"
+    text: "CodeRabbit's full review of PR #1848 (head b23fc58ae) found the doubled-backslash class from round 33 with a literal at sign as well: in a compact JSON array holding the decoded path C:\\work\\\\logo@2x.png, the drive check rules out whole-token userinfo, but the internal backslash run still opens an authority at logo. That part is rewritten and registered, so the invocation is marked as carrying credentials and the value-list retry arguments in src/cli/error-guidance.ts are withheld. The PR head keeps the C:\\work\\\\ prefix where 2026.12.12 gave C:\\[redacted]@2x.png, so it stays here under that PR's stopping rule. Fix direction from the review: open no authority at a backslash-only run inside a classified drive path; keep slash-opened authorities and the separate scans for real URL schemes.\n"
 body: ""

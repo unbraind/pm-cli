@@ -3766,6 +3766,15 @@
       ],
       "package_version": "2026.12.12",
       "reason": "PR #1848 Codex review: PmProjectedDiagnostic is a homomorphic mapped type again, as Partial was, so unions, index signatures and constrained generics keep every field; only the details_omitted value is widened to the receipt as written or PmCompactDetailsOmission."
+    },
+    {
+      "changes": [
+        "signature ./sdk:PmProjectedDiagnostic",
+        "signature ./sdk/contracts:PmProjectedDiagnostic",
+        "signature ./sdk/runtime:PmProjectedDiagnostic"
+      ],
+      "package_version": "2026.12.12",
+      "reason": "PmProjectedDiagnostic widens details_omitted for dictionary-typed diagnostics too, so their callers narrow before reading a compact receipt's dropped path (Greptile review on PR #1848)"
     }
   ],
   "entrypoints": {
@@ -17036,7 +17045,7 @@
           "classification": "contract_data",
           "kind": "type",
           "name": "PmProjectedDiagnostic",
-          "signature": "export type PmProjectedDiagnostic<TDiagnostic extends object> = { [Key in keyof TDiagnostic]?: Key extends \"details_omitted\" ? TDiagnostic[Key] | PmCompactDetailsOmission : TDiagnostic[Key]; } & Pick<TDiagnostic, Extract<keyof TDiagnostic, \"code\" | \"required\">> & { diagnostic_output?: PmDiagnosticOutputReceipt; };"
+          "signature": "export type PmProjectedDiagnostic<TDiagnostic extends object> = { [Key in keyof TDiagnostic]?: Key extends \"details_omitted\" ? TDiagnostic[Key] | PmCompactDetailsOmission : TDiagnostic[Key]; } & Pick<TDiagnostic, Extract<keyof TDiagnostic, \"code\" | \"required\">> & { diagnostic_output?: PmDiagnosticOutputReceipt; } & (string extends keyof TDiagnostic ? { details_omitted?: TDiagnostic[keyof TDiagnostic & string] | PmCompactDetailsOmission; } : unknown);"
         },
         {
           "classification": "contract_data",
@@ -28598,7 +28607,7 @@
           "classification": "contract_data",
           "kind": "type",
           "name": "PmProjectedDiagnostic",
-          "signature": "export type PmProjectedDiagnostic<TDiagnostic extends object> = { [Key in keyof TDiagnostic]?: Key extends \"details_omitted\" ? TDiagnostic[Key] | PmCompactDetailsOmission : TDiagnostic[Key]; } & Pick<TDiagnostic, Extract<keyof TDiagnostic, \"code\" | \"required\">> & { diagnostic_output?: PmDiagnosticOutputReceipt; };"
+          "signature": "export type PmProjectedDiagnostic<TDiagnostic extends object> = { [Key in keyof TDiagnostic]?: Key extends \"details_omitted\" ? TDiagnostic[Key] | PmCompactDetailsOmission : TDiagnostic[Key]; } & Pick<TDiagnostic, Extract<keyof TDiagnostic, \"code\" | \"required\">> & { diagnostic_output?: PmDiagnosticOutputReceipt; } & (string extends keyof TDiagnostic ? { details_omitted?: TDiagnostic[keyof TDiagnostic & string] | PmCompactDetailsOmission; } : unknown);"
         },
         {
           "classification": "contract_data",
@@ -39476,7 +39485,7 @@
           "classification": "contract_data",
           "kind": "type",
           "name": "PmProjectedDiagnostic",
-          "signature": "export type PmProjectedDiagnostic<TDiagnostic extends object> = { [Key in keyof TDiagnostic]?: Key extends \"details_omitted\" ? TDiagnostic[Key] | PmCompactDetailsOmission : TDiagnostic[Key]; } & Pick<TDiagnostic, Extract<keyof TDiagnostic, \"code\" | \"required\">> & { diagnostic_output?: PmDiagnosticOutputReceipt; };"
+          "signature": "export type PmProjectedDiagnostic<TDiagnostic extends object> = { [Key in keyof TDiagnostic]?: Key extends \"details_omitted\" ? TDiagnostic[Key] | PmCompactDetailsOmission : TDiagnostic[Key]; } & Pick<TDiagnostic, Extract<keyof TDiagnostic, \"code\" | \"required\">> & { diagnostic_output?: PmDiagnosticOutputReceipt; } & (string extends keyof TDiagnostic ? { details_omitted?: TDiagnostic[keyof TDiagnostic & string] | PmCompactDetailsOmission; } : unknown);"
         },
         {
           "classification": "contract_data",

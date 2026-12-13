@@ -125,7 +125,10 @@ export type PmProjectedDiagnostic<TDiagnostic extends object> = {
   [Key in keyof TDiagnostic]?: Key extends "details_omitted" ? TDiagnostic[Key] | PmCompactDetailsOmission : TDiagnostic[Key];
 } & Pick<TDiagnostic, Extract<keyof TDiagnostic, "code" | "required">> & {
   diagnostic_output?: PmDiagnosticOutputReceipt;
-};
+} & (string extends keyof TDiagnostic
+    ? // A dictionary's keys are all `string`, so its receipt is named here to be widened too (Greptile review on PR #1848).
+      { details_omitted?: TDiagnostic[keyof TDiagnostic & string] | PmCompactDetailsOmission }
+    : unknown);
 
 /** Describes one command's default agent-output budget and degradation policy. */
 export interface PmCommandOutputBudgetContract {

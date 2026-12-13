@@ -1324,7 +1324,54 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     const changed = JSON.stringify({ note: "see https://user:secret@example.test/x" });
     const chosen = urlCredentialsTestOnly.chooseSpacedReading(changed);
     expect(chosen.reading.text).not.toContain("secret");
-    expect(chosen.reading.origins).toBeDefined();
+    expect(chosen.reading.runs).toBeDefined();
+    // A reading traces unchanged text as runs, not one origin per unit (CodeRabbit on PR #1848: 1.4 GiB for an
+    // 8 MiB text), so a long unchanged member costs one run.
+    const long = JSON.stringify({ note: "see https://user:secret@example.test/x", log: "word ".repeat(20_000) });
+    const traced = urlCredentialsTestOnly.chooseSpacedReading(long).reading;
+    expect(traced.text).not.toContain("secret");
+    expect(traced.runs!.length).toBeLessThan(8);
+  });
+
+  it("keeps only the JSON span candidates the bounded walk can reach", () => {
+    // CodeRabbit on PR #1848: a pair per bracket span held 181 MiB for two million `[x]` pairs, though none of them
+    // is a spaced document and the walk asks about at most sixteen. An ineligible span is never kept.
+    const pairs = `a@b ${"[x]".repeat(100_000)}`;
+    expect(urlCredentialsTestOnly.reachableSpans(pairs, urlCredentialsTestOnly.spacedWordDocumentTest(pairs))).toEqual([]);
+    // With every span eligible, a span behind sixteen outermost spans, or inside sixteen enclosing ones, is never
+    // reached, so only the reachable ones are kept, outermost first.
+    const siblings = urlCredentialsTestOnly.reachableSpans("[x]".repeat(100_000), () => true);
+    expect(siblings).toEqual(Array.from({ length: 16 }, (_unused, index) => [index * 3, index * 3 + 3]));
+    const nested = urlCredentialsTestOnly.reachableSpans(`${"[".repeat(100_000)}${"]".repeat(100_000)}`, () => true);
+    expect(nested).toEqual(Array.from({ length: 16 }, (_unused, index) => [index, 200_000 - index]));
+    // A span is kept while the enclosing spans and earlier outermost ones it needs asked about first stay under the
+    // bound, so sixteen outermost spans keep fifteen children: the walk itself stops after sixteen questions.
+    const pairs16 = urlCredentialsTestOnly.reachableSpans("[[x]] ".repeat(20), () => true);
+    expect(pairs16).toHaveLength(31);
+    runWithUrlCredentialInvocation(["https://u:secret12@h/x"], () => {
+      expect(redactUrlCredentialsInText(`${"[[x]] ".repeat(20)}secret12`)).toBe(`${"[[x]] ".repeat(20)}[redacted]`);
+    });
+    // A blank anywhere in a span is found however the spans are asked about.
+    const spaced = '[ "a"] x [1] {"b": 2}';
+    expect(urlCredentialsTestOnly.reachableSpans(spaced, urlCredentialsTestOnly.spacedWordDocumentTest(spaced))).toEqual([
+      [0, 6],
+      [13, 21],
+    ]);
+  });
+
+  it("recovers a wholly exempted match when escape widening adds as many units as the exemption cleared", () => {
+    // CodeRabbit on PR #1848: the recovery scan was skipped when the covered count was unchanged, and widening the
+    // three partly covered escapes adds the six units the exemption cleared from the punctuation-only match.
+    const text = String.raw`{"a":[[[]]],"b":"\u0040zz\u0040zz\u0040zz"}`;
+    runWithUrlCredentialInvocation(["https://u:[[[]]]@h/x", "https://v:0040zz@h/x"], () => {
+      expect(urlCredentialsTestOnly.removeCurrentFragments(text)).toBe('{"a":[redacted],"b":"[redacted]"}');
+    });
+    // Outside an invocation nothing is registered, so the pass changes nothing.
+    expect(urlCredentialsTestOnly.removeCurrentFragments(text)).toBe(text);
+    // A span inside a document already found is not asked about again, and the document keeps its structure.
+    runWithUrlCredentialInvocation(["https://u:secret12@h/x"], () => {
+      expect(redactUrlCredentialsInText('x {"a":[1,2],"s":"secret12"}')).toBe('x {"a":[1,2],"s":"[redacted]"}');
+    });
   });
 
   it("stays linear over many strings and falls back when a document cannot be parsed", () => {

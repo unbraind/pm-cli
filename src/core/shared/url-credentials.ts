@@ -1044,13 +1044,6 @@ function forEachRegisteredMatch(lowered: string, invocation: InvocationCredentia
   for (const [length, spellings] of invocation.shortSpellings) forEachShortSpelling(lowered, length, spellings, visit);
 }
 
-/** How many units the mask covers. */
-function coveredCount(covered: Uint8Array): number {
-  let count = 0;
-  for (const unit of covered) count += unit;
-  return count;
-}
-
 /**
  * Cover again each match that keeping a document's structure, and its own
  * placeholders, left with no unit removed. A secret spelled only in a
@@ -1077,36 +1070,69 @@ function coverWhollyKeptMatches(lowered: string, invocation: InvocationCredentia
 /** The most candidate spans a JSON reader is asked about per text, which keeps the cost linear. */
 const JSON_SPAN_ATTEMPTS = 16;
 
-/** What {@link bracketedSpans} has read so far. */
-interface BracketScan {
-  readonly spans: Array<[number, number]>;
-  readonly open: number[];
+/**
+ * The bracketed spans of the text that pass `eligible` and that the walk in
+ * {@link jsonDocumentSpans} can reach, each `[start, end)`, found in one pass
+ * that skips brackets inside JSON strings. The walk asks about spans
+ * outermost first and at most {@link JSON_SPAN_ATTEMPTS} times, and it asks
+ * about every eligible span around a span, and every outermost eligible span
+ * before it, first. So a span with that many of them is never reached and is
+ * not kept, an ineligible span is never kept, and what is kept stays bounded
+ * however many brackets the text holds (CodeRabbit on PR #1848: a pair per
+ * bracket span held 181 MiB for two million of them).
+ */
+function reachableSpans(text: string, eligible: (begin: number, end: number) => boolean): Array<[number, number]> {
+  const scan: SpanScan = { openBegins: [], openOutermost: [], kept: [], outermost: 0, inString: false, eligible };
+  for (let index = 0; index < text.length; index += 1) index = scanSpanUnit(text, index, scan);
+  return scan.kept.flatMap((root) => root.spans.map(([start, end]): [number, number] => [start, end])).sort((left, right) => left[0] - right[0]);
+}
+
+/** What {@link reachableSpans} has read so far. */
+interface SpanScan {
+  /** Each open bracket's index, and how many outermost eligible spans had closed before it opened. */
+  readonly openBegins: number[];
+  readonly openOutermost: number[];
+  /**
+   * The closed outermost eligible spans with kept spans in them, each kept
+   * span with how many more enclosing spans it can take before the walk
+   * cannot reach it.
+   */
+  readonly kept: Array<{ begin: number; spans: Array<[begin: number, end: number, slack: number]> }>;
+  /** How many outermost eligible spans have closed. */
+  outermost: number;
   inString: boolean;
+  readonly eligible: (begin: number, end: number) => boolean;
 }
 
 /** Read the unit at `index` into the scan; returns the index of the last unit read (an escape takes two). */
-function scanBracketUnit(text: string, index: number, scan: BracketScan): number {
+function scanSpanUnit(text: string, index: number, scan: SpanScan): number {
   const char = text[index];
   if (scan.inString) {
     if (char === "\\") return index + 1;
     scan.inString = char !== '"';
   } else if (char === '"') {
-    scan.inString = scan.open.length > 0;
+    scan.inString = scan.openBegins.length > 0;
   } else if (char === "{" || char === "[") {
-    scan.open.push(index);
-  } else if (char === "}" || char === "]") {
-    const begin = scan.open.pop();
-    if (begin !== undefined) scan.spans.push([begin, index + 1]);
+    scan.openBegins.push(index);
+    scan.openOutermost.push(scan.outermost);
+  } else if ((char === "}" || char === "]") && scan.openBegins.length > 0) {
+    closeSpan(scan, scan.openBegins.pop()!, index + 1, scan.openOutermost.pop()!);
   }
   return index;
 }
 
-/** Bracketed spans of the text, each `[start, end)`, found in one pass that skips brackets inside JSON strings. */
-function bracketedSpans(text: string): Array<[number, number]> {
-  const scan: BracketScan = { spans: [], open: [], inString: false };
-  let index = 0;
-  while (index < text.length) index = scanBracketUnit(text, index, scan) + 1;
-  return scan.spans;
+/** Record the span `[begin, end)` that just closed, `before` outermost eligible spans having closed before it opened. */
+function closeSpan(scan: SpanScan, begin: number, end: number, before: number): void {
+  if (!scan.eligible(begin, end)) return;
+  // Every outermost span that closed since this one opened is inside it.
+  scan.outermost = before + 1;
+  const spans: Array<[number, number, number]> = before < JSON_SPAN_ATTEMPTS ? [[begin, end, JSON_SPAN_ATTEMPTS - 1 - before]] : [];
+  let inner = scan.kept.length;
+  while (inner > 0 && scan.kept[inner - 1]!.begin >= begin) inner -= 1;
+  for (const root of scan.kept.splice(inner)) {
+    for (const [start, stop, slack] of root.spans) if (slack > 0) spans.push([start, stop, slack - 1]);
+  }
+  if (spans.length > 0) scan.kept.push({ begin, spans });
 }
 
 /**
@@ -1127,7 +1153,7 @@ function jsonDocumentSpans(text: string, eligible: (begin: number, end: number) 
   if (eligible(0, text.length) && isJsonValue(text)) return [[0, text.length]];
   // Each opening bracket starts at most one span, so ordering by start puts an outer span before those inside it.
   // Only eligible spans spend the bounded parse attempts (Codex review round 14 on PR #1848).
-  const candidates = bracketedSpans(text).filter(([begin, end]) => eligible(begin, end)).sort((left, right) => left[0] - right[0]);
+  const candidates = reachableSpans(text, eligible);
   const documents: Array<[number, number]> = [];
   let attempts = 0;
   for (const [begin, end] of candidates) {
@@ -1149,8 +1175,10 @@ function jsonDocumentSpans(text: string, eligible: (begin: number, end: number) 
  * (Codex review rounds 10 and 11 on PR #1848). A JSON reader decides what a
  * document is, so other text, a Windows path included, is matched as before.
  */
-function keepJsonStructure(text: string, covered: Uint8Array): void {
-  for (const [begin, end] of jsonDocumentSpans(text)) keepDocumentStructure(text, covered, begin, end);
+function keepJsonStructure(text: string, covered: Uint8Array): boolean {
+  let cleared = false;
+  for (const [begin, end] of jsonDocumentSpans(text)) cleared = keepDocumentStructure(text, covered, begin, end) || cleared;
+  return cleared;
 }
 
 /** The punctuation of a JSON document outside its strings: what separates its members. */
@@ -1159,21 +1187,25 @@ const JSON_PUNCTUATION = ",:{}[]";
 /**
  * {@link keepJsonStructure} for the one document at `[begin, end)`: its quotes
  * and punctuation are kept, while a number, literal or string content that
- * repeats a secret is still removed.
+ * repeats a secret is still removed. Whether it uncovered a covered unit is
+ * returned.
  */
-function keepDocumentStructure(text: string, covered: Uint8Array, begin: number, end: number): void {
+function keepDocumentStructure(text: string, covered: Uint8Array, begin: number, end: number): boolean {
   let inside = false;
+  let cleared = false;
   for (let index = begin; index < end; ) {
     const char = text.charAt(index);
     const width = inside && char === "\\" ? escapeWidth(text, index) : 1;
     if (char === '"' || (!inside && JSON_PUNCTUATION.includes(char))) {
       if (char === '"') inside = !inside;
+      cleared ||= covered[index] === 1;
       covered[index] = 0;
     } else if (width > 1 && covered.subarray(index, index + width).includes(1)) {
       covered.fill(1, index, index + width);
     }
     index += width;
   }
+  return cleared;
 }
 
 /**
@@ -1210,14 +1242,17 @@ function removeRegisteredFragments(text: string, invocation: InvocationCredentia
   return result;
 }
 
-/** {@link removeRegisteredFragments} with its origins. */
+/** {@link removeRegisteredFragments} with its runs. */
 function readRegisteredFragments(text: string, invocation: InvocationCredentials): Reading {
   const covered = registeredFragmentCover(text, invocation);
   if (covered === undefined) return { text };
   const builder = new ReadingBuilder();
-  for (let index = 0; index < text.length; index += 1) {
-    if (!covered[index]) builder.keep(text, index, index + 1);
-    else if (index === 0 || !covered[index - 1]) builder.placeholder();
+  for (let index = 0; index < text.length; ) {
+    let end = index + 1;
+    while (end < text.length && covered[end] === covered[index]) end += 1;
+    if (covered[index]) builder.placeholder();
+    else builder.keep(text, index, end);
+    index = end;
   }
   return builder.build();
 }
@@ -1232,15 +1267,16 @@ function registeredFragmentCover(text: string, invocation: InvocationCredentials
     found = true;
   });
   if (!found) return undefined;
-  const coveredBeforeExemptions = coveredCount(covered);
-  keepJsonStructure(text, covered);
+  let cleared = keepJsonStructure(text, covered);
   const placeholders = new Uint8Array(text.length);
   for (let at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER); at >= 0; at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER, at + 1)) {
     placeholders.fill(1, at, at + URL_CREDENTIAL_PLACEHOLDER.length);
+    cleared ||= covered.subarray(at, at + URL_CREDENTIAL_PLACEHOLDER.length).includes(1);
     covered.fill(0, at, at + URL_CREDENTIAL_PLACEHOLDER.length);
   }
-  // Only an exemption can leave a match whole, so a text it did not change needs no second scan.
-  if (coveredCount(covered) !== coveredBeforeExemptions) coverWhollyKeptMatches(lowered, invocation, covered, placeholders);
+  // Only an exemption that uncovered a covered unit can leave a match whole, so without one no second scan
+  // is needed. Escape widening only adds units, so a count could hide a clearing (CodeRabbit on PR #1848).
+  if (cleared) coverWhollyKeptMatches(lowered, invocation, covered, placeholders);
   // A run never ends inside a surrogate pair: its lone half would be malformed text.
   for (let index = 1; index < text.length; index += 1) {
     if (covered[index] !== covered[index - 1] && isSurrogateHalf(text.charCodeAt(index - 1), true) && isSurrogateHalf(text.charCodeAt(index), false)) {
@@ -1655,7 +1691,7 @@ function redactSpacedUserinfo(text: string): string {
   return cursor === 0 ? text : `${result}${text.slice(cursor)}`;
 }
 
-/** {@link redactSpacedUserinfo} with its origins. */
+/** {@link redactSpacedUserinfo} with its runs. */
 function readSpacedUserinfo(text: string): Reading {
   const builder = new ReadingBuilder();
   let cursor = 0;
@@ -1840,58 +1876,71 @@ function chooseSpacedReading(document: string): { reading: Reading; admitted: bo
 }
 
 /**
- * What a reader makes of a text: the text it gives, and for each of that
- * text's units the read text's unit it is, or -1 for a placeholder's unit.
- * A reading that changed nothing carries no origins: each unit is its own.
+ * A stretch of a reading's units: `length` units that are the read text's
+ * units from `source` on, or placeholder units, which stand for none, where
+ * `source` is -1.
+ */
+type Run = [length: number, source: number];
+
+/**
+ * What a reader makes of a text: the text it gives, and its units as runs
+ * traced back to the read text. A reading that changed nothing carries no
+ * runs: each unit is its own. Runs keep the cost proportional to what a
+ * reading changed, not to the text's length: one origin per unit took about
+ * 1.4 GiB for an 8 MiB text (CodeRabbit on PR #1848).
  */
 interface Reading {
   readonly text: string;
-  readonly origins?: readonly number[];
+  readonly runs?: readonly Run[];
 }
 
-/** A reading's origins, each unit its own where it changed nothing. */
-function originsOf(reading: Reading): readonly number[] {
-  return reading.origins ?? Array.from({ length: reading.text.length }, (_, index) => index);
+/** A reading's runs, its whole text one run of its own units where it changed nothing. */
+function runsOf(reading: Reading): readonly Run[] {
+  return reading.runs ?? (reading.text.length === 0 ? [] : [[reading.text.length, 0]]);
 }
 
-/** Collects a reading's text and origins, part by part, in order. */
+/** Append a run, joined to the last one where it continues it. */
+function appendRun(runs: Run[], length: number, source: number): void {
+  if (length === 0) return;
+  const last = runs.at(-1);
+  if (last !== undefined && (source < 0 ? last[1] < 0 : last[1] >= 0 && last[1] + last[0] === source)) last[0] += length;
+  else runs.push([length, source < 0 ? -1 : source]);
+}
+
+/** Collects a reading's text and runs, part by part, in order. */
 class ReadingBuilder {
   private text = "";
-  private readonly origins: number[] = [];
+  private readonly runs: Run[] = [];
 
   /** Keep the units `from` to `to` of the read text as written. */
   keep(source: string, from: number, to: number): void {
     this.text += source.slice(from, to);
-    for (let index = from; index < to; index += 1) this.origins.push(index);
+    appendRun(this.runs, to - from, from);
   }
 
   /** Append a reading of the read text's units from `offset` on. */
   add(reading: Reading, offset: number): void {
     this.text += reading.text;
-    if (reading.origins === undefined) {
-      for (let index = 0; index < reading.text.length; index += 1) this.origins.push(index + offset);
-      return;
-    }
-    for (const origin of reading.origins) this.origins.push(origin < 0 ? -1 : origin + offset);
+    for (const [length, source] of runsOf(reading)) appendRun(this.runs, length, source < 0 ? -1 : source + offset);
   }
 
   /** Append a placeholder, which stands for no unit of the read text. */
   placeholder(): void {
     this.text += URL_CREDENTIAL_PLACEHOLDER;
-    for (let index = 0; index < URL_CREDENTIAL_PLACEHOLDER.length; index += 1) this.origins.push(-1);
+    appendRun(this.runs, URL_CREDENTIAL_PLACEHOLDER.length, -1);
   }
 
   /** The reading collected so far. */
   build(): Reading {
-    return { text: this.text, origins: this.origins };
+    return { text: this.text, runs: this.runs };
   }
 }
 
 /** Which of a read text's `length` units a reading keeps as written. */
 function keptUnits(reading: Reading, length: number): Uint8Array {
-  if (reading.origins === undefined) return new Uint8Array(length).fill(1);
+  if (reading.runs === undefined) return new Uint8Array(length).fill(1);
   const kept = new Uint8Array(length);
-  for (const origin of reading.origins) if (origin >= 0) kept[origin] = 1;
+  for (const [runLength, source] of reading.runs) if (source >= 0) kept.fill(1, source, source + runLength);
   return kept;
 }
 
@@ -1907,12 +1956,43 @@ function keepsAll(wider: Uint8Array, narrower: Uint8Array): boolean {
 
 /** A reading of a reading's text, with each unit traced back to the text the first reading read. */
 function composeReadings(first: Reading, second: Reading): Reading {
-  if (first.origins === undefined) return second;
-  const origins = first.origins;
-  return { text: second.text, origins: originsOf(second).map((origin) => (origin < 0 ? -1 : origins[origin]!)) };
+  if (first.runs === undefined) return second;
+  const firstRuns = first.runs;
+  // Where each of the first reading's runs starts in its text, for a binary search.
+  const starts: number[] = [];
+  let position = 0;
+  for (const [length] of firstRuns) {
+    starts.push(position);
+    position += length;
+  }
+  const runs: Run[] = [];
+  for (const [length, source] of runsOf(second)) {
+    if (source < 0) {
+      appendRun(runs, length, -1);
+      continue;
+    }
+    let low = 0;
+    let high = starts.length - 1;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if (starts[middle]! <= source) low = middle;
+      else high = middle - 1;
+    }
+    let at = source;
+    let remaining = length;
+    for (let index = low; remaining > 0; index += 1) {
+      const [runLength, runSource] = firstRuns[index]!;
+      const within = at - starts[index]!;
+      const take = Math.min(remaining, runLength - within);
+      appendRun(runs, take, runSource < 0 ? -1 : runSource + within);
+      at += take;
+      remaining -= take;
+    }
+  }
+  return { text: second.text, runs };
 }
 
-/** The token rule over one token ({@link redactUrlCredentialsInToken} gives the same text), with its origins. */
+/** The token rule over one token ({@link redactUrlCredentialsInToken} gives the same text), with its runs. */
 function readToken(token: string): Reading {
   return readWith(token, (current) => tokenSpans(current));
 }
@@ -1934,37 +2014,40 @@ function readWith(token: string, spansOf: (current: string) => readonly Credenti
     const spans = spansOf(current.text).map(({ start, end }): Span => [start, end]);
     const next = replaceSpans(current.text, spans);
     if (next === current.text) break;
-    // Each unit of the current text is the token's unit at that index, or -1 for a placeholder's unit.
-    current = { text: next, origins: replacedOrigins(originsOf(current), spans) };
+    // Each unit of the current text traces back to the token's unit, a placeholder's to none.
+    current = composeReadings(current, { text: next, runs: replacedRuns(current.text.length, spans) });
   }
   return current;
 }
 
-/** The origins of a text after {@link replaceSpans} replaced the spans, a placeholder's units marked -1. */
-function replacedOrigins(origins: readonly number[], spans: readonly Span[]): number[] {
-  const next: number[] = [];
+/** The runs of a text of `length` units after {@link replaceSpans} replaced the spans with placeholders. */
+function replacedRuns(length: number, spans: readonly Span[]): Run[] {
+  const runs: Run[] = [];
   let cursor = 0;
-  const keep = (from: number, to: number): void => {
-    for (let index = from; index < to; index += 1) next.push(origins[index]!);
-  };
   for (const [start, end] of spans) {
-    keep(cursor, start);
-    for (let index = 0; index < URL_CREDENTIAL_PLACEHOLDER.length; index += 1) next.push(-1);
+    appendRun(runs, start - cursor, cursor);
+    appendRun(runs, URL_CREDENTIAL_PLACEHOLDER.length, -1);
     cursor = end;
   }
-  keep(cursor, origins.length);
-  return next;
+  appendRun(runs, length - cursor, cursor);
+  return runs;
 }
 
-/** {@link redactPlainWords} with its origins. */
+/** {@link redactPlainWords} with its runs. */
 function readPlainWords(text: string): Reading {
   const builder = new ReadingBuilder();
   let cursor = 0;
+  let changed = false;
   for (const match of text.matchAll(/\S+/gu)) {
+    const read = readToken(match[0]);
+    // A word the rule left whole joins the kept stretch, so the builder grows only where a word changed.
+    if (read.runs === undefined) continue;
     builder.keep(text, cursor, match.index);
-    builder.add(readToken(match[0]), match.index);
+    builder.add(read, match.index);
     cursor = match.index + match[0].length;
+    changed = true;
   }
+  if (!changed) return { text };
   builder.keep(text, cursor, text.length);
   return builder.build();
 }
@@ -2005,27 +2088,79 @@ function readDocumentStrings(document: string, readWord: (lead: string, word: st
  */
 function readLedWord(lead: string, word: string): Reading {
   const read = readToken(`${lead}${word}`);
-  const fromWord = (start: number): Reading => ({
-    text: read.text.slice(start),
-    origins: originsOf(read).slice(start).map((origin) => (origin < lead.length ? -1 : origin - lead.length)),
-  });
+  const fromWord = (start: number): Reading => ({ text: read.text.slice(start), runs: runsAfterLead(read, start, lead.length) });
   if (read.text.startsWith(lead)) return fromWord(lead.length);
   if (read.text.endsWith(word)) return readToken(word);
   return fromWord(read.text.indexOf(URL_CREDENTIAL_PLACEHOLDER));
 }
 
 /**
+ * The runs of a reading's units from `start` on, traced to the word after a
+ * lead of `leadLength` units: a unit of the lead stands for none.
+ */
+function runsAfterLead(reading: Reading, start: number, leadLength: number): Run[] {
+  const runs: Run[] = [];
+  let position = 0;
+  for (const [length, source] of runsOf(reading)) {
+    const skip = Math.max(0, Math.min(length, start - position));
+    position += length;
+    let count = length - skip;
+    let from = source < 0 ? -1 : source + skip;
+    if (from >= 0 && from < leadLength) {
+      const inLead = Math.min(count, leadLength - from);
+      appendRun(runs, inLead, -1);
+      count -= inLead;
+      from += inLead;
+    }
+    appendRun(runs, count, from < 0 ? -1 : from - leadLength);
+  }
+  return runs;
+}
+
+/**
  * Which spans {@link readWords} reads as a document: a JSON object or array
  * that holds a blank, with a blank or the end of the text after it, and a
- * blank, the start of the text or an inline option's `=` before it. Blanks
- * are counted once, so each test takes constant time.
+ * blank, the start of the text or an inline option's `=` before it.
  */
 function spacedWordDocumentTest(text: string): (begin: number, end: number) => boolean {
-  const blanks = new Uint32Array(text.length + 1);
-  for (const blank of text.matchAll(/\s/gu)) blanks[blank.index + 1] = 1;
-  for (let index = 0; index < text.length; index += 1) blanks[index + 1]! += blanks[index]!;
+  const holdsBlank = blankWithin(text);
   return (begin, end) =>
-    (text[begin] === "{" || text[begin] === "[") && blanks[end]! > blanks[begin]! && /^\s?$/u.test(text.charAt(end)) && opensWord(text, begin);
+    (text[begin] === "{" || text[begin] === "[") && /^\s?$/u.test(text.charAt(end)) && opensWord(text, begin) && holdsBlank(begin, end);
+}
+
+/**
+ * Whether the text holds a blank in `[begin, end)`, for spans asked about in
+ * order of their end, as a bracket scan closes them: one forward walk finds
+ * the latest blank before each end, so each test takes constant time on
+ * average, where a count per unit held four bytes for each unit of the text
+ * (CodeRabbit on PR #1848). A span that ends before the last one asked about
+ * starts the walk again.
+ */
+function blankWithin(text: string): (begin: number, end: number) => boolean {
+  const blanks = /\s/gu;
+  // The latest blank before `walked`, and the first at or after it: -1 for none, -2 while not looked for.
+  let latest = -1;
+  let upcoming = -2;
+  let walked = 0;
+  return (begin, end) => {
+    if (end < walked) {
+      latest = -1;
+      upcoming = -2;
+      walked = 0;
+    }
+    for (;;) {
+      if (upcoming === -2) {
+        blanks.lastIndex = walked;
+        upcoming = blanks.exec(text)?.index ?? -1;
+      }
+      if (upcoming < 0 || upcoming >= end) break;
+      latest = upcoming;
+      walked = upcoming + 1;
+      upcoming = -2;
+    }
+    walked = Math.max(walked, end);
+    return latest >= begin;
+  };
 }
 
 /** Whether a word starts at `begin`, or an inline option's `=` (`--gate-evidence=`) ends right before it. */
@@ -2092,11 +2227,16 @@ function settleReading(text: string, readDocuments: boolean): Reading {
   return current;
 }
 
-/** One pass of the URL userinfo rules (spaced userinfo, then each word), with its origins. */
+/** One pass of the URL userinfo rules (spaced userinfo, then each word), with its runs. */
 function readStep(text: string, readDocuments: boolean): Reading {
   const joined = readSpacedUserinfo(text);
   return composeReadings(joined, readWords(joined.text, readDocuments));
 }
 
-/** Test-only access to the position-keeping escape neutralization (GH-1774) and the spaced-document reading choice. */
-export const urlCredentialsTestOnly = { neutralizeEscapedQuotes, chooseSpacedReading };
+/** One fragment-removal pass of the current invocation, as {@link redactUrlCredentialsInText} runs it between URL passes. */
+function removeCurrentFragments(text: string): string {
+  return removeRegisteredFragments(text, invocations.getStore() ?? NO_INVOCATION);
+}
+
+/** Test-only access to the position-keeping escape neutralization (GH-1774), the spaced-document reading choice, one fragment pass and the JSON span candidates. */
+export const urlCredentialsTestOnly = { neutralizeEscapedQuotes, chooseSpacedReading, removeCurrentFragments, reachableSpans, spacedWordDocumentTest };

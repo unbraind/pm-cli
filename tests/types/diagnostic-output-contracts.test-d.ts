@@ -158,3 +158,10 @@ function projectedReason<T extends { code: string; details_omitted: { reason: st
   return projectPmDiagnosticOutput(diagnostic).details_omitted?.reason;
 }
 void projectedReason;
+// A diagnostic typed as a dictionary has its receipt widened as well (Greptile review on PR #1848).
+const dictionaryProjection = projectPmDiagnosticOutput<Record<string, { reason: string; path: string }>>({
+  details_omitted: { reason: "byte_limit", path: "x".repeat(9000) },
+});
+// @ts-expect-error a compact receipt may have dropped its path
+void dictionaryProjection.details_omitted?.path.toUpperCase();
+void dictionaryProjection.details_omitted?.reason.toUpperCase();

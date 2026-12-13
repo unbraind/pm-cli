@@ -1,0 +1,21 @@
+id: pm-gh1856
+title: "GH-1856: pm-cli's changelog commands must surface pm-changelog's pinned-omission advisory once a release carries it, and pm-p1ohqh's release attribution needs a separate review"
+description: "Reported on GH-1856. pm-cli's changelog:pm and changelog:pm:check install the latest published pm-changelog. Up to 2026.12.13 it silently leaves out a selected close whose item pins an already-released version that lacks the entry: unbraind/pm-changelog#471, tracked here as pm-dqzodm, first seen with pm-p1ohqh and tag v2026.12.12. The upstream fix (pm-changelog PR #485, open on 2026-12-13) adds an advisory and keeps published sections stable. Once a pm-changelog release carries it, verify that both pm-cli consumers install that release and show the advisory for a real pinned omission. Separately, review pm-p1ohqh's release attribution: the published tracker shows it open and the tagged changelog has no entry for it, and the published 2026.12.12 section must stay intact when its delivery is recorded. pm-dqzodm's criteria already cover picking up the fixed release with a clean check; this item adds the advisory proof and the attribution review."
+type: Issue
+status: open
+priority: 2
+tags[5]: changelog,"gh:1856",pm-changelog,release,upstream
+created_at: "2026-12-13T13:53:26.597Z"
+updated_at: "2026-12-13T13:54:55.660Z"
+author: "harness:claude-code"
+estimated_minutes: 45
+acceptance_criteria: "changelog:pm and changelog:pm:check run the first pm-changelog release that carries the advisory from unbraind/pm-changelog#485; In a scratch worktree, a closed item pinned to an already-released version without an entry makes both commands report the advisory with the item id and pinned release; pm-p1ohqh's release attribution is decided and recorded without changing the published 2026.12.12 section, and the regenerated CHANGELOG.md keeps every link main has"
+parent: pm-u9d0
+risk: low
+confidence: high
+expected_result: "Once a pm-changelog release carries the advisory, changelog:pm and changelog:pm:check name every selected close they leave out, with its id and pinned release, and pm-p1ohqh's delivery is recorded without changing the published 2026.12.12 section"
+actual_result: With pm-changelog up to 2026.12.13 a selected close pinned to an already-released version without an entry is left out with no warning; the advisory is still unreleased (pm-changelog PR #485 open on 2026-12-13)
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-dqzodm,related,"2026-12-13T13:53:26.597Z","harness:claude-code","cli:create:dep",detected
+  pm-p1ohqh,related,"2026-12-13T13:53:26.597Z","harness:claude-code","cli:create:dep",detected
+body: ""
