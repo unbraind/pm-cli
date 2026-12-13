@@ -130,15 +130,22 @@ function urlRuleAlone(text: string): string {
  * Details a refusal carries: the field name, how many entries it names, as many of
  * the first of them as fit, and whether that is fewer. Each candidate is
  * measured as it would be sent, its own truncation flag included, so the
- * first entry too is kept only when it fits.
+ * first entry too is kept only when it fits. `entryOf` shapes an entry only
+ * once the sample could hold it.
  */
-function boundedDetails<Entry>(key: string, entries: readonly Entry[]): { field: string; total: number; sample: Entry[]; truncated: boolean } {
+function boundedDetails<Source, Entry>(
+  key: string,
+  entries: readonly Source[],
+  entryOf: (entry: Source) => Entry,
+): { field: string; total: number; sample: Entry[]; truncated: boolean } {
   // The field name is cut like a reason, so the details without a sample always fit.
   const field = sampledText(key);
   const shaped = (sample: Entry[]) => ({ field, total: entries.length, sample, truncated: sample.length < entries.length });
   let details = shaped([]);
+  // Only an entry the sample can hold is shaped: cutting a reason reads it with the URL rule, and a reason
+  // past the fifth was read for nothing (Codex review round 48 on PR #1848).
   for (const entry of entries.slice(0, MAX_REPORTED_ENTRIES)) {
-    const candidate = shaped([...details.sample, entry]);
+    const candidate = shaped([...details.sample, entryOf(entry)]);
     if (Buffer.byteLength(JSON.stringify(candidate), "utf8") > STORED_ITEM_DETAILS_MAX_BYTES) break;
     details = candidate;
   }
@@ -177,7 +184,7 @@ export function refuseUncheckedStoredItems(key: string, folders: readonly string
       // (Codex review round 28 on PR #1848), and the message already lists every path.
       examples: [],
       nextSteps: [step!],
-      details: boundedDetails(key, unread),
+      details: boundedDetails(key, unread, (entry) => entry),
     },
   );
 }
@@ -195,7 +202,9 @@ export function refuseUncheckedStoredItems(key: string, folders: readonly string
 export function refuseUnreadableStoredItems(key: string, failures: readonly ItemSourceReadFailure[]): never {
   const stranded = failures.map((entry) => ({
     id: path.basename(entry.path, path.extname(entry.path)),
-    reason: entry.reason.replace(/^metadata field "([^"]+)"/u, "$1"),
+    // No unicode flag: a repeated class over a long two-byte reason exhausted V8's regexp stack, and unit by
+    // unit the class reads the same name (Codex review round 48 on PR #1848).
+    reason: entry.reason.replace(/^metadata field "([^"]+)"/, "$1"),
   }));
   const sampledKey = sampledText(key);
   // A blank, never a comma, follows each name, so no name that is a JSON word ends its document (round 15).
@@ -223,10 +232,7 @@ export function refuseUnreadableStoredItems(key: string, failures: readonly Item
       // No staged registration is offered: it needs update among its commands, the same storage key and a value
       // the final rule reads, and a sentence cannot promise each (Codex review round 28 on PR #1848).
       nextSteps: [step!],
-      details: boundedDetails(
-        key,
-        stranded.map((entry) => ({ id: wellFormedText(entry.id), reason: sampledText(entry.reason) })),
-      ),
+      details: boundedDetails(key, stranded, (entry) => ({ id: wellFormedText(entry.id), reason: sampledText(entry.reason) })),
     },
   );
 }

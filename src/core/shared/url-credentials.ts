@@ -87,7 +87,7 @@ function isDriveColon(token: string, colon: number): boolean {
 
 /** Whether a pair of slashes, through any tab or line break between them, starts before `end`. */
 function slashPairBefore(token: string, end: number): boolean {
-  const pair = /\/[\t\n\r]*\//u.exec(token);
+  const pair = /\/[\t\n\r]*\//.exec(token);
   return pair !== null && pair.index < end;
 }
 
@@ -179,7 +179,7 @@ function urlStarts(token: string): number[] {
   if (!/\s/u.test(token)) return starts;
   let closed = true;
   let previousEnd = 0;
-  for (const match of token.matchAll(/\S+/gu)) {
+  for (const match of token.matchAll(WORD_RUN)) {
     const word = match[0];
     if (/[\t\r\n]/u.test(token.slice(previousEnd, match.index))) closed = false;
     if (closed && match.index > 0 && wordStartsUrl(word)) {
@@ -213,7 +213,7 @@ function wholeValueSpans(token: string): Span[] {
 }
 
 /** An inline option's name and `=` before its value (`--gate-evidence=`); a name holds no `:`, `@` or `%`. */
-const INLINE_OPTION_PREFIX = /^-{1,2}[A-Za-z0-9][A-Za-z0-9_-]*=/u;
+const INLINE_OPTION_PREFIX = /^-{1,2}[A-Za-z0-9][A-Za-z0-9_-]*=/;
 
 /**
  * The index of the quote that closes the double-quoted run opened at `open`,
@@ -426,11 +426,20 @@ function rememberVerdict(text: string, valid: boolean): void {
     forgetVerdictsAfterTurn();
     return;
   }
-  // A longer text no reading holds is read again where it is asked about.
-  if (text.length > JUDGED_UNITS) return;
+  keepVerdict({ text, valid, readers: 0 });
+}
+
+/**
+ * Keep an entry no reading holds, the oldest such entries leaving first so
+ * that at most {@link JUDGED_TEXTS} of them, of at most
+ * {@link JUDGED_UNITS} units, are kept. A longer text is not kept and is read
+ * again where it is asked about.
+ */
+function keepVerdict(entry: JudgedText): void {
+  if (entry.text.length > JUDGED_UNITS) return;
   let unread = 0;
   for (const known of judged) if (known.readers === 0) unread += known.text.length;
-  for (let index = 0; index < judged.length && (unreadVerdicts() >= JUDGED_TEXTS || unread + text.length > JUDGED_UNITS); ) {
+  for (let index = 0; index < judged.length && (unreadVerdicts() >= JUDGED_TEXTS || unread + entry.text.length > JUDGED_UNITS); ) {
     const known = judged[index]!;
     if (known.readers > 0) index += 1;
     else {
@@ -438,7 +447,7 @@ function rememberVerdict(text: string, valid: boolean): void {
       unread -= known.text.length;
     }
   }
-  judged.push({ text, valid, readers: 0 });
+  judged.push(entry);
   forgetVerdictsAfterTurn();
 }
 
@@ -516,8 +525,13 @@ function whileReading<T>(text: string, read: () => T): T {
     return read();
   } finally {
     entry.readers -= 1;
-    // A text read without a verdict leaves no entry behind.
-    if (entry.readers === 0 && entry.valid === undefined) judged.splice(judged.indexOf(entry), 1);
+    // Its last reader done, a text read without a verdict leaves no entry behind, and one with a verdict is
+    // kept as a new verdict is: a verdict set while the text was read was kept past both bounds, and the
+    // children of a long document accumulated 52 million units (Codex review round 48 on PR #1848).
+    if (entry.readers === 0) {
+      judged.splice(judged.indexOf(entry), 1);
+      if (entry.valid !== undefined) keepVerdict(entry);
+    }
   }
 }
 
@@ -639,6 +653,17 @@ interface CredentialSpan {
 /** How many JSON documents deep a string is still read as a document of its own; a deeper string keeps its one conservative span. */
 const JSON_DOCUMENT_DEPTH = 4;
 /**
+ * A run of units that are not white space, for `matchAll`. No pattern here
+ * that repeats a class over a word or a text carries the unicode flag: V8 then
+ * keeps a backtrack entry for each unit of a two-byte text, and a run of
+ * millions exhausted its regexp stack, on Node 24 for every such class and on
+ * Node 26 for this one. A document's decoded string can make a one-byte word
+ * two-byte (Codex review rounds 47 and 48 on PR #1848). Read unit by unit,
+ * `\S+` finds the same runs, since no white space is a surrogate.
+ */
+const WORD_RUN = /\S+/g;
+
+/**
  * Where text from `from` on opens a JSON object or array, whether or not it
  * then parses as one: the index after its bracket, or -1. Blanks are skipped
  * unit by unit: a unicode pattern over a run of millions of blanks in a
@@ -654,14 +679,30 @@ function documentOpenerEnd(text: string, from = 0): number {
 const DROPPED_BY_URL_PARSERS = String.raw`[\t\n\r]*`;
 
 /**
+ * The two letters beyond ASCII that a unicode case-insensitive pattern folds
+ * to an ASCII letter, by the letter they fold to: long s and the Kelvin sign.
+ * A pattern that drops the unicode flag ({@link WORD_RUN}) names them, so it
+ * matches the same units.
+ */
+const UNICODE_ASCII_FOLDS: Readonly<Record<string, string>> = { s: String.raw`\u017F`, k: String.raw`\u212A` };
+
+/** A letter of a case-insensitive pattern without the unicode flag, with the letter beyond ASCII that folds to it. */
+function foldedLetter(letter: string): string {
+  const fold = UNICODE_ASCII_FOLDS[letter];
+  return fold === undefined ? letter : `[${letter}${fold}]`;
+}
+
+/**
  * The colon of a special scheme (`http`, `https`, `ws`, `wss`, `ftp`). A URL
  * parser reads an authority after it whether two slashes follow, one, or none
  * (`https:/token@host`, `https:token@host`), and reads the scheme through any
  * tab or line break (`ht<tab>tps:`).
  */
 const SPECIAL_SCHEME_COLON = new RegExp(
-  `(?<![A-Za-z0-9+.-])(?:${["https", "http", "wss", "ws", "ftp"].map((scheme) => [...scheme].join(DROPPED_BY_URL_PARSERS)).join("|")})${DROPPED_BY_URL_PARSERS}:`,
-  "giu",
+  `(?<![A-Za-z0-9+.${Object.values(UNICODE_ASCII_FOLDS).join("")}-])(?:${["https", "http", "wss", "ws", "ftp"]
+    .map((scheme) => [...scheme].map(foldedLetter).join(DROPPED_BY_URL_PARSERS))
+    .join("|")})${DROPPED_BY_URL_PARSERS}:`,
+  "gi",
 );
 
 /** A slash as a URL parser reads one before an authority: `/`, or `\` in a special scheme. */
@@ -1754,12 +1795,16 @@ function isSurrogateHalf(unit: number, high: boolean): boolean {
 function removeRegisteredFragments(text: string, invocation: InvocationCredentials): string {
   const covered = registeredFragmentCover(text, invocation);
   if (covered === undefined) return text;
-  let result = "";
-  for (let index = 0; index < text.length; index += 1) {
-    if (!covered[index]) result += text[index];
-    else if (index === 0 || !covered[index - 1]) result += URL_CREDENTIAL_PLACEHOLDER;
+  // Each kept stretch is copied whole: unit by unit, six million kept placeholder units took 350 MiB (Codex
+  // review round 48 on PR #1848).
+  const parts = new TextParts();
+  for (let index = 0; index < text.length; ) {
+    let end = index + 1;
+    while (end < text.length && covered[end] === covered[index]) end += 1;
+    parts.push(covered[index] ? URL_CREDENTIAL_PLACEHOLDER : text.slice(index, end));
+    index = end;
   }
-  return result;
+  return parts.join();
 }
 
 /** {@link removeRegisteredFragments} with its runs. */
@@ -2107,7 +2152,7 @@ function hasPasswordColon(text: string): boolean {
 }
 
 /** A clock time written as one word (`09:30`, `12:30Z`, `9:30pm,`), never a username and password. */
-const CLOCK_TIME = /^\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[AaPp][Mm])?[.,;:!?)]*$/u;
+const CLOCK_TIME = /^\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[AaPp][Mm])?[.,;:!?)]*$/;
 
 /**
  * How one later word reads inside an authority, up to its first path delimiter
@@ -2181,7 +2226,7 @@ function openingAt(text: string, word: string, from: number): { opening: SpacedO
   if (next === undefined) return undefined;
   const nextText = neutralizeEscapedQuotes(text.slice(next[0], next[1]), opening.closer);
   // The rest of the authority slashes may follow the blank too (`https:/` tab `/u:pass`).
-  const slashes = /^[/\\]*/u.exec(nextText)![0];
+  const slashes = /^[/\\]*/.exec(nextText)![0];
   const body = nextText.slice(slashes.length);
   const pathless = opening.special ? body.split(/[/\\?#]/u, 1)[0]! : body;
   // The delimiter that opened a quoted URL closes its authority too (`"https://` tab `token:x@host"`).
@@ -2223,7 +2268,7 @@ function readSpacedUserinfo(text: string): Reading {
     cursor = end;
   }
   builder.keep(text, cursor, text.length);
-  return builder.build();
+  return builder.build(text);
 }
 
 /**
@@ -2233,7 +2278,7 @@ function readSpacedUserinfo(text: string): Reading {
  */
 function* spacedUserinfoSegments(text: string): Generator<[number, number]> {
   if (!/:[/\\]/u.test(text)) return;
-  const word = /\S+/gu;
+  const word = new RegExp(WORD_RUN);
   for (let match = word.exec(text); match !== null; match = word.exec(text)) {
     const opened = openingAt(text, match[0], match.index + match[0].length);
     if (opened === undefined) continue;
@@ -2306,11 +2351,15 @@ function documentPass(text: string): SettledText {
   return settleDocuments(text, spans);
 }
 
-/** A settled text, whether any document took another reading, and how many passes changed the text. */
+/**
+ * A settled text, whether any document took another reading, how many passes
+ * changed the text, and what the first of those passes gave.
+ */
 interface SettledText {
   readonly text: string;
   readonly admitted: boolean;
   readonly changedPasses: number;
+  readonly first?: string;
 }
 
 /**
@@ -2329,7 +2378,7 @@ function admitWhole(text: string, readingOf: (readDocuments: boolean, joined: Re
 }
 
 /** A reading's text and which of the read text's `length` units it keeps. */
-function keptReading(reading: Reading, length: number): { text: string; kept: Uint8Array } {
+function keptReading(reading: Reading, length: number): { text: string; kept: KeptStretches } {
   return { text: reading.text, kept: keptUnits(reading, length) };
 }
 
@@ -2358,7 +2407,7 @@ function carriedReading(text: string, invocation: InvocationCredentials, readDoc
  * document tried alone removed some public text 2026.12.11 kept (Codex review
  * rounds 13 to 18 on PR #1848).
  */
-function readWords(text: string, readDocuments: boolean): Reading {
+function readWords(text: string, readDocuments: boolean, known: readonly string[] = []): Reading {
   const builder = new ReadingBuilder();
   let cursor = 0;
   for (const [begin, end] of readDocuments ? spacedDocumentSpans(text) : []) {
@@ -2367,21 +2416,30 @@ function readWords(text: string, readDocuments: boolean): Reading {
     cursor = end;
   }
   addPlainWords(builder, text, cursor, text.length);
-  return builder.build();
+  return builder.build(text, known);
 }
 
 /** {@link readWords} with documents read, as text only, and whether any document took a reading other than the word reading. */
 function redactWords(text: string, spans = spacedDocumentSpans(text)): { text: string; admitted: boolean } {
   let redacted = "";
   let admitted = false;
+  let changed = false;
   let cursor = 0;
   for (const [begin, end] of spans) {
-    const chosen = chooseSpacedReading(text.slice(begin, end));
-    redacted += redactPlainWords(text.slice(cursor, begin)) + chosen.reading.text;
+    const before = text.slice(cursor, begin);
+    const words = redactPlainWords(before);
+    const document = text.slice(begin, end);
+    const chosen = chooseSpacedReading(document);
+    changed ||= words !== before || chosen.reading.text !== document;
+    redacted += words + chosen.reading.text;
     admitted ||= chosen.admitted;
     cursor = end;
   }
-  return { text: redacted + redactPlainWords(text.slice(cursor)), admitted };
+  const after = text.slice(cursor);
+  const words = redactPlainWords(after);
+  // A pass that changed nothing gives the text itself: a joined copy equal to it was flattened to be compared,
+  // a copy of a 48 MiB text for each settled pass (Codex review round 48 on PR #1848).
+  return { text: changed || words !== after ? redacted + words : text, admitted };
 }
 
 /** The spaced JSON documents of a text that {@link readWords} may read another way. */
@@ -2400,7 +2458,7 @@ function spacedDocumentSpans(text: string): Array<[number, number]> {
 function redactPlainWords(text: string): string {
   const parts = new TextParts();
   let cursor = 0;
-  for (const match of text.matchAll(/\S+/gu)) {
+  for (const match of text.matchAll(WORD_RUN)) {
     const redacted = redactUrlCredentialsInToken(match[0]);
     if (redacted === match[0]) continue;
     parts.push(text.slice(cursor, match.index));
@@ -2444,7 +2502,7 @@ function chooseReadingOf(document: string): { reading: Reading; admitted: boolea
   // reading is built to be judged; a string reading is judged by the units it keeps, and built only if chosen.
   // A reading that changed nothing keeps every unit, which no other reading can better, so it carries no
   // mask (Codex review on PR #1848: two more document-sized masks were built after an unchanged token reading).
-  const judges: Array<() => { kept: Uint8Array | undefined; reading: Reading | (() => Reading) }> = [
+  const judges: Array<() => { kept: KeptStretches | undefined; reading: Reading | (() => Reading) }> = [
     () => {
       const reading = readToken(document);
       return { kept: reading.runs === undefined ? undefined : keptUnits(reading, document.length), reading };
@@ -2515,9 +2573,11 @@ function appendRun(runs: Runs, length: number, source: number): void {
 class TextParts {
   private readonly joined: string[] = [];
   private parts: string[] = [];
+  private units = 0;
 
   /** Append a part. */
   push(part: string): void {
+    this.units += part.length;
     this.parts.push(part);
     if (this.parts.length < 1_024) return;
     this.joined.push(this.parts.join(""));
@@ -2532,6 +2592,17 @@ class TextParts {
   /** The text collected so far. */
   join(): string {
     return this.joined.join("") + this.parts.join("");
+  }
+
+  /** Whether the text collected so far is `target`, compared part by part without joining it. */
+  spells(target: string): boolean {
+    if (this.units !== target.length) return false;
+    let offset = 0;
+    for (const part of [this.joined, this.parts].flat()) {
+      if (!target.startsWith(part, offset)) return false;
+      offset += part.length;
+    }
+    return true;
   }
 }
 
@@ -2563,39 +2634,69 @@ class ReadingBuilder {
     appendRun(this.runs, URL_CREDENTIAL_PLACEHOLDER.length, -1);
   }
 
-  /** The reading collected so far. */
-  build(): Reading {
-    return { text: this.parts.join(), runs: this.runs };
+  /**
+   * The reading collected so far. Where it kept every unit of `source` in
+   * place, it is `source` itself, unbuilt: a settle pass that changed nothing
+   * copied a 48 MiB text again (Codex review round 48 on PR #1848). Where it
+   * spells one of the `known` texts, it is that text.
+   */
+  build(source?: string, known: readonly string[] = []): Reading {
+    const runs = this.runs;
+    if (source !== undefined && runs.length === 2 && runs[1] === 0 && runs[0] === source.length) return { text: source };
+    // A text the untraced passes already built is taken as it is, not joined again (Codex review round 48 on
+    // PR #1848: the admission's two readings copied a 48 MiB text the settled passes held).
+    return { text: known.find((text) => this.parts.spells(text)) ?? this.parts.join(), runs };
   }
 }
 
+/**
+ * Which units of a read text a reading keeps as written: the stretches it
+ * keeps, flat, each its start and end, in order and apart, so a stretch is
+ * as long as it can be. Their cost follows what a reading changed, not the
+ * text's length: one byte per unit took four document-sized masks for a
+ * 64 MiB document of one credential (Codex review round 48 on PR #1848).
+ */
+type KeptStretches = number[];
+
+/** Add the units `start` to `end` to kept stretches, after every stretch they hold or joined to the last. */
+function keepStretch(kept: KeptStretches, start: number, end: number): void {
+  if (end <= start) return;
+  if (kept.length > 0 && kept[kept.length - 1]! >= start) kept[kept.length - 1] = Math.max(kept[kept.length - 1]!, end);
+  else kept.push(start, end);
+}
+
 /** Which of a read text's `length` units a reading keeps as written. */
-function keptUnits(reading: Reading, length: number): Uint8Array {
-  if (reading.runs === undefined) return new Uint8Array(length).fill(1);
-  const kept = new Uint8Array(length);
+function keptUnits(reading: Reading, length: number): KeptStretches {
+  const kept: KeptStretches = [];
+  if (reading.runs === undefined) {
+    keepStretch(kept, 0, length);
+    return kept;
+  }
+  // A reading keeps the units it keeps in their order, so its runs list them from the first.
   const runs = reading.runs;
   for (let index = 0; index < runs.length; index += 2) {
     const source = runs[index + 1]!;
-    if (source >= 0) kept.fill(1, source, source + runs[index]!);
+    if (source >= 0) keepStretch(kept, source, source + runs[index]!);
   }
   return kept;
 }
 
-/**
- * How many units a kept mask keeps. The mask is indexed, not iterated: an
- * iterator over a mask of millions of units allocated a result per unit
- * before the loop was optimized, and the young-generation growth that
- * caused was a third of a spaced document's peak (Codex review on PR #1848).
- */
-function countKept(kept: Uint8Array): number {
+/** How many units kept stretches keep. */
+function countKept(kept: KeptStretches): number {
   let count = 0;
-  for (let index = 0; index < kept.length; index += 1) count += kept[index]!;
+  for (let index = 0; index < kept.length; index += 2) count += kept[index + 1]! - kept[index]!;
   return count;
 }
 
-/** Whether the `wider` mask keeps every unit the `narrower` one keeps. */
-function keepsAll(wider: Uint8Array, narrower: Uint8Array): boolean {
-  return narrower.every((unit, index) => unit === 0 || wider[index] === 1);
+/** Whether the `wider` stretches keep every unit the `narrower` ones keep. */
+function keepsAll(wider: KeptStretches, narrower: KeptStretches): boolean {
+  // A stretch is as long as it can be, so a narrower one is kept only where one wider stretch holds it.
+  let at = 0;
+  for (let index = 0; index < narrower.length; index += 2) {
+    while (at < wider.length && wider[at + 1]! <= narrower[index]!) at += 2;
+    if (at >= wider.length || wider[at]! > narrower[index]! || wider[at + 1]! < narrower[index + 1]!) return false;
+  }
+  return true;
 }
 
 /** Whether a reading keeps each unit where it was: no runs, or one run from the start. */
@@ -2719,7 +2820,7 @@ function readPlainWords(text: string): Reading {
 function addPlainWords(builder: ReadingBuilder, text: string, from: number, to: number): boolean {
   let cursor = from;
   let changed = false;
-  for (const match of text.slice(from, to).matchAll(/\S+/gu)) {
+  for (const match of text.slice(from, to).matchAll(WORD_RUN)) {
     const read = readToken(match[0]);
     // A word the rule left whole joins the kept stretch, so the builder grows only where a word changed.
     if (read.runs === undefined) continue;
@@ -2758,16 +2859,20 @@ function readDocumentStrings(document: string, readWord: WordReader): Reading {
  * each one held a dense document's text and runs beside the word reading's
  * (Codex review on PR #1848).
  */
-function documentStringsKept(document: string, readWord: WordReader): Uint8Array {
-  const kept = new Uint8Array(document.length).fill(1);
+function documentStringsKept(document: string, readWord: WordReader): KeptStretches {
+  // The changed words come in order and apart, and a word's reading keeps only units of the word.
+  const kept: KeptStretches = [];
+  let cursor = 0;
   for (const [at, length, reading] of changedStringWords(document, readWord)) {
-    kept.fill(0, at, at + length);
+    keepStretch(kept, cursor, at);
     const runs = runsOf(reading);
     for (let index = 0; index < runs.length; index += 2) {
       const source = runs[index + 1]!;
-      if (source >= 0) kept.fill(1, at + source, at + source + runs[index]!);
+      if (source >= 0) keepStretch(kept, at + source, at + source + runs[index]!);
     }
+    cursor = at + length;
   }
+  keepStretch(kept, cursor, document.length);
   return kept;
 }
 
@@ -2783,7 +2888,7 @@ function* changedStringWords(document: string, readWord: WordReader): Generator<
     // is JSON structure, which holds none), so it stays in the kept stretch and costs nothing of its own
     // (Codex review on PR #1848: a quarter million short members held 174 MiB).
     if (!marked(start, end)) continue;
-    for (const match of document.slice(start, end).matchAll(/\S+/gu)) {
+    for (const match of document.slice(start, end).matchAll(WORD_RUN)) {
       const reading = readWord(lead, match[0], match.index);
       // A word read unchanged stays in the kept stretch, as readPlainWords keeps it (Codex review on PR #1848:
       // one mark made every word and blank of a long string a part of its own, and a first word read after
@@ -2919,6 +3024,25 @@ function opensWord(text: string, begin: number): boolean {
  * fixed number of reads of the text.
  */
 function redactUrlUserinfoInText(text: string): string {
+  const settled = settledUnlessAdmitted(text);
+  if (typeof settled === "string") return settled;
+  // Each traced reading takes the texts the untraced passes built for it where it reaches them, so neither
+  // copies a long text again (Codex review round 48 on PR #1848).
+  return admitWhole(text, (readDocuments, joined) => settleReading(text, readDocuments, joined, readDocuments ? settled.documents : settled.words));
+}
+
+/** Texts the untraced passes built, which the traced readings reach: the document reading's and the word reading's. */
+interface KnownTexts {
+  readonly documents: readonly string[];
+  readonly words: readonly string[];
+}
+
+/**
+ * {@link redactUrlUserinfoInText}'s settled text, or, where a later pass read
+ * what an earlier one changed and the whole process is admitted, the texts
+ * its untraced passes built.
+ */
+function settledUnlessAdmitted(text: string): string | KnownTexts {
   // Where no document took another reading in any pass, the result is the word reading's.
   const settled = documentPass(text);
   if (!settled.admitted) return settled.text;
@@ -2931,11 +3055,12 @@ function redactUrlUserinfoInText(text: string): string {
   // text its traced readings are not built: a later pass that read a document as words left it as the word
   // reading leaves it, and tracing a long stretch of changed words beside it cost two and a half times the
   // releases (Codex review on PR #1848).
-  if (settled.text === settleWords(text)) return settled.text;
+  const words = settleWords(text);
+  if (settled.text === words) return settled.text;
   // A reading admitted in one pass can change what a later pass reads, as a replaced span that took the
   // slash ending an authority lets the next spaced join read on (Codex review round 18 on PR #1848). So the
   // settled result is admitted as a whole, only where it keeps every unit the word reading alone keeps.
-  return admitWhole(text, (readDocuments, joined) => settleReading(text, readDocuments, joined));
+  return { documents: [settled.first!, settled.text], words: [words] };
 }
 
 /** The URL userinfo rules applied until the text settles, spaced documents read as {@link redactWords} reads them, and whether any took another reading. */
@@ -2943,6 +3068,7 @@ function settleDocuments(text: string, spans: Array<[number, number]>): SettledT
   let current = text;
   let admitted = false;
   let changedPasses = 0;
+  let first: string | undefined;
   for (let pass = 0; pass < TEXT_REDACTION_PASSES; pass += 1) {
     const joined = redactSpacedUserinfo(current);
     // The first pass reads the caller's text again where no join changed it, so it takes the spaced documents
@@ -2953,8 +3079,9 @@ function settleDocuments(text: string, spans: Array<[number, number]>): SettledT
     if (next.text === current) break;
     current = next.text;
     changedPasses += 1;
+    if (changedPasses === 1) first = current;
   }
-  return { text: current, admitted, changedPasses };
+  return { text: current, admitted, changedPasses, first };
 }
 
 /** The URL userinfo rules applied word by word until the text settles. */
@@ -2969,11 +3096,11 @@ function settleWords(text: string): string {
 }
 
 /** The URL userinfo rules applied until the text settles, spaced documents read as {@link readWords} reads them when `readDocuments` is set, with each unit traced back to the text. */
-function settleReading(text: string, readDocuments: boolean, joined?: Reading): Reading {
+function settleReading(text: string, readDocuments: boolean, joined?: Reading, known: readonly string[] = []): Reading {
   let current: Reading = { text };
   for (let pass = 0; pass < TEXT_REDACTION_PASSES; pass += 1) {
     // The first pass reads the text itself, whose join the caller may already hold.
-    const step = readStep(current.text, readDocuments, pass === 0 ? joined : undefined);
+    const step = readStep(current.text, readDocuments, pass === 0 ? joined : undefined, known);
     if (step.text === current.text) break;
     current = composeReadings(current, step);
   }
@@ -2981,8 +3108,8 @@ function settleReading(text: string, readDocuments: boolean, joined?: Reading): 
 }
 
 /** One pass of the URL userinfo rules (spaced userinfo, then each word), with its runs. */
-function readStep(text: string, readDocuments: boolean, joined = readSpacedUserinfo(text)): Reading {
-  return composeReadings(joined, readWords(joined.text, readDocuments));
+function readStep(text: string, readDocuments: boolean, joined = readSpacedUserinfo(text), known: readonly string[] = []): Reading {
+  return composeReadings(joined, readWords(joined.text, readDocuments, known));
 }
 
 /** One fragment-removal pass of the current invocation, as {@link redactUrlCredentialsInText} runs it between URL passes. */
@@ -3014,4 +3141,8 @@ export const urlCredentialsTestOnly = {
   jsonSyntax,
   keptVerdictUnits,
   keptUnits,
+  keepsAll,
+  specialSchemeColon: SPECIAL_SCHEME_COLON,
+  wordRun: WORD_RUN,
+  TextParts,
 };

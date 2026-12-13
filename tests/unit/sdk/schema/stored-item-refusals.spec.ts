@@ -24,6 +24,25 @@ function thrown(refuse: () => never): PmCliError {
 }
 
 describe("typed refusals of a field registration stored items decide (GH-1846)", () => {
+  it("cuts only the reasons its sample can hold", () => {
+    // Codex review round 48 on PR #1848: a sixth reason of nine million two-byte units was read with the URL
+    // rule although neither the message nor the sample names it, and that read threw a RangeError.
+    const failures = Array.from({ length: 5 }, (_, index) => ({
+      path: `tasks/pm-${index}.toon`,
+      reason: 'metadata field "reviews" has an unknown key "other"',
+    }));
+    failures.push({ path: "tasks/pm-5.toon", reason: `metadata field "reviews" has an unknown key "${"x".repeat(9_000_000)}\u754c@"` });
+    const error = thrown(() => refuseUnreadableStoredItems("reviews", failures));
+    expect(error.code).toBe("schema_field_unreadable_items");
+    expect(error.message).toContain('pm-4 (reviews has an unknown key "other") and 1 more.');
+    expect(error.context.details).toEqual({
+      field: "reviews",
+      total: 6,
+      sample: Array.from({ length: 5 }, (_, index) => ({ id: `pm-${index}`, reason: 'reviews has an unknown key "other"' })),
+      truncated: true,
+    });
+  });
+
   it("pins the unreadable-items shape: code, bounded sample, total and truncation", () => {
     const failures = Array.from({ length: 7 }, (_, index) => ({
       path: `tasks/pm-${index}.toon`,

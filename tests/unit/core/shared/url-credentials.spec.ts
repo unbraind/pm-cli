@@ -1588,9 +1588,53 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     expect(texts.filter((text) => accepted(text)).length).toBeGreaterThan(5_000);
   });
 
-  it("keeps every unit of a reading that changed nothing", () => {
-    expect([...urlCredentialsTestOnly.keptUnits({ text: "abc" }, 3)]).toEqual([1, 1, 1]);
-    expect([...urlCredentialsTestOnly.keptUnits({ text: "a[redacted]", runs: [1, 0, 10, -1] }, 3)]).toEqual([1, 0, 0]);
+  it("keeps the units a reading keeps as stretches, joined where they meet", () => {
+    // Codex review round 48 on PR #1848: one byte per unit took four document-sized masks for a 64 MiB
+    // document of one credential.
+    const { keptUnits, keepsAll } = urlCredentialsTestOnly;
+    expect(keptUnits({ text: "abc" }, 3)).toEqual([0, 3]);
+    expect(keptUnits({ text: "" }, 0)).toEqual([]);
+    expect(keptUnits({ text: "a[redacted]", runs: [1, 0, 10, -1] }, 3)).toEqual([0, 1]);
+    expect(keptUnits({ text: "abc", runs: [1, 0, 1, 1, 1, 2] }, 3)).toEqual([0, 3]);
+    expect(keepsAll([0, 3], [0, 1, 2, 3])).toBe(true);
+    expect(keepsAll([0, 2], [])).toBe(true);
+    // A gap, a wider stretch that ends too early or starts too late, and a stretch past every wider one.
+    expect(keepsAll([0, 1, 2, 3], [0, 3])).toBe(false);
+    expect(keepsAll([0, 2], [1, 3])).toBe(false);
+    expect(keepsAll([1, 3], [0, 2])).toBe(false);
+    expect(keepsAll([0, 2], [3, 4])).toBe(false);
+  });
+
+  it("compares collected parts with a text without joining them", () => {
+    const parts = new urlCredentialsTestOnly.TextParts();
+    for (let index = 0; index < 1_500; index += 1) parts.push(String(index % 10));
+    const whole = Array.from({ length: 1_500 }, (_, index) => String(index % 10)).join("");
+    expect(parts.spells(whole)).toBe(true);
+    expect(parts.spells(whole.slice(1))).toBe(false);
+    // A unit that differs in the parts joined as they came, and one in the parts not yet joined.
+    expect(parts.spells(`x${whole.slice(1)}`)).toBe(false);
+    expect(parts.spells(`${whole.slice(0, -1)}x`)).toBe(false);
+  });
+
+  it("builds no copy of a long text in the admission that its settled passes already built", () => {
+    // Codex review round 48 on PR #1848: the admission's two readings rebuilt a 48 MiB text the untraced
+    // passes held, and a pass that changed nothing copied it again.
+    const text = `${"x".repeat(2 ** 20)} {"a":"@tail", "b":1} {"a":"@" {"pkg":"@org", "n":1}`;
+    const join = urlCredentialsTestOnly.TextParts.prototype.join;
+    let longJoins = 0;
+    const joins = vi.spyOn(urlCredentialsTestOnly.TextParts.prototype, "join").mockImplementation(function (this: InstanceType<typeof urlCredentialsTestOnly.TextParts>) {
+      const joined = join.call(this);
+      if (joined.length >= 2 ** 20) longJoins += 1;
+      return joined;
+    });
+    try {
+      // As on the previous head; 2026.12.12 also removes the quote before @tail.
+      expect(redactUrlCredentialsInText(text)).toBe(`${"x".repeat(2 ** 20)} {"a":"@tail", "b":1} {"a":[redacted]@" {"pkg":[redacted]@org", "n":1}`);
+    } finally {
+      joins.mockRestore();
+    }
+    // The word reading's one changed pass is the only long text joined.
+    expect(longJoins).toBe(1);
   });
 
   it("builds no value of a long text to decide that it is a document", () => {
@@ -1622,6 +1666,79 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     expect(urlCredentialsTestOnly.isJsonText(text)).toBe(true);
     expect(redactUrlCredentialsInToken(text)).toBe(text);
     expect(redactUrlCredentialsInText(text)).toBe(text);
+  });
+
+  it("reads decoded words and long runs of a two-byte text without exhausting the regexp stack", () => {
+    // Codex review round 48 on PR #1848: a decoded escape made a nine-million-unit word two-byte, and a unicode
+    // pattern repeating a class threw a RangeError on it where both releases returned the text. On Node 24
+    // every such pattern throws on a long run of a two-byte text.
+    const run = 9_000_000;
+    const decoded = `[ "${"x".repeat(run)}\\u754c:abc@h log" ]`;
+    expect(redactUrlCredentialsInText(decoded)).toBe(`[ "${"x".repeat(run)}\\u754c:[redacted]@h log" ]`);
+    expect(redactUrlCredentialsInToken(decoded)).toBe(`[ "${"x".repeat(run)}\\u754c:[redacted]@h log" ]`);
+    const tabs = "\t".repeat(run);
+    expect(redactUrlCredentialsInText(`界 h${tabs}ttps://u:p@h/x`)).toBe(`界 h${tabs}ttps://[redacted]@h/x`);
+    expect(redactUrlCredentialsInText(`界 https:/${tabs}/u:p@h/x`)).toBe(`界 https:/${tabs}/u:[redacted]@h/x`);
+    expect(redactUrlCredentialsInText(`--a${"b".repeat(run)}=https://u:p@h/x 界`)).toBe(`--a${"b".repeat(run)}=https://[redacted]@h/x 界`);
+    expect(redactUrlCredentialsInText(`界 1:23.${"4".repeat(run)} a@b`)).toBe(`界 1:23.${"4".repeat(run)} a@b`);
+    expect(redactUrlCredentialsInText(`界 https:${"/".repeat(run)}u:p@h/x`)).toBe("界 https://[redacted]@h/x");
+  });
+
+  it("redacts beside a word of millions of two-byte units, as text, as a token and for an invocation", () => {
+    // pm-4hrpkf: 2026.12.12 also threw on such a word, in its word scan.
+    const word = `${"x".repeat(9_000_000)}界`;
+    expect(redactUrlCredentialsInText(`${word} https://u:p@h/x`)).toBe(`${word} https://[redacted]@h/x`);
+    expect(redactUrlCredentialsInToken(`${word} https://u:p@h/x`)).toBe(`${word} https://[redacted]@h/x`);
+    expect(runWithUrlCredentialInvocation(["https://u:secretpass@h/x"], () => redactUrlCredentialsInText(`${word} https://u:p@h/x secretpass`))).toBe(
+      `${word} https://[redacted]@h/x [redacted]`,
+    );
+  });
+
+  it("matches without the unicode flag exactly what its unicode patterns matched", () => {
+    // Codex review round 48 on PR #1848: the flag came off each pattern that repeats a class over a word or a
+    // text. A unicode case-insensitive pattern also folds long s and the Kelvin sign to ASCII letters, which
+    // the scheme pattern now names.
+    const scheme =
+      /(?<![A-Za-z0-9+.-])(?:h[\t\n\r]*t[\t\n\r]*t[\t\n\r]*p[\t\n\r]*s|h[\t\n\r]*t[\t\n\r]*t[\t\n\r]*p|w[\t\n\r]*s[\t\n\r]*s|w[\t\n\r]*s|f[\t\n\r]*t[\t\n\r]*p)[\t\n\r]*:/giu;
+    const found = (pattern: RegExp, text: string) => [...text.matchAll(pattern)].map((match) => `${match.index}:${match[0]}`).join("|");
+    const units = ["h", "t", "p", "s", "w", "f", "H", "S", "W", "k", "K", "ſ", "K", ":", "\t", "\n", " ", "a", "+", "-", "😀", "\ud83d", "\ude00", "界", " ", " ", "﻿"];
+    let seed = 48;
+    const next = (bound: number) => {
+      seed = (seed + 0x6d_2b_79_f5) >>> 0;
+      let mixed = Math.imul(seed ^ (seed >>> 15), seed | 1);
+      mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+      return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296) * bound);
+    };
+    const texts: string[] = [];
+    for (let index = 0; index < 20_000; index += 1) {
+      let text = "";
+      for (let left = 1 + next(16); left > 0; left -= 1) text += units[next(units.length)];
+      texts.push(text);
+    }
+    for (let code = 0; code < 0x1_00_00; code += 1) texts.push(`${String.fromCharCode(code)}http:`, `w${String.fromCharCode(code)}:`);
+    expect(texts.filter((text) => found(scheme, text) !== found(urlCredentialsTestOnly.specialSchemeColon, text))).toEqual([]);
+    expect(texts.filter((text) => found(/\S+/gu, text) !== found(urlCredentialsTestOnly.wordRun, text))).toEqual([]);
+    expect(texts.filter((text) => found(scheme, text) !== "").length).toBeGreaterThan(1_000);
+  });
+
+  it("keeps verdicts within both bounds once the readings that held them are done", () => {
+    // Codex review round 48 on PR #1848: a verdict set while its text was read stayed past both bounds once
+    // the reading ended, and the children of a long document accumulated 52 million units.
+    const children = Array.from({ length: 80 }, (_, index) => `["${"x".repeat(65_536)}@${String(index).padStart(6, "0")}"]`);
+    const text = `[ ${children.join(", ")} ]`;
+    const read = urlCredentialsTestOnly.jsonSyntax.accepts;
+    let mostKept = 0;
+    const accepts = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts").mockImplementation((candidate) => {
+      mostKept = Math.max(mostKept, urlCredentialsTestOnly.keptVerdictUnits());
+      return read(candidate);
+    });
+    try {
+      expect(redactUrlCredentialsInText(text)).toBe(text);
+    } finally {
+      accepts.mockRestore();
+    }
+    expect(mostKept).toBeGreaterThan(0);
+    expect(mostKept).toBeLessThanOrEqual(4 * 1024 * 1024);
   });
 
   it("keeps a bounded number of units of the versions a settle pass leaves behind", () => {
