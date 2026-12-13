@@ -1017,30 +1017,46 @@ function describeInvocation(argv: readonly string[]): InvocationCredentials {
 const DIRECT_SEARCH_SPELLINGS = 64;
 
 /**
- * Mark every occurrence of the short spellings of one length, and report
- * whether there was one. A few spellings are each searched for directly, so
+ * Mark every occurrence of the short spellings of one length, and record
+ * each as a match. A few spellings are each searched for directly, so
  * an invocation with one secret of every length costs what it always did. A
  * large group is looked up in one read of the text instead, so the cost does
  * not grow with the number of registered secrets.
  */
-function coverShortSpellings(lowered: string, covered: Uint8Array, length: number, spellings: ReadonlySet<string>): boolean {
-  let found = false;
+function coverShortSpellings(lowered: string, covered: Uint8Array, length: number, spellings: ReadonlySet<string>, matches: number[]): void {
   if (spellings.size <= DIRECT_SEARCH_SPELLINGS) {
     for (const spelling of spellings) {
       for (let index = lowered.indexOf(spelling); index >= 0; index = lowered.indexOf(spelling, index + 1)) {
         covered.fill(1, index, index + length);
-        found = true;
+        matches.push(index, index + length);
       }
     }
-    return found;
+    return;
   }
   for (let index = 0; index + length <= lowered.length; index += 1) {
     if (spellings.has(lowered.slice(index, index + length))) {
       covered.fill(1, index, index + length);
-      found = true;
+      matches.push(index, index + length);
     }
   }
-  return found;
+}
+
+/**
+ * Cover again each match that keeping a document's structure left with no
+ * unit removed. A secret spelled only in a document's quotes and punctuation
+ * (`[[[]]]`, `["",[]]`) would otherwise survive whole, where 2026.12.12
+ * removed it (Greptile and CodeRabbit on PR #1848). Structure is kept only
+ * where the same match still loses a unit, which keeps the bound of at most
+ * fragmentLength - 1 consecutive secret characters.
+ */
+function coverWhollyKeptMatches(covered: Uint8Array, matches: readonly number[]): void {
+  // Each match is judged against the structure rule's result, never against a match covered again here.
+  const kept = covered.slice();
+  for (let index = 0; index < matches.length; index += 2) {
+    const start = matches[index]!;
+    const end = matches[index + 1]!;
+    if (!kept.subarray(start, end).includes(1)) covered.fill(1, start, end);
+  }
 }
 
 /** The most candidate spans a JSON reader is asked about per text, which keeps the cost linear. */
@@ -1112,7 +1128,8 @@ function jsonDocumentSpans(text: string, eligible: (begin: number, end: number) 
 /**
  * Keep the structure of each JSON document in the text, a whole-text one or
  * one inside prose: its quotes and the punctuation between its members are
- * never replaced, and an escape sequence is replaced whole or not at all. A match that
+ * not replaced unless a whole match is made of them, and an escape sequence
+ * is replaced whole or not at all. A match that
  * took a quote or a comma joined the document's members, and the next URL
  * pass then read the damaged document as one word and removed public members
  * (Codex review rounds 10 and 11 on PR #1848). A JSON reader decides what a
@@ -1195,19 +1212,21 @@ function readRegisteredFragments(text: string, invocation: InvocationCredentials
 function registeredFragmentCover(text: string, invocation: InvocationCredentials): Uint8Array | undefined {
   const lowered = lowerPreservingLength(text);
   const covered = new Uint8Array(text.length);
-  let found = false;
+  // Each match as a start and end pair, so a match the structure rule would leave whole is found again.
+  const matches: number[] = [];
   const width = invocation.fragmentLength;
   for (let index = 0; index + width <= lowered.length; index += 1) {
     if (invocation.fragments.has(lowered.slice(index, index + width))) {
       covered.fill(1, index, index + width);
-      found = true;
+      matches.push(index, index + width);
     }
   }
   for (const [length, spellings] of invocation.shortSpellings) {
-    if (coverShortSpellings(lowered, covered, length, spellings)) found = true;
+    coverShortSpellings(lowered, covered, length, spellings, matches);
   }
-  if (!found) return undefined;
+  if (matches.length === 0) return undefined;
   keepJsonStructure(text, covered);
+  coverWhollyKeptMatches(covered, matches);
   for (let at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER); at >= 0; at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER, at + 1)) {
     covered.fill(0, at, at + URL_CREDENTIAL_PLACEHOLDER.length);
   }

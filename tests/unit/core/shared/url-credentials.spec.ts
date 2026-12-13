@@ -1570,6 +1570,17 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
       expect(redactUrlCredentialsInText('{"n":12345678,"file":"README"}')).toBe('{"n":[redacted],"file":"README"}');
       expect(redactUrlCredentialsInText("Error: [12345678] rejected")).toBe("Error: [[redacted]] rejected");
     });
+    // A match made only of a document's quotes and punctuation is removed whole, as 2026.12.12 removed it, so a
+    // secret spelled in them never survives (Greptile and CodeRabbit on PR #1848).
+    runWithUrlCredentialInvocation(["https://u:[[[]]]@host/x"], () => {
+      expect(redactUrlCredentialsInText("echo [[[]]]")).toBe("echo [redacted]");
+    });
+    runWithUrlCredentialInvocation(['https://u:["",[]]@h'], () => {
+      expect(redactUrlCredentialsInText('echo ["",[]]')).toBe("echo [redacted]");
+    });
+    runWithUrlCredentialInvocation(["https://u:[[[]]]x@host/x"], () => {
+      expect(redactUrlCredentialsInText('echo {"a":[[[]]]}')).toBe('echo {"a":[redacted]}');
+    });
     // A document holding a blank is one word for the token rule, as an argument holding it is, so a kept spaced
     // drive path does not split it into a part that reads as one conservative token (Codex review round 13).
     const spaced = '{"linux":"/bin:/usr/bin","pkg":"@org/pkg","win":".;C:/Program Files/@scope/pkg"}';
