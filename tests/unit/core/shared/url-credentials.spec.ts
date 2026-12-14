@@ -2001,6 +2001,50 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     }
     expect(disagreements).toStrictEqual([]);
   });
+
+  it("folds no long part, joins one flat text, lowers no text without a cased unit, and ends a carried round that removed nothing (Codex review round 51 on PR #1848)", () => {
+    // A long stretch among a thousand short parts was copied by the fold and again by the join, even where the
+    // pass then proved unchanged; a fragment absent from a long document still had it lowered, read at every
+    // offset and admitted again. Each output is 16cf5a832's.
+    const arrayJoin = Array.prototype.join;
+    const lower = String.prototype.toLowerCase;
+    let longJoins = 0;
+    let longLowered = 0;
+    const joins = vi.spyOn(Array.prototype, "join").mockImplementation(function (this: unknown[], separator?: string) {
+      const joined = arrayJoin.call(this, separator);
+      if (joined.length >= 2 ** 20) longJoins += 1;
+      return joined;
+    });
+    const lowers = vi.spyOn(String.prototype, "toLowerCase").mockImplementation(function (this: string) {
+      if (this.length >= 2 ** 20) longLowered += 1;
+      return lower.call(this);
+    });
+    const long = "x".repeat(2 ** 20);
+    const counts: number[] = [];
+    let folded: string;
+    let absent: string;
+    try {
+      folded = redactUrlCredentialsInText(`["note:v@x", "C:/${long}@x"${',"a:b@h"'.repeat(512)}]`);
+      counts.push(longJoins);
+      longJoins = 0;
+      absent = runWithUrlCredentialInvocation(["a:abcdef@c"], () => redactUrlCredentialsInText(`{"q":"note:v@x", "p":"c:/${long}@x"}`));
+      counts.push(longJoins, longLowered);
+    } finally {
+      joins.mockRestore();
+      lowers.mockRestore();
+    }
+    expect(folded).toBe(`["note:[redacted]@x", "C:/${long}@x"${',"a:[redacted]@h"'.repeat(512)}]`);
+    expect(absent).toBe(`{"q":"note:[redacted]@x", "p":"c:/${long}@x"}`);
+    // Each text is joined once, as its result; 16cf5a832 joined them four and three times, and lowered twice.
+    expect(counts).toStrictEqual([1, 1, 0]);
+    // A registered fragment is still found in any case, and a long part is kept as it is.
+    expect(runWithUrlCredentialInvocation(["user:Secret1@h"], () => redactUrlCredentialsInText("echo SECRET1 and secret1"))).toBe("echo [redacted] and [redacted]");
+    const parts = new urlCredentialsTestOnly.TextParts();
+    parts.push("y".repeat(5_000));
+    for (let index = 0; index < 1_100; index += 1) parts.push("ab");
+    expect(parts.spells(`${"y".repeat(5_000)}${"ab".repeat(1_100)}`)).toBe(true);
+    expect(parts.join()).toBe(`${"y".repeat(5_000)}${"ab".repeat(1_100)}`);
+  });
 });
 
 describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {

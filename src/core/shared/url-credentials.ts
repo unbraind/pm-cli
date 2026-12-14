@@ -1518,8 +1518,14 @@ const NO_INVOCATION: InvocationCredentials = { carried: false, fragments: new Se
 // Overlapping in-process invocations each keep their own registration.
 const invocations = new AsyncLocalStorage<InvocationCredentials>();
 
+/** A unit lowercasing can change: below U+00C0 only `A` to `Z` change, and every unit from it on is counted. */
+const CASED_UNIT = /[A-Z\u00C0-\uFFFF]/;
+
 /** Lower-case per UTF-16 unit so indexes stay aligned with the original text. */
 function lowerPreservingLength(text: string): string {
+  // A text with no unit lowercasing changes is its own lowered form: lowercasing copies even such a text, and
+  // a 48 MiB document was copied for a fragment it never held (Codex review round 51 on PR #1848).
+  if (!CASED_UNIT.test(text)) return text;
   // Fold every sigma to one form first: lowercasing picks final sigma from the
   // letters around it, and removing a fragment changes those letters, so the
   // next call would match what this one did not.
@@ -1614,17 +1620,20 @@ function describeInvocation(argv: readonly string[]): InvocationCredentials {
   return { carried, fragments, fragmentLength, shortSpellings };
 }
 
-/** Up to this many short spellings of one length are each searched for directly, which a native search does far faster than a lookup at every offset. */
+/** Up to this many spellings of one length are each searched for directly, which a native search does far faster than a lookup at every offset. */
 const DIRECT_SEARCH_SPELLINGS = 64;
 
 /**
- * Visit every occurrence of the short spellings of one length. A few
- * spellings are each searched for directly, so an invocation with one secret
- * of every length costs what it always did. A large group is looked up in one
- * read of the text instead, so the cost does not grow with the number of
- * registered secrets.
+ * Visit every occurrence of the spellings of one length: the registered
+ * fragments, or the short spellings of one length. A few spellings are each
+ * searched for directly, so an invocation with one secret of every length
+ * costs what it always did, and a fragment absent from a long text is not
+ * looked up at every offset (Codex review round 51 on PR #1848: 48 million
+ * slices of a document a secret never appeared in). A large group is looked
+ * up in one read of the text instead, so the cost does not grow with the
+ * number of registered secrets.
  */
-function forEachShortSpelling(lowered: string, length: number, spellings: ReadonlySet<string>, visit: (start: number, end: number) => void): void {
+function forEachSpelling(lowered: string, length: number, spellings: ReadonlySet<string>, visit: (start: number, end: number) => void): void {
   if (spellings.size <= DIRECT_SEARCH_SPELLINGS) {
     for (const spelling of spellings) {
       for (let index = lowered.indexOf(spelling); index >= 0; index = lowered.indexOf(spelling, index + 1)) visit(index, index + length);
@@ -1643,11 +1652,8 @@ function registersNothing(invocation: InvocationCredentials): boolean {
 
 /** Visit every registered fragment and short spelling that occurs in the lowered text, as a start and an end. */
 function forEachRegisteredMatch(lowered: string, invocation: InvocationCredentials, visit: (start: number, end: number) => void): void {
-  const width = invocation.fragmentLength;
-  for (let index = 0; index + width <= lowered.length; index += 1) {
-    if (invocation.fragments.has(lowered.slice(index, index + width))) visit(index, index + width);
-  }
-  for (const [length, spellings] of invocation.shortSpellings) forEachShortSpelling(lowered, length, spellings, visit);
+  forEachSpelling(lowered, invocation.fragmentLength, invocation.fragments, visit);
+  for (const [length, spellings] of invocation.shortSpellings) forEachSpelling(lowered, length, spellings, visit);
 }
 
 /**
@@ -2492,9 +2498,17 @@ function redactText(text: string): string {
   let current = documentStep(text);
   let admitted = current.admitted;
   for (let round = 0; round < SETTLE_ROUNDS; round += 1) {
-    const next = documentPass(removeRegisteredFragments(current.text, invocation));
+    const removed = removeRegisteredFragments(current.text, invocation);
+    const next = documentPass(removed);
     admitted ||= next.admitted;
-    if (next.text === current.text) break;
+    if (next.text === current.text) {
+      // Where the first round removed nothing and changed nothing, the first pass is the whole result. As for an
+      // uncarried text, the admission below would choose it: in that pass each document's reading keeps every
+      // unit its word reading keeps, and the word reading's later passes and removals only remove more (Codex
+      // review round 51 on PR #1848: a fragment absent from a 48 MiB document still rebuilt both readings).
+      if (round === 0 && removed === current.text) return current.text;
+      break;
+    }
     current = next;
   }
   if (!admitted) return current.text;
@@ -2739,12 +2753,18 @@ function appendRun(runs: Runs, length: number, source: number): void {
 }
 
 /**
- * Collects a text part by part, in order. Every 1,024 parts are joined into
- * one flat string as they come, and those strings once at the end, so a text
- * of hundreds of thousands of short parts never holds them all: held to the
- * end, the parts outlived the young generation and doubled a dense reading's
- * peak (Codex review on PR #1848).
+ * Collects a text part by part, in order. Every 1,024 short parts are joined
+ * into one flat string as they come, and those strings once at the end, so a
+ * text of hundreds of thousands of short parts never holds them all: held to
+ * the end, the parts outlived the young generation and doubled a dense
+ * reading's peak (Codex review on PR #1848). A long part is kept as it is,
+ * never joined into such a string: a 64 MiB stretch among a thousand short
+ * parts was copied once by that join and again at the end, even where the
+ * text then proved unchanged (Codex review round 51 on PR #1848).
  */
+/** The length from which a {@link TextParts} part is kept as it is. */
+const UNFOLDED_PART_UNITS = 4_096;
+
 class TextParts {
   private readonly joined: string[] = [];
   private parts: string[] = [];
@@ -2753,8 +2773,18 @@ class TextParts {
   /** Append a part. */
   push(part: string): void {
     this.units += part.length;
+    if (part.length >= UNFOLDED_PART_UNITS) {
+      this.fold();
+      this.joined.push(part);
+      return;
+    }
     this.parts.push(part);
-    if (this.parts.length < 1_024) return;
+    if (this.parts.length >= 1_024) this.fold();
+  }
+
+  /** Join the short parts collected since the last long one into one string. */
+  private fold(): void {
+    if (this.parts.length === 0) return;
     this.joined.push(this.parts.join(""));
     this.parts = [];
   }
@@ -2764,9 +2794,14 @@ class TextParts {
     return this.joined.length === 0 && this.parts.length === 0;
   }
 
-  /** The text collected so far. */
+  /**
+   * The text collected so far, as one flat string: a long joined part with
+   * short parts after it made a cons string, which the next search over the
+   * text copied whole again (Codex review round 51 on PR #1848).
+   */
   join(): string {
-    return this.joined.join("") + this.parts.join("");
+    this.fold();
+    return this.joined.join("");
   }
 
   /** Whether the text collected so far is `target`, compared part by part without joining it. */
