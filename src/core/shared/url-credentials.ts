@@ -22,6 +22,9 @@ const ENCODED_AT = /%\^?40/giu;
 /** A literal or encoded at sign, in any rendering. */
 const AT_OR_ENCODED_AT = /@|%\^?40/iu;
 
+/** An encoded at sign, for a test: {@link ENCODED_AT} is global and keeps its place between searches. */
+const ENCODED_AT_SIGN = /%\^?40/iu;
+
 /** Index of the last encoded at sign that starts at or before `before` (default: anywhere), or -1. */
 function lastEncodedAtIndex(text: string, before = text.length): number {
   let last = -1;
@@ -774,9 +777,16 @@ function authoritySpans(text: string): CredentialSpan[] {
   // A path's backslashes are separators (GH-1847); text that reads as a URL is segmented as it always was.
   const kind = pathKind(text);
   const { all, slashOpened } = authorityStarts(text, kind === "drive");
-  const endings = WHITE_SPACE.test(text) ? [...AUTHORITY_ENDS, ...SENTENCE_ENDS] : AUTHORITY_ENDS;
+  // Readings that cannot differ are read once: without a backslash the two userinfo endings end every
+  // authority at the same unit from the same starts, and without an encoded at sign both readings take the
+  // same at sign. Each repeat read half a million starts again (Codex review round 49 on PR #1848).
+  const backslash = text.includes("\\");
+  const endings = (WHITE_SPACE.test(text) ? [...AUTHORITY_ENDS, ...SENTENCE_ENDS] : AUTHORITY_ENDS).filter(
+    ({ backslashIsUserinfo }) => backslash || !backslashIsUserinfo,
+  );
+  const encodedAts = ENCODED_AT_SIGN.test(text) ? [true, false] : [false];
   return endings.flatMap(({ ends, backslashIsUserinfo }) =>
-    [true, false].flatMap((encodedAt) => segmentSpans(text, backslashIsUserinfo && kind !== "url" ? slashOpened : all, ends, encodedAt)));
+    encodedAts.flatMap((encodedAt) => segmentSpans(text, backslashIsUserinfo && kind !== "url" ? slashOpened : all, ends, encodedAt)));
 }
 
 /**
@@ -792,31 +802,75 @@ function authoritySpans(text: string): CredentialSpan[] {
  * backslash only a special parser reads an authority (GH-1847).
  */
 function authorityStarts(text: string, drivePath: boolean): { all: number[]; slashOpened: number[] } {
-  const found = new Set<number>();
-  const slashOpened = new Set<number>();
-  const add = (start: number, bySlashes: boolean) => {
-    found.add(start);
-    if (bySlashes) slashOpened.add(start);
-  };
   // After a special scheme a parser reads an authority behind any number of slashes, none included.
-  for (const scheme of text.matchAll(SPECIAL_SCHEME_COLON)) add(afterAuthoritySlashes(text, scheme.index + scheme[0].length), true);
+  const schemeStarts = Array.from(text.matchAll(SPECIAL_SCHEME_COLON), (scheme) => afterAuthoritySlashes(text, scheme.index + scheme[0].length));
+  const starts = new AscendingStarts(schemeStarts);
   let index = 0;
-  while (index < text.length) {
+  while (index < text.length) index = indexOfNext(AUTHORITY_SLASH, text, starts.readRun(text, index, drivePath));
+  return starts.lists();
+}
+
+/**
+ * The starts of {@link authorityStarts}, kept in ascending order as two
+ * ascending scans give them, a start both give kept once: two sets of half a
+ * million starts, then sorted copies, were most of a slash-only string's
+ * cost (Codex review round 49 on PR #1848).
+ */
+class AscendingStarts {
+  private readonly all: number[] = [];
+  private readonly slashOpened: number[] = [];
+  private readonly schemeStarts: readonly number[];
+  private nextScheme = 0;
+
+  constructor(schemeStarts: readonly number[]) {
+    this.schemeStarts = schemeStarts;
+  }
+
+  /**
+   * Read the run of slashes and backslashes at `index`, with the tabs and
+   * line breaks a parser drops inside it, keep the starts it opens, and
+   * return where it ends. Its slashes are counted, up to three, not spelled,
+   * so a run builds no string.
+   */
+  readRun(text: string, index: number, drivePath: boolean): number {
     const runStart = index;
-    let run = "";
+    let slashes = 0;
+    let forwardPair = true;
     let backslash = false;
-    while (isAuthoritySlash(text[index]) || (run !== "" && isDroppedByUrlParsers(text[index]))) {
-      if (run === "//" && text[index] === "\\") add(index, true);
-      backslash ||= text[index] === "\\";
-      if (isAuthoritySlash(text[index]) && run.length < 3) run += text[index];
-      index += 1;
+    for (; isAuthoritySlash(text[index]) || (slashes > 0 && isDroppedByUrlParsers(text[index])); index += 1) {
+      const character = text[index];
+      if (!isAuthoritySlash(character)) continue;
+      backslash ||= character === "\\";
+      if (slashes === 2 && forwardPair && character === "\\") this.add(index, true);
+      forwardPair &&= slashes >= 2 || character === "/";
+      slashes = Math.min(slashes + 1, 3);
     }
     // The backslashes of a drive prefix are path text (`C:\\work`), never an authority's opening (GH-1847).
-    if (run.length >= 2 && !isDriveSeparator(text, runStart, drivePath)) add(index, !backslash);
-    index = indexOfNext(AUTHORITY_SLASH, text, index);
+    if (slashes >= 2 && !isDriveSeparator(text, runStart, drivePath)) this.add(index, !backslash);
+    return index;
   }
-  const ascending = (starts: Set<number>) => [...starts].sort((left, right) => left - right);
-  return { all: ascending(found), slashOpened: ascending(slashOpened) };
+
+  /** Both lists, once every scheme start is kept; where slashes open every start, they are one array. */
+  lists(): { all: number[]; slashOpened: number[] } {
+    this.keepSchemeStarts(Number.POSITIVE_INFINITY);
+    return { all: this.all, slashOpened: this.slashOpened.length === this.all.length ? this.all : this.slashOpened };
+  }
+
+  private add(start: number, bySlashes: boolean): void {
+    this.keepSchemeStarts(start);
+    this.keep(start, bySlashes);
+  }
+
+  private keepSchemeStarts(through: number): void {
+    for (; this.nextScheme < this.schemeStarts.length && this.schemeStarts[this.nextScheme]! <= through; this.nextScheme += 1) {
+      this.keep(this.schemeStarts[this.nextScheme]!, true);
+    }
+  }
+
+  private keep(start: number, bySlashes: boolean): void {
+    if (this.all.at(-1) !== start) this.all.push(start);
+    if (bySlashes && this.slashOpened.at(-1) !== start) this.slashOpened.push(start);
+  }
 }
 
 /** Whether the run of slashes at `runStart` is a drive prefix's separator in a drive path ({@link isDriveColon}). */
@@ -862,7 +916,10 @@ const WHITE_SPACE = /\s/u;
 /** Where `pattern` next matches at or after `from`, or the text's length: a native search, so a long stretch costs one search. */
 function indexOfNext(pattern: RegExp, text: string, from: number): number {
   pattern.lastIndex = from;
-  return pattern.exec(text)?.index ?? text.length;
+  // Each pattern read here matches one unit, so a test places it without building a match: a match per
+  // authority start was most of what a string of half a million starts allocated (Codex review round 49 on
+  // PR #1848).
+  return pattern.test(text) ? pattern.lastIndex - 1 : text.length;
 }
 
 /**
@@ -873,12 +930,34 @@ function indexOfNext(pattern: RegExp, text: string, from: number): number {
  * Each stretch of the text is therefore read once, however many starts it
  * holds.
  */
+/**
+ * Whether a segment, read at ascending starts, can hold the at sign a reading takes. A written at sign is
+ * found once for every start before it, so a segment that holds none, which has no userinfo, is never cut out
+ * of the text (Codex review round 49 on PR #1848: half a million one-unit segments were each copied). The
+ * encoded reading takes either spelling and reads every segment.
+ */
+function segmentHoldsAt(text: string, encodedAt: boolean): (start: number, end: number) => boolean {
+  if (encodedAt) return () => true;
+  let nextAt = -1;
+  return (start, end) => {
+    if (nextAt < start) {
+      nextAt = text.indexOf("@", start);
+      if (nextAt < 0) nextAt = text.length;
+    }
+    return nextAt < end;
+  };
+}
+
 function segmentSpans(text: string, starts: readonly number[], ends: RegExp, encodedAt: boolean): CredentialSpan[] {
   const spans: CredentialSpan[] = [];
   let end = -1;
-  for (const start of starts) {
+  const holdsAt = segmentHoldsAt(text, encodedAt);
+  // Indexed, not iterated: an iterator built a result for each of half a million starts.
+  for (let index = 0; index < starts.length; index += 1) {
+    const start = starts[index]!;
     if (start < end) continue;
     end = indexOfNext(ends, text, start);
+    if (!holdsAt(start, end)) continue;
     const span = authoritySpan(text, start, end, encodedAt);
     if (span) spans.push(span);
   }
@@ -1206,6 +1285,9 @@ function replaceSpansTraced(text: string, spans: Iterable<SpanBounds>, traced: b
   }
   if (!replaced) return { text };
   parts.push(text.slice(cursor));
+  // Spans that each already spell the placeholder leave the text as it was, which is then taken as it is: a
+  // joined copy of a 32 MiB document was built only to be found equal (Codex review round 49 on PR #1848).
+  if (parts.spells(text)) return { text };
   if (traced) appendRun(runs, text.length - cursor, cursor);
   return { text: parts.join(), runs };
 }
@@ -1824,6 +1906,9 @@ function readRegisteredFragments(text: string, invocation: InvocationCredentials
 
 /** Which units of a text {@link removeRegisteredFragments} removes, or nothing where no fragment matches. */
 function registeredFragmentCover(text: string, invocation: InvocationCredentials): Uint8Array | undefined {
+  // An invocation that registered no fragment and no short spelling matches nothing, so its text is never
+  // lowered or read unit by unit: a 32 MiB document was read so twice (Codex review round 49 on PR #1848).
+  if (invocation.fragments.size === 0 && invocation.shortSpellings.size === 0) return undefined;
   const lowered = lowerPreservingLength(text);
   const covered = new Uint8Array(text.length);
   let found = false;
@@ -3145,4 +3230,5 @@ export const urlCredentialsTestOnly = {
   specialSchemeColon: SPECIAL_SCHEME_COLON,
   wordRun: WORD_RUN,
   TextParts,
+  authorityStarts,
 };

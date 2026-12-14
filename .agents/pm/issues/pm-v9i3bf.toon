@@ -1,0 +1,21 @@
+id: pm-v9i3bf
+title: "URL redaction opens a userinfo span inside a JSON escape, so [\"x:\\t10:30@home\"] becomes x:\\[redacted]@home and the document no longer parses"
+description: "A raw-text userinfo span starts after a JSON escape's backslash and replaces its letter, leaving an invalid escape; shared by 2026.12.11, 2026.12.12 and the PR head."
+type: Issue
+status: open
+priority: 3
+tags[4]: "area:sdk",json,redaction,url-credentials
+created_at: "2026-12-13T23:27:23.027Z"
+updated_at: "2026-12-13T23:27:23.027Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "For the five reproduction inputs in the body, the redacted output of every parsable input parses with JSON.parse, and the credential text (10:30 or 30) is absent from it; A seeded property over JSON documents whose strings combine scheme-like prefixes, escapes, colons and at signs reports 0 outputs that fail to parse from parsable inputs, and 0 reveals of the seeded secret; No new over-redaction against 2026.12.12 on the existing url-credentials differentials"
+parent: pm-qwoy
+risk: low
+confidence: high
+expected_result: "Redacting a parsable JSON document returns a parsable document: a span read in a string's raw text never opens or closes inside an escape sequence."
+actual_result: "Strings such as x:\\t10:30@home and D:\\t10:30@home keep the escape's backslash and lose its letter, so the redacted document holds backslash plus [redacted] and JSON.parse refuses it."
+component: src/core/shared/url-credentials.ts
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1847,discovered_from,"2026-12-13T23:27:23.027Z","harness:claude-code","cli:create:dep",detected
+body: "## What happens\n\nURL-userinfo redaction reads a JSON string's raw text, so where a value spells a scheme-like prefix followed by a JSON escape (x:\\t, D:\\t, any letters, colon, backslash, escape letter) and later a colon and an at sign, the userinfo span opens after the backslash. The backslash stays and the escape letter is replaced, so the output holds the sequence backslash plus [redacted], which JSON.parse refuses.\n\n## Reproduction (redactUrlCredentialsInText)\n\n- [\"D:\\t10:30@home test\"] becomes [\"D:\\[redacted]@home test\"] (input parses, output does not)\n- [\"x:\\t10:30@home test\"] becomes [\"x:\\[redacted]@home test\"]\n- \"D:\\t10:30@home test\" (a bare JSON string) becomes \"D:\\[redacted]@home test\"\n- [\"D:\\\\t10:30@home test\"] (an escaped backslash) stays valid: [\"D:\\\\[redacted]@home test\"]\n- [\"a \\t10:30@home test\"] stays valid: the span opens after the escape\n\n2026.12.11, 2026.12.12 and the head of PR #1848 give the same output for every input above.\n\n## How it was found\n\nCodex review round 49 on PR #1848 reported [\"C:/logs\",\"D:\\t10:30@home test\"] becoming invalid JSON on the PR head. The release returns valid JSON for that input only because it redacts from C:/ across both members to the at sign ([\"C:/[redacted]@home test\"]), which the PR's drive-path fix stopped. Given alone, the second member splits the same way on both releases, so the defect predates the PR and was hidden by over-redaction.\n\n## Direction\n\nA span read in a JSON string's raw text should never open or close inside an escape: widen it to the escape's backslash (keeping an odd run of backslashes whole), or read the span in the decoded value and map its bounds back to whole escapes, as the document reading already does for quotes. A seeded property over JSON documents whose strings hold scheme-like prefixes, escapes, colons and at signs should assert that every output of a parsable input parses."

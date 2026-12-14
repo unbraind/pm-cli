@@ -1889,6 +1889,55 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     expect(redactUrlCredentialsInToken(deep)).not.toContain("fake");
     expect(performance.now() - started).toBeLessThan(3_000);
   });
+
+  it("lowers, copies and cuts out no text it cannot change (Codex review round 49 on PR #1848)", () => {
+    // An invocation that registered nothing to match lowered a long document twice, a replacement that changed
+    // nothing joined a copy, and every one-unit segment between half a million slash pairs was cut out of the
+    // text and read for an at sign. Each output is the previous head's and 2026.12.12's.
+    const lower = String.prototype.toLowerCase;
+    const join = urlCredentialsTestOnly.TextParts.prototype.join;
+    const lastIndexOf = String.prototype.lastIndexOf;
+    let longLowered = 0;
+    let longJoins = 0;
+    let atSearches = 0;
+    const lowers = vi.spyOn(String.prototype, "toLowerCase").mockImplementation(function (this: string) {
+      if (this.length >= 2 ** 20) longLowered += 1;
+      return lower.call(this);
+    });
+    const joins = vi.spyOn(urlCredentialsTestOnly.TextParts.prototype, "join").mockImplementation(function (this: InstanceType<typeof urlCredentialsTestOnly.TextParts>) {
+      const joined = join.call(this);
+      if (joined.length >= 2 ** 20) longJoins += 1;
+      return joined;
+    });
+    const searches = vi.spyOn(String.prototype, "lastIndexOf").mockImplementation(function (this: string, search: string, position?: number) {
+      if (search === "@") atSearches += 1;
+      return lastIndexOf.call(this, search, position);
+    });
+    const document = `{"p":"${"a".repeat(2 ** 20)}@x", "q":"note:V@x"}`;
+    const slashes = `["ab:y@h", "${"//a".repeat(20_000)}@x"]`;
+    try {
+      expect(runWithUrlCredentialInvocation(["a:b@c"], () => redactUrlCredentialsInText(document))).toBe(
+        `{"p":"${"a".repeat(2 ** 20)}@x", "q":"note:[redacted]@x"}`,
+      );
+      expect(redactUrlCredentialsInText(slashes)).toBe(`["ab:[redacted]@h", "${"//a".repeat(20_000)}@x"]`);
+    } finally {
+      lowers.mockRestore();
+      joins.mockRestore();
+      searches.mockRestore();
+    }
+    expect(longLowered).toBe(0);
+    // Only the passes that change the document join it: two replacements and the word reading's.
+    expect(longJoins).toBe(3);
+    // Only segments that hold an at sign are read for one; the previous head read 480,024.
+    expect(atSearches).toBeLessThan(100);
+    // The two scans' starts merge in order, a start both find kept once; where no backslash opens one, both
+    // lists of starts are one array.
+    const { all, slashOpened } = urlCredentialsTestOnly.authorityStarts("//a//b https:d ws://e", false);
+    expect(all).toStrictEqual([2, 5, 13, 20]);
+    expect(slashOpened).toBe(all);
+    const mixed = urlCredentialsTestOnly.authorityStarts("//a\\\\b", false);
+    expect([mixed.all, mixed.slashOpened]).toStrictEqual([[2, 5], [2]]);
+  });
 });
 
 describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
