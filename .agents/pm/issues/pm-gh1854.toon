@@ -6,7 +6,7 @@ status: open
 priority: 1
 tags[4]: "area:agent-ux","area:pagination","gh:1854",read-contract
 created_at: "2026-12-13T02:05:00.375Z"
-updated_at: "2026-12-14T01:56:11.086Z"
+updated_at: "2026-12-14T05:17:03.841Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "pm context --help describes the focus limit as one cap shared by high_level and low_level, matching the runtime; On every page of pm context and pm search, has_more is present and is true exactly when next_cursor is present; A paging spec walks a six-item fixture to the end on both commands and asserts has_more and next_cursor on every page"
@@ -14,7 +14,7 @@ parent: pm-mpbb
 risk: low
 confidence: high
 severity: medium
-repro_steps: "pm init; for kind in Epic Task Epic Task Epic Task; do pm create $kind \"Orientation fixture $kind\" --json; done; pm context --help; pm context --limit 2 --output-budget unbounded --json | jq '{high:(.high_level|length),low:(.low_level|length),applied_limit,has_more}'; then page context and search with --limit 2 --after <next_cursor> over these six items"
+repro_steps: "pm init; for kind in Epic Task Epic Task Epic Task; do pm create $kind \"Orientation fixture $kind\" --json; done; pm context --help; pm context --limit 2 --output-budget unbounded --json | jq '{high:(.high_level|length),low:(.low_level|length),applied_limit,has_more,next_cursor}'; then page context and search with --limit 2 --after <next_cursor> over these six items"
 expected_result: "Help matches the shared focus cap, and every page with next_cursor reports has_more true while the last page reports has_more false."
 actual_result: "Help says per section, and later pages omit has_more while still returning next_cursor."
 component: cli/context
