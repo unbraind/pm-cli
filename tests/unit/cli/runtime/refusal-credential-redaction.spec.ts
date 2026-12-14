@@ -237,6 +237,9 @@ describe("refusal credential redaction (pm-nhauur)", () => {
     expect(safe.details.sample.length).toBeLessThan(4);
     expect(safe.details).toMatchObject({ field: "reviews", total: 4, truncated: true });
     for (const entry of safe.details.sample) expect(entry.path).not.toContain("a:b@");
+    // Trailing entries leave first, so what stays is the producer's first entries, in order (CodeRabbit on PR #1848).
+    const ends = (sample: Array<{ path: string }>) => sample.map((entry) => entry.path.slice(-"0.toon".length));
+    expect(ends(safe.details.sample)).toStrictEqual(ends(details.sample).slice(0, safe.details.sample.length));
     // The producer's own object is left as it was, and a sample that still fits is kept whole.
     expect(details.sample).toHaveLength(4);
     const short = { field: "reviews", total: 1, sample: [{ path: "tasks/a:b@h.toon", kind: "file" }], truncated: false };

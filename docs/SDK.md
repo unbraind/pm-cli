@@ -1713,7 +1713,8 @@ could not be read, or that today's registry refuses too, is unchecked. Both carr
   URL rule decides where the cut ends: words leave its end until the rule keeps
   the sample unchanged, so the CLI never reads a cut, or a whole JSON word the
   ellipsis touches, as a credential. The cut does not depend on the
-  invocation, so the SDK and the CLI keep the same entries.
+  invocation, so the SDK and the CLI start from the same sample; the CLI's
+  refit after redaction (above) can then only drop its trailing entries.
   The key is in `details.field` only, never a top-level `field`, which reads
   as a flag. A lone surrogate in any sampled text, ids and paths included,
   becomes U+FFFD; ids and paths are never cut.

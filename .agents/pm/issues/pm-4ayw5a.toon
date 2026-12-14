@@ -6,10 +6,10 @@ status: open
 priority: 2
 tags[4]: coverage,hermeticity,local-hosted-parity,testing
 created_at: "2026-12-13T05:40:02.657Z"
-updated_at: "2026-12-14T00:34:54.190Z"
+updated_at: "2026-12-14T01:56:12.017Z"
 author: "harness:claude-code"
 estimated_minutes: 120
-acceptance_criteria: "The real-entrypoint spec passes in a local vitest worker on a host where the direct gate passes, or the spec runs the gate as a child process with a bounded wait and reports the child's stderr; A gate failure inside the spec fails that test without an unhandled process.exit, so coverage-summary.json is still written; The root cause of the in-process stall is named in the resolution"
+acceptance_criteria: "The real-entrypoint spec passes in a local vitest worker on a host where the direct gate passes, or the spec runs the gate as a child process with a bounded wait and reports the child's stderr; The root cause of the in-process stall is named in the resolution; A gate failure inside the spec fails that test without an unhandled process.exit, so the worker survives and the run reports every other verdict, and since a failed test suppresses coverage-summary.json unless --coverage.reportOnFailure=true is passed, the exact-coverage route either passes that option or documents the loss"
 parent: pm-u9d0
 risk: medium
 confidence: 60
