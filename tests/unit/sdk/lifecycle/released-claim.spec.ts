@@ -47,13 +47,14 @@ describe("released claim rule (GH-1851)", () => {
     const found = { assignee: "agent-a", claim_principal: "agent-a" };
     const reassigned = { assignee: "agent-c", claim_principal: "agent-a" };
     // The close reports what it found itself, so an unassigned item or the closing principal's own claim gives no receipt.
-    const judge = (left: object | undefined, closeFound: object | undefined, transitionPrincipal = "agent-b") =>
+    const judge = (left: object | undefined, closeFound: object | undefined, foundPrincipal = "agent-b", closePrincipal = foundPrincipal, foundOwnership: object = found) =>
       routedReleasedClaim({
-        transitionPrincipal,
-        found: left === undefined ? undefined : found,
+        found: left === undefined ? undefined : foundOwnership,
+        foundPrincipal,
         left,
         closeFound,
-        closeReleased: closeFound === undefined ? { previous_assignee: "close", previous_principal: "close" } : releasedClaimByOther(metadata(closeFound), transitionPrincipal),
+        closePrincipal,
+        closeReleased: closeFound === undefined ? { previous_assignee: "close", previous_principal: "close" } : releasedClaimByOther(metadata(closeFound), closePrincipal),
       });
     // No field update ran, or the close was never reached: the close's own report stands.
     expect(judge(undefined, { assignee: "agent-c" })).toEqual({ released: { previous_assignee: "agent-c", previous_principal: "agent-c" }, closeReportStands: true });
@@ -70,6 +71,11 @@ describe("released claim rule (GH-1851)", () => {
     expect(judge({}, { assignee: "agent-b" })).toEqual({ released: undefined, closeReportStands: true });
     // A field update that unassigned a claimed item leaves the close nothing to release beyond what the update found.
     expect(judge({ assignee: "project team" }, { assignee: "project team" })).toEqual({ released: holderA, closeReportStands: false });
+    // Codex reviews on PR #1862: each ownership is judged by the principal that found it. The field update's own
+    // temporary assignment is no released claim when the close resolves another principal, and an item the field
+    // update's principal held and cleared itself is not released by the close's.
+    expect(judge({ assignee: "agent-a" }, { assignee: "agent-a" }, "agent-a", "agent-b", {})).toEqual({ released: undefined, closeReportStands: false });
+    expect(judge({}, {}, "agent-a", "agent-b")).toEqual({ released: undefined, closeReportStands: true });
     // The holder's own routed close reports nothing.
     expect(judge(reassigned, { assignee: "agent-c", claim_principal: "agent-a" }, "agent-a")).toEqual({ released: undefined, closeReportStands: true });
     expect(sameOwnership({ assignee: "agent-a", claim_principal: 7 }, { assignee: "agent-a" })).toBe(true);

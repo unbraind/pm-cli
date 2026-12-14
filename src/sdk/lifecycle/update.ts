@@ -278,7 +278,7 @@ export interface ReopenUpdateResult extends UpdateResult {
 interface UpdateExecutionContext {
   recurrenceReason?: string;
   /** Told the ownership the locked update found, before it writes anything, so a routed close can judge the claim it releases (GH-1851). */
-  onOwnershipFound?: (found: ClaimOwnership) => void;
+  onOwnershipFound?: (found: ClaimOwnership, claimPrincipal: string) => void;
 }
 
 interface RecurrenceHistoryContext extends Record<string, unknown> {
@@ -2108,7 +2108,7 @@ async function routeCloseStatusUpdate(
       currentMetadata,
       otherFieldKeys,
       observed.update,
-      (fieldUpdate) => closeRoutedItem(context, fieldUpdate, observed.found),
+      (fieldUpdate) => closeRoutedItem(context, fieldUpdate, observed.found, observed.principal),
     );
   }
   let preUpdate: UpdateResult | undefined;
@@ -2121,7 +2121,7 @@ async function routeCloseStatusUpdate(
     });
     preUpdate = await observed.update(context.id, preUpdateOptions, context.global);
   }
-  return closeRoutedItem(context, preUpdate, observed.found);
+  return closeRoutedItem(context, preUpdate, observed.found, observed.principal);
 }
 
 /**
@@ -2132,12 +2132,22 @@ async function routeCloseStatusUpdate(
 function observeOwnershipFound(): {
   update: (id: string, options: UpdateOperationOptions, global: GlobalOptions) => Promise<UpdateResult>;
   readonly found: ClaimOwnership | undefined;
+  readonly principal: string | undefined;
 } {
   let found: ClaimOwnership | undefined;
+  let principal: string | undefined;
   return {
-    update: (id, options, global) => runUpdateWithContext(id, options, global, { onOwnershipFound: (ownership) => { found = ownership; } }),
+    update: (id, options, global) => runUpdateWithContext(id, options, global, {
+      onOwnershipFound: (ownership, claimPrincipal) => {
+        found = ownership;
+        principal = claimPrincipal;
+      },
+    }),
     get found() {
       return found;
+    },
+    get principal() {
+      return principal;
     },
   };
 }
@@ -2147,13 +2157,15 @@ async function closeRoutedItem(
   context: CloseRouteContext,
   preUpdate: UpdateResult | undefined,
   found: ClaimOwnership | undefined,
+  foundPrincipal: string | undefined,
 ): Promise<UpdateResult> {
-  // The close resolves its principal from the settings it reads itself, so the claim is judged by the principal the
-  // close reports: the one that released it (Codex review on PR #1862).
-  let transitionPrincipal = resolveClaimPrincipal(resolveAuthor(context.options.author, context.settings.author_default));
+  // The field update and the close each resolve their principal from the settings they read, so each ownership is
+  // judged by the principal that found it (Codex reviews on PR #1862).
+  const snapshotPrincipal = resolveClaimPrincipal(resolveAuthor(context.options.author, context.settings.author_default));
   let closeFound: ClaimOwnership | undefined;
+  let closePrincipal = snapshotPrincipal;
   const judge = (closeReleased: ReleasedClaimReceipt | undefined) =>
-    routedReleasedClaim({ transitionPrincipal, found, left: preUpdate?.item, closeFound, closeReleased });
+    routedReleasedClaim({ found, foundPrincipal: foundPrincipal ?? snapshotPrincipal, left: preUpdate?.item, closeFound, closePrincipal, closeReleased });
   let closeResult: Awaited<ReturnType<typeof runClose>>;
   try {
     closeResult = await runCloseObservingOwnership(
@@ -2168,7 +2180,7 @@ async function closeRoutedItem(
       context.global,
       (ownership, principal) => {
         closeFound = ownership;
-        transitionPrincipal = principal;
+        closePrincipal = principal;
       },
     );
   } catch (error: unknown) {
@@ -3428,7 +3440,7 @@ async function runUpdateWithContext(
       skipNoop: true,
       async mutate(document) {
         releasedClaim = undefined;
-        execution.onOwnershipFound?.({ assignee: document.metadata.assignee, claim_principal: document.metadata.claim_principal });
+        execution.onOwnershipFound?.({ assignee: document.metadata.assignee, claim_principal: document.metadata.claim_principal }, resolveClaimPrincipal(author));
         const fromStatus = document.metadata.status;
         const evidenceBefore = terminalEvidenceSnapshot(document.metadata);
         lifecycleTransition = prepareRecurrenceTransition({

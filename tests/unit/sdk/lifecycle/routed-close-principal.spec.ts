@@ -22,7 +22,7 @@ vi.mock("../../../../src/sdk/lifecycle/close.js", async (importOriginal) => {
 });
 
 describe("a routed close whose default author changes after its field update (GH-1851)", () => {
-  it("judges the claim by the principal the close used (Codex review on PR #1862)", async () => {
+  it("judges each ownership by the principal that found it (Codex reviews on PR #1862)", async () => {
     await withTempPmPath(async (context) => {
       const saved = process.env.PM_AUTHOR;
       // With no author asserted, the configured default author is the principal each write resolves.
@@ -44,6 +44,15 @@ describe("a routed close whose default author changes after its field update (GH
         expect(routed.item.status).toBe("closed");
         expect(routed).not.toHaveProperty("released_claim");
         expect(routed.warnings.some((warning) => warning.startsWith("claim_released:"))).toBe(false);
+        // A canceled item's field update clears its own principal's assignment itself; the close, as agent-b, released nothing.
+        await setDefaultAuthor("agent-a");
+        const canceled = createTestItemId(context, { title: "Canceled, held by agent-a", status: "canceled", assignee: "agent-a" });
+        race.beforeClose = () => setDefaultAuthor("agent-b");
+        const fromCanceled = await runUpdate(canceled, { status: "closed", closeReason: "done", description: "changed", force: true }, global);
+        expect(race.beforeClose).toBeUndefined();
+        expect(fromCanceled.item.status).toBe("closed");
+        expect(fromCanceled).not.toHaveProperty("released_claim");
+        expect(fromCanceled.warnings.some((warning) => warning.startsWith("claim_released:"))).toBe(false);
         // The same holds for the refusal a close returns when a stale dependent's auto-unblock is refused after it committed.
         await setDefaultAuthor("agent-a");
         const blocker = createTestItemId(context, { title: "Unassigned blocker, routed to close" });

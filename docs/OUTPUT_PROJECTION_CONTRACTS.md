@@ -361,13 +361,16 @@ the rows, next cursor and page state needed to advance the chain: `has_more`
 on every resumed page, true when `next_cursor` is present and false on the
 last page. An `--output-limit` that cuts a page's rows also sets `has_more`,
 with `truncated` and `applied_bound` naming that limit; raise it to read the
-rest. Such a cut last page carries `has_more` without a usable cursor:
-`search` and `context` omit `next_cursor`, while `list --json` reports it as
-null, so test for a cursor value rather than for the field. A first `search`
-or `context` page carries `has_more` only when more rows follow, so its absence
-ends the loop. `list` reports it in JSON and in `--full` TOON; only its default
-brief TOON projection may leave it out of a page that holds every row, where
-its absence also ends the loop. The query
+rest. While `has_more` is true, continue with `next_cursor` when it holds a
+value: an output budget that also compacts the page may rebase it onto the
+rows it cut. A last page cut by `--output-limit` alone has no usable cursor
+(`search` and `context` omit `next_cursor`, while `list --json` reports it as
+null), so test for a cursor value rather than for the field, and reissue the
+same `after` request with a higher limit. A first `search` or `context` page
+carries `has_more` only when more rows follow, so its absence ends the loop.
+`list` reports it in JSON and in `--full` TOON; its other TOON projections (the
+default brief one, `--compact` and `--fields`) may leave it out of a page that
+holds every row, where its absence also ends the loop. The query
 page's `truncated`, page counts, total,
 timestamps, and the full
 intent receipt are referenced from the first page instead of being re-emitted. Calls

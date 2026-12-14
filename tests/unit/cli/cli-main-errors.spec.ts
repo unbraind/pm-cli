@@ -3941,12 +3941,23 @@ export default {
         [{ reason: "flag_typo", from: "--literl", to: ["--literal"] }],
       ), value).toContain('history redact pm-example --literl "[redacted]" --replacement "[redacted]"');
     }
-    // An option spelling the typed mapping does not follow leaks a value it holds whole after its =, so it falls back.
+    // An alias spelling the typed mapping does not follow is searched, inline value or separated, so it falls back.
     expect(typedAttempt(
       ["history", "redact", "pm-example", "-l=bare-value-canary", "--replacment", "again"],
+      ["history", "redact", "pm-example", "--literal=bare-value-canary", "--replacement", "again"],
+      [{ reason: "flag_alias", from: "-l=bare-value-canary", to: ["--literal=bare-value-canary"] }, { reason: "flag_typo", from: "--replacment", to: ["--replacement"] }],
+    )).toContain('"--literal=[redacted]" --replacement "[redacted]"');
+    expect(typedAttempt(
+      ["history", "redact", "pm-example", "-L", "bare-value-canary", "--replacment", "again"],
       ["history", "redact", "pm-example", "--literal", "bare-value-canary", "--replacement", "again"],
-      [{ reason: "flag_typo", from: "--replacment", to: ["--replacement"] }],
+      [{ reason: "flag_alias", from: "-L", to: ["--literal"] }, { reason: "flag_typo", from: "--replacment", to: ["--replacement"] }],
     )).toContain('--literal "[redacted]" --replacement "[redacted]"');
+    // A boolean option before the command does not make the next command word a value (Codex review on PR #1862).
+    expect(typedAttempt(
+      ["--json", "history", "redact", "pm-example", "--literl", "history", "--replacement", "done"],
+      ["--json", "history", "redact", "pm-example", "--literal", "history", "--replacement", "done"],
+      [{ reason: "flag_typo", from: "--literl", to: ["--literal"] }],
+    )).toContain('--json history redact pm-example --literl "[redacted]" --replacement "[redacted]"');
     // A rewritten token is searched whole, so a value holding the placeholder text still falls back.
     expect(typedAttempt(
       ["history", "redact", "pm-example", "literal=bare-value-canary[redacted]text", "--replacment", "again"],

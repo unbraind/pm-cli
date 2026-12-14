@@ -358,13 +358,13 @@ function flagOf(token: string): string {
  * redaction removed. Each redacted token gives its value (the part after `=`,
  * or the whole token for a separated value); an empty value cannot leak.
  *
- * Only a token the typed redaction left as typed can hold one, and where it
- * can is read from what bootstrap did with it: a token bootstrap rewrote into
- * other tokens (a bare `literal=VALUE`, a merged list) is searched for each
- * value. Any other token holds one only where the redaction removes values,
- * whole: after an option's `=`, or as the token after an option. Command words,
- * positionals and flag names are not values, so neither `redact` nor `act`
- * inside it survives as one (Codex and Greptile reviews on PR #1862).
+ * Only a token the typed redaction left as typed can hold one, and bootstrap's
+ * trace says which: every token it rewrote in a way the typed redaction does
+ * not follow (a bare `literal=VALUE`, a merged list, a flag spelling that is
+ * not a long flag), and the token after such a flag, is searched for each
+ * value. Every other token reached the normalized invocation as typed, where
+ * the same redaction rule applies to it, so command words, positionals and
+ * flag names are never read as values (Codex and Greptile reviews on PR #1862).
  */
 function keepsRedactedValues(params: { rawArgv: readonly string[]; typedArgv: readonly string[]; normalizedArgv: readonly string[]; redactedArgv: readonly string[]; rewritten: readonly string[] }): boolean {
   const values = params.normalizedArgv.flatMap((token, index) => {
@@ -374,24 +374,24 @@ function keepsRedactedValues(params: { rawArgv: readonly string[]; typedArgv: re
     const value = redacted?.endsWith("=[redacted]") === true ? token.slice(token.indexOf("=") + 1) : token;
     return value.length > 0 ? [value] : [];
   });
+  const rewritten = (token: string | undefined): boolean => token !== undefined && params.rewritten.some((from) => from.includes(token));
   return params.typedArgv.every((token, index) => {
     if (token !== params.rawArgv[index]) return true;
-    if (params.rewritten.some((from) => from.includes(token))) return !values.some((value) => token.includes(value));
     const previous = params.rawArgv[index - 1];
-    const separated = previous?.startsWith("-") === true && !previous.includes("=") ? token : undefined;
-    const inline = token.startsWith("-") && token.includes("=") ? token.slice(token.indexOf("=") + 1) : undefined;
-    return !values.some((value) => value === separated || value === inline);
+    const searched = rewritten(token) || (previous?.startsWith("-") === true && !previous.includes("=") && rewritten(previous));
+    return !searched || !values.some((value) => token.includes(value));
   });
 }
 
 /**
- * What bootstrap rewrote into other tokens, as the trace gives it: every
- * rewrite but a flag spelling the typed redaction follows and the command,
- * executable and item-id rewrites, whose tokens name rather than carry values.
+ * What bootstrap rewrote in a way the typed redaction does not follow, as the
+ * trace gives it: every rewrite but a long flag spelling it maps (see
+ * typoCorrections) and the command, executable and item-id rewrites, whose
+ * tokens name rather than carry values.
  */
-function rewrittenTokens(trace: ReadonlyArray<{ from: unknown; reason: string }>): string[] {
-  const naming = new Set(["flag_typo", "flag_alias", "executable_alias", "command_alias", "item_id_alias"]);
-  return trace.filter((entry) => !naming.has(entry.reason)).map((entry) => String(entry.from));
+function rewrittenTokens(trace: ReadonlyArray<{ from: unknown; to: unknown; reason: string }>): string[] {
+  const naming = new Set(["executable_alias", "command_alias", "item_id_alias"]);
+  return trace.filter((entry) => !naming.has(entry.reason) && !isFollowedCorrection(entry)).map((entry) => String(entry.from));
 }
 
 /**
@@ -402,12 +402,19 @@ function rewrittenTokens(trace: ReadonlyArray<{ from: unknown; reason: string }>
 function typoCorrections(trace: ReadonlyArray<{ from: unknown; to: unknown; reason: string }>): Map<string, string> {
   const corrections = new Map<string, string>();
   for (const entry of trace) {
-    if (entry.reason !== "flag_typo" && entry.reason !== "flag_alias") continue;
-    const typed = flagOf(String(entry.from));
-    const canonical = flagOf(String(Array.isArray(entry.to) ? entry.to[0] : entry.to));
-    if (typed.startsWith("--") && canonical.startsWith("--")) corrections.set(typed, canonical);
+    if (isFollowedCorrection(entry)) corrections.set(flagOf(String(entry.from)), correctedFlag(entry));
   }
   return corrections;
+}
+
+/** The flag a typo or alias trace entry corrects to. */
+function correctedFlag(entry: { to: unknown }): string {
+  return flagOf(String(Array.isArray(entry.to) ? entry.to[0] : entry.to));
+}
+
+/** Whether a trace entry corrects one long flag spelling to another, which the typed redaction maps and redacts. */
+function isFollowedCorrection(entry: { from: unknown; to: unknown; reason: string }): boolean {
+  return (entry.reason === "flag_typo" || entry.reason === "flag_alias") && flagOf(String(entry.from)).startsWith("--") && correctedFlag(entry).startsWith("--");
 }
 
 /**
