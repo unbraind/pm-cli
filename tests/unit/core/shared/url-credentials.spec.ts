@@ -1653,19 +1653,27 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     // structure exemption each built a million members, against 6 to 14 MiB on both releases.
     const members = "{},".repeat(30_000);
     const document = `["@", ${members}{}]`;
+    // Since round 52 a call reads documents only in a text under 65,536 units, so discovery and the structure
+    // exemption are driven just under it (CodeRabbit on PR #1848); the longer texts stay as controls.
+    const fewer = "{},".repeat(21_000);
+    const near = `["@", ${fewer}{}]`;
     const parse = vi.spyOn(JSON, "parse");
+    const reads = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
     try {
       const led = `[${members} "a:b@c"]`;
       expect(redactUrlCredentialsInText(led)).toBe(led.replace("a:b@c", "a:[redacted]@c"));
-      const enclosing = `${"[ ".repeat(8)}${document} note${" ]".repeat(8)}`;
+      const enclosing = `${"[ ".repeat(8)}${near} note${" ]".repeat(8)}`;
       expect(redactUrlCredentialsInText(enclosing)).toBe(enclosing);
+      expect(reads.mock.calls.some(([text]) => text === near)).toBe(true);
       const words = `${document} ${Array.from({ length: 3 }, (_, index) => `["${index}${"f".repeat(65_536)}@"]`).join(" ")} ab:y@h`;
       expect(redactUrlCredentialsInText(words)).toBe(words.replace("ab:y@h", "ab:[redacted]@h"));
-      const structure = `[ ${members}{}]`;
+      const structure = `[ ${fewer}{}]`;
       expect(runWithUrlCredentialInvocation(["abc:{},{},@x"], () => redactUrlCredentialsInText(structure))).toBe("[ [redacted]{}]");
-      expect(parse.mock.calls.filter(([text]) => typeof text === "string" && text.length >= 65_536)).toEqual([]);
+      expect(reads.mock.calls.some(([text]) => text === structure)).toBe(true);
+      expect(parse.mock.calls.filter(([text]) => typeof text === "string" && text.length >= 60_000)).toEqual([]);
     } finally {
       parse.mockRestore();
+      reads.mockRestore();
     }
   });
 
