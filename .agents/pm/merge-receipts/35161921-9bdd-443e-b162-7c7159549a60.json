@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "id": "35161921-9bdd-443e-b162-7c7159549a60",
+  "item_path": ".agents/pm/issues/pm-gh1851.toon",
+  "item_id": "pm-gh1851",
+  "requested_preference": "ours",
+  "requested_preference_applied": false,
+  "conflict_resolution": "latest_document_update",
+  "fields_from_theirs": [
+    "assignee",
+    "claim_principal",
+    "status"
+  ],
+  "union_fields": [
+    "files"
+  ],
+  "merged_field_hashes": {
+    "assignee": "6d6400d08b1f9a7f2d29c247bf8887fb04ad8975eb9a4daf61e915cdaa7e5fa3",
+    "claim_principal": "be9cd95fca6da97a16fef1ba51a9e107f479ea6323a4b514fbf65ba0d4eaf01e",
+    "status": "957be85f89c8063a8842664f5a445db848b7325838be33eadb268c8d554ec887",
+    "files": "357f95b258a19f5f5a074de00ef4b0c8f77a8bbb64a561255b98888e50bc084d"
+  },
+  "decisions": [],
+  "operation": {
+    "kind": "rebase",
+    "original_head": "b944ef125a50b558d41098eae94cd9d5691aecde",
+    "original_blob": "3fe61a66d3be05360712ee80385b914379dbb4c2"
+  },
+  "state": "reconciled",
+  "created_at": "2026-12-14T11:57:08.942Z",
+  "value_availability": "hash_only",
+  "value_policy": "bounded_non_sensitive_scalars_v1",
+  "reconciled_at": "2026-12-14T12:07:46.136Z"
+}

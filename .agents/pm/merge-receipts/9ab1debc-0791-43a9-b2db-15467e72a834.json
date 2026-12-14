@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "id": "9ab1debc-0791-43a9-b2db-15467e72a834",
+  "item_path": ".agents/pm/issues/pm-gh1855.toon",
+  "item_id": "pm-gh1855",
+  "requested_preference": "ours",
+  "requested_preference_applied": false,
+  "conflict_resolution": "latest_document_update",
+  "fields_from_theirs": [
+    "assignee",
+    "claim_principal",
+    "status"
+  ],
+  "union_fields": [],
+  "merged_field_hashes": {
+    "assignee": "6d6400d08b1f9a7f2d29c247bf8887fb04ad8975eb9a4daf61e915cdaa7e5fa3",
+    "claim_principal": "be9cd95fca6da97a16fef1ba51a9e107f479ea6323a4b514fbf65ba0d4eaf01e",
+    "status": "957be85f89c8063a8842664f5a445db848b7325838be33eadb268c8d554ec887"
+  },
+  "decisions": [],
+  "operation": {
+    "kind": "rebase",
+    "original_head": "b944ef125a50b558d41098eae94cd9d5691aecde",
+    "original_blob": "cd694106fb6838476120137cdce9368178093269"
+  },
+  "state": "reconciled",
+  "created_at": "2026-12-14T11:57:07.478Z",
+  "value_availability": "hash_only",
+  "value_policy": "bounded_non_sensitive_scalars_v1",
+  "reconciled_at": "2026-12-14T12:07:46.137Z"
+}
