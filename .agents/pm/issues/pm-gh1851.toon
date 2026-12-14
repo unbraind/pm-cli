@@ -2,13 +2,13 @@ id: pm-gh1851
 title: "GH-1851: closing an item another agent has claimed silently clears the claim, with no receipt field and no override"
 description: "Reported on GH-1851 (pm 2026.12.12, minimal preset, no git). Agent B closes an item agent A claimed with --start; the close exits 0, the claim disappears and the close receipt says nothing about it, so A learns of the handoff only by reading history. A claim is pm's contention record between agents, so a terminal transition that clears another principal's active claim should report the ownership change in its receipt (for example released_claim naming the previous owner and principal) or require an explicit takeover override. pm-8xgg7i (closed) made close clear claim_principal along with the assignee; this item owns telling the caller."
 type: Issue
-status: in_progress
+status: closed
 priority: 1
 tags[4]: "area:claims","area:multi-agent","gh:1851",receipt-contract
 created_at: "2026-12-13T02:03:56.459Z"
-updated_at: "2026-12-13T21:08:35.805Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#a95f19c68a8836396beb4440"
+updated_at: "2026-12-14T13:22:49.083Z"
+closed_at: "2026-12-14T13:22:49.055Z"
+completed_at: "2026-12-14T13:22:49.055Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "A close or other terminal transition that clears an active claim held by another principal reports released_claim with the previous owner in its JSON receipt and a line in text output; A close by the claim holder itself reports nothing new; The behaviour is decided in one place shared by close, close-many and the SDK close path, proven by specs on all three"
@@ -17,12 +17,22 @@ risk: medium
 confidence: high
 severity: medium
 repro_steps: "pm init; id=$(pm create Task 'Claimed handoff' --json | jq -er .id); PM_AUTHOR=alice pm claim $id --start --json; PM_AUTHOR=bob pm close $id 'Bob closure' --json; pm get $id --json | jq '{status:.item.status,claim_state}'"
+resolution: "Close, close many, the SDK closeItem, an update routed to close and an update to canceled return released_claim { previous_assignee, previous_principal } and warn claim_released:<id>:<assignee> when another principal held the claim, judged as pm claim judges it (claim_principal, else the assignee). One module, src/sdk/lifecycle/released-claim.ts, decides it for every path; a transition by the holder, or one whose own update wrote the assignee, reports nothing. An update to canceled now also clears claim_principal, as close already did."
 expected_result: "The close receipt reports that Alice's active claim was released, or the close requires an explicit takeover."
-actual_result: "Exit 0, claim cleared, receipt silent."
+actual_result: "The branch's tests for this fix pass and fail on main a7d65bcdc; full coverage 100/100/100/100 on the branch (85,731 statements, 66,880 branches)."
 component: cli/close
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-8xgg7i,related,"2026-12-13T02:03:56.459Z","harness:claude-code","cli:create:dep",detected
 files[2]{path,scope,note}:
   src/sdk/lifecycle/released-claim.ts,project,"GH-1851: one released-claim rule for close, close many, closeItem, update routed to close and update to canceled"
   tests/unit/sdk/lifecycle/released-claim.spec.ts,project,"GH-1851: every branch of the released-claim rule"
+close_reason: "Fixed: a close that releases another principal's claim says so in the receipt and a warning"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-gh1851
+  gate_id: released-claim-receipt
+  negative_control: "On main a7d65bcdc, released-claim.spec.ts cannot load because src/sdk/lifecycle/released-claim.ts does not exist, and close-command.spec.ts (reports a claim another principal held when close, close-many or the SDK close clears it) fails: the close clears the claim with no released_claim field and no warning."
+  local_checks[2]: node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/released-claim.spec.ts tests/unit/commands/lifecycle/close-command.spec.ts,node scripts/run-tests.mjs coverage
+  hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""

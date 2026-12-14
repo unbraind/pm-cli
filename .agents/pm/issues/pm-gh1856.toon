@@ -2,20 +2,35 @@ id: pm-gh1856
 title: "GH-1856: pm-cli's changelog commands must surface pm-changelog's pinned-omission advisory once a release carries it, and pm-p1ohqh's release attribution needs a separate review"
 description: "Reported on GH-1856. pm-cli's changelog:pm and changelog:pm:check install the latest published pm-changelog. Up to 2026.12.13 it silently leaves out a selected close whose item pins an already-released version that lacks the entry: unbraind/pm-changelog#471, tracked here as pm-dqzodm, first seen with pm-p1ohqh and tag v2026.12.12. The upstream fix (pm-changelog PR #485, open on 2026-12-13) adds an advisory and keeps published sections stable. Once a pm-changelog release carries it, verify that both pm-cli consumers install that release and show the advisory for a real pinned omission. Separately, review pm-p1ohqh's release attribution: the published tracker shows it open and the tagged changelog has no entry for it, and the published 2026.12.12 section must stay intact when its delivery is recorded. pm-dqzodm's criteria already cover picking up the fixed release with a clean check; this item adds the advisory proof and the attribution review."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[5]: changelog,"gh:1856",pm-changelog,release,upstream
 created_at: "2026-12-13T13:53:26.597Z"
-updated_at: "2026-12-13T13:54:55.660Z"
+updated_at: "2026-12-14T13:22:57.761Z"
+closed_at: "2026-12-14T13:22:57.743Z"
+completed_at: "2026-12-14T13:22:57.743Z"
 author: "harness:claude-code"
 estimated_minutes: 45
 acceptance_criteria: "changelog:pm and changelog:pm:check run the first pm-changelog release that carries the advisory from unbraind/pm-changelog#485; In a scratch worktree, a closed item pinned to an already-released version without an entry makes both commands report the advisory with the item id and pinned release; pm-p1ohqh's release attribution is decided and recorded without changing the published 2026.12.12 section, and the regenerated CHANGELOG.md keeps every link main has"
 parent: pm-u9d0
 risk: low
 confidence: high
+resolution: "Both pm-cli changelog commands install pm-changelog unpinned, so they now run 2026.12.14, the first release with the closed_item_omitted advisory from pm-changelog#485. A real pinned omission is named with its id and pinned release, and main's tracker has none. pm-p1ohqh stays unpinned: it was open at the v2026.12.12 tag and closed on 2026-12-13, so it is listed under Unreleased and ships with the next cut, and the published 2026.12.12 section is unchanged."
 expected_result: "Once a pm-changelog release carries the advisory, changelog:pm and changelog:pm:check name every selected close they leave out, with its id and pinned release, and pm-p1ohqh's delivery is recorded without changing the published 2026.12.12 section"
-actual_result: With pm-changelog up to 2026.12.13 a selected close pinned to an already-released version without an entry is left out with no warning; the advisory is still unreleased (pm-changelog PR #485 open on 2026-12-13)
+actual_result: "changelog:pm:check on main runs pm-changelog 2026.12.14 and reports the file unchanged with no warning; the scratch probe is named by both commands on 2026.12.14 and silent on 2026.12.12."
+component: release/changelog
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-dqzodm,related,"2026-12-13T13:53:26.597Z","harness:claude-code","cli:create:dep",detected
   pm-p1ohqh,related,"2026-12-13T13:53:26.597Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-14T13:22:55.887Z","harness:claude-code","Verified on 2026-12-14 against pm-changelog 2026.12.14, the first release carrying the advisory from unbraind/pm-changelog#485 (merged 2026-12-13, released 2026-12-14 09:32 UTC).\n\n1. Both consumers run it. changelog:pm and changelog:pm:check each start with changelog:pm:install, which installs npm:pm-changelog unpinned. On main (a7d65bcdc) the install reported version 2026.12.14, and the check rendered version 2026.12.13-2 with the file unchanged and no warning, so main's tracker has no pinned omission.\n\n2. A real pinned omission is reported. In a scratch worktree of main, a Task was created, closed and pinned with update --release 2026.12.12, a tagged release whose saved section lacks it. Both package.json commands, run as written with only the binary path changed, printed: Warning: closed_item_omitted: (item id) appears in no section because release 2026.12.12 keeps its published section. Check its release assignment. The same line appears in the warnings field, with the item id and the pinned release. Both exited 0, because the advisory is a warning and the published section stays stable. The same commands on main's own tracker are the control: no warning.\n\n3. pm-p1ohqh's attribution: at the v2026.12.12 tag the item was still open, so that section rightly has no entry for it. It was closed on 2026-12-13 with no release pin, so the regenerated CHANGELOG.md lists it under Unreleased, and it ships with the next cut. Decision: keep it unpinned so its delivery is recorded in the next release section. Pinning it to 2026.12.12 would only produce this advisory, because the published section is kept as tagged. The published 2026.12.12 section is unchanged, and the check reports the file unchanged against main, so every link main has is kept."
+close_reason: "Verified: both changelog commands run pm-changelog 2026.12.14 and name a pinned omission; pm-p1ohqh stays unpinned and ships in the next release section"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-gh1856
+  gate_id: changelog-pm-check-closed-item-omitted
+  negative_control: "In a scratch worktree of main, a closed Task pinned to release 2026.12.12, whose tagged section lacks it: pm-changelog 2026.12.12 counts it (item_count 3032) but renders it in no section and prints no warning; with pm-changelog 2026.12.14 both changelog:pm and changelog:pm:check print closed_item_omitted with the item id and the pinned release."
+  local_checks[2]: "pnpm changelog:pm:check","pnpm changelog:pm"
+  hosted_checks[1]: Gates (static)
 body: ""

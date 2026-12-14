@@ -2,13 +2,13 @@ id: pm-gh1854
 title: "GH-1854: pm context --limit help says per section while the focus groups share one cap, and later context and search pages drop has_more while returning next_cursor"
 description: "Reported on GH-1854 (pm 2026.12.12). (1) pm context --help says Limit focus and agenda rows per section, but high_level and low_level share one focus limit (--limit 2 on two Epics and two Tasks returns one of each). Either the help says the focus groups share one limit or the limit applies per section. (2) Paging pm context and pm search <query> with --limit 2 on a six-item fixture returns next_cursor on later pages while has_more is missing although another page exists, so agents that loop on has_more stop early. Every page that returns next_cursor must carry has_more true, and the last page has_more false."
 type: Issue
-status: in_progress
+status: closed
 priority: 1
 tags[4]: "area:agent-ux","area:pagination","gh:1854",read-contract
 created_at: "2026-12-13T02:05:00.375Z"
-updated_at: "2026-12-14T05:17:03.841Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#a95f19c68a8836396beb4440"
+updated_at: "2026-12-14T13:22:53.984Z"
+closed_at: "2026-12-14T13:22:53.964Z"
+completed_at: "2026-12-14T13:22:53.964Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "pm context --help describes the focus limit as one cap shared by high_level and low_level, matching the runtime; On every page of pm context and pm search, has_more is present and is true exactly when next_cursor is present; A paging spec walks a six-item fixture to the end on both commands and asserts has_more and next_cursor on every page"
@@ -17,7 +17,17 @@ risk: low
 confidence: high
 severity: medium
 repro_steps: "pm init; for kind in Epic Task Epic Task Epic Task; do pm create $kind \"Orientation fixture $kind\" --json; done; pm context --help; pm context --limit 2 --output-budget unbounded --json | jq '{high:(.high_level|length),low:(.low_level|length),applied_limit,has_more,next_cursor}'; then page context and search with --limit 2 --after <next_cursor> over these six items"
+resolution: "Every page of pm context and pm search carries has_more, true exactly when next_cursor is present; truncated stays first-page metadata. The context --limit help says the focus limit is one cap shared by high_level and low_level. The calibration gate no longer counts has_more as repeated metadata and checks it against next_cursor on every page."
 expected_result: "Help matches the shared focus cap, and every page with next_cursor reports has_more true while the last page reports has_more false."
-actual_result: "Help says per section, and later pages omit has_more while still returning next_cursor."
+actual_result: "The branch's tests for this fix pass and fail on main a7d65bcdc; full coverage 100/100/100/100 on the branch (85,731 statements, 66,880 branches)."
 component: cli/context
+close_reason: "Fixed: every continuation page reports has_more, and the context --limit help names the shared focus cap"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-gh1854
+  gate_id: continuation-has-more
+  negative_control: "On main a7d65bcdc, query-pagination.spec.ts (reports has_more on every page, true exactly when next_cursor is present, to the last page) fails, as do the default-list-order and extension-after-operand integration tests, context-intent-contracts.spec.ts and the calibration gate spec: continuation pages of context and search drop has_more."
+  local_checks[2]: node scripts/run-tests.mjs test -- tests/unit/commands/query/query-pagination.spec.ts tests/unit/sdk/context-intent-contracts.spec.ts tests/unit/scripts/release/context-intent-calibration-gate.spec.ts,node scripts/run-tests.mjs coverage
+  hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""

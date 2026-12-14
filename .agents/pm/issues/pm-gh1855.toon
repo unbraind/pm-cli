@@ -2,13 +2,13 @@ id: pm-gh1855
 title: "GH-1855: a flag-typo refusal records the corrected flag as the attempted command, so the recovery bundle loses what the caller typed"
 description: "Reported on GH-1855 (pm 2026.12.12). pm get <id> --deph full --json exits 2 and identifies the typo, but recovery.attempted_command, recovery.suggested_retry and recovery.provided_fields all show the corrected --depth. An agent that keeps only the recovery bundle cannot tell what it actually sent, and a review of agent mistakes sees none. attempted_command and provided_fields must preserve the caller's input; only suggested_retry uses the correction. pm-stq61b (closed) fixed dash-leading prose values in the same unknown-option recovery path."
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags[4]: agent-ux,"area:recovery","gh:1855",refusal-contract
 created_at: "2026-12-13T02:05:08.448Z"
-updated_at: "2026-12-13T21:08:37.956Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#a95f19c68a8836396beb4440"
+updated_at: "2026-12-14T13:22:55.313Z"
+closed_at: "2026-12-14T13:22:55.290Z"
+completed_at: "2026-12-14T13:22:55.290Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "A flag-typo refusal's recovery.attempted_command and provided_fields preserve the flag as typed; suggested_retry carries the corrected flag; A spec runs the GH-1855 reproduction and asserts all three fields, including a typo with an inline value (--deph=full)"
@@ -17,9 +17,19 @@ risk: low
 confidence: high
 severity: medium
 repro_steps: "pm init; id=$(pm create Task 'Flag recovery' --json | jq -er .id); pm get $id --deph full --json 2>refusal.json; jq '{code,attempted:.recovery.attempted_command,retry:.recovery.suggested_retry,provided:.recovery.provided_fields}' refusal.json"
+resolution: An unknown-option refusal's attempted_command and provided_fields echo what the caller typed; only suggested_retry carries the corrected flag.
 expected_result: attempted_command and provided_fields show --deph; suggested_retry shows --depth.
-actual_result: All three show --depth.
+actual_result: "The branch's tests for this fix pass and fail on main a7d65bcdc; full coverage 100/100/100/100 on the branch (85,731 statements, 66,880 branches)."
 component: cli/recovery
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-stq61b,related,"2026-12-13T02:05:08.448Z","harness:claude-code","cli:create:dep",detected
+close_reason: "Fixed: a flag-typo refusal records the flag as typed and corrects only the retry"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-gh1855
+  gate_id: typo-refusal-attempted-command
+  negative_control: "On main a7d65bcdc, help-runtime.spec.ts (keeps the flag as typed in a typo refusal's recovery and corrects only the retry) and two cli-main-errors.spec.ts tests fail: attempted_command and provided_fields echo the corrected flag."
+  local_checks[2]: node scripts/run-tests.mjs test -- tests/integration/help-runtime.spec.ts tests/unit/cli/cli-main-errors.spec.ts,node scripts/run-tests.mjs coverage
+  hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""

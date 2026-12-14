@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- GH-1855: a flag-typo refusal records the corrected flag as the attempted command, so the recovery bundle loses what the caller typed ([pm-gh1855](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1855.toon))
+- GH-1854: pm context --limit help says per section while the focus groups share one cap, and later context and search pages drop has_more while returning next_cursor ([pm-gh1854](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1854.toon))
+- GH-1853: update --status open on a closed item clears closure evidence silently, and neither help nor receipt points to pm item reopen ([pm-gh1853](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1853.toon))
+- GH-1852: pm init prints telemetry enabled (max) while PM_TELEMETRY_DISABLED turns runtime telemetry off ([pm-gh1852](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1852.toon))
+- GH-1851: closing an item another agent has claimed silently clears the claim, with no receipt field and no override ([pm-gh1851](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1851.toon))
+- GH-1850: the suggested retry after an already-terminal close refusal is not bound to the refused state, so it overwrites closure evidence another agent added meanwhile ([pm-gh1850](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1850.toon))
 - pm-changelog 2026.12.12 drops 686 published entries from CHANGELOG.md: each released section is copied from its own tag, losing corrections later tags published (upstream pm-changelog\#472) ([pm-726s6i](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-726s6i.toon))
 - GH-1846: schema add-field refusals for stored items name the affected ids only in message text; give them typed codes, bounded structured details and stored-value next steps ([pm-gh1846](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1846.toon))
 - GH-1847: URL credential redaction reads a Windows drive prefix as a URL scheme, so a path with a literal, percent-encoded or JSON-escaped at sign is redacted and registered as a carried credential ([pm-gh1847](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1847.toon))
@@ -12,6 +18,10 @@
 ### Other
 
 - Merge the 2026-12-14 Dependabot updates in one PR: setup-node 7.2.0, CodSpeed 5.8.1, action-gh-release 3.0.5, knip, marked, greptile, tar 8.1.4 ([pm-5bq62j](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-5bq62j.toon))
+
+### Closed
+
+- Closed: GH-1856: pm-cli's changelog commands must surface pm-changelog's pinned-omission advisory once a release carries it, and pm-p1ohqh's release attribution needs a separate review ([pm-gh1856](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1856.toon))
 
 ## 2026.12.12 - 2026-12-12
 
