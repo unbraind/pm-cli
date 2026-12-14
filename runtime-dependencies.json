@@ -14,7 +14,7 @@
         "fast-json-patch": "^3.1.2",
         "npm-package-arg": "^13.0.2",
         "semver": "7.8.6",
-        "tar": "8.0.4",
+        "tar": "8.1.4",
         "yaml": "^2.9.1"
       },
       "peerDependencies": {
@@ -416,9 +416,9 @@
       "optional": true
     },
     "node_modules/tar": {
-      "version": "8.0.4",
-      "resolved": "https://registry.npmjs.org/tar/-/tar-8.0.4.tgz",
-      "integrity": "sha512-efl2GHJOnqAV5jVrxbM8T3KrLyCAdcwtqF7tJOEJAe1S8rUJSkGrPu6nSZLJP6/KE7U2hDpMcktnKLx3iPwcZQ==",
+      "version": "8.1.4",
+      "resolved": "https://registry.npmjs.org/tar/-/tar-8.1.4.tgz",
+      "integrity": "sha512-ECla8hXoVFtWxeDk4vZe7841EcAwLBP+W6YqKHZ95O+GEiyw5xI94UF6fKe4jTg+fa+njyf2iaBLtpn3zzPx/g==",
       "engines": {
         "node": ">=22"
       }

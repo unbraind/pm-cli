@@ -1,0 +1,22 @@
+id: pm-5bq62j
+title: "Merge the 2026-12-14 Dependabot updates in one PR: setup-node 7.2.0, CodSpeed 5.8.1, action-gh-release 3.0.5, knip, marked, greptile, tar 8.1.4"
+description: "Dependabot PRs #1857, #1858 and #1859 batched into one up-to-date branch, with the workflow SHA pins and the runtime lock each needed; #1860 deferred to the sentry 4 migration"
+type: Chore
+status: closed
+priority: 2
+tags[3]: ci,dependabot,deps
+created_at: "2026-12-14T11:25:30.623Z"
+updated_at: "2026-12-14T11:48:39.011Z"
+closed_at: "2026-12-14T11:48:38.994Z"
+completed_at: "2026-12-14T11:48:38.994Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: "The batch PR's CI is green with the updated workflow pins and the re-applied runtime lock; runtime-lock check passes and the ci-workflow contract names the new action commits; Dependabot PRs #1857, #1858 and #1859 are closed as superseded by the batch, and PR #1860 is closed with a pointer to the sentry 4 migration item"
+parent: pm-doxj
+risk: low
+confidence: high
+expected_result: "One up-to-date PR carries the three Dependabot updates with the workflow pins and runtime lock they need, its CI is green, and Dependabot closes its own PRs as superseded once it merges"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-1stjxf,related,"2026-12-14T11:25:30.623Z","harness:claude-code","cli:create:dep",detected
+close_reason: "Batched Dependabot PRs 1857, 1858 and 1859 on one up-to-date branch: the workflow contract now pins CodSpeed 5.8.1 and action-gh-release 3.0.5, and the runtime lock is re-applied for tar 8.1.4. Locally the build, the workflow contract, 33 extension-install and tarball spec files (1,508 tests) and quality:static passed. PR 1860 was closed with the Dependabot major-version ignore, and the sentry 4 migration is tracked separately."
+body: "## What\n\nOne PR for the Dependabot updates opened on 2026-12-14, since main requires branches to be up to date and four separate merges would each need a rebase and a full CI run:\n\n- PR #1857, github-actions group: actions/setup-node 7.1.0 to 7.2.0, CodSpeedHQ/action 5.8.0 to 5.8.1, softprops/action-gh-release 3.0.4 to 3.0.5.\n- PR #1858, dev-dependencies group: knip 6.49.0 to 6.53.0, marked 18.3.0 to 18.4.0, greptile 3.8.0 to 3.9.0.\n- PR #1859, production-dependencies group: tar 8.0.4 to 8.1.4 (header, pax and parser correctness fixes; no advisory).\n\n## Gates each Dependabot PR failed, and the fix here\n\n- PR #1857 failed tests/integration/ci-workflow-contract.spec.ts, which pins the CodSpeed and action-gh-release commits by SHA. The pins now name the new commits (ca909ca8 for CodSpeed 5.8.1, 88b78393 for action-gh-release 3.0.5).\n- PR #1859 failed Build foundation with runtime lock drift: runtime-dependencies.json must be re-applied after pnpm install, which Dependabot cannot run. It is re-applied here (34 packages).\n- PR #1858 passed as opened.\n\nPR #1860 (@sentry/cli 3.8.2 to 4.6.0) is not in this batch: version 4 renames the bin to sentry and replaces the SentryCli class, so it needs a release-path migration of its own, tracked by pm-1stjxf."

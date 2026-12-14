@@ -9,6 +9,10 @@
 - GH-1847: URL credential redaction reads a Windows drive prefix as a URL scheme, so a path with a literal, percent-encoded or JSON-escaped at sign is redacted and registered as a carried credential ([pm-gh1847](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1847.toon))
 - Release commits that pm-changelog regenerates fail the deterministic-release analyzer provenance check, so main readiness turns red on 2026.12.7 and 2026.12.8 ([pm-p1ohqh](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-p1ohqh.toon))
 
+### Other
+
+- Merge the 2026-12-14 Dependabot updates in one PR: setup-node 7.2.0, CodSpeed 5.8.1, action-gh-release 3.0.5, knip, marked, greptile, tar 8.1.4 ([pm-5bq62j](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-5bq62j.toon))
+
 ## 2026.12.12 - 2026-12-12
 
 ### Fixed
