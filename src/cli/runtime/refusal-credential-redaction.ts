@@ -20,6 +20,7 @@ import {
   PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE,
   STORED_ITEM_DETAILS_MAX_BYTES,
   STORED_ITEM_REFUSAL_CODES,
+  storedItemDetailsBytes,
 } from "../../sdk/errors.js";
 
 /** Context and envelope fields holding one argv token per entry. */
@@ -315,7 +316,7 @@ const EMPTY_ARRAY_BYTES = 2;
  */
 function jsonBytes(value: unknown): number {
   try {
-    return Buffer.byteLength(JSON.stringify(value), "utf8");
+    return storedItemDetailsBytes(value);
   } catch {
     return 0;
   }

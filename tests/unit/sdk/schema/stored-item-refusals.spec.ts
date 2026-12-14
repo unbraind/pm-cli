@@ -274,6 +274,27 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     expect(error.context.details).toMatchObject({ field: "reviews", total: 1, sample: [], truncated: true });
   });
 
+  it("never encodes a folder name that cannot fit the sample whole (Codex review round 57 on PR #1848)", () => {
+    // The details' fit was measured by encoding the whole well-formed path, six units for each control character.
+    const folder = `\ud800${"\u0001".repeat(200_000)}`;
+    const stringify = JSON.stringify;
+    let longestJson = 0;
+    JSON.stringify = function (this: JSON, ...args: Parameters<typeof JSON.stringify>) {
+      const json = stringify.apply(this, args);
+      longestJson = Math.max(longestJson, json?.length ?? 0);
+      return json;
+    } as typeof JSON.stringify;
+    let error: PmCliError;
+    try {
+      error = thrown(() => refuseUncheckedStoredItems("reviews", [folder], []));
+    } finally {
+      JSON.stringify = stringify;
+    }
+    expect(longestJson).toBeLessThan(20_000);
+    expect(error.message).toContain(folder);
+    expect(error.context.details).toMatchObject({ field: "reviews", total: 1, sample: [], truncated: true });
+  });
+
   it("pins the unchecked-items shape: folders, then files, each with its kind", () => {
     const error = thrown(() => refuseUncheckedStoredItems("reviews", ["tasks"], ["issues/pm-broken.toon"]));
     expect(error.exitCode).toBe(4);

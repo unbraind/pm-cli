@@ -405,9 +405,16 @@ function truncateDiagnosticUtf8Text(
   maximumBytes: number,
   measure: (text: string) => number = (text) => Buffer.byteLength(text, "utf8"),
 ): string {
-  if (measure(value) <= maximumBytes) return value;
+  // Every unit and code point measures at least a byte, so a text longer than the bound is not measured, and
+  // a kept prefix holds at most that many code points, the only ones read: an omitted key of four million code
+  // points was spread into an array at every budget probe (Codex review round 57 on PR #1848).
+  if (value.length <= maximumBytes && measure(value) <= maximumBytes) return value;
   const suffix = "...";
-  const codePoints = Array.from(value);
+  const codePoints: string[] = [];
+  for (const point of value) {
+    if (codePoints.length > maximumBytes) break;
+    codePoints.push(point);
+  }
   let lower = 0;
   let upper = codePoints.length;
   while (lower < upper) {

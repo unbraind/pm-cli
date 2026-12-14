@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   PM_COMMAND_OUTPUT_BUDGET_CONTRACTS,
   PM_CORE_COMMAND_NAMES,
@@ -684,5 +684,29 @@ describe("agent output contracts", () => {
     expect(() => createPmCommandOutputBudget(" ")).toThrow(
       "command must be a non-empty command path",
     );
+  });
+
+  it("names an oversized omitted field from its first code points only, at every budget probe (Codex review round 57 on PR #1848)", () => {
+    // Each probe spread the whole omitted key into an array of its code points: four million of them, eleven times.
+    const key = "q".repeat(1 << 20);
+    const from = Array.from;
+    let longestSpread = 0;
+    const spreads = vi.spyOn(Array, "from").mockImplementation(function (this: ArrayConstructor, ...args: Parameters<ArrayConstructor["from"]>) {
+      if (typeof args[0] === "string") longestSpread = Math.max(longestSpread, args[0].length);
+      return (from as (...fromArgs: Parameters<ArrayConstructor["from"]>) => unknown[]).apply(this, args);
+    });
+    type Projected = Record<string, unknown> & { diagnostic_output: { omitted_fields: string[]; omitted_fields_overflow_count?: number } };
+    let probed: Projected;
+    let named: Projected;
+    try {
+      probed = projectPmDiagnosticOutput({ code: "oops", required: "\u754c".repeat(120), [key]: 1 }, { maxEstimatedTokens: 192 }) as Projected;
+      named = projectPmDiagnosticOutput({ code: "oops", required: "Fix it.", [key]: 1 }, { maxEstimatedTokens: 192 }) as Projected;
+    } finally {
+      spreads.mockRestore();
+    }
+    expect(longestSpread).toBeLessThan(1_000);
+    // The receipts are both releases' receipts: a long required leaves no room for the name, a short one names it cut.
+    expect(probed.diagnostic_output).toMatchObject({ omitted_fields: [], omitted_fields_overflow_count: 1 });
+    expect(named.diagnostic_output.omitted_fields).toEqual([`${"q".repeat(29)}...`]);
   });
 });

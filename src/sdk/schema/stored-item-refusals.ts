@@ -10,7 +10,7 @@
  */
 import path from "node:path";
 import { EXIT_CODE } from "../../core/shared/constants.js";
-import { STORED_ITEM_DETAILS_MAX_BYTES } from "../../core/shared/error-details.js";
+import { STORED_ITEM_DETAILS_MAX_BYTES, storedItemDetailsBytes } from "../../core/shared/error-details.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { redactUrlCredentialsInText, runWithUrlCredentialInvocation } from "../../core/shared/url-credentials.js";
 import type { ItemSourceReadFailure } from "../../core/store/item-source-scan.js";
@@ -152,7 +152,7 @@ function boundedDetails<Source, Entry>(
   // past the fifth was read for nothing (Codex review round 48 on PR #1848).
   for (const entry of entries.slice(0, MAX_REPORTED_ENTRIES)) {
     const candidate = shaped([...details.sample, entryOf(entry)]);
-    if (Buffer.byteLength(JSON.stringify(candidate), "utf8") > STORED_ITEM_DETAILS_MAX_BYTES) break;
+    if (storedItemDetailsBytes(candidate) > STORED_ITEM_DETAILS_MAX_BYTES) break;
     details = candidate;
   }
   return details;

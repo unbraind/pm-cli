@@ -327,6 +327,19 @@ describe("refusal credential redaction (pm-nhauur)", () => {
     expect(safe.details).toEqual({ field: "f", total: 1024, truncated: true, sample: [] });
   });
 
+  it("never encodes an oversized sample entry whole to refit it (Codex review round 57 on PR #1848)", () => {
+    // The first measure encoded the whole sample, six units for each control character, for an entry later dropped.
+    const details = { field: "f", total: 1, truncated: false, sample: [{ kind: "file", path: `a:b@c${"\u0001".repeat(200_000)}` }] };
+    const { result: safe, encoded } = encodedWhile(() => redactGuidanceCredentials({ code: "schema_field_unchecked_items", details }));
+    expect(safe.details).toEqual({ field: "f", total: 1, truncated: true, sample: [] });
+    expect(encoded).toBeLessThan(50_000);
+    // Details with no JSON are still left as they are, a cycle through a key past the ceiling included.
+    const cyclic: Record<string, unknown> = { sample: [{ kind: "file", path: "a:b@c" }], ["k".repeat(3_000)]: "v" };
+    cyclic.self = cyclic;
+    const kept = redactGuidanceCredentials({ code: "schema_field_unchecked_items", details: cyclic });
+    expect(kept.details.sample).toEqual([{ kind: "file", path: "a:[redacted]@c" }]);
+  });
+
   it("returns cyclic stored-item details redacted, as both releases do, without refitting them (Codex review round 54 on PR #1848)", () => {
     const details: { sample: Array<{ path: string; kind: string }>; self?: unknown } = { sample: [{ path: "a:b@c", kind: "file" }] };
     details.self = details;

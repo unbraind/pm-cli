@@ -243,6 +243,36 @@ export const STORED_ITEM_REFUSAL_CODES: ReadonlySet<string> = new Set(["schema_f
 export const STORED_ITEM_DETAILS_MAX_BYTES = 2048;
 
 /**
+ * The UTF-8 bytes of a value's compact JSON as far as
+ * {@link STORED_ITEM_DETAILS_MAX_BYTES} decides: exact while no string or key
+ * is longer than the ceiling, and past the ceiling otherwise. A string's JSON
+ * holds at least a byte per unit, so such a string or key is measured by its
+ * first units past the ceiling and never encoded whole: a path of sixteen
+ * million control characters was encoded to six units each to be found too
+ * long (Codex review round 57 on PR #1848). It throws where
+ * {@link JSON.stringify} throws, on a cycle or a BigInt.
+ */
+export function storedItemDetailsBytes(value: unknown): number {
+  // An object is measured through one stand-in for each, so a cycle still repeats an ancestor and throws.
+  const standIns = new WeakMap<object, object>();
+  const json = JSON.stringify(value, (_key, member: unknown) => {
+    const text = member instanceof String ? member.valueOf() : member;
+    if (typeof text === "string") return text.length > STORED_ITEM_DETAILS_MAX_BYTES ? text.slice(0, STORED_ITEM_DETAILS_MAX_BYTES + 1) : member;
+    if (typeof member !== "object" || member === null || Array.isArray(member)) return member;
+    const keys = Object.keys(member);
+    if (!keys.some((key) => key.length > STORED_ITEM_DETAILS_MAX_BYTES)) return member;
+    let standIn = standIns.get(member);
+    if (standIn === undefined) {
+      const fields = member as Record<string, unknown>;
+      standIn = Object.fromEntries(keys.map((key) => [key.slice(0, STORED_ITEM_DETAILS_MAX_BYTES + 1), fields[key]]));
+      standIns.set(member, standIn);
+    }
+    return standIn;
+  });
+  return Buffer.byteLength(json ?? "", "utf8");
+}
+
+/**
  * Closed vocabularies of one code's contract fields: under that code,
  * `details.<member>[n].<field>` keeps a value from this list as it is, since
  * a client dispatches on it and a listed value is a constant. Any other value

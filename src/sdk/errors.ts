@@ -27,6 +27,7 @@ export {
   projectPmCliErrorContextDetailsSlot,
   projectPmCliErrorDetails,
   snapshotPmCliErrorContext,
+  storedItemDetailsBytes,
   type PmCliErrorDetailsOmission,
   type PmCliErrorDetailsRejection,
 } from "../core/shared/error-details.js";
