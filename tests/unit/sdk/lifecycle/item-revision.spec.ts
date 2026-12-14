@@ -725,17 +725,30 @@ describe("pm-gh1576 guarded writes beyond the item store", () => {
       const refusal = await captureError(() => runAction({ path: context.pmPath, noExtensions: true, author: "agent-b", expectHash: `${dependent}=${stale}`, action: "close", options: { id: blocker, reason: "done" } }));
       expect(refusal.context.reason).toBe("post_close_auto_unblock_refused");
       expect(refusal.context.details).toMatchObject({ pending_unblock: [dependent], released_claim: released });
-      // Codex review on PR #1862: a claim too large to fit beside the dependents is the part dropped, and named.
+      // Codex review on PR #1862: a claim too large to fit beside the dependents is the part dropped, before any of
+      // them is cut, and the drop is named.
       const longHolder = "project team ".repeat(170).trim();
-      const bigBlocker = createTestItemId(context, { title: "Long-held blocker" });
-      const bigDependent = createTestItemId(context, { title: "Long-held dependent" });
-      expect(context.runCli(["update", bigDependent, "--status", "blocked", "--blocked-by", bigBlocker, "--blocked-reason", "waiting", "--json"], { expectJson: true }).code).toBe(0);
-      await runClaim(bigBlocker, false, { path: context.pmPath }, { author: longHolder, start: true });
-      const bigStale = (await pm.readItemRevision(bigDependent)).item_hash;
-      await pm.update(bigDependent, { title: "Long-held dependent, edited by a peer" });
-      const bigRefusal = await captureError(() => runAction({ path: context.pmPath, noExtensions: true, author: "agent-b", expectHash: `${bigDependent}=${bigStale}`, action: "close", options: { id: bigBlocker, reason: "done" } }));
-      expect(bigRefusal.context.details).toMatchObject({ pending_unblock: [bigDependent], released_claim_omitted: "byte_limit" });
+      const staleDependents = async (blockerTitle: string) => {
+        const blockerId = createTestItemId(context, { title: blockerTitle });
+        const ids = [createTestItemId(context, { title: `${blockerTitle} dependent one` }), createTestItemId(context, { title: `${blockerTitle} dependent two` })].sort((left, right) => left.localeCompare(right));
+        const guards: string[] = [];
+        for (const id of ids) {
+          expect(context.runCli(["update", id, "--status", "blocked", "--blocked-by", blockerId, "--blocked-reason", "waiting", "--json"], { expectJson: true }).code).toBe(0);
+          guards.push(`${id}=${(await pm.readItemRevision(id)).item_hash}`);
+          await pm.update(id, { title: `${blockerTitle} dependent, edited by a peer` });
+        }
+        return { blockerId, ids, expectHash: guards };
+      };
+      const big = await staleDependents("Long-held blocker");
+      await runClaim(big.blockerId, false, { path: context.pmPath }, { author: longHolder, start: true });
+      const bigRefusal = await captureError(() => runAction({ path: context.pmPath, noExtensions: true, author: "agent-b", expectHash: big.expectHash, action: "close", options: { id: big.blockerId, reason: "done" } }));
+      expect(bigRefusal.context.details).toMatchObject({ pending_unblock: big.ids, released_claim_omitted: "byte_limit" });
       expect(bigRefusal.context.details).not.toHaveProperty("released_claim");
+      // A routed close judges the claim its field update found, even when the assignee it wrote is too large to report.
+      const routed = await staleDependents("Routed blocker");
+      await runClaim(routed.blockerId, false, { path: context.pmPath }, { author: "agent-a", start: true });
+      const routedRefusal = await captureError(() => runAction({ path: context.pmPath, noExtensions: true, author: "agent-b", expectHash: routed.expectHash, action: "update", options: { id: routed.blockerId, status: "closed", closeReason: "done", assignee: "project team ".repeat(340).trim() } }));
+      expect(routedRefusal.context.details).toMatchObject({ pending_unblock: routed.ids, released_claim: released });
     });
   });
 

@@ -366,7 +366,8 @@ function keepsRedactedValues(typedArgv: readonly string[], normalizedArgv: reado
     const value = redacted?.endsWith("=[redacted]") === true ? token.slice(token.indexOf("=") + 1) : token;
     return value.length > 0 ? [value] : [];
   });
-  return !typedArgv.some((token) => values.some((value) => token.includes(value)));
+  // The redaction placeholder itself is no surviving value, whatever a value has in common with it.
+  return !typedArgv.some((token) => values.some((value) => token.split("[redacted]").join("").includes(value)));
 }
 
 /**

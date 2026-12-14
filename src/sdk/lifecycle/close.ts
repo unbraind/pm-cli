@@ -42,7 +42,7 @@ import type { ItemDeferredField, ItemMetadata } from "../../types/index.js";
 import { deferrableItemFieldByKey, outstandingDeferredFields } from "../../core/item/deferred-fields.js";
 import { hashDocument } from "../../core/history/history.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
-import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning, sameReleasedClaim } from "./released-claim.js";
+import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning, sameReleasedClaim, type ClaimOwnership } from "./released-claim.js";
 import { nowIso } from "../../core/shared/time.js";
 import { isPmCliErrorDetails } from "../../core/shared/error-details.js";
 import { unicodeSafePrefix } from "../../core/shared/text-normalization.js";
@@ -115,6 +115,8 @@ interface CloseMutationContext {
   claimPrincipal: string;
   /** Receives the claim this close clears from another principal. */
   onReleasedClaim: (receipt: ReleasedClaimReceipt) => void;
+  /** Told the ownership the locked close found before clearing it, for an update routed to close (GH-1851). */
+  onOwnershipFound?: (found: ClaimOwnership) => void;
 }
 
 type ValidateCloseMode = "off" | "warn" | "strict";
@@ -482,13 +484,13 @@ const POST_CLOSE_DETAIL_TRIMS = [
  * field, so a reader knows the list is partial.
  */
 function fitPostCloseDetails(details: Record<string, PmCliErrorDetailValue>): PmCliErrorDetails {
-  trimPostCloseLists(details);
   // The dependents to unblock are the refusal's recovery, so a released claim too large to fit beside them is the
-  // part dropped, and the drop is named (Codex review on PR #1862).
+  // part dropped, before any list is cut, and the drop is named (Codex review on PR #1862).
   if (!fitsDetailCeiling(details) && details.released_claim !== undefined) {
     delete details.released_claim;
     details.released_claim_omitted = "byte_limit";
   }
+  trimPostCloseLists(details);
   return details;
 }
 
@@ -913,6 +915,7 @@ function mutateCloseMetadata(
       /* v8 ignore stop */
     }
   }
+  context.onOwnershipFound?.({ assignee: metadata.assignee, claim_principal: metadata.claim_principal });
   const releasedClaim = releasedClaimByOther(metadata, context.claimPrincipal);
   if (releasedClaim !== undefined) {
     context.onReleasedClaim(releasedClaim);
@@ -943,6 +946,31 @@ export async function closeItem(
   closeReasonText: string | undefined,
   options: CloseOperationOptions,
   global: GlobalOptions,
+): Promise<CloseOperationResult> {
+  return closeItemObservingOwnership(id, closeReasonText, options, global, undefined);
+}
+
+/**
+ * The close an update routes to: {@link closeItem}, telling the caller the
+ * ownership the locked close found, so the routed update can tell whether
+ * another writer changed it after its own field update (GH-1851).
+ */
+export function runCloseObservingOwnership(
+  id: string,
+  closeReasonText: string | undefined,
+  options: CloseCommandOptions,
+  global: GlobalOptions,
+  onOwnershipFound: (found: ClaimOwnership) => void,
+): Promise<CloseResult> {
+  return closeItemObservingOwnership(id, closeReasonText, options, global, onOwnershipFound);
+}
+
+async function closeItemObservingOwnership(
+  id: string,
+  closeReasonText: string | undefined,
+  options: CloseOperationOptions,
+  global: GlobalOptions,
+  onOwnershipFound: ((found: ClaimOwnership) => void) | undefined,
 ): Promise<CloseOperationResult> {
   const pmRoot = resolvePmRoot(process.cwd(), global.path);
   const commandScope = resolvePmCommandScopeArgs(global);
@@ -1077,6 +1105,7 @@ export async function closeItem(
         onReleasedClaim: (receipt) => {
           releasedClaim = receipt;
         },
+        onOwnershipFound,
       });
     },
   });

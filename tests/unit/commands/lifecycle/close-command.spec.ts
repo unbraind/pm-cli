@@ -1986,10 +1986,20 @@ describe("runClose", () => {
         expect((closed.json as { released_claim?: unknown }).released_claim, label).toEqual(released);
         expect((closed.json as { warnings: string[] }).warnings.filter((warning) => warning.startsWith("claim_released:")), label).toEqual([`claim_released:${id}:agent-a`]);
       }
-      // The field update still writes every other field.
+      // The field update still writes every field, ownership included, before the close clears it.
       const described = await claimedByA("routed description kept");
       expect(closeRouted(described, "agent-b", "--description", "kept details", "--assignee", "agent-c").code).toBe(0);
       expect((context.runCli(["get", described, "--full", "--json"], { expectJson: true }).json as { item: { description?: string } }).item.description).toBe("kept details");
+      const fieldWrites = (await readFile(path.join(context.pmPath, "history", `${described}.jsonl`), "utf8")).trim().split("\n")
+        .map((line) => JSON.parse(line) as { op: string; patch: Array<{ path: string; value?: unknown }> })
+        .filter((entry) => entry.op === "update");
+      expect(fieldWrites.at(-1)?.patch).toEqual(expect.arrayContaining([expect.objectContaining({ path: "/metadata/assignee", value: "agent-c" }), expect.objectContaining({ path: "/metadata/description", value: "kept details" })]));
+      // A field update on a canceled item clears and reports ownership itself; the routed close reports it once.
+      const canceled = createTask(context, "routed from canceled", { status: "canceled", assignee: "agent-a" });
+      const fromCanceled = closeRouted(canceled, "agent-b", "--description", "closing a canceled item", "--force");
+      expect(fromCanceled.code, fromCanceled.stderr).toBe(0);
+      expect((fromCanceled.json as { warnings: string[] }).warnings.filter((warning) => warning.startsWith("claim_released:"))).toEqual([`claim_released:${canceled}:agent-a`]);
+      expect((fromCanceled.json as { released_claim?: unknown }).released_claim).toEqual(released);
       // The holder's own routed close reports nothing, whatever it writes to the assignee.
       const own = await claimedByA("routed own");
       expect((closeRouted(own, "agent-a", "--description", "own details", "--assignee", "agent-c").json as Record<string, unknown>)).not.toHaveProperty("released_claim");

@@ -39,26 +39,33 @@ export function sameReleasedClaim(left: ReleasedClaimReceipt | undefined, right:
   return left?.previous_assignee === right?.previous_assignee && left?.previous_principal === right?.previous_principal;
 }
 
+/** Whether two ownership snapshots hold the same assignee and claim principal, both absent included. */
+export function sameOwnership(left: ClaimOwnership, right: ClaimOwnership): boolean {
+  const value = (field: unknown): string | undefined => (typeof field === "string" ? field : undefined);
+  return value(left.assignee) === value(right.assignee) && value(left.claim_principal) === value(right.claim_principal);
+}
+
 /**
  * The claim an update routed to close released. The field update that runs
  * before the close may write the assignee, so the claim is judged as that
- * update found it under its own lock. When the close found what the field
- * update left, the claim the update found is the one released; when another
- * writer changed ownership in between, the close's own report stands.
+ * update found it under its own lock. When the close found the ownership the
+ * field update left, the claim the update found is the one released; when
+ * another writer changed ownership in between, the claim the close found is.
  */
 export function routedReleasedClaim(params: {
   /** The principal of the routed update and of its close. */
   transitionPrincipal: string;
   /** The ownership the field update found under its lock, before it wrote anything. */
   found: ClaimOwnership | undefined;
-  /** The ownership the field update left, which the close finds unless another writer changes it first. */
+  /** The ownership the field update left. */
   left: ClaimOwnership | undefined;
-  /** The claim the close reported releasing, judged on what it found. */
+  /** The ownership the close found under its own lock, before clearing it. */
+  closeFound: ClaimOwnership | undefined;
+  /** The claim the close reported, which stands when no field update ran. */
   closeReleased: ReleasedClaimReceipt | undefined;
 }): ReleasedClaimReceipt | undefined {
-  if (params.found === undefined || params.left === undefined) return params.closeReleased;
-  if (!sameReleasedClaim(params.closeReleased, releasedClaimByOther(params.left, params.transitionPrincipal))) return params.closeReleased;
-  return releasedClaimByOther(params.found, params.transitionPrincipal);
+  if (params.found === undefined || params.left === undefined || params.closeFound === undefined) return params.closeReleased;
+  return releasedClaimByOther(sameOwnership(params.left, params.closeFound) ? params.found : params.closeFound, params.transitionPrincipal);
 }
 
 /** The warning that reports a released claim, so text output prints it too. */

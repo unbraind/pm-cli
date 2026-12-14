@@ -3932,6 +3932,12 @@ export default {
       ["history", "redact", "pm-example", "--literal", "bare-value-canary", "--replacement", "again"],
       [{ reason: "bare_key_value", from: "literal=bare-value-canary", to: ["--literal", "bare-value-canary"] }, { reason: "flag_typo", from: "--replacment", to: ["--replacement"] }],
     )).toContain('--literal "[redacted]" --replacement "[redacted]"');
+    // The placeholder itself is no surviving value: a value it happens to contain keeps the typed spelling.
+    expect(typedAttempt(
+      ["history", "redact", "pm-example", "--literl", "acted", "--replacement", "done"],
+      ["history", "redact", "pm-example", "--literal", "acted", "--replacement", "done"],
+      [{ reason: "flag_typo", from: "--literl", to: ["--literal"] }],
+    )).toContain('--literl "[redacted]" --replacement "[redacted]"');
     // An empty inline value has nothing to leak, so the typed attempt stands.
     expect(typedAttempt(
       ["history", "redact", "pm-example", "--literl=", "--replacement", "again"],

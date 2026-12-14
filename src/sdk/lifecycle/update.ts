@@ -74,7 +74,7 @@ import {
   resolveAuthor,
 } from "../runtime-primitives.js";
 import { mutateItemWithHistoryContextResolver } from "../../core/store/item-store.js";
-import { reconcilePostCloseReleasedClaim, runClose } from "./close.js";
+import { reconcilePostCloseReleasedClaim, runClose, runCloseObservingOwnership } from "./close.js";
 import { enforceTypeWorkflowTransition } from "./workflow-transition.js";
 import { admitStartTransition, scalarClearRemovesDependency } from "./start-blockers.js";
 import {
@@ -2149,11 +2149,12 @@ async function closeRoutedItem(
   found: ClaimOwnership | undefined,
 ): Promise<UpdateResult> {
   const transitionPrincipal = resolveClaimPrincipal(resolveAuthor(context.options.author, context.settings.author_default));
+  let closeFound: ClaimOwnership | undefined;
   const reconcile = (closeReleased: ReleasedClaimReceipt | undefined): ReleasedClaimReceipt | undefined =>
-    routedReleasedClaim({ transitionPrincipal, found, left: preUpdate?.item, closeReleased });
+    routedReleasedClaim({ transitionPrincipal, found, left: preUpdate?.item, closeFound, closeReleased });
   let closeResult: Awaited<ReturnType<typeof runClose>>;
   try {
-    closeResult = await runClose(
+    closeResult = await runCloseObservingOwnership(
       context.id,
       context.options.closeReason,
       {
@@ -2163,6 +2164,9 @@ async function closeRoutedItem(
         completedAt: context.options.completedAt,
       },
       context.global,
+      (ownership) => {
+        closeFound = ownership;
+      },
     );
   } catch (error: unknown) {
     // A close that committed before a dependent's auto-unblock refused reports its claim in the refusal.
@@ -2176,7 +2180,8 @@ async function closeRoutedItem(
   const warnings = [
     ...advisories,
     ...context.workflowTransitionWarnings,
-    ...(preUpdate?.warnings ?? []).filter((warning) => !warning.startsWith("literal_sentinel_stored:")),
+    // A field update on a canceled item clears and reports ownership itself; the routed claim below speaks for both.
+    ...(preUpdate?.warnings ?? []).filter((warning) => !warning.startsWith("literal_sentinel_stored:") && !warning.startsWith("claim_released:")),
     ...closeResult.warnings.filter((warning) => closeReportStands || !warning.startsWith("claim_released:")),
     ...(closeReportStands || releasedClaim === undefined ? [] : [releasedClaimWarning(String(closeResult.item.id), releasedClaim)]),
     "auto_routed_from_update_to_close",
