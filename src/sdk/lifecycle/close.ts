@@ -42,7 +42,7 @@ import type { ItemDeferredField, ItemMetadata } from "../../types/index.js";
 import { deferrableItemFieldByKey, outstandingDeferredFields } from "../../core/item/deferred-fields.js";
 import { hashDocument } from "../../core/history/history.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
-import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning, sameReleasedClaim, type ClaimOwnership } from "./released-claim.js";
+import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning, type ClaimOwnership } from "./released-claim.js";
 import { nowIso } from "../../core/shared/time.js";
 import { isPmCliErrorDetails } from "../../core/shared/error-details.js";
 import { unicodeSafePrefix } from "../../core/shared/text-normalization.js";
@@ -482,15 +482,26 @@ const POST_CLOSE_DETAIL_TRIMS = [
  * other failures first, then the revision change evidence, then pending ids
  * (one always stays). Each dropped entry is counted in its list's omitted
  * field, so a reader knows the list is partial.
+ *
+ * The lists are cut to fit beside the claim's omission marker, whatever the
+ * claim, so what they keep never depends on it: a claim too large to fit is
+ * the part dropped, not a dependent to unblock, and a claim judged again after
+ * the close (an update routed to close) is fitted as the close would have
+ * fitted it (Codex reviews on PR #1862).
  */
 function fitPostCloseDetails(details: Record<string, PmCliErrorDetailValue>): PmCliErrorDetails {
-  // The dependents to unblock are the refusal's recovery, so a released claim too large to fit beside them is the
-  // part dropped, before any list is cut, and the drop is named (Codex review on PR #1862).
-  if (!fitsDetailCeiling(details) && details.released_claim !== undefined) {
-    delete details.released_claim;
-    details.released_claim_omitted = "byte_limit";
-  }
+  const claim = details.released_claim;
+  delete details.released_claim;
+  details.released_claim_omitted = "byte_limit";
   trimPostCloseLists(details);
+  delete details.released_claim_omitted;
+  if (claim !== undefined) {
+    details.released_claim = claim;
+    if (!fitsDetailCeiling(details)) {
+      delete details.released_claim;
+      details.released_claim_omitted = "byte_limit";
+    }
+  }
   return details;
 }
 
@@ -514,18 +525,19 @@ function trimPostCloseLists(details: Record<string, PmCliErrorDetailValue>): voi
 /**
  * A post-close refusal whose released claim the caller judged again: an update
  * routed to close reports the claim its field update found, so its refusal
- * must carry that claim rather than the close's own (GH-1851). Any other error
- * is returned unchanged.
+ * must carry that claim rather than the close's own (GH-1851). The judgment is
+ * given the claim the refusal reports and says whether the close's own claim
+ * stands; the refusal reports it as fitted (or omitted) already. Any other
+ * error is returned unchanged.
  */
 export function reconcilePostCloseReleasedClaim(
   error: unknown,
-  reconcile: (closeReleased: ReleasedClaimReceipt | undefined) => ReleasedClaimReceipt | undefined,
+  judge: (closeReleased: ReleasedClaimReceipt | undefined) => { released: ReleasedClaimReceipt | undefined; closeReportStands: boolean },
 ): unknown {
   if (!isItemRevisionConflict(error) || error.context.reason !== POST_CLOSE_AUTO_UNBLOCK_REFUSED_REASON) return error;
   const { released_claim: reported, released_claim_omitted: _omitted, ...rest } = structuredClone(error.context.details ?? {}) as Record<string, PmCliErrorDetailValue>;
-  const closeReleased = reported as unknown as ReleasedClaimReceipt | undefined;
-  const released = reconcile(closeReleased);
-  if (sameReleasedClaim(closeReleased, released)) return error;
+  const { released, closeReportStands } = judge(reported as unknown as ReleasedClaimReceipt | undefined);
+  if (closeReportStands) return error;
   return new PmCliError(error.message, error.exitCode, {
     ...error.context,
     details: fitPostCloseDetails({ ...rest, ...(released === undefined ? {} : { released_claim: { ...released } }) }),

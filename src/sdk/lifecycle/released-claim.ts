@@ -51,6 +51,8 @@ export function sameOwnership(left: ClaimOwnership, right: ClaimOwnership): bool
  * update found it under its own lock. When the close found the ownership the
  * field update left, the claim the update found is the one released; when
  * another writer changed ownership in between, the claim the close found is.
+ * `closeReportStands` says whether that is the claim the close judged itself,
+ * so its own report (which a refusal fits to its byte limit) can stand.
  */
 export function routedReleasedClaim(params: {
   /** The principal of the routed update and of its close. */
@@ -63,9 +65,10 @@ export function routedReleasedClaim(params: {
   closeFound: ClaimOwnership | undefined;
   /** The claim the close reported, which stands when no field update ran. */
   closeReleased: ReleasedClaimReceipt | undefined;
-}): ReleasedClaimReceipt | undefined {
-  if (params.found === undefined || params.left === undefined || params.closeFound === undefined) return params.closeReleased;
-  return releasedClaimByOther(sameOwnership(params.left, params.closeFound) ? params.found : params.closeFound, params.transitionPrincipal);
+}): { released: ReleasedClaimReceipt | undefined; closeReportStands: boolean } {
+  if (params.found === undefined || params.left === undefined || params.closeFound === undefined) return { released: params.closeReleased, closeReportStands: true };
+  const released = releasedClaimByOther(sameOwnership(params.left, params.closeFound) ? params.found : params.closeFound, params.transitionPrincipal);
+  return { released, closeReportStands: sameReleasedClaim(released, releasedClaimByOther(params.closeFound, params.transitionPrincipal)) };
 }
 
 /** The warning that reports a released claim, so text output prints it too. */

@@ -311,7 +311,7 @@ function shouldRegisterRuntimeSchemaFlags(invocationArgv: string[]): boolean {
  * Project a typo trace and its canonical target into disclosure-safe source,
  * target, and retry values before they are copied into error diagnostics.
  */
-function redactSensitiveFlagTypo(params: { argv: string[]; rawArgv: readonly string[]; corrections: ReadonlyMap<string, string>; normalizedDisplay: string; normalizedTokens: string[]; rawFrom: unknown }): {
+function redactSensitiveFlagTypo(params: { argv: string[]; rawArgv: readonly string[]; corrections: ReadonlyMap<string, string>; rewritten: readonly string[]; normalizedDisplay: string; normalizedTokens: string[]; rawFrom: unknown }): {
   argv: string[];
   typedArgv: string[];
   normalizedDisplay: string;
@@ -342,7 +342,7 @@ function redactSensitiveFlagTypo(params: { argv: string[]; rawArgv: readonly str
     // The typed attempt is echoed only when no value the normalized invocation redacts survives in it: a typed
     // spelling this mapping does not follow (a bare key=value that bootstrap splits into two tokens) falls back to
     // the normalized invocation, which is redacted by construction (Codex review on PR #1862).
-    typedArgv: keepsRedactedValues(typedArgv, typoNormalizedArgv, safeArgv) ? typedArgv : safeArgv,
+    typedArgv: keepsRedactedValues({ rawArgv: params.rawArgv, typedArgv, normalizedArgv: typoNormalizedArgv, redactedArgv: safeArgv, rewritten: params.rewritten }) ? typedArgv : safeArgv,
     normalizedDisplay: safeNormalizedDisplay,
     sourceDisplay: safeTypoDisplay,
   };
@@ -357,17 +357,38 @@ function flagOf(token: string): string {
  * Whether a typed attempt withholds every value the normalized invocation's
  * redaction removed. Each redacted token gives its value (the part after `=`,
  * or the whole token for a separated value); an empty value cannot leak.
+ *
+ * Only a token the typed redaction left as typed can hold one, and where it
+ * can is read from what bootstrap did with it: a token bootstrap rewrote into
+ * other tokens (a bare `literal=VALUE`, a merged list) is searched for each
+ * value, while any other token holds one only whole, as itself or after an
+ * option's `=`. The command words and flag names around a value are not values,
+ * so `act` does not survive in `redact` (Codex and Greptile reviews on PR #1862).
  */
-function keepsRedactedValues(typedArgv: readonly string[], normalizedArgv: readonly string[], redactedArgv: readonly string[]): boolean {
-  const values = normalizedArgv.flatMap((token, index) => {
-    const redacted = redactedArgv[index];
+function keepsRedactedValues(params: { rawArgv: readonly string[]; typedArgv: readonly string[]; normalizedArgv: readonly string[]; redactedArgv: readonly string[]; rewritten: readonly string[] }): boolean {
+  const values = params.normalizedArgv.flatMap((token, index) => {
+    const redacted = params.redactedArgv[index];
     if (redacted === token) return [];
     // An inline value is redacted as flag=[redacted]; a separated value is replaced whole.
     const value = redacted?.endsWith("=[redacted]") === true ? token.slice(token.indexOf("=") + 1) : token;
     return value.length > 0 ? [value] : [];
   });
-  // The redaction placeholder itself is no surviving value, whatever a value has in common with it.
-  return !typedArgv.some((token) => values.some((value) => token.split("[redacted]").join("").includes(value)));
+  return params.typedArgv.every((token, index) => {
+    if (token !== params.rawArgv[index]) return true;
+    if (params.rewritten.some((from) => from.includes(token))) return !values.some((value) => token.includes(value));
+    const inline = token.startsWith("-") && token.includes("=") ? token.slice(token.indexOf("=") + 1) : undefined;
+    return !values.some((value) => value === token || value === inline);
+  });
+}
+
+/**
+ * What bootstrap rewrote into other tokens, as the trace gives it: every
+ * rewrite but a flag spelling the typed redaction follows and the command,
+ * executable and item-id rewrites, whose tokens name rather than carry values.
+ */
+function rewrittenTokens(trace: ReadonlyArray<{ from: unknown; reason: string }>): string[] {
+  const naming = new Set(["flag_typo", "flag_alias", "executable_alias", "command_alias", "item_id_alias"]);
+  return trace.filter((entry) => !naming.has(entry.reason)).map((entry) => String(entry.from));
 }
 
 /**
@@ -434,6 +455,7 @@ function enforceExplicitRetryForFlagTypos(bootstrapInvocation: ReturnType<typeof
     argv: bootstrapInvocation.argv,
     rawArgv,
     corrections: typoCorrections(bootstrapInvocation.trace),
+    rewritten: rewrittenTokens(bootstrapInvocation.trace),
     normalizedDisplay,
     normalizedTokens,
     rawFrom: typoEvent.from,

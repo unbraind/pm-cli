@@ -361,8 +361,11 @@ the rows, next cursor and page state needed to advance the chain: `has_more`
 on every resumed page, true when `next_cursor` is present and false on the
 last page. An `--output-limit` that cuts a page's rows also sets `has_more`,
 with `truncated` and `applied_bound` naming that limit; raise it to read the
-rest. A first `search` or `context` page carries `has_more` only when more
-rows follow, so its absence ends the loop; `list` always reports it. The query
+rest; such a cut last page carries `has_more` without `next_cursor`. A first
+`search` or `context` page carries `has_more` only when more rows follow, so
+its absence ends the loop. `list --json` always reports it, while TOON output
+leaves it out of a page that holds every row, where its absence also ends the
+loop. The query
 page's `truncated`, page counts, total,
 timestamps, and the full
 intent receipt are referenced from the first page instead of being re-emitted. Calls

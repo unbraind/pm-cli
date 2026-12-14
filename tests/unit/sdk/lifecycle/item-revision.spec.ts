@@ -749,6 +749,46 @@ describe("pm-gh1576 guarded writes beyond the item store", () => {
       await runClaim(routed.blockerId, false, { path: context.pmPath }, { author: "agent-a", start: true });
       const routedRefusal = await captureError(() => runAction({ path: context.pmPath, noExtensions: true, author: "agent-b", expectHash: routed.expectHash, action: "update", options: { id: routed.blockerId, status: "closed", closeReason: "done", assignee: "project team ".repeat(340).trim() } }));
       expect(routedRefusal.context.details).toMatchObject({ pending_unblock: routed.ids, released_claim: released });
+      // Codex review on PR #1862: when the routed judgment finds no claim, the close's omission of the oversized
+      // assignee it found is not reported either, in a single refusal or a bulk row.
+      const temporary = "project team ".repeat(145).trim();
+      const unclaimed = await staleDependents("Unclaimed routed blocker");
+      const unclaimedRefusal = await captureError(() => runAction({ path: context.pmPath, noExtensions: true, author: "agent-b", expectHash: unclaimed.expectHash, action: "update", options: { id: unclaimed.blockerId, status: "closed", closeReason: "done", assignee: temporary } }));
+      expect(unclaimedRefusal.context.details).toMatchObject({ pending_unblock: unclaimed.ids });
+      expect(unclaimedRefusal.context.details).not.toHaveProperty("released_claim");
+      expect(unclaimedRefusal.context.details).not.toHaveProperty("released_claim_omitted");
+      const unclaimedRow = await staleDependents("Unclaimed bulk blocker");
+      const bulk = await runAction({ path: context.pmPath, noExtensions: true, author: "agent-b", expectHash: unclaimedRow.expectHash, action: "update-many", options: { ids: unclaimedRow.blockerId, status: "closed", closeReason: "done", assignee: temporary } }) as { rows: Array<Record<string, unknown>> };
+      expect(bulk.rows).toEqual([expect.objectContaining({ id: unclaimedRow.blockerId, dependent_revision_conflict: expect.objectContaining({ item_id: unclaimedRow.ids[0] }) })]);
+      expect(bulk.rows[0]).not.toHaveProperty("released_claim");
+      expect(JSON.stringify(bulk.rows[0])).not.toContain("released_claim");
+    });
+  });
+
+  it("reports a routed close's released claim whatever its ownership options, when change evidence fills the refusal (Codex review on PR #1862)", async () => {
+    await withTempPmPath(async (context) => {
+      const { runClaim } = await import("../../../../src/sdk/lifecycle/claim.js");
+      const pm = client(context);
+      const released = { previous_assignee: "agent-a", previous_principal: "agent-a" };
+      // The dependent's edit carries a long author, so the change evidence is cut whatever claim is reported beside it.
+      const longEditor = "project team ".repeat(292).trim();
+      const variants: Array<[string, Record<string, unknown>]> = [["reassigned to the holder", { assignee: "agent-a" }], ["unset", { unset: ["assignee"] }], ["no ownership option", {}]];
+      const reported: unknown[] = [];
+      for (const [label, ownership] of variants) {
+        const blocker = createTestItemId(context, { title: `Evidence-heavy blocker, ${label}` });
+        const dependent = createTestItemId(context, { title: `Evidence-heavy dependent, ${label}` });
+        expect(context.runCli(["update", dependent, "--status", "blocked", "--blocked-by", blocker, "--blocked-reason", "waiting", "--json"], { expectJson: true }).code).toBe(0);
+        await runClaim(blocker, false, { path: context.pmPath }, { author: "agent-a", start: true });
+        const stale = (await pm.readItemRevision(dependent)).item_hash;
+        await pm.update(dependent, { title: `Evidence-heavy dependent, ${label}, edited`, author: longEditor });
+        const refusal = await captureError(() => runAction({ path: context.pmPath, noExtensions: true, author: "agent-b", expectHash: `${dependent}=${stale}`, action: "update", options: { id: blocker, status: "closed", closeReason: "done", ...ownership } }));
+        expect(refusal.context.details, label).toMatchObject({ pending_unblock: [dependent], released_claim: released });
+        expect(refusal.context.details, label).not.toHaveProperty("released_claim_omitted");
+        const { changes_since_omitted: omitted } = refusal.context.details as { changes_since_omitted?: number };
+        expect(omitted, label).toBeGreaterThan(0);
+        reported.push(omitted);
+      }
+      expect(new Set(reported).size).toBe(1);
     });
   });
 
@@ -1163,19 +1203,27 @@ describe("a routed close's post-close refusal carries the claim the routed close
     new PmCliError("closed, then refused", EXIT_CODE.CONFLICT, { code: "item_revision_conflict", item_id: "pm-two", reason: "post_close_auto_unblock_refused", ...(details === undefined ? {} : { details: details as never }) });
   const holder = { previous_assignee: "agent-a", previous_principal: "agent-a" };
 
-  it("rebuilds the refusal only when the judged claim differs, details or not", async () => {
+  it("rebuilds the refusal only when the close's own claim does not stand, details or not", async () => {
     const { reconcilePostCloseReleasedClaim } = await import("../../../../src/sdk/lifecycle/close.js");
+    const judged = (released: typeof holder | undefined) => () => ({ released, closeReportStands: false });
     // A refusal without details gains the judged claim.
-    const bare = reconcilePostCloseReleasedClaim(refusal(), () => holder) as PmCliError;
+    const bare = reconcilePostCloseReleasedClaim(refusal(), judged(holder)) as PmCliError;
     expect(bare.context.details).toEqual({ released_claim: holder });
     expect(bare.context.reason).toBe("post_close_auto_unblock_refused");
-    // A claim the routed close judged to be none is dropped, and the rest of the details stay.
+    // A claim the routed close judged to be none is dropped, its omission marker too, and the rest of the details stay.
     const reported = refusal({ pending_unblock: ["pm-two"], released_claim: { previous_assignee: "agent-c", previous_principal: "agent-c" } });
-    expect((reconcilePostCloseReleasedClaim(reported, () => undefined) as PmCliError).context.details).toEqual({ pending_unblock: ["pm-two"] });
-    // The same claim keeps the refusal as it was, and any other error passes through.
-    expect(reconcilePostCloseReleasedClaim(reported, () => ({ previous_assignee: "agent-c", previous_principal: "agent-c" }))).toBe(reported);
+    expect((reconcilePostCloseReleasedClaim(reported, judged(undefined)) as PmCliError).context.details).toEqual({ pending_unblock: ["pm-two"] });
+    const omitted = refusal({ pending_unblock: ["pm-two"], released_claim_omitted: "byte_limit" });
+    expect((reconcilePostCloseReleasedClaim(omitted, judged(undefined)) as PmCliError).context.details).toEqual({ pending_unblock: ["pm-two"] });
+    // The close's own claim keeps the refusal as it was, omission included, and any other error passes through.
+    const seen: unknown[] = [];
+    expect(reconcilePostCloseReleasedClaim(omitted, (closeReleased) => {
+      seen.push(closeReleased);
+      return { released: closeReleased, closeReportStands: true };
+    })).toBe(omitted);
+    expect(seen).toEqual([undefined]);
     const other = new Error("plain");
-    expect(reconcilePostCloseReleasedClaim(other, () => holder)).toBe(other);
+    expect(reconcilePostCloseReleasedClaim(other, judged(holder))).toBe(other);
   });
 });
 

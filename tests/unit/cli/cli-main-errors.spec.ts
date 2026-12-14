@@ -3932,12 +3932,27 @@ export default {
       ["history", "redact", "pm-example", "--literal", "bare-value-canary", "--replacement", "again"],
       [{ reason: "bare_key_value", from: "literal=bare-value-canary", to: ["--literal", "bare-value-canary"] }, { reason: "flag_typo", from: "--replacment", to: ["--replacement"] }],
     )).toContain('--literal "[redacted]" --replacement "[redacted]"');
-    // The placeholder itself is no surviving value: a value it happens to contain keeps the typed spelling.
+    // Codex and Greptile reviews on PR #1862: command words, flag names and the placeholder are not values, so a value
+    // one of them happens to contain keeps the typed spelling.
+    for (const value of ["act", "place", "a", "acted"]) {
+      expect(typedAttempt(
+        ["history", "redact", "pm-example", "--literl", value, "--replacement", "done"],
+        ["history", "redact", "pm-example", "--literal", value, "--replacement", "done"],
+        [{ reason: "flag_typo", from: "--literl", to: ["--literal"] }],
+      ), value).toContain('history redact pm-example --literl "[redacted]" --replacement "[redacted]"');
+    }
+    // An option spelling the typed mapping does not follow leaks a value it holds whole after its =, so it falls back.
     expect(typedAttempt(
-      ["history", "redact", "pm-example", "--literl", "acted", "--replacement", "done"],
-      ["history", "redact", "pm-example", "--literal", "acted", "--replacement", "done"],
-      [{ reason: "flag_typo", from: "--literl", to: ["--literal"] }],
-    )).toContain('--literl "[redacted]" --replacement "[redacted]"');
+      ["history", "redact", "pm-example", "-l=bare-value-canary", "--replacment", "again"],
+      ["history", "redact", "pm-example", "--literal", "bare-value-canary", "--replacement", "again"],
+      [{ reason: "flag_typo", from: "--replacment", to: ["--replacement"] }],
+    )).toContain('--literal "[redacted]" --replacement "[redacted]"');
+    // A rewritten token is searched whole, so a value holding the placeholder text still falls back.
+    expect(typedAttempt(
+      ["history", "redact", "pm-example", "literal=bare-value-canary[redacted]text", "--replacment", "again"],
+      ["history", "redact", "pm-example", "--literal", "bare-value-canary[redacted]text", "--replacement", "again"],
+      [{ reason: "bare_key_value", from: "literal=bare-value-canary[redacted]text", to: ["--literal", "bare-value-canary[redacted]text"] }, { reason: "flag_typo", from: "--replacment", to: ["--replacement"] }],
+    )).toContain('--literal "[redacted]" --replacement "[redacted]"');
     // An empty inline value has nothing to leak, so the typed attempt stands.
     expect(typedAttempt(
       ["history", "redact", "pm-example", "--literl=", "--replacement", "again"],

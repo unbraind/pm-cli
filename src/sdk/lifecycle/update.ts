@@ -13,7 +13,7 @@ import { clearTerminalEvidence, clearedTerminalEvidenceWarnings, terminalEvidenc
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
 import type { ReleasedClaimReceipt } from "../lifecycle-policy.js";
-import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning, routedReleasedClaim, sameReleasedClaim, type ClaimOwnership } from "./released-claim.js";
+import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning, routedReleasedClaim, type ClaimOwnership } from "./released-claim.js";
 import { applyRegisteredItemFieldDefaultsForWrite } from "../../core/extensions/item-fields.js";
 import { emptyMutationOptionMessage, isLiteralMutationInput, mutationInputAudience } from "../../core/item/literal-mutation-input.js";
 import { resolveMutationStdinTokenFields } from "../../core/item/parse.js";
@@ -2150,7 +2150,7 @@ async function closeRoutedItem(
 ): Promise<UpdateResult> {
   const transitionPrincipal = resolveClaimPrincipal(resolveAuthor(context.options.author, context.settings.author_default));
   let closeFound: ClaimOwnership | undefined;
-  const reconcile = (closeReleased: ReleasedClaimReceipt | undefined): ReleasedClaimReceipt | undefined =>
+  const judge = (closeReleased: ReleasedClaimReceipt | undefined) =>
     routedReleasedClaim({ transitionPrincipal, found, left: preUpdate?.item, closeFound, closeReleased });
   let closeResult: Awaited<ReturnType<typeof runClose>>;
   try {
@@ -2170,13 +2170,12 @@ async function closeRoutedItem(
     );
   } catch (error: unknown) {
     // A close that committed before a dependent's auto-unblock refused reports its claim in the refusal.
-    throw reconcilePostCloseReleasedClaim(error, reconcile);
+    throw reconcilePostCloseReleasedClaim(error, judge);
   }
 
   // Advise against the final closed item only: the close can remove what the pre-update stored, so its own advisories are dropped.
   const advisories = literalSentinelAdvisories("update", context.options as Record<string, unknown>, mutationInputAudience(context.options) === "sdk", closeResult.item);
-  const releasedClaim = reconcile(closeResult.released_claim);
-  const closeReportStands = sameReleasedClaim(releasedClaim, closeResult.released_claim);
+  const { released: releasedClaim, closeReportStands } = judge(closeResult.released_claim);
   const warnings = [
     ...advisories,
     ...context.workflowTransitionWarnings,
