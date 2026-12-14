@@ -29,6 +29,13 @@ describe("compact init guidance recovery (GH-1407)", () => {
       const status = await context.runCliInProcess(["--pm-path", tracker, "init", "--agent-guidance", "status", "--json"], { cwd: context.tempRoot, expectJson: true });
       expect(status.code).toBe(0);
       expect(status.json).toMatchObject({ path: tracker, agent_guidance: { mode: "status", present: false, target_file: "AGENTS.md", checked_files: ["AGENTS.md", "CLAUDE.md"], files_with_guidance: [], missing_files: ["CLAUDE.md"] } });
+      // Codex review on PR #1862: JSON in any spelling carries the full result, effective telemetry included (GH-1852).
+      for (const encoding of [["--json"], ["--output-format", "json"]]) {
+        const encoded = await context.runCliInProcess(["--pm-path", tracker, "init", "--agent-guidance", "status", ...encoding], { cwd: context.tempRoot, expectJson: true });
+        expect(encoded.code, encoding.join(" ")).toBe(0);
+        expect(encoded.json, encoding.join(" ")).toHaveProperty("effective_telemetry.configured_enabled");
+        expect(encoded.json, encoding.join(" ")).toHaveProperty("settings");
+      }
       expect(await readFile(agentsPath, "utf8")).toBe(original);
       const added = await context.runCliInProcess(["--pm-path", tracker, "init", "--agent-guidance", "add", "--json"], { cwd: context.tempRoot, expectJson: true });
       expect(added.code).toBe(0);

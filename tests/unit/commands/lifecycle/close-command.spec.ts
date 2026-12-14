@@ -2003,15 +2003,19 @@ describe("runClose", () => {
       const routedResult = await runUpdate(routed, { status: "closed", closeReason: "agent B closes", author: "agent-b" }, { path: context.pmPath });
       expect(routedResult.released_claim).toEqual(released);
       expect(routedResult.warnings).toContain(`claim_released:${routed}:agent-a`);
-      // A claim the same update wrote is the caller's own and is not reported.
+      // An assignee the same update writes is cleared with the claim, so the claim the update found is what it released.
       const rewritten = await claimedByA("gh1851 rewritten");
       const rewrittenResult = await runUpdate(rewritten, { status: "closed", closeReason: "agent B closes", assignee: "agent-c", author: "agent-b" }, { path: context.pmPath });
-      expect(rewrittenResult).not.toHaveProperty("released_claim");
-      expect(rewrittenResult.warnings.some((warning) => warning.startsWith("claim_released:"))).toBe(false);
+      expect(rewrittenResult.released_claim).toEqual(released);
+      expect(rewrittenResult.warnings.filter((warning) => warning.startsWith("claim_released:"))).toEqual([`claim_released:${rewritten}:agent-a`]);
+      const rewrittenItem = context.runCli(["get", rewritten, "--full", "--json"], { expectJson: true }).json as { item: Record<string, unknown> };
+      expect(rewrittenItem.item).not.toHaveProperty("assignee");
+      expect(rewrittenItem.item).not.toHaveProperty("claim_principal");
 
       // Codex review on PR #1862: the claim is judged as the update found it. Unsetting the assignee, or repeating
-      // the holder's, still releases the claim the update found, on the canceled path and on the routed close.
-      for (const [label, ownership] of [["unset", { unset: ["assignee"] }], ["same holder", { assignee: "agent-a" }]] as const) {
+      // the holder's, still releases the claim the update found, on the canceled path and on the routed close,
+      // alone or beside another field the routed close writes first.
+      for (const [label, ownership] of [["unset", { unset: ["assignee"] }], ["same holder", { assignee: "agent-a" }], ["unset with a field", { unset: ["assignee,blocked_reason"], description: "routed details" }]] as const) {
         const canceledFound = await claimedByA(`gh1851 canceled ${label}`);
         const canceledFoundResult = await runUpdate(canceledFound, { status: "canceled", ...ownership, author: "agent-b" }, { path: context.pmPath });
         expect(canceledFoundResult.released_claim, label).toEqual(released);
@@ -2021,11 +2025,14 @@ describe("runClose", () => {
         expect(routedFoundResult.released_claim, label).toEqual(released);
         expect(routedFoundResult.warnings.filter((warning) => warning.startsWith("claim_released:")), label).toEqual([`claim_released:${routedFound}:agent-a`]);
       }
-      // A reassignment on the canceled path is the caller's own takeover too.
+      // On the canceled path too, the claim the locked update found is what it released.
       const canceledRewritten = await claimedByA("gh1851 canceled rewritten");
       const canceledRewrittenResult = await runUpdate(canceledRewritten, { status: "canceled", assignee: "agent-c", author: "agent-b" }, { path: context.pmPath });
-      expect(canceledRewrittenResult).not.toHaveProperty("released_claim");
-      expect(canceledRewrittenResult.warnings.some((warning) => warning.startsWith("claim_released:"))).toBe(false);
+      expect(canceledRewrittenResult.released_claim).toEqual(released);
+      // The caller's own claim is not reported, whatever the update does to the assignee.
+      const ownCanceled = await claimedByA("gh1851 own canceled");
+      const ownCanceledResult = await runUpdate(ownCanceled, { status: "canceled", assignee: "agent-c", author: "agent-a" }, { path: context.pmPath });
+      expect(ownCanceledResult).not.toHaveProperty("released_claim");
 
       // The default compact JSON receipt keeps the report, for close and for a routed update.
       const compactClose = await claimedByA("gh1851 compact close");

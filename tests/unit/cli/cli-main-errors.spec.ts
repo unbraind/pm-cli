@@ -3824,6 +3824,33 @@ export default {
         }),
       }),
     );
+    // Greptile review on PR #1862: every mistyped sensitive flag is redacted, not just the first one the refusal names.
+    for (const [rawArgv, argv] of [
+      [["history-redact", "pm-example", "--literl=first-typo-canary", "--replacment=second-typo-canary"], ["history-redact", "pm-example", "--literal=first-typo-canary", "--replacement=second-typo-canary"]],
+      [["history-redact", "pm-example", "--literl", "first-typo-canary", "--replacment", "second-typo-canary"], ["history-redact", "pm-example", "--literal", "first-typo-canary", "--replacement", "second-typo-canary"]],
+    ]) {
+      let twoTypoError: unknown;
+      try {
+        enforceTypo({
+          commandName: "history-redact",
+          argv,
+          trace: [
+            // A normalization other than a typo corrects no flag, so it renames nothing in the typed attempt.
+            { reason: "command_alias", from: "history-redact", to: ["history", "redact"] },
+            { reason: "flag_typo", from: rawArgv[2], to: [argv[2]] },
+            { reason: "flag_typo", from: rawArgv[rawArgv.length === 4 ? 3 : 4], to: [argv[argv.length === 4 ? 3 : 4]] },
+          ],
+        }, rawArgv);
+      } catch (error) {
+        twoTypoError = error;
+      }
+      expect(JSON.stringify(twoTypoError)).not.toContain("first-typo-canary");
+      expect(JSON.stringify(twoTypoError)).not.toContain("second-typo-canary");
+      expect(twoTypoError).toMatchObject({
+        context: { recovery: { attempted_command: expect.stringMatching(/--literl.*--replacment/u), provided_fields: ["--literl", "--replacment"] } },
+      });
+    }
+
     // A mistyped sensitive flag is shown as typed with its value redacted, in either spelling.
     for (const rawArgv of [["history-redact", "pm-example", `--litteral=${separateValueCanary}`], ["history-redact", "pm-example", "--litteral", separateValueCanary]]) {
       let typedError: unknown;

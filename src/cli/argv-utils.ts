@@ -43,14 +43,16 @@ export function extractProvidedOptionFlags(argv: string[]): string[] {
 /**
  * The long option flags as the caller typed them, values removed and repeats
  * dropped: a refusal that echoes the caller's input keeps their spelling, so
- * `--close_reasn` stays `--close_reasn` (GH-1855).
+ * `--close_reasn` stays `--close_reasn` (GH-1855). Tokens after a standalone
+ * `--` are operands, and a token that is not shaped like a flag (a value such
+ * as `"--example words"`) is no flag either.
  */
 export function extractTypedOptionFlags(argv: readonly string[]): string[] {
   const ordered: string[] = [];
-  for (const token of argv) {
-    if (!token.startsWith("--")) continue;
-    const flag = token.includes("=") ? token.slice(0, token.indexOf("=")) : token;
-    if (!ordered.includes(flag)) ordered.push(flag);
+  const terminator = argv.indexOf("--");
+  for (const token of terminator === -1 ? argv : argv.slice(0, terminator)) {
+    const flag = /^--[A-Za-z0-9][\w-]*(?==|$)/u.exec(token)?.[0];
+    if (flag !== undefined && !ordered.includes(flag)) ordered.push(flag);
   }
   return ordered;
 }

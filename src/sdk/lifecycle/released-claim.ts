@@ -34,16 +34,6 @@ export type ClaimOwnership = {
   readonly claim_principal?: unknown;
 };
 
-/**
- * Whether a mutation reassigned the item to a new, non-empty assignee: the
- * caller's own takeover, which a terminal transition does not report as a
- * released claim. Unsetting the assignee, or repeating the one it had, is no
- * reassignment.
- */
-export function reassignedOwnership(before: ClaimOwnership, after: ClaimOwnership): boolean {
-  return typeof after.assignee === "string" && after.assignee.trim().length > 0 && after.assignee !== before.assignee;
-}
-
 /** The warning that reports a released claim, so text output prints it too. */
 export function releasedClaimWarning(id: string, receipt: ReleasedClaimReceipt): string {
   return `claim_released:${id}:${receipt.previous_assignee}`;

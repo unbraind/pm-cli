@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clearClaimOwnership, reassignedOwnership, releasedClaimByOther, releasedClaimWarning } from "../../../../src/sdk/lifecycle/released-claim.js";
+import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning } from "../../../../src/sdk/lifecycle/released-claim.js";
 import type { ItemMetadata } from "../../../../src/types/index.js";
 
 function metadata(fields: Partial<ItemMetadata>): ItemMetadata {
@@ -40,15 +40,5 @@ describe("released claim rule (GH-1851)", () => {
     const principalOnly = metadata({ claim_principal: "principal-a" });
     expect(clearClaimOwnership(principalOnly)).toEqual(["claim_principal"]);
     expect(clearClaimOwnership(metadata({}))).toEqual([]);
-  });
-
-  it("counts only a new, non-empty assignee as a reassignment, the caller's own takeover", () => {
-    const before = { assignee: "agent-a" };
-    expect(reassignedOwnership(before, { assignee: "agent-c" })).toBe(true);
-    expect(reassignedOwnership({}, { assignee: "agent-c" })).toBe(true);
-    // Unsetting, blanking or repeating the assignee releases the claim the update found.
-    expect(reassignedOwnership(before, {})).toBe(false);
-    expect(reassignedOwnership(before, { assignee: "  " })).toBe(false);
-    expect(reassignedOwnership(before, { assignee: "agent-a" })).toBe(false);
   });
 });

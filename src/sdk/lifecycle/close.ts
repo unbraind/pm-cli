@@ -378,6 +378,7 @@ async function autoUnblockResolvedDependents(
   author: string,
   statusRegistry: RuntimeStatusRegistry,
   commandScope: readonly string[],
+  releasedClaim: ReleasedClaimReceipt | undefined,
 ): Promise<string[]> {
   const candidates = findAutoUnblockCandidates(items, closedId, statusRegistry);
   const warnings: string[] = [];
@@ -456,7 +457,7 @@ async function autoUnblockResolvedDependents(
     const enriched = await enrichItemRevisionConflict(conflict, pmRoot) as PmCliError;
     // Discovery spans every blocked-role status, the same set the fan-out drew its candidates from.
     const blockedStatuses = [...statusRegistry.blocked_statuses].sort().join(",");
-    throw postCloseDependentConflict(enriched, { closedId, unblockedIds, conflictIds, failed, openStatus: statusRegistry.open_status, blockedStatuses, commandScope });
+    throw postCloseDependentConflict(enriched, { closedId, unblockedIds, conflictIds, failed, openStatus: statusRegistry.open_status, blockedStatuses, commandScope, releasedClaim });
   }
   return warnings;
 }
@@ -517,6 +518,8 @@ function postCloseDependentConflict(conflict: PmCliError, fanOut: {
   openStatus: string;
   blockedStatuses: string;
   commandScope: readonly string[];
+  /** The claim the committed close released, which the refusal reports since the close's own result is lost (GH-1851). */
+  releasedClaim: ReleasedClaimReceipt | undefined;
 }): PmCliError {
   const { closedId, conflictIds, failed, commandScope } = fanOut;
   const dependent = String(conflict.context.item_id);
@@ -548,6 +551,7 @@ function postCloseDependentConflict(conflict: PmCliError, fanOut: {
       pending_unblock_omitted: Math.max(0, conflictIds.length - POST_CLOSE_REPORT_LIMIT),
       auto_unblock_failed: reported,
       auto_unblock_failed_omitted: Math.max(0, failed.length - POST_CLOSE_REPORT_LIMIT),
+      ...(fanOut.releasedClaim === undefined ? {} : { released_claim: { ...fanOut.releasedClaim } }),
     }),
     // Every committed write before the refusal: the close and each dependent already unblocked.
     side_effects: [{ path: `history/${closedId}.jsonl`, op: "close" }, ...fanOut.unblockedIds.map((id) => ({ path: `history/${id}.jsonl`, op: "update" }))],
@@ -570,8 +574,8 @@ export async function committedCloseDependentConflict(
   if (!isItemRevisionConflict(error) || !error.context.side_effects?.some((effect) => `${effect.op}:${effect.path}` === `close:history/${id}.jsonl`)) return undefined;
   const dependent = String(error.context.item_id);
   const unblocked = error.context.side_effects!.filter((effect) => effect.op === "update").map((effect) => effect.path.slice("history/".length, -".jsonl".length));
-  // The committed close may also have released another principal's claim; the row keeps that receipt too.
-  const released = releasedClaimBeforeRefusal.get(error);
+  // The committed close may also have released another principal's claim; its refusal records it, and the row keeps it.
+  const released = Object(error.context.details).released_claim as ReleasedClaimReceipt | undefined;
   return {
     warnings: [
       ...(released === undefined ? [] : [releasedClaimWarning(id, released)]),
@@ -583,22 +587,6 @@ export async function committedCloseDependentConflict(
   };
 }
 
-/**
- * The claim a committed close released, kept beside the post-close refusal its
- * auto-unblock may throw: the refusal is rebuilt from the error alone, so
- * without this a bulk row would lose the receipt (Codex review on PR #1862).
- */
-const releasedClaimBeforeRefusal = new WeakMap<object, ReleasedClaimReceipt>();
-
-/** Run the post-close fan-out, remembering the close's released claim on any refusal it throws. */
-async function keepReleasedClaimOnRefusal<T>(releasedClaim: ReleasedClaimReceipt | undefined, run: () => Promise<T>): Promise<T> {
-  try {
-    return await run();
-  } catch (error: unknown) {
-    if (releasedClaim !== undefined) releasedClaimBeforeRefusal.set(Object(error) as object, releasedClaim);
-    throw error;
-  }
-}
 
 function applyInlineCloseFields(
   metadata: ItemMetadata,
@@ -1071,7 +1059,7 @@ export async function closeItem(
       ...result.warnings,
       // A journal-proven rollback close retires only the step's own item: it completes no work, so it must not rewrite
       // the items that item blocks, which may belong to other writers, including an occupant a strict batch refused.
-      ...(ownedTransactionCompensation(pmRoot, [located.id], "close") !== undefined ? [] : await keepReleasedClaimOnRefusal(releasedClaim, () => autoUnblockResolvedDependents(
+      ...(ownedTransactionCompensation(pmRoot, [located.id], "close") !== undefined ? [] : await autoUnblockResolvedDependents(
         pmRoot,
         settings,
         trackerItems,
@@ -1079,7 +1067,8 @@ export async function closeItem(
         author,
         statusRegistry,
         commandScope,
-      ))),
+        releasedClaim,
+      )),
     ],
     completion,
   };

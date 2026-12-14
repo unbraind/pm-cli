@@ -24,6 +24,7 @@ import {
   getGlobalOptions,
   printError,
   printResult,
+  selectedOutputFormat,
   writeStdout,
 } from "./registration-helpers.js";
 import {
@@ -1181,7 +1182,8 @@ async function runInitCommandAction(
       typeof options.workspace === "string" ? options.workspace : undefined,
   });
   const verbose = options.verbose === true;
-  const emitFullTree = verbose || globalOptions.json === true;
+  // JSON in any spelling is for programs, so it carries the full result, effective telemetry included (GH-1852).
+  const emitFullTree = verbose || selectedOutputFormat(globalOptions) === "json";
   printResult(
     emitFullTree ? result : summarizeInitResult(result, true),
     globalOptions,

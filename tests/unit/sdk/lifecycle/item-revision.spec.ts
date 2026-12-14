@@ -692,25 +692,39 @@ describe("pm-gh1576 guarded writes beyond the item store", () => {
     await withTempPmPath(async (context) => {
       const { runClaim } = await import("../../../../src/sdk/lifecycle/claim.js");
       const released = { previous_assignee: "agent-a", previous_principal: "agent-a" };
-      for (const action of ["close-many", "update-many"] as const) {
-        const blocker = createTestItemId(context, { title: `Claimed ${action} blocker` });
-        const dependent = createTestItemId(context, { title: `Claimed ${action} dependent` });
+      // The routed close leaves ownership options to the close, which reports the claim it found whatever they say.
+      for (const [action, ownership] of [["close-many", {}], ["update-many", {}], ["update-many", { unset: "assignee" }], ["update-many", { assignee: "agent-c" }]] as const) {
+        const label = `${action} ${JSON.stringify(ownership)}`;
+        const blocker = createTestItemId(context, { title: `Claimed ${label} blocker` });
+        const dependent = createTestItemId(context, { title: `Claimed ${label} dependent` });
         const blocked = context.runCli(["update", dependent, "--status", "blocked", "--blocked-by", blocker, "--blocked-reason", "waiting", "--json"], { expectJson: true });
         expect(blocked.code, blocked.stderr).toBe(0);
         await runClaim(blocker, false, { path: context.pmPath }, { author: "agent-a", start: true });
         const pm = client(context);
         const stale = (await pm.readItemRevision(dependent)).item_hash;
-        await pm.update(dependent, { title: `Claimed ${action} dependent, edited by a peer` });
-        const options = action === "close-many" ? { ids: blocker, reason: "bulk" } : { ids: blocker, status: "closed", closeReason: "done" };
+        await pm.update(dependent, { title: `Claimed ${label} dependent, edited by a peer` });
+        const options = action === "close-many" ? { ids: blocker, reason: "bulk" } : { ids: blocker, status: "closed", closeReason: "done", ...ownership };
         const result = await runAction({ path: context.pmPath, noExtensions: true, author: "bulk-agent", expectHash: `${dependent}=${stale}`, action, options }) as { rows: Array<Record<string, unknown>> };
-        expect(result.rows, action).toEqual([expect.objectContaining({
+        expect(result.rows, label).toEqual([expect.objectContaining({
           id: blocker,
           released_claim: released,
           warnings: [`claim_released:${blocker}:agent-a`, `auto_unblock_refused:${dependent}:item_revision_conflict`],
           dependent_revision_conflict: expect.objectContaining({ item_id: dependent, error_code: "item_revision_conflict" }),
         })]);
-        expect((await pm.get(blocker)).item.status, action).toBe("closed");
+        expect((await pm.get(blocker)).item, label).toMatchObject({ status: "closed" });
+        expect((await pm.get(blocker)).item, label).not.toHaveProperty("assignee");
       }
+      // A single close whose dependent refused reports the released claim in the refusal it returns instead.
+      const blocker = createTestItemId(context, { title: "Claimed single blocker" });
+      const dependent = createTestItemId(context, { title: "Claimed single dependent" });
+      expect(context.runCli(["update", dependent, "--status", "blocked", "--blocked-by", blocker, "--blocked-reason", "waiting", "--json"], { expectJson: true }).code).toBe(0);
+      await runClaim(blocker, false, { path: context.pmPath }, { author: "agent-a", start: true });
+      const pm = client(context);
+      const stale = (await pm.readItemRevision(dependent)).item_hash;
+      await pm.update(dependent, { title: "Claimed single dependent, edited by a peer" });
+      const refusal = await captureError(() => runAction({ path: context.pmPath, noExtensions: true, author: "agent-b", expectHash: `${dependent}=${stale}`, action: "close", options: { id: blocker, reason: "done" } }));
+      expect(refusal.context.reason).toBe("post_close_auto_unblock_refused");
+      expect(refusal.context.details).toMatchObject({ pending_unblock: [dependent], released_claim: released });
     });
   });
 

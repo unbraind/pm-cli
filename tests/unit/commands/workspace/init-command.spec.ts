@@ -953,6 +953,9 @@ describe("runInit", () => {
       // The full result (JSON and --verbose), the concise result and the first-run line all say the same (Codex review on PR #1862).
       const effective = { enabled: false, configured_enabled: true, decided_by: "env:PM_TELEMETRY_DISABLED" };
       expect(optedOut.effective_telemetry).toEqual(effective);
+      // A summary reports the policy the init recorded, not the environment it is summarized under.
+      expect(summarizeInitResult(enabled).effective_telemetry).toEqual({ enabled: true, configured_enabled: true, decided_by: null });
+      expect(summarizeInitResult(enabled, true).telemetry).toBe("enabled (max)");
       expect(summarizeInitResult(optedOut).effective_telemetry).toEqual(effective);
       expect(summarizeInitResult(optedOut, true).telemetry).toBe("disabled by PM_TELEMETRY_DISABLED (configured: enabled (max))");
       // A configured decline needs no cause: it already reads disabled.

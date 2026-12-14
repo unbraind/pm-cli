@@ -311,7 +311,7 @@ function shouldRegisterRuntimeSchemaFlags(invocationArgv: string[]): boolean {
  * Project a typo trace and its canonical target into disclosure-safe source,
  * target, and retry values before they are copied into error diagnostics.
  */
-function redactSensitiveFlagTypo(params: { argv: string[]; rawArgv: readonly string[]; normalizedDisplay: string; normalizedTokens: string[]; rawFrom: unknown }): {
+function redactSensitiveFlagTypo(params: { argv: string[]; rawArgv: readonly string[]; corrections: ReadonlyMap<string, string>; normalizedDisplay: string; normalizedTokens: string[]; rawFrom: unknown }): {
   argv: string[];
   typedArgv: string[];
   normalizedDisplay: string;
@@ -338,26 +338,50 @@ function redactSensitiveFlagTypo(params: { argv: string[]; rawArgv: readonly str
   const safeNormalizedDisplay = sensitiveCanonicalFlag && params.normalizedDisplay.includes("=") ? `${sensitiveCanonicalFlag}=[redacted]` : params.normalizedDisplay;
   return {
     argv: safeArgv,
-    typedArgv: redactTypedInvocation(params.rawArgv, rawTypoFlag, sensitiveCanonicalFlag),
+    typedArgv: redactTypedInvocation(params.rawArgv, params.corrections),
     normalizedDisplay: safeNormalizedDisplay,
     sourceDisplay: safeTypoDisplay,
   };
 }
 
+/** The flag part of an option token, without an inline value. */
+function flagOf(token: string): string {
+  return token.split("=", 1)[0]!;
+}
+
 /**
- * The invocation as the caller typed it, typo included, with the values
- * redacted that the canonical flag's own redaction removes: a mistyped
- * sensitive flag (`--literl`) is redacted as `--literal` would be, then shown
- * under the name the caller typed (GH-1855).
+ * Every flag a typo trace corrected, by the spelling typed, mapped to the
+ * canonical flag it was corrected to. An entry that does not name two long
+ * flags is left out.
  */
-function redactTypedInvocation(rawArgv: readonly string[], typoFlag: string, sensitiveCanonicalFlag: string | undefined): string[] {
-  const flagOf = (token: string): string => token.split("=", 1)[0]!;
-  if (sensitiveCanonicalFlag === undefined) return redactSensitiveCommandArgs(rawArgv);
-  const canonical = rawArgv.map((token) => (flagOf(token) === typoFlag ? `${sensitiveCanonicalFlag}${token.slice(typoFlag.length)}` : token));
+function typoCorrections(trace: ReadonlyArray<{ from: unknown; to: unknown; reason: string }>): Map<string, string> {
+  const corrections = new Map<string, string>();
+  for (const entry of trace) {
+    if (entry.reason !== "flag_typo") continue;
+    const typed = flagOf(String(entry.from));
+    const canonical = flagOf(String(Array.isArray(entry.to) ? entry.to[0] : entry.to));
+    if (typed.startsWith("--") && canonical.startsWith("--")) corrections.set(typed, canonical);
+  }
+  return corrections;
+}
+
+/**
+ * The invocation as the caller typed it, typos included, with the values
+ * redacted that each canonical flag's own redaction removes: every mistyped
+ * flag (`--literl`, `--replacment`) is redacted as its canonical flag would
+ * be, then shown under the name the caller typed (GH-1855).
+ */
+function redactTypedInvocation(rawArgv: readonly string[], corrections: ReadonlyMap<string, string>): string[] {
+  const canonical = rawArgv.map((token) => {
+    const target = corrections.get(flagOf(token));
+    return target === undefined ? token : `${target}${token.slice(flagOf(token).length)}`;
+  });
   // Redaction keeps one token per token, so each typo flag is put back at its own place.
-  return redactSensitiveCommandArgs(canonical).map((token, index) =>
-    flagOf(rawArgv[index]!) === typoFlag ? `${typoFlag}${token.slice(sensitiveCanonicalFlag.length)}` : token,
-  );
+  return redactSensitiveCommandArgs(canonical).map((token, index) => {
+    const typed = flagOf(rawArgv[index]!);
+    const target = corrections.get(typed);
+    return target === undefined ? token : `${typed}${token.slice(target.length)}`;
+  });
 }
 
 /** Whether a refusal is a flag-typo refusal, whose recovery already echoes the typed, redacted invocation (GH-1855). */
@@ -383,6 +407,7 @@ function enforceExplicitRetryForFlagTypos(bootstrapInvocation: ReturnType<typeof
   const safeTypo = redactSensitiveFlagTypo({
     argv: bootstrapInvocation.argv,
     rawArgv,
+    corrections: typoCorrections(bootstrapInvocation.trace),
     normalizedDisplay,
     normalizedTokens,
     rawFrom: typoEvent.from,

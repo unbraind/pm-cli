@@ -12,7 +12,7 @@ import {
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
 import type { ReleasedClaimReceipt } from "../lifecycle-policy.js";
-import { clearClaimOwnership, reassignedOwnership, releasedClaimByOther, releasedClaimWarning, type ClaimOwnership } from "./released-claim.js";
+import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning } from "./released-claim.js";
 import { applyRegisteredItemFieldDefaultsForWrite } from "../../core/extensions/item-fields.js";
 import { emptyMutationOptionMessage, isLiteralMutationInput, mutationInputAudience } from "../../core/item/literal-mutation-input.js";
 import { resolveMutationStdinTokenFields } from "../../core/item/parse.js";
@@ -2104,27 +2104,40 @@ async function routeCloseStatusUpdate(
       currentMetadata,
       otherFieldKeys,
       runUpdate,
-      (fieldUpdate) => closeRoutedItem(context, fieldUpdate, currentMetadata),
+      (fieldUpdate) => closeRoutedItem(context, fieldUpdate),
     );
   }
+  // The close clears ownership and reports the claim it finds under its own lock, so the field update before it
+  // leaves the assignee alone: whatever it wrote there would be cleared again, and the close could no longer see
+  // whose claim it released (GH-1851).
+  const preUpdateUnset = withoutAssigneeUnset(context.options.unset);
+  const preUpdateKeys = otherFieldKeys.filter((key) => key !== "assignee" && (key !== "unset" || preUpdateUnset.length > 0));
   let preUpdate: UpdateResult | undefined;
-  if (otherFieldKeys.length > 0) {
+  if (preUpdateKeys.length > 0) {
     const preUpdateOptions = transferMutationStdinTokenPolicy(context.options, {
       ...context.options,
       status: undefined,
       closeReason: undefined,
       message: undefined,
+      assignee: undefined,
+      unset: preUpdateUnset.length > 0 ? preUpdateUnset : undefined,
     });
     preUpdate = await runUpdate(context.id, preUpdateOptions, context.global);
   }
-  return closeRoutedItem(context, preUpdate, currentMetadata);
+  return closeRoutedItem(context, preUpdate);
+}
+
+/** The `--unset` targets other than the assignee, which a routed close clears with the claim itself. */
+function withoutAssigneeUnset(unset: readonly string[] | undefined): string[] {
+  return (unset ?? [])
+    .map((entry) => entry.split(",").filter((field) => field.trim().toLowerCase() !== "assignee").join(","))
+    .filter((entry) => entry.trim().length > 0);
 }
 
 /** Run the closure writer for a routed close status, keeping the fields and warnings an earlier field update recorded. */
 async function closeRoutedItem(
   context: CloseRouteContext,
   preUpdate: UpdateResult | undefined,
-  before: ClaimOwnership,
 ): Promise<UpdateResult> {
   const closeResult = await runClose(
     context.id,
@@ -2140,13 +2153,12 @@ async function closeRoutedItem(
 
   // Advise against the final closed item only: the close can remove what the pre-update stored, so its own advisories are dropped.
   const advisories = literalSentinelAdvisories("update", context.options as Record<string, unknown>, mutationInputAudience(context.options) === "sdk", closeResult.item);
-  const releasedClaim = routedReleasedClaim(context, preUpdate, before, closeResult.released_claim);
+  const releasedClaim = closeResult.released_claim;
   const warnings = [
     ...advisories,
     ...context.workflowTransitionWarnings,
     ...(preUpdate?.warnings ?? []).filter((warning) => !warning.startsWith("literal_sentinel_stored:")),
-    ...closeResult.warnings.filter((warning) => releasedClaim === closeResult.released_claim || !warning.startsWith("claim_released:")),
-    ...(releasedClaim === undefined || releasedClaim === closeResult.released_claim ? [] : [releasedClaimWarning(String(closeResult.item.id), releasedClaim)]),
+    ...closeResult.warnings,
     "auto_routed_from_update_to_close",
   ];
   return {
@@ -2158,24 +2170,6 @@ async function closeRoutedItem(
     warnings,
     ...(releasedClaim === undefined ? {} : { released_claim: releasedClaim }),
   };
-}
-
-/**
- * The claim a routed close released, judged as it stood before the pre-update
- * (GH-1851). A reassignment the pre-update made is the caller's own takeover,
- * so the close's report of it is dropped. A claim the pre-update unset is
- * reported from the snapshot, since the close then finds no claim to release.
- * Otherwise the close's own report stands.
- */
-function routedReleasedClaim(
-  context: CloseRouteContext,
-  preUpdate: UpdateResult | undefined,
-  before: ClaimOwnership,
-  closeReleased: ReleasedClaimReceipt | undefined,
-): ReleasedClaimReceipt | undefined {
-  if (preUpdate === undefined) return closeReleased;
-  if (reassignedOwnership(before, preUpdate.item)) return undefined;
-  return closeReleased ?? releasedClaimByOther(before, resolveClaimPrincipal(resolveAuthor(context.options.author, context.settings.author_default)));
 }
 
 function applySimpleItemMutations(
@@ -2232,10 +2226,23 @@ function clearedTerminalEvidenceWarnings(
   // Only evidence the item held before the update and no longer holds was cleared: a field the same update
   // sets while reopening is an addition, not a loss (Codex review on PR #1862).
   const after = metadata as unknown as Readonly<Record<string, unknown>>;
-  const cleared = TERMINAL_EVIDENCE_METADATA_KEYS.filter((key) => before[key] !== undefined && after[key] === undefined);
+  const cleared = TERMINAL_EVIDENCE_METADATA_KEYS.filter((key) => holdsTerminalEvidence(key, before[key]) && !holdsTerminalEvidence(key, after[key]));
   return cleared.length === 0
     ? []
     : [`terminal_evidence_cleared:${metadata.id}:${cleared.join(",")}:pm item reopen ${metadata.id} "<reason>" keeps the closure as recurrence evidence`];
+}
+
+/** Closure evidence the item store trims on write, so whitespace alone is no value. */
+const TRIMMED_TERMINAL_EVIDENCE_KEYS: ReadonlySet<string> = new Set(["resolution", "expected_result", "actual_result", "fixed_version"]);
+
+/**
+ * Whether a closure evidence value survives the item store's write: an empty
+ * string is dropped, and so is a blank one for the fields it trims, so a reopen
+ * that writes `--resolution=` has cleared it.
+ */
+function holdsTerminalEvidence(key: string, value: unknown): boolean {
+  if (typeof value !== "string") return value !== undefined && value !== null;
+  return (TRIMMED_TERMINAL_EVIDENCE_KEYS.has(key) ? value.trim() : value).length > 0;
 }
 
 /** The closure evidence an item holds, read before an update can change it. */
@@ -3179,11 +3186,9 @@ function mutateUpdateDocument(
     normalizeStatusInput(document.metadata.status, context.statusRegistry) ===
     context.statusRegistry.canceled_status
   ) {
-    // The claim is judged as it stood before this update: reassigning the item to someone new is the caller's
-    // own takeover, while unsetting the assignee or repeating it releases the claim the update found (GH-1851).
-    const released = reassignedOwnership(beforeMetadata, document.metadata)
-      ? undefined
-      : releasedClaimByOther(beforeMetadata, resolveClaimPrincipal(context.author));
+    // The claim is judged as this locked update found it: the cancel clears ownership, so an assignee the same
+    // update sets or unsets is cleared with it and changes nothing about whose claim was released (GH-1851).
+    const released = releasedClaimByOther(beforeMetadata, resolveClaimPrincipal(context.author));
     if (released !== undefined) {
       context.onReleasedClaim(released);
       warnings.push(releasedClaimWarning(document.metadata.id, released));

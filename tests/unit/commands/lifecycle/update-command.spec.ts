@@ -1257,6 +1257,12 @@ describe("runUpdate", () => {
       ]);
       // Greptile review on PR #1862: a reopen that writes a new close reason keeps that field, so it is not cleared.
       expect(warn("open", "closed", { close_reason: "old reason" }, { close_reason: "New reason" })).toEqual([]);
+      // Codex review on PR #1862: a value the store drops on write is cleared, by the store's own rule per field.
+      expect(warn("open", "closed", { resolution: "done", close_reason: "old", fixed_version: "1.0", actual_result: "seen" }, { resolution: "  ", close_reason: "", fixed_version: null, actual_result: "seen" })).toEqual([
+        'terminal_evidence_cleared:pm-direct-reopen-null:close_reason,resolution,fixed_version:pm item reopen pm-direct-reopen-null "<reason>" keeps the closure as recurrence evidence',
+      ]);
+      // A blank close reason is kept by the store, which drops only an empty one.
+      expect(warn("open", "closed", { close_reason: "old" }, { close_reason: "  " })).toEqual([]);
     });
   });
 

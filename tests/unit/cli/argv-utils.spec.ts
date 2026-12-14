@@ -109,6 +109,12 @@ describe("argv-utils.extractTypedOptionFlags", () => {
       extractTypedOptionFlags(["update", "pm-1", "--close_reasn", "done", "--closeReason=x", "--close_reasn=y", "-f", "--json"]),
     ).toEqual(["--close_reasn", "--closeReason", "--json"]);
   });
+
+  it("stops at the -- terminator and skips values shaped unlike a flag (Codex review on PR #1862)", () => {
+    expect(
+      extractTypedOptionFlags(["update", "pm-1", "--close_reasn", "done", "--description", "--example words", "--json", "--", "--done"]),
+    ).toEqual(["--close_reasn", "--description", "--json"]);
+  });
 });
 
 describe("argv-utils.extractProvidedOptionFlags", () => {
