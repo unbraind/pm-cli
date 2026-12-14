@@ -385,8 +385,12 @@ describe("producer error diagnostics admission (GH-1631)", () => {
     expect(storedItemDetailsBytes([entry])).toBeLessThanOrEqual(STORED_ITEM_DETAILS_MAX_BYTES);
     expect(storedItemDetailsBytes([entry, entry])).toBe(bytes([entry, entry]));
     expect(storedItemDetailsBytes([entry, entry])).toBeGreaterThan(STORED_ITEM_DETAILS_MAX_BYTES);
-    // Past the ceiling through a key, the one stand-in is reused for each place.
-    const shared = { [long.slice(0, 3_000)]: 1 };
-    expect(storedItemDetailsBytes([shared, shared])).toBeGreaterThan(2 * (STORED_ITEM_DETAILS_MAX_BYTES + 1));
+    // Past the ceiling through a key, the one stand-in is reused for each place and counted at both: an ASCII
+    // key, since a control character's six JSON bytes put one place past any bound two would (Codex round 59).
+    const shared = { ["x".repeat(3_000)]: 1 };
+    const once = storedItemDetailsBytes([shared]);
+    expect(once).toBeGreaterThan(STORED_ITEM_DETAILS_MAX_BYTES);
+    expect(once).toBeLessThan(2 * STORED_ITEM_DETAILS_MAX_BYTES);
+    expect(storedItemDetailsBytes([shared, shared])).toBe(2 * once - 1);
   });
 });
