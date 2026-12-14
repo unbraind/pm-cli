@@ -1,0 +1,23 @@
+id: pm-dqzodm
+title: "pm-changelog drops a closed item whose release field names an already-released version, with no warning (upstream unbraind/pm-changelog#471)"
+description: "Found while closing pm-p1ohqh on PR 1848's branch with pm-changelog 2026.12.12. A late-recorded close lists under Unreleased, as pm-changelog#431 decided. Setting release: v2026.12.12 on that item made the regeneration drop it entirely: the released 2026.12.12 section stays fixed (correct), but the entry is not listed under Unreleased either, and the run reports check false with no warning. Unsetting release restored the Unreleased entry. Filed upstream as unbraind/pm-changelog#471; the fix belongs in pm-changelog. pm-cli's own rule until then: never pin release on an item closed after its version was cut."
+type: Issue
+status: open
+priority: 2
+tags[4]: changelog,pm-changelog,release,upstream
+created_at: "2026-12-13T02:38:50.597Z"
+updated_at: "2026-12-13T02:38:50.597Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: "pm-changelog lists a closed item pinned to an already-released version under Unreleased, or reports it as left out with its id and pinned release; pm-cli picks up the pm-changelog release carrying the fix and its changelog check stays clean"
+parent: pm-u9d0
+risk: low
+confidence: high
+severity: medium
+repro_steps: "Close pm-p1ohqh after the v2026.12.12 tag; pnpm changelog:pm lists it under Unreleased. pm update pm-p1ohqh --release v2026.12.12; pnpm changelog:pm: the entry is gone from every section. pm update pm-p1ohqh --unset release; pnpm changelog:pm: the entry is back."
+expected_result: "The item stays listed under Unreleased, or the run names it and says why it was left out."
+actual_result: The item is listed nowhere and the run is silent.
+component: release/changelog
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-p1ohqh,discovered_from,"2026-12-13T02:38:50.597Z","harness:claude-code","cli:create:dep",detected
+body: ""

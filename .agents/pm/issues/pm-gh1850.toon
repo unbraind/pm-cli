@@ -1,0 +1,23 @@
+id: pm-gh1850
+title: "GH-1850: the suggested retry after an already-terminal close refusal is not bound to the refused state, so it overwrites closure evidence another agent added meanwhile"
+description: "Reported on GH-1850 (pm 2026.12.12, two agents on one tracker without git). When agent B closes an item agent A already closed, the refusal (exit 4, already terminal) correctly suggests an update that appends only the acceptance-evidence fields that are empty at refusal time (recovery.suggested_retry_args). If agent A fills those fields first, B's suggested retry still exits 0 and replaces all three, so the item pairs A's close_reason with B's evidence. The retry must be bound to the state the refusal observed: carry the global --expect-hash revision precondition that GH-1576 (pm-gh1576) shipped, or select only fields that are still empty when it runs."
+type: Issue
+status: open
+priority: 1
+tags[4]: "area:multi-agent","area:recovery","gh:1850",refusal-contract
+created_at: "2026-12-13T02:03:45.073Z"
+updated_at: "2026-12-13T21:08:35.079Z"
+author: "harness:claude-code"
+estimated_minutes: 150
+acceptance_criteria: "The already-terminal close refusal's suggested retry carries the expected revision of the item as observed by the refusal; Running that retry after another writer changed the item is refused with the existing stale-revision code and names the current revision; Running it with no intervening write succeeds exactly as today, proven by a two-author spec for both orders"
+parent: pm-dj98
+risk: medium
+confidence: high
+severity: high
+repro_steps: "pm init; id=$(pm create Task 'Closure evidence' --json | jq -er .id); PM_AUTHOR=alice pm close $id 'Alice reason' --json; PM_AUTHOR=bob pm close $id 'Bob reason' --json (exit 4, suggested_retry_args); PM_AUTHOR=alice pm update $id --resolution A --expected-result A --actual-result A; PM_AUTHOR=bob runs the suggested retry with B values; pm get $id --full --json"
+expected_result: "Bob's suggested retry is refused as stale once Alice has filled the evidence, because it carries the revision the refusal saw."
+actual_result: "Bob's retry exits 0 and replaces Alice's resolution, expected_result and actual_result."
+component: cli/close
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1576,related,"2026-12-13T02:03:45.073Z","harness:claude-code","cli:create:dep",detected
+body: ""

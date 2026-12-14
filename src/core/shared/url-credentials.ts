@@ -9,6 +9,7 @@ import { unescape as percentDecoded } from "node:querystring";
 import { escapeCmdMetacharacters, escapePowerShellSingleQuotes, quoteWindowsCommandArg } from "./command-line.js";
 import { EXIT_CODE } from "./constants.js";
 import { PmCliError } from "./errors.js";
+import { ChunkedIntStack, EVERY_SPAN, JSON_SPAN_ATTEMPTS, reachableSpans, type SpanTest } from "./json-bracket-spans.js";
 
 /** Written where a possible userinfo span was removed. */
 export const URL_CREDENTIAL_PLACEHOLDER = "[redacted]";
@@ -21,6 +22,9 @@ export const URL_CREDENTIAL_PLACEHOLDER = "[redacted]";
 const ENCODED_AT = /%\^?40/giu;
 /** A literal or encoded at sign, in any rendering. */
 const AT_OR_ENCODED_AT = /@|%\^?40/iu;
+
+/** An encoded at sign, for a test: {@link ENCODED_AT} is global and keeps its place between searches. */
+const ENCODED_AT_SIGN = /%\^?40/iu;
 
 /** Index of the last encoded at sign that starts at or before `before` (default: anywhere), or -1. */
 function lastEncodedAtIndex(text: string, before = text.length): number {
@@ -59,11 +63,73 @@ function provablyWithoutUserinfo(token: string, colon: number): boolean {
   return !/[:@%]/u.test(token.slice(authority, authorityEnd)) && !/[:%]|[/\\][/\\]/u.test(token.slice(authorityEnd));
 }
 
+/** A character that may continue a URL scheme to the left, or that a URL parser drops from one (`ht<tab>tps:`). */
+const SCHEME_OR_DROPPED = /[A-Za-z0-9+.\-\t\n\r]/u;
+/** What may not follow a drive prefix's separator: another separator, or a tab or line break a URL parser drops. */
+const SEPARATOR_OR_DROPPED = /[/\\\t\n\r]/u;
+
+/**
+ * Whether `colon` is the index of a `:` that ends a Windows drive prefix, not a URL scheme
+ * (GH-1847). That holds for one ASCII letter that starts the token or
+ * follows a character no scheme holds and no URL parser drops, then the
+ * colon and its path separator: one `/`, or a run of backslashes (`\`, or
+ * `\\` and longer runs as JSON and C strings escape one). The text after
+ * the separator must be no further separator and no tab or line break. No
+ * URL parser reads an authority after such a prefix. A one-letter scheme
+ * is not special, so a backslash after it is path text, and only two
+ * slashes open its authority. That is why `c://user:pass@host`, `c:/\host`
+ * and `c:/` + tab + `/host` stay schemes. The spaced-userinfo rule reads a
+ * one-letter scheme as a drive too ({@link startsWithScheme}).
+ */
+function isDriveColon(token: string, colon: number): boolean {
+  if (token[colon] !== ":" || !/[A-Za-z]/u.test(token[colon - 1] ?? "") || SCHEME_OR_DROPPED.test(token[colon - 2] ?? "")) return false;
+  let end = colon + 1;
+  if (token[end] === "/") end += 1;
+  else while (token[end] === "\\") end += 1;
+  return end > colon + 1 && !SEPARATOR_OR_DROPPED.test(token[end] ?? "");
+}
+
+/** Whether a pair of slashes, through any tab or line break between them, starts before `end`. */
+function slashPairBefore(token: string, end: number): boolean {
+  const pair = /\/[\t\n\r]*\//.exec(token);
+  return pair !== null && pair.index < end;
+}
+
+/**
+ * The first `:` of a token, or -1 when every `:` before the userinfo's end
+ * at `at` ends a Windows drive prefix ({@link isDriveColon}): such a token is
+ * a path, not a URL (`C:\work\node_modules\@scope\pkg`, GH-1847). A token
+ * that holds any other colon before `at`, or a pair of slashes there, is read
+ * exactly as it always was, from its first colon, so what it redacts and
+ * registers does not change (`C:\x\//token@host`, `C:\x:y@z`).
+ */
+function schemeColon(token: string, at: number): number {
+  const first = token.indexOf(":");
+  if (first < 0 || at < first || slashPairBefore(token, at)) return first;
+  for (let colon = first; colon >= 0 && colon < at; colon = token.indexOf(":", colon + 1)) {
+    if (!isDriveColon(token, colon)) return first;
+  }
+  return -1;
+}
+
+/**
+ * How a text reads before its last at sign: `drive` when every colon there
+ * ends a drive prefix ({@link schemeColon}), `path` when it holds no colon
+ * there (a UNC path such as `\\server\share`), and `url` otherwise.
+ */
+function pathKind(text: string): "drive" | "path" | "url" {
+  const at = Math.max(text.lastIndexOf("@"), lastEncodedAtIndex(text));
+  const first = text.indexOf(":");
+  if (first < 0 || first > at) return "path";
+  return schemeColon(text, at) < 0 ? "drive" : "url";
+}
+
 /** Start and end (exclusive, at the last `@`) of one URL's possible userinfo span. */
 function userinfoBounds(token: string): readonly [start: number, end: number] | undefined {
   // Git decodes `%40` in an authority, so an encoded at sign ends userinfo too.
   const at = Math.max(token.lastIndexOf("@"), lastEncodedAtIndex(token));
-  const colon = token.indexOf(":");
+  // A token whose colons before the `@` are all drive prefixes' (`C:\work\@scope`) is a path.
+  const colon = schemeColon(token, at);
   if (at < 0 || colon < 0 || colon > at) return undefined;
   // Skip at most the two authority delimiters. A non-special scheme accepts
   // further backslashes as userinfo, and extra slashes after a special scheme
@@ -117,7 +183,7 @@ function urlStarts(token: string): number[] {
   if (!/\s/u.test(token)) return starts;
   let closed = true;
   let previousEnd = 0;
-  for (const match of token.matchAll(/\S+/gu)) {
+  for (const match of token.matchAll(WORD_RUN)) {
     const word = match[0];
     if (/[\t\r\n]/u.test(token.slice(previousEnd, match.index))) closed = false;
     if (closed && match.index > 0 && wordStartsUrl(word)) {
@@ -151,16 +217,7 @@ function wholeValueSpans(token: string): Span[] {
 }
 
 /** An inline option's name and `=` before its value (`--gate-evidence=`); a name holds no `:`, `@` or `%`. */
-const INLINE_OPTION_PREFIX = /^-{1,2}[A-Za-z0-9][A-Za-z0-9_-]*=/u;
-/** The control character each single-letter JSON escape spells; any other escaped character spells itself. */
-const JSON_CONTROL_ESCAPES: Readonly<Record<string, string>> = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
-
-/**
- * A string literal longer than this is checked alone before the text around
- * it is parsed ({@link parsesAsJsonDocument}), far below the 16,384 code
- * units from which V8 hashes a string by its length alone.
- */
-const LONG_JSON_STRING = 1_024;
+const INLINE_OPTION_PREFIX = /^-{1,2}[A-Za-z0-9][A-Za-z0-9_-]*=/;
 
 /**
  * The index of the quote that closes the double-quoted run opened at `open`,
@@ -178,83 +235,410 @@ function closingQuote(text: string, open: number): number {
   return text.length;
 }
 
-/** Whether JSON.parse accepts a text as it stands. */
-function parsesWhole(text: string): boolean {
-  try {
-    JSON.parse(text);
-    return true;
-  } catch {
-    return false;
+/**
+ * Whether JSON.parse accepts the text, decided by reading its syntax without
+ * building its value. A parse built every member first, so a text that
+ * fails late (a lead that ends inside a string, an enclosing span with prose
+ * inside it) built a million members before failing, and every parse of a
+ * document built them again (Codex review on PR #1848). This reads the
+ * grammar JSON.parse reads (RFC 8259): blanks are space, tab, line feed and
+ * carriage return, and a string holds no unescaped control character. V8
+ * reads any depth, so the open brackets are kept on a stack of their own,
+ * four bytes a level. A long text's verdict is kept for the turn
+ * ({@link rememberVerdict}).
+ */
+function parsesAsJsonDocument(text: string): boolean {
+  if (text.length < JUDGED_TEXT_LENGTH) return jsonSyntax.accepts(text);
+  const known = judgedEntry(text);
+  if (known?.valid !== undefined) {
+    // The verdict asked about last is kept longest.
+    judged.splice(judged.indexOf(known), 1);
+    judged.push(known);
+    return known.valid;
+  }
+  const valid = jsonSyntax.accepts(text);
+  rememberVerdict(text, valid);
+  return valid;
+}
+
+/** The syntax reader {@link parsesAsJsonDocument} asks, held on an object so a test can count what it reads. */
+const jsonSyntax = { accepts: isJsonText };
+
+/** Whether the text is one JSON value with only blanks around it. */
+function isJsonText(text: string): boolean {
+  const open = new ChunkedIntStack();
+  let at = jsonValueEnd(text, skipJsonBlanks(text, 0), open);
+  while (at >= 0) {
+    at = skipJsonBlanks(text, at);
+    if (open.size === 0) return at === text.length;
+    at = afterJsonValue(text, at, open);
+  }
+  return false;
+}
+
+/** An open array's mark on the stack of {@link isJsonText}; an open object's is 1. */
+const JSON_ARRAY = 0;
+const JSON_OBJECT = 1;
+
+/**
+ * Read what follows a value inside an open array or object at `at`: a comma
+ * and the next member, or the closing bracket. Returns the index after it,
+ * or -1 where the text is no JSON.
+ */
+function afterJsonValue(text: string, at: number, open: ChunkedIntStack): number {
+  const unit = text[at];
+  if (unit === (open.top() === JSON_ARRAY ? "]" : "}")) {
+    open.pop();
+    return at + 1;
+  }
+  if (unit !== ",") return -1;
+  const next = skipJsonBlanks(text, at + 1);
+  const value = open.top() === JSON_OBJECT ? afterJsonKey(text, next) : next;
+  return value < 0 ? -1 : jsonValueEnd(text, value, open);
+}
+
+/**
+ * Read one value at `at`. A scalar is read whole; an opening bracket is kept
+ * open, and the value read is its first member's, or the bracket closes at
+ * once where it is empty. Returns the index after what was read, or -1.
+ */
+function jsonValueEnd(text: string, start: number, open: ChunkedIntStack): number {
+  let at = start;
+  for (;;) {
+    const unit = text[at];
+    if (unit !== "[" && unit !== "{") return jsonScalarEnd(text, at);
+    const object = unit === "{";
+    at = skipJsonBlanks(text, at + 1);
+    if (text[at] === (object ? "}" : "]")) return at + 1;
+    open.push(object ? JSON_OBJECT : JSON_ARRAY);
+    if (object) at = afterJsonKey(text, at);
+    if (at < 0) return -1;
+  }
+}
+
+/** Read a member name and its colon at `at`; returns the index of the value after them, or -1. */
+function afterJsonKey(text: string, at: number): number {
+  if (text[at] !== '"') return -1;
+  const end = jsonStringEnd(text, at);
+  if (end < 0) return -1;
+  const colon = skipJsonBlanks(text, end);
+  return text[colon] === ":" ? skipJsonBlanks(text, colon + 1) : -1;
+}
+
+/** The index after the string, number, `true`, `false` or `null` at `at`, or -1. */
+function jsonScalarEnd(text: string, at: number): number {
+  const unit = text[at];
+  if (unit === '"') return jsonStringEnd(text, at);
+  for (const word of JSON_WORDS) if (text.startsWith(word, at)) return at + word.length;
+  return unit === "-" || isAsciiDigit(text.charCodeAt(at)) ? jsonNumberEnd(text, at) : -1;
+}
+
+const JSON_WORDS = ["true", "false", "null"];
+
+/**
+ * The index after the JSON string opened at `open`, or -1 where it does not
+ * close or holds what JSON forbids. Each run of plain units is skipped by a
+ * native search, so a long string costs one search, not one step per unit.
+ */
+function jsonStringEnd(text: string, open: number): number {
+  let at = open + 1;
+  for (;;) {
+    JSON_STRING_RUN.lastIndex = at;
+    JSON_STRING_RUN.test(text);
+    at = JSON_STRING_RUN.lastIndex;
+    // A run ends at a quote, an escape, a C0 control character or the text's end.
+    if (text[at] === '"') return at + 1;
+    if (text[at] !== "\\") return -1;
+    at = jsonEscapeEnd(text, at + 1);
+    if (at < 0) return -1;
   }
 }
 
 /**
- * Whether JSON.parse accepts a text, in linear time. JSON.parse interns the
- * member names it builds, and V8 hashes a long string by its length alone,
- * so many long names of one length would each be compared with every earlier
- * one. Each long double-quoted run is therefore parsed alone, as a value,
- * which is never interned, and the text is parsed with `""` in its place: one
- * string token in place of another leaves validity unchanged. Runs are read
- * as a JSON tokenizer reads a valid text: a quote opens or closes one, and a
- * backslash escapes the next code unit.
+ * A run of code units a JSON string holds as written: any but a quote, a
+ * backslash or a C0 control character. It always matches. It reads code
+ * units, without the unicode flag: a unicode class can match one unit or a
+ * pair, so V8 keeps a backtrack entry per character and a nine-million-unit
+ * two-byte run exhausted its stack (Codex review on PR #1848).
  */
-function parsesAsJsonDocument(text: string, from: number): boolean {
-  let outline = "";
-  let copied = 0;
-  let open = text.indexOf("\"", from);
-  while (open >= 0) {
-    const close = closingQuote(text, open);
-    if (close - open > LONG_JSON_STRING) {
-      if (!parsesWhole(text.slice(open, close + 1))) return false;
-      outline += `${text.slice(copied, open)}""`;
-      copied = close + 1;
-    }
-    open = text.indexOf("\"", close + 1);
-  }
-  return parsesWhole(copied === 0 ? text : outline + text.slice(copied));
+const JSON_STRING_RUN = /[\x20\x21\x23-\x5b\x5d-\uffff]*/y;
+
+/** The index after a JSON escape whose letter is at `at`, or -1. */
+function jsonEscapeEnd(text: string, at: number): number {
+  if (text[at] !== "u") return at < text.length && JSON_SINGLE_ESCAPES.includes(text[at]!) ? at + 1 : -1;
+  for (let digit = 1; digit <= 4; digit += 1) if (!isAsciiHexDigit(text.charCodeAt(at + digit))) return -1;
+  return at + 5;
 }
+
+/** The characters that may follow a backslash in a JSON string, `u` aside. */
+const JSON_SINGLE_ESCAPES = '"\\/bfnrt';
+
+/** The index after the JSON number at `at`, or -1: an optional minus, an integer without a leading zero, a fraction, an exponent. */
+function jsonNumberEnd(text: string, start: number): number {
+  let at = text[start] === "-" ? start + 1 : start;
+  if (text[at] === "0") at += 1;
+  else if (isAsciiDigit(text.charCodeAt(at))) at = asciiDigitsEnd(text, at);
+  else return -1;
+  if (text[at] === ".") {
+    const fraction = asciiDigitsEnd(text, at + 1);
+    if (fraction === at + 1) return -1;
+    at = fraction;
+  }
+  if (text[at] !== "e" && text[at] !== "E") return at;
+  const exponent = text[at + 1] === "+" || text[at + 1] === "-" ? at + 2 : at + 1;
+  const end = asciiDigitsEnd(text, exponent);
+  return end === exponent ? -1 : end;
+}
+
+function asciiDigitsEnd(text: string, from: number): number {
+  let at = from;
+  while (isAsciiDigit(text.charCodeAt(at))) at += 1;
+  return at;
+}
+
+function isAsciiDigit(unit: number): boolean {
+  return unit >= 0x30 && unit <= 0x39;
+}
+
+function isAsciiHexDigit(unit: number): boolean {
+  return isAsciiDigit(unit) || (unit >= 0x41 && unit <= 0x46) || (unit >= 0x61 && unit <= 0x66);
+}
+
+/** The index of the first unit from `at` on that is no JSON blank. */
+function skipJsonBlanks(text: string, from: number): number {
+  let at = from;
+  while (at < text.length && JSON_BLANKS.includes(text[at]!)) at += 1;
+  return at;
+}
+
+/**
+ * Keep a long text's verdict until the outermost redaction returns
+ * ({@link oneRedaction}), so no text outlives the call that read it. Where all are taken, the verdict
+ * asked about least recently gives way, unless a reading is still reading
+ * its text ({@link whileReading}). So a document keeps its verdict however many
+ * documents inside it are judged meanwhile (Codex review on PR #1848: eight
+ * nested documents pushed their parent's out), and documents already read
+ * make way for the next (a later shorter document found no room among eight
+ * longer ones kept for their length).
+ */
+function rememberVerdict(text: string, valid: boolean): void {
+  // A kept text keeps its place, and its units are already counted, or it is held by its readers whatever the
+  // memo keeps and counts against neither bound.
+  const entry = judgedEntry(text);
+  if (entry !== undefined) {
+    entry.valid = valid;
+    forgetVerdictsAfterTurn();
+    return;
+  }
+  keepVerdict({ text, valid, readers: 0 });
+}
+
+/**
+ * Keep an entry no reading holds, the oldest such entries leaving first so
+ * that at most {@link JUDGED_TEXTS} of them, of at most
+ * {@link JUDGED_UNITS} units, are kept. A longer text is not kept and is read
+ * again where it is asked about.
+ */
+function keepVerdict(entry: JudgedText): void {
+  if (entry.text.length > JUDGED_UNITS) return;
+  let unread = 0;
+  for (const known of judged) if (known.readers === 0) unread += known.text.length;
+  for (let index = 0; index < judged.length && (unreadVerdicts() >= JUDGED_TEXTS || unread + entry.text.length > JUDGED_UNITS); ) {
+    const known = judged[index]!;
+    if (known.readers > 0) index += 1;
+    else {
+      judged.splice(index, 1);
+      unread -= known.text.length;
+    }
+  }
+  judged.push(entry);
+  forgetVerdictsAfterTurn();
+}
+
+/** How many kept verdicts no reading holds. */
+function unreadVerdicts(): number {
+  return judged.filter((known) => known.readers === 0).length;
+}
+
+/** How many redactions are running, one inside another; the outermost forgets the kept verdicts as it returns. */
+let redactionDepth = 0;
+
+/**
+ * Run one redaction, and forget every kept verdict once the outermost one
+ * returns. A kept text can be a slice that holds the whole text it was cut
+ * from, so an SDK caller redacting several diagnostics in one turn kept each
+ * alive until the turn ended (CodeRabbit on PR #1848). The readings and
+ * passes of one redaction still share verdicts.
+ */
+function oneRedaction(redact: (text: string) => string, text: string): string {
+  redactionDepth += 1;
+  try {
+    return redact(text);
+  } finally {
+    redactionDepth -= 1;
+    if (redactionDepth === 0) judged.splice(0);
+  }
+}
+
+/** Whether a microtask is queued to forget every verdict once the current turn ends. */
+let forgetQueued = false;
+
+/**
+ * Forget every verdict once the current turn ends, where a reading ran
+ * outside any redaction (an invocation's registration); no reading spans a
+ * turn, so none holds a text then.
+ */
+function forgetVerdictsAfterTurn(): void {
+  if (forgetQueued) return;
+  forgetQueued = true;
+  queueMicrotask(() => {
+    judged.splice(0);
+    forgetQueued = false;
+  });
+}
+
+/**
+ * A long text {@link parsesAsJsonDocument} has judged or a reading is
+ * reading, with its verdict once judged and how many readings read it.
+ */
+interface JudgedText {
+  readonly text: string;
+  valid: boolean | undefined;
+  readers: number;
+}
+
+/**
+ * The kept entry for a text. Entries are found by comparing texts, never by
+ * hashing them: a hash of a long slice of a text copies the slice first, and
+ * looking one up in a map copied a 64 MiB document twice (Codex review on PR
+ * #1848). Few entries are kept, and the texts no reading holds are bounded in
+ * units, so a lookup compares a bounded number of units beside the texts
+ * being read.
+ */
+function judgedEntry(text: string): JudgedText | undefined {
+  return judged.find((known) => known.text === text);
+}
+
+/** Run `read` with `text`'s verdict kept, where it is long, whatever else is judged meanwhile. */
+function whileReading<T>(text: string, read: () => T): T {
+  if (text.length < JUDGED_TEXT_LENGTH) return read();
+  let entry = judgedEntry(text);
+  if (entry === undefined) judged.push((entry = { text, valid: undefined, readers: 0 }));
+  entry.readers += 1;
+  try {
+    return read();
+  } finally {
+    entry.readers -= 1;
+    // Its last reader done, a text read without a verdict leaves no entry behind, and one with a verdict is
+    // kept as a new verdict is: a verdict set while the text was read was kept past both bounds, and the
+    // children of a long document accumulated 52 million units (Codex review round 48 on PR #1848).
+    if (entry.readers === 0) {
+      judged.splice(judged.indexOf(entry), 1);
+      if (entry.valid !== undefined) keepVerdict(entry);
+    }
+  }
+}
+
+/**
+ * Record that `replaced` is a JSON document where `document` is a long one
+ * the token rule read as such: the rule's spans then lie inside its strings,
+ * between whole escapes, and a placeholder holds no quote, backslash or
+ * control character, so each string stays a string. The token rule's next
+ * pass then reads the replaced document without reading its syntax again
+ * (Codex review on PR #1848: a document and its replacement pushed each
+ * other's verdict out and were each read twice).
+ */
+function carryDocumentVerdict(document: string, replaced: string): void {
+  if (replaced.length >= JUDGED_TEXT_LENGTH && documentOpenerEnd(document) >= 0 && judgedEntry(document)?.valid === true) {
+    rememberVerdict(replaced, true);
+  }
+}
+
+/**
+ * The shortest text whose verdict {@link parsesAsJsonDocument} keeps, how
+ * many such verdicts it keeps, and the verdicts, the one asked about least
+ * recently first. One redaction reads a spaced document in several readings
+ * and passes, each asking whether it is JSON, so a long document's verdict
+ * is kept for the redaction: a syntax read builds nothing, but reading a million
+ * members again in every reading doubled the time. A reading that changes
+ * the document carries its verdict to the replacement
+ * ({@link carryDocumentVerdict}). Thirty-two is twice the candidates one
+ * text's discovery reads ({@link JSON_SPAN_ATTEMPTS}), so a text's documents
+ * and their replacements are all still known when the next settle pass finds
+ * them again. A shorter text is read again, cheaply, so the many words a
+ * reading tries never push a document's verdict out. The texts no reading is
+ * reading hold at most four million units: each settle pass of a long
+ * document left a version behind, and fourteen versions of a 12 MiB document
+ * peaked at 282 MiB (Codex review on PR #1848).
+ */
+const JUDGED_TEXT_LENGTH = 65_536;
+const JUDGED_TEXTS = 32;
+const JUDGED_UNITS = 4 * 1024 * 1024;
+const judged: JudgedText[] = [];
 
 /**
  * Where each string literal of a JSON document starts and ends (exclusive of
  * its quotes), keys included, or undefined when the text is not one whole JSON
- * object or array. A parse that fails for any reason, a nesting too deep to
- * parse included, reads as not a document, so the token keeps its one
- * conservative span.
+ * object or array. A text JSON.parse would refuse reads as not a document,
+ * so the token keeps its one conservative span.
  */
-function jsonStringLiterals(text: string): Span[] | undefined {
-  const opener = /^[ \t\n\r]*[[{]/u.exec(text);
-  if (opener === null || !parsesAsJsonDocument(text, opener[0].length)) return undefined;
-  const literals: Span[] = [];
-  // The text is valid JSON, so every quote outside a literal opens one and every literal closes.
-  for (let open = text.indexOf("\"", opener[0].length); open >= 0; ) {
-    const close = closingQuote(text, open);
-    literals.push([open + 1, close]);
-    open = text.indexOf("\"", close + 1);
-  }
-  return literals;
+function jsonStringLiterals(text: string): Iterable<Span> | undefined {
+  const opened = documentOpenerEnd(text);
+  if (opened < 0 || !parsesAsJsonDocument(text)) return undefined;
+  return literalsFrom(text, opened);
 }
 
-/** A valid JSON string literal's text as decoded, with the written index of each decoded code unit and, last, of the literal's end. */
-function decodeJsonLiteral(written: string): { decoded: string; offsets: number[] } {
-  let decoded = "";
-  const offsets: number[] = [];
-  let index = 0;
-  while (index < written.length) {
-    offsets.push(index);
-    const escape = written[index] === "\\" ? written[index + 1]! : undefined;
-    if (escape === undefined) {
-      decoded += written[index];
-      index += 1;
-    } else if (escape === "u") {
-      decoded += String.fromCharCode(Number.parseInt(written.slice(index + 2, index + 6), 16));
-      index += 6;
-    } else {
-      decoded += JSON_CONTROL_ESCAPES[escape] ?? escape;
-      index += 2;
-    }
+/**
+ * The string literals of a valid JSON text from `from` on, yielded as they are
+ * found, so a document of many strings holds no list of them (Codex review on
+ * PR #1848).
+ */
+function* literalsFrom(text: string, from: number): Generator<Span> {
+  // The text is valid JSON, so every quote outside a literal opens one and every literal closes.
+  for (let open = text.indexOf("\"", from); open >= 0; ) {
+    const close = closingQuote(text, open);
+    yield [open + 1, close];
+    open = text.indexOf("\"", close + 1);
   }
-  offsets.push(written.length);
-  return { decoded, offsets };
+}
+
+/**
+ * A valid JSON string literal's text as decoded, and the written index of a
+ * decoded unit or of the decoded text's end. The text is decoded by the JSON
+ * reader itself, and a unit's written index is found by walking forward from
+ * the last one asked about, a run between escapes in one step, so no table
+ * is built and units asked about in order cost one walk of the literal
+ * (Codex review on PR #1848: per-escape tables held 355 MiB for 800k escapes,
+ * and a search per span boundary made mapping n log n). A unit before the
+ * last one asked about starts the walk again.
+ */
+function decodeJsonLiteral(written: string): { decoded: string; offsetOf: (unit: number) => number } {
+  let unitAt = 0;
+  let writtenAt = 0;
+  // The first escape at or after `writtenAt`: -1 for none, -2 while not looked for. It is looked for again only
+  // once passed, so units asked about in order search the literal once (Codex review on PR #1848: a search per
+  // question scanned the rest of an escape-free literal at every span boundary).
+  let escapeAt = -2;
+  const offsetOf = (unit: number): number => {
+    if (unit < unitAt) {
+      unitAt = 0;
+      writtenAt = 0;
+      escapeAt = -2;
+    }
+    while (unitAt < unit) {
+      if (escapeAt !== -1 && escapeAt < writtenAt) escapeAt = written.indexOf("\\", writtenAt);
+      if (escapeAt === writtenAt) {
+        writtenAt += written[writtenAt + 1] === "u" ? 6 : 2;
+        unitAt += 1;
+        continue;
+      }
+      const step = Math.min((escapeAt < 0 ? written.length : escapeAt) - writtenAt, unit - unitAt);
+      writtenAt += step;
+      unitAt += step;
+    }
+    return writtenAt;
+  };
+  return { decoded: JSON.parse(`"${written}"`) as string, offsetOf };
 }
 
 /**
@@ -272,11 +656,45 @@ interface CredentialSpan {
 
 /** How many JSON documents deep a string is still read as a document of its own; a deeper string keeps its one conservative span. */
 const JSON_DOCUMENT_DEPTH = 4;
-/** Text that opens a JSON object or array, whether or not it then parses as one. */
-const JSON_DOCUMENT_OPENER = /^[ \t\n\r]*[[{]/u;
+/**
+ * A run of units that are not white space, for `matchAll`. No pattern here
+ * that repeats a class over a word or a text carries the unicode flag: V8 then
+ * keeps a backtrack entry for each unit of a two-byte text, and a run of
+ * millions exhausted its regexp stack, on Node 24 for every such class and on
+ * Node 26 for this one. A document's decoded string can make a one-byte word
+ * two-byte (Codex review rounds 47 and 48 on PR #1848). Read unit by unit,
+ * `\S+` finds the same runs, since no white space is a surrogate.
+ */
+const WORD_RUN = /\S+/g;
+
+/**
+ * Where text from `from` on opens a JSON object or array, whether or not it
+ * then parses as one: the index after its bracket, or -1. Blanks are skipped
+ * unit by unit: a unicode pattern over a run of millions of blanks in a
+ * two-byte text exhausted V8's regexp stack on Node 24 (Codex review on PR
+ * #1848).
+ */
+function documentOpenerEnd(text: string, from = 0): number {
+  const at = skipJsonBlanks(text, from);
+  return text[at] === "[" || text[at] === "{" ? at + 1 : -1;
+}
 
 /** The tabs and line breaks a URL parser drops wherever they stand, a scheme's letters included. */
 const DROPPED_BY_URL_PARSERS = String.raw`[\t\n\r]*`;
+
+/**
+ * The two letters beyond ASCII that a unicode case-insensitive pattern folds
+ * to an ASCII letter, by the letter they fold to: long s and the Kelvin sign.
+ * A pattern that drops the unicode flag ({@link WORD_RUN}) names them, so it
+ * matches the same units.
+ */
+const UNICODE_ASCII_FOLDS: Readonly<Record<string, string>> = { s: String.raw`\u017F`, k: String.raw`\u212A` };
+
+/** A letter of a case-insensitive pattern without the unicode flag, with the letter beyond ASCII that folds to it. */
+function foldedLetter(letter: string): string {
+  const fold = UNICODE_ASCII_FOLDS[letter];
+  return fold === undefined ? letter : `[${letter}${fold}]`;
+}
 
 /**
  * The colon of a special scheme (`http`, `https`, `ws`, `wss`, `ftp`). A URL
@@ -285,8 +703,10 @@ const DROPPED_BY_URL_PARSERS = String.raw`[\t\n\r]*`;
  * tab or line break (`ht<tab>tps:`).
  */
 const SPECIAL_SCHEME_COLON = new RegExp(
-  `(?<![A-Za-z0-9+.-])(?:${["https", "http", "wss", "ws", "ftp"].map((scheme) => [...scheme].join(DROPPED_BY_URL_PARSERS)).join("|")})${DROPPED_BY_URL_PARSERS}:`,
-  "giu",
+  `(?<![A-Za-z0-9+.${Object.values(UNICODE_ASCII_FOLDS).join("")}-])(?:${["https", "http", "wss", "ws", "ftp"]
+    .map((scheme) => [...scheme].map(foldedLetter).join(DROPPED_BY_URL_PARSERS))
+    .join("|")})${DROPPED_BY_URL_PARSERS}:`,
+  "gi",
 );
 
 /** A slash as a URL parser reads one before an authority: `/`, or `\` in a special scheme. */
@@ -346,39 +766,166 @@ function authoritySpan(text: string, start: number, end: number, encodedAt: bool
  * removes the text, and this reading adds the secret a parser takes from the
  * authority, which the token rule misses for a bare token before a host port
  * (`https://token@host:8443/path@tag`). The whole-document reading
- * registered that token, so an echo of it must stay removed. A fixed number
- * of reads of the text, whatever it holds.
+ * registered that token, so an echo of it must stay removed. A reading that
+ * takes a backslash for userinfo is a parser's for a scheme that is not
+ * special, which opens an authority only behind slashes, so it is read only
+ * from such a start: behind backslashes (a UNC path such as
+ * `\\server\share\@scope`) only a special parser reads an authority, and a
+ * backslash ends it there (GH-1847). A fixed number of reads of the text,
+ * whatever it holds.
  */
 function authoritySpans(text: string): CredentialSpan[] {
-  const starts = authorityStarts(text);
-  const endings = WHITE_SPACE.test(text) ? [...AUTHORITY_ENDS, ...SENTENCE_ENDS] : AUTHORITY_ENDS;
-  return endings.flatMap((ends) => [true, false].flatMap((encodedAt) => segmentSpans(text, starts, ends, encodedAt)));
+  // A path's backslashes are separators (GH-1847); text that reads as a URL is segmented as it always was.
+  const kind = pathKind(text);
+  const { all, slashOpened } = authorityStarts(text, kind === "drive");
+  // Readings that cannot differ are read once: without a backslash the two userinfo endings end every
+  // authority at the same unit from the same starts, and without an encoded at sign both readings take the
+  // same at sign. Each repeat read half a million starts again (Codex review round 49 on PR #1848).
+  const backslash = text.includes("\\");
+  const endings = (WHITE_SPACE.test(text) ? [...AUTHORITY_ENDS, ...SENTENCE_ENDS] : AUTHORITY_ENDS).filter(
+    ({ backslashIsUserinfo }) => backslash || !backslashIsUserinfo,
+  );
+  const encodedAts = ENCODED_AT_SIGN.test(text) ? [true, false] : [false];
+  return endings.flatMap(({ ends, backslashIsUserinfo }) =>
+    encodedAts.flatMap((encodedAt) => segmentSpans(text, backslashIsUserinfo && kind !== "url" ? slashOpened : all, ends, encodedAt)));
 }
 
 /**
- * Every place an authority may start, in ascending order: behind a special
- * scheme and its slashes, behind each run of two or more slashes or
- * backslashes, and at a backslash that follows exactly two slashes. After a
- * scheme that is not special a parser opens the authority behind those two
- * slashes and reads the backslash as userinfo (`git://\token@host`), where
- * after a special scheme it is one more slash to skip.
+ * Every place an authority may start, in ascending order (`all`): behind a
+ * special scheme and its slashes, behind each run of two or more slashes or
+ * backslashes that is no drive prefix's separator in a `drivePath`
+ * ({@link isDriveColon}), and at a backslash that follows exactly two slashes.
+ * After a scheme that is not special a parser opens the authority behind
+ * those two slashes and reads the backslash as userinfo (`git://\token@host`),
+ * where after a special scheme it is one more slash to skip. `slashOpened`
+ * keeps the starts such a parser also opens: behind a special scheme, behind
+ * a run of slashes alone, and at that backslash. Behind a run that holds a
+ * backslash only a special parser reads an authority (GH-1847).
  */
-function authorityStarts(text: string): number[] {
-  const found = new Set<number>();
-  // After a special scheme a parser reads an authority behind any number of slashes, none included.
-  for (const scheme of text.matchAll(SPECIAL_SCHEME_COLON)) found.add(afterAuthoritySlashes(text, scheme.index + scheme[0].length));
+function authorityStarts(text: string, drivePath: boolean): { all: number[]; slashOpened: number[] } {
+  const starts = new AscendingStarts(text);
   let index = 0;
-  while (index < text.length) {
-    let run = "";
-    while (isAuthoritySlash(text[index]) || (run !== "" && isDroppedByUrlParsers(text[index]))) {
-      if (run === "//" && text[index] === "\\") found.add(index);
-      if (isAuthoritySlash(text[index]) && run.length < 3) run += text[index];
-      index += 1;
-    }
-    if (run.length >= 2) found.add(index);
-    index = indexOfNext(AUTHORITY_SLASH, text, index);
+  while (index < text.length) index = indexOfNext(AUTHORITY_SLASH, text, starts.readRun(text, index, drivePath));
+  return starts.lists();
+}
+
+/**
+ * The starts of {@link authorityStarts}, kept in ascending order as two
+ * ascending scans give them, a start both give kept once: two sets of half a
+ * million starts, then sorted copies, were most of a slash-only string's
+ * cost (Codex review round 49 on PR #1848). The special schemes are found as
+ * the slash scan reaches them, each by its end alone, and the slash-opened
+ * starts are `all` itself until a start that is not slash-opened is kept: a
+ * list of every scheme start and two copies of it, each built from a match
+ * object per scheme, were most of a string of 1.6 million schemes' cost (Codex
+ * review round 50 on PR #1848).
+ */
+class AscendingStarts {
+  private readonly all: StartList;
+  private slashOpened: StartList | undefined;
+  private readonly text: string;
+  private readonly schemes: RegExp;
+  /** The next special scheme's authority start, or -1 once there is none. */
+  private nextScheme: number;
+
+  constructor(text: string) {
+    this.text = text;
+    this.all = new StartList(text);
+    this.schemes = new RegExp(SPECIAL_SCHEME_COLON);
+    this.nextScheme = this.findScheme();
   }
-  return [...found].sort((left, right) => left - right);
+
+  /**
+   * Read the run of slashes and backslashes at `index`, with the tabs and
+   * line breaks a parser drops inside it, keep the starts it opens, and
+   * return where it ends. Its slashes are counted, up to three, not spelled,
+   * so a run builds no string.
+   */
+  readRun(text: string, index: number, drivePath: boolean): number {
+    const runStart = index;
+    let slashes = 0;
+    let forwardPair = true;
+    let backslash = false;
+    for (; isAuthoritySlash(text[index]) || (slashes > 0 && isDroppedByUrlParsers(text[index])); index += 1) {
+      const character = text[index];
+      if (!isAuthoritySlash(character)) continue;
+      backslash ||= character === "\\";
+      if (slashes === 2 && forwardPair && character === "\\") this.add(index, true);
+      forwardPair &&= slashes >= 2 || character === "/";
+      slashes = Math.min(slashes + 1, 3);
+    }
+    // The backslashes of a drive prefix are path text (`C:\\work`), never an authority's opening (GH-1847).
+    if (slashes >= 2 && !isDriveSeparator(text, runStart, drivePath)) this.add(index, !backslash);
+    return index;
+  }
+
+  /** Both lists, once every scheme start is kept; where slashes open every start, they are one array. */
+  lists(): { all: number[]; slashOpened: number[] } {
+    this.keepSchemeStarts(Number.POSITIVE_INFINITY);
+    return { all: this.all.starts, slashOpened: (this.slashOpened ?? this.all).starts };
+  }
+
+  private add(start: number, bySlashes: boolean): void {
+    this.keepSchemeStarts(start);
+    this.keep(start, bySlashes);
+  }
+
+  /** The authority start behind the next special scheme, found by the match's end alone, or -1. */
+  private findScheme(): number {
+    return this.schemes.test(this.text) ? afterAuthoritySlashes(this.text, this.schemes.lastIndex) : -1;
+  }
+
+  private keepSchemeStarts(through: number): void {
+    for (; this.nextScheme >= 0 && this.nextScheme <= through; this.nextScheme = this.findScheme()) this.keep(this.nextScheme, true);
+  }
+
+  private keep(start: number, bySlashes: boolean): void {
+    // The first start that is not slash-opened, and that the list of all would keep, parts the two lists.
+    if (!bySlashes && this.slashOpened === undefined && this.all.keeps(start)) this.slashOpened = this.all.copy();
+    if (bySlashes) this.slashOpened?.add(start);
+    this.all.add(start);
+  }
+}
+
+/**
+ * Ascending authority starts, each kept once, without the starts that no
+ * reading opens a segment at. {@link segmentSpans} skips a start before the
+ * end of the segment it last opened, and under every reading that end lies
+ * at or after the first unit of {@link ANY_AUTHORITY_END} from the last kept
+ * start. So a start before that unit is skipped by every reading, and 1.6
+ * million schemes with no slash between them are one start (Codex review
+ * round 50 on PR #1848).
+ */
+class StartList {
+  readonly starts: number[];
+  private readonly text: string;
+  /** The first unit of {@link ANY_AUTHORITY_END} at or after the last kept start. */
+  private end: number;
+
+  constructor(text: string, starts: number[] = [], end = -1) {
+    this.text = text;
+    this.starts = starts;
+    this.end = end;
+  }
+
+  keeps(start: number): boolean {
+    return this.starts.length === 0 || (start !== this.starts.at(-1) && start >= this.end);
+  }
+
+  add(start: number): void {
+    if (!this.keeps(start)) return;
+    this.starts.push(start);
+    this.end = indexOfNext(ANY_AUTHORITY_END, this.text, start);
+  }
+
+  copy(): StartList {
+    return new StartList(this.text, this.starts.slice(), this.end);
+  }
+}
+
+/** Whether the run of slashes at `runStart` is a drive prefix's separator in a drive path ({@link isDriveColon}). */
+function isDriveSeparator(text: string, runStart: number, drivePath: boolean): boolean {
+  return drivePath && isDriveColon(text, runStart - 1);
 }
 
 /** A slash or backslash, as {@link isAuthoritySlash} reads one. */
@@ -393,7 +940,11 @@ const AUTHORITY_SLASH = /[/\\]/gu;
  * as the end of the userinfo, since a parser takes `%40` in a host for host
  * text (`token:@host%40name`).
  */
-const AUTHORITY_ENDS = [AUTHORITY_SLASH, /[/\\?#]/gu, /[/?#]/gu] as const;
+const AUTHORITY_ENDS = [
+  { ends: AUTHORITY_SLASH, backslashIsUserinfo: false },
+  { ends: /[/\\?#]/gu, backslashIsUserinfo: false },
+  { ends: /[/?#]/gu, backslashIsUserinfo: true },
+] as const;
 
 /**
  * The readings a sentence gives a URL: the two parser endings, and white
@@ -404,15 +955,27 @@ const AUTHORITY_ENDS = [AUTHORITY_SLASH, /[/\\?#]/gu, /[/?#]/gu] as const;
  * spans lies inside a wider one, so it adds a secret to register and removes
  * nothing more.
  */
-const SENTENCE_ENDS = [/[/\\?#\s]/gu, /[/?#\s]/gu] as const;
+const SENTENCE_ENDS = [
+  { ends: /[/\\?#\s]/gu, backslashIsUserinfo: false },
+  { ends: /[/?#\s]/gu, backslashIsUserinfo: true },
+] as const;
 
 /** White space of any kind: only a string that holds some has a sentence reading of its own. */
 const WHITE_SPACE = /\s/u;
 
+/**
+ * A unit some reading ends an authority at: every unit of
+ * {@link AUTHORITY_ENDS} and {@link SENTENCE_ENDS}, and no other.
+ */
+const ANY_AUTHORITY_END = /[/\\?#\s]/g;
+
 /** Where `pattern` next matches at or after `from`, or the text's length: a native search, so a long stretch costs one search. */
 function indexOfNext(pattern: RegExp, text: string, from: number): number {
   pattern.lastIndex = from;
-  return pattern.exec(text)?.index ?? text.length;
+  // Each pattern read here matches one unit, so a test places it without building a match: a match per
+  // authority start was most of what a string of half a million starts allocated (Codex review round 49 on
+  // PR #1848).
+  return pattern.test(text) ? pattern.lastIndex - 1 : text.length;
 }
 
 /**
@@ -423,12 +986,34 @@ function indexOfNext(pattern: RegExp, text: string, from: number): number {
  * Each stretch of the text is therefore read once, however many starts it
  * holds.
  */
+/**
+ * Whether a segment, read at ascending starts, can hold the at sign a reading takes. A written at sign is
+ * found once for every start before it, so a segment that holds none, which has no userinfo, is never cut out
+ * of the text (Codex review round 49 on PR #1848: half a million one-unit segments were each copied). The
+ * encoded reading takes either spelling and reads every segment.
+ */
+function segmentHoldsAt(text: string, encodedAt: boolean): (start: number, end: number) => boolean {
+  if (encodedAt) return () => true;
+  let nextAt = -1;
+  return (start, end) => {
+    if (nextAt < start) {
+      nextAt = text.indexOf("@", start);
+      if (nextAt < 0) nextAt = text.length;
+    }
+    return nextAt < end;
+  };
+}
+
 function segmentSpans(text: string, starts: readonly number[], ends: RegExp, encodedAt: boolean): CredentialSpan[] {
   const spans: CredentialSpan[] = [];
   let end = -1;
-  for (const start of starts) {
+  const holdsAt = segmentHoldsAt(text, encodedAt);
+  // Indexed, not iterated: an iterator built a result for each of half a million starts.
+  for (let index = 0; index < starts.length; index += 1) {
+    const start = starts[index]!;
     if (start < end) continue;
     end = indexOfNext(ends, text, start);
+    if (!holdsAt(start, end)) continue;
     const span = authoritySpan(text, start, end, encodedAt);
     if (span) spans.push(span);
   }
@@ -483,7 +1068,10 @@ function joinSpans(spans: readonly CredentialSpan[]): CredentialSpan[] {
  * register for a bare token before a host port.
  */
 function nestedStringSpans(text: string, valueStart: number, registering: boolean): CredentialSpan[] {
-  if (JSON_DOCUMENT_OPENER.test(text.slice(valueStart))) return unreadDocumentSpans(text, valueStart);
+  // A placeholder opens an unread document here as any bracket does: this reading cannot tell one an earlier
+  // step wrote from the same text in the input, and keeping the text after either let a later join read on
+  // (Codex review rounds 18 to 21 on PR #1848; the post-removal case is pm-diqpnn's).
+  if (documentOpenerEnd(text, valueStart) >= 0) return unreadDocumentSpans(text, valueStart);
   if (!AT_OR_ENCODED_AT.test(text)) return [];
   const spans = joinSpans([...wholeTokenSpans(text), ...authoritySpans(text)]);
   // Redaction needs where the spans lie; only the registry needs every spelling of their secrets.
@@ -564,13 +1152,22 @@ function withParserSecrets(text: string, spans: CredentialSpan[]): CredentialSpa
  */
 function jsonLiteralSpans(written: string, depth: number, registering: boolean): CredentialSpan[] {
   if (!written.includes("\\")) return tokenSpans(written, depth, registering);
-  const { decoded, offsets } = decodeJsonLiteral(written);
+  // Decoding spells an at sign or its encoding only through a unicode escape, so a literal with neither
+  // has no span and is not decoded: a long escaped log beside a credential cost a decoded copy and an
+  // offset per unit in every reading (Codex review on PR #1848). An escape at any depth is a `\u` and four
+  // hex digits as written here, so a Windows path's `\\users` is no escape.
+  if (!AT_OR_ENCODED_AT.test(written) && !JSON_UNICODE_ESCAPE_SPELLING.test(written)) return [];
+  const { decoded, offsetOf } = decodeJsonLiteral(written);
+  // The spans are in order and apart, so their boundaries are asked about in order.
   return tokenSpans(decoded, depth, registering).map(({ start, secretStart, end, secrets }): CredentialSpan => {
-    const writtenSecret = written.slice(offsets[secretStart]!, offsets[end]!);
+    const startAt = offsetOf(start);
+    const secretAt = offsetOf(secretStart);
+    const endAt = offsetOf(end);
+    const writtenSecret = written.slice(secretAt, endAt);
     return {
-      start: offsets[start]!,
-      secretStart: offsets[secretStart]!,
-      end: offsets[end]!,
+      start: startAt,
+      secretStart: secretAt,
+      end: endAt,
       secrets: secrets.includes(writtenSecret) ? secrets : [...secrets, writtenSecret],
     };
   });
@@ -597,31 +1194,89 @@ function jsonLiteralSpans(written: string, depth: number, registering: boolean):
  */
 const JSON_UNICODE_ESCAPE = "\\u";
 
+/**
+ * Whether the text holds an at sign, an encoded at sign or a unicode escape
+ * spelling (as {@link JSON_UNICODE_ESCAPE_SPELLING}) in `[start, end)`, for
+ * the string literals of a JSON text, asked about in order: one forward scan
+ * finds each next mark, so a document of many strings is read once and no
+ * string is copied to be tested. A literal ends at a quote, which no mark
+ * holds, so a mark found inside it lies wholly inside, and a literal without
+ * one is never decoded (Codex review on PR #1848: half a million `\\users`
+ * members were each cut out and rebuilt).
+ */
+function markWithin(text: string): (start: number, end: number) => boolean {
+  const marks = /@|%\^?40|\\u[\dA-Fa-f]{4}/giu;
+  // The first mark at or after the last start asked about: -1 for none, -2 before the first question.
+  let mark = -2;
+  return (start, end) => {
+    if (mark === -2 || (mark >= 0 && mark < start)) {
+      marks.lastIndex = start;
+      mark = marks.exec(text)?.index ?? -1;
+    }
+    return mark >= 0 && mark < end;
+  };
+}
+
+/**
+ * A JSON unicode escape as written at any depth: a `\u` and four hex digits.
+ * A deeper escape doubles only its backslash, and a digit or the `u` written
+ * as an escape of its own is one of these too.
+ */
+const JSON_UNICODE_ESCAPE_SPELLING = /\\u[\dA-Fa-f]{4}/u;
+
 function tokenSpans(token: string, depth = 0, registering = false): CredentialSpan[] {
+  return [...tokenSpanSequence(token, depth, registering)];
+}
+
+/**
+ * {@link tokenSpans}, one span at a time, so a reader that replaces them as
+ * they come never holds a document's spans at once: a dense document of
+ * 300k credentials held one span, one bound pair and two parts for each
+ * (Codex review on PR #1848).
+ */
+function* tokenSpanSequence(token: string, depth = 0, registering = false): Generator<CredentialSpan> {
   const separatorWritten = AT_OR_ENCODED_AT.test(token);
-  if (!separatorWritten && !token.includes(JSON_UNICODE_ESCAPE)) return [];
+  if (!separatorWritten && !token.includes(JSON_UNICODE_ESCAPE)) return;
   const valueStart = INLINE_OPTION_PREFIX.exec(token)?.[0].length ?? 0;
   const value = valueStart === 0 ? token : token.slice(valueStart);
   const literals = depth < JSON_DOCUMENT_DEPTH ? jsonStringLiterals(value) : undefined;
   if (literals !== undefined) {
-    return literals.flatMap(([literalStart, literalEnd]) => {
+    const marked = markWithin(value);
+    for (const [literalStart, literalEnd] of literals) {
+      // A string with no at sign, encoded at sign or unicode escape has no span, so it is not cut out.
+      if (!marked(literalStart, literalEnd)) continue;
       const at = valueStart + literalStart;
-      return jsonLiteralSpans(value.slice(literalStart, literalEnd), depth + 1, registering).map(({ start, secretStart, end, secrets }): CredentialSpan =>
-        ({ start: at + start, secretStart: at + secretStart, end: at + end, secrets }));
-    });
+      for (const { start, secretStart, end, secrets } of jsonLiteralSpans(value.slice(literalStart, literalEnd), depth + 1, registering)) {
+        yield { start: at + start, secretStart: at + secretStart, end: at + end, secrets };
+      }
+    }
+    return;
   }
-  if (depth > 0) return nestedStringSpans(token, valueStart, registering);
-  return separatorWritten ? wholeTokenSpans(token) : [];
+  if (depth > 0) yield* nestedStringSpans(token, valueStart, registering);
+  else if (separatorWritten) yield* wholeTokenSpans(token);
 }
 
 /** Most passes one token is given to settle; every pass only removes text, so stopping early never reveals any. */
 const REDACTION_PASSES = 4;
 
+/** Most passes free text is given to settle ({@link redactUrlUserinfoInText}); a pass runs only while the last one changed the text. */
+const TEXT_REDACTION_PASSES = 16;
+
+/**
+ * Most rounds of fragment removal and the URL rule that free text with a
+ * carried invocation is given to settle ({@link redactUrlCredentialsInText}).
+ * Every input of the differential settles within two; the bound keeps the
+ * cost linear in the text where a chain of placeholder-completed matches
+ * would otherwise take a round per character.
+ */
+const SETTLE_ROUNDS = 4;
+
 /**
  * Remove every span of one token that could be URL userinfo. Any URL a parser
  * accepts has a `:` after its scheme, and userinfo always ends at an `@`, so
  * a URL's userinfo lies inside the span between its first `:` and its last
- * `@`. Replacing that whole span (after any scheme slashes) is complete for
+ * `@`; a token whose only colons before that `@` end Windows drive prefixes
+ * is a path and has no span (GH-1847). Replacing that whole span (after any scheme slashes) is complete for
  * every spelling a parser normalizes: backslash authorities, tabs inside a
  * scheme, wrapper chains such as `git+https:` or `npm:`, inline `--flag=value`
  * tokens and single-label or `host:port` authorities. In a token with blanks
@@ -636,12 +1291,17 @@ const REDACTION_PASSES = 4;
  * no longer changes.
  */
 export function redactUrlCredentialsInToken(token: string): string {
+  return oneRedaction(redactToken, token);
+}
+
+/** {@link redactUrlCredentialsInToken} inside its redaction. */
+function redactToken(token: string): string {
   // Inside a JSON document a replaced span can take the slash that ended an authority with it, so a
   // further pass would read on into the host. The passes repeat until the text is stable, which is what
   // makes the rule idempotent there too; each pass only removes text, and a token settles in two or three.
   let current = token;
   for (let pass = 0; pass < REDACTION_PASSES; pass += 1) {
-    const next = replaceSpans(current, tokenSpans(current).map(({ start, end }): Span => [start, end]));
+    const next = replaceSpans(current, tokenSpanSequence(current));
     if (next === current) break;
     current = next;
   }
@@ -649,14 +1309,68 @@ export function redactUrlCredentialsInToken(token: string): string {
 }
 
 /** The text with each of its ascending spans replaced by the placeholder. */
-function replaceSpans(text: string, spans: readonly Span[]): string {
-  const parts: string[] = [];
+function replaceSpans(text: string, spans: Iterable<SpanBounds>): string {
+  return replaceSpansTraced(text, spans, false).text;
+}
+
+/** A span's bounds: a credential span, or a start and an end exclusive. */
+type SpanBounds = Span | { readonly start: number; readonly end: number };
+
+/**
+ * {@link replaceSpans}, with the replaced text's runs where `traced` is set:
+ * each kept stretch traces back to the text, each placeholder to none. The
+ * spans are read once, as they come, and the parts fold as they come
+ * ({@link TextParts}).
+ */
+function replaceSpansTraced(text: string, spans: Iterable<SpanBounds>, traced: boolean, keeps?: KeptStretches): TracedReplacement {
+  const parts = new TextParts();
+  const runs: Runs = [];
   let cursor = 0;
-  for (const [start, end] of spans) {
-    parts.push(text.slice(cursor, start), URL_CREDENTIAL_PLACEHOLDER);
+  let replaced = false;
+  const removesKept = keeps === undefined ? undefined : removesAnyOf(keeps);
+  let lost = false;
+  for (const span of spans) {
+    const start = "start" in span ? span.start : span[0];
+    const end = "start" in span ? span.end : span[1];
+    lost ||= removesKept?.(start, end) === true;
+    parts.push(text.slice(cursor, start));
+    parts.push(URL_CREDENTIAL_PLACEHOLDER);
+    if (traced) {
+      appendRun(runs, start - cursor, cursor);
+      appendRun(runs, URL_CREDENTIAL_PLACEHOLDER.length, -1);
+    }
     cursor = end;
+    replaced = true;
   }
-  return cursor === 0 ? text : `${parts.join("")}${text.slice(cursor)}`;
+  if (!replaced) return { text };
+  parts.push(text.slice(cursor));
+  // Spans that each already spell the placeholder leave the text as it was, which is then taken as it is: a
+  // joined copy of a 32 MiB document was built only to be found equal (Codex review round 49 on PR #1848).
+  if (parts.spells(text)) return { text };
+  // A replacement that removes a unit `keeps` holds is never built: no reading that takes it is chosen.
+  if (lost) return { text, lost: true };
+  if (traced) appendRun(runs, text.length - cursor, cursor);
+  return { text: parts.join(), runs };
+}
+
+/**
+ * What {@link replaceSpansTraced} gives: the replaced text and its runs, or,
+ * where a span removed a unit the caller's `keeps` holds, `lost` and the text
+ * as it was read, the replacement never built.
+ */
+interface TracedReplacement {
+  readonly text: string;
+  readonly runs?: Runs;
+  readonly lost?: true;
+}
+
+/** Whether a span, among spans given in ascending order, removes any unit of `keeps`. */
+function removesAnyOf(keeps: KeptStretches): (start: number, end: number) => boolean {
+  let at = 0;
+  return (start, end) => {
+    while (at < keeps.length && keeps[at + 1]! <= start) at += 2;
+    return start < end && at < keeps.length && keeps[at]! < end;
+  };
 }
 
 /**
@@ -805,8 +1519,27 @@ const NO_INVOCATION: InvocationCredentials = { carried: false, fragments: new Se
 // Overlapping in-process invocations each keep their own registration.
 const invocations = new AsyncLocalStorage<InvocationCredentials>();
 
-/** Lower-case per UTF-16 unit so indexes stay aligned with the original text. */
+/** A unit lowercasing can change: below U+00C0 only `A` to `Z` change, and every unit from it on is counted. */
+const CASED_UNIT = /[A-Z\u00C0-\uFFFF]/;
+
+/** Lower-case per UTF-16 unit so indexes stay aligned with the original text, every sigma in one form. */
 function lowerPreservingLength(text: string): string {
+  // A text with no unit lowercasing changes is its own lowered form: lowercasing copies even such a text, and
+  // a 48 MiB document was copied for a fragment it never held (Codex review round 51 on PR #1848).
+  if (!CASED_UNIT.test(text)) return text;
+  // Every sigma takes one form: lowercasing picks final sigma from the letters around it, and removing a
+  // fragment changes those letters, so the next call would match what this one did not. Lowercasing turns a
+  // capital sigma into one of the two small forms and keeps both small forms, so folding final sigma in the
+  // lowered text gives what folding both before lowering gave. Only a capital or final sigma lowers to final
+  // sigma, so a text with neither is lowered whole, as both releases lowered it.
+  return FINAL_SIGMA_SOURCE.test(text) ? lowerFoldingSigma(text) : lowerUnits(text);
+}
+
+/** A unit lowercasing can turn into final sigma: a capital sigma, or a final sigma itself. */
+const FINAL_SIGMA_SOURCE = /[\u03A3\u03C2]/u;
+
+/** Lower-case a text, keeping any unit whose lowercase form is longer, so indexes stay aligned. */
+function lowerUnits(text: string): string {
   const lowered = text.toLowerCase();
   if (lowered.length === text.length) return lowered;
   let result = "";
@@ -816,6 +1549,33 @@ function lowerPreservingLength(text: string): string {
   }
   return result;
 }
+
+/**
+ * A text lowered a stretch of {@link SIGMA_FOLD_UNITS} at a time, each
+ * stretch's final sigma replaced by sigma and the stretch joined into one flat
+ * string. One replacement over the whole text held a part for every match
+ * (four million sigmas cost 187 MiB against the releases' 33, Codex review
+ * round 53 on PR #1848). A replacement per stretch kept each result as a chain
+ * of its parts until the final join (219 MiB against 33, round 54). Folding
+ * after lowering the whole text kept that lowered copy beside the stretches
+ * and their join (alternating sigma forms, 428 MiB against 194, round 55).
+ * Lowercasing reads only final sigma in context, and a stretch never ends
+ * between the halves of a pair, so each stretch lowers as it does in the
+ * whole text once its final sigma is folded.
+ */
+function lowerFoldingSigma(text: string): string {
+  const parts: string[] = [];
+  for (let start = 0; start < text.length; ) {
+    let end = Math.min(text.length, start + SIGMA_FOLD_UNITS);
+    if (end < text.length && isSurrogateHalf(text.charCodeAt(end - 1), true)) end -= 1;
+    parts.push(lowerUnits(text.slice(start, end)).split("\u03C2").join("\u03C3"));
+    start = end;
+  }
+  return parts.join("");
+}
+
+/** How many units {@link lowerFoldingSigma} lowers at a time. */
+const SIGMA_FOLD_UNITS = 4_096;
 
 /** Every spelling a span takes in raw text, in each rendered shell dialect's quoting, and each of those again inside a JSON string. */
 function spanSpellings(span: string): string[] {
@@ -878,6 +1638,8 @@ function describeInvocation(argv: readonly string[]): InvocationCredentials {
   const fragments = new Set<string>();
   const shortSpellings = new Map<number, Set<string>>();
   for (const spelling of spellings) {
+    // White space alone is no secret: registered, it would remove every blank of every message (`file.txt: note: @x`).
+    if (!/\S/u.test(spelling)) continue;
     if (spelling.length < fragmentLength) {
       // A secret shorter than MIN_FRAGMENT_LENGTH without whitespace is whole inside
       // one word, where the word rule removes it; anything longer, or containing
@@ -895,58 +1657,288 @@ function describeInvocation(argv: readonly string[]): InvocationCredentials {
   return { carried, fragments, fragmentLength, shortSpellings };
 }
 
-/** Up to this many short spellings of one length are each searched for directly, which a native search does far faster than a lookup at every offset. */
+/** Up to this many spellings of one length are each searched for directly, which a native search does far faster than a lookup at every offset. */
 const DIRECT_SEARCH_SPELLINGS = 64;
 
 /**
- * Mark every occurrence of the short spellings of one length, and report
- * whether there was one. A few spellings are each searched for directly, so
- * an invocation with one secret of every length costs what it always did. A
- * large group is looked up in one read of the text instead, so the cost does
- * not grow with the number of registered secrets.
+ * Visit every occurrence of the spellings of one length: the registered
+ * fragments, or the short spellings of one length. A few spellings are each
+ * searched for directly, so an invocation with one secret of every length
+ * costs what it always did, and a fragment absent from a long text is not
+ * looked up at every offset (Codex review round 51 on PR #1848: 48 million
+ * slices of a document a secret never appeared in). A large group is looked
+ * up in one read of the text instead, so the cost does not grow with the
+ * number of registered secrets.
  */
-function coverShortSpellings(lowered: string, covered: Uint8Array, length: number, spellings: ReadonlySet<string>): boolean {
-  let found = false;
+function forEachSpelling(lowered: string, length: number, spellings: ReadonlySet<string>, visit: (start: number, end: number) => void): void {
   if (spellings.size <= DIRECT_SEARCH_SPELLINGS) {
     for (const spelling of spellings) {
-      for (let index = lowered.indexOf(spelling); index >= 0; index = lowered.indexOf(spelling, index + 1)) {
-        covered.fill(1, index, index + length);
-        found = true;
-      }
+      for (let index = lowered.indexOf(spelling); index >= 0; index = lowered.indexOf(spelling, index + 1)) visit(index, index + length);
     }
-    return found;
+    return;
   }
   for (let index = 0; index + length <= lowered.length; index += 1) {
-    if (spellings.has(lowered.slice(index, index + length))) {
-      covered.fill(1, index, index + length);
-      found = true;
-    }
+    if (spellings.has(lowered.slice(index, index + length))) visit(index, index + length);
   }
-  return found;
 }
 
-/** Replace every maximal run covered by a registered fragment or short spelling with the placeholder. */
+/** Whether an invocation registered no fragment and no short spelling, so that no text of it matches one. */
+function registersNothing(invocation: InvocationCredentials): boolean {
+  return invocation.fragments.size === 0 && invocation.shortSpellings.size === 0;
+}
+
+/** Visit every registered fragment and short spelling that occurs in the lowered text, as a start and an end. */
+function forEachRegisteredMatch(lowered: string, invocation: InvocationCredentials, visit: (start: number, end: number) => void): void {
+  forEachSpelling(lowered, invocation.fragmentLength, invocation.fragments, visit);
+  for (const [length, spellings] of invocation.shortSpellings) forEachSpelling(lowered, length, spellings, visit);
+}
+
+/**
+ * Cover again each match that keeping a document's structure, and its own
+ * placeholders, left with no unit removed. A secret spelled only in a
+ * document's quotes and punctuation (`[[[]]]`, `["",[]]`), or in those and the
+ * placeholder's spelling (`["","[redacted]",""]`), would otherwise survive
+ * whole, where 2026.12.12 removed it (Greptile, CodeRabbit and Codex review
+ * round 32 on PR #1848). Every unit of such a match is removed except a
+ * placeholder's, which is never replaced. Structure is kept only where the same
+ * match still loses a unit, which keeps the bound of at most fragmentLength - 1
+ * consecutive secret characters.
+ */
+function coverWhollyKeptMatches(lowered: string, invocation: InvocationCredentials, covered: Uint8Array, placeholders: Uint8Array): void {
+  // Each match is judged against the result of both exemptions, never against a match covered again here.
+  // The matches are found again rather than kept, so a dense echo costs no memory per match (CodeRabbit on PR #1848).
+  const kept = covered.slice();
+  forEachRegisteredMatch(lowered, invocation, (start, end) => {
+    if (kept.subarray(start, end).includes(1)) return;
+    for (let unit = start; unit < end; unit += 1) {
+      if (!placeholders[unit]) covered[unit] = 1;
+    }
+  });
+}
+
+/** Whether a JSON reader accepts the text as one value, judged as a token's is ({@link parsesAsJsonDocument}). */
+function isJsonValue(text: string): boolean {
+  return parsesAsJsonDocument(text);
+}
+
+/**
+ * Whether a text that opens with a bracket closes that bracket at its end,
+ * JSON blanks aside; a text that opens otherwise is left to the JSON reader.
+ * A whole text whose first bracket closes before its end, prose or another
+ * document after it, cannot be one value, so the syntax reader is not asked
+ * about it (Codex review on PR #1848: a parse built every member of the
+ * document before failing). Brackets are counted outside strings, as a JSON
+ * reader reads them,
+ * so every text the reader accepts passes; the count stops where the first
+ * bracket closes.
+ */
+function closesAsOpened(text: string): boolean {
+  if (text[0] !== "{" && text[0] !== "[") return true;
+  let depth = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === '"') index = closingQuote(text, index);
+    else if (char === "{" || char === "[") depth += 1;
+    else if ((char === "}" || char === "]") && --depth === 0) return onlyJsonBlanksFrom(text, index + 1);
+  }
+  return false;
+}
+
+/** Whether only JSON blanks follow `from`. */
+function onlyJsonBlanksFrom(text: string, from: number): boolean {
+  for (let index = from; index < text.length; index += 1) if (!JSON_BLANKS.includes(text[index]!)) return false;
+  return true;
+}
+
+/** The blanks a JSON reader skips between tokens. */
+const JSON_BLANKS = " \t\n\r";
+
+/**
+ * The parts of the text a JSON reader accepts: the whole text when it is one
+ * value, else each outermost bracketed span that is one, the outermost first.
+ * `eligible` narrows the candidates before any is parsed.
+ */
+function jsonDocumentSpans(text: string, eligible: SpanTest = EVERY_SPAN): Array<[number, number]> {
+  if (eligible.opens(0) && eligible.closes(0, text.length) && closesAsOpened(text) && isJsonValue(text)) return [[0, text.length]];
+  // Each opening bracket starts at most one span, so ordering by start puts an outer span before those inside it.
+  // Only eligible spans spend the bounded parse attempts (Codex review round 14 on PR #1848).
+  const candidates = reachableSpans(text, eligible);
+  const documents: Array<[number, number]> = [];
+  let attempts = 0;
+  for (const [begin, end] of candidates) {
+    if (attempts >= JSON_SPAN_ATTEMPTS) break;
+    if (begin < (documents.at(-1)?.[1] ?? 0)) continue;
+    attempts += 1;
+    if (isJsonValue(text.slice(begin, end))) documents.push([begin, end]);
+  }
+  return documents;
+}
+
+/**
+ * Keep the structure of each JSON document in the text, a whole-text one or
+ * one inside prose: its quotes and the punctuation between its members are
+ * not replaced unless a whole match is made of them, and an escape sequence
+ * is replaced whole or not at all. A match that
+ * took a quote or a comma joined the document's members, and the next URL
+ * pass then read the damaged document as one word and removed public members
+ * (Codex review rounds 10 and 11 on PR #1848). A JSON reader decides what a
+ * document is, so other text, a Windows path included, is matched as before.
+ * The documents in which it uncovered a covered unit are returned.
+ */
+function keepJsonStructure(text: string, covered: Uint8Array): Array<[number, number]> {
+  return jsonDocumentSpans(text).filter(([begin, end]) => keepDocumentStructure(text, covered, begin, end));
+}
+
+/** The punctuation of a JSON document outside its strings: what separates its members. */
+const JSON_PUNCTUATION = ",:{}[]";
+
+/**
+ * {@link keepJsonStructure} for the one document at `[begin, end)`: its quotes,
+ * punctuation and the blanks between them are kept, while a number, literal or
+ * string content that repeats a secret is still removed. A blank between two
+ * members left covered became a placeholder outside any string (Codex review
+ * round 54 on PR #1848). Whether it uncovered a covered unit is returned.
+ */
+function keepDocumentStructure(text: string, covered: Uint8Array, begin: number, end: number): boolean {
+  let inside = false;
+  let cleared = false;
+  for (let index = begin; index < end; ) {
+    const char = text.charAt(index);
+    const width = inside && char === "\\" ? escapeWidth(text, index) : 1;
+    if (char === '"' || (!inside && (JSON_PUNCTUATION.includes(char) || JSON_BLANKS.includes(char)))) {
+      if (char === '"') inside = !inside;
+      cleared ||= covered[index] === 1;
+      covered[index] = 0;
+    } else if (width > 1 && covered.subarray(index, index + width).includes(1)) {
+      covered.fill(1, index, index + width);
+    }
+    index += width;
+  }
+  return cleared;
+}
+
+/**
+ * How many units of a JSON string's escape start at `index`: a surrogate pair
+ * written as two `\u` escapes is one unit, so a removal never leaves either
+ * half alone (Codex review round 20 on PR #1848).
+ */
+function escapeWidth(text: string, index: number): number {
+  if (text[index + 1] !== "u") return 2;
+  return /^\\u[dD][89abAB][\da-fA-F]{2}\\u[dD][c-fC-F][\da-fA-F]{2}/u.test(text.slice(index, index + 12)) ? 12 : 6;
+}
+
+/** Whether a UTF-16 unit is the high or the low half of a surrogate pair. */
+function isSurrogateHalf(unit: number, high: boolean): boolean {
+  return high ? unit >= 0xd800 && unit <= 0xdbff : unit >= 0xdc00 && unit <= 0xdfff;
+}
+
+/**
+ * Replace every maximal run covered by a registered fragment or short spelling
+ * with the placeholder. Matching reads the whole text, so a secret that holds
+ * the placeholder's own spelling is still matched whole, but the characters of
+ * a placeholder are never replaced (`[redacted]` holds `redacted`). A
+ * placeholder this inserts can complete a match beside it (`test[r`), which
+ * {@link redactUrlCredentialsInText} settles by repeating.
+ */
 function removeRegisteredFragments(text: string, invocation: InvocationCredentials): string {
+  const covered = registeredFragmentCover(text, invocation);
+  if (covered === undefined) return text;
+  // Each kept stretch is copied whole: unit by unit, six million kept placeholder units took 350 MiB (Codex
+  // review round 48 on PR #1848).
+  const parts = new TextParts();
+  for (let index = 0; index < text.length; ) {
+    let end = index + 1;
+    while (end < text.length && covered[end] === covered[index]) end += 1;
+    parts.push(covered[index] ? URL_CREDENTIAL_PLACEHOLDER : text.slice(index, end));
+    index = end;
+  }
+  return parts.join();
+}
+
+/** {@link removeRegisteredFragments} with its runs. */
+function readRegisteredFragments(text: string, invocation: InvocationCredentials): Reading {
+  const covered = registeredFragmentCover(text, invocation);
+  if (covered === undefined) return { text };
+  const builder = new ReadingBuilder();
+  for (let index = 0; index < text.length; ) {
+    let end = index + 1;
+    while (end < text.length && covered[end] === covered[index]) end += 1;
+    if (covered[index]) builder.placeholder();
+    else builder.keep(text, index, end);
+    index = end;
+  }
+  return builder.build();
+}
+
+/**
+ * Keep the structure of the document at `[begin, end)` only where the
+ * document it leaves still parses, or where removing every matched unit would
+ * not parse either. Kept quotes and blanks split one removal across a member
+ * into several: a placeholder outside a string, or a key left with no value,
+ * made the document fail to parse, where both releases removed the run whole
+ * and it still parsed (Codex review round 55 on PR #1848). There every matched
+ * unit is removed again, as the releases removed it, an existing placeholder
+ * excepted; that only adds units, so the bound on surviving secret characters
+ * holds.
+ */
+function keepParseableDocument(text: string, covered: Uint8Array, matched: Uint8Array, placeholders: Uint8Array, begin: number, end: number): void {
+  const source = text.slice(begin, end);
+  if (isJsonValue(renderedRuns(source, covered.subarray(begin, end)))) return;
+  const whole = matched.slice(begin, end);
+  for (let unit = 0; unit < whole.length; unit += 1) whole[unit] &= placeholders[begin + unit] ^ 1;
+  if (isJsonValue(renderedRuns(source, whole))) covered.set(whole, begin);
+}
+
+/** A text with each maximal covered run replaced by the placeholder, as {@link removeRegisteredFragments} renders it. */
+function renderedRuns(text: string, covered: Uint8Array): string {
+  const parts: string[] = [];
+  for (let index = 0; index < text.length; ) {
+    let end = index + 1;
+    while (end < text.length && covered[end] === covered[index]) end += 1;
+    parts.push(covered[index] ? URL_CREDENTIAL_PLACEHOLDER : text.slice(index, end));
+    index = end;
+  }
+  return parts.join("");
+}
+
+/** Which units of a text {@link removeRegisteredFragments} removes, or nothing where no fragment matches. */
+function registeredFragmentCover(text: string, invocation: InvocationCredentials): Uint8Array | undefined {
+  // An invocation that registered no fragment and no short spelling matches nothing, so its text is never
+  // lowered or read unit by unit: a 32 MiB document was read so twice (Codex review round 49 on PR #1848).
+  if (registersNothing(invocation)) return undefined;
   const lowered = lowerPreservingLength(text);
   const covered = new Uint8Array(text.length);
   let found = false;
-  const width = invocation.fragmentLength;
-  for (let index = 0; index + width <= lowered.length; index += 1) {
-    if (invocation.fragments.has(lowered.slice(index, index + width))) {
-      covered.fill(1, index, index + width);
-      found = true;
+  forEachRegisteredMatch(lowered, invocation, (start, end) => {
+    covered.fill(1, start, end);
+    found = true;
+  });
+  if (!found) return undefined;
+  // A call that reads no spaced document keeps no document's structure either: on such a long text the
+  // bracket scan held every unmatched bracket, 401 MiB against the releases' 209 (Codex review round 53 on PR
+  // #1848), and a match takes structure there as it did on 2026.12.11.
+  const matched = documentsRead ? covered.slice() : undefined;
+  const kept = matched === undefined ? [] : keepJsonStructure(text, covered);
+  let cleared = kept.length > 0;
+  const placeholders = new Uint8Array(text.length);
+  for (let at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER); at >= 0; at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER, at + 1)) {
+    placeholders.fill(1, at, at + URL_CREDENTIAL_PLACEHOLDER.length);
+    cleared ||= covered.subarray(at, at + URL_CREDENTIAL_PLACEHOLDER.length).includes(1);
+    covered.fill(0, at, at + URL_CREDENTIAL_PLACEHOLDER.length);
+  }
+  // Only an exemption that uncovered a covered unit can leave a match whole, so without one no second scan
+  // is needed. Escape widening only adds units, so a count could hide a clearing (CodeRabbit on PR #1848).
+  if (cleared) coverWhollyKeptMatches(lowered, invocation, covered, placeholders);
+  if (matched !== undefined) for (const [begin, end] of kept) keepParseableDocument(text, covered, matched, placeholders, begin, end);
+  // A run never ends inside a surrogate pair: its lone half would be malformed text.
+  for (let index = 1; index < text.length; index += 1) {
+    if (covered[index] !== covered[index - 1] && isSurrogateHalf(text.charCodeAt(index - 1), true) && isSurrogateHalf(text.charCodeAt(index), false)) {
+      covered.fill(1, index - 1, index + 1);
     }
   }
-  for (const [length, spellings] of invocation.shortSpellings) {
-    if (coverShortSpellings(lowered, covered, length, spellings)) found = true;
-  }
-  if (!found) return text;
-  let result = "";
-  for (let index = 0; index < text.length; index += 1) {
-    if (!covered[index]) result += text[index];
-    else if (index === 0 || !covered[index - 1]) result += URL_CREDENTIAL_PLACEHOLDER;
-  }
-  return result;
+  // Where the exemptions left no unit covered, nothing is removed, so the text is not rebuilt (Codex review on
+  // PR #1848: three million placeholder units were copied one by one).
+  return covered.includes(1) ? covered : undefined;
 }
 
 /**
@@ -1248,7 +2240,7 @@ function hasPasswordColon(text: string): boolean {
 }
 
 /** A clock time written as one word (`09:30`, `12:30Z`, `9:30pm,`), never a username and password. */
-const CLOCK_TIME = /^\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[AaPp][Mm])?[.,;:!?)]*$/u;
+const CLOCK_TIME = /^\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[AaPp][Mm])?[.,;:!?)]*$/;
 
 /**
  * How one later word reads inside an authority, up to its first path delimiter
@@ -1322,7 +2314,7 @@ function openingAt(text: string, word: string, from: number): { opening: SpacedO
   if (next === undefined) return undefined;
   const nextText = neutralizeEscapedQuotes(text.slice(next[0], next[1]), opening.closer);
   // The rest of the authority slashes may follow the blank too (`https:/` tab `/u:pass`).
-  const slashes = /^[/\\]*/u.exec(nextText)![0];
+  const slashes = /^[/\\]*/.exec(nextText)![0];
   const body = nextText.slice(slashes.length);
   const pathless = opening.special ? body.split(/[/\\?#]/u, 1)[0]! : body;
   // The delimiter that opened a quoted URL closes its authority too (`"https://` tab `token:x@host"`).
@@ -1345,20 +2337,44 @@ function openingAt(text: string, word: string, from: number): { opening: SpacedO
  * fall in the removed span, exactly as for a single argv token.
  */
 function redactSpacedUserinfo(text: string): string {
-  if (!/:[/\\]/u.test(text)) return text;
-  const word = /\S+/gu;
   let result = "";
   let cursor = 0;
+  for (const [start, end] of spacedUserinfoSegments(text)) {
+    result += `${text.slice(cursor, start)}${redactUrlCredentialsInToken(text.slice(start, end))}`;
+    cursor = end;
+  }
+  return cursor === 0 ? text : `${result}${text.slice(cursor)}`;
+}
+
+/** {@link redactSpacedUserinfo} with its runs. */
+function readSpacedUserinfo(text: string): Reading {
+  const builder = new ReadingBuilder();
+  let cursor = 0;
+  for (const [start, end] of spacedUserinfoSegments(text)) {
+    builder.keep(text, cursor, start);
+    builder.add(readToken(text.slice(start, end)), start);
+    cursor = end;
+  }
+  builder.keep(text, cursor, text.length);
+  return builder.build(text);
+}
+
+/**
+ * Each joined URL span whose userinfo holds blanks, from the word that opens
+ * it to its end, in order. The spans are yielded as they are found, so a text
+ * of many joins holds no list of them (CodeRabbit on PR #1848).
+ */
+function* spacedUserinfoSegments(text: string): Generator<[number, number]> {
+  if (!/:[/\\]/u.test(text)) return;
+  const word = new RegExp(WORD_RUN);
   for (let match = word.exec(text); match !== null; match = word.exec(text)) {
     const opened = openingAt(text, match[0], match.index + match[0].length);
     if (opened === undefined) continue;
     const end = opened.final ? opened.seed : spacedUserinfoEnd(text, opened.from, opened.opening, opened.seed);
     if (end === -1) continue;
-    result += `${text.slice(cursor, match.index)}${redactUrlCredentialsInToken(text.slice(match.index, end))}`;
-    cursor = end;
     word.lastIndex = end;
+    yield [match.index, end];
   }
-  return cursor === 0 ? text : `${result}${text.slice(cursor)}`;
 }
 
 /** Whether a word starts a URL: its text up to its first scheme separator is a scheme, optionally after one opening quote or bracket. */
@@ -1373,21 +2389,935 @@ function wordStartsUrl(word: string): boolean {
  * and joining each URL userinfo that holds blanks into one word.
  */
 export function redactUrlCredentialsInText(text: string): string {
-  const invocation = invocations.getStore() ?? NO_INVOCATION;
-  // The URL rule runs first, while every separator is still in place: a registered fragment can span a
-  // separator (a password holding `%40` before an `a`-initial host) and would hide the userinfo end.
-  // Fragment removal then scrubs split echoes, and a second URL pass judges what that removal exposed.
-  const urlRedacted = redactUrlUserinfoInText(text);
-  return invocation.carried ? redactUrlUserinfoInText(removeRegisteredFragments(urlRedacted, invocation)) : urlRedacted;
+  const outer = documentsRead;
+  documentsRead = outer && text.length < SPACED_DOCUMENT_TEXT_UNITS;
+  try {
+    return oneRedaction(redactText, text);
+  } finally {
+    documentsRead = outer;
+  }
 }
 
-/** Apply the URL userinfo rules (spaced userinfo, then each word's token rule) to free text. */
-function redactUrlUserinfoInText(text: string): string {
+/**
+ * The shortest text in which a redaction reads no spaced document as a
+ * document: such a text is read word by word, as 2026.12.11 read it. The
+ * readings of a spaced document, their settle passes and the whole-text
+ * admission each build copies of the text, and below this length those
+ * copies stay small; above it they multiplied past twice the releases' peak
+ * memory however they were trimmed (Codex review round 52 on PR #1848: a
+ * document holding a 16 MiB word cost 233 MiB against 58, and a small
+ * admitted document before 30 MiB of changed words 1890 MiB against 718).
+ * The call's own text decides, so a text that passes shorten below it never
+ * starts reading documents part way, and one they lengthen past it (a
+ * placeholder can be longer than the userinfo it replaces) goes on reading
+ * them, its copies bounded by that growth.
+ */
+const SPACED_DOCUMENT_TEXT_UNITS = 65_536;
+
+/** Whether the running redaction reads spaced documents ({@link SPACED_DOCUMENT_TEXT_UNITS}). */
+let documentsRead = true;
+
+/** {@link redactUrlCredentialsInText} inside its redaction. */
+function redactText(text: string): string {
+  const invocation = invocations.getStore() ?? NO_INVOCATION;
+  // An invocation that registered no fragment and no short spelling removes nothing, so its rounds settle the
+  // URL rule alone, as an uncarried text does; read that way, it takes the uncarried shortcuts past a second
+  // admission (Codex review round 50 on PR #1848: a 48 MiB document was rebuilt through it).
+  if (!invocation.carried || registersNothing(invocation)) return redactUrlUserinfoInText(text);
+  // One URL pass runs first, while every separator is still in place: a registered fragment can span a
+  // separator (a password holding `%40` before an `a`-initial host) and would hide the userinfo end. It is
+  // one pass, as 2026.12.11 ran it: settled first, a second join could take text that removing a fragment
+  // would have kept apart (Codex review round 22 on PR #1848). Fragment removal then scrubs split echoes,
+  // and the URL rule settles what that removal exposed. A placeholder either step inserts can complete a
+  // match for the other, so the two repeat while the text changes, at most SETTLE_ROUNDS times, so a call
+  // stays linear in the text. Only a secret that spells part of the placeholder chains past that bound, and
+  // then a later call removes more, never less.
+  let current = documentStep(text);
+  let admitted = current.admitted;
+  for (let round = 0; round < SETTLE_ROUNDS; round += 1) {
+    const removed = removeRegisteredFragments(current.text, invocation);
+    const next = documentPass(removed);
+    admitted ||= next.admitted;
+    if (next.text === current.text) {
+      // Where the first round removed nothing and changed nothing, the first pass is the whole result. As for an
+      // uncarried text, the admission below would choose it: in that pass each document's reading keeps every
+      // unit its word reading keeps, and the word reading's later passes and removals only remove more (Codex
+      // review round 51 on PR #1848: a fragment absent from a 48 MiB document still rebuilt both readings).
+      if (round === 0 && removed === current.text) return current.text;
+      break;
+    }
+    current = next;
+  }
+  if (!admitted) return current.text;
+  // A document reading admitted before fragment removal can change where a later join ends, so the whole
+  // process is admitted against the word reading's (Codex review round 20 on PR #1848).
+  return admitWhole(text, (readDocuments, joined) => carriedReading(text, invocation, readDocuments, joined));
+}
+
+/** One pass of the URL userinfo rules with spaced documents read, and whether any document took another reading. */
+function documentStep(text: string): { text: string; admitted: boolean } {
+  return !AT_OR_ENCODED_AT.test(text) && !text.includes(JSON_UNICODE_ESCAPE) ? { text, admitted: false } : redactWords(redactSpacedUserinfo(text));
+}
+
+/**
+ * The URL userinfo rules with spaced documents read, as text, whether any
+ * document took another reading, and how many passes changed the text where
+ * documents were read (0 where none was).
+ */
+function documentPass(text: string): SettledText {
   // The sign the token rule itself asks for, so every word it would read reaches it: a word that is a
   // document can spell its separator through escapes, at any depth.
-  const mayHoldSeparator = AT_OR_ENCODED_AT.test(text) || text.includes(JSON_UNICODE_ESCAPE);
-  return mayHoldSeparator ? redactSpacedUserinfo(text).replaceAll(/\S+/gu, redactUrlCredentialsInToken) : text;
+  if (!AT_OR_ENCODED_AT.test(text) && !text.includes(JSON_UNICODE_ESCAPE)) return { text, admitted: false, changedPasses: 0 };
+  // A spaced document needs a blank and a brace or bracket in the text itself: passes never add a blank or
+  // a brace, and a placeholder's bracket never opens a JSON value. A text without one is read word by word.
+  const spans = spacedDocumentSpans(text);
+  if (spans.length === 0) return { text: settleWords(text), admitted: false, changedPasses: 0 };
+  return settleDocuments(text, spans);
 }
 
-/** Test-only access to the position-keeping escape neutralization (GH-1774). */
-export const urlCredentialsTestOnly = { neutralizeEscapedQuotes };
+/**
+ * A settled text, whether any document took another reading, how many passes
+ * changed the text, and what the first of those passes gave.
+ */
+interface SettledText {
+  readonly text: string;
+  readonly admitted: boolean;
+  readonly changedPasses: number;
+  readonly first?: string;
+}
+
+/**
+ * The text as read with spaced documents read another way, where that whole
+ * reading keeps every unit the word reading alone keeps, else as the word
+ * reading gives it.
+ */
+function admitWhole(text: string, readingOf: (readDocuments: boolean, joined: Reading) => Reading): string {
+  // Both readings start with the same spaced-userinfo join, which is read once. They are then taken one at a
+  // time, each reduced to its text and kept units, so the two are never held whole together (Codex review on
+  // PR #1848).
+  const joined = readSpacedUserinfo(text);
+  const plain = keptReading(readingOf(false, joined), text.length);
+  const read = keptReading(readingOf(true, joined), text.length);
+  return keepsAll(read.kept, plain.kept) ? read.text : plain.text;
+}
+
+/** A reading's text and which of the read text's `length` units it keeps. */
+function keptReading(reading: Reading, length: number): { text: string; kept: KeptStretches } {
+  return { text: reading.text, kept: keptUnits(reading, length) };
+}
+
+/** {@link redactUrlCredentialsInText}'s rounds for one invocation, spaced documents read or not, traced back to the text. */
+function carriedReading(text: string, invocation: InvocationCredentials, readDocuments: boolean, joined: Reading): Reading {
+  let current = readStep(text, readDocuments, joined);
+  for (let round = 0; round < SETTLE_ROUNDS; round += 1) {
+    const fragments = readRegisteredFragments(current.text, invocation);
+    const next = composeReadings(current, composeReadings(fragments, settleReading(fragments.text, readDocuments)));
+    if (next.text === current.text) break;
+    current = next;
+  }
+  return current;
+}
+
+
+/**
+ * Apply the token rule to each word of free text, one run of non-blanks at a
+ * time, as 2026.12.11 did. When `readDocuments` is set, a JSON object or
+ * array that holds a blank and stands as a word of its own (or after an
+ * inline option's `=`) may instead be read another way
+ * ({@link chooseSpacedReading}), but only where that reading keeps every unit
+ * the word reading keeps. Split at blanks alone, a word ran across members
+ * and was read as one conservative token, which took public members beside a
+ * kept drive path such as `C:/Program Files/@x`; every reading of such a
+ * document tried alone removed some public text 2026.12.11 kept (Codex review
+ * rounds 13 to 18 on PR #1848).
+ */
+function readWords(text: string, readDocuments: boolean, known: readonly string[] = []): Reading {
+  const builder = new ReadingBuilder();
+  let cursor = 0;
+  for (const [begin, end] of readDocuments ? spacedDocumentSpans(text) : []) {
+    addPlainWords(builder, text, cursor, begin);
+    builder.add(chooseSpacedReading(text.slice(begin, end)).reading, begin);
+    cursor = end;
+  }
+  addPlainWords(builder, text, cursor, text.length);
+  return builder.build(text, known);
+}
+
+/** {@link readWords} with documents read, as text only, and whether any document took a reading other than the word reading. */
+function redactWords(text: string, spans = spacedDocumentSpans(text)): { text: string; admitted: boolean } {
+  let redacted = "";
+  let admitted = false;
+  let changed = false;
+  let cursor = 0;
+  for (const [begin, end] of spans) {
+    const before = text.slice(cursor, begin);
+    const words = redactPlainWords(before);
+    const document = text.slice(begin, end);
+    const chosen = chooseSpacedReading(document);
+    changed ||= words !== before || chosen.reading.text !== document;
+    redacted += words + chosen.reading.text;
+    admitted ||= chosen.admitted;
+    cursor = end;
+  }
+  const after = text.slice(cursor);
+  const words = redactPlainWords(after);
+  // A pass that changed nothing gives the text itself: a joined copy equal to it was flattened to be compared,
+  // a copy of a 48 MiB text for each settled pass (Codex review round 48 on PR #1848).
+  return { text: changed || words !== after ? redacted + words : text, admitted };
+}
+
+/** The spaced JSON documents of a text that {@link readWords} may read another way. */
+function spacedDocumentSpans(text: string): Array<[number, number]> {
+  return documentsRead && /\s/u.test(text) && /[[{]/u.test(text) ? jsonDocumentSpans(text, spacedWordDocumentTest(text)) : [];
+}
+
+/**
+ * The token rule over each run of non-blanks. Only a changed word and the
+ * stretch before it are collected, so a pass that changes nothing holds no
+ * part of its own: a replacement callback held every word and its result to
+ * the end of each pass, and the settle loop's repeated passes over a long
+ * stretch of words pushed the peak to twice the releases' (Codex review on
+ * PR #1848).
+ */
+function redactPlainWords(text: string): string {
+  const parts = new TextParts();
+  let cursor = 0;
+  for (const match of text.matchAll(WORD_RUN)) {
+    const redacted = redactUrlCredentialsInToken(match[0]);
+    if (redacted === match[0]) continue;
+    parts.push(text.slice(cursor, match.index));
+    parts.push(redacted);
+    cursor = match.index + match[0].length;
+  }
+  if (parts.empty) return text;
+  parts.push(text.slice(cursor));
+  return parts.join();
+}
+
+/**
+ * One spaced JSON document. 2026.12.11 read a document word by word when a
+ * blank was left in it, and string by string when its URL rule had removed
+ * the blank with a spaced drive path, which GH-1847 now keeps. Of three
+ * readings, each free of reveals in the seeded differential on its own (the
+ * whole document as one token, which reads each string whole; each string's
+ * words after their JSON lead; each string's words as nested strings), the
+ * one that keeps most is used among those that keep every unit the word
+ * reading keeps; where none does, or none keeps more, the word reading is
+ * used byte for byte.
+ */
+function chooseSpacedReading(document: string): { reading: Reading; admitted: boolean } {
+  // Every reading asks whether the document is JSON, so its verdict is kept until the last one is done.
+  return whileReading(document, () => chooseReadingOf(document));
+}
+
+/** {@link chooseSpacedReading}'s choice. */
+function chooseReadingOf(document: string): { reading: Reading; admitted: boolean } {
+  // A word reading that keeps the whole document leaves no unit for another reading to keep more of, so
+  // the other readings are never built for it, and a word reading that changed nothing carries no runs
+  // (Codex review on PR #1848 measured 120 MiB and 0.4 s for an unchanged 1 MiB document without this). The
+  // word reading is taken once, traced: an untraced pass before it read every changed word twice.
+  const words = readPlainWords(document);
+  if (words.runs === undefined) return { reading: words, admitted: false };
+  const wordsKept = keptUnits(words, document.length);
+  let best: Reading | (() => Reading) = words;
+  let bestCount = countKept(wordsKept);
+  // Each reading is judged only once the last is, so a rejected one is never held beside the next (Codex
+  // review on PR #1848: three dense readings held together peaked at three times the release). The token
+  // reading is built to be judged; a string reading is judged by the units it keeps, and built only if chosen.
+  // A reading that changed nothing keeps every unit, which no other reading can better, so it carries no
+  // mask (Codex review on PR #1848: two more document-sized masks were built after an unchanged token reading).
+  const judges: Array<() => { kept: KeptStretches | undefined; reading: Reading | (() => Reading) } | undefined> = [
+    () => {
+      const reading = readTokenKeeping(document, wordsKept);
+      return reading && { kept: reading.runs === undefined ? undefined : keptUnits(reading, document.length), reading };
+    },
+    ...[readLedOrPlainWord, readNestedWord].map((readWord) => () => ({
+      kept: documentStringsKept(document, readWord),
+      reading: () => readDocumentStrings(document, readWord),
+    })),
+  ];
+  for (const judge of judges) {
+    const judged = judge();
+    if (judged === undefined) continue;
+    const { kept, reading } = judged;
+    const count = kept === undefined ? document.length : countKept(kept);
+    if (count > bestCount && (kept === undefined || keepsAll(kept, wordsKept))) {
+      best = reading;
+      bestCount = count;
+    }
+    if (bestCount === document.length) break;
+  }
+  const chosen = typeof best === "function" ? best() : best;
+  return { reading: chosen, admitted: chosen !== words };
+}
+
+/**
+ * A reading's stretches of units, flat: each stretch is its `length` and its
+ * `source`, so a stretch of `length` units is the read text's units from
+ * `source` on, or placeholder units, which stand for none, where `source` is
+ * -1. Two numbers in one array cost a sixteenth of a pair array per stretch,
+ * so a reading of hundreds of thousands of changed words stays near the
+ * releases' cost for the same text (Codex review on PR #1848).
+ */
+type Runs = number[];
+
+/**
+ * What a reader makes of a text: the text it gives, and its units as runs
+ * traced back to the read text. A reading that changed nothing carries no
+ * runs: each unit is its own. Runs keep the cost proportional to what a
+ * reading changed, not to the text's length: one origin per unit took about
+ * 1.4 GiB for an 8 MiB text (CodeRabbit on PR #1848).
+ */
+interface Reading {
+  readonly text: string;
+  readonly runs?: Readonly<Runs>;
+}
+
+/** A reading's runs, its whole text one run of its own units where it changed nothing (an empty run adds none). */
+function runsOf(reading: Reading): Readonly<Runs> {
+  return reading.runs ?? [reading.text.length, 0];
+}
+
+/** Append a run, joined to the last one where it continues it. */
+function appendRun(runs: Runs, length: number, source: number): void {
+  if (length === 0) return;
+  const last = runs.length - 2;
+  if (last >= 0 && (source < 0 ? runs[last + 1]! < 0 : runs[last + 1]! >= 0 && runs[last + 1]! + runs[last]! === source)) {
+    runs[last] += length;
+  } else {
+    runs.push(length, source < 0 ? -1 : source);
+  }
+}
+
+/**
+ * Collects a text part by part, in order. Every 1,024 short parts are joined
+ * into one flat string as they come, and those strings once at the end, so a
+ * text of hundreds of thousands of short parts never holds them all: held to
+ * the end, the parts outlived the young generation and doubled a dense
+ * reading's peak (Codex review on PR #1848). A long part is kept as it is,
+ * never joined into such a string: a 64 MiB stretch among a thousand short
+ * parts was copied once by that join and again at the end, even where the
+ * text then proved unchanged (Codex review round 51 on PR #1848).
+ */
+/** The length from which a {@link TextParts} part is kept as it is. */
+const UNFOLDED_PART_UNITS = 4_096;
+
+class TextParts {
+  private readonly joined: string[] = [];
+  private parts: string[] = [];
+  private units = 0;
+
+  /** Append a part. */
+  push(part: string): void {
+    this.units += part.length;
+    if (part.length >= UNFOLDED_PART_UNITS) {
+      this.fold();
+      this.joined.push(part);
+      return;
+    }
+    this.parts.push(part);
+    if (this.parts.length >= 1_024) this.fold();
+  }
+
+  /** Join the short parts collected since the last long one into one string. */
+  private fold(): void {
+    if (this.parts.length === 0) return;
+    this.joined.push(this.parts.join(""));
+    this.parts = [];
+  }
+
+  /** Whether no part was appended. */
+  get empty(): boolean {
+    return this.joined.length === 0 && this.parts.length === 0;
+  }
+
+  /**
+   * The text collected so far, as one flat string: a long joined part with
+   * short parts after it made a cons string, which the next search over the
+   * text copied whole again (Codex review round 51 on PR #1848).
+   */
+  join(): string {
+    this.fold();
+    return this.joined.join("");
+  }
+
+  /** Whether the text collected so far is `target`, compared part by part without joining it. */
+  spells(target: string): boolean {
+    if (this.units !== target.length) return false;
+    let offset = 0;
+    for (const part of [this.joined, this.parts].flat()) {
+      if (!target.startsWith(part, offset)) return false;
+      offset += part.length;
+    }
+    return true;
+  }
+}
+
+/** Collects a reading's text and runs, part by part, in order. */
+class ReadingBuilder {
+  private readonly parts = new TextParts();
+  private readonly runs: Runs = [];
+
+  /** Keep the units `from` to `to` of the read text as written. */
+  keep(source: string, from: number, to: number): void {
+    if (to === from) return;
+    this.parts.push(source.slice(from, to));
+    appendRun(this.runs, to - from, from);
+  }
+
+  /** Append a reading of the read text's units from `offset` on. */
+  add(reading: Reading, offset: number): void {
+    this.parts.push(reading.text);
+    const runs = runsOf(reading);
+    for (let index = 0; index < runs.length; index += 2) {
+      const source = runs[index + 1]!;
+      appendRun(this.runs, runs[index]!, source < 0 ? -1 : source + offset);
+    }
+  }
+
+  /** Append a placeholder, which stands for no unit of the read text. */
+  placeholder(): void {
+    this.parts.push(URL_CREDENTIAL_PLACEHOLDER);
+    appendRun(this.runs, URL_CREDENTIAL_PLACEHOLDER.length, -1);
+  }
+
+  /**
+   * The reading collected so far. Where it kept every unit of `source` in
+   * place, it is `source` itself, unbuilt: a settle pass that changed nothing
+   * copied a 48 MiB text again (Codex review round 48 on PR #1848). Where it
+   * spells one of the `known` texts, it is that text.
+   */
+  build(source?: string, known: readonly string[] = []): Reading {
+    const runs = this.runs;
+    if (source !== undefined && runs.length === 2 && runs[1] === 0 && runs[0] === source.length) return { text: source };
+    // A text the untraced passes already built is taken as it is, not joined again (Codex review round 48 on
+    // PR #1848: the admission's two readings copied a 48 MiB text the settled passes held).
+    return { text: known.find((text) => this.parts.spells(text)) ?? this.parts.join(), runs };
+  }
+}
+
+/**
+ * Which units of a read text a reading keeps as written: the stretches it
+ * keeps, flat, each its start and end, in order and apart, so a stretch is
+ * as long as it can be. Their cost follows what a reading changed, not the
+ * text's length: one byte per unit took four document-sized masks for a
+ * 64 MiB document of one credential (Codex review round 48 on PR #1848).
+ */
+type KeptStretches = number[];
+
+/** Add the units `start` to `end` to kept stretches, after every stretch they hold or joined to the last. */
+function keepStretch(kept: KeptStretches, start: number, end: number): void {
+  if (end <= start) return;
+  if (kept.length > 0 && kept[kept.length - 1]! >= start) kept[kept.length - 1] = Math.max(kept[kept.length - 1]!, end);
+  else kept.push(start, end);
+}
+
+/** Which of a read text's `length` units a reading keeps as written. */
+function keptUnits(reading: Reading, length: number): KeptStretches {
+  const kept: KeptStretches = [];
+  if (reading.runs === undefined) {
+    keepStretch(kept, 0, length);
+    return kept;
+  }
+  // A reading keeps the units it keeps in their order, so its runs list them from the first.
+  const runs = reading.runs;
+  for (let index = 0; index < runs.length; index += 2) {
+    const source = runs[index + 1]!;
+    if (source >= 0) keepStretch(kept, source, source + runs[index]!);
+  }
+  return kept;
+}
+
+/** How many units kept stretches keep. */
+function countKept(kept: KeptStretches): number {
+  let count = 0;
+  for (let index = 0; index < kept.length; index += 2) count += kept[index + 1]! - kept[index]!;
+  return count;
+}
+
+/** Whether the `wider` stretches keep every unit the `narrower` ones keep. */
+function keepsAll(wider: KeptStretches, narrower: KeptStretches): boolean {
+  // A stretch is as long as it can be, so a narrower one is kept only where one wider stretch holds it.
+  let at = 0;
+  for (let index = 0; index < narrower.length; index += 2) {
+    while (at < wider.length && wider[at + 1]! <= narrower[index]!) at += 2;
+    if (at >= wider.length || wider[at]! > narrower[index]! || wider[at + 1]! < narrower[index + 1]!) return false;
+  }
+  return true;
+}
+
+/** Whether a reading keeps each unit where it was: no runs, or one run from the start. */
+function keepsInPlace(reading: Reading): boolean {
+  return reading.runs === undefined || reading.runs.length === 0 || (reading.runs.length === 2 && reading.runs[1] === 0);
+}
+
+/** A reading of a reading's text, with each unit traced back to the text the first reading read. */
+function composeReadings(first: Reading, second: Reading): Reading {
+  // A first reading that keeps each unit where it was (no runs, or one run from the start) passes the second
+  // through, and a second reading that changed nothing leaves the first: an unchanged join is one such run,
+  // and composing through it copied every run of the reading after it (Codex review on PR #1848).
+  if (keepsInPlace(first)) return second;
+  if (second.runs === undefined) return first;
+  // A reading that does not keep each unit in place carries runs.
+  const firstRuns = first.runs!;
+  // Where each of the first reading's runs starts in its text, for a binary search.
+  const starts: number[] = [];
+  let position = 0;
+  for (let index = 0; index < firstRuns.length; index += 2) {
+    starts.push(position);
+    position += firstRuns[index]!;
+  }
+  const runs: Runs = [];
+  let cursor = 0;
+  const secondRuns = second.runs;
+  for (let pair = 0; pair < secondRuns.length; pair += 2) {
+    const length = secondRuns[pair]!;
+    const source = secondRuns[pair + 1]!;
+    if (source < 0) {
+      appendRun(runs, length, -1);
+      continue;
+    }
+    let at = source;
+    let remaining = length;
+    for (let index = runHolding(starts, source, cursor); remaining > 0; index += 1) {
+      const runLength = firstRuns[2 * index]!;
+      const runSource = firstRuns[2 * index + 1]!;
+      const within = at - starts[index]!;
+      const take = Math.min(remaining, runLength - within);
+      appendRun(runs, take, runSource < 0 ? -1 : runSource + within);
+      at += take;
+      remaining -= take;
+      cursor = index;
+    }
+  }
+  return { text: second.text, runs };
+}
+
+/**
+ * The index of the run whose start is the last at or before `source`, among
+ * run starts that rise from 0. The search gallops forward from `from`, or
+ * from the first run where the source lies before that run's start, so the
+ * sources of a reading, which mostly rise, cost linear time in all (Codex
+ * review on PR #1848: a fresh binary search per run made composition
+ * n log n).
+ */
+function runHolding(starts: readonly number[], source: number, from: number): number {
+  let low = starts[from]! <= source ? from : 0;
+  let step = 1;
+  while (low + step < starts.length && starts[low + step]! <= source) {
+    low += step;
+    step *= 2;
+  }
+  // Every start past `low + step - 1` lies after the source.
+  let high = Math.min(low + step, starts.length) - 1;
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if (starts[middle]! <= source) low = middle;
+    else high = middle - 1;
+  }
+  return low;
+}
+
+/** The token rule over one token ({@link redactUrlCredentialsInToken} gives the same text), with its runs. */
+function readToken(token: string): Reading {
+  return readWith(token, (current) => tokenSpanSequence(current), true);
+}
+
+/**
+ * {@link readToken} where only a reading that keeps every unit of `keeps`
+ * can be used: nothing where its first pass removes one of them, since each
+ * later pass only removes more. Such a reading's text is never built: two
+ * losing readings of a 48 MiB document were each joined only to be rejected
+ * (Codex review round 50 on PR #1848).
+ */
+function readTokenKeeping(token: string, keeps: KeptStretches): Reading | undefined {
+  return readWith(token, (current) => tokenSpanSequence(current), true, keeps);
+}
+
+/** One word read as a string of a JSON document is ({@link jsonLiteralSpans}), until it settles. */
+function readNestedWord(word: string): Reading {
+  return readWith(word, (current) => jsonLiteralSpans(current, 1, false));
+}
+
+/** A string's first word read after its JSON lead ({@link readLedWord}), any other word by the token rule. */
+function readLedOrPlainWord(word: string, _offset: number, ledWord: string | undefined): Reading {
+  return ledWord === undefined ? readToken(word) : readLedWord(ledWord, ledWord.length - word.length);
+}
+
+/** Replace the spans a reader finds until the text settles, tracking where each unit came from. */
+function readWith(token: string, spansOf: (current: string) => Iterable<CredentialSpan>, carriesDocuments?: boolean): Reading;
+function readWith(token: string, spansOf: (current: string) => Iterable<CredentialSpan>, carriesDocuments: boolean, keeps: KeptStretches): Reading | undefined;
+function readWith(token: string, spansOf: (current: string) => Iterable<CredentialSpan>, carriesDocuments = false, keeps?: KeptStretches): Reading | undefined {
+  let current: Reading = { text: token };
+  for (let pass = 0; pass < REDACTION_PASSES; pass += 1) {
+    // Each unit of the current text traces back to the token's unit, a placeholder's to none. The text keeps
+    // its verdict while its spans are found and until its replacement carries it. Only the first pass reads
+    // the token's own units, so only it is checked against `keeps`.
+    const read = current.text;
+    const next = whileReading(read, () => {
+      const replaced = replaceSpansTraced(read, spansOf(read), true, pass === 0 ? keeps : undefined);
+      if (carriesDocuments && replaced.lost !== true && replaced.text !== read) carryDocumentVerdict(read, replaced.text);
+      return replaced;
+    });
+    if (next.lost === true) return undefined;
+    if (next.text === read) break;
+    current = composeReadings(current, next);
+  }
+  return current;
+}
+
+/** {@link redactPlainWords} with its runs. */
+function readPlainWords(text: string): Reading {
+  const builder = new ReadingBuilder();
+  return addPlainWords(builder, text, 0, text.length) ? builder.build() : { text };
+}
+
+/**
+ * Append {@link readPlainWords}'s reading of the units `from` to `to` of a
+ * text to a builder that reads the whole text, and tell whether any word
+ * changed. A caller that collects a longer reading appends to its own
+ * builder, so the runs of a long stretch of changed words are not built
+ * once and then copied (Codex review on PR #1848).
+ */
+function addPlainWords(builder: ReadingBuilder, text: string, from: number, to: number): boolean {
+  let cursor = from;
+  let changed = false;
+  for (const match of text.slice(from, to).matchAll(WORD_RUN)) {
+    const read = readToken(match[0]);
+    // A word the rule left whole joins the kept stretch, so the builder grows only where a word changed.
+    if (read.runs === undefined) continue;
+    builder.keep(text, cursor, from + match.index);
+    builder.add(read, from + match.index);
+    cursor = from + match.index + match[0].length;
+    changed = true;
+  }
+  builder.keep(text, cursor, to);
+  return changed;
+}
+
+/**
+ * Reads one word of a JSON string, given the word, its offset in the string
+ * and, for a string's first word, the JSON text that leads to the string
+ * with the word after it: one slice of the document, so a long first word is
+ * never copied to put its lead before it (Codex review round 50 on PR #1848:
+ * two 48 MiB copies of one word).
+ */
+type WordReader = (word: string, offset: number, ledWord: string | undefined) => Reading;
+
+/**
+ * Each string of a JSON document (keys included), split at its blanks, with
+ * each written word read by `readWord`. The structure between the strings is
+ * kept.
+ */
+function readDocumentStrings(document: string, readWord: WordReader): Reading {
+  const builder = new ReadingBuilder();
+  let cursor = 0;
+  for (const [at, length, reading] of changedStringWords(document, readWord)) {
+    builder.keep(document, cursor, at);
+    builder.add(reading, at);
+    cursor = at + length;
+  }
+  builder.keep(document, cursor, document.length);
+  return builder.build();
+}
+
+/**
+ * Which units {@link readDocumentStrings} keeps, found without building its
+ * text: a reading that loses the comparison is never built, where building
+ * each one held a dense document's text and runs beside the word reading's
+ * (Codex review on PR #1848).
+ */
+function documentStringsKept(document: string, readWord: WordReader): KeptStretches {
+  // The changed words come in order and apart, and a word's reading keeps only units of the word.
+  const kept: KeptStretches = [];
+  let cursor = 0;
+  for (const [at, length, reading] of changedStringWords(document, readWord)) {
+    keepStretch(kept, cursor, at);
+    const runs = runsOf(reading);
+    for (let index = 0; index < runs.length; index += 2) {
+      const source = runs[index + 1]!;
+      if (source >= 0) keepStretch(kept, at + source, at + source + runs[index]!);
+    }
+    cursor = at + length;
+  }
+  keepStretch(kept, cursor, document.length);
+  return kept;
+}
+
+/** Each word of a JSON document's strings that `readWord` changes: where it starts, its length, and its reading. */
+function* changedStringWords(document: string, readWord: WordReader): Generator<[at: number, length: number, reading: Reading]> {
+  const marked = markWithin(document);
+  let leadStart = 0;
+  // The span parsed as a JSON object or array, so its literals are known.
+  for (const [start, end] of jsonStringLiterals(document)!) {
+    const leadFrom = leadStart;
+    leadStart = end;
+    // A string with no at sign, encoded at sign or unicode escape is left whole by every word reader (its lead
+    // is JSON structure, which holds none), so it stays in the kept stretch and costs nothing of its own
+    // (Codex review on PR #1848: a quarter million short members held 174 MiB).
+    if (!marked(start, end)) continue;
+    for (const match of document.slice(start, end).matchAll(WORD_RUN)) {
+      const reading = readWord(match[0], match.index, match.index === 0 ? document.slice(leadFrom, start + match[0].length) : undefined);
+      // A word read unchanged stays in the kept stretch, as readPlainWords keeps it (Codex review on PR #1848:
+      // one mark made every word and blank of a long string a part of its own, and a first word read after
+      // its lead carries one run from its start even where it is unchanged).
+      if (reading.text === match[0] && keepsInPlace(reading)) continue;
+      yield [start + match.index, match[0].length, reading];
+    }
+  }
+}
+
+/**
+ * A string's first word read after the JSON text that leads to it (`":"`,
+ * `{"`), as 2026.12.11's word reading read it, so a credential at a string's
+ * start keeps the reading it had. That text is the document's and stays: a
+ * replaced span that took only some of it leaves the word as the word alone
+ * reads, and one that ran on into the word leaves the placeholder and what
+ * follows the span.
+ */
+function readLedWord(ledWord: string, leadLength: number): Reading {
+  const lead = ledWord.slice(0, leadLength);
+  const word = ledWord.slice(leadLength);
+  const read = readToken(ledWord);
+  const fromWord = (start: number): Reading => ({ text: read.text.slice(start), runs: runsAfterLead(read, start, lead.length) });
+  if (read.text.startsWith(lead)) return fromWord(lead.length);
+  if (read.text.endsWith(word)) return readToken(word);
+  return fromWord(read.text.indexOf(URL_CREDENTIAL_PLACEHOLDER));
+}
+
+/**
+ * The runs of a reading's units from `start` on, traced to the word after a
+ * lead of `leadLength` units: a unit of the lead stands for none.
+ */
+function runsAfterLead(reading: Reading, start: number, leadLength: number): Runs {
+  const runs: Runs = [];
+  let position = 0;
+  const read = runsOf(reading);
+  for (let index = 0; index < read.length; index += 2) {
+    const length = read[index]!;
+    const source = read[index + 1]!;
+    const skip = Math.max(0, Math.min(length, start - position));
+    position += length;
+    let count = length - skip;
+    let from = source < 0 ? -1 : source + skip;
+    if (from >= 0 && from < leadLength) {
+      const inLead = Math.min(count, leadLength - from);
+      appendRun(runs, inLead, -1);
+      count -= inLead;
+      from += inLead;
+    }
+    appendRun(runs, count, from < 0 ? -1 : from - leadLength);
+  }
+  return runs;
+}
+
+/**
+ * Which spans {@link readWords} reads as a document: a JSON object or array
+ * that holds a blank, with a blank or the end of the text after it, and a
+ * blank, the start of the text or an inline option's `=` before it.
+ */
+function spacedWordDocumentTest(text: string): SpanTest {
+  const holdsBlank = occurrenceWithin(text, /\s/gu);
+  const holdsMark = occurrenceWithin(text, DOCUMENT_MARKS);
+  return {
+    opens: (begin) => (text[begin] === "{" || text[begin] === "[") && opensWord(text, begin),
+    closes: (begin, end) => /^\s?$/u.test(text.charAt(end)) && holdsBlank(begin, end) && holdsMark(begin, end),
+  };
+}
+
+/**
+ * What the token rule needs to find a span in a word ({@link tokenSpans}): a
+ * literal or encoded at sign, or a backslash and `u`. A spaced document
+ * without one is left whole by every reading, so it is not parsed: a mark
+ * elsewhere in the text had a mark-free document of a million members
+ * parsed (Codex review on PR #1848). A mark cannot hold a bracket, so one
+ * that starts inside a bracketed span ends inside it.
+ */
+const DOCUMENT_MARKS = /@|%\^?40|\\u/gu;
+
+/**
+ * Whether a match of a global `pattern` starts in `[begin, end)` of the text,
+ * for spans asked about in order of their end, as a bracket scan closes
+ * them: one forward walk finds the latest match start before each end, so
+ * each test takes constant time on average, where a count per unit held
+ * four bytes for each unit of the text (CodeRabbit on PR #1848). A span that
+ * ends before the last one asked about starts the walk again.
+ */
+function occurrenceWithin(text: string, pattern: RegExp): (begin: number, end: number) => boolean {
+  const occurrences = new RegExp(pattern.source, pattern.flags);
+  // The latest match start before `walked`, and the first at or after it: -1 for none, -2 while not looked for.
+  let latest = -1;
+  let upcoming = -2;
+  let walked = 0;
+  return (begin, end) => {
+    if (end < walked) {
+      latest = -1;
+      upcoming = -2;
+      walked = 0;
+    }
+    for (;;) {
+      if (upcoming === -2) {
+        occurrences.lastIndex = walked;
+        upcoming = occurrences.exec(text)?.index ?? -1;
+      }
+      if (upcoming < 0 || upcoming >= end) break;
+      latest = upcoming;
+      walked = upcoming + 1;
+      upcoming = -2;
+    }
+    walked = Math.max(walked, end);
+    return latest >= begin;
+  };
+}
+
+/** Whether a word starts at `begin`, or an inline option's `=` (`--gate-evidence=`) ends right before it. */
+function opensWord(text: string, begin: number): boolean {
+  // A printable ASCII unit other than `=` is no blank, and most brackets follow one, so they are refused
+  // without a pattern match: a test per bracket was most of a bracket scan's cost (Codex review on PR #1848).
+  const before = text.charCodeAt(begin - 1);
+  if (before > 0x20 && before < 0x7f && before !== 0x3d) return false;
+  if (/^\s?$/u.test(text.charAt(begin - 1))) return true;
+  if (text[begin - 1] !== "=") return false;
+  let start = begin - 1;
+  while (start > 0 && /[\w-]/u.test(text.charAt(start - 1))) start -= 1;
+  return /^\s?$/u.test(text.charAt(start - 1)) && INLINE_OPTION_PREFIX.test(text.slice(start, begin));
+}
+
+/**
+ * Apply the URL userinfo rules (spaced userinfo, then each word's token rule)
+ * to free text, until the text no longer changes. One pass can leave a
+ * userinfo for the next: a join that ends inside a word holding a later
+ * URL's opening consumes that opening, and a word redacted inside a joined
+ * JSON document changes what the next join reads (GH-1847). Each pass only
+ * removes text, so a further pass never reveals any. Most texts settle in
+ * one or two passes, and {@link TEXT_REDACTION_PASSES} bounds the cost at a
+ * fixed number of reads of the text.
+ */
+function redactUrlUserinfoInText(text: string): string {
+  const settled = settledUnlessAdmitted(text);
+  if (typeof settled === "string") return settled;
+  // Each traced reading takes the texts the untraced passes built for it where it reaches them, so neither
+  // copies a long text again (Codex review round 48 on PR #1848).
+  return admitWhole(text, (readDocuments, joined) => settleReading(text, readDocuments, joined, readDocuments ? settled.documents : settled.words));
+}
+
+/** Texts the untraced passes built, which the traced readings reach: the document reading's and the word reading's. */
+interface KnownTexts {
+  readonly documents: readonly string[];
+  readonly words: readonly string[];
+}
+
+/**
+ * {@link redactUrlUserinfoInText}'s settled text, or, where a later pass read
+ * what an earlier one changed and the whole process is admitted, the texts
+ * its untraced passes built.
+ */
+function settledUnlessAdmitted(text: string): string | KnownTexts {
+  // Where no document took another reading in any pass, the result is the word reading's.
+  const settled = documentPass(text);
+  if (!settled.admitted) return settled.text;
+  // Where at most one pass changed the text, that pass is the whole reading. In it each document's reading
+  // keeps every unit its word reading keeps, and the word reading's later passes only remove more, so the
+  // admission below would choose this very text; its two traced readings cost several times one pass, so
+  // they are built only where a later pass read what an earlier one changed (Codex review on PR #1848).
+  if (settled.changedPasses <= 1) return settled.text;
+  // The admission gives either the settled text or the word reading's settled text, so where the two are one
+  // text its traced readings are not built: a later pass that read a document as words left it as the word
+  // reading leaves it, and tracing a long stretch of changed words beside it cost two and a half times the
+  // releases (Codex review on PR #1848).
+  const words = settleWords(text);
+  if (settled.text === words) return settled.text;
+  // A reading admitted in one pass can change what a later pass reads, as a replaced span that took the
+  // slash ending an authority lets the next spaced join read on (Codex review round 18 on PR #1848). So the
+  // settled result is admitted as a whole, only where it keeps every unit the word reading alone keeps.
+  return { documents: [settled.first!, settled.text], words: [words] };
+}
+
+/** The URL userinfo rules applied until the text settles, spaced documents read as {@link redactWords} reads them, and whether any took another reading. */
+function settleDocuments(text: string, spans: Array<[number, number]>): SettledText {
+  let current = text;
+  let admitted = false;
+  let changedPasses = 0;
+  let first: string | undefined;
+  for (let pass = 0; pass < TEXT_REDACTION_PASSES; pass += 1) {
+    const joined = redactSpacedUserinfo(current);
+    // The first pass reads the caller's text again where no join changed it, so it takes the spaced documents
+    // the caller found there instead of parsing each again (Codex review on PR #1848: a million members
+    // parsed twice peaked at 234 MiB against the releases' 93 MiB).
+    const next = redactWords(joined, joined === text ? spans : spacedDocumentSpans(joined));
+    admitted ||= next.admitted;
+    if (next.text === current) break;
+    current = next.text;
+    changedPasses += 1;
+    if (changedPasses === 1) first = current;
+  }
+  return { text: current, admitted, changedPasses, first };
+}
+
+/** The URL userinfo rules applied word by word until the text settles. */
+function settleWords(text: string): string {
+  let current = text;
+  for (let pass = 0; pass < TEXT_REDACTION_PASSES; pass += 1) {
+    const next = redactPlainWords(redactSpacedUserinfo(current));
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+/** The URL userinfo rules applied until the text settles, spaced documents read as {@link readWords} reads them when `readDocuments` is set, with each unit traced back to the text. */
+function settleReading(text: string, readDocuments: boolean, joined?: Reading, known: readonly string[] = []): Reading {
+  let current: Reading = { text };
+  for (let pass = 0; pass < TEXT_REDACTION_PASSES; pass += 1) {
+    // The first pass reads the text itself, whose join the caller may already hold.
+    const step = readStep(current.text, readDocuments, pass === 0 ? joined : undefined, known);
+    if (step.text === current.text) break;
+    current = composeReadings(current, step);
+  }
+  return current;
+}
+
+/** One pass of the URL userinfo rules (spaced userinfo, then each word), with its runs. */
+function readStep(text: string, readDocuments: boolean, joined = readSpacedUserinfo(text), known: readonly string[] = []): Reading {
+  return composeReadings(joined, readWords(joined.text, readDocuments, known));
+}
+
+/** One fragment-removal pass of the current invocation, as {@link redactUrlCredentialsInText} runs it between URL passes. */
+function removeCurrentFragments(text: string): string {
+  return removeRegisteredFragments(text, invocations.getStore() ?? NO_INVOCATION);
+}
+
+/** The units that pass removes from a text, or nothing where it removes none. */
+function currentFragmentCover(text: string): Uint8Array | undefined {
+  return registeredFragmentCover(text, invocations.getStore() ?? NO_INVOCATION);
+}
+
+/** The units of the kept texts that no reading holds. */
+function keptVerdictUnits(): number {
+  return judged.reduce((units, known) => units + (known.readers === 0 ? known.text.length : 0), 0);
+}
+
+/** Test-only access to the position-keeping escape neutralization (GH-1774), the spaced-document reading choice, one fragment pass and the JSON span candidates. */
+export const urlCredentialsTestOnly = {
+  neutralizeEscapedQuotes,
+  chooseSpacedReading,
+  removeCurrentFragments,
+  currentFragmentCover,
+  reachableSpans,
+  spacedWordDocumentTest,
+  runHolding,
+  decodeJsonLiteral,
+  isJsonText,
+  jsonSyntax,
+  keptVerdictUnits,
+  unreadVerdicts,
+  keptUnits,
+  keepsAll,
+  specialSchemeColon: SPECIAL_SCHEME_COLON,
+  wordRun: WORD_RUN,
+  TextParts,
+  authorityStarts,
+  anyAuthorityEnd: ANY_AUTHORITY_END,
+  authorityEndings: [...AUTHORITY_ENDS, ...SENTENCE_ENDS].map(({ ends }) => ends),
+  documentStringsKept,
+};

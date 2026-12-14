@@ -1688,6 +1688,107 @@ write itself against lock takeover, and the two compose.
 Tracked by [pm-dijg](../.agents/pm/features/pm-dijg.toon) and
 [pm-klo8](../.agents/pm/features/pm-klo8.toon).
 
+`pm.schemaAddField` refuses a registration that stored items decide with exit
+4 and one of two typed codes, so a caller never parses the message
+([pm-gh1846](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1846.toon);
+tracker record excluded from npm). `schema_field_unreadable_items` means items
+that are read today would no longer be read once the field is registered as
+defined. `schema_field_unchecked_items` means item files or type folders could
+not be read, so their stored values were not checked. Each file is read once
+and both registries judge the same bytes: an item counts as unreadable only
+when today's registry reads what the proposed one refuses, and a file that
+could not be read, or that today's registry refuses too, is unchecked. Both carry
+`error.context.details` as `{ field, total, sample, truncated }`:
+
+- `sample` holds at most five entries, as many as fit in 2048 bytes of JSON
+  (`STORED_ITEM_DETAILS_MAX_BYTES`):
+  `{ id, reason }` for an unreadable item and `{ path, kind }` with `kind`
+  `file` or `folder` for an unchecked entry.
+- `total` counts every entry, and `truncated` says that `sample` holds fewer.
+  An entry too long for the budget leaves `sample` empty; the message still
+  names it. The CLI fits its redacted copy to the same 2048 bytes again,
+  dropping trailing entries, since removing a credential can lengthen one.
+- A reason, and `field`, are cut to 240 characters (JSON units). URL userinfo
+  is removed before the cut, so a cut never keeps part of a password. Then the
+  URL rule decides where the cut ends: words leave its end until the rule keeps
+  the sample unchanged, so the CLI never reads a cut, or a whole JSON word the
+  ellipsis touches, as a credential. The cut does not depend on the
+  invocation, so the SDK and the CLI start from the same sample; the CLI's
+  refit after redaction (above) can then only drop its trailing entries.
+  The key is in `details.field` only, never a top-level `field`, which reads
+  as a flag. A lone surrogate in any sampled text, ids and paths included,
+  becomes U+FFFD; ids and paths are never cut.
+
+The message is unchanged and still names the first five as they are, and
+`required` and the first next step name the same five, each cut to 240
+characters, and count the rest. They name fewer, or leave out the quoted key,
+when the URL rule would otherwise read across two cut names, or a name and the
+key or the punctuation after it, so each such sentence is one the rule keeps
+unchanged; where no name passes, they say "each item the message lists". A
+name with a blank at either end is quoted in `required` and the steps, since
+the CLI trims each sentence. The unreadable-items step says that the
+definition or the stored values must change before a retry, and names no key.
+No single change is promised: a definition can store the value under another
+key that another definition still reads, normalize a value before judging it,
+accept no value at all, or be dropped by the registry, and then no stored
+value passes. Neither refusal offers an example or a second route, and the CLI infers none
+from the message. There is no `pm get <id>`: an id as stored can name another item once
+the CLI reads it (a leading `#` or blank, a bare option such as `json=…`, an
+extension's case, a control character), and `details.sample` already carries
+each id as stored. There is no `pm validate`: without the invocation's tracker
+scope it judges another tracker. There is no staged registration either: it
+needs `update` among its commands, the same storage key, and a value the final
+rule reads. The CLI's `--json` error output
+carries the same `code` and `details`, under a fixed title that it keeps even
+where an argument repeats it, and infers no
+missing or rejected flag from these messages, since a flag spelled there
+belongs to a stored value or a definition (`STORED_ITEM_REFUSAL_CODES`). Where the CLI removes an invocation's
+URL credentials from the output, each removed run becomes `[redacted]`, so a
+redacted value can pass these bounds. A stored path that itself reads as a URL
+credential is masked in `details` without the credential-restoration step when
+the invocation carries no credentials; the detail names and a `kind` of `file`
+or `folder` are constants it keeps, under these two codes only
+(`PM_CLI_ERROR_DETAIL_CONTRACT_FIELDS_BY_CODE`,
+`PM_CLI_ERROR_DETAIL_CLOSED_VALUES_BY_CODE`). As for every refusal, the
+`--json` output replaces `details` with `details_omitted` (reason
+`diagnostic_budget`) when the whole envelope would pass its diagnostic budget,
+for example beside a very long `--definition`; the SDK error keeps them
+([Expected CLI Errors](#expected-cli-errors)). Its shortest rendering keeps
+the code, a `required` cut to 160 characters, the first next step and that
+receipt as written where they fit. Where they do not, the receipt is the
+first field given up and its name stays in `diagnostic_output.omitted_fields`.
+The corrective action and the exit code are given up only where 2026.12.12
+gave them up. The receipt's further names are paid for by cutting `code` and
+`required` instead. The one exception is where a field cannot fit beside an
+accurate receipt even with both cut to four bytes, as when control characters
+are written six bytes each. There the field is given up and named, and the
+rendering stays within the budget.
+Every value `projectPmDiagnosticOutput` keeps is the diagnostic's own, so its
+type is the `Partial` view the releases had. Releases up to 2026.12.12 raised
+both refusals without a code of their own: the SDK error had no `code`, and
+the CLI derived its code from the message (for example
+`invalid_argument_value`, `command_failed` or `lock_conflict`), with no
+`details`. A caller that supports those releases matches exit 4 there:
+
+```ts
+try {
+  await pm.schemaAddField("evidence_state", { type: "number" });
+} catch (error) {
+  const refusal = error as PmCliError;
+  if (refusal.code === "schema_field_unreadable_items") {
+    const { sample, total } = refusal.context.details as {
+      sample: Array<{ id: string; reason: string }>;
+      total: number;
+    };
+    // Correct evidence_state on sample[].id (total items in all), then retry.
+  } else if (refusal.code === undefined && refusal.exitCode === 4) {
+    // Up to 2026.12.12: the same refusal without a code or details. Its message names the items.
+  } else {
+    throw error;
+  }
+}
+```
+
 Custom schema definitions can evolve without leaving existing items on stale
 type, field, or status values. Use a stable `migrationId`: it names the durable
 plan and transaction journal, so retrying after interruption resumes the same
@@ -4322,8 +4423,20 @@ token given by
 itself is unchanged, as before. A secret written with a JSON escape is registered
 as it decodes and as it is written. Identity values keep the whole-value
 rule. The text rule judges whitespace-delimited
-words, so a JSON value inside a rendered command line is still read word by
-word. It first joins a URL whose authority opens with a `user:` prefix, or
+words. A JSON object or array that holds a blank and stands as a word of its
+own, or follows an inline option's `=`
+(`--gate-evidence={"msg":"two words","pkg":"@org/pkg"}`), may instead be read
+in one of three other ways: as one token, which reads each string whole; as
+each string's words after their JSON lead; or as each string's words read as
+nested strings. The reading that keeps the most text is used, but only among
+readings that keep every unit the word-by-word reading keeps. Where no such
+reading exists, the document is read word by word, byte for byte as before.
+These other readings apply only when the text given to the call is shorter
+than 65,536 UTF-16 units. A longer text is read word by word, as 2026.12.11
+read it, so a document in it can lose public members beside a kept drive
+path
+([pm-az06nx](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-az06nx.toon)).
+It first joins a URL whose authority opens with a `user:` prefix, or
 with a single-label username, across whitespace through the word that holds
 its last `@` or `%40`
 ([pm-gh1773](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1773.toon);
@@ -4519,7 +4632,9 @@ throw createPmCliExpectedError("No changelog section for 2026.11.1", {
   envelope carries `details_omitted: { reason, path?, byte_limit }` instead.
   Admitted details that would push the pretty-printed `--json` envelope past
   the error diagnostic budget are replaced the same way, with reason
-  `diagnostic_budget`.
+  `diagnostic_budget`, and the receipt stays at every degradation stage,
+  `action_only` included, wherever it fits. The shortest renderings give it up
+  first and name it among the omitted fields.
   The size is counted while walking and the walk stops at the ceiling, so
   shared or repeated structures cannot amplify the work; `path` is capped at
   160 bytes. The CLI and MCP read a separately bundled error's context once as

@@ -1,0 +1,23 @@
+id: pm-vyqeth
+title: "Redaction reads no scheme-relative authority outside a JSON document: a bare //token@host argv token or free-text word is echoed whole and never registered"
+description: "Found while fixing pm-gh1847 (differential against the published 2026.12.11 module). The token rule in src/core/shared/url-credentials.ts needs a scheme colon. The authority reading that sees a scheme-relative URL (two slashes, then userinfo, then at sign) runs only for a string inside a JSON document. A bare //token@host/x argv token or free-text word is therefore echoed whole by redactUrlCredentialsInToken and redactUrlCredentialsInText. It is never registered as a carried credential either. Verified identical on 2026.12.11 and on the pm-gh1847 branch. A URL parser resolves such a reference against an https or git base and sends token as userinfo, so it is a real credential shape. It is rare in argv, because a registry or remote option normally takes an absolute URL. Before pm-gh1847, the drive colon of a Windows path in the same token happened to cover it. That case keeps its conservative span now: a drive colon is kept as the scheme colon whenever a slash pair follows it. Fix direction: read slash-opened scheme-relative authorities at depth 0 as nested strings do, behind a measured false-positive census of argv and prose. Code comments, for example two slashes then a blank then an at sign, must stay clean, and a registered fragment must not hide public text. Duplicate check: searched scheme-relative authority token rule bare token; pm-2eyrc8 (open) owns registry spellings for host-port tokens, a different gap."
+type: Issue
+status: open
+priority: 3
+tags[4]: "area:sdk",redaction,scheme-relative,secret-guard
+created_at: "2026-12-11T23:20:52.967Z"
+updated_at: "2026-12-11T23:20:52.967Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "A bare scheme-relative URL with userinfo, as an argv token or a free-text word, loses its userinfo and registers it as a carried credential; A false-positive census of argv and prose, including code comments, shows no new redaction of text without an authority; Strings inside JSON documents keep their current reading byte for byte"
+parent: pm-qwoy
+risk: medium
+confidence: high
+severity: low
+expected_result: "//[redacted]@host/x"
+actual_result: //token@host/x echoed whole on 2026.12.11 and after pm-gh1847
+component: core/shared/url-credentials
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-2eyrc8,related,"2026-12-11T23:20:52.967Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1847,discovered_from,"2026-12-11T23:20:52.967Z","harness:claude-code","cli:create:dep",detected
+body: ""

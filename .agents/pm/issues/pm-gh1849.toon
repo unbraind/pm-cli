@@ -1,0 +1,23 @@
+id: pm-gh1849
+title: "GH-1849: a provider has no policy-respecting way to refresh the body of a closed mirror it owns: finalize rejects body and require_fields has no provider-origin selector"
+description: "Reported on GH-1849 by the pm-github maintainers. pm-github 2026.12.12 routes label-only refreshes of a closed mirror through BulkItemFinalizeMutation (policy operation import), which passes lifecycle policies that require close-evidence fields. A refresh that also changes the body has no policy-respecting path: BulkItemUpdateMutation is evaluated as update, so require_fields refuses it (completeness-issue, fleet-closed-resolution: missing repro_steps, expected_result, resolution); BulkItemFinalizeMutation.set.body fails with finalization_invalid_document; type is reserved on finalize rows and a finalize row cannot carry an append-only audit comment. Every caller currently weakens its own policy to keep scheduled syncs working (unbraind/pm-ops#435). Requested: either a journaled provider-owned update operation (or a finalize variant accepting body, description and tags) evaluated as its own policy operation such as import or provider_refresh, or a policy subject selector for verified provider provenance that lets a policy exempt writes whose provenance proves they come from the provider owning the item. Native policy evaluation and compensation must stay intact."
+type: Issue
+status: open
+priority: 2
+tags[4]: "area:policy","area:sdk","gh:1849",provider-sync
+created_at: "2026-12-13T02:03:27.805Z"
+updated_at: "2026-12-13T02:03:27.805Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "A provider that owns an item can refresh the body, description and tags of its closed mirror through one SDK mutation evaluated under a distinct policy operation, with history provenance naming the provider; A lifecycle policy can scope require_fields so that the provider refresh operation passes while a human update of the same closed item is still refused; The GH-1849 reproduction applies the edited body without weakening the policy, and a write without verified provider provenance is still refused; Compensation and atomic import semantics are unchanged, proven by a spec that fails one row of a mixed refresh batch"
+parent: pm-ugqx
+risk: medium
+confidence: medium
+severity: medium
+repro_steps: "1. pm --pm-path .agents/pm init --defaults --agent-guidance skip --id-prefix ops in a scratch Git repository. 2. Add a lifecycle policy with require_fields for closed issues (pm-ops commit 01def36). 3. Import a recorded closed GitHub issue through the pm-github SDK runImport (state all, atomic, gate); the first apply creates the closed mirror. 4. Import the same issue again with an edited body."
+expected_result: "The provider refreshes the body of the closed mirror it owns through an operation the policy evaluates as a provider refresh, without filling human close-evidence fields, and native compensation still applies."
+actual_result: The update row is refused by require_fields and the import is compensated; finalize rejects body with finalization_invalid_document.
+component: sdk/mutations
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1793,related,"2026-12-13T02:03:27.805Z","harness:claude-code","cli:create:dep",detected
+body: ""

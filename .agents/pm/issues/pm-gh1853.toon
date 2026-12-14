@@ -1,0 +1,23 @@
+id: pm-gh1853
+title: "GH-1853: update --status open on a closed item clears closure evidence silently, and neither help nor receipt points to pm item reopen"
+description: "Reported on GH-1853 (pm 2026.12.12). pm update <id> --status open on a closed item succeeds, clears close_reason, resolution, expected_result and actual_result, and records an ordinary update history event. pm item reopen (pm-83cz0o, GH-796) instead keeps the previous closure as evidence and records a reopen event with the recurrence reason. Agents choose the generic update path and lose the recurrence record with no hint. The update receipt and help must say what a terminal-to-open status change does to closure fields and point to pm item reopen, or the transition must route through reopen semantics."
+type: Issue
+status: open
+priority: 1
+tags[4]: "area:agent-ux","area:lifecycle","gh:1853",receipt-contract
+created_at: "2026-12-13T02:04:48.078Z"
+updated_at: "2026-12-13T21:08:36.448Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "An update that moves a terminal item to a non-terminal status reports the closure fields it cleared in its JSON receipt and a warning that names pm item reopen as the evidence-preserving route; pm update --help documents the difference; pm item reopen is unchanged, and a spec covers both routes on the GH-1853 reproduction"
+parent: pm-mpbb
+risk: medium
+confidence: high
+severity: medium
+repro_steps: "pm init; id=$(pm create Issue 'Preserve recurrence history' --json | jq -er .id); pm close $id 'Original reason' --validate-close strict --resolution R --expected E --actual A --json; pm update $id --status open --json; pm get $id --full --json; pm history $id --full --json | jq '[.history[].op]'"
+expected_result: "The receipt names the cleared closure fields and points to pm item reopen, or the update keeps the closure as reopen does."
+actual_result: The update clears the closure fields silently and records an update event.
+component: cli/update
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-83cz0o,related,"2026-12-13T02:04:48.078Z","harness:claude-code","cli:create:dep",detected
+body: ""

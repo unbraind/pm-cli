@@ -22,6 +22,18 @@ const enumRefusal = (message: string, normalizedArgs: string[], extra: Record<st
     recovery: { normalized_args: normalizedArgs, provided_fields: normalizedArgs.filter((token) => token.startsWith("--")).map((token) => token.split("=", 1)[0]!) },
   });
 
+describe("stored-item refusal guidance (Codex review round 29 on PR #1848)", () => {
+  it("keeps the producer's own example and step lists, even empty, and infers none from stored data", () => {
+    const happened = 'Field "state" was not registered: as defined it would leave 1 item(s) unreadable: pm-a1b2 (state must be one of: is assigned to John. Use --force to override). Change or set those values first, then register the field.';
+    const stored = formatPmCliErrorForJson(happened, 4, { code: "schema_field_unreadable_items", examples: [], nextSteps: [] });
+    expect(stored).not.toHaveProperty("examples");
+    expect(stored).not.toHaveProperty("next_steps");
+    // Another code with the same empty lists still takes what the message heuristics infer.
+    const other = formatPmCliErrorForJson(happened, 4, { code: "ownership_conflict", examples: [], nextSteps: [] });
+    expect((other.examples ?? []).length + (other.next_steps ?? []).length).toBeGreaterThan(0);
+  });
+});
+
 describe("pm cli error guidance context plumbing", () => {
   it("keeps close-evidence headlines actionable without cutting a flag (GH-1693)", () => {
     const message = "Cannot close pm-example: missing resolution (--resolution), expected_result (--expected-result), actual_result (--actual-result).";
@@ -819,6 +831,19 @@ describe("pm cli error guidance context plumbing", () => {
     expect(wideEnvelope).not.toHaveProperty("details");
     expect(wideEnvelope.details_omitted).toEqual({ reason: "diagnostic_budget", byte_limit: 4096 });
     expect(formatPmCliErrorForJson("Recorded budget", 1, { code: "probe", details_omitted: { reason: "diagnostic_budget", byte_limit: 4096 } }).details_omitted).toEqual({ reason: "diagnostic_budget", byte_limit: 4096 });
+    // An envelope that still outgrows the budget reaches action_only, which keeps the receipt (pm-u13ml7).
+    const actionOnly = formatPmCliErrorForJson(`Wide diagnostics ${"w".repeat(20000)}`, 1, { code: "probe", details: wide, nextSteps: ["Retry."] });
+    expect(actionOnly.diagnostic_output).toMatchObject({ degradation_steps: expect.arrayContaining(["action_only"]) });
+    expect(actionOnly.details_omitted).toEqual({ reason: "diagnostic_budget", byte_limit: 4096 });
+    // Even the minimal fallback, past action_only, keeps it.
+    const minimal = formatPmCliErrorForJson("Wide diagnostics", 1, { code: "probe", details: wide, nextSteps: [`Retry ${"n".repeat(20000)}`] });
+    expect(minimal.details_omitted).toEqual({ reason: "diagnostic_budget", byte_limit: 4096 });
+    // The shortest renderings keep the host's receipt as written, its path already bounded, within the budget.
+    const pathReceipt = { reason: "malformed_unicode", path: `$.${"q".repeat(3000)}`, byte_limit: 4096 };
+    const longPath = formatPmCliErrorForJson(`Wide ${"w".repeat(20000)}`, 1, { code: "probe", details_omitted: pathReceipt, nextSteps: [`Retry ${"n".repeat(20000)}`] });
+    // The host bounds the receipt's path to 160 bytes with an ellipsis; the minimal fallback keeps that path.
+    expect(longPath.details_omitted).toEqual({ reason: "malformed_unicode", path: `$.${"q".repeat(155)}…`, byte_limit: 4096 });
+    expect(longPath.diagnostic_output!.estimated_tokens).toBeLessThanOrEqual(longPath.diagnostic_output!.budget);
     // A host-recorded receipt (for example oversized at construction) renders as such.
     expect(formatPmCliErrorForJson("Recorded", 1, { code: "probe", details_omitted: { reason: "byte_limit", byte_limit: 4096 } }).details_omitted).toEqual({ reason: "byte_limit", byte_limit: 4096 });
     // A getter on the slot is reported, never run.

@@ -2323,6 +2323,104 @@ describe("schema custom field commands (GH-vhbf)", () => {
     });
   }, 60_000);
 
+  it("names no key in the step, since the proposed registry can store the value elsewhere, and offers no staged registration (Codex review rounds 28 and 30 on PR #1848)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      await writeFile(
+        path.join(context.pmPath, "schema", "fields.json"),
+        JSON.stringify({
+          fields: [
+            { key: "phase_code", type: "string", commands: ["create", "update"], metadata_key: "phase" },
+            { key: "phase_code", type: "string", commands: ["create", "update"] },
+          ],
+        }),
+        "utf8",
+      );
+      const created = context.runCli(["create", "--title", "phased", "--type", "Task", "--description", "probe", "--json"], { expectJson: true });
+      const id = (created.json as { item: { id: string } }).item.id;
+      const [file] = (await readdir(path.join(context.pmPath, "tasks"))).filter((name) => name.startsWith(id));
+      const source = path.join(context.pmPath, "tasks", file as string);
+      await writeFile(source, `${(await readFile(source, "utf8")).trimEnd()}\nphase: hello\n`, "utf8");
+      // The upsert keeps the first entry's metadata_key, so the proposed registry reads "phase", not "phase_code":
+      // a step naming either key could send the caller to the wrong one.
+      const refusal = schema.runSchemaAddField("phase_code", { type: "number" }, { path: context.pmPath });
+      await expect(refusal).rejects.toMatchObject({
+        exitCode: 4,
+        context: {
+          code: "schema_field_unreadable_items",
+          examples: [],
+          nextSteps: [`Change the definition or the stored values of ${id} before retrying the registration.`],
+        },
+      });
+    });
+  }, 60_000);
+
+  it("keeps the refusal's own step, and the CLI infers no example, when the definition moves the stored key (Codex review rounds 29 and 30 on PR #1848)", async () => {
+    await withTempPmPath(async (context) => {
+      const settingsPath = path.join(context.pmPath, "settings.json");
+      const settings = JSON.parse(await readFile(settingsPath, "utf8")) as { schema?: Record<string, unknown> };
+      settings.schema = {
+        ...settings.schema,
+        unknown_field_policy: "reject",
+        fields: [{ key: "phase_code", type: "string", commands: ["create", "update"], metadata_key: "phase" }],
+      };
+      await writeFile(settingsPath, JSON.stringify(settings, null, 2), "utf8");
+      const created = context.runCli(["create", "--title", "phased", "--type", "Task", "--description", "probe", "--phase-code", "plain", "--json"], { expectJson: true });
+      expect(created.code).toBe(0);
+      // Today's registry reads "phase"; the registration stores the field under "phase_code", so no stored value
+      // is read under both: the step promises no value change, only that the definition or the values must change.
+      const refused = context.runCli(["schema", "add-field", "phase_code", "--type", "number", "--json"]);
+      expect(refused.code).toBe(4);
+      const error = JSON.parse(refused.stderr) as { code: string; examples?: string[]; next_steps?: string[] };
+      expect(error.code).toBe("schema_field_unreadable_items");
+      expect(error.examples ?? []).toEqual([]);
+      const id = (created.json as { item: { id: string } }).item.id;
+      expect(error.next_steps).toEqual([`Change the definition or the stored values of ${id} before retrying the registration.`]);
+    });
+  }, 60_000);
+
+  it("reads each item file once for both registries, and reports one it could not read as unchecked (Codex review rounds 24 and 25 on PR #1848)", async () => {
+    await withTempPmPath(async (context) => {
+      const schema = await import("../../../../src/cli/commands/workspace/schema.js");
+      const fsPromises = (await import("node:fs/promises")).default;
+      const created = context.runCli(["create", "--title", "plain", "--type", "Task", "--description", "probe", "--json"], { expectJson: true });
+      const id = (created.json as { item: { id: string } }).item.id;
+      const tasks = path.join(context.pmPath, "tasks");
+      const [file] = (await readdir(tasks)).filter((name) => name.startsWith(id));
+      const source = path.join(tasks, file as string);
+      await writeFile(source, `${(await readFile(source, "utf8")).trimEnd()}\nexample_state: plain\n`, "utf8");
+      const listOf = fsPromises.readdir.bind(fsPromises);
+      const readOf = fsPromises.readFile.bind(fsPromises);
+      const counts = { listings: 0, reads: 0 };
+      let failRead = false;
+      const lists = vi.spyOn(fsPromises, "readdir").mockImplementation(((target: Parameters<typeof listOf>[0], ...rest: unknown[]) => {
+        if (target === tasks) counts.listings += 1;
+        return (listOf as (...args: unknown[]) => unknown)(target, ...rest);
+      }) as typeof fsPromises.readdir);
+      const reads = vi.spyOn(fsPromises, "readFile").mockImplementation(((target: Parameters<typeof readOf>[0], ...rest: unknown[]) => {
+        if (target === source) {
+          counts.reads += 1;
+          if (failRead) return Promise.reject(Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" }));
+        }
+        return (readOf as (...args: unknown[]) => unknown)(target, ...rest);
+      }) as typeof fsPromises.readFile);
+      try {
+        // Today's registry reads the bytes the proposed one refuses: stranded, from one listing and one read.
+        const stranded = schema.runSchemaAddField("example_state", { type: "number" }, { path: context.pmPath });
+        await expect(stranded).rejects.toMatchObject({ exitCode: 4, context: { code: "schema_field_unreadable_items" } });
+        expect(counts).toEqual({ listings: 1, reads: 1 });
+        // A file that could not be read was never judged, so it is unchecked, never stranded.
+        failRead = true;
+        const unread = schema.runSchemaAddField("example_state", { type: "number" }, { path: context.pmPath });
+        await expect(unread).rejects.toMatchObject({ exitCode: 4, context: { code: "schema_field_unchecked_items" } });
+        await expect(unread).rejects.toThrow(`stored values were not checked: tasks/${file as string}.`);
+      } finally {
+        lists.mockRestore();
+        reads.mockRestore();
+      }
+    });
+  }, 60_000);
+
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "refuses to register a field while a type folder cannot be read (pm-23lmm5)",
     async () => {

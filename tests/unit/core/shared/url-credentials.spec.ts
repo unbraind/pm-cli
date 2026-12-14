@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { quoteCommandArg } from "../../../../src/core/shared/command-line.js";
 import {
   URL_CREDENTIAL_PLACEHOLDER,
@@ -1314,6 +1314,608 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     expect(redacted.startsWith("plain words here. plain words here. ")).toBe(true);
   });
 
+  it("builds no traced reading for a spaced document the token rule leaves whole", () => {
+    // Codex review on PR #1848: an unchanged 1 MiB document cost 120 MiB and 0.4 s when the three alternative
+    // readings were built anyway, though none can keep more than a word reading that keeps every unit.
+    const unchanged = JSON.stringify({ log: "x".repeat(4096), note: "see @scope/pkg" });
+    expect(urlCredentialsTestOnly.chooseSpacedReading(unchanged)).toEqual({ reading: { text: unchanged }, admitted: false });
+    expect(redactUrlCredentialsInText(unchanged)).toBe(unchanged);
+    // A document the word reading changes still weighs the other readings, each with its origins.
+    const changed = JSON.stringify({ note: "see https://user:secret@example.test/x" });
+    const chosen = urlCredentialsTestOnly.chooseSpacedReading(changed);
+    expect(chosen.reading.text).not.toContain("secret");
+    expect(chosen.reading.runs).toBeDefined();
+    // A reading traces unchanged text as runs, not one origin per unit (CodeRabbit on PR #1848: 1.4 GiB for an
+    // 8 MiB text), so a long unchanged member costs one run.
+    const long = JSON.stringify({ note: "see https://user:secret@example.test/x", log: "word ".repeat(20_000) });
+    const traced = urlCredentialsTestOnly.chooseSpacedReading(long).reading;
+    expect(traced.text).not.toContain("secret");
+    // Runs are flat: a length and a source for each.
+    expect(traced.runs!.length / 2).toBeLessThan(8);
+  });
+
+  it("keeps only the JSON span candidates the bounded walk can reach", () => {
+    const everySpan = { opens: () => true, closes: () => true };
+    // CodeRabbit on PR #1848: a pair per bracket span held 181 MiB for two million `[x]` pairs, though none of them
+    // is a spaced document and the walk asks about at most sixteen. An ineligible span is never kept.
+    const pairs = `a@b ${"[x]".repeat(100_000)}`;
+    expect(urlCredentialsTestOnly.reachableSpans(pairs, urlCredentialsTestOnly.spacedWordDocumentTest(pairs))).toEqual([]);
+    // With every span eligible, a span behind sixteen outermost spans, or inside sixteen enclosing ones, is never
+    // reached, so only the reachable ones are kept, outermost first.
+    const siblings = urlCredentialsTestOnly.reachableSpans("[x]".repeat(100_000), everySpan);
+    expect(siblings).toEqual(Array.from({ length: 16 }, (_unused, index) => [index * 3, index * 3 + 3]));
+    const nested = urlCredentialsTestOnly.reachableSpans(`${"[".repeat(100_000)}${"]".repeat(100_000)}`, everySpan);
+    expect(nested).toEqual(Array.from({ length: 16 }, (_unused, index) => [index, 200_000 - index]));
+    // A span is kept while the enclosing spans and earlier outermost ones it needs asked about first stay under the
+    // bound, so sixteen outermost spans keep fifteen children: the walk itself stops after sixteen questions.
+    const pairs16 = urlCredentialsTestOnly.reachableSpans("[[x]] ".repeat(20), everySpan);
+    expect(pairs16).toHaveLength(31);
+    runWithUrlCredentialInvocation(["https://u:secret12@h/x"], () => {
+      expect(redactUrlCredentialsInText(`${"[[x]] ".repeat(20)}secret12`)).toBe(`${"[[x]] ".repeat(20)}[redacted]`);
+    });
+    // An unmatched bracket keeps nothing of its own: only a bracket where a kept span can start keeps its index, so
+    // eight million unmatched brackets no longer hold two numbers each (Codex review on PR #1848).
+    const unmatched = `a@b ${"[".repeat(1_000_000)}x]`;
+    expect(urlCredentialsTestOnly.reachableSpans(unmatched, urlCredentialsTestOnly.spacedWordDocumentTest(unmatched))).toEqual([]);
+    expect(urlCredentialsTestOnly.reachableSpans(`${"[".repeat(100_000)}x]`, everySpan)).toEqual([[99_999, 100_002]]);
+    // A run of brackets that can start no span closes one bracket at a time around a candidate.
+    expect(urlCredentialsTestOnly.reachableSpans("x[[ [ @] ] ] y", urlCredentialsTestOnly.spacedWordDocumentTest("x[[ [ @] ] ] y"))).toEqual([
+      [4, 8],
+    ]);
+    // A blank and a mark anywhere in a span are found however the spans are asked about.
+    const spaced = '[ "@a"] x [1] {"%40b": 2} [ "\\u0040"]';
+    expect(urlCredentialsTestOnly.reachableSpans(spaced, urlCredentialsTestOnly.spacedWordDocumentTest(spaced))).toEqual([
+      [0, 7],
+      [14, 25],
+      [26, 37],
+    ]);
+    // A spaced span with no mark is no candidate, however many marks the text holds elsewhere (Codex review
+    // round 44 on PR #1848): no reading can change it.
+    const unmarked = '@x [ "a"] [1] {"b": 2} @y';
+    expect(urlCredentialsTestOnly.reachableSpans(unmarked, urlCredentialsTestOnly.spacedWordDocumentTest(unmarked))).toEqual([]);
+    // A bracket after a letter or a control character starts no word, outside printable ASCII too.
+    const glued = '\u00e9[ "@a"] \u0001[ "@b"] =[ "@c"]';
+    expect(urlCredentialsTestOnly.reachableSpans(glued, urlCredentialsTestOnly.spacedWordDocumentTest(glued))).toEqual([]);
+  });
+
+  it("reads only the strings of a document that can hold a credential, with the same result", () => {
+    // Codex review on PR #1848: every string was cut out and read in each reading, and a Windows path's
+    // backslash before `users` was decoded as if it began a unicode escape.
+    const text = JSON.stringify({ note: "see https://u:secret@h.example/x", items: ["a", "b"], log: String.raw`C:\users\alice` });
+    expect(redactUrlCredentialsInText(text)).toBe(text.replace("u:secret", "[redacted]"));
+    const many = JSON.stringify({ note: "see https://u:secret@h.example/x", items: Array.from({ length: 50_000 }, () => "a") });
+    expect(redactUrlCredentialsInText(many)).toBe(many.replace("u:secret", "[redacted]"));
+  });
+
+  it("maps a span in an escaped string back through its escapes, and reads a spaced document's members in order", () => {
+    // Codex review round 41 on PR #1848: offsets are kept per escape, a backslash before letters is no escape
+    // mark, and the runs of the joined reading are composed by a forward search.
+    const escaped = JSON.stringify({ m: "\u0001\tsee https://u:secret12@h/x\u001b[0m end" });
+    expect(redactUrlCredentialsInText(escaped)).toBe(escaped.replace("u:secret12", "[redacted]"));
+    const sparse = JSON.stringify({ note: "see https://u:p@h/x", log: `${"x".repeat(4096)}\u0001` });
+    expect(redactUrlCredentialsInText(sparse)).toBe(sparse.replace("u:p", "[redacted]"));
+    const paths = JSON.stringify({ note: "see https://u:p@h/x", items: Array.from({ length: 1000 }, () => String.raw`\users`) });
+    expect(redactUrlCredentialsInText(paths)).toBe(paths.replace("u:p", "[redacted]"));
+    const members = `["see @org/pkg",${"{},".repeat(1000)}{}]`;
+    expect(redactUrlCredentialsInText(members)).toBe(members);
+    const joins = `{"pkg":"@org/pkg","n":"two words"} ${"https://a:b c@host/ https://a:b@host/ ".repeat(64)}`;
+    expect(redactUrlCredentialsInText(joins)).toBe(`{"pkg":"@org/pkg","n":"two words"} ${"https://[redacted]@host/ ".repeat(128)}`);
+  });
+
+  it("finds the run holding a source from any cursor, forward or back", () => {
+    // Exact 32-bit draws: a float product of the seed lost precision and reached few counts (CodeRabbit on PR #1848).
+    let seed = 41;
+    const random = (limit: number) => {
+      seed = (seed + 0x6d_2b_79_f5) >>> 0;
+      let mixed = Math.imul(seed ^ (seed >>> 15), seed | 1);
+      mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+      return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296) * limit);
+    };
+    for (let round = 0; round < 400; round += 1) {
+      const starts = [0];
+      for (let count = 1 + random(40); starts.length < count; ) starts.push(starts.at(-1)! + 1 + random(9));
+      const end = starts.at(-1)! + 1 + random(9);
+      for (let probe = 0; probe < 20; probe += 1) {
+        const source = random(end);
+        const from = random(starts.length);
+        const expected = starts.findLastIndex((start) => start <= source);
+        expect(urlCredentialsTestOnly.runHolding(starts, source, from)).toBe(expected);
+      }
+    }
+  });
+
+  it("maps every decoded unit of an escaped literal to where it is written, asked about in any order", () => {
+    // Exact 32-bit draws: a float product of the seed lost precision and reached few counts (CodeRabbit on PR #1848).
+    let seed = 42;
+    const random = (limit: number) => {
+      seed = (seed + 0x6d_2b_79_f5) >>> 0;
+      let mixed = Math.imul(seed ^ (seed >>> 15), seed | 1);
+      mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+      return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296) * limit);
+    };
+    const pieces = ["a", "@", " ", "\\n", "\\\\", '\\"', "\\/", "\\u0041", "\\u0040", "\\ud83d", "xyz"];
+    // Each piece spells one unit per written character, or one unit where it is an escape.
+    const unitOffsets = (piece: string, at: number) =>
+      piece.startsWith("\\") ? [at] : Array.from(piece, (_, unit) => at + unit);
+    for (let round = 0; round < 300; round += 1) {
+      const chosen = Array.from({ length: random(12) }, () => pieces[random(pieces.length)]!);
+      const written = chosen.join("");
+      let at = 0;
+      const offsets = chosen.flatMap((piece) => {
+        const units = unitOffsets(piece, at);
+        at += piece.length;
+        return units;
+      });
+      offsets.push(written.length);
+      const { decoded, offsetOf } = urlCredentialsTestOnly.decodeJsonLiteral(written);
+      expect(decoded).toBe(JSON.parse(`"${written}"`));
+      expect(offsets).toHaveLength(decoded.length + 1);
+      const probes = Array.from({ length: 12 }, () => random(offsets.length));
+      for (const unit of probes) expect(offsetOf(unit)).toBe(offsets[unit]);
+      for (const [unit, offset] of offsets.entries()) expect(offsetOf(unit)).toBe(offset);
+    }
+  });
+
+  it("admits a document's reading over a whole carried call where it keeps every unit the word reading keeps", () => {
+    // Under an invocation every admitted call is judged whole; here the document keeps a public "@team" that both
+    // releases removed, and the invocation's secret is not in the text.
+    const text = '{"a": "C:/My Files/@pkg","b":"@team"}\t';
+    expect(runWithUrlCredentialInvocation(["https://u:secret12@h/x"], () => redactUrlCredentialsInText(text))).toBe(text);
+  });
+
+  it("reads a document again as a whole where a later pass read what an earlier pass changed", () => {
+    // The admission is built only where more than one pass changed the text; both releases read this the same.
+    const text = '{"""""":"@" {"":" ","":"@"}';
+    expect(redactUrlCredentialsInText(text)).toBe('{"""""":[redacted]@" {"":" ","":[redacted]@"}');
+  });
+
+  it("carries a long document's verdict through its own redaction, and keeps a bounded number of verdicts per turn", () => {
+    // Codex review round 43 on PR #1848: the redacted document pushed the original's verdict out, and each was
+    // parsed twice. The token rule's spans lie inside strings, so the redacted text is a document too.
+    const members = "{},".repeat(22_000);
+    const spaced = `{"msg":"abc:def@x", "items":[${members}{}]}`;
+    expect(spaced.length).toBeGreaterThan(65_536);
+    // A spaced text this long is read word by word, as both releases read it (Codex review round 52 on PR #1848);
+    // the same document as one token is still read as a document.
+    expect(redactUrlCredentialsInText(spaced)).toBe(`{"msg":[redacted]@x", "items":[${members}{}]}`);
+    expect(redactUrlCredentialsInToken(`{"msg":"abc:def@x","items":[${members}{}]}`)).toBe(
+      `{"msg":"abc:[redacted]@x","items":[${members}{}]}`,
+    );
+    // More long documents in one turn than the verdicts kept: each is still judged on its own.
+    for (let index = 0; index < 12; index += 1) {
+      const document = `{"n${index}":"u:p@h", "items":[${members}{}]}`;
+      expect(redactUrlCredentialsInToken(document)).toBe(`{"n${index}":"u:[redacted]@h", "items":[${members}{}]}`);
+    }
+  });
+
+  it("carries a long document's verdict to its replacement in the traced token reading (CodeRabbit on PR #1848)", async () => {
+    // A redaction reaches a spaced document this long only where its passes lengthened it, so the reading is
+    // asked for directly. Its token reading replaces the credential, and the replacement is not read again.
+    const members = "{},".repeat(22_000);
+    const document = `{"msg":"abc:def@x", "items":[${members}{}]}`;
+    const replaced = `{"msg":"abc:[redacted]@x", "items":[${members}{}]}`;
+    await Promise.resolve();
+    const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
+    try {
+      expect(urlCredentialsTestOnly.chooseSpacedReading(document).reading.text).toBe(replaced);
+      expect(parse.mock.calls.filter(([read]) => read === document)).toHaveLength(1);
+      expect(parse.mock.calls.filter(([read]) => read === replaced)).toHaveLength(0);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("keeps a document's verdict while the long documents inside it are read", async () => {
+    // Codex review round 44 on PR #1848: eight long strings that are documents pushed their parent's verdict
+    // out before its replacement could carry it, so the parent and its replacement were parsed five times. A text
+    // a reading is still reading keeps its verdict now, whatever is judged meanwhile.
+    // Since round 52 a spaced text this long is read word by word, as both releases read it, so no document of
+    // it is parsed at all.
+    const kids = Array.from({ length: 8 }, (_, index) => `[${"1,".repeat(33_000)}"@${index}"]`);
+    const text = `{"msg":"abc:def@x", "items":[${"{},".repeat(30_000)}{}],"kids":${JSON.stringify(kids)}}`;
+    await Promise.resolve();
+    const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
+    try {
+      expect(redactUrlCredentialsInText(text)).toBe('{"msg":[redacted]@x", "items":[redacted]@7\\"]"]}');
+      expect(parse.mock.calls.filter(([read]) => typeof read === "string" && read.length > 70_000)).toHaveLength(0);
+      // A document that passes lengthen past 65,536 units is still read, and keeps its verdict while the
+      // documents in its strings are read.
+      expect(urlCredentialsTestOnly.chooseSpacedReading(text).reading.text).toBe(text.replace("abc:def@x", "abc:[redacted]@x"));
+      expect(parse.mock.calls.filter(([read]) => read === text)).toHaveLength(1);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("keeps the verdict of a document being read when more long documents inside it are judged than are kept", async () => {
+    // Thirty-three long strings that are documents fill the verdicts kept while their parent is read; the
+    // parent's verdict, asked about least recently, stays, and the oldest of the others gives way. Its
+    // replacement, read no more once carried, may give way to the later readings' strings, and is parsed at
+    // most once, as on both releases for the document as one token.
+    const kids = Array.from({ length: 33 }, (_, index) => `[${"1,".repeat(33_000)}"@${index}"]`);
+    const text = `{"msg":"abc:def@x", "kids":${JSON.stringify(kids)}}`;
+    await Promise.resolve();
+    const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
+    try {
+      // Since round 52 a spaced text this long is read word by word, as both releases read it.
+      expect(redactUrlCredentialsInText(text)).toBe('{"msg":[redacted]@x", "kids":[redacted]@32\\"]"]}');
+      expect(parse.mock.calls.filter(([read]) => typeof read === "string" && read.length > 70_000)).toHaveLength(0);
+      // A document that passes lengthen past 65,536 units is still read, and keeps its verdict while more
+      // documents than the memo keeps are read in its strings.
+      expect(urlCredentialsTestOnly.chooseSpacedReading(text).reading.text).toBe(text.replace("abc:def@x", "abc:[redacted]@x"));
+      expect(parse.mock.calls.filter(([read]) => read === text)).toHaveLength(1);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("decides JSON syntax as JSON.parse does, at any depth, without building a value", () => {
+    // Codex review round 46 on PR #1848: a parse built every member before a late failure. The syntax reader
+    // must accept exactly what JSON.parse accepts.
+    let state = 46;
+    const random = () => {
+      state = (state + 0x6d2b79f5) | 0;
+      let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+      mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+      return ((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296;
+    };
+    const pick = <T,>(choices: readonly T[]): T => choices[Math.floor(random() * choices.length)]!;
+    const scalars = ['"a"', '""', String.raw`"\u00e9"`, String.raw`"\n"`, String.raw`"\""`, String.raw`"\\"`, String.raw`"\/"`, "0", "-0", "12", "-3.5", "1e5", "2E-3", "0.0e+0", "true", "false", "null", '"\ud800"', '"a\u007fb\u0085c\u009f"'];
+    const blanks = ["", "", " ", "\t", "\n", "\r"];
+    const listOf = (depth: number, member: (depth: number) => string) =>
+      Array.from({ length: Math.floor(random() * 4) }, () => member(depth + 1)).join(`${pick(blanks)},${pick(blanks)}`);
+    const value = (depth: number): string => {
+      const roll = random();
+      if (depth > 4 || roll < 0.45) return pick(scalars);
+      if (roll < 0.72) return `[${pick(blanks)}${listOf(depth, value)}${pick(blanks)}]`;
+      return `{${pick(blanks)}${listOf(depth, (inner) => `${pick(['"k"', '""', '"a b"'])}${pick(blanks)}:${pick(blanks)}${value(inner)}`)}${pick(blanks)}}`;
+    };
+    const noise = ["[", "]", "{", "}", ",", ":", '"', "\\", "u", "0", "1", "-", "+", ".", "e", " ", "\n", "\u0001", "\u007f", "\u009f", "\u00a0", "\ufeff", "\u2028", "t", "x"];
+    const mutate = (text: string): string => {
+      const at = Math.floor(random() * (text.length + 1));
+      const roll = random();
+      if (roll < 0.4) return text.slice(0, at) + pick(noise) + text.slice(at);
+      return roll < 0.7 ? text.slice(0, at) + text.slice(at + 1) : text.slice(0, at) + pick(noise) + text.slice(at + 1);
+    };
+    const accepted = (text: string) => {
+      try {
+        JSON.parse(text);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const texts = Array.from({ length: 20_000 }, () => {
+      const text = `${pick(blanks)}${value(0)}${pick(blanks)}`;
+      return random() < 0.5 ? text : mutate(mutate(text));
+    });
+    // A stack that grows past its first chunk, falls back into it and grows into the kept chunk again.
+    texts.push(`${"[".repeat(40)}${"]".repeat(30)},${"[".repeat(30)}${"]".repeat(40)}`, `${"[".repeat(40)}${"]".repeat(30)},${"[".repeat(30)}${"]".repeat(39)}`);
+    texts.push("[".repeat(200_000) + "]".repeat(200_000), "[".repeat(200_000) + "]".repeat(199_999), `["${"x".repeat(100_000)}"]`, "", " ", "1", "[01]", "[1.]", "[1.e5]", "[-]", String.raw`["\u00"]`, String.raw`["\x"]`, "\ufeff[]", "[]\u00a0", `[${"\u0001"}]`, `["${"\u0001"}"]`);
+    const disagreements = texts.filter((text) => urlCredentialsTestOnly.isJsonText(text) !== accepted(text));
+    expect(disagreements).toEqual([]);
+    expect(texts.filter((text) => accepted(text)).length).toBeGreaterThan(5_000);
+  });
+
+  it("keeps the units a reading keeps as stretches, joined where they meet", () => {
+    // Codex review round 48 on PR #1848: one byte per unit took four document-sized masks for a 64 MiB
+    // document of one credential.
+    const { keptUnits, keepsAll } = urlCredentialsTestOnly;
+    expect(keptUnits({ text: "abc" }, 3)).toEqual([0, 3]);
+    expect(keptUnits({ text: "" }, 0)).toEqual([]);
+    expect(keptUnits({ text: "a[redacted]", runs: [1, 0, 10, -1] }, 3)).toEqual([0, 1]);
+    expect(keptUnits({ text: "abc", runs: [1, 0, 1, 1, 1, 2] }, 3)).toEqual([0, 3]);
+    expect(keepsAll([0, 3], [0, 1, 2, 3])).toBe(true);
+    expect(keepsAll([0, 2], [])).toBe(true);
+    // A gap, a wider stretch that ends too early or starts too late, and a stretch past every wider one.
+    expect(keepsAll([0, 1, 2, 3], [0, 3])).toBe(false);
+    expect(keepsAll([0, 2], [1, 3])).toBe(false);
+    expect(keepsAll([1, 3], [0, 2])).toBe(false);
+    expect(keepsAll([0, 2], [3, 4])).toBe(false);
+  });
+
+  it("compares collected parts with a text without joining them", () => {
+    const parts = new urlCredentialsTestOnly.TextParts();
+    for (let index = 0; index < 1_500; index += 1) parts.push(String(index % 10));
+    const whole = Array.from({ length: 1_500 }, (_, index) => String(index % 10)).join("");
+    expect(parts.spells(whole)).toBe(true);
+    expect(parts.spells(whole.slice(1))).toBe(false);
+    // A unit that differs in the parts joined as they came, and one in the parts not yet joined.
+    expect(parts.spells(`x${whole.slice(1)}`)).toBe(false);
+    expect(parts.spells(`${whole.slice(0, -1)}x`)).toBe(false);
+  });
+
+  it("builds no copy of a long text in the admission that its settled passes already built", () => {
+    // Codex review round 48 on PR #1848: the admission's two readings rebuilt a 48 MiB text the untraced
+    // passes held, and a pass that changed nothing copied it again.
+    // Since round 52 documents are read only in a text under 65,536 units, so the text stays just under that.
+    const text = `${"x".repeat(60_000)} {"a":"@tail", "b":1} {"a":"@" {"pkg":"@org", "n":1}`;
+    const join = urlCredentialsTestOnly.TextParts.prototype.join;
+    let longJoins = 0;
+    const joins = vi.spyOn(urlCredentialsTestOnly.TextParts.prototype, "join").mockImplementation(function (this: InstanceType<typeof urlCredentialsTestOnly.TextParts>) {
+      const joined = join.call(this);
+      if (joined.length >= 60_000) longJoins += 1;
+      return joined;
+    });
+    try {
+      // As on the previous head; 2026.12.12 also removes the quote before @tail.
+      expect(redactUrlCredentialsInText(text)).toBe(`${"x".repeat(60_000)} {"a":"@tail", "b":1} {"a":[redacted]@" {"pkg":[redacted]@org", "n":1}`);
+    } finally {
+      joins.mockRestore();
+    }
+    // The word reading's one changed pass is the only long text joined.
+    expect(longJoins).toBe(1);
+  });
+
+  it("builds no value of a long text to decide that it is a document", () => {
+    // Codex review round 46 on PR #1848: a lead that ends inside a string, eight enclosing spans with a word after
+    // their document, a document read again once long words pushed its verdict out, and a carried invocation's
+    // structure exemption each built a million members, against 6 to 14 MiB on both releases.
+    const members = "{},".repeat(30_000);
+    const document = `["@", ${members}{}]`;
+    // Since round 52 a call reads documents only in a text under 65,536 units, so discovery and the structure
+    // exemption are driven just under it (CodeRabbit on PR #1848); the longer texts stay as controls.
+    const fewer = "{},".repeat(21_000);
+    const near = `["@", ${fewer}{}]`;
+    const parse = vi.spyOn(JSON, "parse");
+    const reads = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
+    try {
+      const led = `[${members} "a:b@c"]`;
+      expect(redactUrlCredentialsInText(led)).toBe(led.replace("a:b@c", "a:[redacted]@c"));
+      const enclosing = `${"[ ".repeat(8)}${near} note${" ]".repeat(8)}`;
+      expect(redactUrlCredentialsInText(enclosing)).toBe(enclosing);
+      expect(reads.mock.calls.some(([text]) => text === near)).toBe(true);
+      const words = `${document} ${Array.from({ length: 3 }, (_, index) => `["${index}${"f".repeat(65_536)}@"]`).join(" ")} ab:y@h`;
+      expect(redactUrlCredentialsInText(words)).toBe(words.replace("ab:y@h", "ab:[redacted]@h"));
+      const structure = `[ ${fewer}{}]`;
+      expect(runWithUrlCredentialInvocation(["abc:{},{},@x"], () => redactUrlCredentialsInText(structure))).toBe("[ [redacted]{}]");
+      expect(reads.mock.calls.some(([text]) => text === structure)).toBe(true);
+      expect(parse.mock.calls.filter(([text]) => typeof text === "string" && text.length >= 60_000)).toEqual([]);
+    } finally {
+      parse.mockRestore();
+      reads.mockRestore();
+    }
+  });
+
+  it("reads a JSON string of millions of two-byte units without exhausting the regexp stack", () => {
+    // Codex review round 47 on PR #1848: a unicode class over a nine-million-unit two-byte run threw a
+    // RangeError where both releases returned the text.
+    const text = JSON.stringify([`${" ".repeat(9_000_000)}@\u754c`]);
+    expect(urlCredentialsTestOnly.isJsonText(text)).toBe(true);
+    expect(redactUrlCredentialsInToken(text)).toBe(text);
+    expect(redactUrlCredentialsInText(text)).toBe(text);
+  });
+
+  it("reads decoded words and long runs of a two-byte text without exhausting the regexp stack", () => {
+    // Codex review round 48 on PR #1848: a decoded escape made a nine-million-unit word two-byte, and a unicode
+    // pattern repeating a class threw a RangeError on it where both releases returned the text. On Node 24
+    // every such pattern throws on a long run of a two-byte text.
+    const run = 9_000_000;
+    const decoded = `[ "${"x".repeat(run)}\\u754c:abc@h log" ]`;
+    expect(redactUrlCredentialsInText(decoded)).toBe(`[ "${"x".repeat(run)}\\u754c:[redacted]@h log" ]`);
+    expect(redactUrlCredentialsInToken(decoded)).toBe(`[ "${"x".repeat(run)}\\u754c:[redacted]@h log" ]`);
+    const tabs = "\t".repeat(run);
+    expect(redactUrlCredentialsInText(`界 h${tabs}ttps://u:p@h/x`)).toBe(`界 h${tabs}ttps://[redacted]@h/x`);
+    expect(redactUrlCredentialsInText(`界 https:/${tabs}/u:p@h/x`)).toBe(`界 https:/${tabs}/u:[redacted]@h/x`);
+    expect(redactUrlCredentialsInText(`--a${"b".repeat(run)}=https://u:p@h/x 界`)).toBe(`--a${"b".repeat(run)}=https://[redacted]@h/x 界`);
+    expect(redactUrlCredentialsInText(`界 1:23.${"4".repeat(run)} a@b`)).toBe(`界 1:23.${"4".repeat(run)} a@b`);
+    expect(redactUrlCredentialsInText(`界 https:${"/".repeat(run)}u:p@h/x`)).toBe("界 https://[redacted]@h/x");
+  });
+
+  it("redacts beside a word of millions of two-byte units, as text, as a token and for an invocation", () => {
+    // pm-4hrpkf: 2026.12.12 also threw on such a word, in its word scan.
+    const word = `${"x".repeat(9_000_000)}界`;
+    expect(redactUrlCredentialsInText(`${word} https://u:p@h/x`)).toBe(`${word} https://[redacted]@h/x`);
+    expect(redactUrlCredentialsInToken(`${word} https://u:p@h/x`)).toBe(`${word} https://[redacted]@h/x`);
+    expect(runWithUrlCredentialInvocation(["https://u:secretpass@h/x"], () => redactUrlCredentialsInText(`${word} https://u:p@h/x secretpass`))).toBe(
+      `${word} https://[redacted]@h/x [redacted]`,
+    );
+  });
+
+  it("matches without the unicode flag exactly what its unicode patterns matched", () => {
+    // Codex review round 48 on PR #1848: the flag came off each pattern that repeats a class over a word or a
+    // text. A unicode case-insensitive pattern also folds long s and the Kelvin sign to ASCII letters, which
+    // the scheme pattern now names.
+    const scheme =
+      /(?<![A-Za-z0-9+.-])(?:h[\t\n\r]*t[\t\n\r]*t[\t\n\r]*p[\t\n\r]*s|h[\t\n\r]*t[\t\n\r]*t[\t\n\r]*p|w[\t\n\r]*s[\t\n\r]*s|w[\t\n\r]*s|f[\t\n\r]*t[\t\n\r]*p)[\t\n\r]*:/giu;
+    const found = (pattern: RegExp, text: string) => [...text.matchAll(pattern)].map((match) => `${match.index}:${match[0]}`).join("|");
+    const units = ["h", "t", "p", "s", "w", "f", "H", "S", "W", "k", "K", "ſ", "K", ":", "\t", "\n", " ", "a", "+", "-", "😀", "\ud83d", "\ude00", "界", " ", " ", "﻿"];
+    let seed = 48;
+    const next = (bound: number) => {
+      seed = (seed + 0x6d_2b_79_f5) >>> 0;
+      let mixed = Math.imul(seed ^ (seed >>> 15), seed | 1);
+      mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+      return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296) * bound);
+    };
+    const texts: string[] = [];
+    for (let index = 0; index < 20_000; index += 1) {
+      let text = "";
+      for (let left = 1 + next(16); left > 0; left -= 1) text += units[next(units.length)];
+      texts.push(text);
+    }
+    for (let code = 0; code < 0x1_00_00; code += 1) texts.push(`${String.fromCharCode(code)}http:`, `w${String.fromCharCode(code)}:`);
+    expect(texts.filter((text) => found(scheme, text) !== found(urlCredentialsTestOnly.specialSchemeColon, text))).toEqual([]);
+    expect(texts.filter((text) => found(/\S+/gu, text) !== found(urlCredentialsTestOnly.wordRun, text))).toEqual([]);
+    expect(texts.filter((text) => found(scheme, text) !== "").length).toBeGreaterThan(1_000);
+  });
+
+  it("keeps verdicts within both bounds once the readings that held them are done", async () => {
+    // Codex review round 48 on PR #1848: a verdict set while its text was read stayed past both bounds once
+    // the reading ended, and the children of a long document accumulated 52 million units. Since round 52 a
+    // redaction reads no spaced document in a text this long, and reads one past 65,536 units only where its
+    // passes lengthened it, so the reading is asked for directly.
+    const children = Array.from({ length: 80 }, (_, index) => `["${"x".repeat(65_536)}@${String(index).padStart(6, "0")}"]`);
+    const text = `[ ${children.join(", ")} ]`;
+    await Promise.resolve();
+    const read = urlCredentialsTestOnly.jsonSyntax.accepts;
+    let mostKept = 0;
+    let mostEntries = 0;
+    const accepts = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts").mockImplementation((candidate) => {
+      mostKept = Math.max(mostKept, urlCredentialsTestOnly.keptVerdictUnits());
+      mostEntries = Math.max(mostEntries, urlCredentialsTestOnly.unreadVerdicts());
+      return read(candidate);
+    });
+    try {
+      expect(urlCredentialsTestOnly.chooseSpacedReading(text).reading.text).toBe(text);
+      expect(mostKept).toBeGreaterThan(0);
+      expect(mostKept).toBeLessThanOrEqual(4 * 1024 * 1024);
+      // The unit bound alone would keep about 63 of these children; the entry bound keeps 32 (CodeRabbit on PR
+      // #1848).
+      expect(mostEntries).toBeGreaterThan(1);
+      expect(mostEntries).toBeLessThanOrEqual(32);
+      await Promise.resolve();
+      expect(urlCredentialsTestOnly.keptVerdictUnits()).toBe(0);
+      expect(redactUrlCredentialsInText(text)).toBe(text);
+    } finally {
+      accepts.mockRestore();
+    }
+  });
+
+  it("keeps a bounded number of units of the versions a settle pass leaves behind", () => {
+    // Codex review round 47 on PR #1848: each settle pass of a long document left a version in the verdict
+    // memo, and fourteen versions of a 12 MiB document stayed reachable until the turn ended.
+    const text = `[${'"ssh://u:a b%40h/x",'.repeat(64)}"${"x".repeat(2 ** 21)}"]`;
+    const read = urlCredentialsTestOnly.jsonSyntax.accepts;
+    let mostKept = 0;
+    const accepts = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts").mockImplementation((candidate) => {
+      mostKept = Math.max(mostKept, urlCredentialsTestOnly.keptVerdictUnits());
+      return read(candidate);
+    });
+    try {
+      // 2026.12.12 reaches the same text when called again on its own output until it settles.
+      expect(redactUrlCredentialsInText(text)).toBe(`[${'"ssh://[redacted]%40h/x",'.repeat(2)}"${"x".repeat(2 ** 21)}"]`);
+    } finally {
+      accepts.mockRestore();
+    }
+    expect(mostKept).toBeGreaterThan(0);
+    expect(mostKept).toBeLessThanOrEqual(4 * 1024 * 1024);
+    // Nothing is kept once the redaction returns (CodeRabbit on PR #1848).
+    expect(urlCredentialsTestOnly.keptVerdictUnits()).toBe(0);
+  });
+
+  it("removes nothing, and rebuilds nothing, where the exemptions uncover every matched unit", () => {
+    // Codex review round 47 on PR #1848: a mask with no unit covered still rebuilt three million unchanged
+    // units one by one.
+    const text = `[ "${"[redacted]".repeat(1_000)}"]`;
+    expect(urlCredentialsTestOnly.currentFragmentCover(text)).toBeUndefined();
+    runWithUrlCredentialInvocation(["https://u:[redacted]@example.invalid"], () => {
+      expect(urlCredentialsTestOnly.currentFragmentCover(text)).toBeUndefined();
+      expect(urlCredentialsTestOnly.removeCurrentFragments(text)).toBe(text);
+      expect(redactUrlCredentialsInText(text)).toBe(text);
+    });
+  });
+
+  it("parses neither a whole text with prose after its document nor a spaced document with no mark", async () => {
+    // Codex review round 44 on PR #1848: the whole text was parsed, building every member, though prose after
+    // the document meant it could be no value; and a mark elsewhere in the text had a mark-free document
+    // parsed, which no reading can change.
+    // Since round 52 documents are read only in a text under 65,536 units, so each text stays just under that.
+    const members = "{},".repeat(20_000);
+    const prose = `{"pkg":"@org/pkg","items": [${members}{}]} rejected`;
+    const unmarked = `@bob [ ${members}{}]`;
+    await Promise.resolve();
+    const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
+    try {
+      // Below 65,536 units no verdict is kept, so a reading may parse the document again; which texts are parsed
+      // is what counts.
+      const longParses = () => [...new Set(parse.mock.calls.filter(([read]) => typeof read === "string" && read.length >= 60_000).map(([read]) => (read as string).length))];
+      expect(redactUrlCredentialsInText(prose)).toBe(prose);
+      expect(longParses()).toEqual([prose.length - " rejected".length]);
+      parse.mockClear();
+      expect(redactUrlCredentialsInText(unmarked)).toBe(unmarked);
+      expect(longParses()).toEqual([]);
+      // Nor is a whole text whose first bracket closes before its end, another document after it (Codex review
+      // round 45 on PR #1848): only the document is parsed.
+      const suffixed = `["@org/pkg", ${members}{}] []`;
+      parse.mockClear();
+      expect(redactUrlCredentialsInText(suffixed)).toBe(suffixed);
+      expect(longParses()).toEqual([suffixed.length - " []".length]);
+      // The whole text is still read as one document where only blanks follow its closing bracket.
+      const trailingBlanks = `{"pkg":"@org/pkg","items": [${members}{}]} \n`;
+      parse.mockClear();
+      expect(redactUrlCredentialsInText(trailingBlanks)).toBe(trailingBlanks);
+      expect(longParses()).toEqual([trailingBlanks.length]);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("builds a string reading only once it is chosen, judged by the units it keeps", () => {
+    // Codex review round 44 on PR #1848: each losing string reading was built whole beside the word reading. A
+    // string reading is now judged by its kept units alone, and built where it keeps the most.
+    const document = String.raw`{"\\C:/My Files/@pkg@": ["@teama:", {":":"@\"abc:def@x y%40"}]}`;
+    const chosen = urlCredentialsTestOnly.chooseSpacedReading(document);
+    expect(chosen.admitted).toBe(true);
+    expect(chosen.reading.text).toBe(String.raw`{"\\C:/My Files/@pkg@": ["@teama:", {":":"@\"abc:[redacted]@x y%40"}]}`);
+    expect(redactUrlCredentialsInToken(document)).toBe(String.raw`{"\\C:/My Files/@pkg@": ["@teama:", {":":"@\"abc:[redacted]%40"}]}`);
+    expect(redactUrlCredentialsInText(document)).toBe(chosen.reading.text);
+  });
+
+  it("collects the words of a long changed stretch in folded parts, traced or not", () => {
+    // Codex review round 43 on PR #1848: hundreds of thousands of short parts held to the end doubled the peak.
+    expect(redactUrlCredentialsInText("ab:y@h ".repeat(600))).toBe("ab:[redacted]@h ".repeat(600));
+    const document = JSON.stringify(["ab:y@h ".repeat(600)]);
+    const chosen = urlCredentialsTestOnly.chooseSpacedReading(document);
+    expect(chosen).toMatchObject({ admitted: false });
+    expect(chosen.reading.text).toBe(JSON.stringify(["ab:[redacted]@h ".repeat(600)]));
+    expect(redactUrlCredentialsInText(document)).toBe(chosen.reading.text);
+  });
+
+  it("skips the whole-text admission where the settled text is the word reading's own", () => {
+    // A later pass read the document as words and left it as the word reading leaves it (Codex review round 43
+    // on PR #1848); both releases give the same text.
+    const text = `{"x":"@a" {"k":"@usr", "other":1} ${"ab:y@h ".repeat(3)}`;
+    expect(redactUrlCredentialsInText(text)).toBe(
+      `{"x":[redacted]@a" {"k":[redacted]@usr", "other":1} ${"ab:[redacted]@h ".repeat(3)}`,
+    );
+  });
+
+  it("parses a long spaced document once per redaction and keeps a long string's unchanged words together", async () => {
+    // Codex review round 42 on PR #1848: each reading parsed the document again, and one mark made every word of
+    // a long string a part of its own. The verdict is kept for one redaction only (CodeRabbit asked for the parses
+    // to be counted, so dropping the cache fails here, and later for no kept text to outlive its redaction).
+    // Since round 52 a spaced text this long is read word by word, as both releases read it, and is not parsed;
+    // the same document as one token is parsed once per redaction.
+    const members = `{"pkg":"@org/pkg", "items":[${"{},".repeat(30_000)}{}]}`;
+    expect(members.length).toBeGreaterThan(65_536);
+    const token = members.replace(", ", ",");
+    const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
+    try {
+      const parsesOf = (read: string) => parse.mock.calls.filter(([text]) => text === read).length;
+      expect(redactUrlCredentialsInText(members)).toBe(members.replace('{"pkg":"@org/pkg"', '{"pkg":[redacted]@org/pkg"'));
+      expect(parsesOf(members)).toBe(0);
+      expect(redactUrlCredentialsInText(token)).toBe(token);
+      expect(parsesOf(token)).toBe(1);
+      expect(urlCredentialsTestOnly.keptVerdictUnits()).toBe(0);
+      expect(redactUrlCredentialsInText(token)).toBe(token);
+      expect(parsesOf(token)).toBe(2);
+      await Promise.resolve();
+      expect(redactUrlCredentialsInText(token)).toBe(token);
+      expect(parsesOf(token)).toBe(3);
+    } finally {
+      parse.mockRestore();
+    }
+    const words = JSON.stringify({ pkg: "@org/pkg", m: `${"a ".repeat(2_000)}@org/pkg` });
+    expect(redactUrlCredentialsInText(words)).toBe(words);
+    const credentials = `{"pkg":"@org/pkg", "note":1} ${"abc:def@x ".repeat(50)}`;
+    expect(redactUrlCredentialsInText(credentials)).toBe(`{"pkg":"@org/pkg", "note":1} ${"abc:[redacted]@x ".repeat(50)}`);
+  });
+
+  it("recovers a wholly exempted match when escape widening adds as many units as the exemption cleared", () => {
+    // CodeRabbit on PR #1848: the recovery scan was skipped when the covered count was unchanged, and widening the
+    // three partly covered escapes adds the six units the exemption cleared from the punctuation-only match.
+    const text = String.raw`{"a":[[[]]],"b":"\u0040zz\u0040zz\u0040zz"}`;
+    runWithUrlCredentialInvocation(["https://u:[[[]]]@h/x", "https://v:0040zz@h/x"], () => {
+      expect(urlCredentialsTestOnly.removeCurrentFragments(text)).toBe('{"a":[redacted],"b":"[redacted]"}');
+    });
+    // Outside an invocation nothing is registered, so the pass changes nothing.
+    expect(urlCredentialsTestOnly.removeCurrentFragments(text)).toBe(text);
+    // A span inside a document already found is not asked about again, and the document keeps its structure.
+    runWithUrlCredentialInvocation(["https://u:secret12@h/x"], () => {
+      expect(redactUrlCredentialsInText('x {"a":[1,2],"s":"secret12"}')).toBe('x {"a":[1,2],"s":"[redacted]"}');
+    });
+  });
+
   it("stays linear over many strings and falls back when a document cannot be parsed", () => {
     const many = `[${Array.from({ length: 20_000 }, (_unused, index) => `"n${index} @scope/pkg ${String.raw`\n`} https://u:fake@h"`).join(",")}]`;
     const started = performance.now();
@@ -1324,5 +1926,695 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     const deep = `${"[".repeat(200_000)}"a:fake@c"${"]".repeat(200_000)}`;
     expect(redactUrlCredentialsInToken(deep)).not.toContain("fake");
     expect(performance.now() - started).toBeLessThan(3_000);
+  });
+
+  it("lowers, copies and cuts out no text it cannot change (Codex review round 49 on PR #1848)", () => {
+    // An invocation that registered nothing to match lowered a long document twice, a replacement that changed
+    // nothing joined a copy, and every one-unit segment between half a million slash pairs was cut out of the
+    // text and read for an at sign. Each output is the previous head's and 2026.12.12's. Since round 52 a document
+    // is read only in a text under 65,536 units, so each text stays just under that.
+    const lower = String.prototype.toLowerCase;
+    const join = urlCredentialsTestOnly.TextParts.prototype.join;
+    const lastIndexOf = String.prototype.lastIndexOf;
+    let longLowered = 0;
+    let longJoins = 0;
+    let atSearches = 0;
+    const lowers = vi.spyOn(String.prototype, "toLowerCase").mockImplementation(function (this: string) {
+      if (this.length >= 64_000) longLowered += 1;
+      return lower.call(this);
+    });
+    const joins = vi.spyOn(urlCredentialsTestOnly.TextParts.prototype, "join").mockImplementation(function (this: InstanceType<typeof urlCredentialsTestOnly.TextParts>) {
+      const joined = join.call(this);
+      if (joined.length >= 64_000) longJoins += 1;
+      return joined;
+    });
+    const searches = vi.spyOn(String.prototype, "lastIndexOf").mockImplementation(function (this: string, search: string, position?: number) {
+      if (search === "@") atSearches += 1;
+      return lastIndexOf.call(this, search, position);
+    });
+    const document = `{"p":"${"a".repeat(64_000)}@x", "q":"note:V@x"}`;
+    const slashes = `["ab:y@h", "${"//a".repeat(20_000)}@x"]`;
+    try {
+      expect(runWithUrlCredentialInvocation(["a:b@c"], () => redactUrlCredentialsInText(document))).toBe(
+        `{"p":"${"a".repeat(64_000)}@x", "q":"note:[redacted]@x"}`,
+      );
+      expect(redactUrlCredentialsInText(slashes)).toBe(`["ab:[redacted]@h", "${"//a".repeat(20_000)}@x"]`);
+    } finally {
+      lowers.mockRestore();
+      joins.mockRestore();
+      searches.mockRestore();
+    }
+    expect(longLowered).toBe(0);
+    // Only the replacement that changes the document joins it. The invocation registered nothing, so since
+    // round 50 the text is read as an uncarried one; the carried rounds joined three.
+    expect(longJoins).toBe(1);
+    // Only segments that hold an at sign are read for one; the previous head read 480,024.
+    expect(atSearches).toBeLessThan(100);
+    // The two scans' starts merge in order, a start both find kept once; where no backslash opens one, both
+    // lists of starts are one array.
+    const { all, slashOpened } = urlCredentialsTestOnly.authorityStarts("//a//b https:d ws://e", false);
+    expect(all).toStrictEqual([2, 5, 13, 20]);
+    expect(slashOpened).toBe(all);
+    const mixed = urlCredentialsTestOnly.authorityStarts("//a\\\\b", false);
+    expect([mixed.all, mixed.slashOpened]).toStrictEqual([[2, 5], [2]]);
+  });
+
+  it("builds no reading that cannot be chosen, copies no first word to lead it, and keeps no start no reading opens (Codex review round 50 on PR #1848)", () => {
+    // A token reading that already lost a unit the word reading keeps was joined only to be rejected; a carried
+    // invocation that registered nothing was admitted a second time; a string's first word was copied behind its
+    // lead; and every one of 1.6 million schemes was kept as a start, three times over. Each output is
+    // d8542c156's. Since round 52 a document is read only in a text under 65,536 units, so each text stays just
+    // under that.
+    const join = urlCredentialsTestOnly.TextParts.prototype.join;
+    let longJoins = 0;
+    const joins = vi.spyOn(urlCredentialsTestOnly.TextParts.prototype, "join").mockImplementation(function (this: InstanceType<typeof urlCredentialsTestOnly.TextParts>) {
+      const joined = join.call(this);
+      if (joined.length >= 64_000) longJoins += 1;
+      return joined;
+    });
+    const long = "x".repeat(64_000);
+    try {
+      expect(redactUrlCredentialsInText(`{"s":"ref:y@x z@b", "p":"${long}@x"}`)).toBe(`{"s":"ref:[redacted]@x z@b", "p":"${long}@x"}`);
+      // Only the chosen string reading is built, once in each pass that reads the document.
+      expect(longJoins).toBe(2);
+      longJoins = 0;
+      expect(runWithUrlCredentialInvocation(["a:b@c"], () => redactUrlCredentialsInText(`{"q":"note:V@x", "p":"C:/${long}@x"}`))).toBe(
+        `{"q":"note:[redacted]@x", "p":"C:/${long}@x"}`,
+      );
+      expect(longJoins).toBe(1);
+    } finally {
+      joins.mockRestore();
+    }
+    // A string's first word is read with its lead, as one text; any later word alone.
+    const document = '{"a":"b@c d@e", "f":"g@h", "i":"no at"}';
+    const reads: Array<[string, number, string | undefined]> = [];
+    urlCredentialsTestOnly.documentStringsKept(document, (word, offset, ledWord) => {
+      reads.push([word, offset, ledWord]);
+      return { text: word };
+    });
+    expect(reads).toStrictEqual([
+      ["b@c", 0, '":"b@c'],
+      ["d@e", 4, undefined],
+      ["g@h", 0, '":"g@h'],
+    ]);
+    // A start inside the segment the last kept start opens under every reading is not kept.
+    expect(urlCredentialsTestOnly.authorityStarts(`${"ws:".repeat(4)}@x`, false)).toStrictEqual({ all: [3], slashOpened: [3] });
+    expect(redactUrlCredentialsInText(`[ "${"ws:".repeat(4)}@x"]`)).toBe('[ "ws:[redacted]@x"]');
+    expect(urlCredentialsTestOnly.authorityStarts("ws:a/ws:b?ws:c ws:d\\\\e", false)).toStrictEqual({ all: [3, 8, 13, 18, 21], slashOpened: [3, 8, 13, 18] });
+    // That holds only while the units any reading ends an authority at are exactly those every ending names.
+    const { anyAuthorityEnd, authorityEndings } = urlCredentialsTestOnly;
+    const disagreements: number[] = [];
+    for (let unit = 0; unit <= 0xff_ff; unit += 1) {
+      const character = String.fromCharCode(unit);
+      const ends = authorityEndings.some((ending) => {
+        ending.lastIndex = 0;
+        return ending.test(character);
+      });
+      anyAuthorityEnd.lastIndex = 0;
+      if (anyAuthorityEnd.test(character) !== ends) disagreements.push(unit);
+    }
+    expect(disagreements).toStrictEqual([]);
+  });
+
+  it("folds no long part, joins one flat text, lowers no text without a cased unit, and ends a carried round that removed nothing (Codex review round 51 on PR #1848)", () => {
+    // A long stretch among a thousand short parts was copied by the fold and again by the join, even where the
+    // pass then proved unchanged; a fragment absent from a long document still had it lowered, read at every
+    // offset and admitted again. Each output is 16cf5a832's. Since round 52 a document is read only in a text under
+    // 65,536 units, so each text stays just under that.
+    const arrayJoin = Array.prototype.join;
+    const lower = String.prototype.toLowerCase;
+    let longJoins = 0;
+    let longLowered = 0;
+    const joins = vi.spyOn(Array.prototype, "join").mockImplementation(function (this: unknown[], separator?: string) {
+      const joined = arrayJoin.call(this, separator);
+      if (joined.length >= 60_000) longJoins += 1;
+      return joined;
+    });
+    const lowers = vi.spyOn(String.prototype, "toLowerCase").mockImplementation(function (this: string) {
+      if (this.length >= 60_000) longLowered += 1;
+      return lower.call(this);
+    });
+    const long = "x".repeat(60_000);
+    const counts: number[] = [];
+    let folded: string;
+    let absent: string;
+    try {
+      folded = redactUrlCredentialsInText(`["note:v@x", "C:/${long}@x"${',"a:b@h"'.repeat(512)}]`);
+      counts.push(longJoins);
+      longJoins = 0;
+      absent = runWithUrlCredentialInvocation(["a:abcdef@c"], () => redactUrlCredentialsInText(`{"q":"note:v@x", "p":"c:/${long}@x"}`));
+      counts.push(longJoins, longLowered);
+    } finally {
+      joins.mockRestore();
+      lowers.mockRestore();
+    }
+    expect(folded).toBe(`["note:[redacted]@x", "C:/${long}@x"${',"a:[redacted]@h"'.repeat(512)}]`);
+    expect(absent).toBe(`{"q":"note:[redacted]@x", "p":"c:/${long}@x"}`);
+    // Each text is joined once, as its result; 16cf5a832 joined them four and three times, and lowered twice.
+    expect(counts).toStrictEqual([1, 1, 0]);
+    // A registered fragment is still found in any case, and a long part is kept as it is.
+    expect(runWithUrlCredentialInvocation(["user:Secret1@h"], () => redactUrlCredentialsInText("echo SECRET1 and secret1"))).toBe("echo [redacted] and [redacted]");
+    const parts = new urlCredentialsTestOnly.TextParts();
+    parts.push("y".repeat(5_000));
+    for (let index = 0; index < 1_100; index += 1) parts.push("ab");
+    expect(parts.spells(`${"y".repeat(5_000)}${"ab".repeat(1_100)}`)).toBe(true);
+    expect(parts.join()).toBe(`${"y".repeat(5_000)}${"ab".repeat(1_100)}`);
+  });
+
+  it("reads no spaced document in a call on a text of 65,536 units or more (Codex review round 52 on PR #1848)", async () => {
+    // A document holding a long word cost 233 MiB of peak memory over the baseline, against 58 on both releases,
+    // and a small document before 30 MiB of changed words 1,890 against 718. A text that long is read word by
+    // word, as both releases read it; that can only remove more, and pm-az06nx owns what it removes. Each output
+    // is 2026.12.11's and 2026.12.12's.
+    await Promise.resolve();
+    const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
+    // A word of the text may still be read as a token; a read holding a blank is a spaced document.
+    const parsesOf = (prefix: string) => parse.mock.calls.filter(([read]) => typeof read === "string" && read.startsWith(prefix) && /\s/u.test(read)).length;
+    const word = "x".repeat(2 ** 17);
+    const p = "p".repeat(70_000);
+    // Codex review round 45's text: eight longer documents before a later one, which a discovery once parsed
+    // with its replacement nine times. No document of it is parsed now; the verdicts a discovery keeps are
+    // tested on the reading of one document, which a call reaches only through a document its passes lengthen.
+    const late = `{"msg":"abc:def@x", "items":[${"{},".repeat(22_000)}{}]}`;
+    const siblings = `${Array.from({ length: 8 }, (_, index) => `[${index}, "${"f".repeat(late.length + 100)}@"]`).join(" ")} ${late}`;
+    const outputs: string[] = [];
+    try {
+      outputs.push(redactUrlCredentialsInText(`{"p":"a:b@${word}", "n":"See https://example.org","files":"[Docs]/@pkg README logo@2x.png"}`));
+      outputs.push(redactUrlCredentialsInText(`{"n":"See https://e","p":"[D]/@pkg logo@2x"} ${"a:b@c ".repeat(20_000)}`));
+      // The call's own text decides: a carried round that shortens the text below the bound reads no document.
+      outputs.push(runWithUrlCredentialInvocation(["https://u:Secret123@h"], () => redactUrlCredentialsInText(`ab:${p}@h {"a": "x", "b": "u:p@h"}`)));
+      outputs.push(redactUrlCredentialsInText(siblings));
+      expect(parsesOf('{"p":"a:b@')).toBe(0);
+      expect(parsesOf('{"msg":"abc:def@x", "items"')).toBe(0);
+      expect(parsesOf('{"n":"See https://e","p"')).toBe(0);
+      expect(parsesOf('{"a": "x"')).toBe(0);
+    } finally {
+      parse.mockRestore();
+    }
+    expect(outputs).toStrictEqual([
+      `{"p":[redacted]@${word}", "n":"See https://[redacted]@pkg README logo@2x.png"}`,
+      `{"n":"See https://[redacted]@pkg logo@2x"} ${"a:[redacted]@c ".repeat(20_000)}`,
+      'ab:[redacted]@h {"a": "x", "b": "u:[redacted]@h"}',
+      siblings.replace('{"msg":"abc:def@x"', '{"msg":[redacted]@x"'),
+    ]);
+    // The bound sits at 65,536 units: one unit under it the document is read and its drive path kept whole.
+    const document = '{"env":"/bin:/lib","win":".;C:/My Files/@pkg","file":"icon@2x"} ';
+    const under = `${document}${"y".repeat(65_535 - document.length)}`;
+    expect(redactUrlCredentialsInText(under)).toBe(under);
+    expect(redactUrlCredentialsInText(`${under}y`)).toBe(`{"env":[redacted]@2x"} ${"y".repeat(65_536 - document.length)}`);
+  });
+});
+
+describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
+  // Spelled by concatenation so no tool or editor decodes the escape before the rule reads it.
+  const AT = `${"\\"}u0040`;
+  const carries = (argv: string[]) => runWithUrlCredentialInvocation(argv, () => invocationCarriesUrlCredentials());
+  const cliPath = String.raw`C:\work\node_modules\@unbrained\pm-cli\dist\cli.js`;
+
+  it.each([
+    ["the reported JSON-escaped at sign", JSON.stringify([cliPath]).replaceAll("@", AT)],
+    ["a percent-encoded at sign in a JSON document", JSON.stringify([cliPath]).replaceAll("@", "%40")],
+    ["a literal at sign in a JSON document", JSON.stringify([cliPath])],
+    ["a literal at sign", String.raw`C:\work\x@y`],
+    ["a percent-encoded at sign", String.raw`C:\work\x%40y`],
+    ["cmd's caret-encoded at sign", String.raw`C:\work\x%^40y`],
+    ["forward slashes", "C:/work/node_modules/@scope/pkg"],
+    ["an inline option value", String.raw`--file=C:\x\@y`],
+    ["a quoted path", String.raw`"C:\x\@y"`],
+    ["backslashes as a C string escapes them", String.raw`C:\\work\\@scope`],
+    ["an escaped run inside a JSON string", JSON.stringify([String.raw`C:\\token@host`])],
+    ["several drive paths", String.raw`C:\a\@b D:/c/@d`],
+    ["a drive root that ends the token", "node_modules\\@scope\\pkg,C:\\"],
+    ["a forward-slash drive root that ends the token", "@scope/pkg;D:/"],
+    ["an escaped drive root that ends a JSON string", JSON.stringify(["node_modules\\@scope\\pkg,C:\\\\"])],
+    ["a drive root that ends a drive path in a JSON string", JSON.stringify(["C:\\work\\@scope\\pkg;D:\\\\"])],
+  ])("leaves %s unchanged and registers nothing", (_case, token) => {
+    expect(redactUrlCredentialsInToken(token)).toBe(token);
+    expect(redactUrlCredentialsInText(token)).toBe(token);
+    expect(redactIdentityCredentials(token)).toBe(token);
+    expect(carries([token])).toBe(false);
+  });
+
+  it.each([
+    // A one-letter scheme with two slashes opens an authority, as any non-special scheme's does.
+    ["two slashes after a one-letter scheme", "c://user:pass@host", "c://[redacted]@host"],
+    ["a bare token after a one-letter scheme", "C://token@host", "C://[redacted]@host"],
+    // URL parsers drop a tab, so the slashes close up into an authority.
+    ["a tab between the slashes", "c:/\t/token@host", "c:/[redacted]@host"],
+    ["a tab before the letter", "x\tC:\\token@host", "x\tC:\\[redacted]@host"],
+    ["a slash then a backslash", "C:/\\token@host", "C:/\\[redacted]@host"],
+    ["a backslash then a slash", "C:\\/token@host", "C:\\/[redacted]@host"],
+    ["a longer scheme ending in the letter", "xC:\\a@b", "xC:\\[redacted]@b"],
+    ["a scheme with a digit before the letter", "1C:\\a@b", "1C:\\[redacted]@b"],
+    // Any other colon, or a pair of slashes, before the at sign: read from the first colon, as it always was.
+    ["a password colon inside the path", String.raw`C:\x:y@z`, String.raw`C:\[redacted]@z`],
+    ["a slashless special scheme after a drive path", String.raw`C:\x\https:token@h`, String.raw`C:\[redacted]@h`],
+    ["a credential URL after a drive path", String.raw`C:\work\https://u:p@h`, String.raw`C:\[redacted]@h`],
+    ["a credential URL after a drive path with an at sign", String.raw`C:\x\@y,https://u:p@h/x`, String.raw`C:\[redacted]@h/x`],
+    ["blanks between drive paths and a credential URL", String.raw`C:\x C:\y https://u:p@h`, String.raw`C:\[redacted]@h`],
+    ["a scheme-relative authority after a drive path", "C:/Temp///token@h/x", "C:/[redacted]@h/x"],
+    ["a scheme-relative authority after a tab-split pair of slashes", "C:\\x\\/\t/token@h", "C:\\[redacted]@h"],
+  ])("still removes the userinfo of %s", (_case, token, expected) => {
+    expect(redactUrlCredentialsInToken(token)).toBe(expected);
+    expect(redactUrlCredentialsInToken(expected)).toBe(expected);
+    expect(carries([token])).toBe(true);
+  });
+
+  it("reads a backslash as userinfo only behind slashes, so a UNC path in a JSON document survives", () => {
+    // Only a special parser opens an authority behind backslashes, and a backslash ends it there.
+    const unc = JSON.stringify([String.raw`\\server\share\node_modules\@scope\pkg`]);
+    expect(redactUrlCredentialsInToken(unc)).toBe(unc);
+    expect(carries([unc])).toBe(false);
+    for (const [token, expected] of [
+      [JSON.stringify([String.raw`\\token:pw@host/x`]), JSON.stringify([String.raw`\\[redacted]@host/x`])],
+      [JSON.stringify([String.raw`\\token@host`]), JSON.stringify([String.raw`\\[redacted]@host`])],
+      [JSON.stringify([String.raw`/\token@host`]), JSON.stringify([String.raw`/\[redacted]@host`])],
+      [JSON.stringify([String.raw`//\token@host`]), JSON.stringify(["//[redacted]@host"])],
+      [JSON.stringify([String.raw`git://a\b@host`]), JSON.stringify(["git://[redacted]@host"])],
+    ] as const) {
+      expect(redactUrlCredentialsInToken(token), token).toBe(expected);
+      expect(carries([token]), token).toBe(true);
+    }
+  });
+
+  it("keeps a drive path in argv from withholding the invocation's retries", () => {
+    expect(carries(["node", cliPath, "list", "--json"])).toBe(false);
+    expect(carries(["node", cliPath, "close", "pm-x", "--evidence", "https://u:fake@h"])).toBe(true);
+    const text = String.raw`node C:\work\node_modules\@unbrained\pm-cli\dist\cli.js list`;
+    expect(runWithUrlCredentialInvocation(["node", cliPath], () => redactUrlCredentialsInText(text))).toBe(text);
+  });
+
+  it("judges free text to a fixed point", () => {
+    // A join that ends inside a word holding a later URL's opening consumes that opening; the next pass reads it.
+    // 2026.12.11 left the second password visible after one call.
+    const chained = '"ssh://u:a b%40h/x","ssh://u:a b%40h/x"';
+    expect(redactUrlCredentialsInText(chained)).toBe('"ssh://[redacted]%40h/x"');
+    // A document holding a blank is one word, as an argument holding it is: each string is judged alone, so no
+    // join reads from one member's scheme to another member's at sign (Codex review round 13 on PR #1848).
+    const document = JSON.stringify({ k: "x\tssh://deploy two words", n: "@scope/pkg" });
+    expect(redactUrlCredentialsInText(document)).toBe(document);
+    const spacedSecret = JSON.stringify({ k: "x\tssh://deploy two words@host/x", n: "@scope/pkg" });
+    const once = redactUrlCredentialsInText(spacedSecret);
+    expect(once).not.toContain("deploy");
+    expect(redactUrlCredentialsInText(once)).toBe(once);
+    // A chain of overlapping joins settles in one call however long it is (Codex review on PR #1848).
+    for (const count of [16, 256]) {
+      for (const [unit, settled] of [['"ssh://u:a b%40h/x"', '"ssh://[redacted]%40h/x"'], ['"git://u:p q%^40h/x",', '"git://[redacted]%^40h/x",']] as const) {
+        const once = redactUrlCredentialsInText(Array(count).fill(unit).join(","));
+        expect(once, `${count} × ${unit}`).toBe(settled);
+        expect(redactUrlCredentialsInText(once)).toBe(once);
+      }
+    }
+  });
+
+  it("opens no spaced userinfo at a word's drive path, so a join never reaches another JSON member", () => {
+    // Codex review on PR #1848: skipping the drive let the search reach `bin:/` in the member before or after it.
+    const members = [
+      JSON.stringify({ linux: "/usr/bin:/bin", path: "C:/Program Files/node_modules/@scope/pkg", note: "two words" }),
+      JSON.stringify({ win: "C:/x", linux: "/bin:/usr/bin", note: "see @scope/pkg here" }),
+    ];
+    for (const text of [...members, Array(16).fill('"tag:/p=C:/x @dev"').join(",")]) expect(redactUrlCredentialsInText(text)).toBe(text);
+    for (const text of members) expect(carries([text])).toBe(false);
+  });
+
+  it("never registers white space alone, so a drive-prefixed note leaves the blanks of every message (Codex review on PR #1848)", () => {
+    // The span after `notes.txt:` holds only a blank after `reviewer:`; registered, it removed every space.
+    for (const argv of [[String.raw`C:\work\notes.txt: reviewer: @dev`], ["https://u: @h/x"]]) {
+      runWithUrlCredentialInvocation(argv, () => {
+        expect(redactUrlCredentialsInText("Item was not found")).toBe("Item was not found");
+      });
+    }
+  });
+
+  it("reads its own placeholder as a boundary no registered fragment matches into (Codex review on PR #1848)", () => {
+    runWithUrlCredentialInvocation(["Note: redacted by @team"], () => {
+      const once = redactUrlCredentialsInText("C:/work/redacted@scope/pkg");
+      expect(once).toBe("C:/work/[redacted]@scope/pkg");
+      expect(redactUrlCredentialsInText(once)).toBe(once);
+      // Text outside a placeholder is judged on its own.
+      const beside = redactUrlCredentialsInText("redacted [redacted]");
+      expect(beside).toBe("[redacted][redacted]");
+      expect(redactUrlCredentialsInText(beside)).toBe(beside);
+    });
+    // A match that an inserted placeholder completes is removed in the same call, so a second call changes nothing.
+    runWithUrlCredentialInvocation(["See: test[release] @dev"], () => {
+      const once = redactUrlCredentialsInText("C:/testrelease/logo@2x.png");
+      expect(once).toBe("C:/[redacted][redacted]/logo@2x.png");
+      expect(redactUrlCredentialsInText(once)).toBe(once);
+    });
+    // A secret that holds the placeholder's own spelling is still matched whole, so no part of it shows.
+    for (const password of ["ab[redacted]cd", "[redacted]tail", "head[redacted]"]) {
+      runWithUrlCredentialInvocation([`https://u:${password}@h`], () => {
+        const once = redactUrlCredentialsInText(`echo ${password}`);
+        expect(once.replaceAll("[redacted]", ""), password).toBe("echo ");
+        expect(redactUrlCredentialsInText(once)).toBe(once);
+      });
+    }
+  });
+
+  it("folds every sigma to one form, so removing a fragment never makes another match (Codex review on PR #1848)", () => {
+    runWithUrlCredentialInvocation(["Note: ΚΟΣΜΟΣ sample @dev"], () => {
+      const once = redactUrlCredentialsInText("C:/ΚΟΣΜΟΣSample@2x.png");
+      expect(redactUrlCredentialsInText(once)).toBe(once);
+      // Any case of the secret, final sigma included, still matches.
+      expect(redactUrlCredentialsInText("C:/κοσμος sample@2x.png")).not.toContain("sample");
+      expect(redactUrlCredentialsInText("C:/κοσμοσ sample@2x.png")).not.toContain("sample");
+    });
+    // Text whose lowercase form is longer (İ) takes the per-character path, which folds sigma the same way.
+    runWithUrlCredentialInvocation(["Note: ΚΌΣΜΟΣ İstanbul @dev"], () => {
+      const once = redactUrlCredentialsInText("κόσμος İstanbul");
+      expect(redactUrlCredentialsInText(once)).toBe(once);
+    });
+    runWithUrlCredentialInvocation(["https://u:abcde\u03C2@h/x"], () => {
+      expect(redactUrlCredentialsInText("\u0130 abcde\u03C2")).toBe("\u0130 [redacted]");
+    });
+  });
+
+  it("folds sigma a stretch at a time, and keeps no document's structure in a call that reads no spaced document (Codex review round 53 on PR #1848)", async () => {
+    // One replacement over four million sigmas held a part for every match (187 MiB against the releases' 33),
+    // and the structure exemption's bracket scan held every unmatched bracket of a long text (401 MiB against
+    // 209). Each output is 2026.12.11's and 2026.12.12's.
+    // A replacement per stretch still kept each result as a chain of its parts until the final join (round 54:
+    // 219 MiB against 33), so each stretch is split at final sigma and joined flat.
+    const replaceAll = String.prototype.replaceAll;
+    const split = String.prototype.split;
+    let longestReplaced = 0;
+    let sigmaReplacements = 0;
+    let longestSplit = 0;
+    const replaces = vi.spyOn(String.prototype, "replaceAll").mockImplementation(function (this: string, ...args: Parameters<string["replaceAll"]>) {
+      longestReplaced = Math.max(longestReplaced, this.length);
+      if (args[0] === "\u03C2") sigmaReplacements += 1;
+      return replaceAll.apply(this, args);
+    });
+    const splits = vi.spyOn(String.prototype, "split").mockImplementation(function (this: string, ...args: Parameters<string["split"]>) {
+      if (args[0] === "\u03C2") longestSplit = Math.max(longestSplit, this.length);
+      return (split as (...splitArgs: Parameters<string["split"]>) => string[]).apply(this, args);
+    });
+    const finalSigmas = `["a", "${"\u03C2 ".repeat(40_000)}"]`;
+    try {
+      expect(runWithUrlCredentialInvocation(["https://u:Sample@h"], () => redactUrlCredentialsInText(finalSigmas))).toBe(finalSigmas);
+    } finally {
+      replaces.mockRestore();
+      splits.mockRestore();
+    }
+    expect(longestReplaced).toBeLessThanOrEqual(4_096);
+    expect(sigmaReplacements).toBe(0);
+    expect(longestSplit).toBeGreaterThan(0);
+    expect(longestSplit).toBeLessThanOrEqual(4_096);
+    // A match that straddles two stretches still finds the secret in any sigma form.
+    runWithUrlCredentialInvocation(["https://u:\u03BA\u03BF\u03C3\u03BC\u03BF\u03C3x@h"], () => {
+      expect(redactUrlCredentialsInText(`${"y".repeat(4_093)} \u039A\u039F\u03A3\u039C\u039F\u03A3X`)).toBe(`${"y".repeat(4_093)} [redacted]`);
+    });
+    await Promise.resolve();
+    const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
+    try {
+      runWithUrlCredentialInvocation(["https://u:[[[[[[@h"], () => {
+        expect(redactUrlCredentialsInText(`["a", "b"] ${"[".repeat(65_525)}`)).toBe('["a", "b"] [redacted]');
+        expect(parse.mock.calls.filter(([read]) => read === '["a", "b"]')).toHaveLength(0);
+        // Below the bound the document's structure is still kept.
+        expect(redactUrlCredentialsInText(`["a", "b"] ${"[".repeat(20)}`)).toBe('["a", "b"] [redacted]');
+        expect(parse.mock.calls.filter(([read]) => read === '["a", "b"]').length).toBeGreaterThan(0);
+      });
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("keeps the blanks between a document's members with its quotes and punctuation (Codex review round 54 on PR #1848)", () => {
+    // A blank between two members left covered became a placeholder outside any string, and the document no
+    // longer parsed; both releases removed the members whole.
+    const cases: Array<[string, string, string]> = [
+      ['https://u:a", "b@h', '["a", "b"]', '["[redacted]", "[redacted]"]'],
+      ['https://u:a", "m": "b@h', '{"k": "a", "m": "b"}', '{"k": "[redacted]", "[redacted]": "[redacted]"}'],
+      ['https://u:a" , "b@h', '["a" , "b"]', '["[redacted]" , "[redacted]"]'],
+    ];
+    for (const [argument, text, expected] of cases) {
+      const redacted = runWithUrlCredentialInvocation([argument], () => redactUrlCredentialsInText(text));
+      expect(redacted).toBe(expected);
+      expect(() => JSON.parse(redacted) as unknown).not.toThrow();
+    }
+  });
+
+  it("keeps a document's structure only where the document it leaves still parses (Codex review round 55 on PR #1848)", () => {
+    // Keeping the blanks and quotes around a member that a match crossed split one removal into several: a key
+    // left with no value, or a placeholder outside a string. Both releases removed each run whole.
+    const cases: Array<[string, string, string]> = [
+      ['https://u:x",\n  "b": "y@h', JSON.stringify({ a: "x", b: "y" }, null, 2), '{\n  "a": "[redacted]"\n}'],
+      ['https://u:a", 1, "b@h', '["a", 1, "b"]', '["[redacted]"]'],
+      ['https://u:a", true, "b@h', '{"k": ["a", true, "b"], "z": "public"}', '{"k": ["[redacted]"], "z": "public"}'],
+    ];
+    for (const [argument, text, expected] of cases) {
+      const redacted = runWithUrlCredentialInvocation([argument], () => redactUrlCredentialsInText(text));
+      expect(redacted).toBe(expected);
+      expect(() => JSON.parse(redacted) as unknown).not.toThrow();
+    }
+    // Where the structure keeps the document whole, it is still kept.
+    expect(runWithUrlCredentialInvocation(['https://u:a", "b@h'], () => redactUrlCredentialsInText('["a", "b"]'))).toBe('["[redacted]", "[redacted]"]');
+  });
+
+  it("lowers each stretch of a sigma-bearing text without parting a surrogate pair (Codex review round 55 on PR #1848)", () => {
+    // Lowering the whole text before folding kept that copy beside the stretches and their join: alternating
+    // sigma forms cost 428 MiB against the releases' 194. A stretch lowered alone must not part a pair, or a
+    // capital Deseret letter across the edge stays capital and its echo survives the match.
+    const toLowerCase = String.prototype.toLowerCase;
+    let longestLowered = 0;
+    const lowers = vi.spyOn(String.prototype, "toLowerCase").mockImplementation(function (this: string) {
+      longestLowered = Math.max(longestLowered, this.length);
+      return toLowerCase.call(this);
+    });
+    const echo = "\u{10400}\u{10401}\u{10402}\u{10403}";
+    const text = `\u03C2${"x".repeat(4_094)}${echo} end`;
+    let redacted: string;
+    try {
+      redacted = runWithUrlCredentialInvocation([`https://u:${echo.toLowerCase()}@h`], () => redactUrlCredentialsInText(text));
+    } finally {
+      lowers.mockRestore();
+    }
+    expect(text.charCodeAt(4_095)).toBe(0xd801);
+    expect(redacted).toBe(`\u03C2${"x".repeat(4_094)}${URL_CREDENTIAL_PLACEHOLDER} end`);
+    expect(longestLowered).toBeLessThanOrEqual(4_096);
+  });
+
+  it("never ends a removed run inside a surrogate pair (Codex review on PR #1848)", () => {
+    // The registered secret and the text share an emoji's high surrogate only.
+    runWithUrlCredentialInvocation(["Example: alpha😀 from @scope/pkg"], () => {
+      const redacted = redactUrlCredentialsInText("score.alpha😃 is required");
+      expect(redacted).toBe("score.[redacted] is required");
+      expect(redacted.isWellFormed()).toBe(true);
+    });
+  });
+
+  it("registers what it always did for a drive path that holds another colon (Codex review on PR #1848)", () => {
+    // The span starts at the drive colon as before, so the secret is `10:5 `, never the bare `5 ` after it.
+    runWithUrlCredentialInvocation([String.raw`C:\src\app.ts:10:5 @dev`], () => {
+      expect(redactUrlCredentialsInText("Found 5 files.")).toBe("Found 5 files.");
+    });
+    // Inside a JSON string, a drive separator opens an authority reading as before unless the string is a drive path.
+    runWithUrlCredentialInvocation([JSON.stringify([String.raw`C:\\report.txt: HTTP: 5 @ 10:00`])], () => {
+      expect(redactUrlCredentialsInText("Found 5 files.")).toBe("Found 5 files.");
+    });
+  });
+
+  it("settles fragment removal and the URL rule together, so a second call changes nothing (Codex review on PR #1848)", () => {
+    const settled = (argv: string[], text: string) =>
+      runWithUrlCredentialInvocation(argv, () => {
+        const once = redactUrlCredentialsInText(text);
+        expect(redactUrlCredentialsInText(once), text).toBe(once);
+        return once;
+      });
+    // A placeholder the URL rule inserts completes a fragment beside it.
+    expect(settled(["Note: paths: file=C and D:/[redacted] @dev"], "file=C:/work/@scope")).not.toContain("file");
+  });
+
+  it("bounds a chain of placeholder-completed matches, so a call stays linear and a later call only removes more (CodeRabbit and Greptile on PR #1848)", () => {
+    runWithUrlCredentialInvocation(["See: -[redaction] banner @dev"], () => {
+      const once = redactUrlCredentialsInText(`C:/${"-".repeat(20000)}banner@2x.png`);
+      // Each round takes one more hyphen; the rounds are bounded, so nearly all of them stay.
+      expect(once).not.toContain("banner");
+      expect(once.match(/-/gu)!.length).toBeGreaterThan(19900);
+      const twice = redactUrlCredentialsInText(once);
+      expect(twice).not.toContain("banner");
+      expect(twice.match(/-/gu)!.length).toBeLessThanOrEqual(once.match(/-/gu)!.length);
+    });
+  });
+
+  it("keeps a JSON document's quotes and escapes, so a match never joins its members (Codex review round 10 on PR #1848)", () => {
+    runWithUrlCredentialInvocation(['Note: path: "C:/work" @dev'], () => {
+      const once = redactUrlCredentialsInText('{"p":"C:/work/@a","file":"docs/setup.md","pkg":"@b"}');
+      expect(JSON.parse(once)).toMatchObject({ file: "docs/setup.md", pkg: "@b" });
+      expect(once).not.toContain("C:/work");
+      expect(redactUrlCredentialsInText(once)).toBe(once);
+    });
+    // A comma or other punctuation outside its strings is kept too (Codex review round 11).
+    runWithUrlCredentialInvocation(['Compare: "C:/work/@a", @dev'], () => {
+      const once = redactUrlCredentialsInText('{"p":"C:/work/@a","file":"README","pkg":"@b"}');
+      expect(JSON.parse(once)).toMatchObject({ file: "README", pkg: "@b" });
+    });
+    // A document inside prose keeps its structure too: the span a JSON reader accepts is found by its brackets,
+    // past brackets and escapes inside its strings, and an inner span of a kept document is not asked again.
+    runWithUrlCredentialInvocation(['Compare: "C:/work/@a", @dev'], () => {
+      for (const document of [
+        '{"p":"C:/work/@a","file":"README","pkg":"@b"}',
+        '{"x":"a]}\\n","p":"C:/work/@a","file":"README","pkg":"@b"}',
+        '{"n":{"p":"C:/work/@a"},"file":"README","pkg":"@b","c":"\\u0001"}',
+      ]) {
+        const once = redactUrlCredentialsInText(`} Error: ${document} rejected`);
+        const kept = once.slice(once.indexOf("{"), once.lastIndexOf("}") + 1);
+        expect(JSON.parse(kept)).toMatchObject({ file: "README", pkg: "@b" });
+        expect(once).not.toContain("C:/work");
+      }
+      // Past a fixed number of spans a JSON reader rejects, no more are asked about, so the cost stays linear.
+      const crowded = redactUrlCredentialsInText(`${"[x] ".repeat(20)}"C:/work/@a", @dev`);
+      expect(crowded.startsWith("[x] ".repeat(20))).toBe(true);
+      expect(crowded).not.toContain("C:/work");
+    });
+    // Only quotes and punctuation are kept: a number or literal of a document that repeats a secret is removed.
+    runWithUrlCredentialInvocation(["https://u:12345678@localhost/x"], () => {
+      expect(redactUrlCredentialsInText('{"n":12345678,"file":"README"}')).toBe('{"n":[redacted],"file":"README"}');
+      expect(redactUrlCredentialsInText("Error: [12345678] rejected")).toBe("Error: [[redacted]] rejected");
+    });
+    // A match made only of a document's quotes and punctuation is removed whole, as 2026.12.12 removed it, so a
+    // secret spelled in them never survives (Greptile and CodeRabbit on PR #1848).
+    runWithUrlCredentialInvocation(["https://u:[[[]]]@host/x"], () => {
+      expect(redactUrlCredentialsInText("echo [[[]]]")).toBe("echo [redacted]");
+    });
+    runWithUrlCredentialInvocation(['https://u:["",[]]@h'], () => {
+      expect(redactUrlCredentialsInText('echo ["",[]]')).toBe("echo [redacted]");
+    });
+    runWithUrlCredentialInvocation(["https://u:[[[]]]x@host/x"], () => {
+      expect(redactUrlCredentialsInText('echo {"a":[[[]]]}')).toBe('echo {"a":[redacted]}');
+    });
+    // A placeholder inside such a match is never replaced, and the rest of the match still is (Codex review round 32).
+    runWithUrlCredentialInvocation(['https://u:["","[redacted]",""]@h'], () => {
+      const once = redactUrlCredentialsInText('echo ["","[redacted]",""]');
+      expect(once).not.toContain('["","');
+      expect(once).not.toContain('",""]');
+      expect(redactUrlCredentialsInText(once)).toBe(once);
+    });
+    // A document holding a blank is one word for the token rule, as an argument holding it is, so a kept spaced
+    // drive path does not split it into a part that reads as one conservative token (Codex review round 13).
+    const spaced = '{"linux":"/bin:/usr/bin","pkg":"@org/pkg","win":".;C:/Program Files/@scope/pkg"}';
+    for (const text of [spaced, `Error: ${spaced} rejected`]) {
+      expect(redactUrlCredentialsInText(text)).toBe(text);
+    }
+    expect(redactUrlCredentialsInText('{"note":"see https://u:pass@h.example x"} done')).toBe('{"note":"see https://[redacted]@h.example x"} done');
+    // Each string is free text on its own: a clock's colon never pairs with a later at sign, a document after an
+    // inline option's = is read the same way, and spans that cannot be such a word spend no parse attempt (Codex
+    // review round 14 on PR #1848).
+    for (const text of [
+      '{"msg":"Built at 09:30 using C:/Program Files/node_modules/@scope/pkg"}',
+      '--gate-evidence={"env":"/bin:/lib","pkg":"@org","win":".;C:/My Files/@pkg"}',
+      `${"[] ".repeat(16)}{"env":"/bin:/lib","pkg":"@org","win":".;C:/My Files/@pkg"}`,
+      // Each word is read by the token rule as 2026.12.11 read it, not as a nested string (Codex review round 15).
+      '{"p":"C:/Users/Anne [Work]/node_modules/@org/pkg"}',
+      '{"note":"See https://registry.npmjs.org/@scope/pkg\\n"}',
+      '{"note":"Read /opt/app//icons@2x.png"}',
+      // The string-by-string reading is admitted only where it keeps every unit the word reading keeps, so a
+      // colon before a blank or a nested compact document is read as 2026.12.11 read it (Codex review round 16).
+      '{"const": "icons@2x.png"}',
+      '[ {"image":"icons@2x.png"} ]',
+      '{"const": {"image":"icons@2x.png"} }',
+      // 2026.12.11 read this document string by string, since it had removed the drive path's blank; the reading
+      // that keeps most among those keeping what the word reading keeps reads it so too (Codex review round 17).
+      '{"linux":"/bin:/lib","win":".;C:/Program Files/@org","file":"icon@2x.png"}',
+    ]) {
+      expect(redactUrlCredentialsInText(text), text).toBe(text);
+    }
+    // The settled result is admitted as a whole: a reading that, in its first pass, took the slash ending an
+    // authority would let the next spaced join read on past the document, so the word reading's result stands,
+    // byte for byte as 2026.12.11 gives it (Codex review round 18 on PR #1848).
+    expect(redactUrlCredentialsInText('{"note":"See https://example.org","files":"[Docs]/@pkg"} README logo@2x.png')).toBe(
+      '{"note":"See https://[redacted]@pkg"} README logo@2x.png',
+    );
+    // An argument that spells the placeholder registers its whole unread span, never a short fragment.
+    expect(runWithUrlCredentialInvocation(['["[redacted] Build: 5 @ 10"]'], () => redactUrlCredentialsInText("Found 5 files."))).toBe("Found 5 files.");
+    // The whole process, fragment rounds included, is admitted against the word reading's (Codex review round 20).
+    expect(runWithUrlCredentialInvocation(["Example: icon@2x.png @dev"], () => redactUrlCredentialsInText('["/bin:/lib","tag: @org src","@docs public","icon@2x.png"]'))).toBe(
+      '["/bin:/[redacted]@org src","@docs public","[redacted]"]',
+    );
+    // A surrogate pair written as two escapes is removed whole, so the document still decodes to well-formed text.
+    const paired = runWithUrlCredentialInvocation(["Note: ΚΟΣΜΟΣ\\utils @design"], () => redactUrlCredentialsInText('["κοσμοσ\\ud83d\\ude00.png"]'));
+    expect(paired).toBe('["[redacted].png"]');
+    expect((JSON.parse(paired) as string[]).every((value) => value.isWellFormed())).toBe(true);
+    // One URL pass runs before fragment removal, as in 2026.12.11, so a registered fragment keeps a later join
+    // from taking public words before it (Codex review round 22).
+    const description = ["--description", "Example: label: my-images: @design"];
+    expect(runWithUrlCredentialInvocation(description, () => redactUrlCredentialsInText("https://docs.example.org README.md images:icons/logo@2x.png"))).toBe(
+      "https://docs.example.org README.md [redacted][redacted]@2x.png",
+    );
+    // A placeholder opens an unread document as any bracket does, whoever wrote it: an input that spells one keeps
+    // the reading 2026.12.11 gave it, so no later join reads on past it (Codex review round 21).
+    expect(redactUrlCredentialsInText('["[redacted]=file:/@app:42"] README.md ["[icons]/logo@2x.png"]')).toBe(
+      '["[redacted]@app:42"] README.md ["[redacted]@2x.png"]',
+    );
+    // A scheme-relative credential at a string's start is still removed, while the member after it is no longer taken.
+    expect(redactUrlCredentialsInText('{"k":"//SECRET@h/x two","n":"@scope/pkg"}')).toBe('{"k":"//[redacted]@h/x two","n":"@scope/pkg"}');
+    // A document glued to a prefix that is no inline option is read word by word, as 2026.12.11 reads it.
+    expect(redactUrlCredentialsInText('see:{"a":"x y","b":"@scope/pkg"}')).toBe('see:{"a":"x y","b":[redacted]@scope/pkg"}');
+    expect(redactUrlCredentialsInText('see {"a":"x y","b":"@scope/pkg"}')).toBe('see {"a":"x y","b":"@scope/pkg"}');
+    // A redacted word keeps the escapes around it, so the document still parses; an untouched string keeps its spelling.
+    const escaped = redactUrlCredentialsInText('{"a":"see https:\\/\\/u:p@h.example x","b":"\\u0041 b"}');
+    const parsed = JSON.parse(escaped) as { a: string; b: string };
+    expect(parsed.a).not.toContain("u:p");
+    expect(parsed.b).toBe("A b");
+    expect(escaped).toContain('"\\u0041 b"');
+    // A credential in a document nested in strings several levels deep is still removed.
+    let nested = '{"a":"https://u:p@h.example x"}';
+    for (let level = 0; level < 5; level += 1) nested = JSON.stringify({ n: `${nested} y` });
+    expect(redactUrlCredentialsInText(nested)).not.toContain("u:p");
+    // Free text is no document, so a Windows path's backslash is matched as before (Codex review round 11).
+    runWithUrlCredentialInvocation(["https://sample@example.invalid"], () => {
+      expect(redactUrlCredentialsInText(String.raw`C:\ui: sample here`)).toBe(String.raw`C:\ui: [redacted] here`);
+    });
+    // An escape sequence is replaced whole: no lone backslash is left to escape what follows it.
+    runWithUrlCredentialInvocation([String.raw`Note: x"secretword @dev`], () => {
+      const once = redactUrlCredentialsInText(JSON.stringify({ p: 'x"secretword', q: "public\nline" }));
+      expect(JSON.parse(once)).toMatchObject({ q: "public\nline" });
+      expect(once).not.toContain("secretword");
+    });
+  });
+
+  it("keeps a drive path whose slash pair follows its last at sign (Codex review on PR #1848)", () => {
+    // A slash pair after the userinfo's end opens no authority that ends there.
+    const path = "C:/work/node_modules/@scope/pkg//dist/cli.js";
+    for (const token of [path, JSON.stringify([path]), JSON.stringify([path]).replaceAll("@", AT), path.replaceAll("@", "%40"), path.replaceAll("@", "%^40")]) {
+      expect(redactUrlCredentialsInToken(token), token).toBe(token);
+      expect(redactUrlCredentialsInText(token), token).toBe(token);
+      expect(redactIdentityCredentials(token), token).toBe(token);
+      expect(carries([token]), token).toBe(false);
+    }
+    // A pair before it still keeps the conservative span.
+    expect(redactUrlCredentialsInToken("C:/x//token@host/a//b")).toBe("C:/[redacted]@host/a//b");
+  });
+
+  it("hides every credential beside drive paths and stays a fixed point, on seeded tokens", () => {
+    // Drive paths, credential URLs and public words in any order and separation, bare, in a JSON document or after an option.
+    // The same exact 32-bit generator as the URL-parser oracle test: a product past 2^53 would repeat the stream (CodeRabbit on PR #1848).
+    let seed = 1847;
+    const random = () => {
+      seed = (seed + 0x6d_2b_79_f5) >>> 0;
+      let mixed = Math.imul(seed ^ (seed >>> 15), seed | 1);
+      mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+      return ((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296;
+    };
+    const seen = new Set<string>();
+    const pick = <T,>(values: readonly T[]): T => values[Math.floor(random() * values.length)]!;
+    const drives = ["C:\\work\\", "c:/w/", "D:\\\\x\\\\", "e:\\a b\\"];
+    const credentials = ["https://u:SECRET@h.invalid/x", "ssh://SECRET@h", "c://u:SECRET@h", "u:SECRET@h", "https:SECRET@h", "git+https://SECRET@h/x"];
+    const publics = ["@scope/pkg", "x@y", "%40scope", "09:30", "two words"];
+    for (let index = 0; index < 2_000; index += 1) {
+      const parts = Array.from({ length: 1 + Math.floor(random() * 3) }, () => pick([pick(drives) + pick(publics), pick(credentials), pick(publics)]));
+      const token = parts.join(pick(["", " ", "\\", "/", ","]));
+      const wrapped = pick([token, JSON.stringify([token]), `--p=${token}`]);
+      seen.add(wrapped);
+      const redacted = redactUrlCredentialsInToken(wrapped);
+      expect(redactUrlCredentialsInToken(redacted), wrapped).toBe(redacted);
+      if (wrapped.includes("SECRET")) {
+        // Every credential part is a URL a parser reads userinfo from, so its secret never survives.
+        expect(redacted, wrapped).not.toContain("SECRET");
+      }
+    }
+    // A generator or fixture change that collapses the inputs fails here instead of silently testing less.
+    expect(seen.size).toBeGreaterThan(1_200);
   });
 });

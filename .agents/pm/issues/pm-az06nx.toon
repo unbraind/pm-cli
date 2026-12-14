@@ -1,0 +1,21 @@
+id: pm-az06nx
+title: "Spaced JSON document reading misses documents it does not reach or admit, so their members beside a kept drive path are read as words"
+description: "A spaced JSON document beside a kept drive path keeps its public members only where discovery reaches it and the whole-text admission admits its reading; elsewhere it is read as words, which removes members 2026.12.11 kept."
+type: Issue
+status: open
+priority: 3
+tags[4]: "area:sdk",json,redaction,url-credentials
+created_at: "2026-12-14T04:20:21.164Z"
+updated_at: "2026-12-14T04:20:21.164Z"
+author: "harness:claude-code"
+estimated_minutes: 480
+acceptance_criteria: "For the four reproductions in the body, the env and file members of d1 are kept as 2026.12.11 kept them, and its drive path is kept whole.; A seeded differential over texts mixing admitted and failing documents, prose quotes and more than sixteen documents finds no unit 2026.12.11 kept that the head removes beside a kept drive path, and no secret the head keeps that a release removed.; Peak RSS stays within twice 2026.12.12's, or its one-token form, for a document holding a 16 MiB word, a small admitted document before 30 MiB of changed words, and sixteen documents of 4 MiB each."
+parent: pm-qwoy
+risk: low
+confidence: high
+expected_result: "A spaced JSON document beside a kept drive path keeps its public members wherever it stands in the text, whatever other documents the text holds, and in texts of any length."
+actual_result: "A document the reading does not reach (after a quoted bracket in prose, past sixteen earlier documents, or in a text of 65,536 units or more) or does not admit (another document in the same text fails the whole-text admission) is read as words, which removes the members beside the drive path."
+component: src/core/shared/url-credentials.ts
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1847,discovered_from,"2026-12-14T04:20:21.164Z","harness:claude-code","cli:create:dep",detected
+body: "## What happens\n\nSince GH-1847's drive rule, the word reading of a spaced JSON document can remove public text beside a kept drive path: C: is no longer a scheme colon, so the userinfo runs from an earlier colon. The document reading added on PR #1848 recovers that text, but only where discovery reaches the document and the admission admits its reading. A document it does not reach or admit is read as words. That removes public text 2026.12.11 and 2026.12.12 kept, which they kept by removing the drive path's directory instead. Nothing is revealed.\n\n## Reproductions\n\nCodex review round 52 on PR #1848, where d1 is {\"env\":\"/bin:/lib\",\"win\":\".;C:/My Files/@pkg\",\"file\":\"icon@2x\"}:\n\n1. Whole-text admission. d1, a blank, then {\"n\":\"See https://e\",\"p\":\"[D]/@pkg logo@2x\"}: in a later pass the second document's reading loses units its word reading keeps, so the whole text falls back to the word reading and d1 becomes {\"env\":[redacted]@2x\"}. Each document alone keeps what the releases kept.\n2. A quote in prose. Found \"[\" in d1: the scanner reads the quoted bracket as an opener and the quote after it as opening a JSON string, so it never reaches d1.\n3. The candidate budget. [\"see @team\"] sixteen times, then d1: sixteen valid documents spend the sixteen outermost candidates, so d1 is read as words. With fifteen it is kept.\n4. The size bound added in round 52. A call on a text of 65,536 units or more reads no spaced document, so d1 followed by enough text to reach that length loses env and file.\n\n## What a fix needs\n\n- Admission per region, at cuts both readings keep, such as document starts, so one failing document does not send the others to the word reading.\n- Discovery that streams and does not count valid disjoint documents against the attempt budget, and that does not let a quote in prose hide a later document.\n- Readings, settle passes and admission whose peak memory stays within twice the releases' on long texts, so the 65,536-unit bound can be lifted.\n\nEach must keep the leak fuzz and the redaction differentials clean."

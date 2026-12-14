@@ -1,0 +1,24 @@
+id: pm-j4ppnw
+title: "Refusal command echoes quote a JSON argument for the shell, so the URL rule reads the quoted document as one token and a drive path inside it masks attempted_command and withholds the retry"
+description: "Found by Codex review round 32 on PR 1848; it reproduces on 2026.12.12 too. With PM_COMMAND_SHELL=posix, pm schema add-field label_color --tyep string --definition '{\"enum\":[\"C:/work/node_modules/@scope/pkg\"]}' --json keeps the path in normalized_args on the PR branch (GH-1847 fixed argv), but the rendered attempted_command and examples quote the JSON argument for the shell. redactGuidanceCredentials re-reads that rendering as free text: the shell-quoted word is no JSON document, so the token rule reads it from its first colon (the enum member colon) and pairs it with the path's at sign. The echo is masked, the credential-restoration step is prepended and suggested_retry is withheld, which is the GH-1847 symptom in another spelling. Fix direction: render command echoes from individually redacted argv tokens instead of re-reading their shell quoting as URL syntax (src/cli/runtime/refusal-credential-redaction.ts), with a differential against the token rule per argument so no credential an argument carries is revealed."
+type: Issue
+status: open
+priority: 2
+tags[4]: "area:redaction",refusal-contract,url-credentials,windows
+created_at: "2026-12-13T02:57:38.767Z"
+updated_at: "2026-12-13T02:57:38.767Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "A refusal's command echoes keep a drive or UNC path inside a shell-quoted JSON argument byte for byte, in posix, PowerShell and cmd renderings; A credential URL inside the same argument is still removed from every echo, proven by a seeded differential against the per-argument token rule; suggested_retry is offered for the reproduction and withheld when the argument does carry a credential"
+parent: pm-qwoy
+risk: medium
+confidence: high
+severity: medium
+repro_steps: "PM_COMMAND_SHELL=posix pm schema add-field label_color --tyep string --definition '{\"enum\":[\"C:/work/node_modules/@scope/pkg\"]}' --json; read recovery.attempted_command, examples, next_steps[0] and suggested_retry."
+expected_result: "The echoes keep the drive path, no credential-restoration step is added, and suggested_retry is offered, as for the same path given as a bare argument."
+actual_result: "attempted_command and examples mask the path, the restoration step leads next_steps and suggested_retry is missing."
+component: cli/refusal-redaction
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-diqpnn,related,"2026-12-13T02:57:38.767Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1847,discovered_from,"2026-12-13T02:57:38.767Z","harness:claude-code","cli:create:dep",detected
+body: ""

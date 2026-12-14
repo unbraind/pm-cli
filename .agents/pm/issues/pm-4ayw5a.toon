@@ -1,0 +1,24 @@
+id: pm-4ayw5a
+title: "The calibration gate's real-entrypoint spec intermittently never settles inside a local vitest worker, while the gate itself passes in 11 seconds, so a local exact-coverage run that hits the stall loses its verdict"
+description: "tests/unit/scripts/release/context-intent-calibration-gate.spec.ts 'executes the real top-level entrypoint' imports scripts/release/context-intent-calibration-gate.mjs in-process and waits for its pass line. On this maintainer host it intermittently times out at 120 s, alone or in the full suite, on the PR #1848 branch as well as on the GH-1850..1855 receipts branch, while CI shard 2/4 passes the same file on the same head; later full runs passed it. node scripts/release/context-intent-calibration-gate.mjs run directly on the same checkout passes in 11 s (9 s user CPU). Raising the limit to 600 s still times out after 16 s of CPU, so the run is stalled, not slow. A Node diagnostic report of the hung vitest fork shows an empty JavaScript stack, no worker threads, and only the 5 ms waitForCondition timer plus unreferenced async handles: the gate awaits a promise that never settles and has no pending I/O handle. Ruled out: stdin (same hang with stdin from /dev/null), telemetry export (same hang with PM_TELEMETRY_DISABLED=1), and fake timers (the spec uses none). Not yet ruled out: the VITEST branches in src. Besides the Sentry and telemetry opt-outs, src/core/search/background-refresh.ts selects a foreground refresh when VITEST is set, and src/sdk/runtime.ts exposes test hooks; neither is established or excluded as the stall cause, so both stay open leads until their relevance to the gate is checked (corrected after CodeRabbit on PR #1848). The consequence: when it stalls, the local merge-evidence route (exact-head local coverage, pm-amy32s) gets no green verdict from that run. Vitest writes no coverage-summary.json when any test fails, so the coverage verdict of the whole run is lost, not just this test's; --coverage.reportOnFailure=true keeps the summary. Same class as pm-93hfja: a spec whose verdict depends on the host."
+type: Issue
+status: open
+priority: 2
+tags[4]: coverage,hermeticity,local-hosted-parity,testing
+created_at: "2026-12-13T05:40:02.657Z"
+updated_at: "2026-12-14T01:56:12.017Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "The real-entrypoint spec passes in a local vitest worker on a host where the direct gate passes, or the spec runs the gate as a child process with a bounded wait and reports the child's stderr; The root cause of the in-process stall is named in the resolution; A gate failure inside the spec fails that test without an unhandled process.exit, so the worker survives and the run reports every other verdict, and since a failed test suppresses coverage-summary.json unless --coverage.reportOnFailure=true is passed, the exact-coverage route either passes that option or documents the loss"
+parent: pm-u9d0
+risk: medium
+confidence: 60
+expected_result: Local exact coverage on a healthy host reaches the same verdict as CI for this file
+actual_result: The spec intermittently times out at 120 s locally; a run that hits the stall ends without a coverage summary unless --coverage.reportOnFailure=true is passed
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-93hfja,related,"2026-12-13T05:40:02.657Z","harness:claude-code","cli:create:dep",detected
+  pm-amy32s,related,"2026-12-13T05:40:02.657Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1854,discovered_from,"2026-12-13T05:45:57.181Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-13T06:07:35.952Z","harness:claude-code","Intermittent, not deterministic: in the next full exact-coverage run of the receipts branch (1047 files, host load average about 11 from a concurrent pm-changelog coverage gate) the real-entrypoint test passed, while it stalled in three single-file runs and one earlier full run. The stall therefore depends on scheduling, which fits a promise that waits for an event another task can emit too early or never, rather than a fixed hang. Separately confirmed: vitest writes no coverage-summary.json when any test fails, so a single stalled or timing-bound test discards the src coverage verdict of the whole run; a local run can pass --coverage.reportOnFailure=true through node scripts/run-tests.mjs coverage -- to keep the verdict."
+body: ""

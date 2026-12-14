@@ -123,3 +123,48 @@ void text;
 void textReceipt;
 void declaredCount;
 void invalidClass;
+
+// Every value a projection keeps is the diagnostic's own, a details receipt included, so the type is the
+// releases' Partial view and every consumer the releases accepted still compiles (Codex review round 42 on
+// PR #1848, after rounds 37 to 41 found a compact receipt's widening broke one consumer shape after another).
+const projectedReceipt = projectPmDiagnosticOutput({
+  code: "probe",
+  required: "Retry.",
+  detail: "x".repeat(9000),
+  details_omitted: { reason: "unsupported_value", path: "$.example", byte_limit: 4096 },
+});
+void projectedReceipt.details_omitted?.path.toUpperCase();
+const indexedProjection = projectPmDiagnosticOutput<{ code: string; [key: string]: unknown }>({ code: "x" });
+void indexedProjection.code?.toUpperCase();
+type VariantDiagnostic = { code: "a"; extra: string } | { code: "b" };
+const variantProjection = projectPmDiagnosticOutput<VariantDiagnostic>({ code: "a", extra: "kept" });
+if (variantProjection.code === "a") {
+  const variantExtra: string | undefined = variantProjection.extra;
+  void variantExtra;
+}
+function projectedReason<T extends { code: string; details_omitted: { reason: string } }>(diagnostic: T): string | undefined {
+  return projectPmDiagnosticOutput(diagnostic).details_omitted?.reason;
+}
+void projectedReason;
+const dictionaryProjection = projectPmDiagnosticOutput<Record<string, { reason: string; path: string }>>({
+  details_omitted: { reason: "byte_limit", path: "x".repeat(9000) },
+});
+void dictionaryProjection.details_omitted?.path.toUpperCase();
+const dynamicKey: string = "details_omitted";
+void dictionaryProjection[dynamicKey]?.path.toUpperCase();
+export function genericKeyPath<T extends Record<string, { reason: string; path: string }>>(diagnostic: T, key: keyof T): string | undefined {
+  return projectPmDiagnosticOutput(diagnostic)[key]?.path.toUpperCase();
+}
+void projectPmDiagnosticOutput<Record<string, string>>({ code: "x" }).code?.toUpperCase();
+export function constrainedPrimitiveCode<T extends Record<string, string>>(diagnostic: T): string | undefined {
+  return projectPmDiagnosticOutput(diagnostic).code?.toUpperCase();
+}
+export function constrainedPrimitiveSubtype<V extends string>(diagnostic: Record<string, V>): V | undefined {
+  return projectPmDiagnosticOutput(diagnostic).tag;
+}
+export function numericReason(diagnostic: Record<string, { reason: number }>): number | undefined {
+  return projectPmDiagnosticOutput(diagnostic).failure?.reason;
+}
+export function receiptFreePartial<T extends { code: string; details_omitted?: never }>(diagnostic: T): Partial<T> {
+  return projectPmDiagnosticOutput(diagnostic);
+}

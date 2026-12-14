@@ -1,0 +1,24 @@
+id: pm-4hrpkf
+title: "URL redaction throws a RangeError on a word of millions of two-byte units, because the word scan's unicode regular expression overflows V8's regexp stack"
+description: "URL redaction throws a RangeError (Maximum call stack size exceeded) when a text holds one word of millions of two-byte units. Measured on 2026.12.11, 2026.12.12 and the PR #1848 head: a word of 9,000,000 CJK units followed by a credential throws on all three, and 4,000,000 units still redact. The word scan matches whole words with a unicode regular expression (a non-blank class with the unicode flag). A unicode class can match one code unit or a surrogate pair, so V8 keeps a backtrack entry per character and the regexp stack overflows on a long two-byte run.\n\nCodex review round 47 on PR #1848 found the same mechanism in the new JSON syntax reader, which PR #1848 fixed by matching code units without the unicode flag. The word scan is shared behaviour of both releases, so it was left to this item under the PR's stopping rule.\n\nFix direction: find word boundaries with a code-unit scan or a non-unicode pattern (blanks are a fixed set of code units), for every whole-word and whole-text regular expression in src/core/shared/url-credentials.ts that runs over unbounded input. Then decide what a redaction caller does when a rule throws: fail closed with a typed refusal, never echo the unredacted text."
+type: Issue
+status: open
+priority: 2
+tags[4]: redaction,robustness,security,url-credentials
+created_at: "2026-12-13T20:52:55.589Z"
+updated_at: "2026-12-14T06:10:54.468Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "A text holding a word of at least 9,000,000 two-byte units, alone or beside a credential, is redacted without throwing in redactUrlCredentialsInText, redactUrlCredentialsInToken and the invocation path, with a regression test that fails on 2026.12.12; No whole-word or whole-text regular expression in the URL redaction module uses the unicode flag with a quantifier over unbounded input, enforced by a test that scans the module's patterns; A redaction rule that throws makes its caller fail closed with a typed refusal instead of passing the unredacted text on"
+parent: pm-doxj
+risk: low
+confidence: high
+severity: medium
+expected_result: "Redacting a text that holds a word of millions of two-byte units returns the text with every credential removed, and never throws."
+actual_result: "On 2026.12.11 and 2026.12.12, a word of 9,000,000 two-byte units throws RangeError: Maximum call stack size exceeded from the word scan; 4,000,000 units still redact. Since Codex review round 48 on PR #1848, the PR head redacts such a word as text, as a token and under an invocation without throwing. What remains: no test scans the module's patterns for the unicode flag over unbounded input, and a redaction rule that throws still passes no typed refusal to its caller."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1847,discovered_from,"2026-12-13T20:52:55.589Z","harness:claude-code","cli:create:dep",detected
+comments[2]{created_at,author,text}:
+  "2026-12-13T21:48:01.704Z","harness:claude-code","Scope note from PR #1848's CI. On Node 24, both releases and the PR head also threw on the token form of a JSON string holding nine million blanks and a two-byte character. The cause was the document-opener pattern, a unicode blank run before a bracket, applied to the decoded literal. Node 26 did not throw there.\n\nPR #1848 replaced that pattern with a code-unit blank scan, since its own regression test asserts the token form returns on every CI Node version.\n\nWhat remains here is the word scan: a non-blank unicode run throws on a word of nine million two-byte units, on Node 24 and on Node 26 alike. The other whole-text patterns of the module still need the same review.\n"
+  "2026-12-13T22:38:01.427Z","harness:claude-code","Progress from PR #1848, Codex review round 48. The first criterion is met for the URL redaction module:\n- A word of nine million two-byte units beside a credential is redacted as text, as a token and under an invocation.\n- So are decoded words and long blank, tab, slash and digit runs of a two-byte text.\n- The tests for both fail on 2026.12.12.\n\nThe substance of the second criterion is met. Every pattern of the module that repeats a class over a word or a text now runs without the unicode flag, checked against the old patterns by a seeded property. The one that keeps the flag, HOST_PORT, reads at most 260 units. The scanning test the criterion asks for is not written.\n\nThe third criterion, a caller failing closed with a typed refusal when a rule throws, is not addressed. This item stays open for that criterion and for the scanning test.\n"
+body: ""

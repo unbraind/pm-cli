@@ -1,0 +1,23 @@
+id: pm-gh1855
+title: "GH-1855: a flag-typo refusal records the corrected flag as the attempted command, so the recovery bundle loses what the caller typed"
+description: "Reported on GH-1855 (pm 2026.12.12). pm get <id> --deph full --json exits 2 and identifies the typo, but recovery.attempted_command, recovery.suggested_retry and recovery.provided_fields all show the corrected --depth. An agent that keeps only the recovery bundle cannot tell what it actually sent, and a review of agent mistakes sees none. attempted_command and provided_fields must preserve the caller's input; only suggested_retry uses the correction. pm-stq61b (closed) fixed dash-leading prose values in the same unknown-option recovery path."
+type: Issue
+status: open
+priority: 2
+tags[4]: agent-ux,"area:recovery","gh:1855",refusal-contract
+created_at: "2026-12-13T02:05:08.448Z"
+updated_at: "2026-12-13T21:08:37.956Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "A flag-typo refusal's recovery.attempted_command and provided_fields preserve the flag as typed; suggested_retry carries the corrected flag; A spec runs the GH-1855 reproduction and asserts all three fields, including a typo with an inline value (--deph=full)"
+parent: pm-mpbb
+risk: low
+confidence: high
+severity: medium
+repro_steps: "pm init; id=$(pm create Task 'Flag recovery' --json | jq -er .id); pm get $id --deph full --json 2>refusal.json; jq '{code,attempted:.recovery.attempted_command,retry:.recovery.suggested_retry,provided:.recovery.provided_fields}' refusal.json"
+expected_result: attempted_command and provided_fields show --deph; suggested_retry shows --depth.
+actual_result: All three show --depth.
+component: cli/recovery
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-stq61b,related,"2026-12-13T02:05:08.448Z","harness:claude-code","cli:create:dep",detected
+body: ""

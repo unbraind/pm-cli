@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   PM_CLI_ERROR_DETAILS_LIMITS,
+  STORED_ITEM_DETAILS_MAX_BYTES,
   admitPmCliErrorDetails,
   crashReportErrorContext,
   isPmCliErrorDetails,
@@ -10,6 +11,7 @@ import {
   projectPmCliErrorContextDetailsSlot,
   projectPmCliErrorDetails,
   snapshotPmCliErrorContext,
+  storedItemDetailsBytes,
 } from "../../../../src/core/shared/error-details.js";
 
 /** An array whose second slot is a hole rather than an undefined value. */
@@ -343,5 +345,52 @@ describe("producer error diagnostics admission (GH-1631)", () => {
       details_omitted: { reason: "unsupported_value", path: "details", byte_limit: PM_CLI_ERROR_DETAILS_LIMITS.max_bytes },
     });
     expect(() => omitEmbeddedPmCliErrorDetails({ extra: { wrapped: revoked.proxy } })).not.toThrow();
+  });
+
+  it("measures stored-item details as JSON within the ceiling, never encoding a string or key past it whole (Codex review round 57 on PR #1848)", () => {
+    const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
+    // Exact while no string or key passes the ceiling.
+    const fitting = { field: "f", total: 2, sample: [{ path: "a\u0001é😀", kind: "file" }, null, 1.5, new String("s"), { toJSON: () => "t" }], truncated: true };
+    expect(storedItemDetailsBytes(fitting)).toBe(bytes(fitting));
+    // A value with no JSON text at all measures nothing.
+    expect(storedItemDetailsBytes(undefined)).toBe(0);
+    // Past it, a string, a boxed string or a key is measured by its first units past the ceiling.
+    const long = "\u0001".repeat(200_000);
+    const stringify = JSON.stringify;
+    let longestJson = 0;
+    JSON.stringify = function (this: JSON, ...args: Parameters<typeof JSON.stringify>) {
+      const json = stringify.apply(this, args);
+      longestJson = Math.max(longestJson, json?.length ?? 0);
+      return json;
+    } as typeof JSON.stringify;
+    const measured: number[] = [];
+    try {
+      for (const value of [{ sample: [{ path: long }] }, { sample: [new String(long)] }, { sample: [{ [long]: 1 }] }, { sample: [{ toJSON: () => long }] }]) {
+        measured.push(storedItemDetailsBytes(value));
+      }
+    } finally {
+      JSON.stringify = stringify;
+    }
+    for (const size of measured) expect(size).toBeGreaterThan(STORED_ITEM_DETAILS_MAX_BYTES);
+    expect(longestJson).toBeLessThan(7 * STORED_ITEM_DETAILS_MAX_BYTES);
+    // It throws where JSON.stringify throws: a cycle, through a key past the ceiling too, or a BigInt.
+    const cyclic: Record<string, unknown> = { [long.slice(0, 3_000)]: 1 };
+    cyclic.self = cyclic;
+    expect(() => storedItemDetailsBytes(cyclic)).toThrow(TypeError);
+    expect(() => storedItemDetailsBytes({ sample: [1n] })).toThrow(TypeError);
+    // A shared object that is no ancestor is measured as JSON.stringify measures it, at every place it is
+    // reached: one copy of a short-keyed entry fits and two do not (CodeRabbit on PR #1848).
+    const entry = { k: "x".repeat(1_100) };
+    expect(storedItemDetailsBytes([entry])).toBe(bytes([entry]));
+    expect(storedItemDetailsBytes([entry])).toBeLessThanOrEqual(STORED_ITEM_DETAILS_MAX_BYTES);
+    expect(storedItemDetailsBytes([entry, entry])).toBe(bytes([entry, entry]));
+    expect(storedItemDetailsBytes([entry, entry])).toBeGreaterThan(STORED_ITEM_DETAILS_MAX_BYTES);
+    // Past the ceiling through a key, the one stand-in is reused for each place and counted at both: an ASCII
+    // key, since a control character's six JSON bytes put one place past any bound two would (Codex round 59).
+    const shared = { ["x".repeat(3_000)]: 1 };
+    const once = storedItemDetailsBytes([shared]);
+    expect(once).toBeGreaterThan(STORED_ITEM_DETAILS_MAX_BYTES);
+    expect(once).toBeLessThan(2 * STORED_ITEM_DETAILS_MAX_BYTES);
+    expect(storedItemDetailsBytes([shared, shared])).toBe(2 * once - 1);
   });
 });

@@ -1,0 +1,23 @@
+id: pm-gh1851
+title: "GH-1851: closing an item another agent has claimed silently clears the claim, with no receipt field and no override"
+description: "Reported on GH-1851 (pm 2026.12.12, minimal preset, no git). Agent B closes an item agent A claimed with --start; the close exits 0, the claim disappears and the close receipt says nothing about it, so A learns of the handoff only by reading history. A claim is pm's contention record between agents, so a terminal transition that clears another principal's active claim should report the ownership change in its receipt (for example released_claim naming the previous owner and principal) or require an explicit takeover override. pm-8xgg7i (closed) made close clear claim_principal along with the assignee; this item owns telling the caller."
+type: Issue
+status: open
+priority: 1
+tags[4]: "area:claims","area:multi-agent","gh:1851",receipt-contract
+created_at: "2026-12-13T02:03:56.459Z"
+updated_at: "2026-12-13T21:08:35.805Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "A close or other terminal transition that clears an active claim held by another principal reports released_claim with the previous owner in its JSON receipt and a line in text output; A close by the claim holder itself reports nothing new; The behaviour is decided in one place shared by close, close-many and the SDK close path, proven by specs on all three"
+parent: pm-dj98
+risk: medium
+confidence: high
+severity: medium
+repro_steps: "pm init; id=$(pm create Task 'Claimed handoff' --json | jq -er .id); PM_AUTHOR=alice pm claim $id --start --json; PM_AUTHOR=bob pm close $id 'Bob closure' --json; pm get $id --json | jq '{status:.item.status,claim_state}'"
+expected_result: "The close receipt reports that Alice's active claim was released, or the close requires an explicit takeover."
+actual_result: "Exit 0, claim cleared, receipt silent."
+component: cli/close
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-8xgg7i,related,"2026-12-13T02:03:56.459Z","harness:claude-code","cli:create:dep",detected
+body: ""

@@ -68,7 +68,7 @@ import {
   type ResolvedItemTypeDefinition,
 } from "../core/item/type-registry.js";
 import { listAllItemMetadataLight } from "../core/store/item-store.js";
-import { scanItemSourceFiles } from "../core/store/item-source-scan.js";
+import { compareItemSourceFiles } from "../core/store/item-source-scan.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import type { GlobalOptions } from "../core/shared/command-types.js";
 import type { PmSettings } from "../types/index.js";
@@ -84,6 +84,7 @@ import {
   resolveGovernanceKnobs,
 } from "../core/store/settings.js";
 import { assertFieldOptionsAvailable } from "./schema/field-option-collisions.js";
+import { refuseUncheckedStoredItems, refuseUnreadableStoredItems } from "./schema/stored-item-refusals.js";
 import { resolvePmToolCustomFieldCollision } from "./cli-contracts/tool-schema.js";
 import { WORKFLOW_POLICY_ACTIONS } from "./governance/workflow-policy.js";
 export * from "./governance/workflow-policy.js";
@@ -1736,15 +1737,6 @@ function resolveAddFieldValueSchema(
   return normalized;
 }
 
-const MAX_REPORTED_STORED_VIOLATIONS = 5;
-
-/** Name the first few of a list and count the rest. */
-function namedWithRest(entries: readonly string[]): string {
-  const shown = entries.slice(0, MAX_REPORTED_STORED_VIOLATIONS).join(", ");
-  const omitted = entries.length - MAX_REPORTED_STORED_VIOLATIONS;
-  return omitted > 0 ? `${shown} and ${omitted} more` : shown;
-}
-
 /**
  * How a registry reads one field key: nothing when no active entry names it,
  * otherwise what decides whether a stored item is read (where the value is
@@ -1772,11 +1764,13 @@ function readShapesOf(
  * a required one that is absent, so such an item could not be repaired through
  * update either.
  *
- * The item reader itself is the judge: every item source file is parsed under
- * the proposed registry. The files are read from disk, without the listing
- * caches, so a value is judged as it is stored and nothing read under a
- * registry that is only proposed is published. A file the reader refuses
- * already was not judged, which refuses the registration too.
+ * The item reader itself is the judge: every item source file is read once
+ * and its bytes parsed under the proposed registry, and under today's where
+ * the proposed one refuses them. The files are read from disk, without the
+ * listing caches, so a value is judged as it is stored and nothing read under a
+ * registry that is only proposed is published. A file that could not be read,
+ * or that the reader refuses already, was not judged, which refuses the
+ * registration too, as unchecked.
  */
 async function assertStoredItemsReadable(
   pmRoot: string,
@@ -1789,32 +1783,11 @@ async function assertStoredItemsReadable(
     settings,
     getActiveExtensionRegistrations(),
   ).type_to_folder;
-  const proposed = await scanItemSourceFiles(pmRoot, folders, proposedSchema);
-  if (proposed.unreadable_folders.length + proposed.failures.length === 0) {
-    return;
+  const scan = await compareItemSourceFiles(pmRoot, folders, schema, proposedSchema);
+  if (scan.unreadable_folders.length + scan.unchecked_files.length > 0) {
+    refuseUncheckedStoredItems(key, scan.unreadable_folders, scan.unchecked_files);
   }
-  const current = await scanItemSourceFiles(pmRoot, folders, schema);
-  const refusedAlready = new Set(current.failures.map((entry) => entry.path));
-  const unread = [
-    ...proposed.unreadable_folders,
-    ...proposed.failures
-      .map((entry) => entry.path)
-      .filter((entry) => refusedAlready.has(entry)),
-  ];
-  if (unread.length > 0) {
-    throw new PmCliError(
-      `Field "${key}" was not registered: ${unread.length} item file(s) or folder(s) could not be read, so their stored values were not checked: ${namedWithRest(unread)}. Repair or remove them first, then register the field.`,
-      EXIT_CODE.CONFLICT,
-    );
-  }
-  const stranded = proposed.failures.map((entry) => {
-    const id = path.basename(entry.path, path.extname(entry.path));
-    return `${id} (${entry.reason.replace(/^metadata field "([^"]+)"/u, "$1")})`;
-  });
-  throw new PmCliError(
-    `Field "${key}" was not registered: as defined it would leave ${stranded.length} item(s) unreadable: ${namedWithRest(stranded)}. Change or set those values first, then register the field.`,
-    EXIT_CODE.CONFLICT,
-  );
+  if (scan.stranded.length > 0) refuseUnreadableStoredItems(key, scan.stranded);
 }
 
 /**

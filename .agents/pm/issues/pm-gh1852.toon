@@ -1,0 +1,23 @@
+id: pm-gh1852
+title: "GH-1852: pm init prints telemetry enabled (max) while PM_TELEMETRY_DISABLED turns runtime telemetry off"
+description: "Reported on GH-1852 (pm 2026.12.12). With PM_TELEMETRY_DISABLED=1, pm init (first and repeated) prints telemetry: enabled (max) while pm telemetry status reports enabled false, configured_enabled true. First-run output must state the effective state and its cause, for example: telemetry: disabled by PM_TELEMETRY_DISABLED (configured: enabled, max). A privacy-conscious user who set the opt-out variable is told the opposite of what happens. pm-gh1660 (closed) made the init telemetry block effective; this item owns the printed summary."
+type: Issue
+status: open
+priority: 2
+tags[4]: "area:init","area:telemetry","gh:1852",privacy
+created_at: "2026-12-13T02:04:21.578Z"
+updated_at: "2026-12-13T02:04:21.578Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: "pm init text and JSON output report the effective telemetry state from the same resolver telemetry status uses, and name the override when an environment variable disables it; Without an override the output is unchanged; A spec runs init with PM_TELEMETRY_DISABLED set and unset and asserts both outputs"
+parent: pm-5oj5
+risk: low
+confidence: high
+severity: medium
+repro_steps: "export PM_TELEMETRY_DISABLED=1; pm --pm-path $PWD/.agents/pm init; pm --pm-path $PWD/.agents/pm telemetry status --json | jq '.status | {enabled,configured_enabled}'"
+expected_result: init prints the effective telemetry state and names the environment override when one applies.
+actual_result: init prints enabled (max) although runtime telemetry is off.
+component: cli/init
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1660,related,"2026-12-13T02:04:21.578Z","harness:claude-code","cli:create:dep",detected
+body: ""
