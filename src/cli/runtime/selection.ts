@@ -10,7 +10,7 @@ import {
   EXIT_CODE,
   PmCliError
 } from "../../sdk/runtime-primitives.js";
-import { extractTypedOptionFlags,isHistoryRedactInvocation,redactSensitiveCommandArgs,renderPmCommand } from "../argv-utils.js";
+import { extractTypedOptionFlags,redactSensitiveCommandArgs,renderPmCommand } from "../argv-utils.js";
 import {
   findBootstrapCommandTokenIndex,
   normalizeBootstrapInvocation,
@@ -311,7 +311,7 @@ function shouldRegisterRuntimeSchemaFlags(invocationArgv: string[]): boolean {
  * Project a typo trace and its canonical target into disclosure-safe source,
  * target, and retry values before they are copied into error diagnostics.
  */
-function redactSensitiveFlagTypo(params: { argv: string[]; rawArgv: readonly string[]; corrections: ReadonlyMap<string, string>; rewritten: readonly string[]; normalizedDisplay: string; normalizedTokens: string[]; rawFrom: unknown }): {
+function redactSensitiveFlagTypo(params: { argv: string[]; rawArgv: readonly string[]; trace: readonly BootstrapTraceEntry[]; normalizedDisplay: string; normalizedTokens: string[]; rawFrom: unknown }): {
   argv: string[];
   typedArgv: string[];
   normalizedDisplay: string;
@@ -334,15 +334,11 @@ function redactSensitiveFlagTypo(params: { argv: string[]; rawArgv: readonly str
       })
     : params.argv;
   const safeArgv = redactSensitiveCommandArgs(typoNormalizedArgv);
-  const typedArgv = redactTypedInvocation(params.rawArgv, params.argv, params.corrections);
   const safeTypoDisplay = sensitiveCanonicalFlag && rawTypoEqualsIndex >= 0 ? `${rawTypoFlag}=[redacted]` : rawTypoToken;
   const safeNormalizedDisplay = sensitiveCanonicalFlag && params.normalizedDisplay.includes("=") ? `${sensitiveCanonicalFlag}=[redacted]` : params.normalizedDisplay;
   return {
     argv: safeArgv,
-    // The typed attempt is echoed only when no value the normalized invocation redacts survives in it: a typed
-    // spelling this mapping does not follow (a bare key=value that bootstrap splits into two tokens) falls back to
-    // the normalized invocation, which is redacted by construction (Codex review on PR #1862).
-    typedArgv: keepsRedactedValues({ rawArgv: params.rawArgv, typedArgv, normalizedArgv: typoNormalizedArgv, redactedArgv: safeArgv, rewritten: params.rewritten }) ? typedArgv : safeArgv,
+    typedArgv: typedSpellingInvocation(params.rawArgv, typoNormalizedArgv, safeArgv, params.trace),
     normalizedDisplay: safeNormalizedDisplay,
     sourceDisplay: safeTypoDisplay,
   };
@@ -353,91 +349,58 @@ function flagOf(token: string): string {
   return token.split("=", 1)[0]!;
 }
 
-/**
- * Whether a typed attempt withholds every value the normalized invocation's
- * redaction removed. Each redacted token gives its value (the part after `=`,
- * or the whole token for a separated value); an empty value cannot leak.
- *
- * Only a token the typed redaction left as typed can hold one, and bootstrap's
- * trace says which: every token it rewrote in a way the typed redaction does
- * not follow (a bare `literal=VALUE`, a merged list, a flag spelling that is
- * not a long flag), and the token after such a flag, is searched for each
- * value. Every other token reached the normalized invocation as typed, where
- * the same redaction rule applies to it, so command words, positionals and
- * flag names are never read as values (Codex and Greptile reviews on PR #1862).
- */
-function keepsRedactedValues(params: { rawArgv: readonly string[]; typedArgv: readonly string[]; normalizedArgv: readonly string[]; redactedArgv: readonly string[]; rewritten: readonly string[] }): boolean {
-  const values = params.normalizedArgv.flatMap((token, index) => {
-    const redacted = params.redactedArgv[index];
-    if (redacted === token) return [];
-    // An inline value is redacted as flag=[redacted]; a separated value is replaced whole.
-    const value = redacted?.endsWith("=[redacted]") === true ? token.slice(token.indexOf("=") + 1) : token;
-    return value.length > 0 ? [value] : [];
-  });
-  const rewritten = (token: string | undefined): boolean => token !== undefined && params.rewritten.some((from) => from.includes(token));
-  return params.typedArgv.every((token, index) => {
-    if (token !== params.rawArgv[index]) return true;
-    const previous = params.rawArgv[index - 1];
-    const searched = rewritten(token) || (previous?.startsWith("-") === true && !previous.includes("=") && rewritten(previous));
-    return !searched || !values.some((value) => token.includes(value));
-  });
-}
+/** One bootstrap normalization trace entry, as the typed attempt reads it. */
+type BootstrapTraceEntry = { from: unknown; to: unknown; reason: string };
 
-/**
- * What bootstrap rewrote in a way the typed redaction does not follow, as the
- * trace gives it: every rewrite but a long flag spelling it maps (see
- * typoCorrections) and the command, executable and item-id rewrites, whose
- * tokens name rather than carry values.
- */
-function rewrittenTokens(trace: ReadonlyArray<{ from: unknown; to: unknown; reason: string }>): string[] {
-  const naming = new Set(["executable_alias", "command_alias", "item_id_alias"]);
-  return trace.filter((entry) => !naming.has(entry.reason) && !isFollowedCorrection(entry)).map((entry) => String(entry.from));
-}
-
-/**
- * Every flag bootstrap corrected one token for one token, a typo or an alias
- * spelling (`--lit_eral`), by the spelling typed, mapped to the canonical flag.
- * An entry that does not name two long flags is left out.
- */
-function typoCorrections(trace: ReadonlyArray<{ from: unknown; to: unknown; reason: string }>): Map<string, string> {
-  const corrections = new Map<string, string>();
-  for (const entry of trace) {
-    if (isFollowedCorrection(entry)) corrections.set(flagOf(String(entry.from)), correctedFlag(entry));
-  }
-  return corrections;
-}
-
-/** The flag a typo or alias trace entry corrects to. */
-function correctedFlag(entry: { to: unknown }): string {
+/** The flag a trace entry rewrote its token to. */
+function rewrittenFlag(entry: BootstrapTraceEntry): string {
   return flagOf(String(Array.isArray(entry.to) ? entry.to[0] : entry.to));
 }
 
-/** Whether a trace entry corrects one long flag spelling to another, which the typed redaction maps and redacts. */
-function isFollowedCorrection(entry: { from: unknown; to: unknown; reason: string }): boolean {
-  return (entry.reason === "flag_typo" || entry.reason === "flag_alias") && flagOf(String(entry.from)).startsWith("--") && correctedFlag(entry).startsWith("--");
+/** Whether a trace entry corrects one long flag spelling to another: a typo, or an alias spelling (`--lit_eral`). */
+function isFlagCorrection(entry: BootstrapTraceEntry): boolean {
+  return (entry.reason === "flag_typo" || entry.reason === "flag_alias") && flagOf(String(entry.from)).startsWith("--") && rewrittenFlag(entry).startsWith("--");
 }
 
 /**
- * The invocation as the caller typed it, typos included, with the values
- * redacted that each canonical flag's own redaction removes: every mistyped
- * flag (`--literl`, `--replacment`) is redacted as its canonical flag would
- * be, then shown under the name the caller typed (GH-1855).
+ * The attempted invocation with the flag spellings the caller typed: the
+ * normalized invocation as its redaction left it, with each flag bootstrap
+ * corrected (`--literl`, `--lit_eral`) shown as typed again, at the occurrence
+ * it came from (GH-1855). Every value is the redacted invocation's own, so
+ * nothing redaction removed can return, whatever bootstrap rewrote; a bare
+ * `key=value` shows as the option it became (Codex and Greptile reviews on
+ * PR #1862).
  */
-function redactTypedInvocation(rawArgv: readonly string[], normalizedArgv: readonly string[], corrections: ReadonlyMap<string, string>): string[] {
-  const canonical = rawArgv.map((token) => {
-    const target = corrections.get(flagOf(token));
-    return target === undefined ? token : `${target}${token.slice(flagOf(token).length)}`;
-  });
-  // The command is read from the normalized invocation: the typed one may start with an executable alias such as
-  // `pm`, which the redactor would take for the command (CodeRabbit review on PR #1862). A leading history-redact
-  // token makes the shared redactor apply its one rule to every typed token, and is dropped again.
-  const redacted = isHistoryRedactInvocation(normalizedArgv) ? redactSensitiveCommandArgs(["history-redact", ...canonical]).slice(1) : canonical;
-  // Redaction keeps one token per token, so each typo flag is put back at its own place. Only a token that still
-  // names the canonical flag takes the typed spelling back: a typo given as a value is a redacted value.
-  return redacted.map((token, index) => {
-    const typed = flagOf(rawArgv[index]!);
-    const target = corrections.get(typed);
-    return target === undefined || flagOf(token) !== target ? token : `${typed}${token.slice(target.length)}`;
+function typedSpellingInvocation(rawArgv: readonly string[], normalizedArgv: readonly string[], safeArgv: readonly string[], trace: readonly BootstrapTraceEntry[]): string[] {
+  // Each flag occurrence before the terminator, in the order the caller typed it, with the spelling typed when
+  // bootstrap corrected it. Bootstrap rewrites nothing after the terminator, so nothing there is re-spelled.
+  const pending = trace.filter((entry) => isFlagCorrection(entry) || entry.reason === "bare_key_value");
+  const typedByFlag = new Map<string, Array<string | undefined>>();
+  const occurrence = (flag: string, typed: string | undefined): void => {
+    typedByFlag.set(flag, [...(typedByFlag.get(flag) ?? []), typed]);
+  };
+  const rawTerminator = rawArgv.indexOf("--");
+  for (const token of rawTerminator >= 0 ? rawArgv.slice(0, rawTerminator) : rawArgv) {
+    const at = pending.findIndex((entry) => String(entry.from) === token);
+    if (at >= 0) {
+      const [entry] = pending.splice(at, 1);
+      occurrence(rewrittenFlag(entry!), isFlagCorrection(entry!) ? flagOf(token) : undefined);
+    } else if (token.startsWith("--")) {
+      occurrence(flagOf(token), undefined);
+    }
+  }
+  const seen = new Map<string, number>();
+  const terminator = normalizedArgv.indexOf("--");
+  // Redaction keeps one token per token. Only a token that still names its flag takes the typed spelling back: a
+  // flag-shaped value the redaction removed stays removed.
+  return safeArgv.map((token, index) => {
+    const normalized = normalizedArgv[index]!;
+    if ((terminator >= 0 && index >= terminator) || !normalized.startsWith("--")) return token;
+    const flag = flagOf(normalized);
+    const count = seen.get(flag) ?? 0;
+    seen.set(flag, count + 1);
+    const typed = typedByFlag.get(flag)?.[count];
+    return typed === undefined || flagOf(token) !== flag ? token : `${typed}${token.slice(flag.length)}`;
   });
 }
 
@@ -464,8 +427,7 @@ function enforceExplicitRetryForFlagTypos(bootstrapInvocation: ReturnType<typeof
   const safeTypo = redactSensitiveFlagTypo({
     argv: bootstrapInvocation.argv,
     rawArgv,
-    corrections: typoCorrections(bootstrapInvocation.trace),
-    rewritten: rewrittenTokens(bootstrapInvocation.trace),
+    trace: bootstrapInvocation.trace,
     normalizedDisplay,
     normalizedTokens,
     rawFrom: typoEvent.from,

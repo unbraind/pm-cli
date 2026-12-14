@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -6,8 +7,24 @@ import { runUpdate } from "../../../../src/sdk/lifecycle/update.js";
 import { createTestItemId } from "../../../helpers/itemFactory.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
-// Schedule a peer write between a routed close's field update and its close.
-const race = vi.hoisted(() => ({ beforeClose: undefined as undefined | (() => Promise<void>) }));
+// Schedule a peer write before a routed close's field update, after the route read its settings, and another
+// between the field update and the close.
+const race = vi.hoisted(() => ({
+  beforeFieldUpdate: undefined as undefined | (() => void),
+  beforeClose: undefined as undefined | (() => Promise<void>),
+}));
+vi.mock("../../../../src/sdk/lifecycle/repeated-terminal-state.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../../src/sdk/lifecycle/repeated-terminal-state.js")>();
+  return {
+    ...actual,
+    describesCurrentTerminalState: (...args: Parameters<typeof actual.describesCurrentTerminalState>) => {
+      const peer = race.beforeFieldUpdate;
+      race.beforeFieldUpdate = undefined;
+      peer?.();
+      return actual.describesCurrentTerminalState(...args);
+    },
+  };
+});
 vi.mock("../../../../src/sdk/lifecycle/close.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../../src/sdk/lifecycle/close.js")>();
   return {
@@ -53,6 +70,22 @@ describe("a routed close whose default author changes after its field update (GH
         expect(fromCanceled.item.status).toBe("closed");
         expect(fromCanceled).not.toHaveProperty("released_claim");
         expect(fromCanceled.warnings.some((warning) => warning.startsWith("claim_released:"))).toBe(false);
+        // The route, its field update and its close may each resolve another principal: the claim the field update
+        // found is judged by the field update's own, not by the one the route resolved first.
+        const setDefaultAuthorNow = (author: string) => {
+          const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
+          writeFileSync(settingsPath, `${JSON.stringify({ ...settings, author_default: author }, null, 2)}\n`, "utf8");
+        };
+        await setDefaultAuthor("agent-b");
+        const threeWay = createTestItemId(context, { title: "Canceled, held by agent-a, three principals", status: "canceled", assignee: "agent-a" });
+        race.beforeFieldUpdate = () => setDefaultAuthorNow("agent-a");
+        race.beforeClose = () => setDefaultAuthor("agent-b");
+        const fromThreeWay = await runUpdate(threeWay, { status: "closed", closeReason: "done", description: "changed", force: true }, global);
+        expect(race.beforeFieldUpdate).toBeUndefined();
+        expect(race.beforeClose).toBeUndefined();
+        expect(fromThreeWay.item.status).toBe("closed");
+        expect(fromThreeWay).not.toHaveProperty("released_claim");
+        expect(fromThreeWay.warnings.some((warning) => warning.startsWith("claim_released:"))).toBe(false);
         // The same holds for the refusal a close returns when a stale dependent's auto-unblock is refused after it committed.
         await setDefaultAuthor("agent-a");
         const blocker = createTestItemId(context, { title: "Unassigned blocker, routed to close" });

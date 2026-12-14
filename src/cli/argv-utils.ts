@@ -58,7 +58,6 @@ export function extractTypedOptionFlags(argv: readonly string[]): string[] {
 }
 
 export {
-  isHistoryRedactInvocation,
   quoteCommandArg,
   redactSensitiveCommandArgs,
   renderPmCommand,

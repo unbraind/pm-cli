@@ -3908,68 +3908,59 @@ export default {
     }
     expect(valueTypoError).toMatchObject({ context: { recovery: { provided_fields: ["--literl", "--json"] } } });
 
-    // Codex review on PR #1862: an alias spelling is corrected one token for one token like a typo, so it is redacted
-    // and shown as typed; a bare key=value, which bootstrap splits into two tokens, falls back to the normalized
-    // invocation, so no value survives either way.
-    const typedAttempt = (rawArgv: string[], argv: string[], trace: TypoInvocation["trace"]): string => {
+    // Codex and Greptile reviews on PR #1862: the typed attempt is the normalized invocation as its redaction left it,
+    // with each flag bootstrap corrected spelled as typed again, so no value returns whatever bootstrap rewrote.
+    // Bootstrap's own normalization drives these cases.
+    const typedAttempt = (rawArgv: string[]): { attempted: string; fields: unknown } => {
       try {
-        enforceTypo({ commandName: "history", argv, trace }, rawArgv);
+        enforceTypo(normalizeBootstrapInvocation([...rawArgv]), rawArgv);
       } catch (error) {
-        const text = JSON.stringify(error);
-        expect(text).not.toContain("alias-value-canary");
-        expect(text).not.toContain("bare-value-canary");
-        return (error as { context: { recovery: { attempted_command: string } } }).context.recovery.attempted_command;
+        expect(JSON.stringify(error), rawArgv.join(" ")).not.toMatch(/value-canary/u);
+        const recovery = (error as { context: { recovery: { attempted_command: string; provided_fields: unknown } } }).context.recovery;
+        return { attempted: recovery.attempted_command, fields: recovery.provided_fields };
       }
       throw new Error("expected a typo refusal");
     };
-    expect(typedAttempt(
-      ["history", "redact", "pm-example", "--lit_eral", "alias-value-canary", "--replacment", "again"],
-      ["history", "redact", "pm-example", "--literal", "alias-value-canary", "--replacement", "again"],
-      [{ reason: "flag_alias", from: "--lit_eral", to: ["--literal"] }, { reason: "flag_typo", from: "--replacment", to: ["--replacement"] }],
-    )).toContain('--lit_eral "[redacted]" --replacment "[redacted]"');
-    expect(typedAttempt(
-      ["history", "redact", "pm-example", "literal=bare-value-canary", "--replacment", "again"],
-      ["history", "redact", "pm-example", "--literal", "bare-value-canary", "--replacement", "again"],
-      [{ reason: "bare_key_value", from: "literal=bare-value-canary", to: ["--literal", "bare-value-canary"] }, { reason: "flag_typo", from: "--replacment", to: ["--replacement"] }],
-    )).toContain('--literal "[redacted]" --replacement "[redacted]"');
-    // Codex and Greptile reviews on PR #1862: command words, flag names and the placeholder are not values, so a value
-    // one of them happens to contain keeps the typed spelling.
+    expect(typedAttempt(["history", "redact", "pm-example", "--lit_eral", "alias-value-canary", "--replacment", "again"]).attempted)
+      .toBe('pm history redact pm-example --lit_eral "[redacted]" --replacment "[redacted]"');
+    // A bare key=value shows as the option bootstrap made of it, beside the typed spelling of every corrected flag.
+    expect(typedAttempt(["history", "redact", "pm-example", "literal=bare-value-canary", "--replacment", "again"]).attempted)
+      .toBe('pm history redact pm-example --literal "[redacted]" --replacment "[redacted]"');
+    expect(typedAttempt(["history", "redact", "pm-example", "literal=bare-value-canary[redacted]text", "--replacment", "again"]).attempted)
+      .toBe('pm history redact pm-example --literal "[redacted]" --replacment "[redacted]"');
+    // Command words, positionals, flag names and the placeholder are not values: a value one of them equals or
+    // contains keeps the typed spelling, a leading boolean option included.
     for (const value of ["act", "place", "a", "acted", "redact", "history", "pm-example"]) {
-      expect(typedAttempt(
-        ["history", "redact", "pm-example", "--literl", value, "--replacement", "done"],
-        ["history", "redact", "pm-example", "--literal", value, "--replacement", "done"],
-        [{ reason: "flag_typo", from: "--literl", to: ["--literal"] }],
-      ), value).toContain('history redact pm-example --literl "[redacted]" --replacement "[redacted]"');
+      expect(typedAttempt(["history", "redact", "pm-example", "--literl", value, "--replacement", "done"]), value)
+        .toEqual({ attempted: 'pm history redact pm-example --literl "[redacted]" --replacement "[redacted]"', fields: ["--literl", "--replacement"] });
     }
-    // An alias spelling the typed mapping does not follow is searched, inline value or separated, so it falls back.
-    expect(typedAttempt(
-      ["history", "redact", "pm-example", "-l=bare-value-canary", "--replacment", "again"],
-      ["history", "redact", "pm-example", "--literal=bare-value-canary", "--replacement", "again"],
-      [{ reason: "flag_alias", from: "-l=bare-value-canary", to: ["--literal=bare-value-canary"] }, { reason: "flag_typo", from: "--replacment", to: ["--replacement"] }],
-    )).toContain('"--literal=[redacted]" --replacement "[redacted]"');
-    expect(typedAttempt(
-      ["history", "redact", "pm-example", "-L", "bare-value-canary", "--replacment", "again"],
-      ["history", "redact", "pm-example", "--literal", "bare-value-canary", "--replacement", "again"],
-      [{ reason: "flag_alias", from: "-L", to: ["--literal"] }, { reason: "flag_typo", from: "--replacment", to: ["--replacement"] }],
-    )).toContain('--literal "[redacted]" --replacement "[redacted]"');
-    // A boolean option before the command does not make the next command word a value (Codex review on PR #1862).
-    expect(typedAttempt(
-      ["--json", "history", "redact", "pm-example", "--literl", "history", "--replacement", "done"],
-      ["--json", "history", "redact", "pm-example", "--literal", "history", "--replacement", "done"],
-      [{ reason: "flag_typo", from: "--literl", to: ["--literal"] }],
-    )).toContain('--json history redact pm-example --literl "[redacted]" --replacement "[redacted]"');
-    // A rewritten token is searched whole, so a value holding the placeholder text still falls back.
-    expect(typedAttempt(
-      ["history", "redact", "pm-example", "literal=bare-value-canary[redacted]text", "--replacment", "again"],
-      ["history", "redact", "pm-example", "--literal", "bare-value-canary[redacted]text", "--replacement", "again"],
-      [{ reason: "bare_key_value", from: "literal=bare-value-canary[redacted]text", to: ["--literal", "bare-value-canary[redacted]text"] }, { reason: "flag_typo", from: "--replacment", to: ["--replacement"] }],
-    )).toContain('--literal "[redacted]" --replacement "[redacted]"');
-    // An empty inline value has nothing to leak, so the typed attempt stands.
-    expect(typedAttempt(
-      ["history", "redact", "pm-example", "--literl=", "--replacement", "again"],
-      ["history", "redact", "pm-example", "--literal=", "--replacement", "again"],
-      [{ reason: "flag_typo", from: "--literl=", to: ["--literal="] }],
-    )).toContain('"--literl=[redacted]" --replacement "[redacted]"');
+    expect(typedAttempt(["--json", "history", "redact", "pm-example", "--literl", "history", "--replacement", "done"]).attempted)
+      .toBe('pm --json history redact pm-example --literl "[redacted]" --replacement "[redacted]"');
+    expect(typedAttempt(["--json", "history", "redact", "pm-example", "message=Use --json", "--literl", "story", "--replacement", "done"]).fields)
+      .toEqual(["--json", "--message", "--literl", "--replacement"]);
+    // Bootstrap corrects nothing after the terminator, so a mistyped flag there is not read as a sensitive one, and
+    // the replacement value after it stays redacted.
+    expect(typedAttempt(["history", "redact", "pm-example", "--dry-rn", "--literl", "word", "--json", "--", "--literl", "--replacement", "done-value-canary"]).attempted)
+      .toBe('pm history redact pm-example --dry-rn --literl "[redacted]" --json -- --literl --replacement "[redacted]"');
+    // Each typed spelling returns to the occurrence it came from, and an empty inline value stays redacted.
+    expect(typedAttempt(["history", "redact", "pm-example", "--literal", "a", "--literl", "b"]).attempted)
+      .toBe('pm history redact pm-example --literal "[redacted]" --literl "[redacted]"');
+    expect(typedAttempt(["history", "redact", "pm-example", "--literl=", "--replacement", "again"]).attempted)
+      .toBe('pm history redact pm-example "--literl=[redacted]" --replacement "[redacted]"');
+    // A spelling bootstrap rewrote to a sensitive option but that is not a long flag (an attached short alias) is
+    // shown as the option it became, its value redacted with it.
+    let attachedError: unknown;
+    try {
+      enforceTypo({
+        commandName: "history",
+        argv: ["history", "redact", "pm-example", "--literal=attached-value-canary", "--replacement", "again"],
+        trace: [{ reason: "flag_alias", from: "-lattached-value-canary", to: ["--literal=attached-value-canary"] }, { reason: "flag_typo", from: "--replacment", to: ["--replacement"] }],
+      }, ["history", "redact", "pm-example", "-lattached-value-canary", "--replacment", "again"]);
+    } catch (error) {
+      attachedError = error;
+    }
+    expect(JSON.stringify(attachedError)).not.toContain("attached-value-canary");
+    expect(attachedError).toMatchObject({ context: { recovery: { attempted_command: 'pm history redact pm-example "--literal=[redacted]" --replacment "[redacted]"' } } });
     expect((valueTypoError as { context: { recovery: { attempted_command: string } } }).context.recovery.attempted_command).toContain('--literl "[redacted]" --json');
   });
 });
