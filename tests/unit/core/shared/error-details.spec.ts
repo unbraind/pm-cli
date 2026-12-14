@@ -378,8 +378,15 @@ describe("producer error diagnostics admission (GH-1631)", () => {
     cyclic.self = cyclic;
     expect(() => storedItemDetailsBytes(cyclic)).toThrow(TypeError);
     expect(() => storedItemDetailsBytes({ sample: [1n] })).toThrow(TypeError);
-    // A shared object that is no ancestor is measured as JSON.stringify measures it.
+    // A shared object that is no ancestor is measured as JSON.stringify measures it, at every place it is
+    // reached: one copy of a short-keyed entry fits and two do not (CodeRabbit on PR #1848).
+    const entry = { k: "x".repeat(1_100) };
+    expect(storedItemDetailsBytes([entry])).toBe(bytes([entry]));
+    expect(storedItemDetailsBytes([entry])).toBeLessThanOrEqual(STORED_ITEM_DETAILS_MAX_BYTES);
+    expect(storedItemDetailsBytes([entry, entry])).toBe(bytes([entry, entry]));
+    expect(storedItemDetailsBytes([entry, entry])).toBeGreaterThan(STORED_ITEM_DETAILS_MAX_BYTES);
+    // Past the ceiling through a key, the one stand-in is reused for each place.
     const shared = { [long.slice(0, 3_000)]: 1 };
-    expect(storedItemDetailsBytes([shared, shared])).toBeGreaterThan(STORED_ITEM_DETAILS_MAX_BYTES);
+    expect(storedItemDetailsBytes([shared, shared])).toBeGreaterThan(2 * (STORED_ITEM_DETAILS_MAX_BYTES + 1));
   });
 });
