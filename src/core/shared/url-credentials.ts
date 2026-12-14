@@ -802,9 +802,7 @@ function authoritySpans(text: string): CredentialSpan[] {
  * backslash only a special parser reads an authority (GH-1847).
  */
 function authorityStarts(text: string, drivePath: boolean): { all: number[]; slashOpened: number[] } {
-  // After a special scheme a parser reads an authority behind any number of slashes, none included.
-  const schemeStarts = Array.from(text.matchAll(SPECIAL_SCHEME_COLON), (scheme) => afterAuthoritySlashes(text, scheme.index + scheme[0].length));
-  const starts = new AscendingStarts(schemeStarts);
+  const starts = new AscendingStarts(text);
   let index = 0;
   while (index < text.length) index = indexOfNext(AUTHORITY_SLASH, text, starts.readRun(text, index, drivePath));
   return starts.lists();
@@ -814,16 +812,26 @@ function authorityStarts(text: string, drivePath: boolean): { all: number[]; sla
  * The starts of {@link authorityStarts}, kept in ascending order as two
  * ascending scans give them, a start both give kept once: two sets of half a
  * million starts, then sorted copies, were most of a slash-only string's
- * cost (Codex review round 49 on PR #1848).
+ * cost (Codex review round 49 on PR #1848). The special schemes are found as
+ * the slash scan reaches them, each by its end alone, and the slash-opened
+ * starts are `all` itself until a start that is not slash-opened is kept: a
+ * list of every scheme start and two copies of it, each built from a match
+ * object per scheme, were most of a string of 1.6 million schemes' cost (Codex
+ * review round 50 on PR #1848).
  */
 class AscendingStarts {
-  private readonly all: number[] = [];
-  private readonly slashOpened: number[] = [];
-  private readonly schemeStarts: readonly number[];
-  private nextScheme = 0;
+  private readonly all: StartList;
+  private slashOpened: StartList | undefined;
+  private readonly text: string;
+  private readonly schemes: RegExp;
+  /** The next special scheme's authority start, or -1 once there is none. */
+  private nextScheme: number;
 
-  constructor(schemeStarts: readonly number[]) {
-    this.schemeStarts = schemeStarts;
+  constructor(text: string) {
+    this.text = text;
+    this.all = new StartList(text);
+    this.schemes = new RegExp(SPECIAL_SCHEME_COLON);
+    this.nextScheme = this.findScheme();
   }
 
   /**
@@ -853,7 +861,7 @@ class AscendingStarts {
   /** Both lists, once every scheme start is kept; where slashes open every start, they are one array. */
   lists(): { all: number[]; slashOpened: number[] } {
     this.keepSchemeStarts(Number.POSITIVE_INFINITY);
-    return { all: this.all, slashOpened: this.slashOpened.length === this.all.length ? this.all : this.slashOpened };
+    return { all: this.all.starts, slashOpened: (this.slashOpened ?? this.all).starts };
   }
 
   private add(start: number, bySlashes: boolean): void {
@@ -861,15 +869,56 @@ class AscendingStarts {
     this.keep(start, bySlashes);
   }
 
+  /** The authority start behind the next special scheme, found by the match's end alone, or -1. */
+  private findScheme(): number {
+    return this.schemes.test(this.text) ? afterAuthoritySlashes(this.text, this.schemes.lastIndex) : -1;
+  }
+
   private keepSchemeStarts(through: number): void {
-    for (; this.nextScheme < this.schemeStarts.length && this.schemeStarts[this.nextScheme]! <= through; this.nextScheme += 1) {
-      this.keep(this.schemeStarts[this.nextScheme]!, true);
-    }
+    for (; this.nextScheme >= 0 && this.nextScheme <= through; this.nextScheme = this.findScheme()) this.keep(this.nextScheme, true);
   }
 
   private keep(start: number, bySlashes: boolean): void {
-    if (this.all.at(-1) !== start) this.all.push(start);
-    if (bySlashes && this.slashOpened.at(-1) !== start) this.slashOpened.push(start);
+    // The first start that is not slash-opened, and that the list of all would keep, parts the two lists.
+    if (!bySlashes && this.slashOpened === undefined && this.all.keeps(start)) this.slashOpened = this.all.copy();
+    if (bySlashes) this.slashOpened?.add(start);
+    this.all.add(start);
+  }
+}
+
+/**
+ * Ascending authority starts, each kept once, without the starts that no
+ * reading opens a segment at. {@link segmentSpans} skips a start before the
+ * end of the segment it last opened, and under every reading that end lies
+ * at or after the first unit of {@link ANY_AUTHORITY_END} from the last kept
+ * start. So a start before that unit is skipped by every reading, and 1.6
+ * million schemes with no slash between them are one start (Codex review
+ * round 50 on PR #1848).
+ */
+class StartList {
+  readonly starts: number[];
+  private readonly text: string;
+  /** The first unit of {@link ANY_AUTHORITY_END} at or after the last kept start. */
+  private end: number;
+
+  constructor(text: string, starts: number[] = [], end = -1) {
+    this.text = text;
+    this.starts = starts;
+    this.end = end;
+  }
+
+  keeps(start: number): boolean {
+    return this.starts.length === 0 || (start !== this.starts.at(-1) && start >= this.end);
+  }
+
+  add(start: number): void {
+    if (!this.keeps(start)) return;
+    this.starts.push(start);
+    this.end = indexOfNext(ANY_AUTHORITY_END, this.text, start);
+  }
+
+  copy(): StartList {
+    return new StartList(this.text, this.starts.slice(), this.end);
   }
 }
 
@@ -912,6 +961,12 @@ const SENTENCE_ENDS = [
 
 /** White space of any kind: only a string that holds some has a sentence reading of its own. */
 const WHITE_SPACE = /\s/u;
+
+/**
+ * A unit some reading ends an authority at: every unit of
+ * {@link AUTHORITY_ENDS} and {@link SENTENCE_ENDS}, and no other.
+ */
+const ANY_AUTHORITY_END = /[/\\?#\s]/g;
 
 /** Where `pattern` next matches at or after `from`, or the text's length: a native search, so a long stretch costs one search. */
 function indexOfNext(pattern: RegExp, text: string, from: number): number {
@@ -1266,14 +1321,17 @@ type SpanBounds = Span | { readonly start: number; readonly end: number };
  * spans are read once, as they come, and the parts fold as they come
  * ({@link TextParts}).
  */
-function replaceSpansTraced(text: string, spans: Iterable<SpanBounds>, traced: boolean): { text: string; runs?: Runs } {
+function replaceSpansTraced(text: string, spans: Iterable<SpanBounds>, traced: boolean, keeps?: KeptStretches): TracedReplacement {
   const parts = new TextParts();
   const runs: Runs = [];
   let cursor = 0;
   let replaced = false;
+  const removesKept = keeps === undefined ? undefined : removesAnyOf(keeps);
+  let lost = false;
   for (const span of spans) {
     const start = "start" in span ? span.start : span[0];
     const end = "start" in span ? span.end : span[1];
+    lost ||= removesKept?.(start, end) === true;
     parts.push(text.slice(cursor, start));
     parts.push(URL_CREDENTIAL_PLACEHOLDER);
     if (traced) {
@@ -1288,8 +1346,30 @@ function replaceSpansTraced(text: string, spans: Iterable<SpanBounds>, traced: b
   // Spans that each already spell the placeholder leave the text as it was, which is then taken as it is: a
   // joined copy of a 32 MiB document was built only to be found equal (Codex review round 49 on PR #1848).
   if (parts.spells(text)) return { text };
+  // A replacement that removes a unit `keeps` holds is never built: no reading that takes it is chosen.
+  if (lost) return { text, lost: true };
   if (traced) appendRun(runs, text.length - cursor, cursor);
   return { text: parts.join(), runs };
+}
+
+/**
+ * What {@link replaceSpansTraced} gives: the replaced text and its runs, or,
+ * where a span removed a unit the caller's `keeps` holds, `lost` and the text
+ * as it was read, the replacement never built.
+ */
+interface TracedReplacement {
+  readonly text: string;
+  readonly runs?: Runs;
+  readonly lost?: true;
+}
+
+/** Whether a span, among spans given in ascending order, removes any unit of `keeps`. */
+function removesAnyOf(keeps: KeptStretches): (start: number, end: number) => boolean {
+  let at = 0;
+  return (start, end) => {
+    while (at < keeps.length && keeps[at + 1]! <= start) at += 2;
+    return start < end && at < keeps.length && keeps[at]! < end;
+  };
 }
 
 /**
@@ -1554,6 +1634,11 @@ function forEachShortSpelling(lowered: string, length: number, spellings: Readon
   for (let index = 0; index + length <= lowered.length; index += 1) {
     if (spellings.has(lowered.slice(index, index + length))) visit(index, index + length);
   }
+}
+
+/** Whether an invocation registered no fragment and no short spelling, so that no text of it matches one. */
+function registersNothing(invocation: InvocationCredentials): boolean {
+  return invocation.fragments.size === 0 && invocation.shortSpellings.size === 0;
 }
 
 /** Visit every registered fragment and short spelling that occurs in the lowered text, as a start and an end. */
@@ -1908,7 +1993,7 @@ function readRegisteredFragments(text: string, invocation: InvocationCredentials
 function registeredFragmentCover(text: string, invocation: InvocationCredentials): Uint8Array | undefined {
   // An invocation that registered no fragment and no short spelling matches nothing, so its text is never
   // lowered or read unit by unit: a 32 MiB document was read so twice (Codex review round 49 on PR #1848).
-  if (invocation.fragments.size === 0 && invocation.shortSpellings.size === 0) return undefined;
+  if (registersNothing(invocation)) return undefined;
   const lowered = lowerPreservingLength(text);
   const covered = new Uint8Array(text.length);
   let found = false;
@@ -2392,7 +2477,10 @@ export function redactUrlCredentialsInText(text: string): string {
 /** {@link redactUrlCredentialsInText} inside its redaction. */
 function redactText(text: string): string {
   const invocation = invocations.getStore() ?? NO_INVOCATION;
-  if (!invocation.carried) return redactUrlUserinfoInText(text);
+  // An invocation that registered no fragment and no short spelling removes nothing, so its rounds settle the
+  // URL rule alone, as an uncarried text does; read that way, it takes the uncarried shortcuts past a second
+  // admission (Codex review round 50 on PR #1848: a 48 MiB document was rebuilt through it).
+  if (!invocation.carried || registersNothing(invocation)) return redactUrlUserinfoInText(text);
   // One URL pass runs first, while every separator is still in place: a registered fragment can span a
   // separator (a password holding `%40` before an `a`-initial host) and would hide the userinfo end. It is
   // one pass, as 2026.12.11 ran it: settled first, a second join could take text that removing a fragment
@@ -2587,10 +2675,10 @@ function chooseReadingOf(document: string): { reading: Reading; admitted: boolea
   // reading is built to be judged; a string reading is judged by the units it keeps, and built only if chosen.
   // A reading that changed nothing keeps every unit, which no other reading can better, so it carries no
   // mask (Codex review on PR #1848: two more document-sized masks were built after an unchanged token reading).
-  const judges: Array<() => { kept: KeptStretches | undefined; reading: Reading | (() => Reading) }> = [
+  const judges: Array<() => { kept: KeptStretches | undefined; reading: Reading | (() => Reading) } | undefined> = [
     () => {
-      const reading = readToken(document);
-      return { kept: reading.runs === undefined ? undefined : keptUnits(reading, document.length), reading };
+      const reading = readTokenKeeping(document, wordsKept);
+      return reading && { kept: reading.runs === undefined ? undefined : keptUnits(reading, document.length), reading };
     },
     ...[readLedOrPlainWord, readNestedWord].map((readWord) => () => ({
       kept: documentStringsKept(document, readWord),
@@ -2598,7 +2686,9 @@ function chooseReadingOf(document: string): { reading: Reading; admitted: boolea
     })),
   ];
   for (const judge of judges) {
-    const { kept, reading } = judge();
+    const judged = judge();
+    if (judged === undefined) continue;
+    const { kept, reading } = judged;
     const count = kept === undefined ? document.length : countKept(kept);
     if (count > bestCount && (kept === undefined || keepsAll(kept, wordsKept))) {
       best = reading;
@@ -2861,28 +2951,43 @@ function readToken(token: string): Reading {
   return readWith(token, (current) => tokenSpanSequence(current), true);
 }
 
+/**
+ * {@link readToken} where only a reading that keeps every unit of `keeps`
+ * can be used: nothing where its first pass removes one of them, since each
+ * later pass only removes more. Such a reading's text is never built: two
+ * losing readings of a 48 MiB document were each joined only to be rejected
+ * (Codex review round 50 on PR #1848).
+ */
+function readTokenKeeping(token: string, keeps: KeptStretches): Reading | undefined {
+  return readWith(token, (current) => tokenSpanSequence(current), true, keeps);
+}
+
 /** One word read as a string of a JSON document is ({@link jsonLiteralSpans}), until it settles. */
-function readNestedWord(_lead: string, word: string): Reading {
+function readNestedWord(word: string): Reading {
   return readWith(word, (current) => jsonLiteralSpans(current, 1, false));
 }
 
 /** A string's first word read after its JSON lead ({@link readLedWord}), any other word by the token rule. */
-function readLedOrPlainWord(lead: string, word: string, offset: number): Reading {
-  return offset === 0 ? readLedWord(lead, word) : readToken(word);
+function readLedOrPlainWord(word: string, _offset: number, ledWord: string | undefined): Reading {
+  return ledWord === undefined ? readToken(word) : readLedWord(ledWord, ledWord.length - word.length);
 }
 
 /** Replace the spans a reader finds until the text settles, tracking where each unit came from. */
-function readWith(token: string, spansOf: (current: string) => Iterable<CredentialSpan>, carriesDocuments = false): Reading {
+function readWith(token: string, spansOf: (current: string) => Iterable<CredentialSpan>, carriesDocuments?: boolean): Reading;
+function readWith(token: string, spansOf: (current: string) => Iterable<CredentialSpan>, carriesDocuments: boolean, keeps: KeptStretches): Reading | undefined;
+function readWith(token: string, spansOf: (current: string) => Iterable<CredentialSpan>, carriesDocuments = false, keeps?: KeptStretches): Reading | undefined {
   let current: Reading = { text: token };
   for (let pass = 0; pass < REDACTION_PASSES; pass += 1) {
     // Each unit of the current text traces back to the token's unit, a placeholder's to none. The text keeps
-    // its verdict while its spans are found and until its replacement carries it.
+    // its verdict while its spans are found and until its replacement carries it. Only the first pass reads
+    // the token's own units, so only it is checked against `keeps`.
     const read = current.text;
     const next = whileReading(read, () => {
-      const replaced = replaceSpansTraced(read, spansOf(read), true);
-      if (carriesDocuments && replaced.text !== read) carryDocumentVerdict(read, replaced.text);
+      const replaced = replaceSpansTraced(read, spansOf(read), true, pass === 0 ? keeps : undefined);
+      if (carriesDocuments && replaced.lost !== true && replaced.text !== read) carryDocumentVerdict(read, replaced.text);
       return replaced;
     });
+    if (next.lost === true) return undefined;
     if (next.text === read) break;
     current = composeReadings(current, next);
   }
@@ -2918,8 +3023,14 @@ function addPlainWords(builder: ReadingBuilder, text: string, from: number, to: 
   return changed;
 }
 
-/** Reads one word of a JSON string, given the JSON text that leads to the string and the word's offset in it. */
-type WordReader = (lead: string, word: string, offset: number) => Reading;
+/**
+ * Reads one word of a JSON string, given the word, its offset in the string
+ * and, for a string's first word, the JSON text that leads to the string
+ * with the word after it: one slice of the document, so a long first word is
+ * never copied to put its lead before it (Codex review round 50 on PR #1848:
+ * two 48 MiB copies of one word).
+ */
+type WordReader = (word: string, offset: number, ledWord: string | undefined) => Reading;
 
 /**
  * Each string of a JSON document (keys included), split at its blanks, with
@@ -2967,14 +3078,14 @@ function* changedStringWords(document: string, readWord: WordReader): Generator<
   let leadStart = 0;
   // The span parsed as a JSON object or array, so its literals are known.
   for (const [start, end] of jsonStringLiterals(document)!) {
-    const lead = document.slice(leadStart, start);
+    const leadFrom = leadStart;
     leadStart = end;
     // A string with no at sign, encoded at sign or unicode escape is left whole by every word reader (its lead
     // is JSON structure, which holds none), so it stays in the kept stretch and costs nothing of its own
     // (Codex review on PR #1848: a quarter million short members held 174 MiB).
     if (!marked(start, end)) continue;
     for (const match of document.slice(start, end).matchAll(WORD_RUN)) {
-      const reading = readWord(lead, match[0], match.index);
+      const reading = readWord(match[0], match.index, match.index === 0 ? document.slice(leadFrom, start + match[0].length) : undefined);
       // A word read unchanged stays in the kept stretch, as readPlainWords keeps it (Codex review on PR #1848:
       // one mark made every word and blank of a long string a part of its own, and a first word read after
       // its lead carries one run from its start even where it is unchanged).
@@ -2992,8 +3103,10 @@ function* changedStringWords(document: string, readWord: WordReader): Generator<
  * reads, and one that ran on into the word leaves the placeholder and what
  * follows the span.
  */
-function readLedWord(lead: string, word: string): Reading {
-  const read = readToken(`${lead}${word}`);
+function readLedWord(ledWord: string, leadLength: number): Reading {
+  const lead = ledWord.slice(0, leadLength);
+  const word = ledWord.slice(leadLength);
+  const read = readToken(ledWord);
   const fromWord = (start: number): Reading => ({ text: read.text.slice(start), runs: runsAfterLead(read, start, lead.length) });
   if (read.text.startsWith(lead)) return fromWord(lead.length);
   if (read.text.endsWith(word)) return readToken(word);
@@ -3232,4 +3345,7 @@ export const urlCredentialsTestOnly = {
   wordRun: WORD_RUN,
   TextParts,
   authorityStarts,
+  anyAuthorityEnd: ANY_AUTHORITY_END,
+  authorityEndings: [...AUTHORITY_ENDS, ...SENTENCE_ENDS].map(({ ends }) => ends),
+  documentStringsKept,
 };

@@ -1932,8 +1932,9 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
       searches.mockRestore();
     }
     expect(longLowered).toBe(0);
-    // Only the passes that change the document join it: two replacements and the word reading's.
-    expect(longJoins).toBe(3);
+    // Only the replacement that changes the document joins it. The invocation registered nothing, so since
+    // round 50 the text is read as an uncarried one; the carried rounds joined three.
+    expect(longJoins).toBe(1);
     // Only segments that hold an at sign are read for one; the previous head read 480,024.
     expect(atSearches).toBeLessThan(100);
     // The two scans' starts merge in order, a start both find kept once; where no backslash opens one, both
@@ -1943,6 +1944,62 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     expect(slashOpened).toBe(all);
     const mixed = urlCredentialsTestOnly.authorityStarts("//a\\\\b", false);
     expect([mixed.all, mixed.slashOpened]).toStrictEqual([[2, 5], [2]]);
+  });
+
+  it("builds no reading that cannot be chosen, copies no first word to lead it, and keeps no start no reading opens (Codex review round 50 on PR #1848)", () => {
+    // A token reading that already lost a unit the word reading keeps was joined only to be rejected; a carried
+    // invocation that registered nothing was admitted a second time; a string's first word was copied behind its
+    // lead; and every one of 1.6 million schemes was kept as a start, three times over. Each output is
+    // d8542c156's.
+    const join = urlCredentialsTestOnly.TextParts.prototype.join;
+    let longJoins = 0;
+    const joins = vi.spyOn(urlCredentialsTestOnly.TextParts.prototype, "join").mockImplementation(function (this: InstanceType<typeof urlCredentialsTestOnly.TextParts>) {
+      const joined = join.call(this);
+      if (joined.length >= 2 ** 20) longJoins += 1;
+      return joined;
+    });
+    const long = "x".repeat(2 ** 20);
+    try {
+      expect(redactUrlCredentialsInText(`{"s":"ref:y@x z@b", "p":"${long}@x"}`)).toBe(`{"s":"ref:[redacted]@x z@b", "p":"${long}@x"}`);
+      // Only the chosen string reading is built, once in each pass that reads the document.
+      expect(longJoins).toBe(2);
+      longJoins = 0;
+      expect(runWithUrlCredentialInvocation(["a:b@c"], () => redactUrlCredentialsInText(`{"q":"note:V@x", "p":"C:/${long}@x"}`))).toBe(
+        `{"q":"note:[redacted]@x", "p":"C:/${long}@x"}`,
+      );
+      expect(longJoins).toBe(1);
+    } finally {
+      joins.mockRestore();
+    }
+    // A string's first word is read with its lead, as one text; any later word alone.
+    const document = '{"a":"b@c d@e", "f":"g@h", "i":"no at"}';
+    const reads: Array<[string, number, string | undefined]> = [];
+    urlCredentialsTestOnly.documentStringsKept(document, (word, offset, ledWord) => {
+      reads.push([word, offset, ledWord]);
+      return { text: word };
+    });
+    expect(reads).toStrictEqual([
+      ["b@c", 0, '":"b@c'],
+      ["d@e", 4, undefined],
+      ["g@h", 0, '":"g@h'],
+    ]);
+    // A start inside the segment the last kept start opens under every reading is not kept.
+    expect(urlCredentialsTestOnly.authorityStarts(`${"ws:".repeat(4)}@x`, false)).toStrictEqual({ all: [3], slashOpened: [3] });
+    expect(redactUrlCredentialsInText(`[ "${"ws:".repeat(4)}@x"]`)).toBe('[ "ws:[redacted]@x"]');
+    expect(urlCredentialsTestOnly.authorityStarts("ws:a/ws:b?ws:c ws:d\\\\e", false)).toStrictEqual({ all: [3, 8, 13, 18, 21], slashOpened: [3, 8, 13, 18] });
+    // That holds only while the units any reading ends an authority at are exactly those every ending names.
+    const { anyAuthorityEnd, authorityEndings } = urlCredentialsTestOnly;
+    const disagreements: number[] = [];
+    for (let unit = 0; unit <= 0xff_ff; unit += 1) {
+      const character = String.fromCharCode(unit);
+      const ends = authorityEndings.some((ending) => {
+        ending.lastIndex = 0;
+        return ending.test(character);
+      });
+      anyAuthorityEnd.lastIndex = 0;
+      if (anyAuthorityEnd.test(character) !== ends) disagreements.push(unit);
+    }
+    expect(disagreements).toStrictEqual([]);
   });
 });
 
