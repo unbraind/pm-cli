@@ -1728,8 +1728,10 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     const text = `[ ${children.join(", ")} ]`;
     const read = urlCredentialsTestOnly.jsonSyntax.accepts;
     let mostKept = 0;
+    let mostEntries = 0;
     const accepts = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts").mockImplementation((candidate) => {
       mostKept = Math.max(mostKept, urlCredentialsTestOnly.keptVerdictUnits());
+      mostEntries = Math.max(mostEntries, urlCredentialsTestOnly.unreadVerdicts());
       return read(candidate);
     });
     try {
@@ -1739,6 +1741,10 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     }
     expect(mostKept).toBeGreaterThan(0);
     expect(mostKept).toBeLessThanOrEqual(4 * 1024 * 1024);
+    // The unit bound alone would keep about 63 of these children; the entry bound keeps 32 (CodeRabbit on PR
+    // #1848).
+    expect(mostEntries).toBeGreaterThan(1);
+    expect(mostEntries).toBeLessThanOrEqual(32);
   });
 
   it("keeps a bounded number of units of the versions a settle pass leaves behind", () => {

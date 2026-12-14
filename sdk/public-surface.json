@@ -3748,63 +3748,6 @@
       ],
       "package_version": "2026.12.6",
       "reason": "assertRecordedRecoveryData on abandon options exists only on this unmerged branch (absent from main and every release) and abandon never called it"
-    },
-    {
-      "changes": [
-        "signature ./sdk:PmProjectedDiagnostic",
-        "signature ./sdk/contracts:PmProjectedDiagnostic",
-        "signature ./sdk/runtime:PmProjectedDiagnostic"
-      ],
-      "package_version": "2026.12.12",
-      "reason": "PR #1848 Codex review: PmProjectedDiagnostic now types details_omitted as the receipt as written or the compact PmCompactDetailsOmission (reason shortened, byte_limit optional, path dropped) that action_only and compact renderings return, so callers narrow before reading a path. The runtime output is unchanged; only a previously unsound type is corrected."
-    },
-    {
-      "changes": [
-        "signature ./sdk:PmProjectedDiagnostic",
-        "signature ./sdk/contracts:PmProjectedDiagnostic",
-        "signature ./sdk/runtime:PmProjectedDiagnostic"
-      ],
-      "package_version": "2026.12.12",
-      "reason": "PR #1848 Codex review: PmProjectedDiagnostic is a homomorphic mapped type again, as Partial was, so unions, index signatures and constrained generics keep every field; only the details_omitted value is widened to the receipt as written or PmCompactDetailsOmission."
-    },
-    {
-      "changes": [
-        "signature ./sdk:PmProjectedDiagnostic",
-        "signature ./sdk/contracts:PmProjectedDiagnostic",
-        "signature ./sdk/runtime:PmProjectedDiagnostic"
-      ],
-      "package_version": "2026.12.12",
-      "reason": "PmProjectedDiagnostic widens details_omitted for dictionary-typed diagnostics too, so their callers narrow before reading a compact receipt's dropped path (Greptile review on PR #1848)"
-    },
-    {
-      "changes": [
-        "signature ./sdk:PmProjectedDiagnostic",
-        "signature ./sdk/contracts:PmProjectedDiagnostic",
-        "signature ./sdk/runtime:PmProjectedDiagnostic"
-      ],
-      "package_version": "2026.12.12",
-      "reason": "PmProjectedDiagnostic widens every key that can name details_omitted, an index signature's string included, so generic and dynamic-key dictionary consumers narrow before reading a compact receipt's dropped path (Codex review on PR #1848)"
-    },
-    {
-      "changes": [
-        "signature ./sdk:PmProjectedDiagnostic",
-        "signature ./sdk/contracts:PmProjectedDiagnostic",
-        "signature ./sdk/runtime:PmProjectedDiagnostic"
-      ],
-      "package_version": "2026.12.12",
-      "reason": "PmProjectedDiagnostic keeps code and required required through a key-remapped part with the same projected value, so a generic keyof read narrows too, and leaves a primitive dictionary value unwidened since only an object receipt is compacted (Codex review on PR #1848)"
-    },
-    {
-      "changes": [
-        "signature ./sdk:PmProjectedDiagnostic",
-        "signature ./sdk/contracts:PmProjectedDiagnostic",
-        "signature ./sdk/runtime:PmProjectedDiagnostic",
-        "symbol ./sdk:PmCompactDetailsOmission removed",
-        "symbol ./sdk/contracts:PmCompactDetailsOmission removed",
-        "symbol ./sdk/runtime:PmCompactDetailsOmission removed"
-      ],
-      "package_version": "2026.12.12",
-      "reason": "PR #1848 round 42: PmProjectedDiagnostic returns to the 2026.12.12 Partial view and the unreleased PmCompactDetailsOmission is withdrawn, so no released consumer type changes"
     }
   ],
   "entrypoints": {

@@ -3225,6 +3225,7 @@ export const urlCredentialsTestOnly = {
   isJsonText,
   jsonSyntax,
   keptVerdictUnits,
+  unreadVerdicts,
   keptUnits,
   keepsAll,
   specialSchemeColon: SPECIAL_SCHEME_COLON,
