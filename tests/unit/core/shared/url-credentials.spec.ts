@@ -1475,7 +1475,9 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     const members = "{},".repeat(22_000);
     const spaced = `{"msg":"abc:def@x", "items":[${members}{}]}`;
     expect(spaced.length).toBeGreaterThan(65_536);
-    expect(redactUrlCredentialsInText(spaced)).toBe(`{"msg":"abc:[redacted]@x", "items":[${members}{}]}`);
+    // A spaced text this long is read word by word, as both releases read it (Codex review round 52 on PR #1848);
+    // the same document as one token is still read as a document.
+    expect(redactUrlCredentialsInText(spaced)).toBe(`{"msg":[redacted]@x", "items":[${members}{}]}`);
     expect(redactUrlCredentialsInToken(`{"msg":"abc:def@x","items":[${members}{}]}`)).toBe(
       `{"msg":"abc:[redacted]@x","items":[${members}{}]}`,
     );
@@ -1490,13 +1492,19 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     // Codex review round 44 on PR #1848: eight long strings that are documents pushed their parent's verdict
     // out before its replacement could carry it, so the parent and its replacement were parsed five times. A text
     // a reading is still reading keeps its verdict now, whatever is judged meanwhile.
+    // Since round 52 a spaced text this long is read word by word, as both releases read it, so no document of
+    // it is parsed at all.
     const kids = Array.from({ length: 8 }, (_, index) => `[${"1,".repeat(33_000)}"@${index}"]`);
     const text = `{"msg":"abc:def@x", "items":[${"{},".repeat(30_000)}{}],"kids":${JSON.stringify(kids)}}`;
     await Promise.resolve();
     const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
     try {
-      expect(redactUrlCredentialsInText(text)).toBe(text.replace("abc:def@x", "abc:[redacted]@x"));
-      expect(parse.mock.calls.filter(([read]) => typeof read === "string" && read.length > 70_000)).toHaveLength(1);
+      expect(redactUrlCredentialsInText(text)).toBe('{"msg":[redacted]@x", "items":[redacted]@7\\"]"]}');
+      expect(parse.mock.calls.filter(([read]) => typeof read === "string" && read.length > 70_000)).toHaveLength(0);
+      // A document that passes lengthen past 65,536 units is still read, and keeps its verdict while the
+      // documents in its strings are read.
+      expect(urlCredentialsTestOnly.chooseSpacedReading(text).reading.text).toBe(text.replace("abc:def@x", "abc:[redacted]@x"));
+      expect(parse.mock.calls.filter(([read]) => read === text)).toHaveLength(1);
     } finally {
       parse.mockRestore();
     }
@@ -1512,10 +1520,10 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     await Promise.resolve();
     const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
     try {
-      expect(redactUrlCredentialsInText(text)).toBe(text.replace("abc:def@x", "abc:[redacted]@x"));
-      const parsesOf = (prefix: string) => parse.mock.calls.filter(([read]) => typeof read === "string" && read.startsWith(prefix)).length;
-      expect(parsesOf('{"msg":"abc:def@x", "items"')).toBe(1);
-      expect(parsesOf('{"msg":"abc:[redacted]@x", "items"')).toBe(0);
+      // Since round 52 a spaced text this long is read word by word, as both releases read it, so its document
+      // is not parsed.
+      expect(redactUrlCredentialsInText(text)).toBe(text.replace('{"msg":"abc:def@x"', '{"msg":[redacted]@x"'));
+      expect(parse.mock.calls.filter(([read]) => typeof read === "string" && read.startsWith('{"msg":"abc:def@x", "items"'))).toHaveLength(0);
     } finally {
       parse.mockRestore();
     }
@@ -1531,10 +1539,13 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     await Promise.resolve();
     const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
     try {
-      expect(redactUrlCredentialsInText(text)).toBe(text.replace("abc:def@x", "abc:[redacted]@x"));
-      const parsesOf = (prefix: string) => parse.mock.calls.filter(([read]) => typeof read === "string" && read.startsWith(prefix)).length;
-      expect(parsesOf('{"msg":"abc:def@x", "kids"')).toBe(1);
-      expect(parsesOf('{"msg":"abc:[redacted]@x", "kids"')).toBeLessThanOrEqual(1);
+      // Since round 52 a spaced text this long is read word by word, as both releases read it.
+      expect(redactUrlCredentialsInText(text)).toBe('{"msg":[redacted]@x", "kids":[redacted]@32\\"]"]}');
+      expect(parse.mock.calls.filter(([read]) => typeof read === "string" && read.length > 70_000)).toHaveLength(0);
+      // A document that passes lengthen past 65,536 units is still read, and keeps its verdict while more
+      // documents than the memo keeps are read in its strings.
+      expect(urlCredentialsTestOnly.chooseSpacedReading(text).reading.text).toBe(text.replace("abc:def@x", "abc:[redacted]@x"));
+      expect(parse.mock.calls.filter(([read]) => read === text)).toHaveLength(1);
     } finally {
       parse.mockRestore();
     }
@@ -1619,17 +1630,18 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
   it("builds no copy of a long text in the admission that its settled passes already built", () => {
     // Codex review round 48 on PR #1848: the admission's two readings rebuilt a 48 MiB text the untraced
     // passes held, and a pass that changed nothing copied it again.
-    const text = `${"x".repeat(2 ** 20)} {"a":"@tail", "b":1} {"a":"@" {"pkg":"@org", "n":1}`;
+    // Since round 52 documents are read only in a text under 65,536 units, so the text stays just under that.
+    const text = `${"x".repeat(60_000)} {"a":"@tail", "b":1} {"a":"@" {"pkg":"@org", "n":1}`;
     const join = urlCredentialsTestOnly.TextParts.prototype.join;
     let longJoins = 0;
     const joins = vi.spyOn(urlCredentialsTestOnly.TextParts.prototype, "join").mockImplementation(function (this: InstanceType<typeof urlCredentialsTestOnly.TextParts>) {
       const joined = join.call(this);
-      if (joined.length >= 2 ** 20) longJoins += 1;
+      if (joined.length >= 60_000) longJoins += 1;
       return joined;
     });
     try {
       // As on the previous head; 2026.12.12 also removes the quote before @tail.
-      expect(redactUrlCredentialsInText(text)).toBe(`${"x".repeat(2 ** 20)} {"a":"@tail", "b":1} {"a":[redacted]@" {"pkg":[redacted]@org", "n":1}`);
+      expect(redactUrlCredentialsInText(text)).toBe(`${"x".repeat(60_000)} {"a":"@tail", "b":1} {"a":[redacted]@" {"pkg":[redacted]@org", "n":1}`);
     } finally {
       joins.mockRestore();
     }
@@ -1721,11 +1733,14 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     expect(texts.filter((text) => found(scheme, text) !== "").length).toBeGreaterThan(1_000);
   });
 
-  it("keeps verdicts within both bounds once the readings that held them are done", () => {
+  it("keeps verdicts within both bounds once the readings that held them are done", async () => {
     // Codex review round 48 on PR #1848: a verdict set while its text was read stayed past both bounds once
-    // the reading ended, and the children of a long document accumulated 52 million units.
+    // the reading ended, and the children of a long document accumulated 52 million units. Since round 52 a
+    // redaction reads no spaced document in a text this long, and reads one past 65,536 units only where its
+    // passes lengthened it, so the reading is asked for directly.
     const children = Array.from({ length: 80 }, (_, index) => `["${"x".repeat(65_536)}@${String(index).padStart(6, "0")}"]`);
     const text = `[ ${children.join(", ")} ]`;
+    await Promise.resolve();
     const read = urlCredentialsTestOnly.jsonSyntax.accepts;
     let mostKept = 0;
     let mostEntries = 0;
@@ -1735,16 +1750,19 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
       return read(candidate);
     });
     try {
+      expect(urlCredentialsTestOnly.chooseSpacedReading(text).reading.text).toBe(text);
+      expect(mostKept).toBeGreaterThan(0);
+      expect(mostKept).toBeLessThanOrEqual(4 * 1024 * 1024);
+      // The unit bound alone would keep about 63 of these children; the entry bound keeps 32 (CodeRabbit on PR
+      // #1848).
+      expect(mostEntries).toBeGreaterThan(1);
+      expect(mostEntries).toBeLessThanOrEqual(32);
+      await Promise.resolve();
+      expect(urlCredentialsTestOnly.keptVerdictUnits()).toBe(0);
       expect(redactUrlCredentialsInText(text)).toBe(text);
     } finally {
       accepts.mockRestore();
     }
-    expect(mostKept).toBeGreaterThan(0);
-    expect(mostKept).toBeLessThanOrEqual(4 * 1024 * 1024);
-    // The unit bound alone would keep about 63 of these children; the entry bound keeps 32 (CodeRabbit on PR
-    // #1848).
-    expect(mostEntries).toBeGreaterThan(1);
-    expect(mostEntries).toBeLessThanOrEqual(32);
   });
 
   it("keeps a bounded number of units of the versions a settle pass leaves behind", () => {
@@ -1785,13 +1803,16 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     // Codex review round 44 on PR #1848: the whole text was parsed, building every member, though prose after
     // the document meant it could be no value; and a mark elsewhere in the text had a mark-free document
     // parsed, which no reading can change.
-    const members = "{},".repeat(30_000);
+    // Since round 52 documents are read only in a text under 65,536 units, so each text stays just under that.
+    const members = "{},".repeat(20_000);
     const prose = `{"pkg":"@org/pkg","items": [${members}{}]} rejected`;
     const unmarked = `@bob [ ${members}{}]`;
     await Promise.resolve();
     const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
     try {
-      const longParses = () => parse.mock.calls.filter(([read]) => typeof read === "string" && read.length >= 65_536).map(([read]) => (read as string).length);
+      // Below 65,536 units no verdict is kept, so a reading may parse the document again; which texts are parsed
+      // is what counts.
+      const longParses = () => [...new Set(parse.mock.calls.filter(([read]) => typeof read === "string" && read.length >= 60_000).map(([read]) => (read as string).length))];
       expect(redactUrlCredentialsInText(prose)).toBe(prose);
       expect(longParses()).toEqual([prose.length - " rejected".length]);
       parse.mockClear();
@@ -1847,19 +1868,24 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     // Codex review round 42 on PR #1848: each reading parsed the document again, and one mark made every word of
     // a long string a part of its own. The verdict is kept for one redaction only (CodeRabbit asked for the parses
     // to be counted, so dropping the cache fails here, and later for no kept text to outlive its redaction).
+    // Since round 52 a spaced text this long is read word by word, as both releases read it, and is not parsed;
+    // the same document as one token is parsed once per redaction.
     const members = `{"pkg":"@org/pkg", "items":[${"{},".repeat(30_000)}{}]}`;
     expect(members.length).toBeGreaterThan(65_536);
+    const token = members.replace(", ", ",");
     const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
     try {
-      const parsesOfMembers = () => parse.mock.calls.filter(([text]) => text === members).length;
-      expect(redactUrlCredentialsInText(members)).toBe(members);
-      expect(parsesOfMembers()).toBe(1);
+      const parsesOf = (read: string) => parse.mock.calls.filter(([text]) => text === read).length;
+      expect(redactUrlCredentialsInText(members)).toBe(members.replace('{"pkg":"@org/pkg"', '{"pkg":[redacted]@org/pkg"'));
+      expect(parsesOf(members)).toBe(0);
+      expect(redactUrlCredentialsInText(token)).toBe(token);
+      expect(parsesOf(token)).toBe(1);
       expect(urlCredentialsTestOnly.keptVerdictUnits()).toBe(0);
-      expect(redactUrlCredentialsInText(members)).toBe(members);
-      expect(parsesOfMembers()).toBe(2);
+      expect(redactUrlCredentialsInText(token)).toBe(token);
+      expect(parsesOf(token)).toBe(2);
       await Promise.resolve();
-      expect(redactUrlCredentialsInText(members)).toBe(members);
-      expect(parsesOfMembers()).toBe(3);
+      expect(redactUrlCredentialsInText(token)).toBe(token);
+      expect(parsesOf(token)).toBe(3);
     } finally {
       parse.mockRestore();
     }
@@ -1899,7 +1925,8 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
   it("lowers, copies and cuts out no text it cannot change (Codex review round 49 on PR #1848)", () => {
     // An invocation that registered nothing to match lowered a long document twice, a replacement that changed
     // nothing joined a copy, and every one-unit segment between half a million slash pairs was cut out of the
-    // text and read for an at sign. Each output is the previous head's and 2026.12.12's.
+    // text and read for an at sign. Each output is the previous head's and 2026.12.12's. Since round 52 a document
+    // is read only in a text under 65,536 units, so each text stays just under that.
     const lower = String.prototype.toLowerCase;
     const join = urlCredentialsTestOnly.TextParts.prototype.join;
     const lastIndexOf = String.prototype.lastIndexOf;
@@ -1907,23 +1934,23 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     let longJoins = 0;
     let atSearches = 0;
     const lowers = vi.spyOn(String.prototype, "toLowerCase").mockImplementation(function (this: string) {
-      if (this.length >= 2 ** 20) longLowered += 1;
+      if (this.length >= 64_000) longLowered += 1;
       return lower.call(this);
     });
     const joins = vi.spyOn(urlCredentialsTestOnly.TextParts.prototype, "join").mockImplementation(function (this: InstanceType<typeof urlCredentialsTestOnly.TextParts>) {
       const joined = join.call(this);
-      if (joined.length >= 2 ** 20) longJoins += 1;
+      if (joined.length >= 64_000) longJoins += 1;
       return joined;
     });
     const searches = vi.spyOn(String.prototype, "lastIndexOf").mockImplementation(function (this: string, search: string, position?: number) {
       if (search === "@") atSearches += 1;
       return lastIndexOf.call(this, search, position);
     });
-    const document = `{"p":"${"a".repeat(2 ** 20)}@x", "q":"note:V@x"}`;
+    const document = `{"p":"${"a".repeat(64_000)}@x", "q":"note:V@x"}`;
     const slashes = `["ab:y@h", "${"//a".repeat(20_000)}@x"]`;
     try {
       expect(runWithUrlCredentialInvocation(["a:b@c"], () => redactUrlCredentialsInText(document))).toBe(
-        `{"p":"${"a".repeat(2 ** 20)}@x", "q":"note:[redacted]@x"}`,
+        `{"p":"${"a".repeat(64_000)}@x", "q":"note:[redacted]@x"}`,
       );
       expect(redactUrlCredentialsInText(slashes)).toBe(`["ab:[redacted]@h", "${"//a".repeat(20_000)}@x"]`);
     } finally {
@@ -1950,15 +1977,16 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     // A token reading that already lost a unit the word reading keeps was joined only to be rejected; a carried
     // invocation that registered nothing was admitted a second time; a string's first word was copied behind its
     // lead; and every one of 1.6 million schemes was kept as a start, three times over. Each output is
-    // d8542c156's.
+    // d8542c156's. Since round 52 a document is read only in a text under 65,536 units, so each text stays just
+    // under that.
     const join = urlCredentialsTestOnly.TextParts.prototype.join;
     let longJoins = 0;
     const joins = vi.spyOn(urlCredentialsTestOnly.TextParts.prototype, "join").mockImplementation(function (this: InstanceType<typeof urlCredentialsTestOnly.TextParts>) {
       const joined = join.call(this);
-      if (joined.length >= 2 ** 20) longJoins += 1;
+      if (joined.length >= 64_000) longJoins += 1;
       return joined;
     });
-    const long = "x".repeat(2 ** 20);
+    const long = "x".repeat(64_000);
     try {
       expect(redactUrlCredentialsInText(`{"s":"ref:y@x z@b", "p":"${long}@x"}`)).toBe(`{"s":"ref:[redacted]@x z@b", "p":"${long}@x"}`);
       // Only the chosen string reading is built, once in each pass that reads the document.
@@ -2005,21 +2033,22 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
   it("folds no long part, joins one flat text, lowers no text without a cased unit, and ends a carried round that removed nothing (Codex review round 51 on PR #1848)", () => {
     // A long stretch among a thousand short parts was copied by the fold and again by the join, even where the
     // pass then proved unchanged; a fragment absent from a long document still had it lowered, read at every
-    // offset and admitted again. Each output is 16cf5a832's.
+    // offset and admitted again. Each output is 16cf5a832's. Since round 52 a document is read only in a text under
+    // 65,536 units, so each text stays just under that.
     const arrayJoin = Array.prototype.join;
     const lower = String.prototype.toLowerCase;
     let longJoins = 0;
     let longLowered = 0;
     const joins = vi.spyOn(Array.prototype, "join").mockImplementation(function (this: unknown[], separator?: string) {
       const joined = arrayJoin.call(this, separator);
-      if (joined.length >= 2 ** 20) longJoins += 1;
+      if (joined.length >= 60_000) longJoins += 1;
       return joined;
     });
     const lowers = vi.spyOn(String.prototype, "toLowerCase").mockImplementation(function (this: string) {
-      if (this.length >= 2 ** 20) longLowered += 1;
+      if (this.length >= 60_000) longLowered += 1;
       return lower.call(this);
     });
-    const long = "x".repeat(2 ** 20);
+    const long = "x".repeat(60_000);
     const counts: number[] = [];
     let folded: string;
     let absent: string;
@@ -2044,6 +2073,41 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     for (let index = 0; index < 1_100; index += 1) parts.push("ab");
     expect(parts.spells(`${"y".repeat(5_000)}${"ab".repeat(1_100)}`)).toBe(true);
     expect(parts.join()).toBe(`${"y".repeat(5_000)}${"ab".repeat(1_100)}`);
+  });
+
+  it("reads no spaced document in a call on a text of 65,536 units or more (Codex review round 52 on PR #1848)", async () => {
+    // A document holding a long word cost 233 MiB of peak memory over the baseline, against 58 on both releases,
+    // and a small document before 30 MiB of changed words 1,890 against 718. A text that long is read word by
+    // word, as both releases read it; that can only remove more, and pm-az06nx owns what it removes. Each output
+    // is 2026.12.11's and 2026.12.12's.
+    await Promise.resolve();
+    const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
+    // A word of the text may still be read as a token; a read holding a blank is a spaced document.
+    const parsesOf = (prefix: string) => parse.mock.calls.filter(([read]) => typeof read === "string" && read.startsWith(prefix) && /\s/u.test(read)).length;
+    const word = "x".repeat(2 ** 17);
+    const p = "p".repeat(70_000);
+    const outputs: string[] = [];
+    try {
+      outputs.push(redactUrlCredentialsInText(`{"p":"a:b@${word}", "n":"See https://example.org","files":"[Docs]/@pkg README logo@2x.png"}`));
+      outputs.push(redactUrlCredentialsInText(`{"n":"See https://e","p":"[D]/@pkg logo@2x"} ${"a:b@c ".repeat(20_000)}`));
+      // The call's own text decides: a carried round that shortens the text below the bound reads no document.
+      outputs.push(runWithUrlCredentialInvocation(["https://u:Secret123@h"], () => redactUrlCredentialsInText(`ab:${p}@h {"a": "x", "b": "u:p@h"}`)));
+      expect(parsesOf('{"p":"a:b@')).toBe(0);
+      expect(parsesOf('{"n":"See https://e","p"')).toBe(0);
+      expect(parsesOf('{"a": "x"')).toBe(0);
+    } finally {
+      parse.mockRestore();
+    }
+    expect(outputs).toStrictEqual([
+      `{"p":[redacted]@${word}", "n":"See https://[redacted]@pkg README logo@2x.png"}`,
+      `{"n":"See https://[redacted]@pkg logo@2x"} ${"a:[redacted]@c ".repeat(20_000)}`,
+      'ab:[redacted]@h {"a": "x", "b": "u:[redacted]@h"}',
+    ]);
+    // The bound sits at 65,536 units: one unit under it the document is read and its drive path kept whole.
+    const document = '{"env":"/bin:/lib","win":".;C:/My Files/@pkg","file":"icon@2x"} ';
+    const under = `${document}${"y".repeat(65_535 - document.length)}`;
+    expect(redactUrlCredentialsInText(under)).toBe(under);
+    expect(redactUrlCredentialsInText(`${under}y`)).toBe(`{"env":[redacted]@2x"} ${"y".repeat(65_536 - document.length)}`);
   });
 });
 
