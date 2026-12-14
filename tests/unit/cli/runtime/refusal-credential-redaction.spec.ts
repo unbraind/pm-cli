@@ -288,6 +288,31 @@ describe("refusal credential redaction (pm-nhauur)", () => {
     });
   });
 
+  it("refits a long stored-item sample from a few measures, keeping the longest prefix that fits (Codex review round 55 on PR #1848)", () => {
+    // Dropping one entry at a time serialized the whole remaining sample for each: 999 measures here.
+    const details = { field: "f", total: 1000, truncated: false, sample: Array.from({ length: 1000 }, () => ({ kind: "file", path: "a:b@c" })) };
+    const stringify = JSON.stringify;
+    let measures = 0;
+    JSON.stringify = function (this: JSON, ...args: Parameters<typeof JSON.stringify>) {
+      measures += 1;
+      return stringify.apply(this, args);
+    } as typeof JSON.stringify;
+    let safe: ReturnType<typeof redactGuidanceCredentials>;
+    try {
+      safe = runWithUrlCredentialInvocation(["https://a:b@c"], () => redactGuidanceCredentials({ code: "schema_field_unchecked_items", details }));
+    } finally {
+      JSON.stringify = stringify;
+    }
+    expect(measures).toBeLessThan(40);
+    const sample = safe.details.sample as Array<{ kind: string; path: string }>;
+    expect(sample.length).toBeGreaterThan(0);
+    expect(sample[0]).toEqual({ kind: "file", path: "a:[redacted]@c" });
+    expect(safe.details).toMatchObject({ field: "f", total: 1000, truncated: true });
+    const bytes = (length: number) => Buffer.byteLength(JSON.stringify({ ...safe.details, sample: Array.from({ length }, () => sample[0]) }), "utf8");
+    expect(bytes(sample.length)).toBeLessThanOrEqual(2048);
+    expect(bytes(sample.length + 1)).toBeGreaterThan(2048);
+  });
+
   it("returns cyclic stored-item details redacted, as both releases do, without refitting them (Codex review round 54 on PR #1848)", () => {
     const details: { sample: Array<{ path: string; kind: string }>; self?: unknown } = { sample: [{ path: "a:b@c", kind: "file" }] };
     details.self = details;

@@ -2358,6 +2358,46 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
     }
   });
 
+  it("keeps a document's structure only where the document it leaves still parses (Codex review round 55 on PR #1848)", () => {
+    // Keeping the blanks and quotes around a member that a match crossed split one removal into several: a key
+    // left with no value, or a placeholder outside a string. Both releases removed each run whole.
+    const cases: Array<[string, string, string]> = [
+      ['https://u:x",\n  "b": "y@h', JSON.stringify({ a: "x", b: "y" }, null, 2), '{\n  "a": "[redacted]"\n}'],
+      ['https://u:a", 1, "b@h', '["a", 1, "b"]', '["[redacted]"]'],
+      ['https://u:a", true, "b@h', '{"k": ["a", true, "b"], "z": "public"}', '{"k": ["[redacted]"], "z": "public"}'],
+    ];
+    for (const [argument, text, expected] of cases) {
+      const redacted = runWithUrlCredentialInvocation([argument], () => redactUrlCredentialsInText(text));
+      expect(redacted).toBe(expected);
+      expect(() => JSON.parse(redacted) as unknown).not.toThrow();
+    }
+    // Where the structure keeps the document whole, it is still kept.
+    expect(runWithUrlCredentialInvocation(['https://u:a", "b@h'], () => redactUrlCredentialsInText('["a", "b"]'))).toBe('["[redacted]", "[redacted]"]');
+  });
+
+  it("lowers each stretch of a sigma-bearing text without parting a surrogate pair (Codex review round 55 on PR #1848)", () => {
+    // Lowering the whole text before folding kept that copy beside the stretches and their join: alternating
+    // sigma forms cost 428 MiB against the releases' 194. A stretch lowered alone must not part a pair, or a
+    // capital Deseret letter across the edge stays capital and its echo survives the match.
+    const toLowerCase = String.prototype.toLowerCase;
+    let longestLowered = 0;
+    const lowers = vi.spyOn(String.prototype, "toLowerCase").mockImplementation(function (this: string) {
+      longestLowered = Math.max(longestLowered, this.length);
+      return toLowerCase.call(this);
+    });
+    const echo = "\u{10400}\u{10401}\u{10402}\u{10403}";
+    const text = `\u03C2${"x".repeat(4_094)}${echo} end`;
+    let redacted: string;
+    try {
+      redacted = runWithUrlCredentialInvocation([`https://u:${echo.toLowerCase()}@h`], () => redactUrlCredentialsInText(text));
+    } finally {
+      lowers.mockRestore();
+    }
+    expect(text.charCodeAt(4_095)).toBe(0xd801);
+    expect(redacted).toBe(`\u03C2${"x".repeat(4_094)}${URL_CREDENTIAL_PLACEHOLDER} end`);
+    expect(longestLowered).toBeLessThanOrEqual(4_096);
+  });
+
   it("never ends a removed run inside a surrogate pair (Codex review on PR #1848)", () => {
     // The registered secret and the text share an emoji's high surrogate only.
     runWithUrlCredentialInvocation(["Example: alpha😀 from @scope/pkg"], () => {

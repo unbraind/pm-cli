@@ -285,26 +285,35 @@ type RecoveryShape = { suggested_retry?: string; suggested_retry_args?: string[]
 function refitStoredItemDetails(details: unknown): void {
   if (typeof details !== "object" || details === null) return;
   const fitted = details as { sample?: unknown; truncated?: unknown };
-  if (!Array.isArray(fitted.sample)) return;
-  let sample: unknown[] = fitted.sample;
-  while (sample.length > 0 && (jsonBytes(fitted) ?? 0) > STORED_ITEM_DETAILS_MAX_BYTES) {
-    sample = sample.slice(0, -1);
-    fitted.sample = sample;
-    fitted.truncated = true;
+  const sample: unknown = fitted.sample;
+  if (!Array.isArray(sample) || sample.length === 0 || fitsStoredItemDetails(fitted)) return;
+  // The longest prefix that fits is found by halving. Dropping one entry at a time measured the whole remaining
+  // sample for each, quadratic in it (Codex review round 55 on PR #1848). A longer prefix never measures fewer
+  // bytes, so halving keeps the prefix that loop kept, from about log2(n) measures.
+  fitted.truncated = true;
+  let fits = 0;
+  let over = sample.length;
+  while (over - fits > 1) {
+    const middle = Math.floor((fits + over) / 2);
+    fitted.sample = sample.slice(0, middle);
+    if (fitsStoredItemDetails(fitted)) fits = middle;
+    else over = middle;
   }
+  fitted.sample = sample.slice(0, fits);
 }
 
 /**
- * The bytes of a value's JSON, or undefined where it has none (a cycle, a
- * BigInt). Such details are never rendered, since the formatters refuse them
- * on admission, so they are not refitted: measuring a cyclic copy threw, where
- * both releases returned it redacted (Codex review round 54 on PR #1848).
+ * Whether stored-item details fit {@link STORED_ITEM_DETAILS_MAX_BYTES}, as
+ * details with no JSON (a cycle, a BigInt) are taken to. Such details are
+ * never rendered, since the formatters refuse them on admission, so they are
+ * not refitted: measuring a cyclic copy threw, where both releases returned it
+ * redacted (Codex review round 54 on PR #1848).
  */
-function jsonBytes(value: unknown): number | undefined {
+function fitsStoredItemDetails(details: object): boolean {
   try {
-    return Buffer.byteLength(JSON.stringify(value), "utf8");
+    return Buffer.byteLength(JSON.stringify(details), "utf8") <= STORED_ITEM_DETAILS_MAX_BYTES;
   } catch {
-    return undefined;
+    return true;
   }
 }
 

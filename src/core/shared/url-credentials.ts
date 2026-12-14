@@ -1530,9 +1530,13 @@ function lowerPreservingLength(text: string): string {
   // Every sigma takes one form: lowercasing picks final sigma from the letters around it, and removing a
   // fragment changes those letters, so the next call would match what this one did not. Lowercasing turns a
   // capital sigma into one of the two small forms and keeps both small forms, so folding final sigma in the
-  // lowered text gives what folding both before lowering gave.
-  return foldFinalSigma(lowerUnits(text));
+  // lowered text gives what folding both before lowering gave. Only a capital or final sigma lowers to final
+  // sigma, so a text with neither is lowered whole, as both releases lowered it.
+  return FINAL_SIGMA_SOURCE.test(text) ? lowerFoldingSigma(text) : lowerUnits(text);
 }
+
+/** A unit lowercasing can turn into final sigma: a capital sigma, or a final sigma itself. */
+const FINAL_SIGMA_SOURCE = /[\u03A3\u03C2]/u;
 
 /** Lower-case a text, keeping any unit whose lowercase form is longer, so indexes stay aligned. */
 function lowerUnits(text: string): string {
@@ -1547,23 +1551,30 @@ function lowerUnits(text: string): string {
 }
 
 /**
- * Final sigma replaced by sigma, a stretch of {@link SIGMA_FOLD_UNITS} at a
- * time, each stretch joined into one flat string. One replacement over the
- * whole text held a part for every match (four million sigmas cost 187 MiB
- * against the releases' 33, Codex review round 53 on PR #1848), and a
- * replacement per stretch kept each result as a chain of its parts until the
- * final join (219 MiB against 33, round 54).
+ * A text lowered a stretch of {@link SIGMA_FOLD_UNITS} at a time, each
+ * stretch's final sigma replaced by sigma and the stretch joined into one flat
+ * string. One replacement over the whole text held a part for every match
+ * (four million sigmas cost 187 MiB against the releases' 33, Codex review
+ * round 53 on PR #1848). A replacement per stretch kept each result as a chain
+ * of its parts until the final join (219 MiB against 33, round 54). Folding
+ * after lowering the whole text kept that lowered copy beside the stretches
+ * and their join (alternating sigma forms, 428 MiB against 194, round 55).
+ * Lowercasing reads only final sigma in context, and a stretch never ends
+ * between the halves of a pair, so each stretch lowers as it does in the
+ * whole text once its final sigma is folded.
  */
-function foldFinalSigma(lowered: string): string {
-  if (!lowered.includes("\u03C2")) return lowered;
+function lowerFoldingSigma(text: string): string {
   const parts: string[] = [];
-  for (let start = 0; start < lowered.length; start += SIGMA_FOLD_UNITS) {
-    parts.push(lowered.slice(start, start + SIGMA_FOLD_UNITS).split("\u03C2").join("\u03C3"));
+  for (let start = 0; start < text.length; ) {
+    let end = Math.min(text.length, start + SIGMA_FOLD_UNITS);
+    if (end < text.length && isSurrogateHalf(text.charCodeAt(end - 1), true)) end -= 1;
+    parts.push(lowerUnits(text.slice(start, end)).split("\u03C2").join("\u03C3"));
+    start = end;
   }
   return parts.join("");
 }
 
-/** How many units {@link foldFinalSigma} replaces in at a time. */
+/** How many units {@link lowerFoldingSigma} lowers at a time. */
 const SIGMA_FOLD_UNITS = 4_096;
 
 /** Every spelling a span takes in raw text, in each rendered shell dialect's quoting, and each of those again inside a JSON string. */
@@ -1772,11 +1783,10 @@ function jsonDocumentSpans(text: string, eligible: SpanTest = EVERY_SPAN): Array
  * pass then read the damaged document as one word and removed public members
  * (Codex review rounds 10 and 11 on PR #1848). A JSON reader decides what a
  * document is, so other text, a Windows path included, is matched as before.
+ * The documents in which it uncovered a covered unit are returned.
  */
-function keepJsonStructure(text: string, covered: Uint8Array): boolean {
-  let cleared = false;
-  for (const [begin, end] of jsonDocumentSpans(text)) cleared = keepDocumentStructure(text, covered, begin, end) || cleared;
-  return cleared;
+function keepJsonStructure(text: string, covered: Uint8Array): Array<[number, number]> {
+  return jsonDocumentSpans(text).filter(([begin, end]) => keepDocumentStructure(text, covered, begin, end));
 }
 
 /** The punctuation of a JSON document outside its strings: what separates its members. */
@@ -1860,6 +1870,37 @@ function readRegisteredFragments(text: string, invocation: InvocationCredentials
   return builder.build();
 }
 
+/**
+ * Keep the structure of the document at `[begin, end)` only where the
+ * document it leaves still parses, or where removing every matched unit would
+ * not parse either. Kept quotes and blanks split one removal across a member
+ * into several: a placeholder outside a string, or a key left with no value,
+ * made the document fail to parse, where both releases removed the run whole
+ * and it still parsed (Codex review round 55 on PR #1848). There every matched
+ * unit is removed again, as the releases removed it, an existing placeholder
+ * excepted; that only adds units, so the bound on surviving secret characters
+ * holds.
+ */
+function keepParseableDocument(text: string, covered: Uint8Array, matched: Uint8Array, placeholders: Uint8Array, begin: number, end: number): void {
+  const source = text.slice(begin, end);
+  if (isJsonValue(renderedRuns(source, covered.subarray(begin, end)))) return;
+  const whole = matched.slice(begin, end);
+  for (let unit = 0; unit < whole.length; unit += 1) whole[unit] &= placeholders[begin + unit] ^ 1;
+  if (isJsonValue(renderedRuns(source, whole))) covered.set(whole, begin);
+}
+
+/** A text with each maximal covered run replaced by the placeholder, as {@link removeRegisteredFragments} renders it. */
+function renderedRuns(text: string, covered: Uint8Array): string {
+  const parts: string[] = [];
+  for (let index = 0; index < text.length; ) {
+    let end = index + 1;
+    while (end < text.length && covered[end] === covered[index]) end += 1;
+    parts.push(covered[index] ? URL_CREDENTIAL_PLACEHOLDER : text.slice(index, end));
+    index = end;
+  }
+  return parts.join("");
+}
+
 /** Which units of a text {@link removeRegisteredFragments} removes, or nothing where no fragment matches. */
 function registeredFragmentCover(text: string, invocation: InvocationCredentials): Uint8Array | undefined {
   // An invocation that registered no fragment and no short spelling matches nothing, so its text is never
@@ -1876,7 +1917,9 @@ function registeredFragmentCover(text: string, invocation: InvocationCredentials
   // A call that reads no spaced document keeps no document's structure either: on such a long text the
   // bracket scan held every unmatched bracket, 401 MiB against the releases' 209 (Codex review round 53 on PR
   // #1848), and a match takes structure there as it did on 2026.12.11.
-  let cleared = documentsRead && keepJsonStructure(text, covered);
+  const matched = documentsRead ? covered.slice() : undefined;
+  const kept = matched === undefined ? [] : keepJsonStructure(text, covered);
+  let cleared = kept.length > 0;
   const placeholders = new Uint8Array(text.length);
   for (let at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER); at >= 0; at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER, at + 1)) {
     placeholders.fill(1, at, at + URL_CREDENTIAL_PLACEHOLDER.length);
@@ -1886,6 +1929,7 @@ function registeredFragmentCover(text: string, invocation: InvocationCredentials
   // Only an exemption that uncovered a covered unit can leave a match whole, so without one no second scan
   // is needed. Escape widening only adds units, so a count could hide a clearing (CodeRabbit on PR #1848).
   if (cleared) coverWhollyKeptMatches(lowered, invocation, covered, placeholders);
+  if (matched !== undefined) for (const [begin, end] of kept) keepParseableDocument(text, covered, matched, placeholders, begin, end);
   // A run never ends inside a surrogate pair: its lone half would be malformed text.
   for (let index = 1; index < text.length; index += 1) {
     if (covered[index] !== covered[index - 1] && isSurrogateHalf(text.charCodeAt(index - 1), true) && isSurrogateHalf(text.charCodeAt(index), false)) {
