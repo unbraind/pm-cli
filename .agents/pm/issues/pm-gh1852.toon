@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: "area:init","area:telemetry","gh:1852",privacy
 created_at: "2026-12-13T02:04:21.578Z"
-updated_at: "2026-12-14T13:22:50.528Z"
+updated_at: "2026-12-14T14:30:03.111Z"
 closed_at: "2026-12-14T13:22:50.504Z"
 completed_at: "2026-12-14T13:22:50.504Z"
 author: "harness:claude-code"
@@ -17,7 +17,7 @@ risk: low
 confidence: high
 severity: medium
 repro_steps: "export PM_TELEMETRY_DISABLED=1; pm --pm-path $PWD/.agents/pm init; pm --pm-path $PWD/.agents/pm telemetry status --json | jq '.status | {enabled,configured_enabled}'"
-resolution: pm init reports the effective telemetry state after environment overrides and names the input that turns it off.
+resolution: "pm init reports the effective telemetry state after environment overrides, by the rule pm telemetry status applies. The first-run line names the input that turns configured telemetry off, and the JSON, --verbose, concise and SDK results carry effective_telemetry { enabled, configured_enabled, decided_by }."
 expected_result: init prints the effective telemetry state and names the environment override when one applies.
 actual_result: "The branch's tests for this fix pass and fail on main a7d65bcdc; full coverage 100/100/100/100 on the branch (85,731 statements, 66,880 branches)."
 component: cli/init

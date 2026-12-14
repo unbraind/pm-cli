@@ -163,8 +163,11 @@ certificate. Subsequent pages carry `continuation_contract` with
 `metadata: "reference"` and `restore_with: "omit --after"`; repeated metadata
 is optional in `PmReadOutputProducerContinuation<Result>`. Whether more rows
 follow describes the page itself, so every resumed page carries `has_more`,
-true exactly when `next_cursor` is present and false on the last page.
-`truncated` stays first-page metadata, so a loop follows `has_more`
+true when `next_cursor` is present and false on the last page. An
+`--output-limit` that cuts a page's rows also sets `has_more`, with `truncated`
+and `applied_bound` naming that limit. A first page that holds every row omits
+`has_more`, so its absence ends the loop. The query page's `truncated` stays
+first-page metadata, so a loop follows `has_more`
 ([pm-gh1854](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1854.toon);
 tracker record excluded from npm).
 An extension command's `--after` continues a page only when its value carries

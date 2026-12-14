@@ -40,6 +40,21 @@ export function extractProvidedOptionFlags(argv: string[]): string[] {
   return ordered;
 }
 
+/**
+ * The long option flags as the caller typed them, values removed and repeats
+ * dropped: a refusal that echoes the caller's input keeps their spelling, so
+ * `--close_reasn` stays `--close_reasn` (GH-1855).
+ */
+export function extractTypedOptionFlags(argv: readonly string[]): string[] {
+  const ordered: string[] = [];
+  for (const token of argv) {
+    if (!token.startsWith("--")) continue;
+    const flag = token.includes("=") ? token.slice(0, token.indexOf("=")) : token;
+    if (!ordered.includes(flag)) ordered.push(flag);
+  }
+  return ordered;
+}
+
 export {
   quoteCommandArg,
   redactSensitiveCommandArgs,

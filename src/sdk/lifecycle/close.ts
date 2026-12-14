@@ -186,7 +186,9 @@ function closeEvidenceRecovery(metadata: ItemMetadata, commandScope: readonly st
   const values = { resolution: options.resolution, expected_result: options.expectedResult, actual_result: options.actualResult };
   const missingFlags = missing.map((field) => `--${field.key.replaceAll("_", "-")}`);
   const guard = observedRevision === undefined ? [] : ["--expect-hash", observedRevision];
-  const args = [...commandScope, "update", metadata.id, ...missing.flatMap((field, index) => [missingFlags[index]!, values[field.key]?.trim() || "<value>"]), ...guard];
+  // A value that begins with a dash is bound inline: given apart, `--` would end option parsing and drop the guard.
+  const evidence = (flag: string, value: string): string[] => (value.startsWith("-") ? [`${flag}=${value}`] : [flag, value]);
+  const args = [...commandScope, "update", metadata.id, ...missing.flatMap((field, index) => evidence(missingFlags[index]!, values[field.key]?.trim() || "<value>")), ...guard];
   return { missing: missingFlags, suggested_retry: renderPmCommand(args), suggested_retry_args: args };
 }
 
@@ -564,14 +566,38 @@ export async function committedCloseDependentConflict(
   error: unknown,
   id: string,
   pmRoot: string,
-): Promise<{ warnings: string[]; dependent_revision_conflict: DependentRevisionConflict } | undefined> {
+): Promise<{ warnings: string[]; dependent_revision_conflict: DependentRevisionConflict; released_claim?: ReleasedClaimReceipt } | undefined> {
   if (!isItemRevisionConflict(error) || !error.context.side_effects?.some((effect) => `${effect.op}:${effect.path}` === `close:history/${id}.jsonl`)) return undefined;
   const dependent = String(error.context.item_id);
   const unblocked = error.context.side_effects!.filter((effect) => effect.op === "update").map((effect) => effect.path.slice("history/".length, -".jsonl".length));
+  // The committed close may also have released another principal's claim; the row keeps that receipt too.
+  const released = releasedClaimBeforeRefusal.get(error);
   return {
-    warnings: [...unblocked.map((unblockedId) => `auto_unblocked:${unblockedId}`), `auto_unblock_refused:${dependent}:item_revision_conflict`],
+    warnings: [
+      ...(released === undefined ? [] : [releasedClaimWarning(id, released)]),
+      ...unblocked.map((unblockedId) => `auto_unblocked:${unblockedId}`),
+      `auto_unblock_refused:${dependent}:item_revision_conflict`,
+    ],
+    ...(released === undefined ? {} : { released_claim: released }),
     dependent_revision_conflict: { item_id: dependent, error: toErrorMessage(error), ...(await itemRevisionConflictRowFields(error, pmRoot)) },
   };
+}
+
+/**
+ * The claim a committed close released, kept beside the post-close refusal its
+ * auto-unblock may throw: the refusal is rebuilt from the error alone, so
+ * without this a bulk row would lose the receipt (Codex review on PR #1862).
+ */
+const releasedClaimBeforeRefusal = new WeakMap<object, ReleasedClaimReceipt>();
+
+/** Run the post-close fan-out, remembering the close's released claim on any refusal it throws. */
+async function keepReleasedClaimOnRefusal<T>(releasedClaim: ReleasedClaimReceipt | undefined, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error: unknown) {
+    if (releasedClaim !== undefined) releasedClaimBeforeRefusal.set(Object(error) as object, releasedClaim);
+    throw error;
+  }
 }
 
 function applyInlineCloseFields(
@@ -807,11 +833,6 @@ function applyCloseReason(
   return [];
 }
 
-/**
- * End ownership at closure: both the assignee and the claim principal clear,
- * so a closed item never keeps an active owner that only `pm release` could
- * remove later.
- */
 /** Enforce terminal and closure policies before applying acceptance fields and the atomic lifecycle transition. */
 function mutateCloseMetadata(
   metadata: ItemMetadata,
@@ -1050,7 +1071,7 @@ export async function closeItem(
       ...result.warnings,
       // A journal-proven rollback close retires only the step's own item: it completes no work, so it must not rewrite
       // the items that item blocks, which may belong to other writers, including an occupant a strict batch refused.
-      ...(ownedTransactionCompensation(pmRoot, [located.id], "close") !== undefined ? [] : await autoUnblockResolvedDependents(
+      ...(ownedTransactionCompensation(pmRoot, [located.id], "close") !== undefined ? [] : await keepReleasedClaimOnRefusal(releasedClaim, () => autoUnblockResolvedDependents(
         pmRoot,
         settings,
         trackerItems,
@@ -1058,7 +1079,7 @@ export async function closeItem(
         author,
         statusRegistry,
         commandScope,
-      )),
+      ))),
     ],
     completion,
   };

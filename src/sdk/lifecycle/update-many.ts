@@ -9,6 +9,7 @@ import { withCheckpointMutation } from "../../core/checkpoint/mutation-context.j
 import { resolveCheckpointRollbackId } from "../../core/checkpoint/mutation-checkpoint.js";
 import { rollbackMutationCheckpoint } from "./checkpoint-rollback.js";
 import { committedCloseDependentConflict, type DependentRevisionConflict } from "./close.js";
+import type { ReleasedClaimReceipt } from "../lifecycle-policy.js";
 import {
   createCheckpointId,
   loadMutationCheckpoint,
@@ -271,6 +272,8 @@ interface UpdateManyApplyResultRow extends ItemRevisionConflictRowFields {
   error?: string;
   /** A guarded dependent whose auto-unblock refused after this row's close committed. */
   dependent_revision_conflict?: DependentRevisionConflict;
+  /** The claim this row's close or cancel cleared from another principal (GH-1851). */
+  released_claim?: ReleasedClaimReceipt;
 }
 
 interface UpdateManyRollbackResultRow extends ItemRevisionConflictRowFields {
@@ -1121,6 +1124,7 @@ const applyUpdateManyRows = async (params: {
         status: "updated",
         changed_fields: result.changed_fields,
         warnings: result.warnings,
+        ...(result.released_claim === undefined ? {} : { released_claim: result.released_claim }),
       });
       updatedIds.push(item.id);
     } catch (error: unknown) {

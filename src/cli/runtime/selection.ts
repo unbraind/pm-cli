@@ -10,7 +10,7 @@ import {
   EXIT_CODE,
   PmCliError
 } from "../../sdk/runtime-primitives.js";
-import { extractProvidedOptionFlags,redactSensitiveCommandArgs,renderPmCommand } from "../argv-utils.js";
+import { extractTypedOptionFlags,redactSensitiveCommandArgs,renderPmCommand } from "../argv-utils.js";
 import {
   findBootstrapCommandTokenIndex,
   normalizeBootstrapInvocation,
@@ -360,6 +360,11 @@ function redactTypedInvocation(rawArgv: readonly string[], typoFlag: string, sen
   );
 }
 
+/** Whether a refusal is a flag-typo refusal, whose recovery already echoes the typed, redacted invocation (GH-1855). */
+export function isFlagTypoRefusalCode(code: unknown): boolean {
+  return code === "flag_typo_requires_retry" || code === "mutating_flag_typo_requires_retry";
+}
+
 /** Refuse unknown flags with correction guidance while requiring an explicit retry for mutations. */
 function enforceExplicitRetryForFlagTypos(bootstrapInvocation: ReturnType<typeof normalizeBootstrapInvocation>, rawArgv: readonly string[]): void {
   const commandName = bootstrapInvocation.commandName;
@@ -393,7 +398,7 @@ function enforceExplicitRetryForFlagTypos(bootstrapInvocation: ReturnType<typeof
       recovery: {
         attempted_command: renderPmCommand(safeTypo.typedArgv),
         normalized_args: safeTypo.argv,
-        provided_fields: extractProvidedOptionFlags(safeTypo.typedArgv),
+        provided_fields: extractTypedOptionFlags(safeTypo.typedArgv),
         suggested_retry: renderPmCommand(safeTypo.argv),
       },
     },

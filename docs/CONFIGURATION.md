@@ -288,6 +288,7 @@ Telemetry is enabled by default. Use `pm config set telemetry-tracking off` to o
 - A scope-less `telemetry-tracking` call targets the global profile.
 - Project-scope `get` and `set` refuse. Project `list` and `export` omit the key.
 - `pm init` asks only while no choice is recorded in the global profile. It keeps a choice another process records while its prompt is open. It reports the global value and writes no project `telemetry` block.
+- `pm init` also reports the effective state, by the rule `pm telemetry status` applies. Its first-run line reads `disabled by PM_TELEMETRY_DISABLED (configured: enabled (max))` when an environment input turns configured telemetry off. Its JSON, `--verbose` and SDK results carry `effective_telemetry: { enabled, configured_enabled, decided_by }`, where `decided_by` names that input ([pm-gh1852](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1852.toon); tracker record excluded from npm).
 - An older project `telemetry` block is ignored.
 
 When enabled, these environment variables tune runtime behaviour. All boolean knobs accept `1`, `true`, `yes`, or `on` (case-insensitive); any other value leaves the knob off.

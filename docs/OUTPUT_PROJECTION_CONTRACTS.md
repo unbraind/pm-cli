@@ -358,8 +358,12 @@ completeness, row, and omission contracts. Continuation pages replace those
 chain-invariant blocks with `continuation_contract`, which carries the cursor's
 query fingerprint and a compact restore instruction. Continuations retain only
 the rows, next cursor and page state needed to advance the chain: `has_more`
-on every page (true exactly when `next_cursor` is present). `truncated`, page
-counts, total, timestamps, and the full
+on every resumed page, true when `next_cursor` is present and false on the
+last page. An `--output-limit` that cuts a page's rows also sets `has_more`,
+with `truncated` and `applied_bound` naming that limit; raise it to read the
+rest. A first page carries `has_more` only when more rows follow, so its
+absence ends the loop. The query page's `truncated`, page counts, total,
+timestamps, and the full
 intent receipt are referenced from the first page instead of being re-emitted. Calls
 without `--for` remain byte-compatible with the ordinary projection path apart
 from the universal row contract.

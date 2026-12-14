@@ -12,7 +12,7 @@ import {
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
 import type { ReleasedClaimReceipt } from "../lifecycle-policy.js";
-import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning } from "./released-claim.js";
+import { clearClaimOwnership, reassignedOwnership, releasedClaimByOther, releasedClaimWarning, type ClaimOwnership } from "./released-claim.js";
 import { applyRegisteredItemFieldDefaultsForWrite } from "../../core/extensions/item-fields.js";
 import { emptyMutationOptionMessage, isLiteralMutationInput, mutationInputAudience } from "../../core/item/literal-mutation-input.js";
 import { resolveMutationStdinTokenFields } from "../../core/item/parse.js";
@@ -2104,7 +2104,7 @@ async function routeCloseStatusUpdate(
       currentMetadata,
       otherFieldKeys,
       runUpdate,
-      (fieldUpdate) => closeRoutedItem(context, fieldUpdate),
+      (fieldUpdate) => closeRoutedItem(context, fieldUpdate, currentMetadata),
     );
   }
   let preUpdate: UpdateResult | undefined;
@@ -2117,13 +2117,14 @@ async function routeCloseStatusUpdate(
     });
     preUpdate = await runUpdate(context.id, preUpdateOptions, context.global);
   }
-  return closeRoutedItem(context, preUpdate);
+  return closeRoutedItem(context, preUpdate, currentMetadata);
 }
 
 /** Run the closure writer for a routed close status, keeping the fields and warnings an earlier field update recorded. */
 async function closeRoutedItem(
   context: CloseRouteContext,
   preUpdate: UpdateResult | undefined,
+  before: ClaimOwnership,
 ): Promise<UpdateResult> {
   const closeResult = await runClose(
     context.id,
@@ -2139,13 +2140,13 @@ async function closeRoutedItem(
 
   // Advise against the final closed item only: the close can remove what the pre-update stored, so its own advisories are dropped.
   const advisories = literalSentinelAdvisories("update", context.options as Record<string, unknown>, mutationInputAudience(context.options) === "sdk", closeResult.item);
-  // A claim the pre-update wrote is the caller's own, so the close's report of it is dropped (GH-1851).
-  const releasedClaim = context.options.assignee === undefined ? closeResult.released_claim : undefined;
+  const releasedClaim = routedReleasedClaim(context, preUpdate, before, closeResult.released_claim);
   const warnings = [
     ...advisories,
     ...context.workflowTransitionWarnings,
     ...(preUpdate?.warnings ?? []).filter((warning) => !warning.startsWith("literal_sentinel_stored:")),
-    ...closeResult.warnings.filter((warning) => releasedClaim !== undefined || !warning.startsWith("claim_released:")),
+    ...closeResult.warnings.filter((warning) => releasedClaim === closeResult.released_claim || !warning.startsWith("claim_released:")),
+    ...(releasedClaim === undefined || releasedClaim === closeResult.released_claim ? [] : [releasedClaimWarning(String(closeResult.item.id), releasedClaim)]),
     "auto_routed_from_update_to_close",
   ];
   return {
@@ -2157,6 +2158,24 @@ async function closeRoutedItem(
     warnings,
     ...(releasedClaim === undefined ? {} : { released_claim: releasedClaim }),
   };
+}
+
+/**
+ * The claim a routed close released, judged as it stood before the pre-update
+ * (GH-1851). A reassignment the pre-update made is the caller's own takeover,
+ * so the close's report of it is dropped. A claim the pre-update unset is
+ * reported from the snapshot, since the close then finds no claim to release.
+ * Otherwise the close's own report stands.
+ */
+function routedReleasedClaim(
+  context: CloseRouteContext,
+  preUpdate: UpdateResult | undefined,
+  before: ClaimOwnership,
+  closeReleased: ReleasedClaimReceipt | undefined,
+): ReleasedClaimReceipt | undefined {
+  if (preUpdate === undefined) return closeReleased;
+  if (reassignedOwnership(before, preUpdate.item)) return undefined;
+  return closeReleased ?? releasedClaimByOther(before, resolveClaimPrincipal(resolveAuthor(context.options.author, context.settings.author_default)));
 }
 
 function applySimpleItemMutations(
@@ -2205,15 +2224,24 @@ const TERMINAL_EVIDENCE_METADATA_KEYS = [
  */
 function clearedTerminalEvidenceWarnings(
   metadata: ItemMetadata,
+  before: Readonly<Record<string, unknown>>,
   fromStatus: string,
-  changedFields: readonly string[],
   statusRegistry: RuntimeStatusRegistry,
 ): string[] {
   if (!isTerminalStatus(fromStatus, statusRegistry) || isTerminalStatus(metadata.status, statusRegistry)) return [];
-  const cleared = TERMINAL_EVIDENCE_METADATA_KEYS.filter((key) => changedFields.includes(key));
+  // Only evidence the item held before the update and no longer holds was cleared: a field the same update
+  // sets while reopening is an addition, not a loss (Codex review on PR #1862).
+  const after = metadata as unknown as Readonly<Record<string, unknown>>;
+  const cleared = TERMINAL_EVIDENCE_METADATA_KEYS.filter((key) => before[key] !== undefined && after[key] === undefined);
   return cleared.length === 0
     ? []
     : [`terminal_evidence_cleared:${metadata.id}:${cleared.join(",")}:pm item reopen ${metadata.id} "<reason>" keeps the closure as recurrence evidence`];
+}
+
+/** The closure evidence an item holds, read before an update can change it. */
+function terminalEvidenceSnapshot(metadata: ItemMetadata): Record<string, unknown> {
+  const fields = metadata as unknown as Readonly<Record<string, unknown>>;
+  return Object.fromEntries(TERMINAL_EVIDENCE_METADATA_KEYS.map((key) => [key, fields[key]]));
 }
 
 /** Remove stale terminal evidence when work returns to an active lifecycle. */
@@ -3151,9 +3179,11 @@ function mutateUpdateDocument(
     normalizeStatusInput(document.metadata.status, context.statusRegistry) ===
     context.statusRegistry.canceled_status
   ) {
-    // A claim this same update wrote is the caller's own, so only a claim it found is reported (GH-1851).
-    const foundClaim = context.options.assignee === undefined;
-    const released = foundClaim ? releasedClaimByOther(document.metadata, resolveClaimPrincipal(context.author)) : undefined;
+    // The claim is judged as it stood before this update: reassigning the item to someone new is the caller's
+    // own takeover, while unsetting the assignee or repeating it releases the claim the update found (GH-1851).
+    const released = reassignedOwnership(beforeMetadata, document.metadata)
+      ? undefined
+      : releasedClaimByOther(beforeMetadata, resolveClaimPrincipal(context.author));
     if (released !== undefined) {
       context.onReleasedClaim(released);
       warnings.push(releasedClaimWarning(document.metadata.id, released));
@@ -3431,6 +3461,7 @@ async function runUpdateWithContext(
       async mutate(document) {
         releasedClaim = undefined;
         const fromStatus = document.metadata.status;
+        const evidenceBefore = terminalEvidenceSnapshot(document.metadata);
         lifecycleTransition = prepareRecurrenceTransition({
           document,
           recurrenceReason: execution.recurrenceReason,
@@ -3481,7 +3512,7 @@ async function runUpdateWithContext(
         // pm-urzubi: judged on the updated metadata, so a start that also drops its blocker is admitted.
         const startWarnings = await admitStartTransition({ pmRoot, settings, metadata: document.metadata, fromStatus, registry: statusRegistry, force: options.force === true });
         const evidenceWarnings = lifecycleTransition === undefined
-          ? clearedTerminalEvidenceWarnings(document.metadata, fromStatus, mutation.changedFields, statusRegistry)
+          ? clearedTerminalEvidenceWarnings(document.metadata, evidenceBefore, fromStatus, statusRegistry)
           : [];
         return { ...mutation, warnings: [...mutation.warnings, ...startWarnings, ...evidenceWarnings] };
       },

@@ -1243,14 +1243,20 @@ describe("runUpdate", () => {
       expect(reopenNullClosedAtDocument.metadata.completed_at).toBeUndefined();
 
       // GH-1853: only a terminal-to-active move that cleared closure evidence warns, naming exactly what it cleared.
-      const warn = (status: string, from: string, fields: string[]) =>
-        _testOnlyUpdateCommand.clearedTerminalEvidenceWarnings({ ...reopenNullClosedAtDocument.metadata, status }, from, fields, statusRegistry);
-      expect(warn("open", "closed", ["status", "closed_at", "resolution"])).toEqual([
+      const warn = (status: string, from: string, before: Record<string, unknown>, after: Record<string, unknown> = {}) =>
+        _testOnlyUpdateCommand.clearedTerminalEvidenceWarnings({ ...reopenNullClosedAtDocument.metadata, ...after, status }, before, from, statusRegistry);
+      expect(warn("open", "closed", { closed_at: "2026-01-01T00:00:00.000Z", resolution: "done" })).toEqual([
         'terminal_evidence_cleared:pm-direct-reopen-null:closed_at,resolution:pm item reopen pm-direct-reopen-null "<reason>" keeps the closure as recurrence evidence',
       ]);
-      expect(warn("open", "closed", ["status"])).toEqual([]);
-      expect(warn("in_progress", "open", ["status", "closed_at"])).toEqual([]);
-      expect(warn("canceled", "closed", ["status", "close_reason"])).toEqual([]);
+      expect(warn("open", "closed", {})).toEqual([]);
+      expect(warn("in_progress", "open", { closed_at: "2026-01-01T00:00:00.000Z" })).toEqual([]);
+      expect(warn("canceled", "closed", { close_reason: "done" })).toEqual([]);
+      // Codex review on PR #1862: a field the update set while reopening was added, not cleared.
+      expect(warn("open", "closed", { closed_at: "2026-01-01T00:00:00.000Z" }, { resolution: "new" })).toEqual([
+        'terminal_evidence_cleared:pm-direct-reopen-null:closed_at:pm item reopen pm-direct-reopen-null "<reason>" keeps the closure as recurrence evidence',
+      ]);
+      // Greptile review on PR #1862: a reopen that writes a new close reason keeps that field, so it is not cleared.
+      expect(warn("open", "closed", { close_reason: "old reason" }, { close_reason: "New reason" })).toEqual([]);
     });
   });
 

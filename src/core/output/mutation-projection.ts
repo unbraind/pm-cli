@@ -224,7 +224,8 @@ function appendCompactMutationEvidence(result: Record<string, unknown>, item: Re
 
   if (Array.isArray(result.warnings) && result.warnings.length > 0)
     compact.warnings = result.warnings;
-  for (const key of ["recovery", "follow_up", "handoff", "completion", "start", "takeover"]) {
+  // A released claim is the receipt's account of whose ownership the transition removed (GH-1851).
+  for (const key of ["recovery", "follow_up", "handoff", "completion", "start", "takeover", "released_claim"]) {
     if (isPlainObject(result[key])) compact[key] = result[key];
   }
   if (typeof result.claimed_by === "string" || typeof result.released_by === "string") {

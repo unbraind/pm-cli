@@ -1160,7 +1160,11 @@ const CONTINUATION_METADATA_KEYS = [
 export type PmReadOutputProducerContinuation<Result> = Result extends unknown
   ? Omit<Result, (typeof CONTINUATION_METADATA_KEYS)[number] | "has_more"> &
       Partial<Pick<Result, Extract<keyof Result, (typeof CONTINUATION_METADATA_KEYS)[number]>>> & {
-        /** Whether another page follows: true exactly when `next_cursor` is present (GH-1854). */
+        /**
+         * Whether more rows follow: true when `next_cursor` is present, false on
+         * the last page, and true when an `--output-limit` cut this page's rows,
+         * which `applied_bound` then names (GH-1854).
+         */
         has_more: boolean;
         /** Identity and recovery for metadata served by the initial producer page. */
         continuation_contract: {

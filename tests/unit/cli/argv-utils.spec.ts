@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   extractProvidedOptionFlags,
+  extractTypedOptionFlags,
   normalizeLongFlag,
   normalizeLongOptionFlag,
   quoteCommandArg,
@@ -99,6 +100,14 @@ describe("argv-utils.normalizeLongFlag", () => {
   it("normalizes camelCase and snake_case into canonical long flags", () => {
     expect(normalizeLongFlag("dryRun")).toBe("--dry-run");
     expect(normalizeLongFlag("--max_results")).toBe("--max-results");
+  });
+});
+
+describe("argv-utils.extractTypedOptionFlags", () => {
+  it("keeps each long flag in the spelling typed, without values or repeats (GH-1855)", () => {
+    expect(
+      extractTypedOptionFlags(["update", "pm-1", "--close_reasn", "done", "--closeReason=x", "--close_reasn=y", "-f", "--json"]),
+    ).toEqual(["--close_reasn", "--closeReason", "--json"]);
   });
 });
 

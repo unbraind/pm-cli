@@ -474,6 +474,22 @@ describe("CLI help runtime coverage (sandboxed)", () => {
         expect(envelope.recovery?.suggested_retry).toContain("--depth");
         expect(envelope.recovery?.suggested_retry).not.toContain("--deph ");
       }
+      // Codex review on PR #1862: a flag is kept in the spelling typed, underscores included.
+      const underscored = context.runCli(["update", id, "--close_reasn", "done", "--json"]);
+      const underscoredEnvelope = parseJsonErrorEnvelope(underscored.stderr);
+      expect(underscoredEnvelope.recovery?.attempted_command).toContain("--close_reasn done");
+      expect(underscoredEnvelope.recovery?.provided_fields).toEqual(expect.arrayContaining(["--close_reasn"]));
+      expect(underscoredEnvelope.recovery?.provided_fields).not.toContain("--close-reasn");
+      // history redact keeps the typed attempt too, with the value redacted as the canonical flag's is.
+      const canary = "typed-redact-canary-1862";
+      const redact = context.runCli(["history", "redact", id, "--literl", canary, "--reason", "cleanup", "--json"]);
+      expect(redact.stdout + redact.stderr).not.toContain(canary);
+      const redactEnvelope = parseJsonErrorEnvelope(redact.stderr);
+      expect(redactEnvelope.code).toMatch(/flag_typo_requires_retry$/);
+      expect(redactEnvelope.recovery?.attempted_command).toContain("--literl");
+      expect(redactEnvelope.recovery?.attempted_command).not.toContain("--literal");
+      expect(redactEnvelope.recovery?.provided_fields).toEqual(expect.arrayContaining(["--literl"]));
+      expect(redactEnvelope.recovery?.suggested_retry).toContain("--literal");
     });
   });
 

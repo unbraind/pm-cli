@@ -663,6 +663,30 @@ describe("CLI main error helpers", () => {
     }
   });
 
+  it("keeps a flag-typo refusal's typed history-redact attempt, already redacted, as it was built (GH-1855)", () => {
+    for (const code of ["flag_typo_requires_retry", "mutating_flag_typo_requires_retry"]) {
+      const context = _testOnly.buildPmCliRecoveryContext(
+        {
+          code,
+          recovery: {
+            attempted_command: 'pm history-redact pm-example --literl "[redacted]"',
+            normalized_args: ["history-redact", "pm-example", "--literal", "[redacted]"],
+            provided_fields: ["--literl"],
+            suggested_retry: 'pm history-redact pm-example --literal "[redacted]"',
+          },
+        },
+        ["history-redact", "pm-example", "--literal", "typed-attempt-canary"],
+        "Refusing to auto-correct option --literl",
+      );
+      expect(JSON.stringify(context), code).not.toContain("typed-attempt-canary");
+      expect(context.recovery, code).toMatchObject({
+        attempted_command: 'pm history-redact pm-example --literl "[redacted]"',
+        provided_fields: ["--literl"],
+        suggested_retry: expect.stringContaining("--literal"),
+      });
+    }
+  });
+
   it("expands compact recovery payloads when explain is requested", () => {
     const context = _testOnly.buildPmCliRecoveryContext(
       {

@@ -1465,6 +1465,7 @@ describe("release readiness runtime coverage", () => {
         "path",
         "target",
         "settings",
+        "effective_telemetry",
         "created_dirs",
         "warnings",
         "governance_preset",

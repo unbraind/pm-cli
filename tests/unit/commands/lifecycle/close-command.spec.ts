@@ -1929,6 +1929,33 @@ describe("runClose", () => {
       expect(stale.stdout + stale.stderr).toContain(current);
       const racedItem = context.runCli(["get", raced, "--full", "--json"], { expectJson: true }).json as { item: Record<string, unknown> };
       expect(racedItem.item.resolution).toBe("agent A resolution");
+
+      // Codex review on PR #1862: an evidence value that begins with a dash is bound inline, so the guard
+      // after it is still read and a stale retry is refused rather than ending option parsing.
+      const dashed = await closedByA("gh1850 dashed");
+      const dashedRefusal = await runClose(dashed, "agent B closes too", { actualResult: "--" }, { path: context.pmPath }).then(
+        () => undefined,
+        (error: unknown) => error as PmCliError,
+      );
+      const dashedArgs = (dashedRefusal!.context.recovery as { suggested_retry_args: string[] }).suggested_retry_args;
+      expect(dashedArgs).toContain("--actual-result=--");
+      expect(dashedArgs).not.toContain("--");
+      const dashedRetry = dashedArgs.map((arg) => (arg === "<value>" ? "agent B evidence" : arg));
+      expect(context.runCli(["update", dashed, "--description", "changed by a peer"]).code).toBe(0);
+      const dashedStale = context.runCli([...dashedRetry, "--json"]);
+      expect(dashedStale.code, dashedStale.stderr).toBe(EXIT_CODE.CONFLICT);
+      expect(dashedStale.stdout + dashedStale.stderr).toContain("item_revision_conflict");
+      // Without drift the same retry records the dash value as typed.
+      const dashedQuiet = await closedByA("gh1850 dashed quiet");
+      const dashedQuietRefusal = await runClose(dashedQuiet, "agent B closes too", { actualResult: "-1 regressions" }, { path: context.pmPath }).then(
+        () => undefined,
+        (error: unknown) => error as PmCliError,
+      );
+      const dashedQuietArgs = (dashedQuietRefusal!.context.recovery as { suggested_retry_args: string[] }).suggested_retry_args.map((arg) => (arg === "<value>" ? "agent B evidence" : arg));
+      const dashedQuietRetry = context.runCli(dashedQuietArgs);
+      expect(dashedQuietRetry.code, dashedQuietRetry.stderr).toBe(0);
+      const dashedQuietItem = context.runCli(["get", dashedQuiet, "--full", "--json"], { expectJson: true }).json as { item: Record<string, unknown> };
+      expect(dashedQuietItem.item.actual_result).toBe("-1 regressions");
     });
   });
 
@@ -1981,6 +2008,42 @@ describe("runClose", () => {
       const rewrittenResult = await runUpdate(rewritten, { status: "closed", closeReason: "agent B closes", assignee: "agent-c", author: "agent-b" }, { path: context.pmPath });
       expect(rewrittenResult).not.toHaveProperty("released_claim");
       expect(rewrittenResult.warnings.some((warning) => warning.startsWith("claim_released:"))).toBe(false);
+
+      // Codex review on PR #1862: the claim is judged as the update found it. Unsetting the assignee, or repeating
+      // the holder's, still releases the claim the update found, on the canceled path and on the routed close.
+      for (const [label, ownership] of [["unset", { unset: ["assignee"] }], ["same holder", { assignee: "agent-a" }]] as const) {
+        const canceledFound = await claimedByA(`gh1851 canceled ${label}`);
+        const canceledFoundResult = await runUpdate(canceledFound, { status: "canceled", ...ownership, author: "agent-b" }, { path: context.pmPath });
+        expect(canceledFoundResult.released_claim, label).toEqual(released);
+        expect(canceledFoundResult.warnings, label).toContain(`claim_released:${canceledFound}:agent-a`);
+        const routedFound = await claimedByA(`gh1851 routed ${label}`);
+        const routedFoundResult = await runUpdate(routedFound, { status: "closed", closeReason: "agent B closes", ...ownership, author: "agent-b" }, { path: context.pmPath });
+        expect(routedFoundResult.released_claim, label).toEqual(released);
+        expect(routedFoundResult.warnings.filter((warning) => warning.startsWith("claim_released:")), label).toEqual([`claim_released:${routedFound}:agent-a`]);
+      }
+      // A reassignment on the canceled path is the caller's own takeover too.
+      const canceledRewritten = await claimedByA("gh1851 canceled rewritten");
+      const canceledRewrittenResult = await runUpdate(canceledRewritten, { status: "canceled", assignee: "agent-c", author: "agent-b" }, { path: context.pmPath });
+      expect(canceledRewrittenResult).not.toHaveProperty("released_claim");
+      expect(canceledRewrittenResult.warnings.some((warning) => warning.startsWith("claim_released:"))).toBe(false);
+
+      // The default compact JSON receipt keeps the report, for close and for a routed update.
+      const compactClose = await claimedByA("gh1851 compact close");
+      const compactClosed = context.runCli(["close", compactClose, "agent B closes", "--author", "agent-b", "--json"], { expectJson: true, preserveDefaultMutationOutput: true });
+      expect(compactClosed.code, compactClosed.stderr).toBe(0);
+      expect((compactClosed.json as { released_claim?: unknown }).released_claim).toEqual(released);
+      const compactRouted = await claimedByA("gh1851 compact routed");
+      const compactRoutedResult = context.runCli(["update", compactRouted, "--status", "closed", "--close-reason", "agent B closes", "--author", "agent-b", "--json"], { expectJson: true, preserveDefaultMutationOutput: true });
+      expect(compactRoutedResult.code, compactRoutedResult.stderr).toBe(0);
+      expect((compactRoutedResult.json as { released_claim?: unknown }).released_claim).toEqual(released);
+
+      // update-many rows keep the report a row's terminal transition produced.
+      const { runUpdateMany } = await import("../../../../src/cli/commands/lifecycle/update-many.js");
+      const manyCanceled = await claimedByA("gh1851 many canceled");
+      const manyUpdated = await runUpdateMany({ list: { ids: manyCanceled }, update: { status: "canceled", author: "agent-b" } }, { path: context.pmPath }) as { rows?: Array<{ id: string; released_claim?: unknown; warnings?: string[] }> };
+      const manyRow = manyUpdated.rows?.find((row) => row.id === manyCanceled);
+      expect(manyRow?.released_claim).toEqual(released);
+      expect(manyRow?.warnings).toContain(`claim_released:${manyCanceled}:agent-a`);
 
       // The holder closing its own claim releases nothing to report.
       const own = await claimedByA("gh1851 own");

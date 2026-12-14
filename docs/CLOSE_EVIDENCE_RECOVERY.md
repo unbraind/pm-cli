@@ -35,7 +35,7 @@ refusal observed. When another writer changes the item before the retry runs,
 for example by filling the same evidence, the retry is refused with
 `item_revision_conflict` naming the current revision, instead of replacing that
 writer's evidence. Read the item again and decide what is still missing
-([pm-gh1850](../.agents/pm/issues/pm-gh1850.toon)).
+([pm-gh1850](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1850.toon); tracker record excluded from npm).
 
 The update flags for the other missing fields are `--resolution` and
 `--expected-result`; include them only when the generated recovery requests them.

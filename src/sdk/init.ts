@@ -120,6 +120,13 @@ export interface InitResult {
   target: InitTargetResolution;
   /** The tracker settings, with telemetry consent and capture level from the global profile, which the runtime reads (GH-1660). */
   settings: PmSettings;
+  /**
+   * Whether telemetry is on for this process, by the rule `pm telemetry status`
+   * applies: the configured consent, unless an environment input such as
+   * PM_TELEMETRY_DISABLED turns it off; `decided_by` names that input. runInit
+   * always sets it; it is optional only so results built by hand still type-check (GH-1852).
+   */
+  effective_telemetry?: InitEffectiveTelemetry;
   /** Value that configures or reports created dirs for this contract. */
   created_dirs: string[];
   /** Value that configures or reports warnings for this contract. */
@@ -179,6 +186,8 @@ export interface InitConciseResult {
     enabled: boolean;
     capture_level: string;
   };
+  /** Whether telemetry is on for this process, and the environment input that decided it; always set by summarizeInitResult (GH-1852). */
+  effective_telemetry?: InitEffectiveTelemetry;
   /** Value that configures or reports output format for this contract. */
   output_format: string;
   /** Number of created dirs entries represented by this result. */
@@ -225,18 +234,43 @@ export interface InitDisplayResult {
   details: string;
 }
 
+/** Whether telemetry is on for this process, by the rule `pm telemetry status` applies (GH-1852). */
+export interface InitEffectiveTelemetry {
+  /** Whether telemetry is collected and delivered for this process. */
+  enabled: boolean;
+  /** The global profile's consent, before environment inputs. */
+  configured_enabled: boolean;
+  /** The environment input that decided the process policy, such as `env:PM_TELEMETRY_DISABLED`, or null. */
+  decided_by: ReturnType<typeof resolveTelemetryEnvironmentPolicy>["decided_by"];
+}
+
+/** Resolve the effective telemetry state from the configured consent and the process environment. */
+function resolveInitEffectiveTelemetry(telemetry: { enabled: boolean }): InitEffectiveTelemetry {
+  const policy = resolveTelemetryEnvironmentPolicy();
+  return {
+    enabled: telemetry.enabled && !policy.telemetry_disabled,
+    configured_enabled: telemetry.enabled,
+    decided_by: policy.decided_by,
+  };
+}
+
+/** The effective telemetry runInit recorded, or, for a result built by hand, the same state resolved now. */
+function effectiveInitTelemetry(result: InitResult): InitEffectiveTelemetry {
+  return result.effective_telemetry ?? resolveInitEffectiveTelemetry(result.settings.telemetry);
+}
+
 /**
  * The first-run telemetry line: the configured state, or, when an environment
  * input such as PM_TELEMETRY_DISABLED turns configured telemetry off, that
- * input and the configured state, read by the resolver `pm telemetry status`
- * uses (GH-1852).
+ * input and the configured state (GH-1852).
  */
-function describeEffectiveTelemetry(telemetry: { enabled: boolean; capture_level: string }): string {
+function describeEffectiveTelemetry(result: InitResult): string {
+  const telemetry = result.settings.telemetry;
   const configured = `${telemetry.enabled ? "enabled" : "disabled"} (${telemetry.capture_level})`;
-  const policy = resolveTelemetryEnvironmentPolicy();
-  if (!telemetry.enabled || !policy.telemetry_disabled) return configured;
+  const effective = effectiveInitTelemetry(result);
+  if (effective.enabled || !effective.configured_enabled) return configured;
   // A policy that disables telemetry always names the input that decided it.
-  return `disabled by ${String(policy.decided_by).slice("env:".length)} (configured: ${configured})`;
+  return `disabled by ${String(effective.decided_by).slice("env:".length)} (configured: ${configured})`;
 }
 
 /** Select a compact display without changing the full initialization result. */
@@ -254,7 +288,7 @@ export function summarizeInitResult(result: InitResult, display = false): InitCo
       ok: result.ok,
       path: result.path,
       governance_preset: result.governance_preset,
-      telemetry: describeEffectiveTelemetry(result.settings.telemetry),
+      telemetry: describeEffectiveTelemetry(result),
       created_count: result.created_dirs.length,
       next_steps: [...guidanceSteps, ...result.next_steps.filter((step) => !guidanceSteps.includes(step))].slice(0, 3),
       ...(warnings.length > 0 ? { warnings: warnings.join("; ") } : {}),
@@ -271,6 +305,7 @@ export function summarizeInitResult(result: InitResult, display = false): InitCo
       enabled: result.settings.telemetry.enabled,
       capture_level: result.settings.telemetry.capture_level,
     },
+    effective_telemetry: effectiveInitTelemetry(result),
     output_format: result.settings.output.default_format,
     created_dirs_count: result.created_dirs.length,
     created_dirs: result.created_dirs,
@@ -1484,11 +1519,13 @@ export async function runInit(
     target: invocation.target,
   });
 
+  const reportedSettings = await withGlobalTelemetry(settings);
   return {
     ok: true,
     path: pmRoot,
     target: invocation.target,
-    settings: await withGlobalTelemetry(settings),
+    settings: reportedSettings,
+    effective_telemetry: resolveInitEffectiveTelemetry(reportedSettings.telemetry),
     created_dirs: createdDirs,
     warnings,
     governance_preset: settings.governance.preset,

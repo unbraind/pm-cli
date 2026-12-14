@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[4]: "area:multi-agent","area:recovery","gh:1850",refusal-contract
 created_at: "2026-12-13T02:03:45.073Z"
-updated_at: "2026-12-14T13:22:47.756Z"
+updated_at: "2026-12-14T14:30:01.225Z"
 closed_at: "2026-12-14T13:22:47.736Z"
 completed_at: "2026-12-14T13:22:47.736Z"
 author: "harness:claude-code"
@@ -17,7 +17,7 @@ risk: medium
 confidence: high
 severity: high
 repro_steps: "pm init; id=$(pm create Task 'Closure evidence' --json | jq -er .id); PM_AUTHOR=alice pm close $id 'Alice reason' --json; PM_AUTHOR=bob pm close $id 'Bob reason' --json (exit 4, suggested_retry_args); PM_AUTHOR=alice pm update $id --resolution A --expected-result A --actual-result A; PM_AUTHOR=bob runs the suggested retry with B values; pm get $id --full --json"
-resolution: "The already-terminal close refusal's suggested retry ends with --expect-hash and the revision of the locked document the refusal decided on, so a second writer following it gets item_revision_conflict instead of overwriting the first writer's closure evidence. A two-writer test covers the quiet and the raced order."
+resolution: "The already-terminal close refusal's suggested retry ends with --expect-hash and the revision of the locked document the refusal decided on, so a second writer following it gets item_revision_conflict instead of overwriting the first writer's closure evidence. An evidence value that begins with a dash is bound inline (--actual-result=--), so the guard after it is still read. A two-writer test covers the quiet and the raced order, and the dash-value retry."
 expected_result: "Bob's suggested retry is refused as stale once Alice has filled the evidence, because it carries the revision the refusal saw."
 actual_result: "The branch's tests for this fix pass and fail on main a7d65bcdc; full coverage 100/100/100/100 on the branch (85,731 statements, 66,880 branches)."
 component: cli/close

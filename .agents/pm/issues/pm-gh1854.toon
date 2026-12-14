@@ -6,18 +6,18 @@ status: closed
 priority: 1
 tags[4]: "area:agent-ux","area:pagination","gh:1854",read-contract
 created_at: "2026-12-13T02:05:00.375Z"
-updated_at: "2026-12-14T13:22:53.984Z"
+updated_at: "2026-12-14T14:30:04.508Z"
 closed_at: "2026-12-14T13:22:53.964Z"
 completed_at: "2026-12-14T13:22:53.964Z"
 author: "harness:claude-code"
 estimated_minutes: 120
-acceptance_criteria: "pm context --help describes the focus limit as one cap shared by high_level and low_level, matching the runtime; On every page of pm context and pm search, has_more is present and is true exactly when next_cursor is present; A paging spec walks a six-item fixture to the end on both commands and asserts has_more and next_cursor on every page"
+acceptance_criteria: "pm context --help describes the focus limit as one cap shared by high_level and low_level, matching the runtime; A paging spec walks a six-item fixture to the end on both commands and asserts has_more and next_cursor on every page; On every resumed page of pm context and pm search, has_more is present: true when next_cursor is present or an --output-limit cut the page's rows, false on the last page, and a first page carries it when more rows follow"
 parent: pm-mpbb
 risk: low
 confidence: high
 severity: medium
 repro_steps: "pm init; for kind in Epic Task Epic Task Epic Task; do pm create $kind \"Orientation fixture $kind\" --json; done; pm context --help; pm context --limit 2 --output-budget unbounded --json | jq '{high:(.high_level|length),low:(.low_level|length),applied_limit,has_more,next_cursor}'; then page context and search with --limit 2 --after <next_cursor> over these six items"
-resolution: "Every page of pm context and pm search carries has_more, true exactly when next_cursor is present; truncated stays first-page metadata. The context --limit help says the focus limit is one cap shared by high_level and low_level. The calibration gate no longer counts has_more as repeated metadata and checks it against next_cursor on every page."
+resolution: "Every resumed page of pm context and pm search carries has_more: true when next_cursor is present and false on the last page. An --output-limit that cuts a page's rows also sets has_more, with truncated and applied_bound naming that limit. A first page carries has_more only when more rows follow, so its absence ends the loop; making it always present would add a field to every default context and search read, which the context intent calibration gate refuses. truncated stays first-page metadata. The context --limit help says the focus limit is one cap shared by high_level and low_level. The calibration gate no longer counts has_more as repeated metadata and checks it against next_cursor on every page."
 expected_result: "Help matches the shared focus cap, and every page with next_cursor reports has_more true while the last page reports has_more false."
 actual_result: "The branch's tests for this fix pass and fail on main a7d65bcdc; full coverage 100/100/100/100 on the branch (85,731 statements, 66,880 branches)."
 component: cli/context
