@@ -4430,7 +4430,13 @@ in one of three other ways: as one token, which reads each string whole; as
 each string's words after their JSON lead; or as each string's words read as
 nested strings. The reading that keeps the most text is used, but only among
 readings that keep every unit the word-by-word reading keeps. Where no such
-reading exists, the document is read word by word, byte for byte as before. It first joins a URL whose authority opens with a `user:` prefix, or
+reading exists, the document is read word by word, byte for byte as before.
+These other readings apply only when the text given to the call is shorter
+than 65,536 UTF-16 units. A longer text is read word by word, as 2026.12.11
+read it, so a document in it can lose public members beside a kept drive
+path
+([pm-az06nx](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-az06nx.toon)).
+It first joins a URL whose authority opens with a `user:` prefix, or
 with a single-label username, across whitespace through the word that holds
 its last `@` or `%40`
 ([pm-gh1773](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1773.toon);

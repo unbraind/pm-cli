@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[4]: redaction,robustness,security,url-credentials
 created_at: "2026-12-13T20:52:55.589Z"
-updated_at: "2026-12-13T22:38:01.428Z"
+updated_at: "2026-12-14T06:10:54.468Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "A text holding a word of at least 9,000,000 two-byte units, alone or beside a credential, is redacted without throwing in redactUrlCredentialsInText, redactUrlCredentialsInToken and the invocation path, with a regression test that fails on 2026.12.12; No whole-word or whole-text regular expression in the URL redaction module uses the unicode flag with a quantifier over unbounded input, enforced by a test that scans the module's patterns; A redaction rule that throws makes its caller fail closed with a typed refusal instead of passing the unredacted text on"
@@ -15,7 +15,7 @@ risk: low
 confidence: high
 severity: medium
 expected_result: "Redacting a text that holds a word of millions of two-byte units returns the text with every credential removed, and never throws."
-actual_result: "On 2026.12.11, 2026.12.12 and the PR #1848 head, a word of 9,000,000 two-byte units throws RangeError: Maximum call stack size exceeded from the word scan; 4,000,000 units still redact."
+actual_result: "On 2026.12.11 and 2026.12.12, a word of 9,000,000 two-byte units throws RangeError: Maximum call stack size exceeded from the word scan; 4,000,000 units still redact. Since Codex review round 48 on PR #1848, the PR head redacts such a word as text, as a token and under an invocation without throwing. What remains: no test scans the module's patterns for the unicode flag over unbounded input, and a redaction rule that throws still passes no typed refusal to its caller."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1847,discovered_from,"2026-12-13T20:52:55.589Z","harness:claude-code","cli:create:dep",detected
 comments[2]{created_at,author,text}:
