@@ -1548,15 +1548,17 @@ function lowerUnits(text: string): string {
 
 /**
  * Final sigma replaced by sigma, a stretch of {@link SIGMA_FOLD_UNITS} at a
- * time: one replacement over the whole text held a part for every match, and
- * four million sigmas cost 187 MiB against the releases' 33 (Codex review
- * round 53 on PR #1848).
+ * time, each stretch joined into one flat string. One replacement over the
+ * whole text held a part for every match (four million sigmas cost 187 MiB
+ * against the releases' 33, Codex review round 53 on PR #1848), and a
+ * replacement per stretch kept each result as a chain of its parts until the
+ * final join (219 MiB against 33, round 54).
  */
 function foldFinalSigma(lowered: string): string {
   if (!lowered.includes("\u03C2")) return lowered;
   const parts: string[] = [];
   for (let start = 0; start < lowered.length; start += SIGMA_FOLD_UNITS) {
-    parts.push(lowered.slice(start, start + SIGMA_FOLD_UNITS).replaceAll("\u03C2", "\u03C3"));
+    parts.push(lowered.slice(start, start + SIGMA_FOLD_UNITS).split("\u03C2").join("\u03C3"));
   }
   return parts.join("");
 }
@@ -1781,10 +1783,11 @@ function keepJsonStructure(text: string, covered: Uint8Array): boolean {
 const JSON_PUNCTUATION = ",:{}[]";
 
 /**
- * {@link keepJsonStructure} for the one document at `[begin, end)`: its quotes
- * and punctuation are kept, while a number, literal or string content that
- * repeats a secret is still removed. Whether it uncovered a covered unit is
- * returned.
+ * {@link keepJsonStructure} for the one document at `[begin, end)`: its quotes,
+ * punctuation and the blanks between them are kept, while a number, literal or
+ * string content that repeats a secret is still removed. A blank between two
+ * members left covered became a placeholder outside any string (Codex review
+ * round 54 on PR #1848). Whether it uncovered a covered unit is returned.
  */
 function keepDocumentStructure(text: string, covered: Uint8Array, begin: number, end: number): boolean {
   let inside = false;
@@ -1792,7 +1795,7 @@ function keepDocumentStructure(text: string, covered: Uint8Array, begin: number,
   for (let index = begin; index < end; ) {
     const char = text.charAt(index);
     const width = inside && char === "\\" ? escapeWidth(text, index) : 1;
-    if (char === '"' || (!inside && JSON_PUNCTUATION.includes(char))) {
+    if (char === '"' || (!inside && (JSON_PUNCTUATION.includes(char) || JSON_BLANKS.includes(char)))) {
       if (char === '"') inside = !inside;
       cleared ||= covered[index] === 1;
       covered[index] = 0;

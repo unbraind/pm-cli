@@ -287,10 +287,24 @@ function refitStoredItemDetails(details: unknown): void {
   const fitted = details as { sample?: unknown; truncated?: unknown };
   if (!Array.isArray(fitted.sample)) return;
   let sample: unknown[] = fitted.sample;
-  while (sample.length > 0 && Buffer.byteLength(JSON.stringify(fitted), "utf8") > STORED_ITEM_DETAILS_MAX_BYTES) {
+  while (sample.length > 0 && (jsonBytes(fitted) ?? 0) > STORED_ITEM_DETAILS_MAX_BYTES) {
     sample = sample.slice(0, -1);
     fitted.sample = sample;
     fitted.truncated = true;
+  }
+}
+
+/**
+ * The bytes of a value's JSON, or undefined where it has none (a cycle, a
+ * BigInt). Such details are never rendered, since the formatters refuse them
+ * on admission, so they are not refitted: measuring a cyclic copy threw, where
+ * both releases returned it redacted (Codex review round 54 on PR #1848).
+ */
+function jsonBytes(value: unknown): number | undefined {
+  try {
+    return Buffer.byteLength(JSON.stringify(value), "utf8");
+  } catch {
+    return undefined;
   }
 }
 

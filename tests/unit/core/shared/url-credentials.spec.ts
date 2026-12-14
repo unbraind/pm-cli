@@ -2280,19 +2280,33 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
     // One replacement over four million sigmas held a part for every match (187 MiB against the releases' 33),
     // and the structure exemption's bracket scan held every unmatched bracket of a long text (401 MiB against
     // 209). Each output is 2026.12.11's and 2026.12.12's.
+    // A replacement per stretch still kept each result as a chain of its parts until the final join (round 54:
+    // 219 MiB against 33), so each stretch is split at final sigma and joined flat.
     const replaceAll = String.prototype.replaceAll;
+    const split = String.prototype.split;
     let longestReplaced = 0;
+    let sigmaReplacements = 0;
+    let longestSplit = 0;
     const replaces = vi.spyOn(String.prototype, "replaceAll").mockImplementation(function (this: string, ...args: Parameters<string["replaceAll"]>) {
       longestReplaced = Math.max(longestReplaced, this.length);
+      if (args[0] === "\u03C2") sigmaReplacements += 1;
       return replaceAll.apply(this, args);
+    });
+    const splits = vi.spyOn(String.prototype, "split").mockImplementation(function (this: string, ...args: Parameters<string["split"]>) {
+      if (args[0] === "\u03C2") longestSplit = Math.max(longestSplit, this.length);
+      return (split as (...splitArgs: Parameters<string["split"]>) => string[]).apply(this, args);
     });
     const finalSigmas = `["a", "${"\u03C2 ".repeat(40_000)}"]`;
     try {
       expect(runWithUrlCredentialInvocation(["https://u:Sample@h"], () => redactUrlCredentialsInText(finalSigmas))).toBe(finalSigmas);
     } finally {
       replaces.mockRestore();
+      splits.mockRestore();
     }
     expect(longestReplaced).toBeLessThanOrEqual(4_096);
+    expect(sigmaReplacements).toBe(0);
+    expect(longestSplit).toBeGreaterThan(0);
+    expect(longestSplit).toBeLessThanOrEqual(4_096);
     // A match that straddles two stretches still finds the secret in any sigma form.
     runWithUrlCredentialInvocation(["https://u:\u03BA\u03BF\u03C3\u03BC\u03BF\u03C3x@h"], () => {
       expect(redactUrlCredentialsInText(`${"y".repeat(4_093)} \u039A\u039F\u03A3\u039C\u039F\u03A3X`)).toBe(`${"y".repeat(4_093)} [redacted]`);
@@ -2309,6 +2323,21 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
       });
     } finally {
       parse.mockRestore();
+    }
+  });
+
+  it("keeps the blanks between a document's members with its quotes and punctuation (Codex review round 54 on PR #1848)", () => {
+    // A blank between two members left covered became a placeholder outside any string, and the document no
+    // longer parsed; both releases removed the members whole.
+    const cases: Array<[string, string, string]> = [
+      ['https://u:a", "b@h', '["a", "b"]', '["[redacted]", "[redacted]"]'],
+      ['https://u:a", "m": "b@h', '{"k": "a", "m": "b"}', '{"k": "[redacted]", "[redacted]": "[redacted]"}'],
+      ['https://u:a" , "b@h', '["a" , "b"]', '["[redacted]" , "[redacted]"]'],
+    ];
+    for (const [argument, text, expected] of cases) {
+      const redacted = runWithUrlCredentialInvocation([argument], () => redactUrlCredentialsInText(text));
+      expect(redacted).toBe(expected);
+      expect(() => JSON.parse(redacted) as unknown).not.toThrow();
     }
   });
 

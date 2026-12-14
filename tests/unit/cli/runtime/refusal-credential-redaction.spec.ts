@@ -288,6 +288,14 @@ describe("refusal credential redaction (pm-nhauur)", () => {
     });
   });
 
+  it("returns cyclic stored-item details redacted, as both releases do, without refitting them (Codex review round 54 on PR #1848)", () => {
+    const details: { sample: Array<{ path: string; kind: string }>; self?: unknown } = { sample: [{ path: "a:b@c", kind: "file" }] };
+    details.self = details;
+    const safe = redactGuidanceCredentials({ code: "schema_field_unchecked_items", details });
+    expect(safe.details.sample).toEqual([{ path: "a:[redacted]@c", kind: "file" }]);
+    expect(typeof safe.details.self).toBe("object");
+  });
+
   it("keeps a fixed title only as the guidance's own title, never an argument or producer value that equals it (Codex review round 53 on PR #1848)", () => {
     // Exempting the title wherever it appeared kept an argument holding the invocation's secret whole; both
     // releases redact it, as this head now does.
