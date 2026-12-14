@@ -1527,25 +1527,6 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     }
   });
 
-  it("keeps a text's documents known between settle passes, behind longer documents read before them", async () => {
-    // Codex review round 45 on PR #1848: eight longer documents kept for their length left a later one no room,
-    // so it and its replacement were parsed nine times. The verdicts asked about least recently give way now,
-    // and there is room for every candidate a discovery parses and its replacement.
-    const document = `{"msg":"abc:def@x", "items":[${"{},".repeat(22_000)}{}]}`;
-    const siblings = Array.from({ length: 8 }, (_, index) => `[${index}, "${"f".repeat(document.length + 100)}@"]`);
-    const text = `${siblings.join(" ")} ${document}`;
-    await Promise.resolve();
-    const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
-    try {
-      // Since round 52 a spaced text this long is read word by word, as both releases read it, so its document
-      // is not parsed.
-      expect(redactUrlCredentialsInText(text)).toBe(text.replace('{"msg":"abc:def@x"', '{"msg":[redacted]@x"'));
-      expect(parse.mock.calls.filter(([read]) => typeof read === "string" && read.startsWith('{"msg":"abc:def@x", "items"'))).toHaveLength(0);
-    } finally {
-      parse.mockRestore();
-    }
-  });
-
   it("keeps the verdict of a document being read when more long documents inside it are judged than are kept", async () => {
     // Thirty-three long strings that are documents fill the verdicts kept while their parent is read; the
     // parent's verdict, asked about least recently, stays, and the oldest of the others gives way. Its
@@ -2103,13 +2084,20 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     const parsesOf = (prefix: string) => parse.mock.calls.filter(([read]) => typeof read === "string" && read.startsWith(prefix) && /\s/u.test(read)).length;
     const word = "x".repeat(2 ** 17);
     const p = "p".repeat(70_000);
+    // Codex review round 45's text: eight longer documents before a later one, which a discovery once parsed
+    // with its replacement nine times. No document of it is parsed now; the verdicts a discovery keeps are
+    // tested on the reading of one document, which a call reaches only through a document its passes lengthen.
+    const late = `{"msg":"abc:def@x", "items":[${"{},".repeat(22_000)}{}]}`;
+    const siblings = `${Array.from({ length: 8 }, (_, index) => `[${index}, "${"f".repeat(late.length + 100)}@"]`).join(" ")} ${late}`;
     const outputs: string[] = [];
     try {
       outputs.push(redactUrlCredentialsInText(`{"p":"a:b@${word}", "n":"See https://example.org","files":"[Docs]/@pkg README logo@2x.png"}`));
       outputs.push(redactUrlCredentialsInText(`{"n":"See https://e","p":"[D]/@pkg logo@2x"} ${"a:b@c ".repeat(20_000)}`));
       // The call's own text decides: a carried round that shortens the text below the bound reads no document.
       outputs.push(runWithUrlCredentialInvocation(["https://u:Secret123@h"], () => redactUrlCredentialsInText(`ab:${p}@h {"a": "x", "b": "u:p@h"}`)));
+      outputs.push(redactUrlCredentialsInText(siblings));
       expect(parsesOf('{"p":"a:b@')).toBe(0);
+      expect(parsesOf('{"msg":"abc:def@x", "items"')).toBe(0);
       expect(parsesOf('{"n":"See https://e","p"')).toBe(0);
       expect(parsesOf('{"a": "x"')).toBe(0);
     } finally {
@@ -2119,6 +2107,7 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
       `{"p":[redacted]@${word}", "n":"See https://[redacted]@pkg README logo@2x.png"}`,
       `{"n":"See https://[redacted]@pkg logo@2x"} ${"a:[redacted]@c ".repeat(20_000)}`,
       'ab:[redacted]@h {"a": "x", "b": "u:[redacted]@h"}',
+      siblings.replace('{"msg":"abc:def@x"', '{"msg":[redacted]@x"'),
     ]);
     // The bound sits at 65,536 units: one unit under it the document is read and its drive path kept whole.
     const document = '{"env":"/bin:/lib","win":".;C:/My Files/@pkg","file":"icon@2x"} ';
