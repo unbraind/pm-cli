@@ -10,7 +10,7 @@ import {
   EXIT_CODE,
   PmCliError
 } from "../../sdk/runtime-primitives.js";
-import { extractTypedOptionFlags,redactSensitiveCommandArgs,renderPmCommand } from "../argv-utils.js";
+import { extractTypedOptionFlags,isHistoryRedactInvocation,redactSensitiveCommandArgs,renderPmCommand } from "../argv-utils.js";
 import {
   findBootstrapCommandTokenIndex,
   normalizeBootstrapInvocation,
@@ -338,7 +338,7 @@ function redactSensitiveFlagTypo(params: { argv: string[]; rawArgv: readonly str
   const safeNormalizedDisplay = sensitiveCanonicalFlag && params.normalizedDisplay.includes("=") ? `${sensitiveCanonicalFlag}=[redacted]` : params.normalizedDisplay;
   return {
     argv: safeArgv,
-    typedArgv: redactTypedInvocation(params.rawArgv, params.corrections),
+    typedArgv: redactTypedInvocation(params.rawArgv, params.argv, params.corrections),
     normalizedDisplay: safeNormalizedDisplay,
     sourceDisplay: safeTypoDisplay,
   };
@@ -371,16 +371,21 @@ function typoCorrections(trace: ReadonlyArray<{ from: unknown; to: unknown; reas
  * flag (`--literl`, `--replacment`) is redacted as its canonical flag would
  * be, then shown under the name the caller typed (GH-1855).
  */
-function redactTypedInvocation(rawArgv: readonly string[], corrections: ReadonlyMap<string, string>): string[] {
+function redactTypedInvocation(rawArgv: readonly string[], normalizedArgv: readonly string[], corrections: ReadonlyMap<string, string>): string[] {
   const canonical = rawArgv.map((token) => {
     const target = corrections.get(flagOf(token));
     return target === undefined ? token : `${target}${token.slice(flagOf(token).length)}`;
   });
-  // Redaction keeps one token per token, so each typo flag is put back at its own place.
-  return redactSensitiveCommandArgs(canonical).map((token, index) => {
+  // The command is read from the normalized invocation: the typed one may start with an executable alias such as
+  // `pm`, which the redactor would take for the command (CodeRabbit review on PR #1862). A leading history-redact
+  // token makes the shared redactor apply its one rule to every typed token, and is dropped again.
+  const redacted = isHistoryRedactInvocation(normalizedArgv) ? redactSensitiveCommandArgs(["history-redact", ...canonical]).slice(1) : canonical;
+  // Redaction keeps one token per token, so each typo flag is put back at its own place. Only a token that still
+  // names the canonical flag takes the typed spelling back: a typo given as a value is a redacted value.
+  return redacted.map((token, index) => {
     const typed = flagOf(rawArgv[index]!);
     const target = corrections.get(typed);
-    return target === undefined ? token : `${typed}${token.slice(target.length)}`;
+    return target === undefined || flagOf(token) !== target ? token : `${typed}${token.slice(target.length)}`;
   });
 }
 

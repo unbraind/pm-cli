@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[5]: changelog,"gh:1856",pm-changelog,release,upstream
 created_at: "2026-12-13T13:53:26.597Z"
-updated_at: "2026-12-14T13:22:57.761Z"
+updated_at: "2026-12-14T16:36:16.614Z"
 closed_at: "2026-12-14T13:22:57.743Z"
 completed_at: "2026-12-14T13:22:57.743Z"
 author: "harness:claude-code"
@@ -30,7 +30,7 @@ gate_evidence:
   disposition: gate_strengthened
   owner: pm-gh1856
   gate_id: changelog-pm-check-closed-item-omitted
-  negative_control: "In a scratch worktree of main, a closed Task pinned to release 2026.12.12, whose tagged section lacks it: pm-changelog 2026.12.12 counts it (item_count 3032) but renders it in no section and prints no warning; with pm-changelog 2026.12.14 both changelog:pm and changelog:pm:check print closed_item_omitted with the item id and the pinned release."
+  negative_control: "In a scratch git worktree of main with dependencies installed, run pnpm build; node dist/cli.js create Task --title 'Changelog omission probe' --description 'probe' --release 2026.12.12; node dist/cli.js close <new id> 'probe closed'; pnpm changelog:pm:check. With pm-changelog 2026.12.14 it exits 0, leaves CHANGELOG.md unchanged and warns closed_item_omitted naming the new id and release 2026.12.12. Control: node dist/cli.js package install npm:pm-changelog@2026.12.12 --project, then the same changelog generate command with --check: no closed_item_omitted warning, so the omission is silent. Rerun on 2026-12-14."
   local_checks[2]: "pnpm changelog:pm:check","pnpm changelog:pm"
   hosted_checks[1]: Gates (static)
 body: ""

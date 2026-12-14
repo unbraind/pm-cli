@@ -3186,8 +3186,8 @@ function mutateUpdateDocument(
     normalizeStatusInput(document.metadata.status, context.statusRegistry) ===
     context.statusRegistry.canceled_status
   ) {
-    // The claim is judged as this locked update found it: the cancel clears ownership, so an assignee the same
-    // update sets or unsets is cleared with it and changes nothing about whose claim was released (GH-1851).
+    // The claim is judged as this locked update found it, so an assignee the same update sets or unsets, in any
+    // spelling, changes nothing about whose claim was released (GH-1851).
     const released = releasedClaimByOther(beforeMetadata, resolveClaimPrincipal(context.author));
     if (released !== undefined) {
       context.onReleasedClaim(released);

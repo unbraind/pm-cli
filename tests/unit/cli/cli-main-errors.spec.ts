@@ -3873,6 +3873,42 @@ export default {
       }),
     ).toThrow("Refusing to auto-correct");
   });
+
+  it("redacts a typed history-redact attempt that starts with an executable alias or holds a typo as a value (CodeRabbit review on PR #1862)", () => {
+    type TypoInvocation = Parameters<typeof _testOnly.enforceExplicitRetryForFlagTypos>[0];
+    const enforceTypo = (invocation: TypoInvocation, rawArgv: readonly string[]): void =>
+      _testOnly.enforceExplicitRetryForFlagTypos(invocation, rawArgv);
+    // The command is read from the normalized invocation, so a typed attempt that starts
+    // with an executable alias, which bootstrap strips, is still redacted.
+    for (const executable of ["pm", "pm-cli"]) {
+      let prefixedError: unknown;
+      try {
+        enforceTypo({
+          commandName: "history",
+          argv: ["history", "redact", "pm-example", "--literal=prefixed-typo-canary"],
+          trace: [{ reason: "executable_alias", from: executable, to: [] }, { reason: "flag_typo", from: "--literl=prefixed-typo-canary", to: ["--literal=prefixed-typo-canary"] }],
+        }, [executable, "history", "redact", "pm-example", "--literl=prefixed-typo-canary"]);
+      } catch (error) {
+        prefixedError = error;
+      }
+      expect(JSON.stringify(prefixedError), executable).not.toContain("prefixed-typo-canary");
+      expect(prefixedError, executable).toMatchObject({ context: { recovery: { attempted_command: expect.stringContaining("--literl=[redacted]") } } });
+    }
+
+    // A mistyped flag given as another flag's value is redacted like any value, and keeps no restored flag name.
+    let valueTypoError: unknown;
+    try {
+      enforceTypo({
+        commandName: "history-redact",
+        argv: ["history-redact", "pm-example", "--literal", "--literal", "--json"],
+        trace: [{ reason: "flag_typo", from: "--literl", to: ["--literal"] }, { reason: "flag_typo", from: "--literl", to: ["--literal"] }],
+      }, ["history-redact", "pm-example", "--literl", "--literl", "--json"]);
+    } catch (error) {
+      valueTypoError = error;
+    }
+    expect(valueTypoError).toMatchObject({ context: { recovery: { provided_fields: ["--literl", "--json"] } } });
+    expect((valueTypoError as { context: { recovery: { attempted_command: string } } }).context.recovery.attempted_command).toContain('--literl "[redacted]" --json');
+  });
 });
 
 describe("CLI migration gate helpers", () => {

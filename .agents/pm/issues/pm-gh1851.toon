@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[4]: "area:claims","area:multi-agent","gh:1851",receipt-contract
 created_at: "2026-12-13T02:03:56.459Z"
-updated_at: "2026-12-14T15:37:47.326Z"
+updated_at: "2026-12-14T16:36:40.253Z"
 closed_at: "2026-12-14T13:22:49.055Z"
 completed_at: "2026-12-14T13:22:49.055Z"
 author: "harness:claude-code"
@@ -17,7 +17,7 @@ risk: medium
 confidence: high
 severity: medium
 repro_steps: "pm init; id=$(pm create Task 'Claimed handoff' --json | jq -er .id); PM_AUTHOR=alice pm claim $id --start --json; PM_AUTHOR=bob pm close $id 'Bob closure' --json; pm get $id --json | jq '{status:.item.status,claim_state}'"
-resolution: "Close, close many, update many, the SDK closeItem, an update routed to close and an update to canceled return released_claim { previous_assignee, previous_principal } and warn claim_released:<id>:<assignee> when another principal held the claim, judged as pm claim judges it (claim_principal, else the assignee). The claim judged is the one the transition found under its own lock: a terminal transition clears ownership, so an assignee the same update sets or unsets is cleared with it and changes nothing about what is reported, and a routed close leaves those options to the close itself. One module, src/sdk/lifecycle/released-claim.ts, decides it for every path; a transition by the holder reports nothing. The default compact JSON receipt keeps released_claim, and a close whose dependent's auto-unblock is refused after it committed records it in the refusal's details.released_claim, which bulk rows copy. An update to canceled now also clears claim_principal, as close already did. SDK transaction steps do not carry the receipt yet (pm-dox5dd)."
+resolution: "Close, close many, update many, the SDK closeItem, an update routed to close and an update to canceled return released_claim { previous_assignee, previous_principal } and warn claim_released:<id>:<assignee> when another principal held the claim, judged as pm claim judges it (claim_principal, else the assignee). The claim judged is the one the transition found under its own lock, so an assignee the same update sets or unsets changes nothing about what is reported, and a routed close leaves the assignee options to the close itself. One module, src/sdk/lifecycle/released-claim.ts, decides it for every path; a transition by the holder reports nothing. The default compact JSON receipt keeps released_claim, and a close whose dependent's auto-unblock is refused after it committed records it in the refusal's details.released_claim, which bulk rows copy. An update to canceled now also clears claim_principal, as close already did. SDK transaction steps do not carry the receipt yet (pm-dox5dd)."
 expected_result: "The close receipt reports that Alice's active claim was released, or the close requires an explicit takeover."
 actual_result: "The branch's tests for this fix pass and fail on main a7d65bcdc; full coverage 100/100/100/100 on the branch (85,731 statements, 66,880 branches)."
 component: cli/close
