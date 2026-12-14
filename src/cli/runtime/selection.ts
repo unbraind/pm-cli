@@ -361,9 +361,10 @@ function flagOf(token: string): string {
  * Only a token the typed redaction left as typed can hold one, and where it
  * can is read from what bootstrap did with it: a token bootstrap rewrote into
  * other tokens (a bare `literal=VALUE`, a merged list) is searched for each
- * value, while any other token holds one only whole, as itself or after an
- * option's `=`. The command words and flag names around a value are not values,
- * so `act` does not survive in `redact` (Codex and Greptile reviews on PR #1862).
+ * value. Any other token holds one only where the redaction removes values,
+ * whole: after an option's `=`, or as the token after an option. Command words,
+ * positionals and flag names are not values, so neither `redact` nor `act`
+ * inside it survives as one (Codex and Greptile reviews on PR #1862).
  */
 function keepsRedactedValues(params: { rawArgv: readonly string[]; typedArgv: readonly string[]; normalizedArgv: readonly string[]; redactedArgv: readonly string[]; rewritten: readonly string[] }): boolean {
   const values = params.normalizedArgv.flatMap((token, index) => {
@@ -376,8 +377,10 @@ function keepsRedactedValues(params: { rawArgv: readonly string[]; typedArgv: re
   return params.typedArgv.every((token, index) => {
     if (token !== params.rawArgv[index]) return true;
     if (params.rewritten.some((from) => from.includes(token))) return !values.some((value) => token.includes(value));
+    const previous = params.rawArgv[index - 1];
+    const separated = previous?.startsWith("-") === true && !previous.includes("=") ? token : undefined;
     const inline = token.startsWith("-") && token.includes("=") ? token.slice(token.indexOf("=") + 1) : undefined;
-    return !values.some((value) => value === token || value === inline);
+    return !values.some((value) => value === separated || value === inline);
   });
 }
 

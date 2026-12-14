@@ -2148,7 +2148,9 @@ async function closeRoutedItem(
   preUpdate: UpdateResult | undefined,
   found: ClaimOwnership | undefined,
 ): Promise<UpdateResult> {
-  const transitionPrincipal = resolveClaimPrincipal(resolveAuthor(context.options.author, context.settings.author_default));
+  // The close resolves its principal from the settings it reads itself, so the claim is judged by the principal the
+  // close reports: the one that released it (Codex review on PR #1862).
+  let transitionPrincipal = resolveClaimPrincipal(resolveAuthor(context.options.author, context.settings.author_default));
   let closeFound: ClaimOwnership | undefined;
   const judge = (closeReleased: ReleasedClaimReceipt | undefined) =>
     routedReleasedClaim({ transitionPrincipal, found, left: preUpdate?.item, closeFound, closeReleased });
@@ -2164,8 +2166,9 @@ async function closeRoutedItem(
         completedAt: context.options.completedAt,
       },
       context.global,
-      (ownership) => {
+      (ownership, principal) => {
         closeFound = ownership;
+        transitionPrincipal = principal;
       },
     );
   } catch (error: unknown) {

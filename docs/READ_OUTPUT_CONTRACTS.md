@@ -166,12 +166,14 @@ follow describes the page itself, so every resumed page carries `has_more`,
 true when `next_cursor` is present and false on the last page. An
 `--output-limit` that cuts a page's rows also sets `has_more`, with `truncated`
 and `applied_bound` naming that limit. Such a cut last page carries `has_more`
-without `next_cursor`: reissue the same `after` request with a higher
+without a usable cursor: `search` and `context` omit `next_cursor`, while
+`list --json` reports it as null, so a loop tests for a cursor value rather
+than for the field. Reissue the same `after` request with a higher
 `--output-limit`, or none, to read the rows it cut. A first `search` or
 `context` page that holds every row omits `has_more`, so its absence ends the
-loop. `list --json` always reports it, while TOON output leaves it out of a page
-that holds every row, where its absence also ends the loop. The query page's
-`truncated` stays
+loop. `list` reports it in JSON and in `--full` TOON; only its default brief
+TOON projection may leave it out of a page that holds every row, where its
+absence also ends the loop. The query page's `truncated` stays
 first-page metadata, so a loop follows `has_more`
 ([pm-gh1854](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1854.toon);
 tracker record excluded from npm).

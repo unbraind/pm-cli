@@ -3934,7 +3934,7 @@ export default {
     )).toContain('--literal "[redacted]" --replacement "[redacted]"');
     // Codex and Greptile reviews on PR #1862: command words, flag names and the placeholder are not values, so a value
     // one of them happens to contain keeps the typed spelling.
-    for (const value of ["act", "place", "a", "acted"]) {
+    for (const value of ["act", "place", "a", "acted", "redact", "history", "pm-example"]) {
       expect(typedAttempt(
         ["history", "redact", "pm-example", "--literl", value, "--replacement", "done"],
         ["history", "redact", "pm-example", "--literal", value, "--replacement", "done"],

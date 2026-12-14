@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[4]: "area:claims","area:multi-agent","gh:1851",receipt-contract
 created_at: "2026-12-13T02:03:56.459Z"
-updated_at: "2026-12-14T18:37:25.847Z"
+updated_at: "2026-12-14T20:51:16.099Z"
 closed_at: "2026-12-14T13:22:49.055Z"
 completed_at: "2026-12-14T13:22:49.055Z"
 author: "harness:claude-code"
@@ -24,9 +24,10 @@ component: cli/close
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-8xgg7i,related,"2026-12-13T02:03:56.459Z","harness:claude-code","cli:create:dep",detected
   pm-dox5dd,related,"2026-12-14T14:30:02.018Z","harness:claude-code","cli:update:dep",detected
-files[3]{path,scope,note}:
+files[4]{path,scope,note}:
   src/sdk/lifecycle/released-claim.ts,project,"GH-1851: one released-claim rule for close, close many, closeItem, update routed to close and update to canceled"
   tests/unit/sdk/lifecycle/released-claim.spec.ts,project,"GH-1851: every branch of the released-claim rule"
+  tests/unit/sdk/lifecycle/routed-close-principal.spec.ts,project,"GH-1851: judges a routed close by the principal the close resolved, when the default author changes after the field update"
   tests/unit/sdk/lifecycle/routed-close-repeated-terminal.spec.ts,project,"GH-1851: drives the repeated-terminal fallback close through the real route, reopened and claimed between classification and the field write"
 close_reason: "Fixed: a close that releases another principal's claim says so in the receipt and a warning"
 escape_class: production_defect

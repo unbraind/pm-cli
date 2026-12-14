@@ -116,7 +116,7 @@ interface CloseMutationContext {
   /** Receives the claim this close clears from another principal. */
   onReleasedClaim: (receipt: ReleasedClaimReceipt) => void;
   /** Told the ownership the locked close found before clearing it, for an update routed to close (GH-1851). */
-  onOwnershipFound?: (found: ClaimOwnership) => void;
+  onOwnershipFound?: (found: ClaimOwnership, claimPrincipal: string) => void;
 }
 
 type ValidateCloseMode = "off" | "warn" | "strict";
@@ -927,7 +927,7 @@ function mutateCloseMetadata(
       /* v8 ignore stop */
     }
   }
-  context.onOwnershipFound?.({ assignee: metadata.assignee, claim_principal: metadata.claim_principal });
+  context.onOwnershipFound?.({ assignee: metadata.assignee, claim_principal: metadata.claim_principal }, context.claimPrincipal);
   const releasedClaim = releasedClaimByOther(metadata, context.claimPrincipal);
   if (releasedClaim !== undefined) {
     context.onReleasedClaim(releasedClaim);
@@ -972,7 +972,7 @@ export function runCloseObservingOwnership(
   closeReasonText: string | undefined,
   options: CloseCommandOptions,
   global: GlobalOptions,
-  onOwnershipFound: (found: ClaimOwnership) => void,
+  onOwnershipFound: (found: ClaimOwnership, claimPrincipal: string) => void,
 ): Promise<CloseResult> {
   return closeItemObservingOwnership(id, closeReasonText, options, global, onOwnershipFound);
 }
@@ -982,7 +982,7 @@ async function closeItemObservingOwnership(
   closeReasonText: string | undefined,
   options: CloseOperationOptions,
   global: GlobalOptions,
-  onOwnershipFound: ((found: ClaimOwnership) => void) | undefined,
+  onOwnershipFound: ((found: ClaimOwnership, claimPrincipal: string) => void) | undefined,
 ): Promise<CloseOperationResult> {
   const pmRoot = resolvePmRoot(process.cwd(), global.path);
   const commandScope = resolvePmCommandScopeArgs(global);
