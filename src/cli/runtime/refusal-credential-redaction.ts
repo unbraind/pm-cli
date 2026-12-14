@@ -83,10 +83,17 @@ interface RedactionPass {
    */
   changedOutsideDetails: boolean;
   /**
-   * Host constants of the guidance being redacted, left intact: this module's
-   * own credential steps, never repeated, and the code's fixed title.
+   * Host constants of the guidance being redacted, left intact wherever they
+   * appear: this module's own credential steps, never repeated.
    */
   ownTexts: ReadonlySet<string>;
+  /**
+   * The guidance object itself and its code's fixed title, which is kept only
+   * as that object's own `title`: an argument or a producer value that equals
+   * it is caller text and is redacted as such (Codex review round 53 on PR
+   * #1848).
+   */
+  titled?: { readonly guidance: object; readonly title: string };
   /** The contract members of the guidance's `details`, for its code ({@link rootContractFor}). */
   root: RootContract;
 }
@@ -252,7 +259,11 @@ function redactObject(value: object, pass: RedactionPass, place: Place): unknown
 /** Fill a dictionary's copy: each key by the rules of its place, each value by the rules of the place its key opens. */
 function redactMembers(value: object, copy: Record<string, unknown>, pass: RedactionPass, { tokenField, position, contract }: Place): void {
   for (const [key, entry] of Object.entries(value)) {
-    if (isVerbatimSchemaEntry(position, key, entry) || (position === "producer" && isClosedValue(contract, key, entry))) {
+    if (
+      isVerbatimSchemaEntry(position, key, entry) ||
+      (position === "producer" && isClosedValue(contract, key, entry)) ||
+      (key === "title" && value === pass.titled?.guidance && entry === pass.titled.title)
+    ) {
       copy[key] = entry;
       continue;
     }
@@ -287,7 +298,8 @@ function refitStoredItemDetails(details: unknown): void {
  * Titles of typed refusals whose message is no good title: it holds evidence
  * names, or stored values and definitions that a cut could turn into what reads
  * as a URL credential (GH-1846). Each is a constant, so it says nothing about
- * a secret and is kept even where an argument repeats it.
+ * a secret and is kept as the guidance's title even where an argument repeats
+ * it; an argument that repeats it is still redacted.
  */
 export const FIXED_REFUSAL_TITLES: ReadonlyMap<string, string> = new Map([
   ["close_validation_missing_fields", "Close is missing required evidence"],
@@ -311,8 +323,14 @@ export function redactGuidanceCredentials<
   const leadingStep = rejected === undefined ? RESTORE_CREDENTIALS_STEP : rejectedCredentialsStep(rejected.source);
   const ownSteps = new Set([RESTORE_CREDENTIALS_STEP, leadingStep]);
   const fixedTitle = FIXED_REFUSAL_TITLES.get(guidance.code ?? "");
-  const ownTexts = new Set(fixedTitle === undefined ? ownSteps : [...ownSteps, fixedTitle]);
-  const pass: RedactionPass = { copies: new Map(), changed: false, changedOutsideDetails: false, ownTexts, root: rootContractFor(guidance.code) };
+  const pass: RedactionPass = {
+    copies: new Map(),
+    changed: false,
+    changedOutsideDetails: false,
+    ownTexts: ownSteps,
+    ...(fixedTitle === undefined ? {} : { titled: { guidance, title: fixedTitle } }),
+    root: rootContractFor(guidance.code),
+  };
   const safe = redactValue(guidance, pass, false, "schema") as T;
   const carried = invocationCarriesUrlCredentials();
   if (!pass.changed && !carried) return guidance;

@@ -1522,24 +1522,47 @@ const invocations = new AsyncLocalStorage<InvocationCredentials>();
 /** A unit lowercasing can change: below U+00C0 only `A` to `Z` change, and every unit from it on is counted. */
 const CASED_UNIT = /[A-Z\u00C0-\uFFFF]/;
 
-/** Lower-case per UTF-16 unit so indexes stay aligned with the original text. */
+/** Lower-case per UTF-16 unit so indexes stay aligned with the original text, every sigma in one form. */
 function lowerPreservingLength(text: string): string {
   // A text with no unit lowercasing changes is its own lowered form: lowercasing copies even such a text, and
   // a 48 MiB document was copied for a fragment it never held (Codex review round 51 on PR #1848).
   if (!CASED_UNIT.test(text)) return text;
-  // Fold every sigma to one form first: lowercasing picks final sigma from the
-  // letters around it, and removing a fragment changes those letters, so the
-  // next call would match what this one did not.
-  const folded = text.replaceAll(/[\u03A3\u03C2]/gu, "\u03C3");
-  const lowered = folded.toLowerCase();
-  if (lowered.length === folded.length) return lowered;
+  // Every sigma takes one form: lowercasing picks final sigma from the letters around it, and removing a
+  // fragment changes those letters, so the next call would match what this one did not. Lowercasing turns a
+  // capital sigma into one of the two small forms and keeps both small forms, so folding final sigma in the
+  // lowered text gives what folding both before lowering gave.
+  return foldFinalSigma(lowerUnits(text));
+}
+
+/** Lower-case a text, keeping any unit whose lowercase form is longer, so indexes stay aligned. */
+function lowerUnits(text: string): string {
+  const lowered = text.toLowerCase();
+  if (lowered.length === text.length) return lowered;
   let result = "";
-  for (const unit of folded) {
+  for (const unit of text) {
     const lower = unit.toLowerCase();
     result += lower.length === unit.length ? lower : unit;
   }
   return result;
 }
+
+/**
+ * Final sigma replaced by sigma, a stretch of {@link SIGMA_FOLD_UNITS} at a
+ * time: one replacement over the whole text held a part for every match, and
+ * four million sigmas cost 187 MiB against the releases' 33 (Codex review
+ * round 53 on PR #1848).
+ */
+function foldFinalSigma(lowered: string): string {
+  if (!lowered.includes("\u03C2")) return lowered;
+  const parts: string[] = [];
+  for (let start = 0; start < lowered.length; start += SIGMA_FOLD_UNITS) {
+    parts.push(lowered.slice(start, start + SIGMA_FOLD_UNITS).replaceAll("\u03C2", "\u03C3"));
+  }
+  return parts.join("");
+}
+
+/** How many units {@link foldFinalSigma} replaces in at a time. */
+const SIGMA_FOLD_UNITS = 4_096;
 
 /** Every spelling a span takes in raw text, in each rendered shell dialect's quoting, and each of those again inside a JSON string. */
 function spanSpellings(span: string): string[] {
@@ -1847,7 +1870,10 @@ function registeredFragmentCover(text: string, invocation: InvocationCredentials
     found = true;
   });
   if (!found) return undefined;
-  let cleared = keepJsonStructure(text, covered);
+  // A call that reads no spaced document keeps no document's structure either: on such a long text the
+  // bracket scan held every unmatched bracket, 401 MiB against the releases' 209 (Codex review round 53 on PR
+  // #1848), and a match takes structure there as it did on 2026.12.11.
+  let cleared = documentsRead && keepJsonStructure(text, covered);
   const placeholders = new Uint8Array(text.length);
   for (let at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER); at >= 0; at = text.indexOf(URL_CREDENTIAL_PLACEHOLDER, at + 1)) {
     placeholders.fill(1, at, at + URL_CREDENTIAL_PLACEHOLDER.length);

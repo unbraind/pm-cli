@@ -2276,6 +2276,42 @@ describe("a Windows drive prefix is a path, not a URL scheme (GH-1847)", () => {
     });
   });
 
+  it("folds sigma a stretch at a time, and keeps no document's structure in a call that reads no spaced document (Codex review round 53 on PR #1848)", async () => {
+    // One replacement over four million sigmas held a part for every match (187 MiB against the releases' 33),
+    // and the structure exemption's bracket scan held every unmatched bracket of a long text (401 MiB against
+    // 209). Each output is 2026.12.11's and 2026.12.12's.
+    const replaceAll = String.prototype.replaceAll;
+    let longestReplaced = 0;
+    const replaces = vi.spyOn(String.prototype, "replaceAll").mockImplementation(function (this: string, ...args: Parameters<string["replaceAll"]>) {
+      longestReplaced = Math.max(longestReplaced, this.length);
+      return replaceAll.apply(this, args);
+    });
+    const finalSigmas = `["a", "${"\u03C2 ".repeat(40_000)}"]`;
+    try {
+      expect(runWithUrlCredentialInvocation(["https://u:Sample@h"], () => redactUrlCredentialsInText(finalSigmas))).toBe(finalSigmas);
+    } finally {
+      replaces.mockRestore();
+    }
+    expect(longestReplaced).toBeLessThanOrEqual(4_096);
+    // A match that straddles two stretches still finds the secret in any sigma form.
+    runWithUrlCredentialInvocation(["https://u:\u03BA\u03BF\u03C3\u03BC\u03BF\u03C3x@h"], () => {
+      expect(redactUrlCredentialsInText(`${"y".repeat(4_093)} \u039A\u039F\u03A3\u039C\u039F\u03A3X`)).toBe(`${"y".repeat(4_093)} [redacted]`);
+    });
+    await Promise.resolve();
+    const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
+    try {
+      runWithUrlCredentialInvocation(["https://u:[[[[[[@h"], () => {
+        expect(redactUrlCredentialsInText(`["a", "b"] ${"[".repeat(65_525)}`)).toBe('["a", "b"] [redacted]');
+        expect(parse.mock.calls.filter(([read]) => read === '["a", "b"]')).toHaveLength(0);
+        // Below the bound the document's structure is still kept.
+        expect(redactUrlCredentialsInText(`["a", "b"] ${"[".repeat(20)}`)).toBe('["a", "b"] [redacted]');
+        expect(parse.mock.calls.filter(([read]) => read === '["a", "b"]').length).toBeGreaterThan(0);
+      });
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
   it("never ends a removed run inside a surrogate pair (Codex review on PR #1848)", () => {
     // The registered secret and the text share an emoji's high surrogate only.
     runWithUrlCredentialInvocation(["Example: alpha😀 from @scope/pkg"], () => {

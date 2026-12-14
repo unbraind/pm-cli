@@ -288,6 +288,22 @@ describe("refusal credential redaction (pm-nhauur)", () => {
     });
   });
 
+  it("keeps a fixed title only as the guidance's own title, never an argument or producer value that equals it (Codex review round 53 on PR #1848)", () => {
+    // Exempting the title wherever it appeared kept an argument holding the invocation's secret whole; both
+    // releases redact it, as this head now does.
+    const title = FIXED_REFUSAL_TITLES.get("close_validation_missing_fields")!;
+    runWithUrlCredentialInvocation(["https://u:evidence@host"], () => {
+      const safe = redactGuidanceCredentials({ code: "close_validation_missing_fields", title, recovery: { normalized_args: [title] }, details: { title } });
+      expect(safe.title).toBe(title);
+      expect(safe.recovery.normalized_args).toEqual(["Close is missing required [redacted]"]);
+      expect(safe.details.title).toBe("Close is missing required [redacted]");
+      // Alone, the argument is redacted as both releases redact it.
+      expect(redactGuidanceCredentials({ code: "close_validation_missing_fields", recovery: { normalized_args: [title] } }).recovery.normalized_args).toEqual([
+        "Close is missing required [redacted]",
+      ]);
+    });
+  });
+
   it("masks stored evidence under details without a credential step when the invocation carries none (Codex review round 13 on PR #1848)", () => {
     const guidance = { code: "schema_field_unchecked_items", nextSteps: ["Repair it."], recovery: { suggested_retry: "pm schema add-field reviews" }, details: { sample: [{ path: "tasks/https://u:p@h.example/x.md", kind: "file" }] } };
     const safe = redactGuidanceCredentials(guidance);
