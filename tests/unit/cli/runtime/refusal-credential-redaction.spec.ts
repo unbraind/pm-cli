@@ -15,6 +15,22 @@ import {
 const SOURCE = "https://u:fake-secret@example.invalid/x.tgz";
 const SAFE_SOURCE = "https://[redacted]@example.invalid/x.tgz";
 
+
+/** What a call returns, and how many units of JSON were serialized while it ran (each refit measure is one). */
+function encodedWhile<T>(run: () => T): { result: T; encoded: number } {
+  const stringify = JSON.stringify;
+  let encoded = 0;
+  JSON.stringify = function (this: JSON, ...args: Parameters<typeof JSON.stringify>) {
+    const json = stringify.apply(this, args);
+    encoded += json?.length ?? 0;
+    return json;
+  } as typeof JSON.stringify;
+  try {
+    return { result: runWithUrlCredentialInvocation(["https://a:b@c"], run), encoded };
+  } finally {
+    JSON.stringify = stringify;
+  }
+}
 describe("refusal credential redaction (pm-nhauur)", () => {
   it("returns the original guidance when the invocation carried no credentials", () => {
     const guidance = { code: "unknown_option", nextSteps: ["pm list --help"], recovery: { suggested_retry: "pm list" } };
@@ -288,22 +304,11 @@ describe("refusal credential redaction (pm-nhauur)", () => {
     });
   });
 
-  it("refits a long stored-item sample from a few measures, keeping the longest prefix that fits (Codex review round 55 on PR #1848)", () => {
-    // Dropping one entry at a time serialized the whole remaining sample for each: 999 measures here.
+  it("refits a long stored-item sample measuring each entry once, keeping the longest prefix that fits (Codex review rounds 55 and 56 on PR #1848)", () => {
+    // Dropping one entry at a time serialized the whole remaining sample for each, about 500 times its size here.
     const details = { field: "f", total: 1000, truncated: false, sample: Array.from({ length: 1000 }, () => ({ kind: "file", path: "a:b@c" })) };
-    const stringify = JSON.stringify;
-    let measures = 0;
-    JSON.stringify = function (this: JSON, ...args: Parameters<typeof JSON.stringify>) {
-      measures += 1;
-      return stringify.apply(this, args);
-    } as typeof JSON.stringify;
-    let safe: ReturnType<typeof redactGuidanceCredentials>;
-    try {
-      safe = runWithUrlCredentialInvocation(["https://a:b@c"], () => redactGuidanceCredentials({ code: "schema_field_unchecked_items", details }));
-    } finally {
-      JSON.stringify = stringify;
-    }
-    expect(measures).toBeLessThan(40);
+    const { result: safe, encoded } = encodedWhile(() => redactGuidanceCredentials({ code: "schema_field_unchecked_items", details }));
+    expect(encoded).toBeLessThan(3 * Buffer.byteLength(JSON.stringify(details), "utf8"));
     const sample = safe.details.sample as Array<{ kind: string; path: string }>;
     expect(sample.length).toBeGreaterThan(0);
     expect(sample[0]).toEqual({ kind: "file", path: "a:[redacted]@c" });
@@ -311,6 +316,15 @@ describe("refusal credential redaction (pm-nhauur)", () => {
     const bytes = (length: number) => Buffer.byteLength(JSON.stringify({ ...safe.details, sample: Array.from({ length }, () => sample[0]) }), "utf8");
     expect(bytes(sample.length)).toBeLessThanOrEqual(2048);
     expect(bytes(sample.length + 1)).toBeGreaterThan(2048);
+  });
+
+  it("measures a dominant first entry once, not in every probe of the refit (Codex review round 56 on PR #1848)", () => {
+    // Halving the entry count still serialized the first entry in each probe, 2.9 MB for this sample.
+    const sample = [{ kind: "file", path: `a:b@c ${"x".repeat(256 * 1024)}` }, ...Array.from({ length: 1023 }, () => ({ kind: "file", path: "z" }))];
+    const details = { field: "f", total: 1024, truncated: false, sample };
+    const { result: safe, encoded } = encodedWhile(() => redactGuidanceCredentials({ code: "schema_field_unchecked_items", details }));
+    expect(encoded).toBeLessThan(3 * Buffer.byteLength(JSON.stringify(details), "utf8"));
+    expect(safe.details).toEqual({ field: "f", total: 1024, truncated: true, sample: [] });
   });
 
   it("returns cyclic stored-item details redacted, as both releases do, without refitting them (Codex review round 54 on PR #1848)", () => {

@@ -6,7 +6,7 @@
  */
 import { appendFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
 import { PmClient } from "../../../../src/sdk/index.js";
 import { refuseUncheckedStoredItems, refuseUnreadableStoredItems } from "../../../../src/sdk/schema/stored-item-refusals.js";
@@ -242,6 +242,36 @@ describe("typed refusals of a field registration stored items decide (GH-1846)",
     expect(named.startsWith('"{\\"pm-aaaa')).toBe(true);
     expect(JSON.stringify(named).length - 2).toBeLessThanOrEqual(240);
     expect(JSON.stringify(named).length - 2).toBeGreaterThan(200);
+  });
+
+  it("makes a long malformed folder name well formed in one copy, and never encodes a name longer than the sample whole (Codex review round 56 on PR #1848)", () => {
+    // A replacement per lone surrogate held a part for each: sixteen million cost 831 MiB against 303 on 2026.12.12.
+    const folder = `["${"\ud800".repeat(100_000)}"]`;
+    const replaceAll = String.prototype.replaceAll;
+    const stringify = JSON.stringify;
+    let surrogateReplacements = 0;
+    let longestEncodedText = 0;
+    const replaces = vi.spyOn(String.prototype, "replaceAll").mockImplementation(function (this: string, ...args: Parameters<string["replaceAll"]>) {
+      if (args[0] instanceof RegExp && args[0].source.includes("\\uD800")) surrogateReplacements += 1;
+      return replaceAll.apply(this, args);
+    });
+    JSON.stringify = function (this: JSON, ...args: Parameters<typeof JSON.stringify>) {
+      if (typeof args[0] === "string") longestEncodedText = Math.max(longestEncodedText, args[0].length);
+      return stringify.apply(this, args);
+    } as typeof JSON.stringify;
+    let error: PmCliError;
+    try {
+      error = thrown(() => refuseUncheckedStoredItems("reviews", [folder], []));
+    } finally {
+      replaces.mockRestore();
+      JSON.stringify = stringify;
+    }
+    expect(surrogateReplacements).toBe(0);
+    expect(longestEncodedText).toBeLessThan(1_000);
+    expect(error.message).toContain(folder);
+    expect(error.context.required?.isWellFormed()).toBe(true);
+    expect(error.context.required).toContain(`["${"\ufffd".repeat(10)}`);
+    expect(error.context.details).toMatchObject({ field: "reviews", total: 1, sample: [], truncated: true });
   });
 
   it("pins the unchecked-items shape: folders, then files, each with its kind", () => {

@@ -286,34 +286,38 @@ function refitStoredItemDetails(details: unknown): void {
   if (typeof details !== "object" || details === null) return;
   const fitted = details as { sample?: unknown; truncated?: unknown };
   const sample: unknown = fitted.sample;
-  if (!Array.isArray(sample) || sample.length === 0 || fitsStoredItemDetails(fitted)) return;
-  // The longest prefix that fits is found by halving. Dropping one entry at a time measured the whole remaining
-  // sample for each, quadratic in it (Codex review round 55 on PR #1848). A longer prefix never measures fewer
-  // bytes, so halving keeps the prefix that loop kept, from about log2(n) measures.
+  if (!Array.isArray(sample) || sample.length === 0 || jsonBytes(fitted) <= STORED_ITEM_DETAILS_MAX_BYTES) return;
+  // Entries are measured one at a time, each once, until the next would not fit: an array's JSON is its
+  // entries' JSON joined by commas, so the sum is the prefix's size. Dropping one entry at a time measured the
+  // remaining sample for each (Codex review round 55 on PR #1848), and halving the count still measured a
+  // dominant first entry in every probe (round 56).
   fitted.truncated = true;
-  let fits = 0;
-  let over = sample.length;
-  while (over - fits > 1) {
-    const middle = Math.floor((fits + over) / 2);
-    fitted.sample = sample.slice(0, middle);
-    if (fitsStoredItemDetails(fitted)) fits = middle;
-    else over = middle;
+  fitted.sample = [];
+  let bytes = jsonBytes(fitted);
+  let kept = 0;
+  while (kept < sample.length - 1) {
+    bytes += jsonBytes([sample[kept]]) - EMPTY_ARRAY_BYTES + (kept > 0 ? 1 : 0);
+    if (bytes > STORED_ITEM_DETAILS_MAX_BYTES) break;
+    kept += 1;
   }
-  fitted.sample = sample.slice(0, fits);
+  fitted.sample = sample.slice(0, kept);
 }
 
+/** The bytes of `[]`, which a one-entry array's JSON adds around the entry. */
+const EMPTY_ARRAY_BYTES = 2;
+
 /**
- * Whether stored-item details fit {@link STORED_ITEM_DETAILS_MAX_BYTES}, as
- * details with no JSON (a cycle, a BigInt) are taken to. Such details are
- * never rendered, since the formatters refuse them on admission, so they are
- * not refitted: measuring a cyclic copy threw, where both releases returned it
- * redacted (Codex review round 54 on PR #1848).
+ * The UTF-8 bytes of a value's JSON, or none where it has no JSON (a cycle, a
+ * BigInt), so that it fits. Such details are never rendered, since the
+ * formatters refuse them on admission, so they are not refitted: measuring a
+ * cyclic copy threw, where both releases returned it redacted (Codex review
+ * round 54 on PR #1848).
  */
-function fitsStoredItemDetails(details: object): boolean {
+function jsonBytes(value: unknown): number {
   try {
-    return Buffer.byteLength(JSON.stringify(details), "utf8") <= STORED_ITEM_DETAILS_MAX_BYTES;
+    return Buffer.byteLength(JSON.stringify(value), "utf8");
   } catch {
-    return true;
+    return 0;
   }
 }
 

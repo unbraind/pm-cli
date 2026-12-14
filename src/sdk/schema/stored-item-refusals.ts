@@ -79,12 +79,17 @@ function guidanceSentences(
 /**
  * Text as details carry it: well formed, since the host refuses a lone
  * surrogate as malformed and would drop every detail (a schema or a
- * configured folder may hold one).
+ * configured folder may hold one). Each lone surrogate becomes U+FFFD in one
+ * flat copy: a replacement per match held a part for each, and a folder of
+ * sixteen million lone surrogates cost 831 MiB against 303 on 2026.12.12
+ * (Codex review round 56 on PR #1848).
  */
 function wellFormedText(text: string): string {
-  // With the u flag a pair is one code point, so only a lone surrogate matches.
-  return text.replaceAll(/[\uD800-\uDFFF]/gu, "\uFFFD");
+  return TO_WELL_FORMED.call(text);
 }
+
+/** `String.prototype.toWellFormed` (ES2024), which every supported runtime has and the ES2022 build does not type. */
+const TO_WELL_FORMED = (String.prototype as unknown as { toWellFormed: (this: string) => string }).toWellFormed;
 
 /** The length of a text's JSON string body, escapes included. */
 function jsonBodyLength(text: string): number {
@@ -98,7 +103,8 @@ function jsonBodyLength(text: string): number {
  */
 function sampledText(text: string, measure = jsonBodyLength, limit = MAX_SAMPLED_TEXT_LENGTH): string {
   const wellFormed = wellFormedText(urlRuleAlone(text));
-  if (measure(wellFormed) <= limit) return wellFormed;
+  // Each measure counts at least one unit per unit, so a text longer than the limit is never encoded whole.
+  if (wellFormed.length <= limit && measure(wellFormed) <= limit) return wellFormed;
   let cut = "";
   let length = measure("…");
   for (const point of wellFormed) {
