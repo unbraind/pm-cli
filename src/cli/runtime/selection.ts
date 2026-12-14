@@ -334,11 +334,15 @@ function redactSensitiveFlagTypo(params: { argv: string[]; rawArgv: readonly str
       })
     : params.argv;
   const safeArgv = redactSensitiveCommandArgs(typoNormalizedArgv);
+  const typedArgv = redactTypedInvocation(params.rawArgv, params.argv, params.corrections);
   const safeTypoDisplay = sensitiveCanonicalFlag && rawTypoEqualsIndex >= 0 ? `${rawTypoFlag}=[redacted]` : rawTypoToken;
   const safeNormalizedDisplay = sensitiveCanonicalFlag && params.normalizedDisplay.includes("=") ? `${sensitiveCanonicalFlag}=[redacted]` : params.normalizedDisplay;
   return {
     argv: safeArgv,
-    typedArgv: redactTypedInvocation(params.rawArgv, params.argv, params.corrections),
+    // The typed attempt is echoed only when no value the normalized invocation redacts survives in it: a typed
+    // spelling this mapping does not follow (a bare key=value that bootstrap splits into two tokens) falls back to
+    // the normalized invocation, which is redacted by construction (Codex review on PR #1862).
+    typedArgv: keepsRedactedValues(typedArgv, typoNormalizedArgv, safeArgv) ? typedArgv : safeArgv,
     normalizedDisplay: safeNormalizedDisplay,
     sourceDisplay: safeTypoDisplay,
   };
@@ -350,14 +354,30 @@ function flagOf(token: string): string {
 }
 
 /**
- * Every flag a typo trace corrected, by the spelling typed, mapped to the
- * canonical flag it was corrected to. An entry that does not name two long
- * flags is left out.
+ * Whether a typed attempt withholds every value the normalized invocation's
+ * redaction removed. Each redacted token gives its value (the part after `=`,
+ * or the whole token for a separated value); an empty value cannot leak.
+ */
+function keepsRedactedValues(typedArgv: readonly string[], normalizedArgv: readonly string[], redactedArgv: readonly string[]): boolean {
+  const values = normalizedArgv.flatMap((token, index) => {
+    const redacted = redactedArgv[index];
+    if (redacted === token) return [];
+    // An inline value is redacted as flag=[redacted]; a separated value is replaced whole.
+    const value = redacted?.endsWith("=[redacted]") === true ? token.slice(token.indexOf("=") + 1) : token;
+    return value.length > 0 ? [value] : [];
+  });
+  return !typedArgv.some((token) => values.some((value) => token.includes(value)));
+}
+
+/**
+ * Every flag bootstrap corrected one token for one token, a typo or an alias
+ * spelling (`--lit_eral`), by the spelling typed, mapped to the canonical flag.
+ * An entry that does not name two long flags is left out.
  */
 function typoCorrections(trace: ReadonlyArray<{ from: unknown; to: unknown; reason: string }>): Map<string, string> {
   const corrections = new Map<string, string>();
   for (const entry of trace) {
-    if (entry.reason !== "flag_typo") continue;
+    if (entry.reason !== "flag_typo" && entry.reason !== "flag_alias") continue;
     const typed = flagOf(String(entry.from));
     const canonical = flagOf(String(Array.isArray(entry.to) ? entry.to[0] : entry.to));
     if (typed.startsWith("--") && canonical.startsWith("--")) corrections.set(typed, canonical);

@@ -9,10 +9,11 @@ import {
   describesCurrentTerminalState,
   readRoutedItemMetadata,
 } from "./repeated-terminal-state.js";
+import { clearTerminalEvidence, clearedTerminalEvidenceWarnings, terminalEvidenceSnapshot } from "./terminal-evidence.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
 import type { ReleasedClaimReceipt } from "../lifecycle-policy.js";
-import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning } from "./released-claim.js";
+import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning, routedReleasedClaim, sameReleasedClaim, type ClaimOwnership } from "./released-claim.js";
 import { applyRegisteredItemFieldDefaultsForWrite } from "../../core/extensions/item-fields.js";
 import { emptyMutationOptionMessage, isLiteralMutationInput, mutationInputAudience } from "../../core/item/literal-mutation-input.js";
 import { resolveMutationStdinTokenFields } from "../../core/item/parse.js";
@@ -73,7 +74,7 @@ import {
   resolveAuthor,
 } from "../runtime-primitives.js";
 import { mutateItemWithHistoryContextResolver } from "../../core/store/item-store.js";
-import { runClose } from "./close.js";
+import { reconcilePostCloseReleasedClaim, runClose } from "./close.js";
 import { enforceTypeWorkflowTransition } from "./workflow-transition.js";
 import { admitStartTransition, scalarClearRemovesDependency } from "./start-blockers.js";
 import {
@@ -276,6 +277,8 @@ export interface ReopenUpdateResult extends UpdateResult {
 
 interface UpdateExecutionContext {
   recurrenceReason?: string;
+  /** Told the ownership the locked update found, before it writes anything, so a routed close can judge the claim it releases (GH-1851). */
+  onOwnershipFound?: (found: ClaimOwnership) => void;
 }
 
 interface RecurrenceHistoryContext extends Record<string, unknown> {
@@ -2091,6 +2094,7 @@ async function routeCloseStatusUpdate(
     )
     .map(([key]) => key);
   const currentMetadata = await readRoutedItemMetadata(context);
+  const observed = observeOwnershipFound();
   if (
     describesCurrentTerminalState(
       currentMetadata,
@@ -2103,62 +2107,78 @@ async function routeCloseStatusUpdate(
       context,
       currentMetadata,
       otherFieldKeys,
-      runUpdate,
-      (fieldUpdate) => closeRoutedItem(context, fieldUpdate),
+      observed.update,
+      (fieldUpdate) => closeRoutedItem(context, fieldUpdate, observed.found),
     );
   }
-  // The close clears ownership and reports the claim it finds under its own lock, so the field update before it
-  // leaves the assignee alone: whatever it wrote there would be cleared again, and the close could no longer see
-  // whose claim it released (GH-1851).
-  const preUpdateUnset = withoutAssigneeUnset(context.options.unset);
-  const preUpdateKeys = otherFieldKeys.filter((key) => key !== "assignee" && (key !== "unset" || preUpdateUnset.length > 0));
   let preUpdate: UpdateResult | undefined;
-  if (preUpdateKeys.length > 0) {
+  if (otherFieldKeys.length > 0) {
     const preUpdateOptions = transferMutationStdinTokenPolicy(context.options, {
       ...context.options,
       status: undefined,
       closeReason: undefined,
       message: undefined,
-      assignee: undefined,
-      unset: preUpdateUnset.length > 0 ? preUpdateUnset : undefined,
     });
-    preUpdate = await runUpdate(context.id, preUpdateOptions, context.global);
+    preUpdate = await observed.update(context.id, preUpdateOptions, context.global);
   }
-  return closeRoutedItem(context, preUpdate);
+  return closeRoutedItem(context, preUpdate, observed.found);
 }
 
-/** The `--unset` targets other than the assignee, which a routed close clears with the claim itself. */
-function withoutAssigneeUnset(unset: readonly string[] | undefined): string[] {
-  return (unset ?? [])
-    .map((entry) => entry.split(",").filter((field) => field.trim().toLowerCase() !== "assignee").join(","))
-    .filter((entry) => entry.trim().length > 0);
+/**
+ * A field update that records the ownership it found under its lock. The field
+ * update before a routed close may write the assignee in any spelling, so the
+ * close judges the claim it released from what this update found (GH-1851).
+ */
+function observeOwnershipFound(): {
+  update: (id: string, options: UpdateOperationOptions, global: GlobalOptions) => Promise<UpdateResult>;
+  readonly found: ClaimOwnership | undefined;
+} {
+  let found: ClaimOwnership | undefined;
+  return {
+    update: (id, options, global) => runUpdateWithContext(id, options, global, { onOwnershipFound: (ownership) => { found = ownership; } }),
+    get found() {
+      return found;
+    },
+  };
 }
 
 /** Run the closure writer for a routed close status, keeping the fields and warnings an earlier field update recorded. */
 async function closeRoutedItem(
   context: CloseRouteContext,
   preUpdate: UpdateResult | undefined,
+  found: ClaimOwnership | undefined,
 ): Promise<UpdateResult> {
-  const closeResult = await runClose(
-    context.id,
-    context.options.closeReason,
-    {
-      author: context.options.author,
-      message: context.options.message,
-      force: context.options.force,
-      completedAt: context.options.completedAt,
-    },
-    context.global,
-  );
+  const transitionPrincipal = resolveClaimPrincipal(resolveAuthor(context.options.author, context.settings.author_default));
+  const reconcile = (closeReleased: ReleasedClaimReceipt | undefined): ReleasedClaimReceipt | undefined =>
+    routedReleasedClaim({ transitionPrincipal, found, left: preUpdate?.item, closeReleased });
+  let closeResult: Awaited<ReturnType<typeof runClose>>;
+  try {
+    closeResult = await runClose(
+      context.id,
+      context.options.closeReason,
+      {
+        author: context.options.author,
+        message: context.options.message,
+        force: context.options.force,
+        completedAt: context.options.completedAt,
+      },
+      context.global,
+    );
+  } catch (error: unknown) {
+    // A close that committed before a dependent's auto-unblock refused reports its claim in the refusal.
+    throw reconcilePostCloseReleasedClaim(error, reconcile);
+  }
 
   // Advise against the final closed item only: the close can remove what the pre-update stored, so its own advisories are dropped.
   const advisories = literalSentinelAdvisories("update", context.options as Record<string, unknown>, mutationInputAudience(context.options) === "sdk", closeResult.item);
-  const releasedClaim = closeResult.released_claim;
+  const releasedClaim = reconcile(closeResult.released_claim);
+  const closeReportStands = sameReleasedClaim(releasedClaim, closeResult.released_claim);
   const warnings = [
     ...advisories,
     ...context.workflowTransitionWarnings,
     ...(preUpdate?.warnings ?? []).filter((warning) => !warning.startsWith("literal_sentinel_stored:")),
-    ...closeResult.warnings,
+    ...closeResult.warnings.filter((warning) => closeReportStands || !warning.startsWith("claim_released:")),
+    ...(closeReportStands || releasedClaim === undefined ? [] : [releasedClaimWarning(String(closeResult.item.id), releasedClaim)]),
     "auto_routed_from_update_to_close",
   ];
   return {
@@ -2200,70 +2220,6 @@ type UpdateStatusMutationContext = Pick<
   UpdateMutationContext,
   "options" | "statusRegistry" | "clearItemMetadataKeys" | "nowIso"
 >;
-
-const TERMINAL_EVIDENCE_METADATA_KEYS = [
-  "closed_at",
-  "completed_at",
-  "close_reason",
-  "resolution",
-  "expected_result",
-  "actual_result",
-  "fixed_version",
-] as const;
-
-/**
- * Name the closure evidence an ordinary update cleared when it moved a
- * terminal item back to an active status, and point to `pm item reopen`,
- * which keeps that closure as recurrence evidence (GH-1853).
- */
-function clearedTerminalEvidenceWarnings(
-  metadata: ItemMetadata,
-  before: Readonly<Record<string, unknown>>,
-  fromStatus: string,
-  statusRegistry: RuntimeStatusRegistry,
-): string[] {
-  if (!isTerminalStatus(fromStatus, statusRegistry) || isTerminalStatus(metadata.status, statusRegistry)) return [];
-  // Only evidence the item held before the update and no longer holds was cleared: a field the same update
-  // sets while reopening is an addition, not a loss (Codex review on PR #1862).
-  const after = metadata as unknown as Readonly<Record<string, unknown>>;
-  const cleared = TERMINAL_EVIDENCE_METADATA_KEYS.filter((key) => holdsTerminalEvidence(key, before[key]) && !holdsTerminalEvidence(key, after[key]));
-  return cleared.length === 0
-    ? []
-    : [`terminal_evidence_cleared:${metadata.id}:${cleared.join(",")}:pm item reopen ${metadata.id} "<reason>" keeps the closure as recurrence evidence`];
-}
-
-/** Closure evidence the item store trims on write, so whitespace alone is no value. */
-const TRIMMED_TERMINAL_EVIDENCE_KEYS: ReadonlySet<string> = new Set(["resolution", "expected_result", "actual_result", "fixed_version"]);
-
-/**
- * Whether a closure evidence value survives the item store's write: an empty
- * string is dropped, and so is a blank one for the fields it trims, so a reopen
- * that writes `--resolution=` has cleared it.
- */
-function holdsTerminalEvidence(key: string, value: unknown): boolean {
-  if (typeof value !== "string") return value !== undefined && value !== null;
-  return (TRIMMED_TERMINAL_EVIDENCE_KEYS.has(key) ? value.trim() : value).length > 0;
-}
-
-/** The closure evidence an item holds, read before an update can change it. */
-function terminalEvidenceSnapshot(metadata: ItemMetadata): Record<string, unknown> {
-  const fields = metadata as unknown as Readonly<Record<string, unknown>>;
-  return Object.fromEntries(TERMINAL_EVIDENCE_METADATA_KEYS.map((key) => [key, fields[key]]));
-}
-
-/** Remove stale terminal evidence when work returns to an active lifecycle. */
-function clearTerminalEvidence(
-  metadata: ItemMetadata,
-  changedFields: string[],
-): void {
-  for (const key of TERMINAL_EVIDENCE_METADATA_KEYS) {
-    if (metadata[key] === undefined) {
-      continue;
-    }
-    delete metadata[key];
-    changedFields.push(key);
-  }
-}
 
 function applyStatusMutation(
   document: ItemDocument,
@@ -3465,6 +3421,7 @@ async function runUpdateWithContext(
       skipNoop: true,
       async mutate(document) {
         releasedClaim = undefined;
+        execution.onOwnershipFound?.({ assignee: document.metadata.assignee, claim_principal: document.metadata.claim_principal });
         const fromStatus = document.metadata.status;
         const evidenceBefore = terminalEvidenceSnapshot(document.metadata);
         lifecycleTransition = prepareRecurrenceTransition({

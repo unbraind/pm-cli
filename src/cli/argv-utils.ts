@@ -51,7 +51,7 @@ export function extractTypedOptionFlags(argv: readonly string[]): string[] {
   const ordered: string[] = [];
   const terminator = argv.indexOf("--");
   for (const token of terminator === -1 ? argv : argv.slice(0, terminator)) {
-    const flag = /^--[A-Za-z0-9][\w-]*(?==|$)/u.exec(token)?.[0];
+    const flag = /^--[A-Za-z0-9][\w.-]*(?==|$)/u.exec(token)?.[0];
     if (flag !== undefined && !ordered.includes(flag)) ordered.push(flag);
   }
   return ordered;

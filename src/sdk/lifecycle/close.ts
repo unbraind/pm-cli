@@ -42,7 +42,7 @@ import type { ItemDeferredField, ItemMetadata } from "../../types/index.js";
 import { deferrableItemFieldByKey, outstandingDeferredFields } from "../../core/item/deferred-fields.js";
 import { hashDocument } from "../../core/history/history.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
-import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning } from "./released-claim.js";
+import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning, sameReleasedClaim } from "./released-claim.js";
 import { nowIso } from "../../core/shared/time.js";
 import { isPmCliErrorDetails } from "../../core/shared/error-details.js";
 import { unicodeSafePrefix } from "../../core/shared/text-normalization.js";
@@ -482,6 +482,23 @@ const POST_CLOSE_DETAIL_TRIMS = [
  * field, so a reader knows the list is partial.
  */
 function fitPostCloseDetails(details: Record<string, PmCliErrorDetailValue>): PmCliErrorDetails {
+  trimPostCloseLists(details);
+  // The dependents to unblock are the refusal's recovery, so a released claim too large to fit beside them is the
+  // part dropped, and the drop is named (Codex review on PR #1862).
+  if (!fitsDetailCeiling(details) && details.released_claim !== undefined) {
+    delete details.released_claim;
+    details.released_claim_omitted = "byte_limit";
+  }
+  return details;
+}
+
+/** Whether details fit the error's byte ceiling, without narrowing the caller's record. */
+function fitsDetailCeiling(details: Record<string, PmCliErrorDetailValue>): boolean {
+  return isPmCliErrorDetails(details);
+}
+
+/** Drop the last entries of each bounded list until the details fit, counting what each list omits. */
+function trimPostCloseLists(details: Record<string, PmCliErrorDetailValue>): void {
   for (const trim of POST_CLOSE_DETAIL_TRIMS) {
     const list = details[trim.list];
     if (!Array.isArray(list)) continue;
@@ -490,7 +507,27 @@ function fitPostCloseDetails(details: Record<string, PmCliErrorDetailValue>): Pm
       Reflect.set(details, trim.omitted, Number(details[trim.omitted]) + 1);
     }
   }
-  return details;
+}
+
+/**
+ * A post-close refusal whose released claim the caller judged again: an update
+ * routed to close reports the claim its field update found, so its refusal
+ * must carry that claim rather than the close's own (GH-1851). Any other error
+ * is returned unchanged.
+ */
+export function reconcilePostCloseReleasedClaim(
+  error: unknown,
+  reconcile: (closeReleased: ReleasedClaimReceipt | undefined) => ReleasedClaimReceipt | undefined,
+): unknown {
+  if (!isItemRevisionConflict(error) || error.context.reason !== POST_CLOSE_AUTO_UNBLOCK_REFUSED_REASON) return error;
+  const { released_claim: reported, released_claim_omitted: _omitted, ...rest } = structuredClone(error.context.details ?? {}) as Record<string, PmCliErrorDetailValue>;
+  const closeReleased = reported as unknown as ReleasedClaimReceipt | undefined;
+  const released = reconcile(closeReleased);
+  if (sameReleasedClaim(closeReleased, released)) return error;
+  return new PmCliError(error.message, error.exitCode, {
+    ...error.context,
+    details: fitPostCloseDetails({ ...rest, ...(released === undefined ? {} : { released_claim: { ...released } }) }),
+  });
 }
 
 /** Name at most the report limit of ids, then count the rest. */

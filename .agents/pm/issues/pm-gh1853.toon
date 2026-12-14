@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[4]: "area:agent-ux","area:lifecycle","gh:1853",receipt-contract
 created_at: "2026-12-13T02:04:48.078Z"
-updated_at: "2026-12-14T14:30:03.808Z"
+updated_at: "2026-12-14T17:29:06.024Z"
 closed_at: "2026-12-14T13:22:52.095Z"
 completed_at: "2026-12-14T13:22:52.095Z"
 author: "harness:claude-code"
@@ -23,6 +23,8 @@ actual_result: "The branch's tests for this fix pass and fail on main a7d65bcdc;
 component: cli/update
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-83cz0o,related,"2026-12-13T02:04:48.078Z","harness:claude-code","cli:create:dep",detected
+files[1]{path,scope,note}:
+  src/sdk/lifecycle/terminal-evidence.ts,project,"GH-1853: the closure evidence rule, which terminal_evidence_cleared names on a return to active work"
 close_reason: "Fixed: an update that clears closure evidence names the cleared fields and points to pm item reopen"
 escape_class: production_defect
 gate_evidence:

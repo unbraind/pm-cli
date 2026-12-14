@@ -1959,6 +1959,55 @@ describe("runClose", () => {
     });
   });
 
+  it("judges a routed close's released claim from what its field update found, with every option still applied (Codex review on PR #1862)", async () => {
+    await withTempPmPath(async (context) => {
+      const { runClaim } = await import("../../../../src/sdk/lifecycle/claim.js");
+      // A runtime field that writes the assignee under another flag.
+      const settingsPath = path.join(context.pmPath, "settings.json");
+      const settings = JSON.parse(await readFile(settingsPath, "utf8")) as { schema?: Record<string, unknown> };
+      settings.schema = { ...settings.schema, fields: [{ key: "owner", metadata_key: "assignee", type: "string", cli_flag: "owner", commands: ["update"] }] };
+      await writeFile(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, "utf8");
+      const claimedByA = async (title: string) => {
+        const id = createTask(context, title);
+        await runClaim(id, false, { path: context.pmPath }, { author: "agent-a", start: true });
+        return id;
+      };
+      const closeRouted = (id: string, author: string, ...options: string[]) =>
+        context.runCli(["update", id, "--status", "closed", "--close-reason", "done", "--author", author, ...options, "--json"], { expectJson: true });
+      const released = { previous_assignee: "agent-a", previous_principal: "agent-a" };
+      for (const [label, options] of [
+        ["reassigned beside a field", ["--description", "routed details", "--assignee", "agent-c"]],
+        ["reassigned through a runtime field", ["--owner", "agent-c"]],
+        ["unset through a runtime field", ["--unset", "owner"]],
+      ] as const) {
+        const id = await claimedByA(`routed ${label}`);
+        const closed = closeRouted(id, "agent-b", ...options);
+        expect(closed.code, `${label}: ${closed.stderr}`).toBe(0);
+        expect((closed.json as { released_claim?: unknown }).released_claim, label).toEqual(released);
+        expect((closed.json as { warnings: string[] }).warnings.filter((warning) => warning.startsWith("claim_released:")), label).toEqual([`claim_released:${id}:agent-a`]);
+      }
+      // The field update still writes every other field.
+      const described = await claimedByA("routed description kept");
+      expect(closeRouted(described, "agent-b", "--description", "kept details", "--assignee", "agent-c").code).toBe(0);
+      expect((context.runCli(["get", described, "--full", "--json"], { expectJson: true }).json as { item: { description?: string } }).item.description).toBe("kept details");
+      // The holder's own routed close reports nothing, whatever it writes to the assignee.
+      const own = await claimedByA("routed own");
+      expect((closeRouted(own, "agent-a", "--description", "own details", "--assignee", "agent-c").json as Record<string, unknown>)).not.toHaveProperty("released_claim");
+      // An unassigned item routed to close with a new assignee released no claim, though the close finds one.
+      const unassigned = createTask(context, "routed unassigned");
+      const assignedAndClosed = closeRouted(unassigned, "agent-b", "--description", "new owner", "--assignee", "agent-c");
+      expect(assignedAndClosed.code, assignedAndClosed.stderr).toBe(0);
+      expect(assignedAndClosed.json as Record<string, unknown>).not.toHaveProperty("released_claim");
+      expect((assignedAndClosed.json as { warnings: string[] }).warnings.some((warning) => warning.startsWith("claim_released:"))).toBe(false);
+      // The assignee option keeps its validation: a blank one is refused before anything is written, as on main.
+      const blank = createTask(context, "routed blank assignee");
+      const refused = context.runCli(["update", blank, "--status", "closed", "--close-reason", "done", "--assignee="]);
+      expect(refused.code).toBe(EXIT_CODE.USAGE);
+      expect(refused.stderr).toContain("--assignee must not be empty");
+      expect((context.runCli(["get", blank, "--json"], { expectJson: true }).json as { item: { status: string } }).item.status).not.toBe("closed");
+    });
+  });
+
   it("reports a claim another principal held when close, close-many or the SDK close clears it, and nothing for the holder (GH-1851)", async () => {
     await withTempPmPath(async (context) => {
       const { runClaim } = await import("../../../../src/sdk/lifecycle/claim.js");

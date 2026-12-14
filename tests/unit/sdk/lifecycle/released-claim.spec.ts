@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning } from "../../../../src/sdk/lifecycle/released-claim.js";
+import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning, routedReleasedClaim, sameReleasedClaim } from "../../../../src/sdk/lifecycle/released-claim.js";
 import type { ItemMetadata } from "../../../../src/types/index.js";
 
 function metadata(fields: Partial<ItemMetadata>): ItemMetadata {
@@ -40,5 +40,23 @@ describe("released claim rule (GH-1851)", () => {
     const principalOnly = metadata({ claim_principal: "principal-a" });
     expect(clearClaimOwnership(principalOnly)).toEqual(["claim_principal"]);
     expect(clearClaimOwnership(metadata({}))).toEqual([]);
+  });
+
+  it("judges a routed close from what its field update found, unless another writer changed ownership first", () => {
+    const holderA = { previous_assignee: "agent-a", previous_principal: "agent-a" };
+    const found = { assignee: "agent-a", claim_principal: "agent-a" };
+    const reassigned = { assignee: "agent-c", claim_principal: "agent-a" };
+    // No field update ran: the close's own report stands.
+    expect(routedReleasedClaim({ transitionPrincipal: "agent-b", found: undefined, left: undefined, closeReleased: holderA })).toEqual(holderA);
+    // The close found what the field update left: the claim the update found is the one released.
+    expect(routedReleasedClaim({ transitionPrincipal: "agent-b", found, left: reassigned, closeReleased: { previous_assignee: "agent-c", previous_principal: "agent-a" } })).toEqual(holderA);
+    expect(routedReleasedClaim({ transitionPrincipal: "agent-b", found, left: {}, closeReleased: undefined })).toEqual(holderA);
+    // Another writer claimed it between the field update and the close: the close reports what it found.
+    const peer = { previous_assignee: "agent-d", previous_principal: "agent-d" };
+    expect(routedReleasedClaim({ transitionPrincipal: "agent-b", found, left: {}, closeReleased: peer })).toEqual(peer);
+    // The holder's own routed close reports nothing.
+    expect(routedReleasedClaim({ transitionPrincipal: "agent-a", found, left: reassigned, closeReleased: undefined })).toBeUndefined();
+    expect(sameReleasedClaim(undefined, undefined)).toBe(true);
+    expect(sameReleasedClaim(holderA, peer)).toBe(false);
   });
 });

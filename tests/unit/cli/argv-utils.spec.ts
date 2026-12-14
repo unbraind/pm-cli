@@ -114,6 +114,8 @@ describe("argv-utils.extractTypedOptionFlags", () => {
     expect(
       extractTypedOptionFlags(["update", "pm-1", "--close_reasn", "done", "--description", "--example words", "--json", "--", "--done"]),
     ).toEqual(["--close_reasn", "--description", "--json"]);
+    // A dotted long flag, which a runtime field may declare, is a flag (Codex review on PR #1862).
+    expect(extractTypedOptionFlags(["update", "pm-1", "--team.name", "blue", "--dep.h=full"])).toEqual(["--team.name", "--dep.h"]);
   });
 });
 

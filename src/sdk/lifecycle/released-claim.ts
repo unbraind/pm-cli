@@ -34,6 +34,33 @@ export type ClaimOwnership = {
   readonly claim_principal?: unknown;
 };
 
+/** Whether two released-claim receipts name the same holder, both absent included. */
+export function sameReleasedClaim(left: ReleasedClaimReceipt | undefined, right: ReleasedClaimReceipt | undefined): boolean {
+  return left?.previous_assignee === right?.previous_assignee && left?.previous_principal === right?.previous_principal;
+}
+
+/**
+ * The claim an update routed to close released. The field update that runs
+ * before the close may write the assignee, so the claim is judged as that
+ * update found it under its own lock. When the close found what the field
+ * update left, the claim the update found is the one released; when another
+ * writer changed ownership in between, the close's own report stands.
+ */
+export function routedReleasedClaim(params: {
+  /** The principal of the routed update and of its close. */
+  transitionPrincipal: string;
+  /** The ownership the field update found under its lock, before it wrote anything. */
+  found: ClaimOwnership | undefined;
+  /** The ownership the field update left, which the close finds unless another writer changes it first. */
+  left: ClaimOwnership | undefined;
+  /** The claim the close reported releasing, judged on what it found. */
+  closeReleased: ReleasedClaimReceipt | undefined;
+}): ReleasedClaimReceipt | undefined {
+  if (params.found === undefined || params.left === undefined) return params.closeReleased;
+  if (!sameReleasedClaim(params.closeReleased, releasedClaimByOther(params.left, params.transitionPrincipal))) return params.closeReleased;
+  return releasedClaimByOther(params.found, params.transitionPrincipal);
+}
+
 /** The warning that reports a released claim, so text output prints it too. */
 export function releasedClaimWarning(id: string, receipt: ReleasedClaimReceipt): string {
   return `claim_released:${id}:${receipt.previous_assignee}`;

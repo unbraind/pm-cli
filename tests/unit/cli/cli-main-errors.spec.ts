@@ -3907,6 +3907,37 @@ export default {
       valueTypoError = error;
     }
     expect(valueTypoError).toMatchObject({ context: { recovery: { provided_fields: ["--literl", "--json"] } } });
+
+    // Codex review on PR #1862: an alias spelling is corrected one token for one token like a typo, so it is redacted
+    // and shown as typed; a bare key=value, which bootstrap splits into two tokens, falls back to the normalized
+    // invocation, so no value survives either way.
+    const typedAttempt = (rawArgv: string[], argv: string[], trace: TypoInvocation["trace"]): string => {
+      try {
+        enforceTypo({ commandName: "history", argv, trace }, rawArgv);
+      } catch (error) {
+        const text = JSON.stringify(error);
+        expect(text).not.toContain("alias-value-canary");
+        expect(text).not.toContain("bare-value-canary");
+        return (error as { context: { recovery: { attempted_command: string } } }).context.recovery.attempted_command;
+      }
+      throw new Error("expected a typo refusal");
+    };
+    expect(typedAttempt(
+      ["history", "redact", "pm-example", "--lit_eral", "alias-value-canary", "--replacment", "again"],
+      ["history", "redact", "pm-example", "--literal", "alias-value-canary", "--replacement", "again"],
+      [{ reason: "flag_alias", from: "--lit_eral", to: ["--literal"] }, { reason: "flag_typo", from: "--replacment", to: ["--replacement"] }],
+    )).toContain('--lit_eral "[redacted]" --replacment "[redacted]"');
+    expect(typedAttempt(
+      ["history", "redact", "pm-example", "literal=bare-value-canary", "--replacment", "again"],
+      ["history", "redact", "pm-example", "--literal", "bare-value-canary", "--replacement", "again"],
+      [{ reason: "bare_key_value", from: "literal=bare-value-canary", to: ["--literal", "bare-value-canary"] }, { reason: "flag_typo", from: "--replacment", to: ["--replacement"] }],
+    )).toContain('--literal "[redacted]" --replacement "[redacted]"');
+    // An empty inline value has nothing to leak, so the typed attempt stands.
+    expect(typedAttempt(
+      ["history", "redact", "pm-example", "--literl=", "--replacement", "again"],
+      ["history", "redact", "pm-example", "--literal=", "--replacement", "again"],
+      [{ reason: "flag_typo", from: "--literl=", to: ["--literal="] }],
+    )).toContain('"--literl=[redacted]" --replacement "[redacted]"');
     expect((valueTypoError as { context: { recovery: { attempted_command: string } } }).context.recovery.attempted_command).toContain('--literl "[redacted]" --json');
   });
 });
