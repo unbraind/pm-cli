@@ -1488,6 +1488,23 @@ describe("a JSON document judged one string at a time (pm-3f6rre)", () => {
     }
   });
 
+  it("carries a long document's verdict to its replacement in the traced token reading (CodeRabbit on PR #1848)", async () => {
+    // A redaction reaches a spaced document this long only where its passes lengthened it, so the reading is
+    // asked for directly. Its token reading replaces the credential, and the replacement is not read again.
+    const members = "{},".repeat(22_000);
+    const document = `{"msg":"abc:def@x", "items":[${members}{}]}`;
+    const replaced = `{"msg":"abc:[redacted]@x", "items":[${members}{}]}`;
+    await Promise.resolve();
+    const parse = vi.spyOn(urlCredentialsTestOnly.jsonSyntax, "accepts");
+    try {
+      expect(urlCredentialsTestOnly.chooseSpacedReading(document).reading.text).toBe(replaced);
+      expect(parse.mock.calls.filter(([read]) => read === document)).toHaveLength(1);
+      expect(parse.mock.calls.filter(([read]) => read === replaced)).toHaveLength(0);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
   it("keeps a document's verdict while the long documents inside it are read", async () => {
     // Codex review round 44 on PR #1848: eight long strings that are documents pushed their parent's verdict
     // out before its replacement could carry it, so the parent and its replacement were parsed five times. A text
