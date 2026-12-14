@@ -246,7 +246,7 @@ describe("GitHub workflow contract", () => {
     expect(benchmarkJob?.["runs-on"]).toBe("ubuntu-22.04");
     expect(setupNodeStep?.with).toMatchObject({ "node-version": 24 });
     expect(codSpeedStep?.uses).toBe(
-      "CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c",
+      "CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524",
     );
     expect(codSpeedOptions).toMatchObject({
       mode: "simulation",
@@ -1152,7 +1152,7 @@ describe("GitHub workflow contract", () => {
       'node scripts/release/verify-published-release.mjs --tag "${RELEASE_TAG}" --skip-github-release --npm-attempts 360 --json',
       'node scripts/release/verify-installed-agent-session.mjs --version "${RELEASE_TAG#v}" --manager both --json',
       'node scripts/release/verify-published-release.mjs --tag "${RELEASE_TAG}" --skip-package --json',
-      "uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3",
+      "uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60",
       "tag_name: ${{ env.RELEASE_TAG }}",
       PINNED_ACTIONS.uploadArtifact,
       "path: coverage",
