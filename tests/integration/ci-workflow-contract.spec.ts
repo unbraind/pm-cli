@@ -1308,6 +1308,9 @@ describe("GitHub workflow contract", () => {
         "lifecycle-verb-recovery.spec.ts",
         "history-recency.spec.ts",
         "rendered-command-shell-safety.integration.spec.ts",
+        // GH-1865: stored-item refusals read the scan's POSIX names on Windows too.
+        "stored-item-refusals.spec.ts",
+        "stored-item-refusals-win32-path.spec.ts",
       ]),
     );
   });

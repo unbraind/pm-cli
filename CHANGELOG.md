@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- GH-1865: on Windows a stored-item refusal names an entry by the platform's basename, so a backslash in a scanned file name splits it and the refusal text differs from Linux ([pm-gh1865](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1865.toon))
 - GH-1855: a flag-typo refusal records the corrected flag as the attempted command, so the recovery bundle loses what the caller typed ([pm-gh1855](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1855.toon))
 - GH-1854: pm context --limit help says per section while the focus groups share one cap, and later context and search pages drop has_more while returning next_cursor ([pm-gh1854](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1854.toon))
 - GH-1853: update --status open on a closed item clears closure evidence silently, and neither help nor receipt points to pm item reopen ([pm-gh1853](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1853.toon))

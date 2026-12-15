@@ -207,7 +207,9 @@ export function refuseUncheckedStoredItems(key: string, folders: readonly string
  */
 export function refuseUnreadableStoredItems(key: string, failures: readonly ItemSourceReadFailure[]): never {
   const stranded = failures.map((entry) => ({
-    id: path.basename(entry.path, path.extname(entry.path)),
+    // The scan names each source `<folder>/<file>` from one directory entry, so the path is read with POSIX
+    // separators on every platform: a backslash belongs to the file name, and the refusal reads alike (GH-1865).
+    id: path.posix.basename(entry.path, path.posix.extname(entry.path)),
     // No unicode flag: a repeated class over a long two-byte reason exhausted V8's regexp stack, and unit by
     // unit the class reads the same name (Codex review round 48 on PR #1848).
     reason: entry.reason.replace(/^metadata field "([^"]+)"/, "$1"),
