@@ -6,7 +6,7 @@ status: open
 priority: 3
 tags[4]: agent-ux,"area:recovery",redaction,refusal-contract
 created_at: "2026-12-15T01:46:27.077Z"
-updated_at: "2026-12-15T01:46:27.077Z"
+updated_at: "2026-12-15T02:42:26.324Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "normalizeBootstrapInvocation reports a source span for every normalized token (moves, splits, bare key conversions, list merges and help or binding rewrites included); a history-redact flag-typo refusal echoes the typed invocation with each typed token redacted exactly when a normalized token it produced is; the seeded property test in tests/unit/cli/flag-typo-typed-attempt.spec.ts asserts no hidden canary in any field, the message included, and that the typed typo stays visible when it holds no hidden text; refusal construction stays linear in the argument count, measured on 240 repeated matchers; a negative control dropping one span kind fails the property test"
@@ -16,4 +16,6 @@ confidence: medium
 expected_result: "A history-redact flag-typo refusal shows the flag as typed, with every matcher value redacted, like every other typo refusal."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1855,discovered_from,"2026-12-15T01:46:27.077Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-15T02:42:26.323Z","harness:claude-code","Codex review of 3857ef019 on PR #1862 found two classification edges this follow-up should settle together with the source positions. The CLI's history-redact classifier reads a history option value spelled redact (history --field redact sample) as the subcommand, so that history query loses its typed echo. buildPmCliRecoveryContext classifies the command from the redacted argv, so a --pm-path value spelled like a matcher flag masks the command token and leaves the producer's normalized_args and suggested_retry in place. Both behave the same on main, and neither shows a matcher value."
 body: ""

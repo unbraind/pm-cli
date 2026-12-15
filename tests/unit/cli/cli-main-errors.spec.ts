@@ -3858,9 +3858,9 @@ export default {
         _testOnly.enforceExplicitRetryForFlagTypos(invocation, rawArgv);
       } catch (error) {
         // The CLI renders the recovery through buildPmCliRecoveryContext, so the fields are read as a caller gets them.
-        const { context, message } = error as Error & { context: { examples: string[] } };
+        const { context, message } = error as Error & { context: { examples: string[]; recovery: { attempted_command?: string } } };
         const { recovery } = _testOnly.buildPmCliRecoveryContext(context as never, invocation.argv, message) as { recovery: { attempted_command: string; provided_fields: string[] } };
-        return { attempted: recovery.attempted_command, fields: recovery.provided_fields, examples: context.examples, message, text: `${message}\u0000${JSON.stringify(error)}\u0000${JSON.stringify(recovery)}` };
+        return { attempted: recovery.attempted_command, producerAttempt: context.recovery.attempted_command, fields: recovery.provided_fields, examples: context.examples, message, text: `${message}\u0000${JSON.stringify(error)}\u0000${JSON.stringify(recovery)}` };
       }
       throw new Error("expected a typo refusal");
     };
@@ -3881,11 +3881,15 @@ export default {
     // history query, echoed as typed.
     expect(refusal(["history", "--authr", "redact", "pm-example", "--json"]))
       .toMatchObject({ attempted: "pm history --authr redact pm-example --json", fields: ["--authr", "--json"] });
+    // Bootstrap reads any long spelling as a typo candidate, a leading underscore included, so provided_fields lists it.
+    expect(refusal(["history", "--_authr", "redact", "pm-example", "--json"]))
+      .toMatchObject({ attempted: "pm history --_authr redact pm-example --json", fields: ["--_authr", "--json"] });
     // history redact never shows a matcher value. Bootstrap moves and reshapes tokens, so no reading of the typed
     // tokens can be bound to its redaction: the attempt is the normalized, redacted invocation, as on main, and the
     // message still names the typo.
     expect(refusal(["history", "redact", "pm-example", "--literl", "word-value-canary", "--replacement", "done"])).toMatchObject({
       attempted: 'pm history redact pm-example --literal "[redacted]" --replacement "[redacted]"',
+      producerAttempt: undefined,
       fields: ["--literal", "--replacement"],
       message: expect.stringContaining("--literl"),
     });
@@ -3911,6 +3915,10 @@ export default {
     for (const rawArgv of [
       ["--json", "history", "redact", "--lit_eral", "--dry-rn=apple-value-canary", "pm-example"],
       ["history", "redact", "pm-example", "--literal", "--dry-rn", "--json", "--", "--dry-run"],
+      // A hidden occurrence withholds the typo even when a later one, typed correctly, is shown.
+      ["history", "redact", "pm-example", "--literal", "--dry-rn", "--dry-run", "--json"],
+      // A list merge folds the corrected token's value into a hidden matcher.
+      ["--Author", "create", "history", "redact", "pm-example", "--literal", "--tgs=done-value-canary", "--tags=apple", "--json"],
     ]) {
       const hiddenTypo = refusal(rawArgv);
       expect(hiddenTypo.message, rawArgv.join(" ")).toContain("option [redacted] to [redacted]");

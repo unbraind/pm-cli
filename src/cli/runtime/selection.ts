@@ -369,16 +369,18 @@ type BootstrapTraceEntry = { from: unknown; to: unknown; reason: string };
  * Whether bootstrap may have read a typo's corrected token as a value the
  * normalized invocation's redaction hides, so naming the typo could show it.
  * The normalized tokens and their redaction line up one for one, so this is
- * read by position: any hidden occurrence before the terminator, where
- * bootstrap corrects flags, counts, since the trace does not say which
- * occurrence the typo became. A corrected token help discovery replaced is
- * named, as on main (Codex review on PR #1862).
+ * read by position: any hidden token before the terminator, where bootstrap
+ * corrects flags, that carries the corrected flag counts, since the trace does
+ * not say which occurrence the typo became, and a list merge may have folded
+ * its value into another (`--tags=done,apple`). A corrected flag help
+ * discovery replaced is named, as on main (Codex review on PR #1862).
  */
 function typoReadAsHiddenValue(normalizedArgv: readonly string[], correctedToken: string | undefined): boolean {
   if (correctedToken === undefined || !isHistoryRedactInvocation(normalizedArgv)) return false;
   const safe = redactSensitiveCommandArgs(normalizedArgv);
   const terminator = normalizedArgv.indexOf("--");
-  return normalizedArgv.some((token, index) => (terminator < 0 || index < terminator) && token === correctedToken && safe[index] === "[redacted]");
+  const correctedFlag = flagOf(correctedToken);
+  return normalizedArgv.some((token, index) => (terminator < 0 || index < terminator) && flagOf(token) === correctedFlag && safe[index] === "[redacted]");
 }
 
 /**
