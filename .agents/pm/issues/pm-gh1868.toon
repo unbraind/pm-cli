@@ -1,0 +1,22 @@
+id: pm-gh1868
+title: "GH-1868: pm health drops provenance warnings silently when the history scan hits its fixed 8 MiB cap"
+description: "Reported in GitHub issue 1868 from the pm-changelog repository. The provenance health scan reads tracker history up to a fixed 8 MiB byte limit (DEFAULT_PROVENANCE_HISTORY_BYTE_LIMIT in src/sdk/governance/provenance-health.ts). buildProvenanceWarnings returns an empty list whenever the sample is incomplete. A history larger than the cap therefore drops every provenance_value_domain_invalid and provenance_resolver_zero_success warning, and nothing in warnings says the scan was cut short, although details.provenance_invalid_values still lists invalid values found in the sampled prefix. A CI gate that reads warnings changes verdict when history crosses the cap without any change to the data it judges: pm-changelog went red when two small item histories pushed its history from 8,374,226 to 8,411,849 bytes, and a gate requiring no provenance warnings would have gone silently green. This repository is affected today: its history is about 145 MB, so pm health --json --full reads 8,388,608 bytes (310 events), reports complete false, and emits no provenance warnings at all. Withholding population-wide verdicts such as zero-success on a partial sample is right. The defects are the silent truncation and dropping invalid values that were actually observed, which are a valid lower bound."
+type: Issue
+status: open
+priority: 1
+tags[5]: gates,"gh:1868",health,observability,provenance
+created_at: "2026-12-15T18:21:13.077Z"
+updated_at: "2026-12-15T18:29:37.199Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "A truncated provenance scan adds a provenance_scan_truncated advisory naming bytes read and the byte limit to warnings; Invalid provenance values observed in a truncated sample still produce provenance_value_domain_invalid warnings marked as a lower bound, while population-wide zero-success verdicts stay withheld; The byte cap is configurable through a documented setting or flag, including a way to request a complete scan, and the default stays bounded; A test crosses the cap with a fixture and asserts the warnings before and after, and pm health on this repository shows the truncation advisory"
+parent: pm-5oj5
+risk: medium
+confidence: high
+severity: high
+environment: "pm CLI 2026.12.12 (pm-changelog pin) and this repository's build on main, Linux."
+expected_result: "A truncated provenance scan emits an explicit advisory naming bytes read and the byte limit, keeps emitting invalid-value warnings found in the sampled prefix marked as a lower bound, and a supported setting or flag can raise or remove the byte cap so CI can request a complete scan."
+actual_result: "With history above 8 MiB, pm health reports provenance_sample complete false and emits no provenance warning of any kind, exits 0, and offers no way to raise the cap from the CLI."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-1wiugq,related,"2026-12-15T18:21:13.077Z","harness:claude-code","cli:create:dep",detected
+body: ""
