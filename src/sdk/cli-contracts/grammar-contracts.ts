@@ -1334,11 +1334,17 @@ export interface PmPackageCommandRegistration {
   /** Live command path, for example `changelog generate`. */
   command: string;
   /**
-   * Name of an installed package that registers the command. Every
-   * registration appears once, so a collision stays visible even when one
-   * package registered the same path twice.
+   * Name of an installed package that registers or overrides the command.
+   * Every registration appears once, so a collision stays visible even when
+   * one package registered the same path twice.
    */
   package: string;
+  /**
+   * False when the package's contribution inventory does not declare the path
+   * (`pm contracts` `extension_commands[].inventory_declared`). Such a
+   * registration still counts as a claimant but never establishes ownership.
+   */
+  inventory_declared?: boolean;
 }
 
 /** Group registrations by exact path, keeping one entry per registration so collisions stay countable. */
@@ -1350,7 +1356,13 @@ function groupExactRegistrations(
     // Match runtime identity: the loader treats paths case-insensitively.
     const command = normalizePositionalCommandPath(registration.command);
     if (command.length === 0) continue;
-    exact.set(command, [...(exact.get(command) ?? []), registration.package]);
+    // An undeclared registration keeps its own claimant key, which no
+    // `package:<name>` owner matches, so it counts but never owns.
+    const claimant =
+      registration.inventory_declared === false
+        ? `${registration.package} (undeclared)`
+        : registration.package;
+    exact.set(command, [...(exact.get(command) ?? []), claimant]);
   }
   return exact;
 }

@@ -52,6 +52,7 @@ export {
   createEmptyExtensionRegistrationRegistry,
   discoverExtensions,
   resolveRegistrableExtensionCommands,
+  collectRegistrableExtensionCommands,
   getActiveCommandResult,
   getActiveExtensionRegistrations,
   loadExtensions,

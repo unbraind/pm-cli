@@ -455,17 +455,32 @@ export function verifyMcpGrammar(
 }
 
 /** Read one registration per package that registered an extension command, the winner and every displaced registrant. */
-function readPackageCommandRegistrations(entry) {
-  if (Object(entry) !== entry || typeof entry.command !== "string") return [];
-  const displaced = Array.isArray(entry.displaced_sources)
-    ? entry.displaced_sources
-    : [];
-  return [entry.source, ...displaced].flatMap((source) =>
-    typeof source?.name === "string"
-      ? [{ command: entry.command, package: source.name }]
-      : [],
+/** Name every source in a contracts source list that carries a string name. */
+function namedSources(sources) {
+  return (Array.isArray(sources) ? sources : []).flatMap((source) =>
+    typeof source?.name === "string" ? [source.name] : [],
   );
 }
+
+/** Every package that registered a command, displaced registrants included. */
+function readPackageCommandRegistrations(entry) {
+  if (Object(entry) !== entry || typeof entry.command !== "string") return [];
+  const inventory_declared = entry.inventory_declared !== false;
+  const displaced = Array.isArray(entry.displaced_sources) ? entry.displaced_sources : [];
+  return namedSources([entry.source, ...displaced]).map(
+    (name) => ({ command: entry.command, package: name, inventory_declared }),
+  );
+}
+
+/** Every package that overrides a command: a claimant the loader counts as a collision. */
+function readCommandOverrideClaimants(entry) {
+  if (Object(entry) !== entry || typeof entry.command !== "string") return [];
+  return namedSources(entry.override_sources).map((name) => ({
+    command: entry.command,
+    package: name,
+  }));
+}
+
 
 const raw = execFileSync(
   process.execPath,
@@ -490,11 +505,19 @@ const contracts = JSON.parse(raw);
 // pm-j5za12: a subcommand that a managed package adds under a root it already
 // owns is judged by the package's own contract, not by a hand-listed census row.
 // A collision lists every registrant, so the winner never counts as the sole one.
-const packageCommandRegistrations = Array.isArray(contracts.extension_commands)
-  ? contracts.extension_commands.flatMap(readPackageCommandRegistrations)
+const extensionCommandEntries = Array.isArray(contracts.extension_commands)
+  ? contracts.extension_commands
   : [];
+const packageCommandRegistrations = extensionCommandEntries.flatMap(
+  readPackageCommandRegistrations,
+);
+// Overrides count as claimants for derivation only; observation follows registrations.
+const packageCommandClaimants = [
+  ...packageCommandRegistrations,
+  ...extensionCommandEntries.flatMap(readCommandOverrideClaimants),
+];
 const derivedPackageDestinations = derivePackageOwnedCommandDestinations(
-  packageCommandRegistrations,
+  packageCommandClaimants,
 );
 const packageOwnedCommandSet = new Set(
   [...PM_COMMAND_DESTINATION_CONTRACTS, ...derivedPackageDestinations]

@@ -637,8 +637,22 @@ async function scanExtensionDirectory(
 export async function resolveRegistrableExtensionCommands(
   options: DiscoverExtensionsOptions,
 ): Promise<string[]> {
-  const discovery = await discoverExtensions(options);
-  const policy = normalizeExtensionPolicy(options.settings);
+  return collectRegistrableExtensionCommands(
+    await discoverExtensions(options),
+    options.settings,
+  );
+}
+
+/**
+ * The paths `resolveRegistrableExtensionCommands` returns, read from a
+ * discovery (or load) result the caller already holds, so `pm contracts` can
+ * judge invocation activation with the loader's own rule (pm-j5za12).
+ */
+export function collectRegistrableExtensionCommands(
+  discovery: Pick<ExtensionDiscoveryResult, "effective">,
+  settings: DiscoverExtensionsOptions["settings"],
+): string[] {
+  const policy = normalizeExtensionPolicy(settings);
   return [
     ...new Set(
       discovery.effective.flatMap((extension) => {

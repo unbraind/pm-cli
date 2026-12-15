@@ -6534,6 +6534,12 @@
         {
           "classification": "advanced_export",
           "kind": "function",
+          "name": "collectRegistrableExtensionCommands",
+          "signature": "(discovery: Pick<ExtensionDiscoveryResult, \"effective\">, settings: DiscoverExtensionsOptions[\"settings\"]) => string[] | calls: (discovery: Pick<ExtensionDiscoveryResult, \"effective\">, settings: DiscoverExtensionsOptions[\"settings\"]) => string[]"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
           "name": "collectRuntimeCreateFieldValues",
           "signature": "(options: Record<string, unknown>, fieldRegistry: RuntimeFieldRegistry, itemTypeName: string | undefined) => { values: Record<string, unknown>; missing_required_flags: string[]; } | calls: (options: Record<string, unknown>, fieldRegistry: RuntimeFieldRegistry, itemTypeName: string | undefined) => { values: Record<string, unknown>; missing_required_flags: string[]; }"
         },
@@ -17047,7 +17053,7 @@
           "classification": "contract_data",
           "kind": "interface",
           "name": "PmPackageCommandRegistration",
-          "signature": "export interface PmPackageCommandRegistration { command: string; package: string; }"
+          "signature": "export interface PmPackageCommandRegistration { command: string; package: string; inventory_declared?: boolean; }"
         },
         {
           "classification": "supported",
@@ -28639,7 +28645,7 @@
           "classification": "contract_data",
           "kind": "interface",
           "name": "PmPackageCommandRegistration",
-          "signature": "export interface PmPackageCommandRegistration { command: string; package: string; }"
+          "signature": "export interface PmPackageCommandRegistration { command: string; package: string; inventory_declared?: boolean; }"
         },
         {
           "classification": "contract_data",
@@ -42507,7 +42513,7 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1383,
+      "checked_functions": 1384,
       "checked_values": 414,
       "exempt_test_seams": 15,
       "referenced_types": 1079

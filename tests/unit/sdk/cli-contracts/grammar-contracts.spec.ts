@@ -114,6 +114,22 @@ describe("CLI noun-verb grammar contracts", () => {
         ({ command }) => command,
       ),
     ).toEqual(["changelog digest"]);
+    // A registration its package's inventory does not declare counts as a
+    // claimant but never owns, as a candidate or as an anchor.
+    const generate = changelog("changelog generate");
+    const digest = changelog("changelog digest");
+    for (const input of [
+      [generate, { ...digest, inventory_declared: false }],
+      [{ ...generate, inventory_declared: false }, digest],
+      [generate, digest, { ...digest, inventory_declared: false }],
+    ]) {
+      expect(derivePackageOwnedCommandDestinations(input)).toEqual([]);
+    }
+    expect(
+      derivePackageOwnedCommandDestinations([generate, { ...digest, inventory_declared: true }]).map(
+        ({ command }) => command,
+      ),
+    ).toEqual(["changelog digest"]);
     // The anchor must be live and served only by the registrant: not absent,
     // not served by another package, and not registered twice.
     for (const anchors of [

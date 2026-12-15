@@ -337,44 +337,64 @@ describe("command grammar gate", () => {
     process.exitCode = initialExitCode;
     vi.resetModules();
 
-    // A collision the winner hides from source still counts every registrant:
-    // the real contracts producer publishes the displaced registrant.
-    const produced = _testOnlyContractsCommand.collectExtensionCommandContracts({
-      handlers: new Set(["changelog digest"]),
-      disabledReason: null,
-      policyState: { mode: "warn", trust_mode: "warn", default_sandbox_profile: "restricted" },
-      commandDefinitions: ["pm-other", "pm-changelog"].map((name) => ({
-        command: "changelog digest",
-        action: "changelog-digest",
-        arguments: [],
-        flags: [],
-        examples: [],
-        failure_hints: [],
-        layer: "project",
-        name,
-      })),
-      flagRegistrations: [],
-    } as never);
-    expect(produced).toEqual([
+    // The real contracts producer publishes the loader's ownership facts, and
+    // each of them keeps the gate from deriving the command.
+    const produce = (names: string[], extras: Record<string, unknown> = {}) =>
+      _testOnlyContractsCommand.collectExtensionCommandContracts({
+        handlers: new Set(["changelog digest"]),
+        disabledReason: null,
+        policyState: { mode: "warn", trust_mode: "warn", default_sandbox_profile: "restricted" },
+        commandDefinitions: names.map((name) => ({
+          command: "changelog digest",
+          action: "changelog-digest",
+          arguments: [],
+          flags: [],
+          examples: [],
+          failure_hints: [],
+          layer: "project",
+          name,
+        })),
+        flagRegistrations: [],
+        ...extras,
+      } as never);
+    // A collision the winner hides from source still counts every registrant.
+    const displaced = produce(["pm-other", "pm-changelog"]);
+    expect(displaced).toEqual([
       expect.objectContaining({
         source: { layer: "project", name: "pm-changelog" },
         displaced_sources: [{ layer: "project", name: "pm-other" }],
       }),
     ]);
-    const collided = await runGrammarGate(summaries, {
-      argumentOverrides,
-      runtimeCommands,
-      extensionCommands: [
-        ...changelogRegistrations,
-        ...produced,
-        { command: "changelog other", source: null, displaced_sources: [null] },
-      ],
+    // An override on a path with a handler is a loader collision too.
+    const overridden = produce(["pm-changelog"], {
+      commandOverrides: [{ command: "changelog digest", layer: "project", name: "pm-other" }],
+      inventoryDeclaredCommands: new Set(["changelog digest"]),
     });
-    expect(collided.exitCode).toBe(1);
-    expect(collided.report.findings).toContainEqual(
-      expect.objectContaining({ code: "missing_destination", spelling: "changelog digest" }),
-    );
-    expect(collided.report.derived_package_destinations).toEqual([]);
+    expect(overridden).toEqual([
+      expect.objectContaining({ override_sources: [{ layer: "project", name: "pm-other" }] }),
+    ]);
+    expect(overridden[0]).not.toHaveProperty("inventory_declared");
+    // A path no contribution inventory declares never establishes ownership.
+    const uninventoried = produce(["pm-changelog"], { inventoryDeclaredCommands: new Set(["changelog generate"]) });
+    expect(uninventoried).toEqual([expect.objectContaining({ inventory_declared: false })]);
+    expect(uninventoried[0]).not.toHaveProperty("override_sources");
+    for (const produced of [displaced, overridden, uninventoried]) {
+      vi.resetModules();
+      const collided = await runGrammarGate(summaries, {
+        argumentOverrides,
+        runtimeCommands,
+        extensionCommands: [
+          ...changelogRegistrations,
+          ...produced,
+          { command: "changelog other", source: null, displaced_sources: [null], override_sources: [null] },
+        ],
+      });
+      expect(collided.exitCode).toBe(1);
+      expect(collided.report.findings).toContainEqual(
+        expect.objectContaining({ code: "missing_destination", spelling: "changelog digest" }),
+      );
+      expect(collided.report.derived_package_destinations).toEqual([]);
+    }
   });
 
   it("observes a colliding registered parent even when its derived child passes", async () => {
