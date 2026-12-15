@@ -1,0 +1,35 @@
+id: pm-gh1865
+title: "GH-1865: on Windows a stored-item refusal names an entry by the platform's basename, so a backslash in a scanned file name splits it and the refusal text differs from Linux"
+description: "The scheduled nightly on 4355d2cb6 failed windows-latest Node 24 shard 2/4 (run 49386077641) in tests/unit/sdk/schema/stored-item-refusals.spec.ts, a case added by PR #1848 for GH-1846. refuseUnreadableStoredItems named each stranded entry with path.basename, but the item source scan names a source as folder/file from one directory entry. On Windows path.basename reads a backslash as a separator, so tasks/ref:\\v1:a.toon named the entry v1:a instead of ref:\\v1:a, and the sentences then kept the key the Linux wording drops. Both readings keep the URL-rule fixed point the test guards, but the refusal text differed by platform."
+type: Issue
+status: closed
+priority: 1
+tags[5]: "gh:1865",nightly,portability,tests,windows
+created_at: "2026-12-15T04:49:30.126Z"
+updated_at: "2026-12-15T04:49:51.128Z"
+closed_at: "2026-12-15T04:49:40.728Z"
+completed_at: "2026-12-15T04:49:40.728Z"
+author: "harness:claude-code"
+estimated_minutes: 45
+acceptance_criteria: "refuseUnreadableStoredItems names an entry from the scan's POSIX path on every platform; a spec that mocks node:path with Windows rules fails on the old basename call and passes on the fix; the stored-item refusal specs run in the native Windows regression cohort of every pull request, pinned by the CI workflow contract; the next scheduled nightly passes windows-latest shard 2/4"
+parent: pm-u9d0
+risk: low
+confidence: high
+resolution: "refuseUnreadableStoredItems names an entry with path.posix, since the item source scan names each source folder/file from one directory entry: a backslash belongs to the file name, and the refusal reads the same on Windows as on Linux. A spec that mocks node:path with Windows rules pins it, and both stored-item refusal specs now run in the native Windows regression cohort of every pull request, pinned by the CI workflow contract."
+expected_result: A stored-item refusal reads the same on Windows as on Linux.
+actual_result: The Windows-rules spec and the existing stored-item refusal spec pass locally; the native Windows cohort runs both on the pull request.
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-2zjs0g,related,"2026-12-15T04:49:30.126Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1842,related,"2026-12-15T04:49:30.126Z","harness:claude-code","cli:create:dep",detected
+files[1]{path,scope,note}:
+  tests/unit/sdk/schema/stored-item-refusals-win32-path.spec.ts,project,Windows path rules for stored-item refusals
+close_reason: Stored-item refusals read the scan's POSIX names on every platform
+escape_class: nightly_regression
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-gh1865
+  gate_id: windows-regression-cohorts
+  negative_control: "The scheduled nightly run 49386077641 on 4355d2cb6 failed stored-item-refusals.spec.ts on windows-latest shard 2/4 (received v1:a must still be read once b@h is registered as defined). Locally, stored-item-refusals-win32-path.spec.ts, which mocks node:path with Windows rules, fails on the old path.basename call with that same text and passes on the fix; the CI workflow contract fails when the native cohort drops the two specs."
+  local_checks[2]: npx vitest run tests/unit/sdk/schema/stored-item-refusals.spec.ts tests/unit/sdk/schema/stored-item-refusals-win32-path.spec.ts,npx vitest run tests/integration/ci-workflow-contract.spec.ts
+  hosted_checks[2]: "Windows regression cohort (native 1/1, Node 24)","Nightly (windows-latest, Node 24, shard 2/4)"
+body: ""
