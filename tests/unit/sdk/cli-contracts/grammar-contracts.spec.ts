@@ -136,12 +136,30 @@ describe("CLI noun-verb grammar contracts", () => {
         owner: "package:pm-facets",
       },
     ];
+    // The anchor is live, so only the core-root rule refuses the candidate.
     expect(
       derivePackageOwnedCommandDestinations(
-        [{ command: "search digest", package: "pm-facets" }],
+        [
+          { command: "search facet", package: "pm-facets" },
+          { command: "search digest", package: "pm-facets" },
+        ],
         facetCensus,
       ),
     ).toEqual([]);
+    // A supplied census compares case-insensitively too: a mixed-case row
+    // still declares the path, blocks its root, or anchors its owner.
+    const pair = [changelog("changelog generate"), changelog("changelog digest")];
+    const recased = (rows: typeof PM_COMMAND_DESTINATION_CONTRACTS) =>
+      rows.map((row) => (row.command === "changelog generate" ? { ...row, command: "Changelog Generate" } : row));
+    expect(derivePackageOwnedCommandDestinations(pair, recased(PM_COMMAND_DESTINATION_CONTRACTS)).map(
+      ({ command }) => command,
+    )).toEqual(["changelog digest"]);
+    for (const extra of [
+      { command: "Changelog Digest", noun: "package" as const, target: "package", disposition: "package_owned" as const, owner: "package:pm-other" },
+      { command: "Changelog audit", noun: "package" as const, target: "package", disposition: "keep_as_is" as const, owner: "pm-core" },
+    ]) {
+      expect(derivePackageOwnedCommandDestinations(pair, [...PM_COMMAND_DESTINATION_CONTRACTS, extra])).toEqual([]);
+    }
   });
 
   it("maps every checked-in command exactly once and keeps alias targets live", () => {

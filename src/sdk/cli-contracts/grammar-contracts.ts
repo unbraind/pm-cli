@@ -1397,15 +1397,20 @@ export function derivePackageOwnedCommandDestinations(
 ): PmCommandDestinationContract[] {
   const exact = groupExactRegistrations(registrations);
   const implicit = groupImplicitRegistrants(exact);
+  // A supplied census compares under the same path identity as registrations.
+  const census = destinations.map((row) => ({
+    ...row,
+    command: normalizePositionalCommandPath(row.command),
+  }));
   const rootOf = (command: string): string => command.split(" ")[0]!;
   const servedOnlyBy = (command: string, name: string): boolean => {
     const registered = exact.get(command) ?? [];
     return registered.length === 1 && registered[0] === name;
   };
-  const declared = new Set(destinations.map(({ command }) => command));
+  const declared = new Set(census.map(({ command }) => command));
   const coreRoots = new Set<string>([
     ...PM_CLI_GRAMMAR_NOUNS,
-    ...destinations
+    ...census
       .filter(({ disposition }) => disposition !== "package_owned")
       .map(({ command }) => rootOf(command)),
   ]);
@@ -1422,7 +1427,7 @@ export function derivePackageOwnedCommandDestinations(
     }
     const registrant = [...packages][0]!;
     const owner = `package:${registrant}`;
-    const anchor = destinations.find(
+    const anchor = census.find(
       (row) =>
         row.disposition === "package_owned" &&
         row.owner === owner &&

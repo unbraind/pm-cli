@@ -19,7 +19,7 @@ import {
 import { distributionManifestPaths } from "./version-manifests.mjs";
 import { isReleaseRelevantPath } from "./release-relevance.mjs";
 import { createReleaseProvenance, parseReleaseProvenance } from "./release-tag-provenance.mjs";
-import { recordDefaultBranchAdvanced } from "./release-failure-record.mjs";
+import { recordDefaultBranchAdvanced, recordGateFailure } from "./release-failure-record.mjs";
 import { registerTempCleanup } from "../temp-lifecycle.mjs";
 
 const releasePushToken = process.env.RELEASE_PUSH_TOKEN?.trim() ?? "";
@@ -429,16 +429,48 @@ function readChangelogPreviewReceipt(stdout) {
   }
 }
 
+/** Stage the Auto Release blocker names when pm-changelog refuses the cut's preview. */
+const CHANGELOG_PREVIEW_STAGE = "changelog-preview";
+
+/** A trimmed string field of a parsed receipt, or "" when the receipt lacks it. */
+function receiptText(receipt, key) {
+  const value = receipt?.[key];
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/**
+ * Record a refused preview for the Auto Release blocker (RELEASE_FAILURE_RECORD).
+ * The receipt's code is the blocking identifier and its message the reason, so
+ * the blocker's one-line cause names the omitted item and its pinned release.
+ */
+function recordChangelogPreviewRefusal(result, receipt) {
+  const code = receiptText(receipt, "code");
+  const message = receiptText(receipt, "message");
+  const verdict = {
+    [CHANGELOG_PREVIEW_STAGE]: {
+      ok: false,
+      code,
+      blocking_short_ids: [code],
+      blocking_reasons: [{ short_id: code, reason: message }],
+    },
+  };
+  recordGateFailure({
+    gate: CHANGELOG_PREVIEW_STAGE,
+    status: result.status,
+    stdout: code === "" ? result.stdout : JSON.stringify(verdict),
+    stderr: result.stderr,
+  });
+}
+
 /**
  * Describe a refused preview from pm-changelog's JSON receipt, which it prints
  * on stdout (stderr is empty for a `closed_item_omitted` refusal), so the cut's
  * failure names the omitted item and its pinned release.
  */
-function describeChangelogPreviewRefusal(result) {
-  const receipt = readChangelogPreviewReceipt(result.stdout);
+function describeChangelogPreviewRefusal(result, receipt) {
   const detail = [
-    typeof receipt?.code === "string" ? `code: ${receipt.code}` : "",
-    typeof receipt?.message === "string" ? receipt.message : "",
+    receiptText(receipt, "code") === "" ? "" : `code: ${receiptText(receipt, "code")}`,
+    receiptText(receipt, "message"),
     result.stderr.trim(),
   ]
     .filter((line) => line.length > 0)
@@ -475,7 +507,9 @@ function renderChangelogPreview(changelogPath, targetVersion, globalRoot) {
     "--fail-on-omitted",
   ], { capture: true, allowFailure: true, maxBuffer: CHANGELOG_PREVIEW_MAX_BUFFER, env: { PM_GLOBAL_PATH: globalRoot } });
   if (result.status !== 0) {
-    fail(describeChangelogPreviewRefusal(result), result.status);
+    const receipt = readChangelogPreviewReceipt(result.stdout);
+    recordChangelogPreviewRefusal(result, receipt);
+    fail(describeChangelogPreviewRefusal(result, receipt), result.status);
   }
   return result;
 }

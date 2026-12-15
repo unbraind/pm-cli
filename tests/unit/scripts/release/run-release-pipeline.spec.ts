@@ -4,6 +4,7 @@ import path from "node:path";
 import * as fs from "node:fs";
 import type * as ReleaseUtils from "../../../../scripts/release/utils.mjs";
 import { createReleaseProvenance } from "../../../../scripts/release/release-tag-provenance.mjs";
+import { renderFailureOutputs } from "../../../../scripts/release/release-failure-record.mjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createScriptHarness } from "../../../helpers/scriptModule";
 
@@ -1067,9 +1068,26 @@ describe("run-release-pipeline", () => {
         [{ status: 2, stdout: "not json", stderr: " boom \n" }, "FAIL:2:pm-changelog refused the release changelog preview (exit 2):\nboom"],
         [{ status: 3, stdout: JSON.stringify({ code: 7, message: null }), stderr: "" }, "FAIL:3:pm-changelog refused the release changelog preview (exit 3)."],
       ] as const) {
-        const refused = await runCut("", { refusal });
-        expect(String(refused.thrown)).toBe(`Error: ${expected}`);
-        expect(fs.readFileSync(changelogPath, "utf8")).toBe(committed);
+        const recordRoot = fs.mkdtempSync(path.join(os.tmpdir(), "pm-preview-refusal-"));
+        const record = path.join(recordRoot, "record.json");
+        process.env.RELEASE_FAILURE_RECORD = record;
+        try {
+          const refused = await runCut("", { refusal });
+          expect(String(refused.thrown)).toBe(`Error: ${expected}`);
+          expect(fs.readFileSync(changelogPath, "utf8")).toBe(committed);
+          // The Auto Release blocker names the stage and, for a receipt, its code and message.
+          const outputs = renderFailureOutputs(record);
+          expect(outputs).toContain("failure_stage=changelog-preview\n");
+          expect(outputs).toContain(`failure_cause=Gate changelog-preview failed with status ${refusal.status}.`);
+          if (refusal.status === 1) {
+            expect(outputs).toContain(`Blocking: closed_item_omitted (${omission.slice(0, 200)}`);
+          } else {
+            expect(outputs).not.toContain("Blocking:");
+          }
+        } finally {
+          delete process.env.RELEASE_FAILURE_RECORD;
+          fs.rmSync(recordRoot, { recursive: true, force: true });
+        }
       }
 
       const rendered = "# Changelog\n\n## 2026.6.15 - 2026-06-15\n\n- thing\n";
