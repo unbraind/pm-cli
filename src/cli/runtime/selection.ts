@@ -367,11 +367,14 @@ type BootstrapTraceEntry = { from: unknown; to: unknown; reason: string };
  * The typo and its correction as a history-redact refusal's message names
  * them, or undefined for any other command. Bootstrap reports no source
  * position, so the message cannot tell a typo from a matcher value holding the
- * same text: it shows flag names only, every inline value redacted, and names
- * neither when either name occurs inside any text the normalized invocation's
- * redaction hides. That withholds guidance main gives when a matcher happens
- * to hold the flag's name, rather than ever show part of a matcher (Codex and
- * Greptile reviews on PR #1862; source positions are pm-y0kn93).
+ * same text: it shows flag names only, every inline value redacted, and
+ * withholds a name that occurs, trimmed, inside any text the normalized
+ * invocation's redaction hides. That hidden text is normalized, so a hidden
+ * correction may be the typo itself: the typo is withheld with it. This
+ * withholds guidance main gives when a matcher happens to hold a flag's name,
+ * rather than ever show part of a matcher, and keeps the correction, and so
+ * the refusal's surface, whenever it is not hidden (Codex and Greptile reviews
+ * on PR #1862; source positions are pm-y0kn93).
  */
 function historyRedactTypoDisplay(normalizedArgv: readonly string[], typoToken: string, correctedTokens: readonly string[]): { source: string; normalized: string } | undefined {
   if (!isHistoryRedactInvocation(normalizedArgv)) return undefined;
@@ -380,13 +383,19 @@ function historyRedactTypoDisplay(normalizedArgv: readonly string[], typoToken: 
     if (safe[index] === token) return [];
     return safe[index] === "[redacted]" ? [token] : [token.slice(token.indexOf("=") + 1)];
   });
-  const names = [typoToken, ...correctedTokens.filter((token) => token.startsWith("--"))].map(flagOf).filter((name) => name.length > 0);
-  if (hidden.some((text) => names.some((name) => text.includes(name)))) return { source: "[redacted]", normalized: "[redacted]" };
+  const isHidden = (token: string): boolean => {
+    const name = flagOf(token).trim();
+    return name.length > 0 && hidden.some((text) => text.includes(name));
+  };
   const masked = (token: string): string => {
     if (!token.startsWith("--")) return "[redacted]";
     return token.includes("=") ? `${flagOf(token)}=[redacted]` : token;
   };
-  return { source: masked(typoToken), normalized: correctedTokens.length > 0 ? correctedTokens.map(masked).join(" ") : "the canonical flag" };
+  const correctionHidden = correctedTokens.some((token) => token.startsWith("--") && isHidden(token));
+  return {
+    source: correctionHidden || isHidden(typoToken) ? "[redacted]" : masked(typoToken),
+    normalized: correctionHidden ? "[redacted]" : correctedTokens.length > 0 ? correctedTokens.map(masked).join(" ") : "the canonical flag",
+  };
 }
 
 /**

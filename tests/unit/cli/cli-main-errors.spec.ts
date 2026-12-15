@@ -3937,6 +3937,12 @@ export default {
     expect(refusal(["history-redact", "pm-example", "--dry-rn", "--help", "--json"]).message).toContain("option --dry-rn to --dry-run");
     expect(refusal(["history", "redact", "pm-example", "--literal", "word", "--mesage=apple", "--json"]).message)
       .toContain("option --mesage=[redacted] to --message=[redacted]");
+    // A matcher holding only the typed spelling, trailing space trimmed, withholds the typo but keeps the correction,
+    // so the refusal's surface stays the corrected flag, as on main.
+    expect(refusal(["history", "redact", "pm-example", "--literal=--mesage", "--mesage=done", "--json"]).message)
+      .toContain("option [redacted] to --message=[redacted]");
+    expect(refusal(["history", "redact", "pm-example", "--literal=--replacment", "--replacment =done", "--json"]).message)
+      .toContain("option [redacted] to --replacement=[redacted]");
     // The message never shows a typo's value, even one that repeats a matcher.
     const repeatedValue = refusal(["history", "redact", "pm-example", "--literal", "secret-value-canary", "--mesage=secret-value-canary", "--json"]);
     expect(repeatedValue.message).toContain("option --mesage=[redacted] to --message=[redacted]");
