@@ -15,7 +15,7 @@ function seeded(seed: number): () => number {
 }
 
 // Flag spellings bootstrap corrects, keeps or binds, and the terminator; values are added as unique canaries.
-const FLAGS = ["--literal", "--literl", "--lit_eral", "--replacement", "--replacment", "--regex", "--regx", "--dry-run", "--dry-rn", "--json", "--reason", "--reasn", "--message", "--mesage", "--help", "--"];
+const FLAGS = ["--literal", "--literl", "--lit_eral", "--replacement", "--replacment", "--regex", "--regx", "--dry-run", "--dry-rn", "--json", "--reason", "--reasn", "--message", "--mesage", "--mess_age", "--pm-path", "--id", "--help", "--"];
 const KEYS = ["literal", "literl", "replacement", "replacment", "regex", "message", "reason"];
 
 /** One random history-redact invocation: a command spelling, the item id, and flags, keys and unique values. */
@@ -28,8 +28,9 @@ function randomInvocation(random: () => number, round: number): string[] {
   const tokens = Array.from({ length: 1 + Math.floor(random() * 8) }, () => {
     const shape = random();
     if (shape < 0.45) return pick(FLAGS);
-    if (shape < 0.6) return `${pick(FLAGS.filter((flag) => flag !== "--"))}=${value()}`;
-    return shape < 0.75 ? `${pick(KEYS)}=${value()}` : value();
+    if (shape < 0.55) return `${pick(FLAGS.filter((flag) => flag !== "--"))}=${value()}`;
+    if (shape < 0.6) return `--id=${pick(FLAGS.filter((flag) => flag !== "--"))}=${value()}`;
+    return shape < 0.75 ? `${pick(KEYS)}${pick(["=", ":"])}${value()}` : value();
   });
   return random() < 0.5 ? [...head, ...item, ...tokens] : [...head, ...tokens.slice(0, 2), ...item, ...tokens.slice(2)];
 }
@@ -52,7 +53,8 @@ function typoRefusal(rawArgv: string[]): { invocation: ReturnType<typeof normali
     _testOnly.enforceExplicitRetryForFlagTypos(invocation, rawArgv);
   } catch (error) {
     const recovery = (error as { context?: { recovery?: { attempted_command?: string } } }).context?.recovery;
-    return recovery?.attempted_command === undefined ? undefined : { invocation, text: JSON.stringify(error) };
+    // The message is not enumerable, so it is added to the serialized context: the CLI prints it as title and detail.
+    return recovery?.attempted_command === undefined ? undefined : { invocation, text: `${(error as Error).message}\u0000${JSON.stringify(error)}` };
   }
   return undefined;
 }

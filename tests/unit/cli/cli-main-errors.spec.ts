@@ -3962,6 +3962,28 @@ export default {
       .toEqual({ attempted: "pm get pm-example --deph --help --depth brief --json", fields: ["--deph", "--help", "--depth", "--json"] });
     expect(typedAttempt(["history", "attest", "pm-example", "--verify", "--ouput", "--output", "done", "--json"]))
       .toEqual({ attempted: "pm history attest pm-example --verify --ouput --output done --json", fields: ["--verify", "--ouput", "--output", "--json"] });
+    // Codex and Greptile reviews on PR #1862: a colon bare key, a hidden token typed under an alias after an --id
+    // move, an option inside an attached --id value, a path value spelled like the typo, and a typo that is itself a
+    // hidden value are all withheld, in the message too.
+    const refusalText = (rawArgv: string[]): string => {
+      try {
+        enforceTypo(normalizeBootstrapInvocation([...rawArgv]), rawArgv);
+      } catch (error) {
+        return `${(error as Error).message}\u0000${JSON.stringify(error)}`;
+      }
+      throw new Error("expected a typo refusal");
+    };
+    for (const rawArgv of [
+      ["history", "redact", "pm-example", "literal:apple-value-canary", "--replacment", "done"],
+      ["history-redact", "--literl", "--id", "pm-example", "--mess_age=apple-value-canary", "--replacement", "done", "--json"],
+      ["history", "redact", "--id=--literl=apple-value-canary", "--replacement", "done", "--json"],
+      ["history", "redact", "pm-example", "--literl", "apple", "--pm-path", "--literl", "--replacment", "done-value-canary", "--json"],
+      ["--json", "history", "redact", "--lit_eral", "--dry-rn=apple-value-canary", "pm-example"],
+    ]) {
+      expect(refusalText(rawArgv), rawArgv.join(" ")).not.toMatch(/value-canary/u);
+    }
+    expect(typedAttempt(["history", "redact", "pm-example", "literal:apple-value-canary", "--replacment", "done"]).attempted)
+      .toBe('pm history redact pm-example "literal:[redacted]" --replacment "[redacted]"');
     // A spelling bootstrap rewrote to a redacted option that is not a long flag (an attached short alias) may hold
     // the value in its name, so it is redacted whole.
     let attachedError: unknown;

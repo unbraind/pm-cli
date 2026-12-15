@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: agent-ux,"area:recovery","gh:1855",refusal-contract
 created_at: "2026-12-13T02:05:08.448Z"
-updated_at: "2026-12-14T23:53:43.774Z"
+updated_at: "2026-12-15T00:55:20.007Z"
 closed_at: "2026-12-14T13:22:55.290Z"
 completed_at: "2026-12-14T13:22:55.290Z"
 author: "harness:claude-code"
@@ -24,6 +24,8 @@ component: cli/recovery
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-stq61b,related,"2026-12-13T02:05:08.448Z","harness:claude-code","cli:create:dep",detected
   pm-y0zxck,related,"2026-12-14T14:30:05.231Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-15T00:55:20.007Z","harness:claude-code","Redaction invariant for a flag-typo refusal, settled over the PR #1862 review rounds: in each field (attempted_command, provided_fields, the message, examples, normalized_args, suggested_retry), a string that the CLI redaction of the normalized invocation hides is never shown more often than that redaction shows it. The typed attempt is the typed argv, redacted where the redactor would redact it as typed or with the flag corrections applied before the terminator, then bound by that rule, counting each hidden token together with the typed spellings bootstrap rewrote into it. Bootstrap moves and reshapes tokens (an item id given with --id, a bare key:value, a list merge), so matching typed tokens to normalized ones by text and position never converged under review; the count bound is what holds. The seeded property in tests/unit/cli/flag-typo-typed-attempt.spec.ts uses that redaction as its oracle."
 files[1]{path,scope,note}:
   tests/unit/cli/flag-typo-typed-attempt.spec.ts,project,"Seeded property: no value the normalized invocation redaction hides appears anywhere in a flag-typo refusal (Codex reviews on PR #1862)"
 close_reason: "Fixed: a flag-typo refusal records the flag as typed and corrects only the retry"
