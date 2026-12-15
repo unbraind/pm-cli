@@ -455,6 +455,19 @@ export function verifyMcpGrammar(
 }
 
 /** Read one registration per package that registered an extension command, the winner and every displaced registrant. */
+/**
+ * Whether the CLI's own structured help resolves exactly this path. A
+ * registration the CLI refused (for example beneath a reserved alias leaf)
+ * resolves to a parent, and an unreadable path resolves to nothing.
+ */
+function helpResolvesExactly(command) {
+  try {
+    return readLiveCliHelp(command.split(" ")).resolved_path === command;
+  } catch {
+    return false;
+  }
+}
+
 /** Name every source in a contracts source list that carries a string name. */
 function namedSources(sources) {
   return (Array.isArray(sources) ? sources : []).flatMap((source) =>
@@ -562,11 +575,12 @@ const liveCliSurface = collectLiveCliCommandSurface(
   registeredCommandSeeds,
 );
 const commands = liveCliSurface.commands;
-// Only derived rows for live paths join the census; an implicit group the
-// collector does not observe is neither judged nor reported as inactive.
+// Only derived rows for live paths join the census, and only when the CLI's
+// own help resolves the exact path: a refused registration resolves to a
+// parent, stays observed, and fails as missing_destination.
 const activeCommandSet = new Set(commands);
 const liveDerivedPackageDestinations = derivedPackageDestinations.filter(
-  ({ command }) => activeCommandSet.has(command),
+  ({ command }) => activeCommandSet.has(command) && helpResolvesExactly(command),
 );
 const derivedPackageCommandSet = new Set(
   liveDerivedPackageDestinations.map(({ command }) => command),

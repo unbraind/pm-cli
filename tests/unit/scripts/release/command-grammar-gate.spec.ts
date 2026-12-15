@@ -33,6 +33,7 @@ async function runGrammarGate(
     argumentOverrides?: Readonly<Record<string, readonly unknown[]>>;
     extensionCommands?: unknown;
     helpFailures?: readonly string[];
+    resolvedPaths?: Readonly<Record<string, string>>;
     rootHelpRows?: readonly unknown[];
     positionalSignatures?: unknown;
     runtimeCommands?: readonly string[];
@@ -100,6 +101,11 @@ async function runGrammarGate(
   const extensionContracts = Object.hasOwn(options, "extensionCommands")
     ? { extension_commands: options.extensionCommands }
     : {};
+  // Like the CLI, help for a refused registration resolves to a parent's help.
+  const resolveHelpPath = (args: string[]): string => {
+    const requested = args.slice(args.indexOf("help") + 1, args.indexOf("--output-budget")).join(" ");
+    return options.resolvedPaths?.[requested] ?? requested;
+  };
   const execFileSync = vi.fn((_executable: string, args: string[]) => {
     if (args[1] === "list") {
       return JSON.stringify(ownerSnapshot);
@@ -115,10 +121,7 @@ async function runGrammarGate(
         },
       });
     }
-    const helpIndex = args.indexOf("help");
-    const budgetIndex = args.indexOf("--output-budget");
-    const parentPath = args.slice(helpIndex + 1, budgetIndex);
-    const parent = parentPath.join(" ");
+    const parent = resolveHelpPath(args);
     const helpCommands = args.includes("--no-extensions")
       ? coreRuntimeCommands
       : runtimeCommands;
@@ -156,6 +159,7 @@ async function runGrammarGate(
       ({ command }) => command === parent,
     );
     return JSON.stringify({
+      resolved_path: parent,
       arguments:
         options.argumentOverrides?.[parent] ??
         contract?.slots.map(({ name, required, variadic }) => ({
@@ -406,6 +410,53 @@ describe("command grammar gate", () => {
       );
       expect(collided.report.derived_package_destinations).toEqual([]);
     }
+  });
+
+  it("refuses to derive a registration the CLI's help resolves to a parent", async () => {
+    const changelogRegistrations = PM_COMMAND_DESTINATION_CONTRACTS.filter(
+      ({ owner }) => owner === "package:pm-changelog",
+    ).map(({ command }) => ({
+      command,
+      source: { layer: "project", name: "pm-changelog" },
+    }));
+    // The CLI refused the registration (for example beneath a reserved alias
+    // leaf), so structured help for the path resolves to its parent.
+    const result = await runGrammarGate(
+      [...liveCommandSummaries, { command: "changelog digest", positionals: [] }],
+      {
+        runtimeCommands: PM_COMMAND_DESTINATION_CONTRACTS.map(({ command }) => command),
+        resolvedPaths: { "changelog digest": "changelog" },
+        extensionCommands: [
+          ...changelogRegistrations,
+          { command: "changelog digest", source: { layer: "project", name: "pm-changelog" } },
+        ],
+      },
+    );
+    // Fails closed: nothing derives, and the parent's rows read under the
+    // refused path have no destination either.
+    expect(result.exitCode).toBe(1);
+    expect(result.report.derived_package_destinations).toEqual([]);
+    expect(result.report.findings).toContainEqual(
+      expect.objectContaining({ code: "missing_destination", spelling: "changelog digest generate" }),
+    );
+    // Help that cannot be read for the path never confirms a derivation either.
+    vi.resetModules();
+    const unreadable = await runGrammarGate(
+      [...liveCommandSummaries, { command: "changelog digest", positionals: [] }],
+      {
+        runtimeCommands: [
+          ...PM_COMMAND_DESTINATION_CONTRACTS.map(({ command }) => command),
+          "changelog digest",
+        ],
+        helpFailures: ["changelog digest"],
+        extensionCommands: [
+          ...changelogRegistrations,
+          { command: "changelog digest", source: { layer: "project", name: "pm-changelog" } },
+        ],
+      },
+    );
+    expect(unreadable.exitCode).toBe(1);
+    expect(unreadable.report.derived_package_destinations).toEqual([]);
   });
 
   it("observes a colliding registered parent and refuses its nested child", async () => {
