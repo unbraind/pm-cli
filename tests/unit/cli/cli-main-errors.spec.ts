@@ -3884,6 +3884,8 @@ export default {
     // Bootstrap reads any long spelling as a typo candidate, a leading underscore included, so provided_fields lists it.
     expect(refusal(["history", "--_authr", "redact", "pm-example", "--json"]))
       .toMatchObject({ attempted: "pm history --_authr redact pm-example --json", fields: ["--_authr", "--json"] });
+    // A token bootstrap corrected is a flag whatever its shape, so a spelling with a space keeps its typed name.
+    expect(refusal(["update", "pm-example", "--close reason=done", "--json"]).fields).toEqual(["--close reason", "--json"]);
     // history redact never shows a matcher value. Bootstrap moves and reshapes tokens, so no reading of the typed
     // tokens can be bound to its redaction: the attempt is the normalized, redacted invocation, as on main, and the
     // message still names the typo.
@@ -3917,8 +3919,10 @@ export default {
       ["history", "redact", "pm-example", "--literal", "--dry-rn", "--json", "--", "--dry-run"],
       // A hidden occurrence withholds the typo even when a later one, typed correctly, is shown.
       ["history", "redact", "pm-example", "--literal", "--dry-rn", "--dry-run", "--json"],
-      // A list merge folds the corrected token's value into a hidden matcher.
+      // A list merge folds the corrected token's value into a hidden matcher, and option binding folds the corrected
+      // token itself into one.
       ["--Author", "create", "history", "redact", "pm-example", "--literal", "--tgs=done-value-canary", "--tags=apple", "--json"],
+      ["--Author", "history attest", "history-redact", "pm-example", "--literal", "--verify", "--ouput=done-value-canary", "--json"],
     ]) {
       const hiddenTypo = refusal(rawArgv);
       expect(hiddenTypo.message, rawArgv.join(" ")).toContain("option [redacted] to [redacted]");
@@ -3928,6 +3932,9 @@ export default {
     // after the terminator, where bootstrap corrects nothing, so the message names it, as on main.
     expect(refusal(["history-redact", "pm-example", "--dry-rn", "--help", "--json"]).message).toContain("option --dry-rn to --dry-run");
     expect(refusal(["history", "redact", "pm-example", "--dry-rn", "--json", "--", "--literal", "--dry-run"]).message).toContain("option --dry-rn to --dry-run");
+    // A hidden token with the same flag and another value does not hold the correction, so the typo is named.
+    expect(refusal(["history", "redact", "pm-example", "--literal", "--message=done", "--mesage=apple", "--json"]).message).toContain("option --mesage=apple to --message=apple");
+    expect(refusal(["history-redact", "pm-example", "--literal", "--message=done", "--mesage", "--help", "--json"]).message).toContain("option --mesage to --message");
     // provided_fields reads the same redaction the attempt shows, and stops where the normalized terminator stood,
     // even when the redaction hid it as a matcher value.
     expect(refusal(["history-redact", "pm-example", "--literl", "word", "--pm-path", "--literl", "--message", "done", "--json"]))

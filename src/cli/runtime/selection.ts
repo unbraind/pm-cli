@@ -370,17 +370,28 @@ type BootstrapTraceEntry = { from: unknown; to: unknown; reason: string };
  * normalized invocation's redaction hides, so naming the typo could show it.
  * The normalized tokens and their redaction line up one for one, so this is
  * read by position: any hidden token before the terminator, where bootstrap
- * corrects flags, that carries the corrected flag counts, since the trace does
- * not say which occurrence the typo became, and a list merge may have folded
- * its value into another (`--tags=done,apple`). A corrected flag help
- * discovery replaced is named, as on main (Codex review on PR #1862).
+ * corrects flags, that embeds the corrected token counts, since the trace does
+ * not say which occurrence the typo became. A corrected flag help discovery
+ * replaced is named, as on main (Codex review on PR #1862).
  */
 function typoReadAsHiddenValue(normalizedArgv: readonly string[], correctedToken: string | undefined): boolean {
   if (correctedToken === undefined || !isHistoryRedactInvocation(normalizedArgv)) return false;
   const safe = redactSensitiveCommandArgs(normalizedArgv);
   const terminator = normalizedArgv.indexOf("--");
-  const correctedFlag = flagOf(correctedToken);
-  return normalizedArgv.some((token, index) => (terminator < 0 || index < terminator) && flagOf(token) === correctedFlag && safe[index] === "[redacted]");
+  return normalizedArgv.some((token, index) => (terminator < 0 || index < terminator) && safe[index] === "[redacted]" && embedsCorrection(token, correctedToken));
+}
+
+/**
+ * Whether a normalized token holds a corrected token: as itself, bound as
+ * another flag's value (`--verify=--output=done`), or with its inline value
+ * merged into a list (`--tags=done,apple`). A token with the same flag and
+ * other values does not hold it.
+ */
+function embedsCorrection(token: string, corrected: string): boolean {
+  if (token === corrected || token.endsWith(`=${corrected}`)) return true;
+  const value = /^[^=]*=(.*)$/su.exec(corrected)?.[1];
+  const merged = /^[^=]*=(.*)$/su.exec(token)?.[1];
+  return value !== undefined && merged !== undefined && flagOf(token) === flagOf(corrected) && merged.split(",").includes(value);
 }
 
 /**
@@ -426,7 +437,8 @@ function typedAttemptInvocation(rawArgv: readonly string[], normalizedArgv: read
     ? [...rawArgv.slice(0, aliasIndex), ...rawArgv.slice(aliasIndex + 1)]
     : [...rawArgv];
   const terminator = typed.indexOf("--");
-  return { argv: typed, fields: extractTypedOptionFlags(terminator >= 0 ? typed.slice(0, terminator) : typed) };
+  const corrected = new Set(trace.filter((entry) => entry.reason === "flag_typo" || entry.reason === "flag_alias").map((entry) => String(entry.from)));
+  return { argv: typed, fields: extractTypedOptionFlags(terminator >= 0 ? typed.slice(0, terminator) : typed, corrected) };
 }
 
 /** Refuse unknown flags with correction guidance while requiring an explicit retry for mutations. */
