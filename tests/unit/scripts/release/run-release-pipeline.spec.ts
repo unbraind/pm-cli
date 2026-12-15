@@ -1065,6 +1065,19 @@ describe("run-release-pipeline", () => {
           { status: 1, stdout: JSON.stringify({ code: "closed_item_omitted", exit_code: 1, message: omission }), stderr: "" },
           `FAIL:1:pm-changelog refused the release changelog preview (exit 1):\ncode: closed_item_omitted\n${omission}`,
         ],
+        [
+          {
+            status: 1,
+            stdout: JSON.stringify({
+              code: "closed_item_omitted",
+              exit_code: 1,
+              message: `${omission}\n${omission.replace("pm-x", "pm-y")}`,
+              warnings: [omission, ` ${omission.replace("pm-x", "pm-y")} `, "", 7],
+            }),
+            stderr: "",
+          },
+          `FAIL:1:pm-changelog refused the release changelog preview (exit 1):\ncode: closed_item_omitted\n${omission}\n${omission.replace("pm-x", "pm-y")}`,
+        ],
         [{ status: 2, stdout: "not json", stderr: " boom \n" }, "FAIL:2:pm-changelog refused the release changelog preview (exit 2):\nboom"],
         [{ status: 3, stdout: JSON.stringify({ code: 7, message: null }), stderr: "" }, "FAIL:3:pm-changelog refused the release changelog preview (exit 3)."],
       ] as const) {
@@ -1079,7 +1092,12 @@ describe("run-release-pipeline", () => {
           const outputs = renderFailureOutputs(record);
           expect(outputs).toContain("failure_stage=changelog-preview\n");
           expect(outputs).toContain(`failure_cause=Gate changelog-preview failed with status ${refusal.status}.`);
-          if (refusal.status === 1) {
+          if (refusal.stdout.includes('"warnings"')) {
+            // One blocker per omission, each within the record's bounds.
+            expect(outputs).toContain(
+              `Blocking: closed_item_omitted#1 (${omission}), closed_item_omitted#2 (${omission.replace("pm-x", "pm-y")}).`,
+            );
+          } else if (refusal.status === 1) {
             expect(outputs).toContain(`Blocking: closed_item_omitted (${omission.slice(0, 200)}`);
           } else {
             expect(outputs).not.toContain("Blocking:");

@@ -368,14 +368,20 @@ describe("command grammar gate", () => {
     // An override on a path with a handler is a loader collision too.
     const overridden = produce(["pm-changelog"], {
       commandOverrides: [{ command: "changelog digest", layer: "project", name: "pm-other" }],
-      inventoryDeclaredCommands: new Set(["changelog digest"]),
+      inventoryDeclaredByPackage: new Map([["project:pm-changelog", new Set(["changelog digest"])]]),
     });
     expect(overridden).toEqual([
       expect.objectContaining({ override_sources: [{ layer: "project", name: "pm-other" }] }),
     ]);
     expect(overridden[0]).not.toHaveProperty("inventory_declared");
-    // A path no contribution inventory declares never establishes ownership.
-    const uninventoried = produce(["pm-changelog"], { inventoryDeclaredCommands: new Set(["changelog generate"]) });
+    // A path the registrant's own inventory does not declare never establishes
+    // ownership, even when another package's inventory declares it.
+    const uninventoried = produce(["pm-changelog"], {
+      inventoryDeclaredByPackage: new Map([
+        ["project:pm-changelog", new Set(["changelog generate"])],
+        ["project:pm-other", new Set(["changelog digest"])],
+      ]),
+    });
     expect(uninventoried).toEqual([expect.objectContaining({ inventory_declared: false })]);
     expect(uninventoried[0]).not.toHaveProperty("override_sources");
     for (const produced of [displaced, overridden, uninventoried]) {
@@ -431,7 +437,7 @@ describe("command grammar gate", () => {
     ]);
   });
 
-  it("derives the implicit group a nested package command creates under a package root it owns", async () => {
+  it("derives a nested package command but leaves the new implicit group to the census", async () => {
     const templateRegistrations = PM_COMMAND_DESTINATION_CONTRACTS.filter(
       ({ owner }) => owner === "package:builtin-templates",
     ).map(({ command }) => ({
@@ -455,15 +461,15 @@ describe("command grammar gate", () => {
         ],
       },
     );
-    expect(result.report).toMatchObject({
-      ok: true,
-      positionals: { ok: true, findings: [] },
-    });
+    // An implicit group carries no definition, so an override on it would be
+    // invisible: the new group fails until the census lists it.
+    expect(result.exitCode).toBe(1);
+    expect(result.report.findings).toContainEqual(
+      expect.objectContaining({ code: "missing_destination", spelling: "templates import" }),
+    );
     expect(result.report.derived_package_destinations.map(({ command }) => command)).toEqual([
-      "templates import",
       "templates import remote",
     ]);
-    expect(result.report.positionals.inactive_package_commands).not.toContain("templates import");
   });
 
   it.each(["closed", "canceled", "missing"])("rejects a %s consolidation owner through the mandatory gate", async (ownerStatus) => {

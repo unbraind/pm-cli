@@ -62,7 +62,7 @@ describe("CLI noun-verb grammar contracts", () => {
       changelog("changelog twice"),
       // A legacy owner identifier (a pm item id) anchors nothing.
       { command: "calendar sync", package: "builtin-calendar" },
-      // A nested leaf brings the implicit group Commander creates above it.
+      // Nested leaves derive; the implicit group above them does not.
       { command: "templates import remote", package: "builtin-templates" },
       { command: "templates import local", package: "builtin-templates" },
     ];
@@ -75,7 +75,7 @@ describe("CLI noun-verb grammar contracts", () => {
         disposition: "package_owned",
         owner: "package:pm-changelog",
       },
-      ...["templates import", "templates import local", "templates import remote"].map((command) => ({
+      ...["templates import local", "templates import remote"].map((command) => ({
         command,
         noun: "workspace",
         target: "templates",
@@ -125,6 +125,10 @@ describe("CLI noun-verb grammar contracts", () => {
     ]) {
       expect(derivePackageOwnedCommandDestinations(input)).toEqual([]);
     }
+    // Another package registering a path below the candidate makes it shared.
+    expect(
+      derivePackageOwnedCommandDestinations([generate, digest, { command: "changelog digest sub", package: "pm-other" }]),
+    ).toEqual([]);
     expect(
       derivePackageOwnedCommandDestinations([generate, { ...digest, inventory_declared: true }]).map(
         ({ command }) => command,

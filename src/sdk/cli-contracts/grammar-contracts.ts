@@ -1387,12 +1387,13 @@ function groupImplicitRegistrants(
  *
  * A package's own command contract is the authority for its subcommands, so a
  * newly published release of a managed package must not fail the grammar gate
- * by itself (pm-j5za12). Each registered path, and each implicit group that
- * Commander creates above it (`a b` for `a b c`), is a candidate. A candidate is
- * derived only when all of these hold:
+ * by itself (pm-j5za12). Each registered path is a candidate; an implicit group
+ * Commander creates above one (`a b` for `a b c`) is not, so a new group still
+ * needs a census row. A candidate is derived only when all of these hold:
  * - it has at least two tokens, so a new top-level command is never derived;
- * - the census has no row for it, its exact path was registered at most once,
- *   and exactly one package registers it or a path below it;
+ * - the census has no row for it, its exact path has one claimant (a second
+ *   registration or an override is a collision), that claimant's inventory
+ *   declares it, and no other package registers a path below it;
  * - its root is not a grammar noun, and no core (non-`package_owned`) row
  *   shares that root, so a package cannot extend a core noun;
  * - a `package_owned` row with the same root names that package as its owner
@@ -1426,7 +1427,10 @@ export function derivePackageOwnedCommandDestinations(
       .filter(({ disposition }) => disposition !== "package_owned")
       .map(({ command }) => rootOf(command)),
   ]);
-  const candidates = [...new Set([...exact.keys(), ...implicit.keys()])]
+  // Only registered paths are candidates. An implicit group has no definition
+  // that carries its loader facts (an override on it is invisible), so a new
+  // group keeps needing a deliberate census row.
+  const candidates = [...exact.keys()]
     .filter((command) => command.includes(" ") && !declared.has(command))
     .sort((left, right) => left.localeCompare(right));
   const derived: PmCommandDestinationContract[] = [];

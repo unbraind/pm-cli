@@ -6534,8 +6534,8 @@
         {
           "classification": "advanced_export",
           "kind": "function",
-          "name": "collectRegistrableExtensionCommands",
-          "signature": "(discovery: Pick<ExtensionDiscoveryResult, \"effective\">, settings: DiscoverExtensionsOptions[\"settings\"]) => string[] | calls: (discovery: Pick<ExtensionDiscoveryResult, \"effective\">, settings: DiscoverExtensionsOptions[\"settings\"]) => string[]"
+          "name": "collectRegistrableExtensionCommandsByPackage",
+          "signature": "(discovery: Pick<ExtensionDiscoveryResult, \"effective\">, settings: DiscoverExtensionsOptions[\"settings\"]) => Map<string, string[]> | calls: (discovery: Pick<ExtensionDiscoveryResult, \"effective\">, settings: DiscoverExtensionsOptions[\"settings\"]) => Map<string, string[]>"
         },
         {
           "classification": "advanced_export",

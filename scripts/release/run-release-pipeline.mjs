@@ -439,19 +439,36 @@ function receiptText(receipt, key) {
 }
 
 /**
+ * The refusal's blocking rows: one per receipt warning (pm-changelog emits one
+ * per omitted item), numbered under the receipt code, or the code and message
+ * when the receipt carries no warnings.
+ */
+function changelogPreviewBlockers(receipt, code) {
+  const warnings = Array.isArray(receipt?.warnings)
+    ? receipt.warnings.flatMap((warning) =>
+        typeof warning === "string" && warning.trim() !== "" ? [warning.trim()] : [],
+      )
+    : [];
+  if (warnings.length === 0) {
+    return [{ short_id: code, reason: receiptText(receipt, "message") }];
+  }
+  return warnings.map((reason, index) => ({ short_id: `${code}#${index + 1}`, reason }));
+}
+
+/**
  * Record a refused preview for the Auto Release blocker (RELEASE_FAILURE_RECORD).
- * The receipt's code is the blocking identifier and its message the reason, so
- * the blocker's one-line cause names the omitted item and its pinned release.
+ * Each omission is its own blocker, so the blocker's cause names every omitted
+ * item and its pinned release within the record's per-blocker bounds.
  */
 function recordChangelogPreviewRefusal(result, receipt) {
   const code = receiptText(receipt, "code");
-  const message = receiptText(receipt, "message");
+  const blockers = changelogPreviewBlockers(receipt, code);
   const verdict = {
     [CHANGELOG_PREVIEW_STAGE]: {
       ok: false,
       code,
-      blocking_short_ids: [code],
-      blocking_reasons: [{ short_id: code, reason: message }],
+      blocking_short_ids: blockers.map(({ short_id }) => short_id),
+      blocking_reasons: blockers,
     },
   };
   recordGateFailure({

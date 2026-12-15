@@ -13,7 +13,7 @@ import {
   type GlobalOptions,
   PmCliError,
   activateExtensions,
-  collectRegistrableExtensionCommands,
+  collectRegistrableExtensionCommandsByPackage,
   getActiveExtensionRegistrations,
   loadExtensions,
   type ExtensionRegistrationRegistry,
@@ -473,10 +473,11 @@ interface RuntimeExtensionActionProbe {
   /** Override registrations from activation; absent in probes that predate them. */
   commandOverrides?: ExtensionCommandOverrideClaimant[];
   /**
-   * Paths enabled packages declare in their contribution inventory under their
-   * activation list (`collectRegistrableExtensionCommands`); absent when unknown.
+   * Per package (`<layer>:<name>`), the paths it declares in its contribution
+   * inventory under its activation list
+   * (`collectRegistrableExtensionCommandsByPackage`); absent when unknown.
    */
-  inventoryDeclaredCommands?: ReadonlySet<string>;
+  inventoryDeclaredByPackage?: ReadonlyMap<string, ReadonlySet<string>>;
   registrations: ExtensionRegistrationRegistry | null;
   policyState: {
     mode: string;
@@ -516,11 +517,11 @@ interface ExtensionCommandContract {
     name: string;
   }>;
   /**
-   * False when no enabled package declares this path in its contribution
-   * inventory under its activation list (the loader's
-   * `collectRegistrableExtensionCommands` reading). The path is then registered
-   * only by a package without an inventory, which activates through capability
-   * heuristics, or only during unrestricted discovery. Absent otherwise.
+   * False when the registering package (`source`) does not declare this path
+   * in its own contribution inventory under its activation list (the loader's
+   * `collectRegistrableExtensionCommandsByPackage` reading). Either the package
+   * has no inventory and activates through capability heuristics, or it serves
+   * the path only during unrestricted discovery. Absent otherwise.
    */
   inventory_declared?: false;
   description: string | null;
@@ -1469,7 +1470,7 @@ function collectExtensionCommandContracts(
     const definition = withLoaderOwnershipFacts(
       definitionsByCommand.get(command),
       overridesByCommand.get(command),
-      runtimeProbe.inventoryDeclaredCommands,
+      runtimeProbe.inventoryDeclaredByPackage,
     );
     contracts.push(
       buildCollectedExtensionCommandContract(
@@ -1498,18 +1499,21 @@ function groupCommandOverrideClaimants(
 
 /**
  * Add the loader's ownership facts to a registered command: its override
- * claimants, and whether an enabled package's contribution inventory declares
- * it. A command without a definition is left as is (pm-j5za12).
+ * claimants, and whether the registering package's own contribution inventory
+ * declares it. A command without a definition is left as is (pm-j5za12).
  */
 function withLoaderOwnershipFacts(
   definition: ExtensionCommandContract | undefined,
   overrides: Array<{ layer: "global" | "project"; name: string }> | undefined,
-  inventoryDeclared: ReadonlySet<string> | undefined,
+  inventoryDeclared: ReadonlyMap<string, ReadonlySet<string>> | undefined,
 ): ExtensionCommandContract | undefined {
   if (definition === undefined) {
     return undefined;
   }
-  const undeclared = inventoryDeclared !== undefined && !inventoryDeclared.has(definition.command);
+  const registrant = `${definition.source?.layer}:${definition.source?.name}`;
+  const undeclared =
+    inventoryDeclared !== undefined &&
+    inventoryDeclared.get(registrant)?.has(definition.command) !== true;
   return {
     ...definition,
     ...(overrides === undefined ? {} : { override_sources: overrides }),
@@ -1774,8 +1778,10 @@ async function resolveRuntimeExtensionActionProbe(
         layer: entry.layer,
         name: entry.name,
       })),
-      inventoryDeclaredCommands: new Set(
-        collectRegistrableExtensionCommands(loadResult, settings).map(normalizeCommandPath),
+      inventoryDeclaredByPackage: new Map(
+        [...collectRegistrableExtensionCommandsByPackage(loadResult, settings)].map(
+          ([key, commands]) => [key, new Set(commands.map(normalizeCommandPath))],
+        ),
       ),
       registrations: activationResult.registrations,
       policyState: {

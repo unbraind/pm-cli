@@ -645,44 +645,69 @@ export async function resolveRegistrableExtensionCommands(
 
 /**
  * The paths `resolveRegistrableExtensionCommands` returns, read from a
- * discovery (or load) result the caller already holds, so `pm contracts` can
- * judge invocation activation with the loader's own rule (pm-j5za12).
+ * discovery (or load) result the caller already holds.
  */
 export function collectRegistrableExtensionCommands(
   discovery: Pick<ExtensionDiscoveryResult, "effective">,
   settings: DiscoverExtensionsOptions["settings"],
 ): string[] {
-  const policy = normalizeExtensionPolicy(settings);
   return [
     ...new Set(
-      discovery.effective.flatMap((extension) => {
-        // Activation refuses registerCommand for a package whose capabilities omit commands;
-        // discovery normalizes a manifest without a capability list to none, which is enforced too.
-        const capabilities = extension.capabilities;
-        if (Array.isArray(capabilities) && !capabilities.some((capability) => capability.trim().toLowerCase() === "commands")) {
-          return [];
-        }
-        // An explicit activation list is authoritative: the package loads only on
-        // those paths and their subcommands, as the CLI's activation matcher reads it.
-        const activation = extension.activation?.commands?.map(normalizeCommandName).filter((entry) => entry.length > 0);
-        return (extension.contributions?.commands ?? []).map(normalizeCommandName).filter(
-          (command) =>
-            (activation === undefined ||
-              activation.some((entry) => command === entry || command.startsWith(`${entry} `))) &&
-            // The policy check registerCommand applies, with the handler's default action
-            // (its command path, hyphenated); a custom action name needs activation to read.
-            evaluateExtensionPolicyForRegistration(
-              policy,
-              { layer: extension.layer, name: extension.name },
-              "commands.handler",
-              "registerCommand",
-              "commands",
-              { command, action: command.replace(/\s+/g, "-") },
-            ).allowed,
-        );
-      }),
+      [...collectRegistrableExtensionCommandsByPackage(discovery, settings).values()].flat(),
     ),
   ];
+}
+
+/**
+ * The same registrable paths, kept per package (`<layer>:<name>`), so a caller
+ * can ask whether the package that registers a path is the one whose inventory
+ * declares it: `pm contracts` publishes that as `inventory_declared` (pm-j5za12).
+ */
+export function collectRegistrableExtensionCommandsByPackage(
+  discovery: Pick<ExtensionDiscoveryResult, "effective">,
+  settings: DiscoverExtensionsOptions["settings"],
+): Map<string, string[]> {
+  const policy = normalizeExtensionPolicy(settings);
+  const byPackage = new Map<string, string[]>();
+  for (const extension of discovery.effective) {
+    const key = `${extension.layer}:${extension.name}`;
+    byPackage.set(key, [
+      ...(byPackage.get(key) ?? []),
+      ...registrableCommandsOf(extension, policy),
+    ]);
+  }
+  return byPackage;
+}
+
+/** One package's registrable paths: its inventory, under its activation list and the policy. */
+function registrableCommandsOf(
+  extension: ExtensionDiscoveryResult["effective"][number],
+  policy: ReturnType<typeof normalizeExtensionPolicy>,
+): string[] {
+  // Activation refuses registerCommand for a package whose capabilities omit commands;
+  // discovery normalizes a manifest without a capability list to none, which is enforced too.
+  const capabilities = extension.capabilities;
+  if (Array.isArray(capabilities) && !capabilities.some((capability) => capability.trim().toLowerCase() === "commands")) {
+    return [];
+  }
+  // An explicit activation list is authoritative: the package loads only on
+  // those paths and their subcommands, as the CLI's activation matcher reads it.
+  const activation = extension.activation?.commands?.map(normalizeCommandName).filter((entry) => entry.length > 0);
+  return (extension.contributions?.commands ?? []).map(normalizeCommandName).filter(
+    (command) =>
+      (activation === undefined ||
+        activation.some((entry) => command === entry || command.startsWith(`${entry} `))) &&
+      // The policy check registerCommand applies, with the handler's default action
+      // (its command path, hyphenated); a custom action name needs activation to read.
+      evaluateExtensionPolicyForRegistration(
+        policy,
+        { layer: extension.layer, name: extension.name },
+        "commands.handler",
+        "registerCommand",
+        "commands",
+        { command, action: command.replace(/\s+/g, "-") },
+      ).allowed,
+  );
 }
 
 /** Implements discover extensions for the public runtime surface of this module. */
