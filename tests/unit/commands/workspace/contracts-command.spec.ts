@@ -649,6 +649,37 @@ describe("contracts command helper coverage", () => {
         flags: [expect.objectContaining({ flag: "--flag" })],
       }),
     ]);
+    expect(extensionContracts[0]).not.toHaveProperty("displaced_sources");
+
+    // pm-j5za12: a collision keeps the last registrant as the source and
+    // publishes every displaced registrant, so the grammar gate can tell a
+    // sole registrant from the winner of a collision.
+    const collided = _testOnlyContractsCommand.collectExtensionCommandContracts({
+      handlers: new Set(["pkg run"]),
+      disabledReason: null,
+      policyState: { mode: "warn", trust_mode: "warn", default_sandbox_profile: "restricted" },
+      commandDefinitions: ["pkg-a", "pkg-b", "pkg-c"].map((name) => ({
+        command: "pkg run",
+        action: "pkg-run",
+        arguments: [],
+        flags: [],
+        examples: [],
+        failure_hints: [],
+        layer: "project",
+        name,
+      })),
+      flagRegistrations: [],
+    } as never);
+    expect(collided).toEqual([
+      expect.objectContaining({
+        command: "pkg run",
+        source: { layer: "project", name: "pkg-c" },
+        displaced_sources: [
+          { layer: "project", name: "pkg-a" },
+          { layer: "project", name: "pkg-b" },
+        ],
+      }),
+    ]);
 
     expect(
       _testOnlyContractsCommand.extensionSchemaPropertyNameFromFlag({

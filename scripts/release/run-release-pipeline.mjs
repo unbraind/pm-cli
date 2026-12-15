@@ -441,6 +441,8 @@ function renderChangelogPreview(changelogPath, targetVersion, globalRoot) {
     "--item-url-base",
     "https://github.com/unbraind/pm-cli/blob/main/.agents/pm",
     "--check-preview",
+    // pm-gh1864: a selected closed item no section lists fails the cut before a tag exists.
+    "--fail-on-omitted",
   ], { capture: true, maxBuffer: CHANGELOG_PREVIEW_MAX_BUFFER, env: { PM_GLOBAL_PATH: globalRoot } });
 }
 

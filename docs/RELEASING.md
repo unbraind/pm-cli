@@ -321,8 +321,12 @@ The generated changelog includes clickable pm item links to the tracked `.toon` 
 ([pm-gh1864](../.agents/pm/tasks/pm-gh1864.toon)). A selected closed item that
 no section lists, typically one whose `release` field names a version whose
 published section lacks it, fails the check (`closed_item_omitted`, exit 1)
-with the item id and the pinned release, so CI and the release workflow refuse
-it instead of passing with a warning. Correct the item's `release` assignment;
+with the item id and the pinned release, instead of passing with a warning.
+The release cut's `--check-preview` render passes the same flag, so an omission
+stops the cut before a tag exists; CI's `Gates (static)` and a dispatched
+recovery from `main` run `changelog:pm:check`. A tag-triggered Release run
+regenerates the tagged changelog with `pnpm changelog:pm` and does not repeat
+the check, because the cut already did. Correct the item's `release` assignment;
 never pin `release` on an item closed after that version was cut, because the
 published section stays fixed. `pnpm changelog:pm` keeps writing the file and
 reports the same omission as a warning.

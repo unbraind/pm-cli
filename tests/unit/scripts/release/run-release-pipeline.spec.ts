@@ -1032,6 +1032,8 @@ describe("run-release-pipeline", () => {
       const render = empty.renders[0]!;
       expect(render[render.indexOf("--output") + 1]).toBe(changelogPath);
       expect(render).toEqual(expect.arrayContaining(["--json", "--check-preview", "--release-version", "2026.6.15"]));
+      // pm-gh1864: the cut's preview fails on a closed item that no section lists.
+      expect(render[render.indexOf("--check-preview") + 1]).toBe("--fail-on-omitted");
       expect(empty.thrown).toBeUndefined();
       expect(fs.readFileSync(changelogPath, "utf8")).toBe(committed);
       // A maintainer's global extensions (an output_format formatter) stay out of the preview; its empty root is removed.

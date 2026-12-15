@@ -35,30 +35,33 @@ describe("CLI noun-verb grammar contracts", () => {
   it("derives census rows only for package subcommands under a root the same package owns", () => {
     const changelog = (command: string) => ({ command, package: "pm-changelog" });
     const registrations = [
-      changelog("changelog generate"),
-      changelog(" changelog digest "),
+      changelog(" changelog   digest "),
       changelog("changelog digest"),
       changelog(""),
-      // A new top-level command and a package command under a core noun stay undeclared.
+      // A new top-level command is never derived, even under an owned root.
       changelog("digest"),
+      changelog("changelog"),
+      { command: "vcs", package: "builtin-vcs-exemplar" },
+      // A package command under a core noun or a root with a core row stays undeclared.
       changelog("list digest"),
-      // Another package cannot borrow pm-changelog's root.
+      { command: "search digest", package: "builtin-search-advanced" },
+      { command: "package digest", package: "pm-changelog" },
+      // Owner rows under core nouns (ops normalize, search advanced) anchor nothing.
+      { command: "ops digest", package: "pm-governance-audit" },
+      { command: "search digest", package: "search-advanced" },
+      // Another package cannot borrow pm-changelog's rows, even for a declared spelling.
+      { command: "changelog generate", package: "pm-forged" },
       { command: "changelog forged", package: "pm-forged" },
-      // Two registrants make the owner ambiguous.
+      // Two registrants make the owner ambiguous, whichever wins dispatch.
       changelog("changelog shared"),
       { command: "changelog shared", package: "pm-other" },
+      // A legacy owner identifier (a pm item id) anchors nothing.
       { command: "calendar sync", package: "builtin-calendar" },
-      { command: "calendar", package: "builtin-calendar" },
+      // A nested leaf brings the implicit group Commander creates above it.
+      { command: "templates import remote", package: "builtin-templates" },
     ];
     const derived = derivePackageOwnedCommandDestinations(registrations);
     expect(derived).toEqual([
-      {
-        command: "calendar sync",
-        noun: "package",
-        target: "package calendar",
-        disposition: "package_owned",
-        owner: "pm-o3fh",
-      },
       {
         command: "changelog digest",
         noun: "package",
@@ -66,26 +69,49 @@ describe("CLI noun-verb grammar contracts", () => {
         disposition: "package_owned",
         owner: "package:pm-changelog",
       },
+      ...["templates import", "templates import remote"].map((command) => ({
+        command,
+        noun: "workspace",
+        target: "templates",
+        disposition: "package_owned",
+        owner: "package:builtin-templates",
+      })),
     ]);
     const census = [...PM_COMMAND_DESTINATION_CONTRACTS, ...derived];
-    const commands = [...census.map(({ command }) => command)];
+    const commands = census.map(({ command }) => command);
     expect(verifyPmCliGrammar(commands, PM_COMMAND_ALIAS_CONTRACTS, census).ok).toBe(true);
     const undeclared = verifyPmCliGrammar(
-      [...commands, "changelog forged"],
+      [...commands, "changelog forged", "search digest"],
       PM_COMMAND_ALIAS_CONTRACTS,
       census,
     );
-    expect(undeclared.findings).toContainEqual(
-      expect.objectContaining({ code: "missing_destination", spelling: "changelog forged" }),
+    expect(undeclared.findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "missing_destination", spelling: "changelog forged" }),
+        expect.objectContaining({ code: "missing_destination", spelling: "search digest" }),
+      ]),
     );
-    // Without a live anchor registration from the same package, nothing is derived.
+    // Without any census row naming the package as owner, nothing is derived.
+    expect(derivePackageOwnedCommandDestinations(registrations, [])).toEqual([]);
+    // A package that owns a row under a core noun still cannot extend that noun.
+    const facetCensus = [
+      ...PM_COMMAND_DESTINATION_CONTRACTS,
+      {
+        command: "search facet",
+        noun: "search" as const,
+        target: "search facet",
+        disposition: "package_owned" as const,
+        owner: "package:pm-facets",
+      },
+    ];
     expect(
-      derivePackageOwnedCommandDestinations([changelog("changelog digest")]),
-    ).toEqual([]);
-    expect(
-      derivePackageOwnedCommandDestinations(registrations, []),
+      derivePackageOwnedCommandDestinations(
+        [{ command: "search digest", package: "pm-facets" }],
+        facetCensus,
+      ),
     ).toEqual([]);
   });
+
   it("maps every checked-in command exactly once and keeps alias targets live", () => {
     const commands = PM_COMMAND_DESTINATION_CONTRACTS.map(
       (destination) => destination.command,

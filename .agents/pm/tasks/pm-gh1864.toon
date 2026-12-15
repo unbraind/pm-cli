@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[6]: changed,changelog,"gh:1864",pm-changelog,release,upstream
 created_at: "2026-12-15T04:49:38.331Z"
-updated_at: "2026-12-15T14:11:15.296Z"
+updated_at: "2026-12-15T14:38:11.241Z"
 closed_at: "2026-12-15T13:31:27.988Z"
 completed_at: "2026-12-15T13:31:27.988Z"
 author: "harness:claude-code"
@@ -21,11 +21,14 @@ actual_result: "Scratch worktree of main 2df499522: pm-gh1865 pinned to v2026.12
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1856,related,"2026-12-15T04:49:38.331Z","harness:claude-code","cli:create:dep",detected
   pm-gh1865,related,"2026-12-15T13:29:37.384Z","harness:claude-code","cli:update:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-15T13:23:06.015Z","harness:claude-code","Evidence (pm-changelog 2026.12.15, the first release with --fail-on-omitted from pm-changelog#517): changelog:pm:check now ends with --check --fail-on-omitted. Negative control in a scratch worktree of main 2df499522: with pm-gh1865 pinned to release v2026.12.14 (closed after that cut, so the published 2026.12.14 section lacks it), the check without the flag exits 0 and prints the closed_item_omitted warning; the same command with the flag exits 1 with code closed_item_omitted naming pm-gh1865 and release 2026.12.14. Positive control: pnpm changelog:pm:check on the branch's real tracker exits 0 with check true, changed false, 3039 items, and no omission. changelog:pm keeps writing the file without the flag, since it only applies to a file check or a check preview. The release workflow's non-tag changelog step runs the same script, so a pinned omission now fails there too; exact-tag recovery uses changelog:pm and is unchanged."
-files[2]{path,scope,note}:
+  "2026-12-15T14:38:11.241Z","harness:claude-code","PR review round 1 (Codex): the release cut's changelog preview in run-release-pipeline did not pass the flag, and a tag-triggered Release run regenerates with changelog:pm, so a pinned omission could still reach a cut. The cut's --check-preview now passes --fail-on-omitted, which stops the cut before a tag exists; the pipeline spec pins the flag right after --check-preview. A tag-triggered Release run is unchanged, because the cut already ran the check. docs/RELEASING.md now says where the check runs."
+files[4]{path,scope,note}:
   package.json,project,"changelog:pm:check passes --fail-on-omitted"
+  scripts/release/run-release-pipeline.mjs,project,the cut's --check-preview passes --fail-on-omitted
   tests/integration/release-automation-contract.spec.ts,project,"pins the flag on the check script and keeps it off changelog:pm"
+  tests/unit/scripts/release/run-release-pipeline.spec.ts,project,pins the flag on the cut's preview argv
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test tests/integration/release-automation-contract.spec.ts,project,600,"harness:claude-code","2026-12-15T13:23:04.566Z",local_mutation,fix/changelog-omission-gate-and-package-census
 test_runs[1]:

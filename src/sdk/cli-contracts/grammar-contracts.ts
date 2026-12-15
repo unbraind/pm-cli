@@ -1329,11 +1329,15 @@ function validateAliasTargets(
     }));
 }
 
-/** One live command path and the installed package that registers it. */
+/** One live command path and one installed package that registers it. */
 export interface PmPackageCommandRegistration {
   /** Live command path, for example `changelog generate`. */
   command: string;
-  /** Name of the installed package that registers the command. */
+  /**
+   * Name of an installed package that registers the command. A command that
+   * several packages register appears once per registrant, so a collision
+   * stays visible.
+   */
   package: string;
 }
 
@@ -1342,13 +1346,18 @@ export interface PmPackageCommandRegistration {
  *
  * A package's own command contract is the authority for its subcommands, so a
  * newly published release of a managed package must not fail the grammar gate
- * by itself (pm-j5za12). A registration is derived only when the census has no
- * row for its command, exactly one package registers it, and a `package_owned`
- * row with the same root token is registered live by that same package; the
- * anchor row's noun, target and owner carry over. A command under a root that
- * no row of that package owns, such as a new top-level command or a package
- * command under a core noun, stays undeclared, so the gate still asks for a
- * deliberate placement.
+ * by itself (pm-j5za12). Each registered path, and each implicit group that
+ * Commander creates above it (`a b` for `a b c`), is a candidate. A candidate is
+ * derived only when all of these hold:
+ * - it has at least two tokens, so a new top-level command is never derived;
+ * - the census has no row for it, and exactly one package registers it;
+ * - its root is not a grammar noun, and no core (non-`package_owned`) row
+ *   shares that root, so a package cannot extend a core noun;
+ * - a `package_owned` row with the same root names that package as its owner
+ *   (`package:<name>`), so a package cannot borrow another package's rows.
+ * The anchor row's noun, target and owner carry over. Rows whose owner is a
+ * legacy identifier (a pm item id, or a name that differs from the runtime
+ * package name) anchor nothing, so their packages keep hand-listed rows.
  */
 export function derivePackageOwnedCommandDestinations(
   registrations: readonly PmPackageCommandRegistration[],
@@ -1356,29 +1365,36 @@ export function derivePackageOwnedCommandDestinations(
 ): PmCommandDestinationContract[] {
   const packagesByCommand = new Map<string, Set<string>>();
   for (const registration of registrations) {
-    const command = registration.command.trim();
-    if (command.length === 0) continue;
-    const packages = packagesByCommand.get(command) ?? new Set<string>();
-    packages.add(registration.package);
-    packagesByCommand.set(command, packages);
+    const tokens = registration.command.trim().split(/\s+/u);
+    for (let length = 2; length <= tokens.length; length += 1) {
+      const command = tokens.slice(0, length).join(" ");
+      const packages = packagesByCommand.get(command) ?? new Set<string>();
+      packages.add(registration.package);
+      packagesByCommand.set(command, packages);
+    }
   }
-  const soleRegistrant = (command: string): string | undefined => {
-    const packages = packagesByCommand.get(command);
-    return packages?.size === 1 ? [...packages][0] : undefined;
-  };
   const rootOf = (command: string): string => command.split(" ")[0]!;
   const declared = new Set(destinations.map(({ command }) => command));
+  const coreRoots = new Set<string>([
+    ...PM_CLI_GRAMMAR_NOUNS,
+    ...destinations
+      .filter(({ disposition }) => disposition !== "package_owned")
+      .map(({ command }) => rootOf(command)),
+  ]);
   const derived: PmCommandDestinationContract[] = [];
-  for (const command of [...packagesByCommand.keys()].sort((left, right) =>
-    left.localeCompare(right),
+  for (const [command, packages] of [...packagesByCommand].sort(
+    ([left], [right]) => left.localeCompare(right),
   )) {
-    const registrant = soleRegistrant(command);
-    if (declared.has(command) || registrant === undefined) continue;
+    const root = rootOf(command);
+    if (declared.has(command) || packages.size !== 1 || coreRoots.has(root)) {
+      continue;
+    }
+    const owner = `package:${[...packages][0]!}`;
     const anchor = destinations.find(
       (row) =>
         row.disposition === "package_owned" &&
-        rootOf(row.command) === rootOf(command) &&
-        soleRegistrant(row.command) === registrant,
+        row.owner === owner &&
+        rootOf(row.command) === root,
     );
     if (anchor === undefined) continue;
     derived.push({
@@ -1386,17 +1402,12 @@ export function derivePackageOwnedCommandDestinations(
       noun: anchor.noun,
       target: anchor.target,
       disposition: "package_owned",
-      owner: anchor.owner,
+      owner,
     });
   }
   return derived;
 }
 
-/** Verify exhaustive census parity, noun ownership, alias targets, and growth. */
-export function verifyPmCliGrammar(
-  commands: readonly string[],
-  aliases?: readonly PmCommandAliasContract[],
-): PmCliGrammarReport;
 /**
  * Verify a live surface against an explicit census, such as the checked-in
  * census extended with {@link derivePackageOwnedCommandDestinations} rows for
@@ -1406,6 +1417,15 @@ export function verifyPmCliGrammar(
   commands: readonly string[],
   aliases: readonly PmCommandAliasContract[],
   destinations: readonly PmCommandDestinationContract[],
+): PmCliGrammarReport;
+/**
+ * Verify exhaustive census parity, noun ownership, alias targets, and growth.
+ * Declared last so `Parameters<typeof verifyPmCliGrammar>` keeps this
+ * original signature.
+ */
+export function verifyPmCliGrammar(
+  commands: readonly string[],
+  aliases?: readonly PmCommandAliasContract[],
 ): PmCliGrammarReport;
 /** Implementation: the census defaults to the checked-in destination table. */
 export function verifyPmCliGrammar(

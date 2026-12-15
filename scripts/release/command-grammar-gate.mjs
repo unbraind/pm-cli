@@ -454,6 +454,19 @@ export function verifyMcpGrammar(
   };
 }
 
+/** Read one registration per package that registered an extension command, the winner and every displaced registrant. */
+function readPackageCommandRegistrations(entry) {
+  if (Object(entry) !== entry || typeof entry.command !== "string") return [];
+  const displaced = Array.isArray(entry.displaced_sources)
+    ? entry.displaced_sources
+    : [];
+  return [entry.source, ...displaced].flatMap((source) =>
+    typeof source?.name === "string"
+      ? [{ command: entry.command, package: source.name }]
+      : [],
+  );
+}
+
 const raw = execFileSync(
   process.execPath,
   [
@@ -476,29 +489,17 @@ const raw = execFileSync(
 const contracts = JSON.parse(raw);
 // pm-j5za12: a subcommand that a managed package adds under a root it already
 // owns is judged by the package's own contract, not by a hand-listed census row.
+// A collision lists every registrant, so the winner never counts as the sole one.
 const packageCommandRegistrations = Array.isArray(contracts.extension_commands)
-  ? contracts.extension_commands.flatMap((entry) =>
-      Object(entry) === entry &&
-      typeof entry.command === "string" &&
-      typeof entry.source?.name === "string"
-        ? [{ command: entry.command, package: entry.source.name }]
-        : [],
-    )
+  ? contracts.extension_commands.flatMap(readPackageCommandRegistrations)
   : [];
 const derivedPackageDestinations = derivePackageOwnedCommandDestinations(
   packageCommandRegistrations,
 );
-const derivedPackageCommandSet = new Set(
-  derivedPackageDestinations.map(({ command }) => command),
-);
-const destinationCensus = [
-  ...PM_COMMAND_DESTINATION_CONTRACTS,
-  ...derivedPackageDestinations,
-];
 const packageOwnedCommandSet = new Set(
-  destinationCensus.filter(
-    ({ disposition }) => disposition === "package_owned",
-  ).map(({ command }) => command),
+  [...PM_COMMAND_DESTINATION_CONTRACTS, ...derivedPackageDestinations]
+    .filter(({ disposition }) => disposition === "package_owned")
+    .map(({ command }) => command),
 );
 const hasCommandSummaries = Array.isArray(contracts.command_summaries);
 const registeredCommandSeeds = hasCommandSummaries
@@ -528,6 +529,19 @@ const liveCliSurface = collectLiveCliCommandSurface(
   registeredCommandSeeds,
 );
 const commands = liveCliSurface.commands;
+// Only derived rows for live paths join the census; an implicit group the
+// collector does not observe is neither judged nor reported as inactive.
+const activeCommandSet = new Set(commands);
+const liveDerivedPackageDestinations = derivedPackageDestinations.filter(
+  ({ command }) => activeCommandSet.has(command),
+);
+const derivedPackageCommandSet = new Set(
+  liveDerivedPackageDestinations.map(({ command }) => command),
+);
+const destinationCensus = [
+  ...PM_COMMAND_DESTINATION_CONTRACTS,
+  ...liveDerivedPackageDestinations,
+];
 const grammarReport = verifyPmCliGrammar(
   commands,
   PM_COMMAND_ALIAS_CONTRACTS,
@@ -580,7 +594,6 @@ for (const command of liveCliSurface.helpFailures) {
 const observedPositionalContracts = liveCliSurface.positionals.filter(
   ({ command }) => !derivedPackageCommandSet.has(command),
 );
-const activeCommandSet = new Set(commands);
 const observedSignatureCommandSet = new Set(
   observedPositionalContracts.map(({ command }) => command),
 );
@@ -626,7 +639,7 @@ const report = {
     inactive_package_commands: inactivePackageCommands,
     derived_package_commands: [...derivedPackageCommandSet],
   },
-  derived_package_destinations: derivedPackageDestinations,
+  derived_package_destinations: liveDerivedPackageDestinations,
 };
 process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 if (!report.ok) {

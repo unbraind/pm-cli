@@ -481,6 +481,16 @@ interface ExtensionCommandContract {
     layer: "global" | "project";
     name: string;
   } | null;
+  /**
+   * Earlier registrants of the same command path, in registration order, when
+   * more than one package registered it; the last registrant (`source`) wins
+   * dispatch and activation warns `extension_command_handler_collision`.
+   * Absent when the command has a single registrant (pm-j5za12).
+   */
+  displaced_sources?: Array<{
+    layer: "global" | "project";
+    name: string;
+  }>;
   description: string | null;
   intent: string | null;
   arguments: Array<{
@@ -1348,6 +1358,10 @@ function collectExtensionCommandContracts(
     runtimeProbe.flagRegistrations,
   );
   const definitionsByCommand = new Map<string, ExtensionCommandContract>();
+  const registrantsByCommand = new Map<
+    string,
+    NonNullable<ExtensionCommandContract["displaced_sources"]>
+  >();
   for (const definition of runtimeProbe.commandDefinitions) {
     const command = normalizeCommandPath(definition.command);
     if (command.length === 0) {
@@ -1381,8 +1395,13 @@ function collectExtensionCommandContracts(
             } => argument !== null,
           )
       : [];
+    const registrants = registrantsByCommand.get(command) ?? [];
+    registrants.push({ layer: definition.layer, name: definition.name });
+    registrantsByCommand.set(command, registrants);
+    const displaced = registrants.slice(0, -1);
     definitionsByCommand.set(command, {
       ...(definition.tier === undefined ? {} : { tier: definition.tier }),
+      ...(displaced.length === 0 ? {} : { displaced_sources: displaced }),
       ...extensionReadOutputDiscovery(definition, flagsByCommand.get(command)?.flags ?? []),
       command,
       action,

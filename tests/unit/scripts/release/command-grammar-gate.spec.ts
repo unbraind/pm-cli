@@ -331,6 +331,62 @@ describe("command grammar gate", () => {
       ],
     });
     expect(derived.exitCode ?? 0).toBe(0);
+    process.exitCode = initialExitCode;
+    vi.resetModules();
+
+    // A collision the winner hides from source still counts every registrant.
+    const collided = await runGrammarGate(summaries, {
+      argumentOverrides,
+      runtimeCommands,
+      extensionCommands: [
+        ...changelogRegistrations,
+        {
+          command: "changelog digest",
+          source: { layer: "project", name: "pm-changelog" },
+          displaced_sources: [{ layer: "project", name: "pm-other" }, null],
+        },
+      ],
+    });
+    expect(collided.exitCode).toBe(1);
+    expect(collided.report.findings).toContainEqual(
+      expect.objectContaining({ code: "missing_destination", spelling: "changelog digest" }),
+    );
+    expect(collided.report.derived_package_destinations).toEqual([]);
+  });
+
+  it("derives the implicit group a nested package command creates under a package root it owns", async () => {
+    const templateRegistrations = PM_COMMAND_DESTINATION_CONTRACTS.filter(
+      ({ owner }) => owner === "package:builtin-templates",
+    ).map(({ command }) => ({
+      command,
+      source: { layer: "project", name: "builtin-templates" },
+    }));
+    const result = await runGrammarGate(
+      [...liveCommandSummaries, { command: "templates import remote", positionals: [] }],
+      {
+        runtimeCommands: [
+          ...PM_COMMAND_DESTINATION_CONTRACTS.map(({ command }) => command),
+          "templates import remote",
+        ],
+        extensionCommands: [
+          ...templateRegistrations,
+          {
+            command: "templates import remote",
+            source: { layer: "project", name: "builtin-templates" },
+            displaced_sources: "not-a-list",
+          },
+        ],
+      },
+    );
+    expect(result.report).toMatchObject({
+      ok: true,
+      positionals: { ok: true, findings: [] },
+    });
+    expect(result.report.derived_package_destinations.map(({ command }) => command)).toEqual([
+      "templates import",
+      "templates import remote",
+    ]);
+    expect(result.report.positionals.inactive_package_commands).not.toContain("templates import");
   });
 
   it.each(["closed", "canceled", "missing"])("rejects a %s consolidation owner through the mandatory gate", async (ownerStatus) => {

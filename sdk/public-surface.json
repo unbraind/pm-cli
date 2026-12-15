@@ -3794,7 +3794,7 @@
         "signature ./sdk/contracts:verifyPmCliGrammar"
       ],
       "package_version": "2026.12.14",
-      "reason": "pm-j5za12: verifyPmCliGrammar gains a second public overload that takes an explicit destination census (the checked-in census plus derivePackageOwnedCommandDestinations rows). The existing two-argument overload is unchanged, so every current caller still type-checks."
+      "reason": "pm-j5za12: verifyPmCliGrammar gains a first public overload that takes an explicit destination census (the checked-in census plus derivePackageOwnedCommandDestinations rows). The original two-argument overload is unchanged and declared last, so existing calls, Parameters<typeof verifyPmCliGrammar> and strict apply() calls keep their types (tests/types/grammar-census-overloads.test-d.ts)."
     }
   ],
   "entrypoints": {
@@ -24637,7 +24637,7 @@
           "classification": "contract_data",
           "kind": "function",
           "name": "verifyPmCliGrammar",
-          "signature": "{ (commands: readonly string[], aliases?: readonly PmCommandAliasContract[]): PmCliGrammarReport; (commands: readonly string[], aliases: readonly PmCommandAliasContract[], destinations: readonly PmCommandDestinationContract[]): PmCliGrammarReport; } | calls: (commands: readonly string[], aliases?: readonly PmCommandAliasContract[]) => PmCliGrammarReport ; (commands: readonly string[], aliases: readonly PmCommandAliasContract[], destinations: readonly PmCommandDestinationContract[]) => PmCliGrammarReport"
+          "signature": "{ (commands: readonly string[], aliases: readonly PmCommandAliasContract[], destinations: readonly PmCommandDestinationContract[]): PmCliGrammarReport; (commands: readonly string[], aliases?: readonly PmCommandAliasContract[]): PmCliGrammarReport; } | calls: (commands: readonly string[], aliases: readonly PmCommandAliasContract[], destinations: readonly PmCommandDestinationContract[]) => PmCliGrammarReport ; (commands: readonly string[], aliases?: readonly PmCommandAliasContract[]) => PmCliGrammarReport"
         },
         {
           "classification": "contract_data",
@@ -29533,7 +29533,7 @@
           "classification": "contract_data",
           "kind": "function",
           "name": "verifyPmCliGrammar",
-          "signature": "{ (commands: readonly string[], aliases?: readonly PmCommandAliasContract[]): PmCliGrammarReport; (commands: readonly string[], aliases: readonly PmCommandAliasContract[], destinations: readonly PmCommandDestinationContract[]): PmCliGrammarReport; } | calls: (commands: readonly string[], aliases?: readonly PmCommandAliasContract[]) => PmCliGrammarReport ; (commands: readonly string[], aliases: readonly PmCommandAliasContract[], destinations: readonly PmCommandDestinationContract[]) => PmCliGrammarReport"
+          "signature": "{ (commands: readonly string[], aliases: readonly PmCommandAliasContract[], destinations: readonly PmCommandDestinationContract[]): PmCliGrammarReport; (commands: readonly string[], aliases?: readonly PmCommandAliasContract[]): PmCliGrammarReport; } | calls: (commands: readonly string[], aliases: readonly PmCommandAliasContract[], destinations: readonly PmCommandDestinationContract[]) => PmCliGrammarReport ; (commands: readonly string[], aliases?: readonly PmCommandAliasContract[]) => PmCliGrammarReport"
         },
         {
           "classification": "contract_data",
