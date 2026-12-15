@@ -932,6 +932,52 @@ describe("runInit", () => {
     }
   });
 
+  it("prints the effective telemetry state on first run and names the input that turns it off (GH-1852)", async () => {
+    const tempRoot = await mkdtemp(path.join(os.tmpdir(), "pm-init-telemetry-"));
+    const signals = ["VITEST", "VITEST_WORKER_ID", "NODE_TEST_CONTEXT", "NODE_ENV", "PM_TELEMETRY_DISABLED", "DO_NOT_TRACK", "PM_NO_TELEMETRY", "PM_TELEMETRY_ENDPOINT", "PM_TELEMETRY_SOURCE_CONTEXT", "PM_TELEMETRY_SEND_TEST_EVENTS", "PM_GLOBAL_PATH"];
+    const saved = new Map(signals.map((key) => [key, process.env[key]]));
+    try {
+      // The global profile consents at max capture, as the runtime reads it.
+      const globalRoot = path.join(tempRoot, "global");
+      process.env.PM_GLOBAL_PATH = globalRoot;
+      await mkdir(globalRoot, { recursive: true });
+      const globalSettings = await readSettings(globalRoot);
+      await writeSettings(globalRoot, { ...globalSettings, telemetry: { ...globalSettings.telemetry, enabled: true, capture_level: "max" } });
+      // The test runner's own signals are cleared, so the environment decides nothing unless a case sets it.
+      for (const key of signals.filter((name) => name !== "PM_GLOBAL_PATH")) delete process.env[key];
+      const enabled = await runInit("acme", { path: path.join(tempRoot, "enabled") }, { defaults: true });
+      expect(enabled.effective_telemetry).toEqual({ enabled: true, configured_enabled: true, decided_by: null });
+      expect(summarizeInitResult(enabled, true).telemetry).toBe("enabled (max)");
+      process.env.PM_TELEMETRY_DISABLED = "1";
+      const optedOut = await runInit("acme", { path: path.join(tempRoot, "opted-out") }, { defaults: true });
+      // The full result (JSON and --verbose), the concise result and the first-run line all say the same (Codex review on PR #1862).
+      const effective = { enabled: false, configured_enabled: true, decided_by: "env:PM_TELEMETRY_DISABLED" };
+      expect(optedOut.effective_telemetry).toEqual(effective);
+      // A summary reports the policy the init recorded, not the environment it is summarized under.
+      expect(summarizeInitResult(enabled).effective_telemetry).toEqual({ enabled: true, configured_enabled: true, decided_by: null });
+      expect(summarizeInitResult(enabled, true).telemetry).toBe("enabled (max)");
+      expect(summarizeInitResult(optedOut).effective_telemetry).toEqual(effective);
+      expect(summarizeInitResult(optedOut, true).telemetry).toBe("disabled by PM_TELEMETRY_DISABLED (configured: enabled (max))");
+      // A configured decline needs no cause: it already reads disabled.
+      const declined = {
+        ...optedOut,
+        settings: { ...optedOut.settings, telemetry: { ...optedOut.settings.telemetry, enabled: false } },
+        effective_telemetry: { ...effective, configured_enabled: false },
+      };
+      expect(summarizeInitResult(declined, true).telemetry).toBe("disabled (max)");
+      // A result built by hand without the field resolves the same state from its settings and the environment.
+      const { effective_telemetry: _recorded, ...handBuilt } = optedOut;
+      expect(summarizeInitResult(handBuilt).effective_telemetry).toEqual(effective);
+      expect(summarizeInitResult(handBuilt, true).telemetry).toBe("disabled by PM_TELEMETRY_DISABLED (configured: enabled (max))");
+    } finally {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   it("summarizes an init result into a concise projection without the full settings tree", async () => {
     const tempRoot = await mkdtemp(path.join(os.tmpdir(), "pm-init-summary-"));
     try {

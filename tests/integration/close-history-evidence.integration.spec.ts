@@ -117,6 +117,9 @@ describe("close history evidence", () => {
                   "Expected",
                   "--actual-result",
                   "Observed",
+                  // GH-1850: bound to the revision the refusal observed.
+                  "--expect-hash",
+                  (context.runCli(["get", id, "--json"], { expectJson: true }).json as { item_hash: string }).item_hash,
                 ],
               },
             },

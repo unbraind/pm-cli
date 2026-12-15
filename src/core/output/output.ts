@@ -923,12 +923,21 @@ function activeCliInvocation(
 }
 
 /** Formats a command result after command-level output ownership is resolved. */
-function formatEffectiveOutput(
-  effectiveResult: unknown,
-  nativeOutput: boolean,
+/**
+ * The encoding `printResult` will use for the active command: a read-output
+ * `--output-format` in any position, else `--json` or a JSON workspace default.
+ * A command that prints a compact display for people asks this, so JSON in
+ * every spelling still gets the full result.
+ */
+export function selectedOutputFormat(options: OutputOptions): "json" | "toon" {
+  return resolveOutputEncoding(options, resolveDefaultOutputFormat(options)).format;
+}
+
+/** The command and options a printed result's read-output controls are judged with, and the encoding they select. */
+function resolveOutputEncoding(
   options: OutputOptions,
   defaultFormat: "json" | "toon",
-): string {
+): { command: string | undefined; cliInvocation: ReturnType<typeof activeCliInvocation>; commandOptions: Record<string, unknown>; format: "json" | "toon" } {
   const activeCommandContext = getActiveCommandContext();
   const command = options.command ?? activeCommandContext?.command;
   const cliInvocation = activeCliInvocation(activeCommandContext, options.command);
@@ -957,6 +966,16 @@ function formatEffectiveOutput(
   };
   const format =
     resolveReadOutputEncoding(command ?? "", commandOptions) ?? defaultFormat;
+  return { command, cliInvocation, commandOptions, format };
+}
+
+function formatEffectiveOutput(
+  effectiveResult: unknown,
+  nativeOutput: boolean,
+  options: OutputOptions,
+  defaultFormat: "json" | "toon",
+): string {
+  const { command, cliInvocation, commandOptions, format } = resolveOutputEncoding(options, defaultFormat);
   const resolvedCommandOptions = {
     ...commandOptions,
     resolvedOutputFormat: format,

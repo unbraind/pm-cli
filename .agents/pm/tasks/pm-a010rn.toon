@@ -1,0 +1,19 @@
+id: pm-a010rn
+title: "Make changelog:pm:check fail on a closed item omitted from the changelog, once pm-changelog offers that check mode"
+description: "pm-changelog reports closed_item_omitted as an advisory and keeps the check's exit status, so the hosted static gate passes a pinned omission with only a warning. GH-1856 closed under an explicit waiver for that gap. Upstream request: pm-changelog#517."
+type: Task
+status: open
+priority: 2
+tags[3]: changelog,gate,release
+created_at: "2026-12-14T19:40:38.644Z"
+updated_at: "2026-12-14T20:20:12.111Z"
+author: "harness:claude-code"
+estimated_minutes: 45
+acceptance_criteria: "A pm-changelog release offers a check mode that exits non-zero on closed_item_omitted; changelog:pm:check passes that option and still passes on main; In a scratch worktree, a closed item pinned to a released version without an entry fails changelog:pm:check, and the same probe without the option exits 0 (negative control); pm-gh1856's gate_evidence becomes gate_strengthened with that control before its waiver expires on 2027-02-14"
+parent: pm-u9d0
+risk: low
+confidence: medium
+expected_result: "pnpm changelog:pm:check exits non-zero, naming the item and its pinned release, when a closed item is pinned to a released version but missing from every changelog section; on main it still passes."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1856,discovered_from,"2026-12-14T19:40:38.644Z","harness:claude-code","cli:create:dep",detected
+body: ""

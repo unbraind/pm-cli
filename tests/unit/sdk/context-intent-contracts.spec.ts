@@ -858,7 +858,6 @@ describe("context intent contracts", () => {
       "context_intent",
       "count",
       "filters",
-      "has_more",
       "now",
       "omission_receipt",
       "projection",
@@ -869,6 +868,18 @@ describe("context intent contracts", () => {
     ]) {
       expect(projected).not.toHaveProperty(key);
     }
+    // Whether more rows follow describes the page itself, so a resumed page carries has_more from its own cursor,
+    // and a last page says false explicitly (GH-1854). truncated stays referenced from the first page.
+    expect(projected).toMatchObject({ has_more: false });
+    const middle = attachReadOutputContracts(
+      "search",
+      { after: cursor },
+      { query: "q", items: [{ id: "pm-3" }], has_more: true, truncated: true, next_cursor: "next" },
+    );
+    expect(middle).toMatchObject({ has_more: true, next_cursor: "next" });
+    expect(middle).not.toHaveProperty("truncated");
+    const cursorOnly = attachReadOutputContracts("context", { after: cursor }, { items: [], next_cursor: "next" });
+    expect(cursorOnly).toMatchObject({ has_more: true });
 
     for (const after of [
       Buffer.from(JSON.stringify({ fingerprint: 42 })).toString("base64url"),

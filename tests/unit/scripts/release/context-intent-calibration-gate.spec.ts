@@ -300,16 +300,32 @@ describe("context intent calibration gate", () => {
     expect(() =>
       _testOnly.validateCursorPage("list", { context_intent: {} }, true),
     ).toThrow("repeated invariant metadata");
-    expect(() => _testOnly.validateCursorPage("list", {}, false)).toThrow(
+    expect(() => _testOnly.validateCursorPage("list", { has_more: false }, false)).toThrow(
       "omitted its result collection",
     );
     expect(() =>
       _testOnly.validateCursorPage(
         "list",
-        { items: [], next_cursor: "cursor" },
+        { items: [], has_more: true, next_cursor: "cursor" },
         false,
       ),
     ).toThrow("omitted every result row");
+    // A continuation keeps has_more, and it must agree with next_cursor on every page (GH-1854).
+    expect(() =>
+      _testOnly.validateCursorPage("list", { items: [{ id: "a" }], has_more: true, next_cursor: "cursor" }, true),
+    ).not.toThrow();
+    expect(() =>
+      _testOnly.validateCursorPage("list", { items: [{ id: "a" }], has_more: false }, true),
+    ).not.toThrow();
+    expect(() =>
+      _testOnly.validateCursorPage("list", { items: [{ id: "a" }], has_more: true }, true),
+    ).toThrow("has_more disagrees with next_cursor");
+    expect(() =>
+      _testOnly.validateCursorPage("list", { items: [{ id: "a" }], next_cursor: "cursor" }, true),
+    ).toThrow("has_more disagrees with next_cursor");
+    expect(() =>
+      _testOnly.validateCursorPage("list", { items: [{ id: "a" }], has_more: false, next_cursor: "cursor" }, false),
+    ).toThrow("has_more disagrees with next_cursor");
     expect(() =>
       _testOnly.assertCursorRowParity("list", ["a"], ["a", "b"]),
     ).toThrow("duplicated, omitted, or reordered");
@@ -329,7 +345,7 @@ describe("context intent calibration gate", () => {
         {},
         {
           maxPages: 1,
-          runPage: async () => ({ items: [{ id: "a" }], next_cursor: "next" }),
+          runPage: async () => ({ items: [{ id: "a" }], has_more: true, next_cursor: "next" }),
           runBaseline: async () => ({ items: [{ id: "a" }] }),
         },
       ),
@@ -341,6 +357,7 @@ describe("context intent calibration gate", () => {
         {
           runPage: async () => ({
             items: [{ id: "a" }],
+            has_more: false,
             padding: "x".repeat(200),
           }),
           runBaseline: async () => ({ items: [{ id: "a" }] }),
@@ -355,8 +372,8 @@ describe("context intent calibration gate", () => {
         {
           runPage: async () =>
             page++ === 0
-              ? { items: [{ id: "a" }], next_cursor: "next" }
-              : { items: [{ id: "b" }] },
+              ? { items: [{ id: "a" }], has_more: true, next_cursor: "next" }
+              : { items: [{ id: "b" }], has_more: false },
           runBaseline: async () => ({
             items: [{ id: "a" }, { id: "b" }],
             padding: "x".repeat(500),

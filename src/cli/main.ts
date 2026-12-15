@@ -2301,7 +2301,7 @@ async function runPmCliInReproducibleContext(rawArgv: string[], settingsPolicy: 
       });
     }
     restorePmAuthor = applyInvocationAuthorOverride(bootstrapGlobal.author);
-    enforceExplicitRetryForFlagTypos(bootstrapInvocation);
+    enforceExplicitRetryForFlagTypos(bootstrapInvocation, rawArgv);
     restorePagerPolicy = applyBootstrapPagerPolicy(invocationArgv);
     const registrationSelection = resolveCoreCommandRegistrationSelection(invocationArgv);
     await registerCoreCommandFamilies(program, registrationSelection);

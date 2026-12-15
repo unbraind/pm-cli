@@ -1241,6 +1241,28 @@ describe("runUpdate", () => {
       expect(reopenNullClosedAtDocument.metadata.status).toBe("open");
       expect(reopenNullClosedAtDocument.metadata.closed_at).toBeUndefined();
       expect(reopenNullClosedAtDocument.metadata.completed_at).toBeUndefined();
+
+      // GH-1853: only a terminal-to-active move that cleared closure evidence warns, naming exactly what it cleared.
+      const warn = (status: string, from: string, before: Record<string, unknown>, after: Record<string, unknown> = {}) =>
+        _testOnlyUpdateCommand.clearedTerminalEvidenceWarnings({ ...reopenNullClosedAtDocument.metadata, ...after, status }, before, from, statusRegistry);
+      expect(warn("open", "closed", { closed_at: "2026-01-01T00:00:00.000Z", resolution: "done" })).toEqual([
+        'terminal_evidence_cleared:pm-direct-reopen-null:closed_at,resolution:pm item reopen pm-direct-reopen-null "<reason>" keeps the closure as recurrence evidence',
+      ]);
+      expect(warn("open", "closed", {})).toEqual([]);
+      expect(warn("in_progress", "open", { closed_at: "2026-01-01T00:00:00.000Z" })).toEqual([]);
+      expect(warn("canceled", "closed", { close_reason: "done" })).toEqual([]);
+      // Codex review on PR #1862: a field the update set while reopening was added, not cleared.
+      expect(warn("open", "closed", { closed_at: "2026-01-01T00:00:00.000Z" }, { resolution: "new" })).toEqual([
+        'terminal_evidence_cleared:pm-direct-reopen-null:closed_at:pm item reopen pm-direct-reopen-null "<reason>" keeps the closure as recurrence evidence',
+      ]);
+      // Greptile review on PR #1862: a reopen that writes a new close reason keeps that field, so it is not cleared.
+      expect(warn("open", "closed", { close_reason: "old reason" }, { close_reason: "New reason" })).toEqual([]);
+      // Codex review on PR #1862: a value the store drops on write is cleared, by the store's own rule per field.
+      expect(warn("open", "closed", { resolution: "done", close_reason: "old", fixed_version: "1.0", actual_result: "seen" }, { resolution: "  ", close_reason: "", fixed_version: null, actual_result: "seen" })).toEqual([
+        'terminal_evidence_cleared:pm-direct-reopen-null:close_reason,resolution,fixed_version:pm item reopen pm-direct-reopen-null "<reason>" keeps the closure as recurrence evidence',
+      ]);
+      // A blank close reason is kept by the store, which drops only an empty one.
+      expect(warn("open", "closed", { close_reason: "old" }, { close_reason: "  " })).toEqual([]);
     });
   });
 

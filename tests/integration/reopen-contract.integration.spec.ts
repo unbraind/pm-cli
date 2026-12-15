@@ -76,6 +76,40 @@ describe("recurrence presentation contracts", () => {
     });
   });
 
+  it("names the closure fields a plain update cleared and points to item reopen, which keeps them as evidence (GH-1853)", async () => {
+    await withTempPmPath(async (context) => {
+      const closeArgs = (id: string) => ["close", id, "Original reason", "--resolution", "Original resolution", "--expected", "Original expectation", "--actual", "Original observation"];
+      const create = () => (context.runCli(["create", "Issue", "Preserve recurrence history", "--create-mode", "progressive", "--json"], { expectJson: true }).json as { item: { id: string } }).item.id;
+
+      const viaUpdate = create();
+      expect(context.runCli(closeArgs(viaUpdate)).code).toBe(0);
+      const updated = context.runCli(["update", viaUpdate, "--status", "open", "--json"], { expectJson: true });
+      expect(updated.code, updated.stderr).toBe(0);
+      expect((updated.json as { warnings: string[] }).warnings).toContain(
+        `terminal_evidence_cleared:${viaUpdate}:closed_at,completed_at,close_reason,resolution,expected_result,actual_result:pm item reopen ${viaUpdate} "<reason>" keeps the closure as recurrence evidence`,
+      );
+      const updatedHistory = context.runCli(["history", viaUpdate, "--full", "--json"], { expectJson: true });
+      expect((updatedHistory.json as { history: Array<{ op: string }> }).history.map((entry) => entry.op)).toEqual(["create", "close", "update"]);
+      // An update that keeps the item active, or one that leaves it terminal, clears nothing and warns nothing.
+      const again = context.runCli(["update", viaUpdate, "--status", "in_progress", "--json"], { expectJson: true });
+      expect(JSON.stringify(again.json)).not.toContain("terminal_evidence_cleared");
+
+      const viaReopen = create();
+      expect(context.runCli(closeArgs(viaReopen)).code).toBe(0);
+      const reopened = context.runCli(["item", "reopen", viaReopen, "The failure recurred", "--json"], { expectJson: true });
+      expect(reopened.code, reopened.stderr).toBe(0);
+      expect(JSON.stringify(reopened.json)).not.toContain("terminal_evidence_cleared");
+      expect(reopened.json).toMatchObject({ recurrence: { reason: "The failure recurred", from_status: "closed" } });
+      const reopenedHistory = context.runCli(["history", viaReopen, "--full", "--json"], { expectJson: true });
+      expect((reopenedHistory.json as { history: Array<{ op: string }> }).history.map((entry) => entry.op)).toEqual(["create", "close", "reopen"]);
+
+      // Compact help is token-ratcheted (flag-lexicon gate), so the difference is documented in the explained help.
+      const explained = context.runCli(["update", "--help", "--explain"]);
+      expect(explained.stdout).toContain("terminal_evidence_cleared:<id>:<fields>");
+      expect(explained.stdout).toContain('"pm item reopen <ID> <reason>" records a reopen event');
+    });
+  });
+
   it("exposes the same operation through typed SDK and generic MCP dispatch", async () => {
     await withTempPmPath(async (context) => {
       const created = await runCreate(

@@ -357,9 +357,23 @@ The first cursor page carries the complete projection, filtering, sorting,
 completeness, row, and omission contracts. Continuation pages replace those
 chain-invariant blocks with `continuation_contract`, which carries the cursor's
 query fingerprint and a compact restore instruction. Continuations retain only
-the rows and next cursor needed to advance the chain; page counts, total,
-truncation, timestamps, and the full intent receipt are referenced from the
-first page instead of being re-emitted. Calls
+the rows, next cursor and page state needed to advance the chain: `has_more`
+on every resumed page, true when `next_cursor` is present and false on the
+last page. An `--output-limit` that cuts a page's rows also sets `has_more`,
+with `truncated` and `applied_bound` naming that limit. Before following
+`next_cursor` from such a page, reissue the same `after` request with a higher
+limit, or none, to read the rows it withheld: a cut page may carry no usable
+cursor (`search` and `context` omit `next_cursor`, while `list --json` reports
+it as null), and a cursor it does carry may continue past those rows. On any
+other page, continue with `next_cursor` while `has_more` is true. A first
+`search` or `context` page
+carries `has_more` only when more rows follow, so its absence ends the loop.
+`list` reports it in JSON and in `--full` TOON; its other TOON projections (the
+default brief one, `--compact` and `--fields`) may leave it out of a page that
+holds every row, where its absence also ends the loop. The query
+page's `truncated`, page counts, total,
+timestamps, and the full
+intent receipt are referenced from the first page instead of being re-emitted. Calls
 without `--for` remain byte-compatible with the ordinary projection path apart
 from the universal row contract.
 

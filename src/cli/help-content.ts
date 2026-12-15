@@ -454,6 +454,7 @@ const HELP_BY_COMMAND_PATH: Record<string, HelpBundle> = {
     tips: [
       'Use "pm close <ID> <TEXT>" to close items instead of --status closed.',
       "When reopening from closed to a non-terminal status, update clears stale close_reason unless explicitly set via --close-reason.",
+      'Moving a closed item back to active work with update clears its closure fields and warns terminal_evidence_cleared:<id>:<fields>; "pm item reopen <ID> <reason>" records a reopen event that keeps the closure as recurrence evidence.',
       'Use "pm append <ID> --body <text>" for additive notes; use update --body to replace body content.',
     ],
   },

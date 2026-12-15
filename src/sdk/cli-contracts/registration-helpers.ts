@@ -5,6 +5,7 @@
  */
 import { Option, type Command } from "commander";
 import { resolvePmHistoryOperation } from "./command-aliases.js";
+import { selectedOutputFormat } from "../../core/output/output.js";
 import {
   pathExists,
   refreshSearchArtifactsForMutation,
@@ -51,7 +52,7 @@ export {
 
 export { setActiveCommandResult };
 
-export { printError, printResult, writeStdout };
+export { printError, printResult, selectedOutputFormat, writeStdout };
 
 /** Let an active package asynchronously augment a completed command result. */
 export async function applyActiveCommandResultService(

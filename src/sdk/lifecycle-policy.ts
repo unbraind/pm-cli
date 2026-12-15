@@ -60,6 +60,16 @@ export interface CloseOperationResult {
   follow_up?: CloseEvidenceFollowUp;
   /** Validation and lifecycle policy receipts. */
   warnings: string[];
+  /** Present when this close cleared an active claim another principal held (GH-1851). */
+  released_claim?: ReleasedClaimReceipt;
+}
+
+/** The claim a terminal transition cleared from another principal: who held it, so they learn of the handoff. */
+export interface ReleasedClaimReceipt {
+  /** The assignee who held the claim. */
+  previous_assignee: string;
+  /** The principal that held it, which may name one session of a harness. */
+  previous_principal: string;
 }
 
 /** Per-close completion provenance, also sealed into the immutable close event. */

@@ -46,7 +46,6 @@ const INVARIANT_CONTINUATION_KEYS = Object.freeze([
   "context_intent",
   "count",
   "filters",
-  "has_more",
   "now",
   "omission_receipt",
   "projection",
@@ -268,6 +267,12 @@ function validateCursorPage(command, page, continuation) {
   if (repeated.length > 0) {
     throw new Error(
       `${command}: continuation repeated invariant metadata: ${repeated.join(", ")}`,
+    );
+  }
+  // Whether more rows follow is the page's own state, so every page carries it (GH-1854).
+  if (page.has_more !== (typeof page.next_cursor === "string")) {
+    throw new Error(
+      `${command}: cursor page has_more disagrees with next_cursor`,
     );
   }
   if (!Array.isArray(page.items)) {

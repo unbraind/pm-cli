@@ -161,8 +161,25 @@ convenience functions return sparse metadata when `after` resumes a producer
 page. Retain the first page's filters, projection, sorting, totals and completeness
 certificate. Subsequent pages carry `continuation_contract` with
 `metadata: "reference"` and `restore_with: "omit --after"`; repeated metadata
-is optional in `PmReadOutputProducerContinuation<Result>`. Follow `next_cursor`
-until it is empty, rather than relying on the optional `has_more` field.
+is optional in `PmReadOutputProducerContinuation<Result>`. Whether more rows
+follow describes the page itself, so every resumed page carries `has_more`,
+true when `next_cursor` is present and false on the last page. An
+`--output-limit` that cuts a page's rows also sets `has_more`, with `truncated`
+and `applied_bound` naming that limit. Before following `next_cursor` from
+such a page, a loop reissues the same `after` request with a higher
+`--output-limit`, or none, to read the rows it withheld: a cut page may carry no
+usable cursor (`search` and `context` omit `next_cursor`, while `list --json`
+reports it as null), and a cursor it does carry may continue past those rows.
+On any other page, a loop continues with `next_cursor` while `has_more` is
+true. A first
+`search` or `context` page that holds every row omits `has_more`, so its
+absence ends the loop. `list` reports it in JSON and in `--full` TOON; its
+other TOON projections (the default brief one, `--compact` and `--fields`) may
+leave it out of a page that holds every row, where its absence also ends the
+loop. The query page's `truncated` stays
+first-page metadata, so a loop follows `has_more`
+([pm-gh1854](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1854.toon);
+tracker record excluded from npm).
 An extension command's `--after` continues a page only when its value carries
 the SDK query-cursor envelope. A package operand that happens to be named
 `--after` keeps its first-page metadata

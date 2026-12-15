@@ -76,7 +76,9 @@ describe("extension --after operands and producer cursors (GH-1798)", () => {
         metadata: "reference",
         restore_with: "omit --after",
       });
-      for (const key of FIRST_PAGE_KEYS) expect(next, key).not.toHaveProperty(key);
+      // Whether more rows follow is the page's own state, so a continuation keeps has_more (GH-1854).
+      for (const key of FIRST_PAGE_KEYS.filter((name) => name !== "has_more")) expect(next, key).not.toHaveProperty(key);
+      expect(typeof next.has_more).toBe("boolean");
     });
   });
 });

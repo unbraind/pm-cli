@@ -2,11 +2,13 @@ id: pm-gh1855
 title: "GH-1855: a flag-typo refusal records the corrected flag as the attempted command, so the recovery bundle loses what the caller typed"
 description: "Reported on GH-1855 (pm 2026.12.12). pm get <id> --deph full --json exits 2 and identifies the typo, but recovery.attempted_command, recovery.suggested_retry and recovery.provided_fields all show the corrected --depth. An agent that keeps only the recovery bundle cannot tell what it actually sent, and a review of agent mistakes sees none. attempted_command and provided_fields must preserve the caller's input; only suggested_retry uses the correction. pm-stq61b (closed) fixed dash-leading prose values in the same unknown-option recovery path."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: agent-ux,"area:recovery","gh:1855",refusal-contract
 created_at: "2026-12-13T02:05:08.448Z"
-updated_at: "2026-12-13T21:08:37.956Z"
+updated_at: "2026-12-15T03:55:12.397Z"
+closed_at: "2026-12-14T13:22:55.290Z"
+completed_at: "2026-12-14T13:22:55.290Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "A flag-typo refusal's recovery.attempted_command and provided_fields preserve the flag as typed; suggested_retry carries the corrected flag; A spec runs the GH-1855 reproduction and asserts all three fields, including a typo with an inline value (--deph=full)"
@@ -15,9 +17,25 @@ risk: low
 confidence: high
 severity: medium
 repro_steps: "pm init; id=$(pm create Task 'Flag recovery' --json | jq -er .id); pm get $id --deph full --json 2>refusal.json; jq '{code,attempted:.recovery.attempted_command,retry:.recovery.suggested_retry,provided:.recovery.provided_fields}' refusal.json"
+resolution: "A flag-typo refusal's attempted_command and provided_fields echo what the caller typed, in the spelling typed (underscores included, a leading one too, and a spelling bootstrap corrected keeps its typed name whatever its shape, trimmed as every recovery field is); list merges, help protection and option binding no longer re-spell the typed flags. provided_fields lists flag-shaped tokens up to a standalone -- terminator. Only suggested_retry carries the corrected flag, and an unknown option with no typo candidate still renders a command alias by its canonical name (pm-y0zxck). An invocation the CLI's history-redact redaction applies to, by its own classification of the normalized argv, is the exception: its matcher values must never be shown, and bootstrap moves and reshapes tokens (an item id given with --id, a bare key:value, a flag-shaped value it corrects), so no reading of the typed tokens could be bound to the normalized invocation's redaction across twelve review rounds. Its attempted_command is the CLI's redaction of the normalized invocation, as on main, and provided_fields reads that redaction up to where the normalized terminator stood. Its examples, normalized_args and suggested_retry show the normalized tokens, redacted where the plain or the corrected reading redacts one, the corrected reading stopping at the terminator; the CLI then replaces normalized_args and suggested_retry with its plain redaction when it recognizes the redacted command, as on main. Its message shows flag names only, every inline value redacted, and withholds a name that occurs, trimmed, inside any text the redaction hides; that text is normalized, so the typo is withheld with a hidden correction. Without source positions a matcher holding a flag's name cannot be told apart from the typo, so it withholds guidance main gives in that case rather than show part of a matcher, and keeps the correction, and with it the refusal's surface, whenever the correction is not hidden. An exact typed echo for history redact needs bootstrap to report source positions (pm-y0kn93)."
 expected_result: attempted_command and provided_fields show --deph; suggested_retry shows --depth.
-actual_result: All three show --depth.
+actual_result: "The branch's tests for this fix pass and fail on main a7d65bcdc; full coverage 100/100/100/100 on the branch (85,731 statements, 66,880 branches)."
 component: cli/recovery
-dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-stq61b,related,"2026-12-13T02:05:08.448Z","harness:claude-code","cli:create:dep",detected
+  pm-y0zxck,related,"2026-12-14T14:30:05.231Z","harness:claude-code","cli:update:dep",detected
+comments[2]{created_at,author,text}:
+  "2026-12-15T00:55:20.007Z","harness:claude-code","Redaction invariant for a flag-typo refusal, settled over the PR #1862 review rounds: in each field (attempted_command, provided_fields, the message, examples, normalized_args, suggested_retry), a string that the CLI redaction of the normalized invocation hides is never shown more often than that redaction shows it. The typed attempt is the typed argv, redacted where the redactor would redact it as typed or with the flag corrections applied before the terminator, then bound by that rule, counting each hidden token together with the typed spellings bootstrap rewrote into it. Bootstrap moves and reshapes tokens (an item id given with --id, a bare key:value, a list merge), so matching typed tokens to normalized ones by text and position never converged under review; the count bound is what holds. The seeded property in tests/unit/cli/flag-typo-typed-attempt.spec.ts uses that redaction as its oracle."
+  "2026-12-15T01:46:02.073Z","harness:claude-code","Codex review of 8ceac6e10 on PR #1862 found three more ways the typed history-redact echo could show a hidden value or drop the typo: across rendered argument boundaries, by repeated occurrences inside one token, and by withholding a typo whose name held a common substring; it also measured a cubic slowdown from the count bound. Each fix of the count-bounded echo met a new interaction, so the PR follows its stopping rule: history redact keeps main's redacted invocation as its attempt, and the typed echo stays for every other command. The typed-history-redact reading is routed to the follow-up for bootstrap source positions."
+files[1]{path,scope,note}:
+  tests/unit/cli/flag-typo-typed-attempt.spec.ts,project,"Seeded property: no value the normalized invocation redaction hides appears anywhere in a flag-typo refusal (Codex reviews on PR #1862)"
+close_reason: "Fixed: a flag-typo refusal records the flag as typed and corrects only the retry"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-gh1855
+  gate_id: typo-refusal-attempted-command
+  negative_control: "On main a7d65bcdc, help-runtime.spec.ts (keeps the flag as typed in a typo refusal's recovery and corrects only the retry) and two cli-main-errors.spec.ts tests fail: attempted_command and provided_fields echo the corrected flag."
+  local_checks[2]: node scripts/run-tests.mjs test -- tests/integration/help-runtime.spec.ts tests/unit/cli/cli-main-errors.spec.ts,node scripts/run-tests.mjs coverage
+  hosted_checks[2]: Gates (coverage),Gates (static)
 body: ""

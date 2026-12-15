@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- GH-1855: a flag-typo refusal records the corrected flag as the attempted command, so the recovery bundle loses what the caller typed ([pm-gh1855](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1855.toon))
+- GH-1854: pm context --limit help says per section while the focus groups share one cap, and later context and search pages drop has_more while returning next_cursor ([pm-gh1854](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1854.toon))
+- GH-1853: update --status open on a closed item clears closure evidence silently, and neither help nor receipt points to pm item reopen ([pm-gh1853](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1853.toon))
+- GH-1852: pm init prints telemetry enabled (max) while PM_TELEMETRY_DISABLED turns runtime telemetry off ([pm-gh1852](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1852.toon))
+- GH-1851: closing an item another agent has claimed silently clears the claim, with no receipt field and no override ([pm-gh1851](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1851.toon))
+- GH-1850: the suggested retry after an already-terminal close refusal is not bound to the refused state, so it overwrites closure evidence another agent added meanwhile ([pm-gh1850](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1850.toon))
+
+### Closed
+
+- Closed: GH-1856: pm-cli's changelog commands must surface pm-changelog's pinned-omission advisory once a release carries it, and pm-p1ohqh's release attribution needs a separate review ([pm-gh1856](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1856.toon))
+
 ## 2026.12.14 - 2026-12-14
 
 ### Fixed

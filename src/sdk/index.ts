@@ -445,6 +445,7 @@ export {
   type InitAgentGuidanceResult,
   type InitConciseResult,
   type InitDisplayResult,
+  type InitEffectiveTelemetry,
   type InitInstalledPackagesSummary,
   type InitRegisteredTypePresetSummary,
   type InitTargetResolution,

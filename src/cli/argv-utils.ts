@@ -40,7 +40,29 @@ export function extractProvidedOptionFlags(argv: string[]): string[] {
   return ordered;
 }
 
+/**
+ * The long option flags as the caller typed them, values removed and repeats
+ * dropped: a refusal that echoes the caller's input keeps their spelling, so
+ * `--close_reasn` stays `--close_reasn` (GH-1855). Tokens after a standalone
+ * `--` are operands, and a token that is not shaped like a flag (a value such
+ * as `"--example words"`) is no flag either, unless bootstrap read it as one:
+ * `recognized` holds the tokens it corrected, so `"--close reason=done"` lists
+ * `--close reason`. Recovery fields are trimmed when they are written, so a
+ * name is trimmed before repeats are dropped (Codex review on PR #1862).
+ */
+export function extractTypedOptionFlags(argv: readonly string[], recognized: ReadonlySet<string> = new Set()): string[] {
+  const ordered: string[] = [];
+  const terminator = argv.indexOf("--");
+  for (const token of terminator === -1 ? argv : argv.slice(0, terminator)) {
+    // Bootstrap resolves any long spelling, a leading underscore included (`--_authr`), so any name counts.
+    const flag = recognized.has(token) ? token.split("=", 1)[0]!.trim() : /^--[^=\s]+(?==|$)/u.exec(token)?.[0];
+    if (flag !== undefined && !ordered.includes(flag)) ordered.push(flag);
+  }
+  return ordered;
+}
+
 export {
+  isHistoryRedactInvocation,
   quoteCommandArg,
   redactSensitiveCommandArgs,
   renderPmCommand,

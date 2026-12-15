@@ -35,10 +35,14 @@ import {
   type CloseOperationResult,
   type CloseEvidenceFollowUp,
   type CloseCompletionReceipt,
+  type ReleasedClaimReceipt,
   type TerminalTransitionPolicy,
 } from "../lifecycle-policy.js";
 import type { ItemDeferredField, ItemMetadata } from "../../types/index.js";
 import { deferrableItemFieldByKey, outstandingDeferredFields } from "../../core/item/deferred-fields.js";
+import { hashDocument } from "../../core/history/history.js";
+import { resolveClaimPrincipal } from "../../core/shared/author.js";
+import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning, type ClaimOwnership } from "./released-claim.js";
 import { nowIso } from "../../core/shared/time.js";
 import { isPmCliErrorDetails } from "../../core/shared/error-details.js";
 import { unicodeSafePrefix } from "../../core/shared/text-normalization.js";
@@ -81,6 +85,8 @@ export interface CloseResult {
   follow_up?: CloseEvidenceFollowUp;
   /** Validation and lifecycle receipts. */
   warnings: string[];
+  /** Present when this close cleared an active claim another principal held (GH-1851). */
+  released_claim?: ReleasedClaimReceipt;
 }
 
 interface AutoUnblockCandidate {
@@ -103,6 +109,14 @@ interface CloseMutationContext {
   closedAt: string;
   completedAt: string;
   lifecyclePolicy: TerminalTransitionPolicy;
+  /** The revision of the locked document this close decides on, read only when a refusal needs it. */
+  observedRevision: () => string;
+  /** The closing caller's claim principal, judged by the same rule as pm claim. */
+  claimPrincipal: string;
+  /** Receives the claim this close clears from another principal. */
+  onReleasedClaim: (receipt: ReleasedClaimReceipt) => void;
+  /** Told the ownership the locked close found before clearing it, for an update routed to close (GH-1851). */
+  onOwnershipFound?: (found: ClaimOwnership, claimPrincipal: string) => void;
 }
 
 type ValidateCloseMode = "off" | "warn" | "strict";
@@ -161,13 +175,22 @@ function findMissingCloseValidationFields(
   return missing;
 }
 
-/** Build an argv-safe update that appends acceptance evidence without repeating a terminal transition. */
-function closeEvidenceRecovery(metadata: ItemMetadata, commandScope: readonly string[], options: CloseCommandOptions = {}): { missing: string[]; suggested_retry: string; suggested_retry_args: string[] } | undefined {
+/**
+ * Build an argv-safe update that appends acceptance evidence without repeating
+ * a terminal transition. Given the revision the decision observed, the update
+ * carries it as `--expect-hash`, so it is refused with item_revision_conflict
+ * when another writer changed the item first, instead of replacing evidence
+ * that writer added (GH-1850).
+ */
+function closeEvidenceRecovery(metadata: ItemMetadata, commandScope: readonly string[], options: CloseCommandOptions = {}, observedRevision?: string): { missing: string[]; suggested_retry: string; suggested_retry_args: string[] } | undefined {
   const missing = findMissingCloseValidationFields(metadata);
   if (missing.length === 0) return undefined;
   const values = { resolution: options.resolution, expected_result: options.expectedResult, actual_result: options.actualResult };
   const missingFlags = missing.map((field) => `--${field.key.replaceAll("_", "-")}`);
-  const args = [...commandScope, "update", metadata.id, ...missing.flatMap((field, index) => [missingFlags[index]!, values[field.key]?.trim() || "<value>"])];
+  const guard = observedRevision === undefined ? [] : ["--expect-hash", observedRevision];
+  // A value that begins with a dash is bound inline: given apart, `--` would end option parsing and drop the guard.
+  const evidence = (flag: string, value: string): string[] => (value.startsWith("-") ? [`${flag}=${value}`] : [flag, value]);
+  const args = [...commandScope, "update", metadata.id, ...missing.flatMap((field, index) => evidence(missingFlags[index]!, values[field.key]?.trim() || "<value>")), ...guard];
   return { missing: missingFlags, suggested_retry: renderPmCommand(args), suggested_retry_args: args };
 }
 
@@ -357,6 +380,7 @@ async function autoUnblockResolvedDependents(
   author: string,
   statusRegistry: RuntimeStatusRegistry,
   commandScope: readonly string[],
+  releasedClaim: ReleasedClaimReceipt | undefined,
 ): Promise<string[]> {
   const candidates = findAutoUnblockCandidates(items, closedId, statusRegistry);
   const warnings: string[] = [];
@@ -435,7 +459,7 @@ async function autoUnblockResolvedDependents(
     const enriched = await enrichItemRevisionConflict(conflict, pmRoot) as PmCliError;
     // Discovery spans every blocked-role status, the same set the fan-out drew its candidates from.
     const blockedStatuses = [...statusRegistry.blocked_statuses].sort().join(",");
-    throw postCloseDependentConflict(enriched, { closedId, unblockedIds, conflictIds, failed, openStatus: statusRegistry.open_status, blockedStatuses, commandScope });
+    throw postCloseDependentConflict(enriched, { closedId, unblockedIds, conflictIds, failed, openStatus: statusRegistry.open_status, blockedStatuses, commandScope, releasedClaim });
   }
   return warnings;
 }
@@ -458,8 +482,36 @@ const POST_CLOSE_DETAIL_TRIMS = [
  * other failures first, then the revision change evidence, then pending ids
  * (one always stays). Each dropped entry is counted in its list's omitted
  * field, so a reader knows the list is partial.
+ *
+ * The lists are cut to fit beside the claim's omission marker, whatever the
+ * claim, so what they keep never depends on it: a claim too large to fit is
+ * the part dropped, not a dependent to unblock, and a claim judged again after
+ * the close (an update routed to close) is fitted as the close would have
+ * fitted it (Codex reviews on PR #1862).
  */
 function fitPostCloseDetails(details: Record<string, PmCliErrorDetailValue>): PmCliErrorDetails {
+  const claim = details.released_claim;
+  delete details.released_claim;
+  details.released_claim_omitted = "byte_limit";
+  trimPostCloseLists(details);
+  delete details.released_claim_omitted;
+  if (claim !== undefined) {
+    details.released_claim = claim;
+    if (!fitsDetailCeiling(details)) {
+      delete details.released_claim;
+      details.released_claim_omitted = "byte_limit";
+    }
+  }
+  return details;
+}
+
+/** Whether details fit the error's byte ceiling, without narrowing the caller's record. */
+function fitsDetailCeiling(details: Record<string, PmCliErrorDetailValue>): boolean {
+  return isPmCliErrorDetails(details);
+}
+
+/** Drop the last entries of each bounded list until the details fit, counting what each list omits. */
+function trimPostCloseLists(details: Record<string, PmCliErrorDetailValue>): void {
   for (const trim of POST_CLOSE_DETAIL_TRIMS) {
     const list = details[trim.list];
     if (!Array.isArray(list)) continue;
@@ -468,7 +520,28 @@ function fitPostCloseDetails(details: Record<string, PmCliErrorDetailValue>): Pm
       Reflect.set(details, trim.omitted, Number(details[trim.omitted]) + 1);
     }
   }
-  return details;
+}
+
+/**
+ * A post-close refusal whose released claim the caller judged again: an update
+ * routed to close may report the claim its field update found, so its refusal
+ * must carry that claim rather than the close's own (GH-1851). The judgment is
+ * given the claim the refusal reports and says whether the close's own claim
+ * stands; the refusal reports it as fitted (or omitted) already. Any other
+ * error is returned unchanged.
+ */
+export function reconcilePostCloseReleasedClaim(
+  error: unknown,
+  judge: (closeReleased: ReleasedClaimReceipt | undefined) => { released: ReleasedClaimReceipt | undefined; closeReportStands: boolean },
+): unknown {
+  if (!isItemRevisionConflict(error) || error.context.reason !== POST_CLOSE_AUTO_UNBLOCK_REFUSED_REASON) return error;
+  const { released_claim: reported, released_claim_omitted: _omitted, ...rest } = structuredClone(error.context.details ?? {}) as Record<string, PmCliErrorDetailValue>;
+  const { released, closeReportStands } = judge(reported as unknown as ReleasedClaimReceipt | undefined);
+  if (closeReportStands) return error;
+  return new PmCliError(error.message, error.exitCode, {
+    ...error.context,
+    details: fitPostCloseDetails({ ...rest, ...(released === undefined ? {} : { released_claim: { ...released } }) }),
+  });
 }
 
 /** Name at most the report limit of ids, then count the rest. */
@@ -496,6 +569,8 @@ function postCloseDependentConflict(conflict: PmCliError, fanOut: {
   openStatus: string;
   blockedStatuses: string;
   commandScope: readonly string[];
+  /** The claim the committed close released, which the refusal reports since the close's own result is lost (GH-1851). */
+  releasedClaim: ReleasedClaimReceipt | undefined;
 }): PmCliError {
   const { closedId, conflictIds, failed, commandScope } = fanOut;
   const dependent = String(conflict.context.item_id);
@@ -527,6 +602,7 @@ function postCloseDependentConflict(conflict: PmCliError, fanOut: {
       pending_unblock_omitted: Math.max(0, conflictIds.length - POST_CLOSE_REPORT_LIMIT),
       auto_unblock_failed: reported,
       auto_unblock_failed_omitted: Math.max(0, failed.length - POST_CLOSE_REPORT_LIMIT),
+      ...(fanOut.releasedClaim === undefined ? {} : { released_claim: { ...fanOut.releasedClaim } }),
     }),
     // Every committed write before the refusal: the close and each dependent already unblocked.
     side_effects: [{ path: `history/${closedId}.jsonl`, op: "close" }, ...fanOut.unblockedIds.map((id) => ({ path: `history/${id}.jsonl`, op: "update" }))],
@@ -545,15 +621,23 @@ export async function committedCloseDependentConflict(
   error: unknown,
   id: string,
   pmRoot: string,
-): Promise<{ warnings: string[]; dependent_revision_conflict: DependentRevisionConflict } | undefined> {
+): Promise<{ warnings: string[]; dependent_revision_conflict: DependentRevisionConflict; released_claim?: ReleasedClaimReceipt } | undefined> {
   if (!isItemRevisionConflict(error) || !error.context.side_effects?.some((effect) => `${effect.op}:${effect.path}` === `close:history/${id}.jsonl`)) return undefined;
   const dependent = String(error.context.item_id);
   const unblocked = error.context.side_effects!.filter((effect) => effect.op === "update").map((effect) => effect.path.slice("history/".length, -".jsonl".length));
+  // The committed close may also have released another principal's claim; its refusal records it, and the row keeps it.
+  const released = Object(error.context.details).released_claim as ReleasedClaimReceipt | undefined;
   return {
-    warnings: [...unblocked.map((unblockedId) => `auto_unblocked:${unblockedId}`), `auto_unblock_refused:${dependent}:item_revision_conflict`],
+    warnings: [
+      ...(released === undefined ? [] : [releasedClaimWarning(id, released)]),
+      ...unblocked.map((unblockedId) => `auto_unblocked:${unblockedId}`),
+      `auto_unblock_refused:${dependent}:item_revision_conflict`,
+    ],
+    ...(released === undefined ? {} : { released_claim: released }),
     dependent_revision_conflict: { item_id: dependent, error: toErrorMessage(error), ...(await itemRevisionConflictRowFields(error, pmRoot)) },
   };
 }
+
 
 function applyInlineCloseFields(
   metadata: ItemMetadata,
@@ -788,19 +872,6 @@ function applyCloseReason(
   return [];
 }
 
-/**
- * End ownership at closure: both the assignee and the claim principal clear,
- * so a closed item never keeps an active owner that only `pm release` could
- * remove later.
- */
-function clearCloseAssignee(metadata: ItemMetadata): string[] {
-  const cleared = (["assignee", "claim_principal"] as const).filter(
-    (key) => metadata[key] !== undefined,
-  );
-  for (const key of cleared) delete metadata[key];
-  return [...cleared];
-}
-
 /** Enforce terminal and closure policies before applying acceptance fields and the atomic lifecycle transition. */
 function mutateCloseMetadata(
   metadata: ItemMetadata,
@@ -813,7 +884,7 @@ function mutateCloseMetadata(
     throw new PmCliError(
       `Item ${metadata.id} is already terminal; use pm update to append acceptance evidence, or --force only for an intentional repeat closure.`,
       EXIT_CODE.CONFLICT,
-      { recovery: closeEvidenceRecovery(metadata, context.commandScope, context.options) },
+      { recovery: closeEvidenceRecovery(metadata, context.commandScope, context.options, context.observedRevision()) },
     );
   }
   const inlineChangedFields = applyInlineCloseFields(metadata, context.options);
@@ -856,7 +927,13 @@ function mutateCloseMetadata(
       /* v8 ignore stop */
     }
   }
-  changedFields.push(...clearCloseAssignee(metadata));
+  context.onOwnershipFound?.({ assignee: metadata.assignee, claim_principal: metadata.claim_principal }, context.claimPrincipal);
+  const releasedClaim = releasedClaimByOther(metadata, context.claimPrincipal);
+  if (releasedClaim !== undefined) {
+    context.onReleasedClaim(releasedClaim);
+    mutationWarnings.push(releasedClaimWarning(metadata.id, releasedClaim));
+  }
+  changedFields.push(...clearClaimOwnership(metadata));
   const blockerCleanup = applyTerminalOrderingPolicy(
     metadata,
     context.lifecyclePolicy,
@@ -881,6 +958,31 @@ export async function closeItem(
   closeReasonText: string | undefined,
   options: CloseOperationOptions,
   global: GlobalOptions,
+): Promise<CloseOperationResult> {
+  return closeItemObservingOwnership(id, closeReasonText, options, global, undefined);
+}
+
+/**
+ * The close an update routes to: {@link closeItem}, telling the caller the
+ * ownership the locked close found, so the routed update can tell whether
+ * another writer changed it after its own field update (GH-1851).
+ */
+export function runCloseObservingOwnership(
+  id: string,
+  closeReasonText: string | undefined,
+  options: CloseCommandOptions,
+  global: GlobalOptions,
+  onOwnershipFound: (found: ClaimOwnership, claimPrincipal: string) => void,
+): Promise<CloseResult> {
+  return closeItemObservingOwnership(id, closeReasonText, options, global, onOwnershipFound);
+}
+
+async function closeItemObservingOwnership(
+  id: string,
+  closeReasonText: string | undefined,
+  options: CloseOperationOptions,
+  global: GlobalOptions,
+  onOwnershipFound: ((found: ClaimOwnership, claimPrincipal: string) => void) | undefined,
 ): Promise<CloseOperationResult> {
   const pmRoot = resolvePmRoot(process.cwd(), global.path);
   const commandScope = resolvePmCommandScopeArgs(global);
@@ -981,6 +1083,8 @@ export async function closeItem(
     source: options.completedAt === undefined ? "close_time" : "asserted",
     ...(options.completedAt === undefined ? { hint: `completed_at defaults to the close time. If work finished earlier, correct it with ${renderPmCommand([...commandScope, "update", located.id, "--completed-at", "<ISO>"])}.` } : {}),
   };
+  // A retried mutate callback starts again from the locked read, so only its last decision is reported.
+  let releasedClaim: ReleasedClaimReceipt | undefined;
   const result = await mutateItemWithHistoryContextResolver({
     pmRoot,
     settings,
@@ -991,6 +1095,7 @@ export async function closeItem(
     force: options.force,
     resolveHistoryContext: () => ({ completion: { timestamp: completion.timestamp, source: completion.source } }),
     mutate(document) {
+      releasedClaim = undefined;
       if (options.completedAt === undefined && document.metadata.completed_at !== undefined) {
         completion = { timestamp: document.metadata.completed_at, source: "existing" };
       }
@@ -1007,6 +1112,12 @@ export async function closeItem(
         closedAt,
         completedAt,
         lifecyclePolicy,
+        observedRevision: () => hashDocument(document),
+        claimPrincipal: resolveClaimPrincipal(author),
+        onReleasedClaim: (receipt) => {
+          releasedClaim = receipt;
+        },
+        onOwnershipFound,
       });
     },
   });
@@ -1021,6 +1132,7 @@ export async function closeItem(
       suggested_command: evidence.suggested_retry,
       suggested_command_args: evidence.suggested_retry_args,
     } } : {}),
+    ...(releasedClaim === undefined ? {} : { released_claim: releasedClaim }),
     warnings: [
       ...result.warnings,
       // A journal-proven rollback close retires only the step's own item: it completes no work, so it must not rewrite
@@ -1033,6 +1145,7 @@ export async function closeItem(
         author,
         statusRegistry,
         commandScope,
+        releasedClaim,
       )),
     ],
     completion,

@@ -1,0 +1,20 @@
+id: pm-xrd38g
+title: "A next_cursor on an output-limited page whose rows carry no id continues past the rows the limit withheld, so a loop that follows it skips them silently"
+description: "An --output-limit that cuts a resumed page sets has_more and truncated, and the page may still carry a next_cursor. The cursor is rebased onto the withheld rows only when each row carries its id (rebaseCompactedProducerCursor in src/sdk/read-output-contracts.ts). A projection without ids, such as search --fields title or context focus collections, keeps the producer's cursor, which continues after the whole producer page. Reproduced on 2026-12-14 with nine matching tasks: search Sample --fields title --limit 3, then --after its cursor with --output-limit 1, returned row 6 and a cursor that resumed at row 3, skipping rows 5 and 4. The default projection, which carries ids, resumed at row 5. Found by Codex while reviewing the has_more documentation in PR #1862 (pm-gh1854); the docs now tell loops to reissue a cut page with a higher limit before following its cursor."
+type: Issue
+status: open
+priority: 1
+tags[3]: defect,output-contract,pagination
+created_at: "2026-12-14T22:45:48.235Z"
+updated_at: "2026-12-14T22:45:48.235Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "A cursor on a page an output limit cut always continues with the first withheld row, whatever the projection, or the page carries no cursor and names the reissue as its recovery; search --fields title and context focus collections are covered by tests that follow the cursor from a cut page and read every row exactly once; a negative control (restoring the id-only rebase) fails those tests; READ_OUTPUT_CONTRACTS.md and OUTPUT_PROJECTION_CONTRACTS.md state the rule without the reissue caveat"
+parent: pm-mpbb
+risk: medium
+confidence: high
+expected_result: "Following next_cursor from a page an output limit cut reads every withheld row exactly once, or the page carries no cursor and points to reissuing it with a higher limit."
+actual_result: "For a projection whose rows carry no id, the cut page's next_cursor resumes after the whole producer page, so the rows the limit withheld are skipped with no warning."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1854,discovered_from,"2026-12-14T22:45:48.235Z","harness:claude-code","cli:create:dep",detected
+body: ""

@@ -1,0 +1,20 @@
+id: pm-dox5dd
+title: "SDK item transactions keep only id and op per step, so a step's close or update receipts (released_claim, completion, warnings) never reach the caller"
+description: "A transaction step that closes or updates an item runs the same lifecycle as pm close and pm update, but commitItemMutations and pm item complete with --transaction-id report each step as only its id and op.\n\nSo the receipts the lifecycle returns are dropped at the step boundary: released_claim and its claim_released warning when the step cleared another principal's claim, the close completion receipt, and every other step warning.\n\nFound by Codex reviewing PR #1862 (GH-1851); the same shape holds on main, where no step receipt is carried either, so it was routed here rather than fixed in that PR.\n\nWhere: the close and update step builders in src/sdk/item-transaction.ts return a fixed two-field outcome."
+type: Issue
+status: open
+priority: 2
+tags[3]: "area:claims","area:sdk-transactions",receipt-contract
+created_at: "2026-12-14T14:28:54.827Z"
+updated_at: "2026-12-14T14:28:54.827Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "A transaction step that closes or updates an item returns the lifecycle's receipts beside id and op, released_claim and warnings included; pm item complete with --transaction-id and commitItemMutations report the same receipts as the single-item commands for the same transition; A spec closes another principal's claimed item inside a transaction and asserts released_claim and the claim_released warning on that step"
+parent: pm-dj98
+risk: medium
+confidence: high
+expected_result: "A transaction step's outcome carries the receipts the same close or update returns on its own, so a caller sees a released claim or a completion receipt for each step."
+actual_result: "Each step outcome is only id and op; released_claim, completion and warnings from the step's lifecycle are discarded."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1851,discovered_from,"2026-12-14T14:28:54.827Z","harness:claude-code","cli:create:dep",detected
+body: ""
