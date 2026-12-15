@@ -47,14 +47,15 @@ export function extractProvidedOptionFlags(argv: string[]): string[] {
  * `--` are operands, and a token that is not shaped like a flag (a value such
  * as `"--example words"`) is no flag either, unless bootstrap read it as one:
  * `recognized` holds the tokens it corrected, so `"--close reason=done"` lists
- * `--close reason` (Codex review on PR #1862).
+ * `--close reason`. Recovery fields are trimmed when they are written, so a
+ * name is trimmed before repeats are dropped (Codex review on PR #1862).
  */
 export function extractTypedOptionFlags(argv: readonly string[], recognized: ReadonlySet<string> = new Set()): string[] {
   const ordered: string[] = [];
   const terminator = argv.indexOf("--");
   for (const token of terminator === -1 ? argv : argv.slice(0, terminator)) {
     // Bootstrap resolves any long spelling, a leading underscore included (`--_authr`), so any name counts.
-    const flag = recognized.has(token) ? token.split("=", 1)[0] : /^--[^=\s]+(?==|$)/u.exec(token)?.[0];
+    const flag = recognized.has(token) ? token.split("=", 1)[0]!.trim() : /^--[^=\s]+(?==|$)/u.exec(token)?.[0];
     if (flag !== undefined && !ordered.includes(flag)) ordered.push(flag);
   }
   return ordered;

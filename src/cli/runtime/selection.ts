@@ -332,14 +332,12 @@ function redactSensitiveFlagTypo(params: { argv: string[]; rawArgv: readonly str
   const safeArgv = redactedInEitherReading(params.argv, typoNormalizedArgv);
   const safeTypoDisplay = sensitiveCanonicalFlag && rawTypoEqualsIndex >= 0 ? `${rawTypoFlag}=[redacted]` : rawTypoToken;
   const safeNormalizedDisplay = sensitiveCanonicalFlag && params.normalizedDisplay.includes("=") ? `${sensitiveCanonicalFlag}=[redacted]` : params.normalizedDisplay;
-  // The message names the typo and its correction, which bootstrap may have read as a matcher value: then it names
-  // neither (Codex review on PR #1862).
-  const typoIsHiddenValue = typoReadAsHiddenValue(params.argv, params.normalizedTokens[0]);
+  const historyRedactDisplay = historyRedactTypoDisplay(params.argv, rawTypoToken, params.normalizedTokens);
   return {
     argv: safeArgv,
     typed: typedAttemptInvocation(params.rawArgv, params.argv, params.trace),
-    normalizedDisplay: typoIsHiddenValue ? "[redacted]" : safeNormalizedDisplay,
-    sourceDisplay: typoIsHiddenValue ? "[redacted]" : safeTypoDisplay,
+    normalizedDisplay: historyRedactDisplay?.normalized ?? safeNormalizedDisplay,
+    sourceDisplay: historyRedactDisplay?.source ?? safeTypoDisplay,
   };
 }
 
@@ -366,32 +364,29 @@ function flagOf(token: string): string {
 type BootstrapTraceEntry = { from: unknown; to: unknown; reason: string };
 
 /**
- * Whether bootstrap may have read a typo's corrected token as a value the
- * normalized invocation's redaction hides, so naming the typo could show it.
- * The normalized tokens and their redaction line up one for one, so this is
- * read by position: any hidden token before the terminator, where bootstrap
- * corrects flags, that embeds the corrected token counts, since the trace does
- * not say which occurrence the typo became. A corrected flag help discovery
- * replaced is named, as on main (Codex review on PR #1862).
+ * The typo and its correction as a history-redact refusal's message names
+ * them, or undefined for any other command. Bootstrap reports no source
+ * position, so the message cannot tell a typo from a matcher value holding the
+ * same text: it shows flag names only, every inline value redacted, and names
+ * neither when either name occurs inside any text the normalized invocation's
+ * redaction hides. That withholds guidance main gives when a matcher happens
+ * to hold the flag's name, rather than ever show part of a matcher (Codex and
+ * Greptile reviews on PR #1862; source positions are pm-y0kn93).
  */
-function typoReadAsHiddenValue(normalizedArgv: readonly string[], correctedToken: string | undefined): boolean {
-  if (correctedToken === undefined || !isHistoryRedactInvocation(normalizedArgv)) return false;
+function historyRedactTypoDisplay(normalizedArgv: readonly string[], typoToken: string, correctedTokens: readonly string[]): { source: string; normalized: string } | undefined {
+  if (!isHistoryRedactInvocation(normalizedArgv)) return undefined;
   const safe = redactSensitiveCommandArgs(normalizedArgv);
-  const terminator = normalizedArgv.indexOf("--");
-  return normalizedArgv.some((token, index) => (terminator < 0 || index < terminator) && safe[index] === "[redacted]" && embedsCorrection(token, correctedToken));
-}
-
-/**
- * Whether a normalized token holds a corrected token: as itself, bound as
- * another flag's value (`--verify=--output=done`), or with its inline value
- * merged into a list (`--tags=done,apple`). A token with the same flag and
- * other values does not hold it.
- */
-function embedsCorrection(token: string, corrected: string): boolean {
-  if (token === corrected || token.endsWith(`=${corrected}`)) return true;
-  const value = /^[^=]*=(.*)$/su.exec(corrected)?.[1];
-  const merged = /^[^=]*=(.*)$/su.exec(token)?.[1];
-  return value !== undefined && merged !== undefined && flagOf(token) === flagOf(corrected) && merged.split(",").includes(value);
+  const hidden = normalizedArgv.flatMap((token, index) => {
+    if (safe[index] === token) return [];
+    return safe[index] === "[redacted]" ? [token] : [token.slice(token.indexOf("=") + 1)];
+  });
+  const names = [typoToken, ...correctedTokens.filter((token) => token.startsWith("--"))].map(flagOf).filter((name) => name.length > 0);
+  if (hidden.some((text) => names.some((name) => text.includes(name)))) return { source: "[redacted]", normalized: "[redacted]" };
+  const masked = (token: string): string => {
+    if (!token.startsWith("--")) return "[redacted]";
+    return token.includes("=") ? `${flagOf(token)}=[redacted]` : token;
+  };
+  return { source: masked(typoToken), normalized: correctedTokens.length > 0 ? correctedTokens.map(masked).join(" ") : "the canonical flag" };
 }
 
 /**
