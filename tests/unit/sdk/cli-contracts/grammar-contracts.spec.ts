@@ -133,6 +133,19 @@ describe("CLI noun-verb grammar contracts", () => {
     ]) {
       expect(derivePackageOwnedCommandDestinations(input)).toEqual([]);
     }
+    // Eligibility is kept apart from identity: a package whose name looks like
+    // a non-owning marker owns only through its own declared registrations.
+    const marker = "pm-x (non-owning)";
+    const markerCensus = [
+      ...PM_COMMAND_DESTINATION_CONTRACTS,
+      { command: "xroot main", noun: "package" as const, target: "package", disposition: "package_owned" as const, owner: `package:${marker}` },
+    ];
+    expect(
+      derivePackageOwnedCommandDestinations(
+        [{ command: "xroot main", package: marker }, { command: "xroot detail", package: "pm-x", kind: "override" }],
+        markerCensus,
+      ),
+    ).toEqual([]);
     // Another package registering a path below the candidate makes it shared.
     expect(
       derivePackageOwnedCommandDestinations([generate, digest, { command: "changelog digest sub", package: "pm-other" }]),

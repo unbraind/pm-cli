@@ -651,10 +651,9 @@ export function collectRegistrableExtensionCommands(
   discovery: Pick<ExtensionDiscoveryResult, "effective">,
   settings: DiscoverExtensionsOptions["settings"],
 ): string[] {
+  const policy = normalizeExtensionPolicy(settings);
   return [
-    ...new Set(
-      [...collectRegistrableExtensionCommandsByPackage(discovery, settings).values()].flat(),
-    ),
+    ...new Set(discovery.effective.flatMap((extension) => registrableCommandsOf(extension, policy))),
   ];
 }
 
@@ -668,15 +667,13 @@ export function collectRegistrableExtensionCommandsByPackage(
   settings: DiscoverExtensionsOptions["settings"],
 ): Map<string, string[]> {
   const policy = normalizeExtensionPolicy(settings);
-  const byPackage = new Map<string, string[]>();
-  for (const extension of discovery.effective) {
-    const key = `${extension.layer}:${extension.name}`;
-    byPackage.set(key, [
-      ...(byPackage.get(key) ?? []),
-      ...registrableCommandsOf(extension, policy),
-    ]);
-  }
-  return byPackage;
+  // Discovery keeps one effective entry per layer and name.
+  return new Map(
+    discovery.effective.map((extension) => [
+      `${extension.layer}:${extension.name}`,
+      registrableCommandsOf(extension, policy),
+    ]),
+  );
 }
 
 /** One package's registrable paths: its inventory, under its activation list and the policy. */

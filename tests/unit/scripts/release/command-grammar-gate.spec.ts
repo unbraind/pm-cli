@@ -367,20 +367,25 @@ describe("command grammar gate", () => {
     ]);
     // An override on a path with a handler is a loader collision too.
     const overridden = produce(["pm-changelog"], {
-      commandOverrides: [{ command: "changelog digest", layer: "project", name: "pm-other" }],
+      commandOverrides: [
+        { command: "changelog digest", layer: "project", name: "pm-other" },
+        { command: "changelog digest", layer: "global", name: "pm-third" },
+      ],
       inventoryDeclaredByPackage: new Map([["project:pm-changelog", new Set(["changelog digest"])]]),
     });
     expect(overridden).toEqual([
-      expect.objectContaining({ override_sources: [{ layer: "project", name: "pm-other" }] }),
+      expect.objectContaining({
+        override_sources: [
+          { layer: "project", name: "pm-other" },
+          { layer: "global", name: "pm-third" },
+        ],
+      }),
     ]);
     expect(overridden[0]).not.toHaveProperty("inventory_declared");
     // A path the registrant's own inventory does not declare never establishes
     // ownership, even when another package's inventory declares it.
     const uninventoried = produce(["pm-changelog"], {
-      inventoryDeclaredByPackage: new Map([
-        ["project:pm-changelog", new Set(["changelog generate"])],
-        ["project:pm-other", new Set(["changelog digest"])],
-      ]),
+      inventoryDeclaredByPackage: new Map([["project:pm-other", new Set(["changelog digest"])]]),
     });
     expect(uninventoried).toEqual([expect.objectContaining({ inventory_declared: false })]);
     expect(uninventoried[0]).not.toHaveProperty("override_sources");

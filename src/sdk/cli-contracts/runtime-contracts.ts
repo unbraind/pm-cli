@@ -1510,7 +1510,8 @@ function withLoaderOwnershipFacts(
   if (definition === undefined) {
     return undefined;
   }
-  const registrant = `${definition.source?.layer}:${definition.source?.name}`;
+  // Every collected definition carries the source that registered it.
+  const registrant = `${definition.source!.layer}:${definition.source!.name}`;
   const undeclared =
     inventoryDeclared !== undefined &&
     inventoryDeclared.get(registrant)?.has(definition.command) !== true;

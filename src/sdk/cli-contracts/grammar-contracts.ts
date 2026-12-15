@@ -1353,36 +1353,36 @@ export interface PmPackageCommandRegistration {
   kind?: "definition" | "override";
 }
 
+/** One claimant of an exact path: its package, and whether it may establish ownership. */
+interface PathClaimant {
+  package: string;
+  owns: boolean;
+}
+
 /** Group registrations by exact path, keeping one entry per registration so collisions stay countable. */
 function groupExactRegistrations(
   registrations: readonly PmPackageCommandRegistration[],
-): Map<string, string[]> {
-  const exact = new Map<string, string[]>();
+): Map<string, PathClaimant[]> {
+  const exact = new Map<string, PathClaimant[]>();
   for (const registration of registrations) {
     // Match runtime identity: the loader treats paths case-insensitively.
     const command = normalizePositionalCommandPath(registration.command);
     if (command.length === 0) continue;
-    // An undeclared registration or an override keeps its own claimant key,
-    // which no `package:<name>` owner matches, so it counts but never owns.
-    const claimant =
-      registration.inventory_declared === false || registration.kind === "override"
-        ? `${registration.package} (non-owning)`
-        : registration.package;
-    exact.set(command, [...(exact.get(command) ?? []), claimant]);
+    // An undeclared registration or an override counts as a claimant but never owns.
+    const owns = registration.inventory_declared !== false && registration.kind !== "override";
+    exact.set(command, [...(exact.get(command) ?? []), { package: registration.package, owns }]);
   }
   return exact;
 }
 
 /** Attribute every implicit group (`a b` above `a b c`) to the packages whose registered paths create it. */
 function groupImplicitRegistrants(
-  exact: ReadonlyMap<string, readonly string[]>,
+  exact: ReadonlyMap<string, readonly PathClaimant[]>,
 ): Map<string, Set<string>> {
   const implicit = new Map<string, Set<string>>();
-  for (const [command, packages] of exact) {
-    const tokens = command.split(" ");
-    for (let length = 2; length < tokens.length; length += 1) {
-      const group = tokens.slice(0, length).join(" ");
-      implicit.set(group, new Set([...(implicit.get(group) ?? []), ...packages]));
+  for (const [command, claimants] of exact) {
+    for (const group of intermediateGroups(command)) {
+      implicit.set(group, new Set([...(implicit.get(group) ?? []), ...claimants.map((claimant) => claimant.package)]));
     }
   }
   return implicit;
@@ -1425,8 +1425,8 @@ export function derivePackageOwnedCommandDestinations(
   }));
   const rootOf = (command: string): string => command.split(" ")[0]!;
   const servedOnlyBy = (command: string, name: string): boolean => {
-    const registered = exact.get(command) ?? [];
-    return registered.length === 1 && registered[0] === name;
+    const registered = exact.get(command);
+    return registered?.length === 1 && registered[0]!.owns && registered[0]!.package === name;
   };
   const declared = new Set(census.map(({ command }) => command));
   const coreRoots = new Set<string>([
@@ -1438,25 +1438,27 @@ export function derivePackageOwnedCommandDestinations(
   // Only registered paths are candidates. An implicit group has no definition
   // that carries its loader facts (an override on it is invisible), so a new
   // group keeps needing a deliberate census row.
-  const candidates = [...exact.keys()]
-    .filter((command) => command.includes(" ") && !declared.has(command))
-    .sort((left, right) => left.localeCompare(right));
+  // Parents first (then by path): a nested path derives only when every
+  // intermediate group (`a b` for `a b c`) already has a destination.
+  const candidates = [...exact]
+    .filter(([command]) => command.includes(" ") && !declared.has(command))
+    .sort(
+      ([left], [right]) =>
+        left.split(" ").length - right.split(" ").length || left.localeCompare(right),
+    );
   const derived: PmCommandDestinationContract[] = [];
   const destinationsKnown = new Set(declared);
-  // Parents first: a nested path derives only when every intermediate group
-  // (`a b` for `a b c`) already has a destination, declared or derived.
-  candidates.sort((left, right) => left.split(" ").length - right.split(" ").length);
-  for (const command of candidates) {
+  for (const [command, registered] of candidates) {
     if (!intermediateGroups(command).every((group) => destinationsKnown.has(group))) {
       continue;
     }
-    const registered = exact.get(command) ?? [];
-    const packages = new Set([...registered, ...(implicit.get(command) ?? [])]);
+    const claimant = registered[0]!;
+    const packages = new Set([claimant.package, ...(implicit.get(command) ?? [])]);
     const root = rootOf(command);
-    if (registered.length > 1 || packages.size !== 1 || coreRoots.has(root)) {
+    if (registered.length > 1 || !claimant.owns || packages.size !== 1 || coreRoots.has(root)) {
       continue;
     }
-    const registrant = [...packages][0]!;
+    const registrant = claimant.package;
     const owner = `package:${registrant}`;
     const anchor = census.find(
       (row) =>
