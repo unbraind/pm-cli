@@ -99,6 +99,21 @@ describe("CLI noun-verb grammar contracts", () => {
     );
     // Without any census row naming the package as owner, nothing is derived.
     expect(derivePackageOwnedCommandDestinations(registrations, [])).toEqual([]);
+    // Paths compare case-insensitively, as the loader does: a case variant of
+    // another package's path is a collision, and a case variant of the
+    // registrant's own anchor still anchors.
+    expect(
+      derivePackageOwnedCommandDestinations([
+        changelog("changelog generate"),
+        changelog("changelog digest"),
+        { command: "changelog Digest", package: "pm-other" },
+      ]),
+    ).toEqual([]);
+    expect(
+      derivePackageOwnedCommandDestinations([changelog("Changelog Generate"), changelog("changelog digest")]).map(
+        ({ command }) => command,
+      ),
+    ).toEqual(["changelog digest"]);
     // The anchor must be live and served only by the registrant: not absent,
     // not served by another package, and not registered twice.
     for (const anchors of [

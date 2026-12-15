@@ -1347,7 +1347,8 @@ function groupExactRegistrations(
 ): Map<string, string[]> {
   const exact = new Map<string, string[]>();
   for (const registration of registrations) {
-    const command = registration.command.trim().split(/\s+/u).join(" ");
+    // Match runtime identity: the loader treats paths case-insensitively.
+    const command = normalizePositionalCommandPath(registration.command);
     if (command.length === 0) continue;
     exact.set(command, [...(exact.get(command) ?? []), registration.package]);
   }

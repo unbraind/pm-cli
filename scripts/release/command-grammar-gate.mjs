@@ -456,6 +456,7 @@ export function verifyMcpGrammar(
 
 /** Read one registration per package that registered an extension command, the winner and every displaced registrant. */
 function readPackageCommandRegistrations(entry) {
+  if (Object(entry) !== entry || typeof entry.command !== "string") return [];
   const displaced = Array.isArray(entry.displaced_sources)
     ? entry.displaced_sources
     : [];
@@ -489,14 +490,9 @@ const contracts = JSON.parse(raw);
 // pm-j5za12: a subcommand that a managed package adds under a root it already
 // owns is judged by the package's own contract, not by a hand-listed census row.
 // A collision lists every registrant, so the winner never counts as the sole one.
-const extensionCommandEntries = Array.isArray(contracts.extension_commands)
-  ? contracts.extension_commands.filter(
-      (entry) => Object(entry) === entry && typeof entry.command === "string",
-    )
+const packageCommandRegistrations = Array.isArray(contracts.extension_commands)
+  ? contracts.extension_commands.flatMap(readPackageCommandRegistrations)
   : [];
-const packageCommandRegistrations = extensionCommandEntries.flatMap(
-  readPackageCommandRegistrations,
-);
 const derivedPackageDestinations = derivePackageOwnedCommandDestinations(
   packageCommandRegistrations,
 );
@@ -518,8 +514,10 @@ const registeredCommandSeeds = hasCommandSummaries
       hidden && PM_COMMAND_DESTINATION_CONTRACTS.some(({ command }) => command === alias),
     ).flatMap(({ alias, canonical }) => [alias, canonical])]
   : [];
-// Every explicitly registered extension command is observed, even a parent
-// whose derivation was refused, so a collision cannot hide behind a derived child.
+// Every command a package registered is observed, even a parent whose
+// derivation was refused, so a collision cannot hide behind a derived child.
+// Entries without a named source (flag-only or handler-only aliases, which
+// discovery hides) are not registrations and stay unobserved.
 const activePackageCommands = [
   ...new Set([
     ...(hasCommandSummaries
@@ -531,7 +529,7 @@ const activePackageCommands = [
             : [],
         )
       : []),
-    ...extensionCommandEntries.map(({ command }) => command),
+    ...packageCommandRegistrations.map(({ command }) => command),
   ]),
 ];
 const liveCliSurface = collectLiveCliCommandSurface(

@@ -321,6 +321,8 @@ describe("command grammar gate", () => {
       extensionCommands: [
         ...changelogRegistrations,
         { command: "changelog digest", source: { layer: "project", name: "pm-changelog" } },
+        // A flag-only alias carries no source: discovery hides it, so the gate must not observe it.
+        { command: "list-open", source: null },
       ],
     });
     expect(derived.report).toMatchObject({
