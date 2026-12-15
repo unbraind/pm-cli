@@ -3849,6 +3849,14 @@ export default {
         trace: [{ reason: "flag_typo", from: undefined, to: "--literal" } as never],
       }),
     ).toThrow("Refusing to auto-correct");
+    // A history-redact typo with no recorded correction names the canonical flag generically.
+    expect(() =>
+      enforceTypo({
+        commandName: "history-redact",
+        argv: ["history-redact", "pm-example", "--dry-run"],
+        trace: [{ reason: "flag_typo", from: "--dry-rn", to: [] } as never],
+      }),
+    ).toThrow("option --dry-rn to the canonical flag");
   });
 
   it("echoes a flag-typo refusal's typed attempt outside history redact, and the normalized redaction inside it (GH-1855, Codex and Greptile reviews on PR #1862)", () => {
