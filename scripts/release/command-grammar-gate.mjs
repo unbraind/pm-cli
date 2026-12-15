@@ -478,6 +478,7 @@ function readCommandOverrideClaimants(entry) {
   return namedSources(entry.override_sources).map((name) => ({
     command: entry.command,
     package: name,
+    kind: "override",
   }));
 }
 

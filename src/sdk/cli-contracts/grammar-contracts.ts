@@ -1345,6 +1345,12 @@ export interface PmPackageCommandRegistration {
    * registration still counts as a claimant but never establishes ownership.
    */
   inventory_declared?: boolean;
+  /**
+   * `override` for a `registerCommand(path, override)` claimant
+   * (`extension_commands[].override_sources`). An override counts as a
+   * claimant but never establishes ownership. Defaults to `definition`.
+   */
+  kind?: "definition" | "override";
 }
 
 /** Group registrations by exact path, keeping one entry per registration so collisions stay countable. */
@@ -1356,11 +1362,11 @@ function groupExactRegistrations(
     // Match runtime identity: the loader treats paths case-insensitively.
     const command = normalizePositionalCommandPath(registration.command);
     if (command.length === 0) continue;
-    // An undeclared registration keeps its own claimant key, which no
-    // `package:<name>` owner matches, so it counts but never owns.
+    // An undeclared registration or an override keeps its own claimant key,
+    // which no `package:<name>` owner matches, so it counts but never owns.
     const claimant =
-      registration.inventory_declared === false
-        ? `${registration.package} (undeclared)`
+      registration.inventory_declared === false || registration.kind === "override"
+        ? `${registration.package} (non-owning)`
         : registration.package;
     exact.set(command, [...(exact.get(command) ?? []), claimant]);
   }
@@ -1390,7 +1396,9 @@ function groupImplicitRegistrants(
  * by itself (pm-j5za12). Each registered path is a candidate; an implicit group
  * Commander creates above one (`a b` for `a b c`) is not, so a new group still
  * needs a census row. A candidate is derived only when all of these hold:
- * - it has at least two tokens, so a new top-level command is never derived;
+ * - it has at least two tokens, so a new top-level command is never derived,
+ *   and every group between its root and itself has a destination, declared
+ *   or derived, so an unlisted (possibly overridden) parent never hides;
  * - the census has no row for it, its exact path has one claimant (a second
  *   registration or an override is a collision), that claimant's inventory
  *   declares it, and no other package registers a path below it;
@@ -1434,7 +1442,14 @@ export function derivePackageOwnedCommandDestinations(
     .filter((command) => command.includes(" ") && !declared.has(command))
     .sort((left, right) => left.localeCompare(right));
   const derived: PmCommandDestinationContract[] = [];
+  const destinationsKnown = new Set(declared);
+  // Parents first: a nested path derives only when every intermediate group
+  // (`a b` for `a b c`) already has a destination, declared or derived.
+  candidates.sort((left, right) => left.split(" ").length - right.split(" ").length);
   for (const command of candidates) {
+    if (!intermediateGroups(command).every((group) => destinationsKnown.has(group))) {
+      continue;
+    }
     const registered = exact.get(command) ?? [];
     const packages = new Set([...registered, ...(implicit.get(command) ?? [])]);
     const root = rootOf(command);
@@ -1451,6 +1466,7 @@ export function derivePackageOwnedCommandDestinations(
         servedOnlyBy(row.command, registrant),
     );
     if (anchor === undefined) continue;
+    destinationsKnown.add(command);
     derived.push({
       command,
       noun: anchor.noun,
@@ -1459,7 +1475,13 @@ export function derivePackageOwnedCommandDestinations(
       owner,
     });
   }
-  return derived;
+  return derived.sort((left, right) => left.command.localeCompare(right.command));
+}
+
+/** The multi-token groups strictly between a path's root and the path itself. */
+function intermediateGroups(command: string): string[] {
+  const tokens = command.split(" ");
+  return tokens.slice(2).map((_, index) => tokens.slice(0, index + 2).join(" "));
 }
 
 /**

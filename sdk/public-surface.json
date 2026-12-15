@@ -17053,7 +17053,7 @@
           "classification": "contract_data",
           "kind": "interface",
           "name": "PmPackageCommandRegistration",
-          "signature": "export interface PmPackageCommandRegistration { command: string; package: string; inventory_declared?: boolean; }"
+          "signature": "export interface PmPackageCommandRegistration { command: string; package: string; inventory_declared?: boolean; kind?: \"definition\" | \"override\"; }"
         },
         {
           "classification": "supported",
@@ -28645,7 +28645,7 @@
           "classification": "contract_data",
           "kind": "interface",
           "name": "PmPackageCommandRegistration",
-          "signature": "export interface PmPackageCommandRegistration { command: string; package: string; inventory_declared?: boolean; }"
+          "signature": "export interface PmPackageCommandRegistration { command: string; package: string; inventory_declared?: boolean; kind?: \"definition\" | \"override\"; }"
         },
         {
           "classification": "contract_data",

@@ -62,7 +62,7 @@ describe("CLI noun-verb grammar contracts", () => {
       changelog("changelog twice"),
       // A legacy owner identifier (a pm item id) anchors nothing.
       { command: "calendar sync", package: "builtin-calendar" },
-      // Nested leaves derive; the implicit group above them does not.
+      // A nested leaf whose group has no destination derives nothing.
       { command: "templates import remote", package: "builtin-templates" },
       { command: "templates import local", package: "builtin-templates" },
     ];
@@ -75,13 +75,6 @@ describe("CLI noun-verb grammar contracts", () => {
         disposition: "package_owned",
         owner: "package:pm-changelog",
       },
-      ...["templates import local", "templates import remote"].map((command) => ({
-        command,
-        noun: "workspace",
-        target: "templates",
-        disposition: "package_owned",
-        owner: "package:builtin-templates",
-      })),
     ]);
     const census = [...PM_COMMAND_DESTINATION_CONTRACTS, ...derived];
     const commands = census.map(({ command }) => command);
@@ -122,6 +115,21 @@ describe("CLI noun-verb grammar contracts", () => {
       [generate, { ...digest, inventory_declared: false }],
       [{ ...generate, inventory_declared: false }, digest],
       [generate, digest, { ...digest, inventory_declared: false }],
+    ]) {
+      expect(derivePackageOwnedCommandDestinations(input)).toEqual([]);
+    }
+    // A nested path derives only below a group that has a destination: a
+    // registered parent derives first, an unregistered one blocks the child.
+    expect(
+      derivePackageOwnedCommandDestinations([generate, digest, changelog("changelog digest show")]).map(
+        ({ command }) => command,
+      ),
+    ).toEqual(["changelog digest", "changelog digest show"]);
+    expect(derivePackageOwnedCommandDestinations([generate, changelog("changelog digest show")])).toEqual([]);
+    // An override counts as a claimant but never owns, as a candidate or anchor.
+    for (const input of [
+      [generate, { ...digest, kind: "override" as const }],
+      [{ ...generate, kind: "override" as const }, digest],
     ]) {
       expect(derivePackageOwnedCommandDestinations(input)).toEqual([]);
     }

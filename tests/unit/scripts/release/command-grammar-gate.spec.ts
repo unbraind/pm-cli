@@ -403,7 +403,7 @@ describe("command grammar gate", () => {
     }
   });
 
-  it("observes a colliding registered parent even when its derived child passes", async () => {
+  it("observes a colliding registered parent and refuses its nested child", async () => {
     const changelogRegistrations = PM_COMMAND_DESTINATION_CONTRACTS.filter(
       ({ owner }) => owner === "package:pm-changelog",
     ).map(({ command }) => ({
@@ -432,12 +432,11 @@ describe("command grammar gate", () => {
     expect(result.report.findings).toContainEqual(
       expect.objectContaining({ code: "missing_destination", spelling: "changelog digest" }),
     );
-    expect(result.report.derived_package_destinations.map(({ command }) => command)).toEqual([
-      "changelog digest show",
-    ]);
+    // The child derives only under a parent that has a destination.
+    expect(result.report.derived_package_destinations).toEqual([]);
   });
 
-  it("derives a nested package command but leaves the new implicit group to the census", async () => {
+  it("leaves a new implicit group, and the nested command under it, to the census", async () => {
     const templateRegistrations = PM_COMMAND_DESTINATION_CONTRACTS.filter(
       ({ owner }) => owner === "package:builtin-templates",
     ).map(({ command }) => ({
@@ -467,9 +466,7 @@ describe("command grammar gate", () => {
     expect(result.report.findings).toContainEqual(
       expect.objectContaining({ code: "missing_destination", spelling: "templates import" }),
     );
-    expect(result.report.derived_package_destinations.map(({ command }) => command)).toEqual([
-      "templates import remote",
-    ]);
+    expect(result.report.derived_package_destinations).toEqual([]);
   });
 
   it.each(["closed", "canceled", "missing"])("rejects a %s consolidation owner through the mandatory gate", async (ownerStatus) => {
