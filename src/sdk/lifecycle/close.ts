@@ -524,7 +524,7 @@ function trimPostCloseLists(details: Record<string, PmCliErrorDetailValue>): voi
 
 /**
  * A post-close refusal whose released claim the caller judged again: an update
- * routed to close reports the claim its field update found, so its refusal
+ * routed to close may report the claim its field update found, so its refusal
  * must carry that claim rather than the close's own (GH-1851). The judgment is
  * given the claim the refusal reports and says whether the close's own claim
  * stands; the refusal reports it as fitted (or omitted) already. Any other

@@ -42,7 +42,7 @@ describe("released claim rule (GH-1851)", () => {
     expect(clearClaimOwnership(metadata({}))).toEqual([]);
   });
 
-  it("judges a routed close from what its field update found, unless another writer changed ownership first", () => {
+  it("judges a routed close from what its field update found when that update changed ownership, unless another writer changed it first", () => {
     const holderA = { previous_assignee: "agent-a", previous_principal: "agent-a" };
     const found = { assignee: "agent-a", claim_principal: "agent-a" };
     const reassigned = { assignee: "agent-c", claim_principal: "agent-a" };
@@ -76,6 +76,10 @@ describe("released claim rule (GH-1851)", () => {
     // update's principal held and cleared itself is not released by the close's.
     expect(judge({ assignee: "agent-a" }, { assignee: "agent-a" }, "agent-a", "agent-b", {})).toEqual({ released: undefined, closeReportStands: false });
     expect(judge({}, {}, "agent-a", "agent-b")).toEqual({ released: undefined, closeReportStands: true });
+    // Greptile review on PR #1862: a field update that left ownership as it was released nothing itself, so the claim
+    // is judged as the close found it, by the close's principal, whichever principal ran the field update.
+    expect(judge(found, found, "agent-a", "agent-b")).toEqual({ released: holderA, closeReportStands: true });
+    expect(judge(found, found, "agent-b", "agent-a")).toEqual({ released: undefined, closeReportStands: true });
     // The holder's own routed close reports nothing.
     expect(judge(reassigned, { assignee: "agent-c", claim_principal: "agent-a" }, "agent-a")).toEqual({ released: undefined, closeReportStands: true });
     expect(sameOwnership({ assignee: "agent-a", claim_principal: 7 }, { assignee: "agent-a" })).toBe(true);

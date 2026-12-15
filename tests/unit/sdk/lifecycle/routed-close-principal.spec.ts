@@ -86,6 +86,16 @@ describe("a routed close whose default author changes after its field update (GH
         expect(fromThreeWay.item.status).toBe("closed");
         expect(fromThreeWay).not.toHaveProperty("released_claim");
         expect(fromThreeWay.warnings.some((warning) => warning.startsWith("claim_released:"))).toBe(false);
+        // Greptile review on PR #1862: a field update that leaves ownership as it was released nothing itself, so the
+        // claim the close, as agent-b, cleared is reported.
+        await setDefaultAuthor("agent-a");
+        const held = createTestItemId(context, { title: "Open, held by agent-a", assignee: "agent-a" });
+        race.beforeClose = () => setDefaultAuthor("agent-b");
+        const fromHeld = await runUpdate(held, { status: "closed", closeReason: "done", description: "changed", force: true }, global);
+        expect(race.beforeClose).toBeUndefined();
+        expect(fromHeld.item.status).toBe("closed");
+        expect(fromHeld).toMatchObject({ released_claim: { previous_assignee: "agent-a" } });
+        expect(fromHeld.warnings).toContain(`claim_released:${held}:agent-a`);
         // The same holds for the refusal a close returns when a stale dependent's auto-unblock is refused after it committed.
         await setDefaultAuthor("agent-a");
         const blocker = createTestItemId(context, { title: "Unassigned blocker, routed to close" });
