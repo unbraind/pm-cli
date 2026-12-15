@@ -6,6 +6,7 @@ import {
   PM_COMMAND_POSITIONAL_CONTRACTS,
 } from "../../../../src/sdk/cli-contracts/grammar-contracts.js";
 import { PM_COMMAND_ALIAS_CONTRACTS } from "../../../../src/sdk/cli-contracts/command-aliases.js";
+import { _testOnlyContractsCommand } from "../../../../src/sdk/cli-contracts/runtime-contracts.js";
 import { createScriptHarness } from "../../../helpers/scriptModule.js";
 
 const harness = createScriptHarness();
@@ -30,7 +31,9 @@ async function runGrammarGate(
   commandSummaries: unknown,
   options: {
     argumentOverrides?: Readonly<Record<string, readonly unknown[]>>;
+    extensionCommands?: unknown;
     helpFailures?: readonly string[];
+    resolvedPaths?: Readonly<Record<string, string>>;
     rootHelpRows?: readonly unknown[];
     positionalSignatures?: unknown;
     runtimeCommands?: readonly string[];
@@ -46,7 +49,9 @@ async function runGrammarGate(
       ok: boolean;
       findings: Array<{ code: string; command: string }>;
       inactive_package_commands: string[];
+      derived_package_commands: string[];
     };
+    derived_package_destinations: Array<{ command: string; owner: string }>;
     mcp: {
       ok: boolean;
       findings: Array<{ code: string }>;
@@ -93,6 +98,14 @@ async function runGrammarGate(
     ({ disposition }) => disposition !== "package_owned",
   ).map(({ command }) => command);
   const ownerSnapshot = options.ownerSnapshot ?? { items: [...new Set(PM_COMMAND_DESTINATION_CONTRACTS.map(({ owner }) => owner))].filter((id) => id !== "pm-xkgq" || options.ownerStatus !== "missing").map((id) => ({ id, status: id === "pm-xkgq" ? options.ownerStatus ?? "open" : "open" })), completeness: { status: "complete" }, has_more: false };
+  const extensionContracts = Object.hasOwn(options, "extensionCommands")
+    ? { extension_commands: options.extensionCommands }
+    : {};
+  // Like the CLI, help for a refused registration resolves to a parent's help.
+  const resolveHelpPath = (args: string[]): string => {
+    const requested = args.slice(args.indexOf("help") + 1, args.indexOf("--output-budget")).join(" ");
+    return options.resolvedPaths?.[requested] ?? requested;
+  };
   const execFileSync = vi.fn((_executable: string, args: string[]) => {
     if (args[1] === "list") {
       return JSON.stringify(ownerSnapshot);
@@ -100,6 +113,7 @@ async function runGrammarGate(
     if (args.includes("contracts")) {
       return JSON.stringify({
         command_summaries: commandSummaries,
+        ...extensionContracts,
         grammar_contracts: {
           positional_signatures: Object.hasOwn(options, "positionalSignatures")
             ? options.positionalSignatures
@@ -107,10 +121,7 @@ async function runGrammarGate(
         },
       });
     }
-    const helpIndex = args.indexOf("help");
-    const budgetIndex = args.indexOf("--output-budget");
-    const parentPath = args.slice(helpIndex + 1, budgetIndex);
-    const parent = parentPath.join(" ");
+    const parent = resolveHelpPath(args);
     const helpCommands = args.includes("--no-extensions")
       ? coreRuntimeCommands
       : runtimeCommands;
@@ -148,6 +159,7 @@ async function runGrammarGate(
       ({ command }) => command === parent,
     );
     return JSON.stringify({
+      resolved_path: parent,
       arguments:
         options.argumentOverrides?.[parent] ??
         contract?.slots.map(({ name, required, variadic }) => ({
@@ -202,7 +214,9 @@ async function runGrammarGate(
         ok: boolean;
         findings: Array<{ code: string; command: string }>;
         inactive_package_commands: string[];
+        derived_package_commands: string[];
       };
+      derived_package_destinations: Array<{ command: string; owner: string }>;
       mcp: {
         ok: boolean;
         findings: Array<{ code: string }>;
@@ -261,6 +275,254 @@ describe("command grammar gate", () => {
         (left, right) => left.localeCompare(right),
       ),
     );
+  });
+
+  it("admits a subcommand a newly published managed package adds under its own root (pm-j5za12)", async () => {
+    const changelogRegistrations = PM_COMMAND_DESTINATION_CONTRACTS.filter(
+      ({ owner }) => owner === "package:pm-changelog",
+    ).map(({ command }) => ({
+      command,
+      source: { layer: "project", name: "pm-changelog" },
+    }));
+    const runtimeCommands = [
+      ...PM_COMMAND_DESTINATION_CONTRACTS.map(({ command }) => command),
+      "changelog digest",
+    ];
+    const summaries = [
+      ...liveCommandSummaries,
+      { command: "changelog digest", positionals: [] },
+    ];
+    const argumentOverrides = {
+      "changelog digest": [{ name: "window", required: false, variadic: false }],
+    };
+    // Negative control: without a same-package anchor the new command still fails.
+    const undeclared = await runGrammarGate(summaries, {
+      argumentOverrides,
+      runtimeCommands,
+      extensionCommands: [
+        ...changelogRegistrations,
+        null,
+        { command: 42 },
+        { command: "changelog digest" },
+        { command: "changelog digest", source: { layer: "project", name: 7 } },
+        { command: "changelog digest", source: { layer: "project", name: "pm-other" } },
+      ],
+    });
+    expect(undeclared.exitCode).toBe(1);
+    expect(undeclared.report.findings).toContainEqual(
+      expect.objectContaining({ code: "missing_destination", spelling: "changelog digest" }),
+    );
+    expect(undeclared.report.positionals.findings).toContainEqual(
+      expect.objectContaining({ code: "stale_observed_signature", command: "changelog digest" }),
+    );
+    expect(undeclared.report.derived_package_destinations).toEqual([]);
+    process.exitCode = initialExitCode;
+    vi.resetModules();
+
+    const derived = await runGrammarGate(summaries, {
+      argumentOverrides,
+      runtimeCommands,
+      extensionCommands: [
+        ...changelogRegistrations,
+        { command: "changelog digest", source: { layer: "project", name: "pm-changelog" } },
+        // A flag-only alias carries no source: discovery hides it, so the gate must not observe it.
+        { command: "list-open", source: null },
+      ],
+    });
+    expect(derived.report).toMatchObject({
+      ok: true,
+      findings: [],
+      positionals: { ok: true, findings: [], derived_package_commands: ["changelog digest"] },
+      derived_package_destinations: [
+        expect.objectContaining({ command: "changelog digest", owner: "package:pm-changelog" }),
+      ],
+    });
+    expect(derived.exitCode ?? 0).toBe(0);
+    process.exitCode = initialExitCode;
+    vi.resetModules();
+
+    // The real contracts producer publishes the loader's ownership facts, and
+    // each of them keeps the gate from deriving the command.
+    const produce = (names: string[], extras: Record<string, unknown> = {}) =>
+      _testOnlyContractsCommand.collectExtensionCommandContracts({
+        handlers: new Set(["changelog digest"]),
+        disabledReason: null,
+        policyState: { mode: "warn", trust_mode: "warn", default_sandbox_profile: "restricted" },
+        commandDefinitions: names.map((name) => ({
+          command: "changelog digest",
+          action: "changelog-digest",
+          arguments: [],
+          flags: [],
+          examples: [],
+          failure_hints: [],
+          layer: "project",
+          name,
+        })),
+        flagRegistrations: [],
+        ...extras,
+      } as never);
+    // A collision the winner hides from source still counts every registrant.
+    const displaced = produce(["pm-other", "pm-changelog"]);
+    expect(displaced).toEqual([
+      expect.objectContaining({
+        source: { layer: "project", name: "pm-changelog" },
+        displaced_sources: [{ layer: "project", name: "pm-other" }],
+      }),
+    ]);
+    // An override on a path with a handler is a loader collision too.
+    const overridden = produce(["pm-changelog"], {
+      commandOverrides: [
+        { command: "changelog digest", layer: "project", name: "pm-other" },
+        { command: "changelog digest", layer: "global", name: "pm-third" },
+      ],
+      inventoryDeclaredByPackage: new Map([["project:pm-changelog", new Set(["changelog digest"])]]),
+    });
+    expect(overridden).toEqual([
+      expect.objectContaining({
+        override_sources: [
+          { layer: "project", name: "pm-other" },
+          { layer: "global", name: "pm-third" },
+        ],
+      }),
+    ]);
+    expect(overridden[0]).not.toHaveProperty("inventory_declared");
+    // A path the registrant's own inventory does not declare never establishes
+    // ownership, even when another package's inventory declares it.
+    const uninventoried = produce(["pm-changelog"], {
+      inventoryDeclaredByPackage: new Map([["project:pm-other", new Set(["changelog digest"])]]),
+    });
+    expect(uninventoried).toEqual([expect.objectContaining({ inventory_declared: false })]);
+    expect(uninventoried[0]).not.toHaveProperty("override_sources");
+    for (const produced of [displaced, overridden, uninventoried]) {
+      vi.resetModules();
+      const collided = await runGrammarGate(summaries, {
+        argumentOverrides,
+        runtimeCommands,
+        extensionCommands: [
+          ...changelogRegistrations,
+          ...produced,
+          { command: "changelog other", source: null, displaced_sources: [null], override_sources: [null] },
+        ],
+      });
+      expect(collided.exitCode).toBe(1);
+      expect(collided.report.findings).toContainEqual(
+        expect.objectContaining({ code: "missing_destination", spelling: "changelog digest" }),
+      );
+      expect(collided.report.derived_package_destinations).toEqual([]);
+    }
+  });
+
+  it("refuses to derive a registration the CLI's help resolves to a parent", async () => {
+    const changelogRegistrations = PM_COMMAND_DESTINATION_CONTRACTS.filter(
+      ({ owner }) => owner === "package:pm-changelog",
+    ).map(({ command }) => ({
+      command,
+      source: { layer: "project", name: "pm-changelog" },
+    }));
+    // The CLI refused the registration (for example beneath a reserved alias
+    // leaf), so structured help for the path resolves to its parent.
+    const result = await runGrammarGate(
+      [...liveCommandSummaries, { command: "changelog digest", positionals: [] }],
+      {
+        runtimeCommands: PM_COMMAND_DESTINATION_CONTRACTS.map(({ command }) => command),
+        resolvedPaths: { "changelog digest": "changelog" },
+        extensionCommands: [
+          ...changelogRegistrations,
+          { command: "changelog digest", source: { layer: "project", name: "pm-changelog" } },
+        ],
+      },
+    );
+    // Fails closed: nothing derives, and the parent's rows read under the
+    // refused path have no destination either.
+    expect(result.exitCode).toBe(1);
+    expect(result.report.derived_package_destinations).toEqual([]);
+    expect(result.report.findings).toContainEqual(
+      expect.objectContaining({ code: "missing_destination", spelling: "changelog digest generate" }),
+    );
+    // Help that cannot be read for the path never confirms a derivation either.
+    vi.resetModules();
+    const unreadable = await runGrammarGate(
+      [...liveCommandSummaries, { command: "changelog digest", positionals: [] }],
+      {
+        runtimeCommands: [
+          ...PM_COMMAND_DESTINATION_CONTRACTS.map(({ command }) => command),
+          "changelog digest",
+        ],
+        helpFailures: ["changelog digest"],
+        extensionCommands: [
+          ...changelogRegistrations,
+          { command: "changelog digest", source: { layer: "project", name: "pm-changelog" } },
+        ],
+      },
+    );
+    expect(unreadable.exitCode).toBe(1);
+    expect(unreadable.report.derived_package_destinations).toEqual([]);
+  });
+
+  it("observes a colliding registered parent and refuses its nested child", async () => {
+    const changelogRegistrations = PM_COMMAND_DESTINATION_CONTRACTS.filter(
+      ({ owner }) => owner === "package:pm-changelog",
+    ).map(({ command }) => ({
+      command,
+      source: { layer: "project", name: "pm-changelog" },
+    }));
+    const result = await runGrammarGate(
+      [...liveCommandSummaries, { command: "changelog digest show", positionals: [] }],
+      {
+        runtimeCommands: [
+          ...PM_COMMAND_DESTINATION_CONTRACTS.map(({ command }) => command),
+          "changelog digest show",
+        ],
+        extensionCommands: [
+          ...changelogRegistrations,
+          {
+            command: "changelog digest",
+            source: { layer: "project", name: "pm-changelog" },
+            displaced_sources: [{ layer: "project", name: "pm-changelog" }],
+          },
+          { command: "changelog digest show", source: { layer: "project", name: "pm-changelog" } },
+        ],
+      },
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.report.findings).toContainEqual(
+      expect.objectContaining({ code: "missing_destination", spelling: "changelog digest" }),
+    );
+    // The child derives only under a parent that has a destination.
+    expect(result.report.derived_package_destinations).toEqual([]);
+  });
+
+  it("leaves a new implicit group, and the nested command under it, to the census", async () => {
+    const templateRegistrations = PM_COMMAND_DESTINATION_CONTRACTS.filter(
+      ({ owner }) => owner === "package:builtin-templates",
+    ).map(({ command }) => ({
+      command,
+      source: { layer: "project", name: "builtin-templates" },
+    }));
+    const result = await runGrammarGate(
+      [...liveCommandSummaries, { command: "templates import remote", positionals: [] }],
+      {
+        runtimeCommands: [
+          ...PM_COMMAND_DESTINATION_CONTRACTS.map(({ command }) => command),
+          "templates import remote",
+        ],
+        extensionCommands: [
+          ...templateRegistrations,
+          {
+            command: "templates import remote",
+            source: { layer: "project", name: "builtin-templates" },
+            displaced_sources: "not-a-list",
+          },
+        ],
+      },
+    );
+    // An implicit group carries no definition, so an override on it would be
+    // invisible: the new group fails until the census lists it.
+    expect(result.exitCode).toBe(1);
+    expect(result.report.findings).toContainEqual(
+      expect.objectContaining({ code: "missing_destination", spelling: "templates import" }),
+    );
+    expect(result.report.derived_package_destinations).toEqual([]);
   });
 
   it.each(["closed", "canceled", "missing"])("rejects a %s consolidation owner through the mandatory gate", async (ownerStatus) => {

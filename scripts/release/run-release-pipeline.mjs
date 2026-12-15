@@ -19,7 +19,7 @@ import {
 import { distributionManifestPaths } from "./version-manifests.mjs";
 import { isReleaseRelevantPath } from "./release-relevance.mjs";
 import { createReleaseProvenance, parseReleaseProvenance } from "./release-tag-provenance.mjs";
-import { recordDefaultBranchAdvanced } from "./release-failure-record.mjs";
+import { recordDefaultBranchAdvanced, recordGateFailure } from "./release-failure-record.mjs";
 import { registerTempCleanup } from "../temp-lifecycle.mjs";
 
 const releasePushToken = process.env.RELEASE_PUSH_TOKEN?.trim() ?? "";
@@ -417,9 +417,88 @@ function readChangelogPreview(stdout) {
   return preview.changelog;
 }
 
+/** Bound on the refusal text a failed preview forwards into the cut's failure message. */
+const CHANGELOG_PREVIEW_REFUSAL_MAX_CHARS = 4000;
+
+/** Parse pm-changelog's JSON receipt from a refused preview, or null when stdout is not JSON. */
+function readChangelogPreviewReceipt(stdout) {
+  try {
+    return JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+}
+
+/** Stage the Auto Release blocker names when pm-changelog refuses the cut's preview. */
+const CHANGELOG_PREVIEW_STAGE = "changelog-preview";
+
+/** A trimmed string field of a parsed receipt, or "" when the receipt lacks it. */
+function receiptText(receipt, key) {
+  const value = receipt?.[key];
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/**
+ * The refusal's blocking rows: one per receipt warning (pm-changelog emits one
+ * per omitted item), numbered under the receipt code, or the code and message
+ * when the receipt carries no warnings.
+ */
+function changelogPreviewBlockers(receipt, code) {
+  const warnings = Array.isArray(receipt?.warnings)
+    ? receipt.warnings.flatMap((warning) =>
+        typeof warning === "string" && warning.trim() !== "" ? [warning.trim()] : [],
+      )
+    : [];
+  if (warnings.length === 0) {
+    return [{ short_id: code, reason: receiptText(receipt, "message") }];
+  }
+  return warnings.map((reason, index) => ({ short_id: `${code}#${index + 1}`, reason }));
+}
+
+/**
+ * Record a refused preview for the Auto Release blocker (RELEASE_FAILURE_RECORD).
+ * Each omission is its own blocker, so the blocker's cause names every omitted
+ * item and its pinned release within the record's per-blocker bounds.
+ */
+function recordChangelogPreviewRefusal(result, receipt) {
+  const code = receiptText(receipt, "code");
+  const blockers = changelogPreviewBlockers(receipt, code);
+  const verdict = {
+    [CHANGELOG_PREVIEW_STAGE]: {
+      ok: false,
+      code,
+      blocking_short_ids: blockers.map(({ short_id }) => short_id),
+      blocking_reasons: blockers,
+    },
+  };
+  recordGateFailure({
+    gate: CHANGELOG_PREVIEW_STAGE,
+    status: result.status,
+    stdout: code === "" ? result.stdout : JSON.stringify(verdict),
+    stderr: result.stderr,
+  });
+}
+
+/**
+ * Describe a refused preview from pm-changelog's JSON receipt, which it prints
+ * on stdout (stderr is empty for a `closed_item_omitted` refusal), so the cut's
+ * failure names the omitted item and its pinned release.
+ */
+function describeChangelogPreviewRefusal(result, receipt) {
+  const detail = [
+    receiptText(receipt, "code") === "" ? "" : `code: ${receiptText(receipt, "code")}`,
+    receiptText(receipt, "message"),
+    result.stderr.trim(),
+  ]
+    .filter((line) => line.length > 0)
+    .join("\n")
+    .slice(0, CHANGELOG_PREVIEW_REFUSAL_MAX_CHARS);
+  return `pm-changelog refused the release changelog preview (exit ${result.status})${detail.length > 0 ? `:\n${detail}` : "."}`;
+}
+
 /** Render the tracked changelog through pm-changelog's read-only preview, with the given global root. */
 function renderChangelogPreview(changelogPath, targetVersion, globalRoot) {
-  return runCommand(process.execPath, [
+  const result = runCommand(process.execPath, [
     "dist/cli.js",
     "--json",
     "changelog",
@@ -441,7 +520,15 @@ function renderChangelogPreview(changelogPath, targetVersion, globalRoot) {
     "--item-url-base",
     "https://github.com/unbraind/pm-cli/blob/main/.agents/pm",
     "--check-preview",
-  ], { capture: true, maxBuffer: CHANGELOG_PREVIEW_MAX_BUFFER, env: { PM_GLOBAL_PATH: globalRoot } });
+    // pm-gh1864: a selected closed item no section lists fails the cut before a tag exists.
+    "--fail-on-omitted",
+  ], { capture: true, allowFailure: true, maxBuffer: CHANGELOG_PREVIEW_MAX_BUFFER, env: { PM_GLOBAL_PATH: globalRoot } });
+  if (result.status !== 0) {
+    const receipt = readChangelogPreviewReceipt(result.stdout);
+    recordChangelogPreviewRefusal(result, receipt);
+    fail(describeChangelogPreviewRefusal(result, receipt), result.status);
+  }
+  return result;
 }
 
 /**

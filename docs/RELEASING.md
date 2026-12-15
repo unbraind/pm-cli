@@ -317,6 +317,22 @@ The pipeline performs:
 
 The generated changelog includes clickable pm item links to the tracked `.toon` files. Missing release evidence should be fixed in pm item history, not by hand-editing `CHANGELOG.md`.
 
+`pnpm changelog:pm:check` passes pm-changelog's `--fail-on-omitted`
+([pm-gh1864](../.agents/pm/tasks/pm-gh1864.toon)). A selected closed item that
+no section lists, typically one whose `release` field names a version whose
+published section lacks it, fails the check (`closed_item_omitted`, exit 1)
+with the item id and the pinned release, instead of passing with a warning.
+The release cut's `--check-preview` render passes the same flag, so an omission
+stops the cut before a tag exists. The cut's failure message and the automatic
+blocker's `changelog-preview` stage both carry pm-changelog's code and message.
+CI's `Gates (static)` and a dispatched
+recovery from `main` run `changelog:pm:check`. A tag-triggered Release run
+regenerates the tagged changelog with `pnpm changelog:pm` and does not repeat
+the check, because the cut already did. Correct the item's `release` assignment;
+never pin `release` on an item closed after that version was cut, because the
+published section stays fixed. `pnpm changelog:pm` keeps writing the file and
+reports the same omission as a warning.
+
 ## Changelog Classification (Contributor-Facing)
 
 `pnpm changelog:pm` routes closed pm items into keep-a-changelog sections using `pm-changelog` classification logic. Use explicit type/tag metadata when you want deterministic section routing.

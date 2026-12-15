@@ -13,6 +13,7 @@ import {
   type GlobalOptions,
   PmCliError,
   activateExtensions,
+  collectRegistrableExtensionCommandsByPackage,
   getActiveExtensionRegistrations,
   loadExtensions,
   type ExtensionRegistrationRegistry,
@@ -457,11 +458,26 @@ export interface ContractsActionAvailability {
   };
 }
 
+/** A package that overrides a command path during activation. */
+interface ExtensionCommandOverrideClaimant {
+  command: string;
+  layer: "global" | "project";
+  name: string;
+}
+
 interface RuntimeExtensionActionProbe {
   handlers: Set<string>;
   disabledReason: string | null;
   commandDefinitions: RegisteredExtensionCommandDefinition[];
   flagRegistrations: RegisteredExtensionFlagDefinitions[];
+  /** Override registrations from activation; absent in probes that predate them. */
+  commandOverrides?: ExtensionCommandOverrideClaimant[];
+  /**
+   * Per package (`<layer>:<name>`), the paths it declares in its contribution
+   * inventory under its activation list
+   * (`collectRegistrableExtensionCommandsByPackage`); absent when unknown.
+   */
+  inventoryDeclaredByPackage?: ReadonlyMap<string, ReadonlySet<string>>;
   registrations: ExtensionRegistrationRegistry | null;
   policyState: {
     mode: string;
@@ -481,6 +497,33 @@ interface ExtensionCommandContract {
     layer: "global" | "project";
     name: string;
   } | null;
+  /**
+   * Earlier registrants of the same command path, in registration order, when
+   * more than one package registered it; the last registrant (`source`) wins
+   * dispatch and activation warns `extension_command_handler_collision`.
+   * Absent when the command has a single registrant (pm-j5za12).
+   */
+  displaced_sources?: Array<{
+    layer: "global" | "project";
+    name: string;
+  }>;
+  /**
+   * Packages that override this command path, in registration order. An
+   * override on a path that also has a handler is a collision the loader warns
+   * as `extension_command_override_handler_overlap`. Absent without overrides.
+   */
+  override_sources?: Array<{
+    layer: "global" | "project";
+    name: string;
+  }>;
+  /**
+   * False when the registering package (`source`) does not declare this path
+   * in its own contribution inventory under its activation list (the loader's
+   * `collectRegistrableExtensionCommandsByPackage` reading). Either the package
+   * has no inventory and activates through capability heuristics, or it serves
+   * the path only during unrestricted discovery. Absent otherwise.
+   */
+  inventory_declared?: false;
   description: string | null;
   intent: string | null;
   arguments: Array<{
@@ -1348,6 +1391,10 @@ function collectExtensionCommandContracts(
     runtimeProbe.flagRegistrations,
   );
   const definitionsByCommand = new Map<string, ExtensionCommandContract>();
+  const registrantsByCommand = new Map<
+    string,
+    NonNullable<ExtensionCommandContract["displaced_sources"]>
+  >();
   for (const definition of runtimeProbe.commandDefinitions) {
     const command = normalizeCommandPath(definition.command);
     if (command.length === 0) {
@@ -1381,8 +1428,13 @@ function collectExtensionCommandContracts(
             } => argument !== null,
           )
       : [];
+    const registrants = registrantsByCommand.get(command) ?? [];
+    registrants.push({ layer: definition.layer, name: definition.name });
+    registrantsByCommand.set(command, registrants);
+    const displaced = registrants.slice(0, -1);
     definitionsByCommand.set(command, {
       ...(definition.tier === undefined ? {} : { tier: definition.tier }),
+      ...(displaced.length === 0 ? {} : { displaced_sources: displaced }),
       ...extensionReadOutputDiscovery(definition, flagsByCommand.get(command)?.flags ?? []),
       command,
       action,
@@ -1410,11 +1462,16 @@ function collectExtensionCommandContracts(
     extensionCommands.add(command);
   }
 
+  const overridesByCommand = groupCommandOverrideClaimants(runtimeProbe.commandOverrides);
   const contracts: ExtensionCommandContract[] = [];
   for (const command of [...extensionCommands].sort((left, right) =>
     left.localeCompare(right),
   )) {
-    const definition = definitionsByCommand.get(command);
+    const definition = withLoaderOwnershipFacts(
+      definitionsByCommand.get(command),
+      overridesByCommand.get(command),
+      runtimeProbe.inventoryDeclaredByPackage,
+    );
     contracts.push(
       buildCollectedExtensionCommandContract(
         command,
@@ -1424,6 +1481,45 @@ function collectExtensionCommandContracts(
     );
   }
   return contracts;
+}
+
+/** Group override claimants by command path, keeping registration order. */
+function groupCommandOverrideClaimants(
+  overrides: readonly ExtensionCommandOverrideClaimant[] | undefined,
+): Map<string, Array<{ layer: "global" | "project"; name: string }>> {
+  const grouped = new Map<string, Array<{ layer: "global" | "project"; name: string }>>();
+  for (const override of overrides ?? []) {
+    grouped.set(override.command, [
+      ...(grouped.get(override.command) ?? []),
+      { layer: override.layer, name: override.name },
+    ]);
+  }
+  return grouped;
+}
+
+/**
+ * Add the loader's ownership facts to a registered command: its override
+ * claimants, and whether the registering package's own contribution inventory
+ * declares it. A command without a definition is left as is (pm-j5za12).
+ */
+function withLoaderOwnershipFacts(
+  definition: ExtensionCommandContract | undefined,
+  overrides: Array<{ layer: "global" | "project"; name: string }> | undefined,
+  inventoryDeclared: ReadonlyMap<string, ReadonlySet<string>> | undefined,
+): ExtensionCommandContract | undefined {
+  if (definition === undefined) {
+    return undefined;
+  }
+  // Every collected definition carries the source that registered it.
+  const registrant = `${definition.source!.layer}:${definition.source!.name}`;
+  const undeclared =
+    inventoryDeclared !== undefined &&
+    inventoryDeclared.get(registrant)?.has(definition.command) !== true;
+  return {
+    ...definition,
+    ...(overrides === undefined ? {} : { override_sources: overrides }),
+    ...(undeclared ? { inventory_declared: false as const } : {}),
+  };
 }
 
 function buildCollectedExtensionCommandContract(
@@ -1678,6 +1774,16 @@ async function resolveRuntimeExtensionActionProbe(
       disabledReason: null,
       commandDefinitions: activationResult.registrations.commands,
       flagRegistrations: activationResult.registrations.flags,
+      commandOverrides: activationResult.commands.overrides.map((entry) => ({
+        command: normalizeCommandPath(entry.command),
+        layer: entry.layer,
+        name: entry.name,
+      })),
+      inventoryDeclaredByPackage: new Map(
+        [...collectRegistrableExtensionCommandsByPackage(loadResult, settings)].map(
+          ([key, commands]) => [key, new Set(commands.map(normalizeCommandPath))],
+        ),
+      ),
       registrations: activationResult.registrations,
       policyState: {
         mode: loadResult.policy.mode,

@@ -2,18 +2,26 @@ id: pm-a010rn
 title: "Make changelog:pm:check fail on a closed item omitted from the changelog, once pm-changelog offers that check mode"
 description: "pm-changelog reports closed_item_omitted as an advisory and keeps the check's exit status, so the hosted static gate passes a pinned omission with only a warning. GH-1856 closed under an explicit waiver for that gap. Upstream request: pm-changelog#517."
 type: Task
-status: open
+status: closed
 priority: 2
-tags[3]: changelog,gate,release
+tags[4]: changed,changelog,gate,release
 created_at: "2026-12-14T19:40:38.644Z"
-updated_at: "2026-12-14T20:20:12.111Z"
+updated_at: "2026-12-15T14:11:16.145Z"
+closed_at: "2026-12-15T13:23:58.462Z"
+completed_at: "2026-12-15T13:23:58.462Z"
 author: "harness:claude-code"
 estimated_minutes: 45
 acceptance_criteria: "A pm-changelog release offers a check mode that exits non-zero on closed_item_omitted; changelog:pm:check passes that option and still passes on main; In a scratch worktree, a closed item pinned to a released version without an entry fails changelog:pm:check, and the same probe without the option exits 0 (negative control); pm-gh1856's gate_evidence becomes gate_strengthened with that control before its waiver expires on 2027-02-14"
 parent: pm-u9d0
 risk: low
 confidence: medium
+resolution: "changelog:pm:check passes pm-changelog 2026.12.15's --fail-on-omitted, so a selected closed item missing from every section fails the check with its id and pinned release; pm-gh1856's waiver became gate_strengthened evidence."
 expected_result: "pnpm changelog:pm:check exits non-zero, naming the item and its pinned release, when a closed item is pinned to a released version but missing from every changelog section; on main it still passes."
-dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+actual_result: "Scratch probe: pm-gh1865 pinned to v2026.12.14 exits 1 with closed_item_omitted naming pm-gh1865 and 2026.12.14 with the flag, exits 0 with a warning without it; the real tracker passes with check true and changed false."
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1856,discovered_from,"2026-12-14T19:40:38.644Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1864,related,"2026-12-15T13:23:56.087Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-15T13:23:57.587Z","harness:claude-code","Delivered by the same change as pm-gh1864, which tracks the GitHub issue for this request: changelog:pm:check passes --fail-on-omitted from pm-changelog 2026.12.15. A closed item pinned to a released version without an entry fails the check (exit 1, closed_item_omitted naming the item and release); the same probe without the option exits 0 (negative control); main's tracker still passes. pm-gh1856's gate_evidence is now gate_strengthened with that control, ahead of the 2027-02-14 waiver expiry."
+close_reason: "Delivered with pm-gh1864: changelog:pm:check fails on a pinned closed-item omission"
 body: ""

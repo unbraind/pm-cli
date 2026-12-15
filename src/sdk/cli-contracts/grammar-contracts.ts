@@ -1329,12 +1329,183 @@ function validateAliasTargets(
     }));
 }
 
-/** Verify exhaustive census parity, noun ownership, alias targets, and growth. */
+/** One live command path and one installed package that registers it. */
+export interface PmPackageCommandRegistration {
+  /** Live command path, for example `changelog generate`. */
+  command: string;
+  /**
+   * Name of an installed package that registers or overrides the command.
+   * Every registration appears once, so a collision stays visible even when
+   * one package registered the same path twice.
+   */
+  package: string;
+  /**
+   * False when the package's contribution inventory does not declare the path
+   * (`pm contracts` `extension_commands[].inventory_declared`). Such a
+   * registration still counts as a claimant but never establishes ownership.
+   */
+  inventory_declared?: boolean;
+  /**
+   * `override` for a `registerCommand(path, override)` claimant
+   * (`extension_commands[].override_sources`). An override counts as a
+   * claimant but never establishes ownership. Defaults to `definition`.
+   */
+  kind?: "definition" | "override";
+}
+
+/** One claimant of an exact path: its package, and whether it may establish ownership. */
+interface PathClaimant {
+  package: string;
+  owns: boolean;
+}
+
+/** Group registrations by exact path, keeping one entry per registration so collisions stay countable. */
+function groupExactRegistrations(
+  registrations: readonly PmPackageCommandRegistration[],
+): Map<string, PathClaimant[]> {
+  const exact = new Map<string, PathClaimant[]>();
+  for (const registration of registrations) {
+    // Match runtime identity: the loader treats paths case-insensitively.
+    const command = normalizePositionalCommandPath(registration.command);
+    if (command.length === 0) continue;
+    // An undeclared registration or an override counts as a claimant but never owns.
+    const owns = registration.inventory_declared !== false && registration.kind !== "override";
+    exact.set(command, [...(exact.get(command) ?? []), { package: registration.package, owns }]);
+  }
+  return exact;
+}
+
+/** Attribute every implicit group (`a b` above `a b c`) to the packages whose registered paths create it. */
+function groupImplicitRegistrants(
+  exact: ReadonlyMap<string, readonly PathClaimant[]>,
+): Map<string, Set<string>> {
+  const implicit = new Map<string, Set<string>>();
+  for (const [command, claimants] of exact) {
+    for (const group of intermediateGroups(command)) {
+      implicit.set(group, new Set([...(implicit.get(group) ?? []), ...claimants.map((claimant) => claimant.package)]));
+    }
+  }
+  return implicit;
+}
+
+/**
+ * Derive census rows for package subcommands that the checked-in census does not list.
+ *
+ * A package's own command contract is the authority for its subcommands, so a
+ * newly published release of a managed package must not fail the grammar gate
+ * by itself (pm-j5za12). Each registered path is a candidate; an implicit group
+ * Commander creates above one (`a b` for `a b c`) is not, so a new group still
+ * needs a census row. A candidate is derived only when all of these hold:
+ * - it has at least two tokens, so a new top-level command is never derived,
+ *   and every group between its root and itself has a destination, declared
+ *   or derived, so an unlisted (possibly overridden) parent never hides;
+ * - the census has no row for it, its exact path has one claimant (a second
+ *   registration or an override is a collision), that claimant's inventory
+ *   declares it, and no other package registers a path below it;
+ * - its root is not a grammar noun, and no core (non-`package_owned`) row
+ *   shares that root, so a package cannot extend a core noun;
+ * - a `package_owned` row with the same root names that package as its owner
+ *   (`package:<name>`) and is registered live exactly once, by that package,
+ *   so a package can neither borrow another package's rows nor anchor on a
+ *   row it does not serve.
+ * The anchor row's noun, target and owner carry over. Rows whose owner is a
+ * legacy identifier (a pm item id, or a name that differs from the runtime
+ * package name) anchor nothing, so their packages keep hand-listed rows.
+ */
+export function derivePackageOwnedCommandDestinations(
+  registrations: readonly PmPackageCommandRegistration[],
+  destinations: readonly PmCommandDestinationContract[] = PM_COMMAND_DESTINATION_CONTRACTS,
+): PmCommandDestinationContract[] {
+  const exact = groupExactRegistrations(registrations);
+  const implicit = groupImplicitRegistrants(exact);
+  // A supplied census compares under the same path identity as registrations.
+  const census = destinations.map((row) => ({
+    ...row,
+    command: normalizePositionalCommandPath(row.command),
+  }));
+  const rootOf = (command: string): string => command.split(" ")[0]!;
+  const servedOnlyBy = (command: string, name: string): boolean => {
+    const registered = exact.get(command);
+    return registered?.length === 1 && registered[0]!.owns && registered[0]!.package === name;
+  };
+  const declared = new Set(census.map(({ command }) => command));
+  const coreRoots = new Set<string>([
+    ...PM_CLI_GRAMMAR_NOUNS,
+    ...census
+      .filter(({ disposition }) => disposition !== "package_owned")
+      .map(({ command }) => rootOf(command)),
+  ]);
+  // Only registered paths are candidates. An implicit group has no definition
+  // that carries its loader facts (an override on it is invisible), so a new
+  // group keeps needing a deliberate census row.
+  // Parents first (then by path): a nested path derives only when every
+  // intermediate group (`a b` for `a b c`) already has a destination.
+  const candidates = [...exact]
+    .filter(([command]) => command.includes(" ") && !declared.has(command))
+    .sort(
+      ([left], [right]) =>
+        left.split(" ").length - right.split(" ").length || left.localeCompare(right),
+    );
+  const derived: PmCommandDestinationContract[] = [];
+  const destinationsKnown = new Set(declared);
+  for (const [command, registered] of candidates) {
+    if (!intermediateGroups(command).every((group) => destinationsKnown.has(group))) {
+      continue;
+    }
+    const claimant = registered[0]!;
+    const packages = new Set([claimant.package, ...(implicit.get(command) ?? [])]);
+    const root = rootOf(command);
+    if (registered.length > 1 || !claimant.owns || packages.size !== 1 || coreRoots.has(root)) {
+      continue;
+    }
+    const registrant = claimant.package;
+    const owner = `package:${registrant}`;
+    const anchor = census.find(
+      (row) =>
+        row.disposition === "package_owned" &&
+        row.owner === owner &&
+        rootOf(row.command) === root &&
+        servedOnlyBy(row.command, registrant),
+    );
+    if (anchor === undefined) continue;
+    destinationsKnown.add(command);
+    derived.push({
+      command,
+      noun: anchor.noun,
+      target: anchor.target,
+      disposition: "package_owned",
+      owner,
+    });
+  }
+  return derived.sort((left, right) => left.command.localeCompare(right.command));
+}
+
+/** The multi-token groups strictly between a path's root and the path itself. */
+function intermediateGroups(command: string): string[] {
+  const tokens = command.split(" ");
+  return tokens.slice(2).map((_, index) => tokens.slice(0, index + 2).join(" "));
+}
+
+/**
+ * Verify a live surface against an explicit census, such as the checked-in
+ * census extended with {@link derivePackageOwnedCommandDestinations} rows for
+ * subcommands a managed package added after the census was written.
+ */
+export function verifyPmCliGrammar(
+  commands: readonly string[],
+  aliases: readonly PmCommandAliasContract[],
+  destinations: readonly PmCommandDestinationContract[],
+): PmCliGrammarReport;
+/**
+ * Verify exhaustive census parity, noun ownership, alias targets, and growth.
+ * Declared last so `Parameters<typeof verifyPmCliGrammar>` keeps this
+ * original signature.
+ */
 export function verifyPmCliGrammar(
   commands: readonly string[],
   aliases?: readonly PmCommandAliasContract[],
 ): PmCliGrammarReport;
-/** Implementation seam accepts an injected census for isolated conformance tests. */
+/** Implementation: the census defaults to the checked-in destination table. */
 export function verifyPmCliGrammar(
   commands: readonly string[],
   aliases: readonly PmCommandAliasContract[] = [],

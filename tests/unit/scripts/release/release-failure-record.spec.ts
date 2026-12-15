@@ -327,6 +327,30 @@ describe("recordGateFailure", () => {
   });
 });
 
+describe("renderFailureOutputs", () => {
+  it("keeps each output on one line when a recorded reason spans lines", async () => {
+    const target = path.join(await fixtureRoot(), "record.json");
+    const reason = 'closed_item_omitted: "pm-a" is omitted.\nclosed_item_omitted: "pm-b" is omitted.\r\n  ';
+    recordGateFailure(
+      {
+        gate: "changelog-preview",
+        status: 1,
+        stdout: JSON.stringify({
+          "changelog-preview": {
+            blocking_short_ids: ["closed_item_omitted"],
+            blocking_reasons: [{ short_id: "closed_item_omitted", reason }],
+          },
+        }),
+        stderr: "",
+      },
+      target,
+    );
+    expect(renderFailureOutputs(target)).toBe(
+      'failure_stage=changelog-preview\nfailure_cause=Gate changelog-preview failed with status 1. Blocking: closed_item_omitted (closed_item_omitted: "pm-a" is omitted. closed_item_omitted: "pm-b" is omitted.).\n',
+    );
+  });
+});
+
 describe("recordDefaultBranchAdvanced", () => {
   const sealed = "a".repeat(40);
   const current = "b".repeat(40);

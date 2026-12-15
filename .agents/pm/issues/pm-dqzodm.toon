@@ -2,11 +2,13 @@ id: pm-dqzodm
 title: "pm-changelog drops a closed item whose release field names an already-released version, with no warning (upstream unbraind/pm-changelog#471)"
 description: "Found while closing pm-p1ohqh on PR 1848's branch with pm-changelog 2026.12.12. A late-recorded close lists under Unreleased, as pm-changelog#431 decided. Setting release: v2026.12.12 on that item made the regeneration drop it entirely: the released 2026.12.12 section stays fixed (correct), but the entry is not listed under Unreleased either, and the run reports check false with no warning. Unsetting release restored the Unreleased entry. Filed upstream as unbraind/pm-changelog#471; the fix belongs in pm-changelog. pm-cli's own rule until then: never pin release on an item closed after its version was cut."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: changelog,pm-changelog,release,upstream
 created_at: "2026-12-13T02:38:50.597Z"
-updated_at: "2026-12-13T02:38:50.597Z"
+updated_at: "2026-12-15T13:29:38.820Z"
+closed_at: "2026-12-15T13:24:23.697Z"
+completed_at: "2026-12-15T13:24:23.697Z"
 author: "harness:claude-code"
 estimated_minutes: 60
 acceptance_criteria: "pm-changelog lists a closed item pinned to an already-released version under Unreleased, or reports it as left out with its id and pinned release; pm-cli picks up the pm-changelog release carrying the fix and its changelog check stays clean"
@@ -15,9 +17,23 @@ risk: low
 confidence: high
 severity: medium
 repro_steps: "Close pm-p1ohqh after the v2026.12.12 tag; pnpm changelog:pm lists it under Unreleased. pm update pm-p1ohqh --release v2026.12.12; pnpm changelog:pm: the entry is gone from every section. pm update pm-p1ohqh --unset release; pnpm changelog:pm: the entry is back."
+resolution: "pm-changelog#471 was fixed upstream (PR 485 advisory, 2026.12.14) and pm-changelog 2026.12.15 adds --fail-on-omitted, which changelog:pm:check now passes (pm-gh1864). A closed item pinned to an already-released version is named with its id and pinned release, and the check fails on it."
 expected_result: "The item stays listed under Unreleased, or the run names it and says why it was left out."
-actual_result: The item is listed nowhere and the run is silent.
+actual_result: "pm-changelog 2026.12.15 names pm-gh1865 pinned to 2026.12.14 as closed_item_omitted with its id and release; changelog:pm:check exits 1 on it and passes on the real tracker."
 component: release/changelog
-dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-p1ohqh,discovered_from,"2026-12-13T02:38:50.597Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1864,related,"2026-12-15T13:24:12.780Z","harness:claude-code","cli:update:dep",detected
+  pm-gh1865,related,"2026-12-15T13:29:38.529Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-15T13:24:14.261Z","harness:claude-code","Upstream fixed: unbraind/pm-changelog#471 closed on 2026-12-13 through PR 485, which names such an item in a closed_item_omitted advisory with its id and pinned release and keeps the published section stable; pm-changelog#517 (2026.12.15) adds --fail-on-omitted. pm-cli runs 2026.12.15: in a scratch worktree, pm-gh1865 pinned to v2026.12.14 (closed after that cut) is reported as left out with its id and pinned release, and changelog:pm:check now exits 1 on it through pm-gh1864's flag. On the real tracker the check passes with check true, changed false and no omission. pm-cli's rule stands: never pin release on an item closed after its version was cut."
+close_reason: Fixed upstream in pm-changelog; pm-cli's changelog check now fails on the omission
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-gh1864
+  gate_id: changelog-pm-check
+  negative_control: "In a scratch worktree of main 2df499522 with pm-changelog 2026.12.15, pin pm-gh1865 to release v2026.12.14 and run the changelog:pm:check command: without --fail-on-omitted it exits 0 with a closed_item_omitted warning; with the flag it exits 1 naming pm-gh1865 and release 2026.12.14"
+  local_checks[1]: "pnpm changelog:pm:check"
+  hosted_checks[1]: Gates (static)
 body: ""

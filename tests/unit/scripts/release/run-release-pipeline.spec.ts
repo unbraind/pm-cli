@@ -4,6 +4,7 @@ import path from "node:path";
 import * as fs from "node:fs";
 import type * as ReleaseUtils from "../../../../scripts/release/utils.mjs";
 import { createReleaseProvenance } from "../../../../scripts/release/release-tag-provenance.mjs";
+import { renderFailureOutputs } from "../../../../scripts/release/release-failure-record.mjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createScriptHarness } from "../../../helpers/scriptModule";
 
@@ -999,7 +1000,10 @@ describe("run-release-pipeline", () => {
       fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: "2026.6.13" }), "utf8");
 
       /** One cut whose preview prints `stdout`, optionally failing the render or the version bump the way fail() does. */
-      const runCut = async (stdout: string, options: { failRender?: boolean; failBump?: boolean; argv?: string[] } = {}) => {
+      const runCut = async (
+        stdout: string,
+        options: { failRender?: boolean; failBump?: boolean; argv?: string[]; refusal?: { status: number; stdout: string; stderr: string } } = {},
+      ) => {
         fs.writeFileSync(changelogPath, committed, "utf8");
         const renders: string[][] = [];
         vi.resetModules();
@@ -1007,7 +1011,7 @@ describe("run-release-pipeline", () => {
           if (args.includes("changelog") && args.includes("generate")) {
             renders.push(args);
             if (options.failRender) throw new Error("FAIL:3:render failed");
-            return { status: 0, stdout, stderr: "" };
+            return options.refusal ?? { status: 0, stdout, stderr: "" };
           }
           if (options.failBump && args[0] === "version") throw new Error("FAIL:1:npm version failed");
           return undefined;
@@ -1032,6 +1036,8 @@ describe("run-release-pipeline", () => {
       const render = empty.renders[0]!;
       expect(render[render.indexOf("--output") + 1]).toBe(changelogPath);
       expect(render).toEqual(expect.arrayContaining(["--json", "--check-preview", "--release-version", "2026.6.15"]));
+      // pm-gh1864: the cut's preview fails on a closed item that no section lists.
+      expect(render[render.indexOf("--check-preview") + 1]).toBe("--fail-on-omitted");
       expect(empty.thrown).toBeUndefined();
       expect(fs.readFileSync(changelogPath, "utf8")).toBe(committed);
       // A maintainer's global extensions (an output_format formatter) stay out of the preview; its empty root is removed.
@@ -1051,6 +1057,56 @@ describe("run-release-pipeline", () => {
       expect(String(failedRender.thrown)).toContain("render failed");
       expect(fs.existsSync(failedRender.globalRoot!)).toBe(false);
       expect(fs.readFileSync(changelogPath, "utf8")).toBe(committed);
+
+      // pm-gh1864: a refused preview names pm-changelog's receipt, which it prints on stdout.
+      const omission = 'closed_item_omitted: "pm-x" appears in no section because release "2026.6.13" keeps its published section.';
+      for (const [refusal, expected] of [
+        [
+          { status: 1, stdout: JSON.stringify({ code: "closed_item_omitted", exit_code: 1, message: omission }), stderr: "" },
+          `FAIL:1:pm-changelog refused the release changelog preview (exit 1):\ncode: closed_item_omitted\n${omission}`,
+        ],
+        [
+          {
+            status: 1,
+            stdout: JSON.stringify({
+              code: "closed_item_omitted",
+              exit_code: 1,
+              message: `${omission}\n${omission.replace("pm-x", "pm-y")}`,
+              warnings: [omission, ` ${omission.replace("pm-x", "pm-y")} `, "", 7],
+            }),
+            stderr: "",
+          },
+          `FAIL:1:pm-changelog refused the release changelog preview (exit 1):\ncode: closed_item_omitted\n${omission}\n${omission.replace("pm-x", "pm-y")}`,
+        ],
+        [{ status: 2, stdout: "not json", stderr: " boom \n" }, "FAIL:2:pm-changelog refused the release changelog preview (exit 2):\nboom"],
+        [{ status: 3, stdout: JSON.stringify({ code: 7, message: null }), stderr: "" }, "FAIL:3:pm-changelog refused the release changelog preview (exit 3)."],
+      ] as const) {
+        const recordRoot = fs.mkdtempSync(path.join(os.tmpdir(), "pm-preview-refusal-"));
+        const record = path.join(recordRoot, "record.json");
+        process.env.RELEASE_FAILURE_RECORD = record;
+        try {
+          const refused = await runCut("", { refusal });
+          expect(String(refused.thrown)).toBe(`Error: ${expected}`);
+          expect(fs.readFileSync(changelogPath, "utf8")).toBe(committed);
+          // The Auto Release blocker names the stage and, for a receipt, its code and message.
+          const outputs = renderFailureOutputs(record);
+          expect(outputs).toContain("failure_stage=changelog-preview\n");
+          expect(outputs).toContain(`failure_cause=Gate changelog-preview failed with status ${refusal.status}.`);
+          if (refusal.stdout.includes('"warnings"')) {
+            // One blocker per omission, each within the record's bounds.
+            expect(outputs).toContain(
+              `Blocking: closed_item_omitted#1 (${omission}), closed_item_omitted#2 (${omission.replace("pm-x", "pm-y")}).`,
+            );
+          } else if (refusal.status === 1) {
+            expect(outputs).toContain(`Blocking: closed_item_omitted (${omission.slice(0, 200)}`);
+          } else {
+            expect(outputs).not.toContain("Blocking:");
+          }
+        } finally {
+          delete process.env.RELEASE_FAILURE_RECORD;
+          fs.rmSync(recordRoot, { recursive: true, force: true });
+        }
+      }
 
       const rendered = "# Changelog\n\n## 2026.6.15 - 2026-06-15\n\n- thing\n";
       const failedBump = await runCut(previewResult(rendered).stdout, { failBump: true, argv: ["--version", "2026.6.15"] });

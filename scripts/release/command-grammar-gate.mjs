@@ -4,7 +4,7 @@
  * Fail closed when live CLI contracts drift from the accepted noun–verb
  * destination census, alias targets, or visible-surface ceiling.
  *
- * Tracker: pm-wt43zj, pm-yy8rmx.
+ * Tracker: pm-wt43zj, pm-yy8rmx, pm-j5za12.
  */
 import { execFileSync } from "node:child_process";
 import { ASSURANCE_ACTIONS } from "../../dist/sdk/governance/assurance-action.js";
@@ -19,6 +19,7 @@ import {
   TOOL_CREATE_OPTION_CONTRACTS,
   TOOL_UPDATE_OPTION_CONTRACTS,
   UPDATE_FLAG_CONTRACTS,
+  derivePackageOwnedCommandDestinations,
   verifyPmCliGrammar,
   verifyPmCommandPositionalContracts,
   verifyToolOptionCliParity,
@@ -453,6 +454,48 @@ export function verifyMcpGrammar(
   };
 }
 
+/** Read one registration per package that registered an extension command, the winner and every displaced registrant. */
+/**
+ * Whether the CLI's own structured help resolves exactly this path. A
+ * registration the CLI refused (for example beneath a reserved alias leaf)
+ * resolves to a parent, and an unreadable path resolves to nothing.
+ */
+function helpResolvesExactly(command) {
+  try {
+    return readLiveCliHelp(command.split(" ")).resolved_path === command;
+  } catch {
+    return false;
+  }
+}
+
+/** Name every source in a contracts source list that carries a string name. */
+function namedSources(sources) {
+  return (Array.isArray(sources) ? sources : []).flatMap((source) =>
+    typeof source?.name === "string" ? [source.name] : [],
+  );
+}
+
+/** Every package that registered a command, displaced registrants included. */
+function readPackageCommandRegistrations(entry) {
+  if (Object(entry) !== entry || typeof entry.command !== "string") return [];
+  const inventory_declared = entry.inventory_declared !== false;
+  const displaced = Array.isArray(entry.displaced_sources) ? entry.displaced_sources : [];
+  return namedSources([entry.source, ...displaced]).map(
+    (name) => ({ command: entry.command, package: name, inventory_declared }),
+  );
+}
+
+/** Every package that overrides a command: a claimant the loader counts as a collision. */
+function readCommandOverrideClaimants(entry) {
+  if (Object(entry) !== entry || typeof entry.command !== "string") return [];
+  return namedSources(entry.override_sources).map((name) => ({
+    command: entry.command,
+    package: name,
+    kind: "override",
+  }));
+}
+
+
 const raw = execFileSync(
   process.execPath,
   [
@@ -473,10 +516,27 @@ const raw = execFileSync(
   },
 );
 const contracts = JSON.parse(raw);
+// pm-j5za12: a subcommand that a managed package adds under a root it already
+// owns is judged by the package's own contract, not by a hand-listed census row.
+// A collision lists every registrant, so the winner never counts as the sole one.
+const extensionCommandEntries = Array.isArray(contracts.extension_commands)
+  ? contracts.extension_commands
+  : [];
+const packageCommandRegistrations = extensionCommandEntries.flatMap(
+  readPackageCommandRegistrations,
+);
+// Overrides count as claimants for derivation only; observation follows registrations.
+const packageCommandClaimants = [
+  ...packageCommandRegistrations,
+  ...extensionCommandEntries.flatMap(readCommandOverrideClaimants),
+];
+const derivedPackageDestinations = derivePackageOwnedCommandDestinations(
+  packageCommandClaimants,
+);
 const packageOwnedCommandSet = new Set(
-  PM_COMMAND_DESTINATION_CONTRACTS.filter(
-    ({ disposition }) => disposition === "package_owned",
-  ).map(({ command }) => command),
+  [...PM_COMMAND_DESTINATION_CONTRACTS, ...derivedPackageDestinations]
+    .filter(({ disposition }) => disposition === "package_owned")
+    .map(({ command }) => command),
 );
 const hasCommandSummaries = Array.isArray(contracts.command_summaries);
 const registeredCommandSeeds = hasCommandSummaries
@@ -491,22 +551,49 @@ const registeredCommandSeeds = hasCommandSummaries
       hidden && PM_COMMAND_DESTINATION_CONTRACTS.some(({ command }) => command === alias),
     ).flatMap(({ alias, canonical }) => [alias, canonical])]
   : [];
-const activePackageCommands = hasCommandSummaries
-  ? contracts.command_summaries.flatMap((summary) =>
-      Object(summary) === summary &&
-      typeof summary.command === "string" &&
-      packageOwnedCommandSet.has(summary.command)
-        ? [summary.command]
-        : [],
-    )
-  : [];
+// Every command a package registered is observed, even a parent whose
+// derivation was refused, so a collision cannot hide behind a derived child.
+// Entries without a named source (flag-only or handler-only aliases, which
+// discovery hides) are not registrations and stay unobserved.
+const activePackageCommands = [
+  ...new Set([
+    ...(hasCommandSummaries
+      ? contracts.command_summaries.flatMap((summary) =>
+          Object(summary) === summary &&
+          typeof summary.command === "string" &&
+          packageOwnedCommandSet.has(summary.command)
+            ? [summary.command]
+            : [],
+        )
+      : []),
+    ...packageCommandRegistrations.map(({ command }) => command),
+  ]),
+];
 const liveCliSurface = collectLiveCliCommandSurface(
   readLiveCliHelp,
   activePackageCommands,
   registeredCommandSeeds,
 );
 const commands = liveCliSurface.commands;
-const grammarReport = verifyPmCliGrammar(commands, PM_COMMAND_ALIAS_CONTRACTS);
+// Only derived rows for live paths join the census, and only when the CLI's
+// own help resolves the exact path: a refused registration resolves to a
+// parent, stays observed, and fails as missing_destination.
+const activeCommandSet = new Set(commands);
+const liveDerivedPackageDestinations = derivedPackageDestinations.filter(
+  ({ command }) => activeCommandSet.has(command) && helpResolvesExactly(command),
+);
+const derivedPackageCommandSet = new Set(
+  liveDerivedPackageDestinations.map(({ command }) => command),
+);
+const destinationCensus = [
+  ...PM_COMMAND_DESTINATION_CONTRACTS,
+  ...liveDerivedPackageDestinations,
+];
+const grammarReport = verifyPmCliGrammar(
+  commands,
+  PM_COMMAND_ALIAS_CONTRACTS,
+  destinationCensus,
+);
 const ownerSnapshot = JSON.parse(execFileSync(process.execPath, [
   "dist/cli.js", "list", "--all", "--fields", "id,status", "--json", "--output-budget", "unbounded",
 ], {
@@ -550,12 +637,14 @@ for (const command of liveCliSurface.helpFailures) {
     nearest_target: `pm ${command} --help --json`,
   });
 }
-const observedPositionalContracts = liveCliSurface.positionals;
-const activeCommandSet = new Set(commands);
+// A derived package command's positional signature is its package's contract.
+const observedPositionalContracts = liveCliSurface.positionals.filter(
+  ({ command }) => !derivedPackageCommandSet.has(command),
+);
 const observedSignatureCommandSet = new Set(
   observedPositionalContracts.map(({ command }) => command),
 );
-const inactivePackageCommands = PM_COMMAND_DESTINATION_CONTRACTS.filter(
+const inactivePackageCommands = destinationCensus.filter(
   ({ command, disposition }) =>
     disposition === "package_owned" && !activeCommandSet.has(command),
 ).map(({ command }) => command);
@@ -595,7 +684,9 @@ const report = {
   positionals: {
     ...positionalReport,
     inactive_package_commands: inactivePackageCommands,
+    derived_package_commands: [...derivedPackageCommandSet],
   },
+  derived_package_destinations: liveDerivedPackageDestinations,
 };
 process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 if (!report.ok) {

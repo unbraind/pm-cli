@@ -649,6 +649,37 @@ describe("contracts command helper coverage", () => {
         flags: [expect.objectContaining({ flag: "--flag" })],
       }),
     ]);
+    expect(extensionContracts[0]).not.toHaveProperty("displaced_sources");
+
+    // pm-j5za12: a collision keeps the last registrant as the source and
+    // publishes every displaced registrant, so the grammar gate can tell a
+    // sole registrant from the winner of a collision.
+    const collided = _testOnlyContractsCommand.collectExtensionCommandContracts({
+      handlers: new Set(["pkg run"]),
+      disabledReason: null,
+      policyState: { mode: "warn", trust_mode: "warn", default_sandbox_profile: "restricted" },
+      commandDefinitions: ["pkg-a", "pkg-b", "pkg-c"].map((name) => ({
+        command: "pkg run",
+        action: "pkg-run",
+        arguments: [],
+        flags: [],
+        examples: [],
+        failure_hints: [],
+        layer: "project",
+        name,
+      })),
+      flagRegistrations: [],
+    } as never);
+    expect(collided).toEqual([
+      expect.objectContaining({
+        command: "pkg run",
+        source: { layer: "project", name: "pkg-c" },
+        displaced_sources: [
+          { layer: "project", name: "pkg-a" },
+          { layer: "project", name: "pkg-b" },
+        ],
+      }),
+    ]);
 
     expect(
       _testOnlyContractsCommand.extensionSchemaPropertyNameFromFlag({
@@ -2541,6 +2572,48 @@ describe("contracts command runtime", () => {
           (entry) => entry.action === "beads-import",
         ),
       ).toBe(false);
+    });
+  });
+
+  it("publishes the loader's override claimants and inventory declarations (pm-j5za12)", async () => {
+    await withTempPmPath(async (context) => {
+      await writeTestExtension({
+        root: context.pmPath,
+        placement: "projectRoot",
+        directory: "ownership-facts",
+        manifest: {
+          name: "ownership-facts",
+          version: "1.0.0",
+          entry: "./index.mjs",
+          capabilities: ["commands"],
+          activation: { commands: ["facts run"] },
+          contributions: { schema_version: 1, commands: ["facts run", "facts hidden"] },
+        },
+        entryFilename: "index.mjs",
+        entrySource: [
+          "export default {",
+          "  activate(api) {",
+          "    api.registerCommand({ name: 'facts run', action: 'facts-run', run: () => ({ ok: true }) });",
+          "    api.registerCommand({ name: 'facts hidden', action: 'facts-hidden', run: () => ({ ok: true }) });",
+          "    api.registerCommand('facts run', () => ({ overridden: true }));",
+          "  },",
+          "};",
+          "",
+        ].join("\n"),
+      });
+
+      const result = await runContracts({ full: true }, { ...GLOBAL_OPTIONS, path: context.pmPath });
+      const entries = (result.extension_commands ?? []) as Array<Record<string, unknown>>;
+      const byCommand = new Map(entries.map((entry) => [entry.command, entry]));
+      // The override on a path with a handler is the loader's overlap collision.
+      expect(byCommand.get("facts run")).toMatchObject({
+        source: { layer: "project", name: "ownership-facts" },
+        override_sources: [{ layer: "project", name: "ownership-facts" }],
+      });
+      expect(byCommand.get("facts run")).not.toHaveProperty("inventory_declared");
+      // The activation list excludes the second path, so no inventory declares it.
+      expect(byCommand.get("facts hidden")).toMatchObject({ inventory_declared: false });
+      expect(byCommand.get("facts hidden")).not.toHaveProperty("override_sources");
     });
   });
 

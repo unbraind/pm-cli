@@ -5,6 +5,7 @@ import {
   PM_COMMAND_DESTINATION_CONTRACTS,
   PM_COMMAND_POSITIONAL_CONTRACTS,
   PM_POSITIONAL_ACTION_CONTRACTS,
+  derivePackageOwnedCommandDestinations,
   resolvePmCommandPositionalContract,
   verifyExplicitPositionalSlotCensus,
   verifyPmCliGrammar,
@@ -31,6 +32,177 @@ describe("CLI noun-verb grammar contracts", () => {
       expect(resolvePmCommandPositionalContract(command)).toMatchObject({ slots });
     }
   });
+  it("derives census rows only for package subcommands under a root the same package owns", () => {
+    const changelog = (command: string) => ({ command, package: "pm-changelog" });
+    const registrations = [
+      // Live anchors: each package serves one of its own declared rows exactly once.
+      changelog("changelog generate"),
+      { command: "templates list", package: "builtin-templates" },
+      changelog(" changelog   digest "),
+      changelog(""),
+      // A new top-level command is never derived, even under an owned root.
+      changelog("digest"),
+      changelog("changelog"),
+      { command: "vcs", package: "builtin-vcs-exemplar" },
+      // A package command under a core noun or a root with a core row stays undeclared.
+      changelog("list digest"),
+      { command: "search digest", package: "builtin-search-advanced" },
+      { command: "package digest", package: "pm-changelog" },
+      // Owner rows under core nouns (ops normalize, search advanced) anchor nothing.
+      { command: "ops digest", package: "pm-governance-audit" },
+      { command: "search digest", package: "search-advanced" },
+      // Another package cannot borrow pm-changelog's rows, even for a declared spelling.
+      { command: "changelog audit", package: "pm-forged" },
+      { command: "changelog forged", package: "pm-forged" },
+      // Two registrants make the owner ambiguous, whichever wins dispatch,
+      // and so does one package registering the same path twice.
+      changelog("changelog shared"),
+      { command: "changelog shared", package: "pm-other" },
+      changelog("changelog twice"),
+      changelog("changelog twice"),
+      // A legacy owner identifier (a pm item id) anchors nothing.
+      { command: "calendar sync", package: "builtin-calendar" },
+      // A nested leaf whose group has no destination derives nothing.
+      { command: "templates import remote", package: "builtin-templates" },
+      { command: "templates import local", package: "builtin-templates" },
+    ];
+    const derived = derivePackageOwnedCommandDestinations(registrations);
+    expect(derived).toEqual([
+      {
+        command: "changelog digest",
+        noun: "package",
+        target: "package",
+        disposition: "package_owned",
+        owner: "package:pm-changelog",
+      },
+    ]);
+    const census = [...PM_COMMAND_DESTINATION_CONTRACTS, ...derived];
+    const commands = census.map(({ command }) => command);
+    expect(verifyPmCliGrammar(commands, PM_COMMAND_ALIAS_CONTRACTS, census).ok).toBe(true);
+    const undeclared = verifyPmCliGrammar(
+      [...commands, "changelog forged", "search digest"],
+      PM_COMMAND_ALIAS_CONTRACTS,
+      census,
+    );
+    expect(undeclared.findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "missing_destination", spelling: "changelog forged" }),
+        expect.objectContaining({ code: "missing_destination", spelling: "search digest" }),
+      ]),
+    );
+    // Without any census row naming the package as owner, nothing is derived.
+    expect(derivePackageOwnedCommandDestinations(registrations, [])).toEqual([]);
+    // Paths compare case-insensitively, as the loader does: a case variant of
+    // another package's path is a collision, and a case variant of the
+    // registrant's own anchor still anchors.
+    expect(
+      derivePackageOwnedCommandDestinations([
+        changelog("changelog generate"),
+        changelog("changelog digest"),
+        { command: "changelog Digest", package: "pm-other" },
+      ]),
+    ).toEqual([]);
+    expect(
+      derivePackageOwnedCommandDestinations([changelog("Changelog Generate"), changelog("changelog digest")]).map(
+        ({ command }) => command,
+      ),
+    ).toEqual(["changelog digest"]);
+    // A registration its package's inventory does not declare counts as a
+    // claimant but never owns, as a candidate or as an anchor.
+    const generate = changelog("changelog generate");
+    const digest = changelog("changelog digest");
+    for (const input of [
+      [generate, { ...digest, inventory_declared: false }],
+      [{ ...generate, inventory_declared: false }, digest],
+      [generate, digest, { ...digest, inventory_declared: false }],
+    ]) {
+      expect(derivePackageOwnedCommandDestinations(input)).toEqual([]);
+    }
+    // A nested path derives only below a group that has a destination: a
+    // registered parent derives first, an unregistered one blocks the child.
+    expect(
+      derivePackageOwnedCommandDestinations([generate, digest, changelog("changelog digest show")]).map(
+        ({ command }) => command,
+      ),
+    ).toEqual(["changelog digest", "changelog digest show"]);
+    expect(derivePackageOwnedCommandDestinations([generate, changelog("changelog digest show")])).toEqual([]);
+    // An override counts as a claimant but never owns, as a candidate or anchor.
+    for (const input of [
+      [generate, { ...digest, kind: "override" as const }],
+      [{ ...generate, kind: "override" as const }, digest],
+    ]) {
+      expect(derivePackageOwnedCommandDestinations(input)).toEqual([]);
+    }
+    // Eligibility is kept apart from identity: a package whose name looks like
+    // a non-owning marker owns only through its own declared registrations.
+    const marker = "pm-x (non-owning)";
+    const markerCensus = [
+      ...PM_COMMAND_DESTINATION_CONTRACTS,
+      { command: "xroot main", noun: "package" as const, target: "package", disposition: "package_owned" as const, owner: `package:${marker}` },
+    ];
+    expect(
+      derivePackageOwnedCommandDestinations(
+        [{ command: "xroot main", package: marker }, { command: "xroot detail", package: "pm-x", kind: "override" }],
+        markerCensus,
+      ),
+    ).toEqual([]);
+    // Another package registering a path below the candidate makes it shared.
+    expect(
+      derivePackageOwnedCommandDestinations([generate, digest, { command: "changelog digest sub", package: "pm-other" }]),
+    ).toEqual([]);
+    expect(
+      derivePackageOwnedCommandDestinations([generate, { ...digest, inventory_declared: true }]).map(
+        ({ command }) => command,
+      ),
+    ).toEqual(["changelog digest"]);
+    // The anchor must be live and served only by the registrant: not absent,
+    // not served by another package, and not registered twice.
+    for (const anchors of [
+      [],
+      [{ command: "changelog generate", package: "pm-other" }],
+      [changelog("changelog generate"), changelog("changelog generate")],
+    ]) {
+      expect(
+        derivePackageOwnedCommandDestinations([...anchors, changelog("changelog digest")]),
+      ).toEqual([]);
+    }
+    // A package that owns a row under a core noun still cannot extend that noun.
+    const facetCensus = [
+      ...PM_COMMAND_DESTINATION_CONTRACTS,
+      {
+        command: "search facet",
+        noun: "search" as const,
+        target: "search facet",
+        disposition: "package_owned" as const,
+        owner: "package:pm-facets",
+      },
+    ];
+    // The anchor is live, so only the core-root rule refuses the candidate.
+    expect(
+      derivePackageOwnedCommandDestinations(
+        [
+          { command: "search facet", package: "pm-facets" },
+          { command: "search digest", package: "pm-facets" },
+        ],
+        facetCensus,
+      ),
+    ).toEqual([]);
+    // A supplied census compares case-insensitively too: a mixed-case row
+    // still declares the path, blocks its root, or anchors its owner.
+    const pair = [changelog("changelog generate"), changelog("changelog digest")];
+    const recased = (rows: typeof PM_COMMAND_DESTINATION_CONTRACTS) =>
+      rows.map((row) => (row.command === "changelog generate" ? { ...row, command: "Changelog Generate" } : row));
+    expect(derivePackageOwnedCommandDestinations(pair, recased(PM_COMMAND_DESTINATION_CONTRACTS)).map(
+      ({ command }) => command,
+    )).toEqual(["changelog digest"]);
+    for (const extra of [
+      { command: "Changelog Digest", noun: "package" as const, target: "package", disposition: "package_owned" as const, owner: "package:pm-other" },
+      { command: "Changelog audit", noun: "package" as const, target: "package", disposition: "keep_as_is" as const, owner: "pm-core" },
+    ]) {
+      expect(derivePackageOwnedCommandDestinations(pair, [...PM_COMMAND_DESTINATION_CONTRACTS, extra])).toEqual([]);
+    }
+  });
+
   it("maps every checked-in command exactly once and keeps alias targets live", () => {
     const commands = PM_COMMAND_DESTINATION_CONTRACTS.map(
       (destination) => destination.command,

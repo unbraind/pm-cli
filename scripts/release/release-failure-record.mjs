@@ -446,7 +446,16 @@ export function renderFailureOutputs(recordPath) {
   if (described === null) {
     return "";
   }
-  return `failure_stage=${described.stage}\nfailure_cause=${described.cause}\n`;
+  return `failure_stage=${singleLine(described.stage)}\nfailure_cause=${singleLine(described.cause)}\n`;
+}
+
+/**
+ * Collapse line breaks into spaces: each output is one `key=value` line of
+ * `$GITHUB_OUTPUT`, and a recorded reason may span lines (pm-changelog joins
+ * several omission warnings with newlines).
+ */
+function singleLine(value) {
+  return value.replace(/\s*[\r\n]+\s*/gu, " ");
 }
 
 function integerStatus(value) {
