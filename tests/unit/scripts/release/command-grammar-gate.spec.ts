@@ -6,6 +6,7 @@ import {
   PM_COMMAND_POSITIONAL_CONTRACTS,
 } from "../../../../src/sdk/cli-contracts/grammar-contracts.js";
 import { PM_COMMAND_ALIAS_CONTRACTS } from "../../../../src/sdk/cli-contracts/command-aliases.js";
+import { _testOnlyContractsCommand } from "../../../../src/sdk/cli-contracts/runtime-contracts.js";
 import { createScriptHarness } from "../../../helpers/scriptModule.js";
 
 const harness = createScriptHarness();
@@ -334,17 +335,37 @@ describe("command grammar gate", () => {
     process.exitCode = initialExitCode;
     vi.resetModules();
 
-    // A collision the winner hides from source still counts every registrant.
+    // A collision the winner hides from source still counts every registrant:
+    // the real contracts producer publishes the displaced registrant.
+    const produced = _testOnlyContractsCommand.collectExtensionCommandContracts({
+      handlers: new Set(["changelog digest"]),
+      disabledReason: null,
+      policyState: { mode: "warn", trust_mode: "warn", default_sandbox_profile: "restricted" },
+      commandDefinitions: ["pm-other", "pm-changelog"].map((name) => ({
+        command: "changelog digest",
+        action: "changelog-digest",
+        arguments: [],
+        flags: [],
+        examples: [],
+        failure_hints: [],
+        layer: "project",
+        name,
+      })),
+      flagRegistrations: [],
+    } as never);
+    expect(produced).toEqual([
+      expect.objectContaining({
+        source: { layer: "project", name: "pm-changelog" },
+        displaced_sources: [{ layer: "project", name: "pm-other" }],
+      }),
+    ]);
     const collided = await runGrammarGate(summaries, {
       argumentOverrides,
       runtimeCommands,
       extensionCommands: [
         ...changelogRegistrations,
-        {
-          command: "changelog digest",
-          source: { layer: "project", name: "pm-changelog" },
-          displaced_sources: [{ layer: "project", name: "pm-other" }, null],
-        },
+        ...produced,
+        { command: "changelog other", source: null, displaced_sources: [null] },
       ],
     });
     expect(collided.exitCode).toBe(1);
