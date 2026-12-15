@@ -387,12 +387,14 @@ function correctedFlagToken(token: string, trace: readonly BootstrapTraceEntry[]
   return token;
 }
 
-/** Whether a bare `key=value` or `key:value` token names a flag whose value the redactor removes, as bootstrap resolved it or by its key. */
+/**
+ * Whether bootstrap converted a bare `key=value` or `key:value` token into an
+ * option whose value the redactor removes. A token bootstrap left as typed (a
+ * value such as `"Literal: keep text"`) is not redacted by the normalized
+ * invocation either (Codex review on PR #1862).
+ */
 function isSensitiveBareKeyValue(token: string, trace: readonly BootstrapTraceEntry[]): boolean {
-  const key = BARE_KEY_VALUE.exec(token)?.[1];
-  if (key === undefined) return false;
-  return isSensitiveHistoryRedactFlag(`--${key.toLowerCase().replaceAll("_", "-")}`) ||
-    trace.some((entry) => entry.reason === "bare_key_value" && String(entry.from) === token && isSensitiveHistoryRedactFlag(flagOf(firstRewrittenToken(entry))));
+  return trace.some((entry) => entry.reason === "bare_key_value" && String(entry.from) === token && isSensitiveHistoryRedactFlag(flagOf(firstRewrittenToken(entry))));
 }
 
 /**
@@ -466,27 +468,39 @@ function hiddenTexts(normalizedArgv: readonly string[], trace: readonly Bootstra
  * the normalized redaction shows. Bootstrap may move or reshape a token between
  * typing and normalization (an item id given with `--id`, a bare `key:value`),
  * so this binds a field to the normalized redaction whatever a reading of the
- * typed tokens missed. A token keeps its option name only when what it
- * withholds lies in its value (Codex and Greptile reviews on PR #1862).
+ * typed tokens missed. A token keeps its option name when what it withholds
+ * lies in its value, and is withheld whole when the name it kept still holds
+ * more than the bound allows (Codex and Greptile reviews on PR #1862).
  */
 function withholdOverShown(tokens: readonly string[], hidden: HiddenTexts): string[] {
   const heldSpelling = (token: string, spellings: readonly string[]): string | undefined => spellings.find((spelling) => maskPlaceholders(token).includes(spelling));
   const holding = (field: readonly string[], spellings: readonly string[]): number => field.filter((token) => heldSpelling(token, spellings) !== undefined).length;
-  const overShown = hidden.groups.filter((spellings) => holding(tokens, spellings) > holding(hidden.safe, spellings));
-  return tokens.map((token) => overShown.reduce((shown, spellings) => {
+  const overShown = (field: readonly string[]) => hidden.groups.filter((spellings) => holding(field, spellings) > holding(hidden.safe, spellings));
+  const valuesWithheld = tokens.map((token) => overShown(tokens).reduce((shown, spellings) => {
     const spelling = heldSpelling(shown, spellings);
     return spelling === undefined ? shown : withRedactedValue(shown, spelling);
   }, token));
+  // A whole token holds nothing once withheld, so this ends.
+  let field = valuesWithheld;
+  for (let excess = overShown(field); excess.length > 0; excess = overShown(field)) {
+    field = field.map((token) => (excess.some((spellings) => heldSpelling(token, spellings) !== undefined) ? "[redacted]" : token));
+  }
+  return field;
 }
 
-/** The corrected reading of the normalized invocation, redacted where it or the plain reading redacts a token. */
+/**
+ * The normalized invocation, redacted where its plain or its corrected reading
+ * redacts a token. Each token shows as normalized, so no field shows text the
+ * normalized redaction does not: the corrected reading would re-spell a value
+ * such as a `--pm-path` operand (Codex review on PR #1862).
+ */
 function redactedInEitherReading(normalizedArgv: readonly string[], typoNormalizedArgv: readonly string[]): string[] {
   const plain = redactSensitiveCommandArgs(normalizedArgv);
   const corrected = redactSensitiveCommandArgs(typoNormalizedArgv);
-  return typoNormalizedArgv.map((token, index) => {
+  return normalizedArgv.map((token, index) => {
     if (plain[index] === "[redacted]" || corrected[index] === "[redacted]") return "[redacted]";
-    if (corrected[index] !== token) return corrected[index]!;
-    return plain[index] === normalizedArgv[index] ? token : withRedactedValue(token);
+    if (plain[index] !== token) return plain[index]!;
+    return corrected[index] === typoNormalizedArgv[index] ? token : withRedactedValue(token);
   });
 }
 

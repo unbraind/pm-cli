@@ -3706,6 +3706,34 @@ export default {
     expect(jsonSuppressedStderr).toBe("");
   });
 
+  /** A history-redact typo refusal whose inline value is redacted in every field, the typo named as typed. */
+  function expectInlineTypoRedacted(params: { typo: string; canonical: string; normalized: string; canary: string }): void {
+    const { typo, canonical, normalized, canary } = params;
+    let thrown: unknown;
+    try {
+      _testOnly.enforceExplicitRetryForFlagTypos({
+        commandName: "history-redact",
+        argv: ["history-redact", "pm-example", `${normalized}=${canary}`],
+        trace: [{ reason: "flag_typo", from: `${typo}=${canary}`, to: `${canonical}=${canary}` }],
+      }, ["history-redact", "pm-example", `${normalized}=${canary}`]);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeDefined();
+    expect(JSON.stringify(thrown)).not.toContain(canary);
+    expect(thrown).toMatchObject({ message: expect.not.stringContaining(canary) });
+    expect(thrown).toMatchObject({
+      message: expect.stringContaining(`${typo}=[redacted]`),
+      context: {
+        examples: [expect.stringContaining(`${normalized}=[redacted]`)],
+        recovery: {
+          normalized_args: expect.arrayContaining([`${normalized}=[redacted]`]),
+          suggested_retry: expect.stringContaining(`${normalized}=[redacted]`),
+        },
+      },
+    });
+  }
+
   it("builds default preflight decisions and rejects canonicalized flag typos explicitly", () => {
     // The tests pass the argv they build as the typed one too, unless a case says otherwise.
     type TypoInvocation = Parameters<typeof _testOnly.enforceExplicitRetryForFlagTypos>[0];
@@ -3752,37 +3780,9 @@ export default {
       { typo: "--replacment", canonical: "--replacement" },
     ]) {
       const canary = `${canonical.slice(2)}-typo-canary-864`;
-      let thrown: unknown;
-      try {
-        enforceTypo({
-          commandName: "history-redact",
-          argv: ["history-redact", "pm-example", `${typo}=${canary}`],
-          trace: [
-            {
-              reason: "flag_typo",
-              from: `${typo}=${canary}`,
-              to: `${canonical}=${canary}`,
-            },
-          ],
-        });
-      } catch (error) {
-        thrown = error;
-      }
-      expect(thrown).toBeDefined();
-      expect(JSON.stringify(thrown)).not.toContain(canary);
-      expect(thrown).toMatchObject({
-        message: expect.not.stringContaining(canary),
-      });
-      expect(thrown).toMatchObject({
-        message: expect.stringContaining(`${typo}=[redacted]`),
-        context: {
-          examples: [expect.stringContaining(`${canonical}=[redacted]`)],
-          recovery: {
-            normalized_args: expect.arrayContaining([`${canonical}=[redacted]`]),
-            suggested_retry: expect.stringContaining(`${canonical}=[redacted]`),
-          },
-        },
-      });
+      // Bootstrap's normalized argv carries the corrected flag; a normalized argv that still carried the typo
+      // spelling is redacted by the corrected reading and shown as normalized (Codex review on PR #1862).
+      for (const normalized of [canonical, typo]) expectInlineTypoRedacted({ typo, canonical, normalized, canary });
     }
 
     const separateValueCanary = "separate-typo-canary-864";
@@ -3796,10 +3796,11 @@ export default {
     } catch (error) {
       separateValueError = error;
     }
+    // The value is redacted by the corrected reading, and the token shows as normalized (Codex review on PR #1862).
     expect(separateValueError).toMatchObject({
       context: {
         recovery: {
-          normalized_args: expect.arrayContaining(["--literal", "[redacted]"]),
+          normalized_args: ["history-redact", "pm-example", "--litteral", "[redacted]"],
         },
       },
     });
@@ -3984,6 +3985,21 @@ export default {
     }
     expect(typedAttempt(["history", "redact", "pm-example", "literal:apple-value-canary", "--replacment", "done"]).attempted)
       .toBe('pm history redact pm-example "literal:[redacted]" --replacment "[redacted]"');
+    // Codex review on PR #1862: an option name a withheld token kept is withheld too when it holds the hidden text,
+    // examples show the normalized tokens rather than a re-spelled path value, and prose bootstrap left as a value
+    // keeps its colon.
+    expect(typedAttempt(["history", "redact", "--id=--literl=id", "--replacement", "done", "--json"]))
+      .toEqual({ attempted: 'pm history redact "[redacted]" --replacement "[redacted]" --json', fields: ["--replacement", "--json"] });
+    let pathValueError: unknown;
+    try {
+      const rawArgv = ["history", "redact", "pm-example", "--literl", "literal", "--json", "--pm-path", "--literl"];
+      enforceTypo(normalizeBootstrapInvocation([...rawArgv]), rawArgv);
+    } catch (error) {
+      pathValueError = error;
+    }
+    expect(pathValueError).toMatchObject({ context: { examples: ['pm history redact pm-example --literal "[redacted]" --json --pm-path --literl'] } });
+    expect(typedAttempt(["history", "redact", "pm-example", "--mesage", "Literal: keep text", "--dry-run", "--json"]).attempted)
+      .toBe('pm history redact pm-example --mesage "Literal: keep text" --dry-run --json');
     // A spelling bootstrap rewrote to a redacted option that is not a long flag (an attached short alias) may hold
     // the value in its name, so it is redacted whole.
     let attachedError: unknown;
