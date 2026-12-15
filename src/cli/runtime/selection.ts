@@ -313,7 +313,7 @@ function shouldRegisterRuntimeSchemaFlags(invocationArgv: string[]): boolean {
  */
 function redactSensitiveFlagTypo(params: { argv: string[]; rawArgv: readonly string[]; trace: readonly BootstrapTraceEntry[]; normalizedDisplay: string; normalizedTokens: string[]; rawFrom: unknown }): {
   argv: string[];
-  typed: { argv: string[]; fields: string[] };
+  typed: { argv?: string[]; fields: string[] };
   normalizedDisplay: string;
   sourceDisplay: string;
 } {
@@ -326,17 +326,7 @@ function redactSensitiveFlagTypo(params: { argv: string[]; rawArgv: readonly str
       return equalsIndex >= 0 ? token.slice(0, equalsIndex) : token;
     })
     .find((token) => token === "--literal" || token === "--regex" || token === "--replacement");
-  // Bootstrap rewrites nothing past the terminator, so a typo spelling there is an operand: reading it as the
-  // canonical flag would move the redaction off the value it covers (Codex review on PR #1862).
-  const terminator = params.argv.indexOf("--");
-  const typoNormalizedArgv = sensitiveCanonicalFlag
-    ? params.argv.map((token, index) => {
-        if (terminator >= 0 && index >= terminator) return token;
-        const equalsIndex = token.indexOf("=");
-        const flag = equalsIndex >= 0 ? token.slice(0, equalsIndex) : token;
-        return flag === rawTypoFlag ? (equalsIndex >= 0 ? `${sensitiveCanonicalFlag}${token.slice(equalsIndex)}` : sensitiveCanonicalFlag) : token;
-      })
-    : params.argv;
+  const typoNormalizedArgv = sensitiveCanonicalFlag ? correctedReading(params.argv, rawTypoFlag, sensitiveCanonicalFlag) : params.argv;
   // Bootstrap leaves a typo spelling uncorrected where it is a value (a path, a redacted flag's value), so a token is
   // redacted when either reading redacts it (Codex review on PR #1862).
   const safeArgv = redactedInEitherReading(params.argv, typoNormalizedArgv);
@@ -347,10 +337,24 @@ function redactSensitiveFlagTypo(params: { argv: string[]; rawArgv: readonly str
   const typoIsHiddenValue = typoReadAsHiddenValue(params.argv, params.normalizedTokens[0]);
   return {
     argv: safeArgv,
-    typed: typedAttemptInvocation(params.rawArgv, params.argv, safeArgv, params.trace),
+    typed: typedAttemptInvocation(params.rawArgv, params.argv, params.trace),
     normalizedDisplay: typoIsHiddenValue ? "[redacted]" : safeNormalizedDisplay,
     sourceDisplay: typoIsHiddenValue ? "[redacted]" : safeTypoDisplay,
   };
+}
+
+/**
+ * The normalized invocation with every token spelled as the typo re-spelled as
+ * its canonical sensitive flag. Bootstrap rewrites nothing past the terminator,
+ * so a typo spelling there is an operand: reading it as the canonical flag
+ * would move the redaction off the value it covers (Codex review on PR #1862).
+ */
+function correctedReading(argv: readonly string[], typoFlag: string, canonicalFlag: string): string[] {
+  const terminator = argv.indexOf("--");
+  return argv.map((token, index) => {
+    if ((terminator >= 0 && index >= terminator) || flagOf(token) !== typoFlag) return token;
+    return `${canonicalFlag}${token.slice(typoFlag.length)}`;
+  });
 }
 
 /** The flag part of an option token, without an inline value. */
@@ -362,17 +366,19 @@ function flagOf(token: string): string {
 type BootstrapTraceEntry = { from: unknown; to: unknown; reason: string };
 
 /**
- * Whether bootstrap read a typo's corrected token only as a value the
- * normalized invocation's redaction hides, so naming the typo would show it.
+ * Whether bootstrap may have read a typo's corrected token as a value the
+ * normalized invocation's redaction hides, so naming the typo could show it.
  * The normalized tokens and their redaction line up one for one, so this is
- * read by position; a corrected token not found as a whole token is treated
- * as hidden.
+ * read by position: any hidden occurrence before the terminator, where
+ * bootstrap corrects flags, counts, since the trace does not say which
+ * occurrence the typo became. A corrected token help discovery replaced is
+ * named, as on main (Codex review on PR #1862).
  */
 function typoReadAsHiddenValue(normalizedArgv: readonly string[], correctedToken: string | undefined): boolean {
   if (correctedToken === undefined || !isHistoryRedactInvocation(normalizedArgv)) return false;
   const safe = redactSensitiveCommandArgs(normalizedArgv);
-  const positions = normalizedArgv.flatMap((token, index) => (token === correctedToken ? [index] : []));
-  return positions.every((index) => safe[index] === "[redacted]");
+  const terminator = normalizedArgv.indexOf("--");
+  return normalizedArgv.some((token, index) => (terminator < 0 || index < terminator) && token === correctedToken && safe[index] === "[redacted]");
 }
 
 /**
@@ -395,23 +401,30 @@ function redactedInEitherReading(normalizedArgv: readonly string[], typoNormaliz
 /**
  * The attempted invocation as the caller typed it, typos and spellings
  * included, with `provided_fields` listing the typed flags up to the typed
- * terminator (GH-1855). A history-redact invocation is the exception: its
- * matcher values must never be shown, and bootstrap moves and reshapes tokens
- * (an item id given with `--id`, a bare `key:value`, a flag-shaped value it
- * corrects), so no reading of the typed tokens can be bound to the normalized
- * invocation's redaction. Its attempt is that redacted invocation, as on main
- * (Codex and Greptile reviews on PR #1862; an exact typed echo needs source
- * positions from bootstrap).
+ * terminator (GH-1855). An invocation that normalizes to history redact is the
+ * exception: its matcher values must never be shown, and bootstrap moves and
+ * reshapes tokens (an item id given with `--id`, a bare `key:value`, a
+ * flag-shaped value it corrects), so no reading of the typed tokens can be
+ * bound to the normalized invocation's redaction. Its attempt is left to the
+ * CLI, which renders every history-redact recovery from that redaction, as on
+ * main; its fields are read from the same redaction and stop where the
+ * normalized invocation's terminator stood before redaction (Codex and
+ * Greptile reviews on PR #1862; an exact typed echo needs source positions
+ * from bootstrap).
  */
-function typedAttemptInvocation(rawArgv: readonly string[], normalizedArgv: readonly string[], safeArgv: readonly string[], trace: readonly BootstrapTraceEntry[]): { argv: string[]; fields: string[] } {
+function typedAttemptInvocation(rawArgv: readonly string[], normalizedArgv: readonly string[], trace: readonly BootstrapTraceEntry[]): { argv?: string[]; fields: string[] } {
+  if (isHistoryRedactInvocation(normalizedArgv)) {
+    const safe = redactSensitiveCommandArgs(normalizedArgv);
+    const terminator = normalizedArgv.indexOf("--");
+    return { fields: extractTypedOptionFlags(terminator >= 0 ? safe.slice(0, terminator) : safe) };
+  }
   // Bootstrap drops an executable alias (`pm`) at the command position; renderPmCommand adds its own.
   const aliasIndex = findBootstrapCommandTokenIndex([...rawArgv]);
   const typed = aliasIndex !== undefined && trace.some((entry) => entry.reason === "executable_alias" && String(entry.from) === rawArgv[aliasIndex])
     ? [...rawArgv.slice(0, aliasIndex), ...rawArgv.slice(aliasIndex + 1)]
     : [...rawArgv];
-  const shown = isHistoryRedactInvocation(normalizedArgv) || isHistoryRedactInvocation(typed) ? [...safeArgv] : typed;
-  const terminator = shown.indexOf("--");
-  return { argv: shown, fields: extractTypedOptionFlags(terminator >= 0 ? shown.slice(0, terminator) : shown) };
+  const terminator = typed.indexOf("--");
+  return { argv: typed, fields: extractTypedOptionFlags(terminator >= 0 ? typed.slice(0, terminator) : typed) };
 }
 
 /** Refuse unknown flags with correction guidance while requiring an explicit retry for mutations. */
@@ -446,7 +459,7 @@ function enforceExplicitRetryForFlagTypos(bootstrapInvocation: ReturnType<typeof
       nextSteps: ["Retry the command with the canonical flag shown in examples."],
       // What the caller sent stays as typed; only the retry carries the correction (GH-1855).
       recovery: {
-        attempted_command: renderPmCommand(safeTypo.typed.argv),
+        ...(safeTypo.typed.argv ? { attempted_command: renderPmCommand(safeTypo.typed.argv) } : {}),
         normalized_args: safeTypo.argv,
         provided_fields: safeTypo.typed.fields,
         suggested_retry: renderPmCommand(safeTypo.argv),

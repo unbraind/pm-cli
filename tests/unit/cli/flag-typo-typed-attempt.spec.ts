@@ -52,9 +52,12 @@ function typoRefusal(rawArgv: string[]): { invocation: ReturnType<typeof normali
   try {
     _testOnly.enforceExplicitRetryForFlagTypos(invocation, rawArgv);
   } catch (error) {
-    const recovery = (error as { context?: { recovery?: { attempted_command?: string } } }).context?.recovery;
-    // The message is not enumerable, so it is added to the serialized context: the CLI prints it as title and detail.
-    return recovery?.attempted_command === undefined ? undefined : { invocation, text: `${(error as Error).message}\u0000${JSON.stringify(error)}` };
+    const { context, message } = error as Error & { context?: { code?: string } };
+    if (!/flag_typo_requires_retry$/u.test(context?.code ?? "")) return undefined;
+    // The CLI renders the recovery through buildPmCliRecoveryContext, and the message is not enumerable, so both are
+    // added to the serialized refusal: the CLI prints the message as title and detail.
+    const rendered = _testOnly.buildPmCliRecoveryContext(context as never, invocation.argv, message);
+    return { invocation, text: `${message}\u0000${JSON.stringify(error)}\u0000${JSON.stringify(rendered)}` };
   }
   return undefined;
 }
