@@ -1334,11 +1334,39 @@ export interface PmPackageCommandRegistration {
   /** Live command path, for example `changelog generate`. */
   command: string;
   /**
-   * Name of an installed package that registers the command. A command that
-   * several packages register appears once per registrant, so a collision
-   * stays visible.
+   * Name of an installed package that registers the command. Every
+   * registration appears once, so a collision stays visible even when one
+   * package registered the same path twice.
    */
   package: string;
+}
+
+/** Group registrations by exact path, keeping one entry per registration so collisions stay countable. */
+function groupExactRegistrations(
+  registrations: readonly PmPackageCommandRegistration[],
+): Map<string, string[]> {
+  const exact = new Map<string, string[]>();
+  for (const registration of registrations) {
+    const command = registration.command.trim().split(/\s+/u).join(" ");
+    if (command.length === 0) continue;
+    exact.set(command, [...(exact.get(command) ?? []), registration.package]);
+  }
+  return exact;
+}
+
+/** Attribute every implicit group (`a b` above `a b c`) to the packages whose registered paths create it. */
+function groupImplicitRegistrants(
+  exact: ReadonlyMap<string, readonly string[]>,
+): Map<string, Set<string>> {
+  const implicit = new Map<string, Set<string>>();
+  for (const [command, packages] of exact) {
+    const tokens = command.split(" ");
+    for (let length = 2; length < tokens.length; length += 1) {
+      const group = tokens.slice(0, length).join(" ");
+      implicit.set(group, new Set([...(implicit.get(group) ?? []), ...packages]));
+    }
+  }
+  return implicit;
 }
 
 /**
@@ -1350,11 +1378,14 @@ export interface PmPackageCommandRegistration {
  * Commander creates above it (`a b` for `a b c`), is a candidate. A candidate is
  * derived only when all of these hold:
  * - it has at least two tokens, so a new top-level command is never derived;
- * - the census has no row for it, and exactly one package registers it;
+ * - the census has no row for it, its exact path was registered at most once,
+ *   and exactly one package registers it or a path below it;
  * - its root is not a grammar noun, and no core (non-`package_owned`) row
  *   shares that root, so a package cannot extend a core noun;
  * - a `package_owned` row with the same root names that package as its owner
- *   (`package:<name>`), so a package cannot borrow another package's rows.
+ *   (`package:<name>`) and is registered live exactly once, by that package,
+ *   so a package can neither borrow another package's rows nor anchor on a
+ *   row it does not serve.
  * The anchor row's noun, target and owner carry over. Rows whose owner is a
  * legacy identifier (a pm item id, or a name that differs from the runtime
  * package name) anchor nothing, so their packages keep hand-listed rows.
@@ -1363,17 +1394,13 @@ export function derivePackageOwnedCommandDestinations(
   registrations: readonly PmPackageCommandRegistration[],
   destinations: readonly PmCommandDestinationContract[] = PM_COMMAND_DESTINATION_CONTRACTS,
 ): PmCommandDestinationContract[] {
-  const packagesByCommand = new Map<string, Set<string>>();
-  for (const registration of registrations) {
-    const tokens = registration.command.trim().split(/\s+/u);
-    for (let length = 2; length <= tokens.length; length += 1) {
-      const command = tokens.slice(0, length).join(" ");
-      const packages = packagesByCommand.get(command) ?? new Set<string>();
-      packages.add(registration.package);
-      packagesByCommand.set(command, packages);
-    }
-  }
+  const exact = groupExactRegistrations(registrations);
+  const implicit = groupImplicitRegistrants(exact);
   const rootOf = (command: string): string => command.split(" ")[0]!;
+  const servedOnlyBy = (command: string, name: string): boolean => {
+    const registered = exact.get(command) ?? [];
+    return registered.length === 1 && registered[0] === name;
+  };
   const declared = new Set(destinations.map(({ command }) => command));
   const coreRoots = new Set<string>([
     ...PM_CLI_GRAMMAR_NOUNS,
@@ -1381,20 +1408,25 @@ export function derivePackageOwnedCommandDestinations(
       .filter(({ disposition }) => disposition !== "package_owned")
       .map(({ command }) => rootOf(command)),
   ]);
+  const candidates = [...new Set([...exact.keys(), ...implicit.keys()])]
+    .filter((command) => command.includes(" ") && !declared.has(command))
+    .sort((left, right) => left.localeCompare(right));
   const derived: PmCommandDestinationContract[] = [];
-  for (const [command, packages] of [...packagesByCommand].sort(
-    ([left], [right]) => left.localeCompare(right),
-  )) {
+  for (const command of candidates) {
+    const registered = exact.get(command) ?? [];
+    const packages = new Set([...registered, ...(implicit.get(command) ?? [])]);
     const root = rootOf(command);
-    if (declared.has(command) || packages.size !== 1 || coreRoots.has(root)) {
+    if (registered.length > 1 || packages.size !== 1 || coreRoots.has(root)) {
       continue;
     }
-    const owner = `package:${[...packages][0]!}`;
+    const registrant = [...packages][0]!;
+    const owner = `package:${registrant}`;
     const anchor = destinations.find(
       (row) =>
         row.disposition === "package_owned" &&
         row.owner === owner &&
-        rootOf(row.command) === root,
+        rootOf(row.command) === root &&
+        servedOnlyBy(row.command, registrant),
     );
     if (anchor === undefined) continue;
     derived.push({

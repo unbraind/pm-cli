@@ -417,9 +417,39 @@ function readChangelogPreview(stdout) {
   return preview.changelog;
 }
 
+/** Bound on the refusal text a failed preview forwards into the cut's failure message. */
+const CHANGELOG_PREVIEW_REFUSAL_MAX_CHARS = 4000;
+
+/** Parse pm-changelog's JSON receipt from a refused preview, or null when stdout is not JSON. */
+function readChangelogPreviewReceipt(stdout) {
+  try {
+    return JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Describe a refused preview from pm-changelog's JSON receipt, which it prints
+ * on stdout (stderr is empty for a `closed_item_omitted` refusal), so the cut's
+ * failure names the omitted item and its pinned release.
+ */
+function describeChangelogPreviewRefusal(result) {
+  const receipt = readChangelogPreviewReceipt(result.stdout);
+  const detail = [
+    typeof receipt?.code === "string" ? `code: ${receipt.code}` : "",
+    typeof receipt?.message === "string" ? receipt.message : "",
+    result.stderr.trim(),
+  ]
+    .filter((line) => line.length > 0)
+    .join("\n")
+    .slice(0, CHANGELOG_PREVIEW_REFUSAL_MAX_CHARS);
+  return `pm-changelog refused the release changelog preview (exit ${result.status})${detail.length > 0 ? `:\n${detail}` : "."}`;
+}
+
 /** Render the tracked changelog through pm-changelog's read-only preview, with the given global root. */
 function renderChangelogPreview(changelogPath, targetVersion, globalRoot) {
-  return runCommand(process.execPath, [
+  const result = runCommand(process.execPath, [
     "dist/cli.js",
     "--json",
     "changelog",
@@ -443,7 +473,11 @@ function renderChangelogPreview(changelogPath, targetVersion, globalRoot) {
     "--check-preview",
     // pm-gh1864: a selected closed item no section lists fails the cut before a tag exists.
     "--fail-on-omitted",
-  ], { capture: true, maxBuffer: CHANGELOG_PREVIEW_MAX_BUFFER, env: { PM_GLOBAL_PATH: globalRoot } });
+  ], { capture: true, allowFailure: true, maxBuffer: CHANGELOG_PREVIEW_MAX_BUFFER, env: { PM_GLOBAL_PATH: globalRoot } });
+  if (result.status !== 0) {
+    fail(describeChangelogPreviewRefusal(result), result.status);
+  }
+  return result;
 }
 
 /**

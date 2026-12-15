@@ -375,6 +375,40 @@ describe("command grammar gate", () => {
     expect(collided.report.derived_package_destinations).toEqual([]);
   });
 
+  it("observes a colliding registered parent even when its derived child passes", async () => {
+    const changelogRegistrations = PM_COMMAND_DESTINATION_CONTRACTS.filter(
+      ({ owner }) => owner === "package:pm-changelog",
+    ).map(({ command }) => ({
+      command,
+      source: { layer: "project", name: "pm-changelog" },
+    }));
+    const result = await runGrammarGate(
+      [...liveCommandSummaries, { command: "changelog digest show", positionals: [] }],
+      {
+        runtimeCommands: [
+          ...PM_COMMAND_DESTINATION_CONTRACTS.map(({ command }) => command),
+          "changelog digest show",
+        ],
+        extensionCommands: [
+          ...changelogRegistrations,
+          {
+            command: "changelog digest",
+            source: { layer: "project", name: "pm-changelog" },
+            displaced_sources: [{ layer: "project", name: "pm-changelog" }],
+          },
+          { command: "changelog digest show", source: { layer: "project", name: "pm-changelog" } },
+        ],
+      },
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.report.findings).toContainEqual(
+      expect.objectContaining({ code: "missing_destination", spelling: "changelog digest" }),
+    );
+    expect(result.report.derived_package_destinations.map(({ command }) => command)).toEqual([
+      "changelog digest show",
+    ]);
+  });
+
   it("derives the implicit group a nested package command creates under a package root it owns", async () => {
     const templateRegistrations = PM_COMMAND_DESTINATION_CONTRACTS.filter(
       ({ owner }) => owner === "package:builtin-templates",

@@ -35,8 +35,10 @@ describe("CLI noun-verb grammar contracts", () => {
   it("derives census rows only for package subcommands under a root the same package owns", () => {
     const changelog = (command: string) => ({ command, package: "pm-changelog" });
     const registrations = [
+      // Live anchors: each package serves one of its own declared rows exactly once.
+      changelog("changelog generate"),
+      { command: "templates list", package: "builtin-templates" },
       changelog(" changelog   digest "),
-      changelog("changelog digest"),
       changelog(""),
       // A new top-level command is never derived, even under an owned root.
       changelog("digest"),
@@ -50,15 +52,19 @@ describe("CLI noun-verb grammar contracts", () => {
       { command: "ops digest", package: "pm-governance-audit" },
       { command: "search digest", package: "search-advanced" },
       // Another package cannot borrow pm-changelog's rows, even for a declared spelling.
-      { command: "changelog generate", package: "pm-forged" },
+      { command: "changelog audit", package: "pm-forged" },
       { command: "changelog forged", package: "pm-forged" },
-      // Two registrants make the owner ambiguous, whichever wins dispatch.
+      // Two registrants make the owner ambiguous, whichever wins dispatch,
+      // and so does one package registering the same path twice.
       changelog("changelog shared"),
       { command: "changelog shared", package: "pm-other" },
+      changelog("changelog twice"),
+      changelog("changelog twice"),
       // A legacy owner identifier (a pm item id) anchors nothing.
       { command: "calendar sync", package: "builtin-calendar" },
       // A nested leaf brings the implicit group Commander creates above it.
       { command: "templates import remote", package: "builtin-templates" },
+      { command: "templates import local", package: "builtin-templates" },
     ];
     const derived = derivePackageOwnedCommandDestinations(registrations);
     expect(derived).toEqual([
@@ -69,7 +75,7 @@ describe("CLI noun-verb grammar contracts", () => {
         disposition: "package_owned",
         owner: "package:pm-changelog",
       },
-      ...["templates import", "templates import remote"].map((command) => ({
+      ...["templates import", "templates import local", "templates import remote"].map((command) => ({
         command,
         noun: "workspace",
         target: "templates",
@@ -93,6 +99,17 @@ describe("CLI noun-verb grammar contracts", () => {
     );
     // Without any census row naming the package as owner, nothing is derived.
     expect(derivePackageOwnedCommandDestinations(registrations, [])).toEqual([]);
+    // The anchor must be live and served only by the registrant: not absent,
+    // not served by another package, and not registered twice.
+    for (const anchors of [
+      [],
+      [{ command: "changelog generate", package: "pm-other" }],
+      [changelog("changelog generate"), changelog("changelog generate")],
+    ]) {
+      expect(
+        derivePackageOwnedCommandDestinations([...anchors, changelog("changelog digest")]),
+      ).toEqual([]);
+    }
     // A package that owns a row under a core noun still cannot extend that noun.
     const facetCensus = [
       ...PM_COMMAND_DESTINATION_CONTRACTS,
