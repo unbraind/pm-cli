@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2216,
+    "covered_symbols": 2218,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2217
+    "required_symbols": 2219
   },
   "breaking_acknowledgements": [
     {
@@ -3787,6 +3787,14 @@
       ],
       "package_version": "2026.12.12",
       "reason": "GH-1852: InitResult and InitConciseResult gain an optional effective_telemetry field, the telemetry state pm telemetry status reports, which runInit and summarizeInitResult always set. Readers only gain an optional field; results built by hand still type-check."
+    },
+    {
+      "changes": [
+        "signature ./sdk:verifyPmCliGrammar",
+        "signature ./sdk/contracts:verifyPmCliGrammar"
+      ],
+      "package_version": "2026.12.14",
+      "reason": "pm-j5za12: verifyPmCliGrammar gains a second public overload that takes an explicit destination census (the checked-in census plus derivePackageOwnedCommandDestinations rows). The existing two-argument overload is unchanged, so every current caller still type-checks."
     }
   ],
   "entrypoints": {
@@ -8400,6 +8408,12 @@
           "kind": "function",
           "name": "deriveMutationTransactionId",
           "signature": "(input: string) => string | calls: (input: string) => string"
+        },
+        {
+          "classification": "contract_data",
+          "kind": "function",
+          "name": "derivePackageOwnedCommandDestinations",
+          "signature": "(registrations: readonly PmPackageCommandRegistration[], destinations?: readonly PmCommandDestinationContract[]) => PmCommandDestinationContract[] | calls: (registrations: readonly PmPackageCommandRegistration[], destinations?: readonly PmCommandDestinationContract[]) => PmCommandDestinationContract[]"
         },
         {
           "classification": "contract_data",
@@ -17030,6 +17044,12 @@
           "signature": "export interface PmPackageCatalogMetadata { display_name?: string; category?: string; summary?: string; links?: PmPackageCatalogLinkMap; media?: PmPackageCatalogMediaMap; tags?: string[]; }"
         },
         {
+          "classification": "contract_data",
+          "kind": "interface",
+          "name": "PmPackageCommandRegistration",
+          "signature": "export interface PmPackageCommandRegistration { command: string; package: string; }"
+        },
+        {
           "classification": "supported",
           "kind": "interface",
           "name": "PmPackageManifest",
@@ -24617,7 +24637,7 @@
           "classification": "contract_data",
           "kind": "function",
           "name": "verifyPmCliGrammar",
-          "signature": "(commands: readonly string[], aliases?: readonly PmCommandAliasContract[]) => PmCliGrammarReport | calls: (commands: readonly string[], aliases?: readonly PmCommandAliasContract[]) => PmCliGrammarReport"
+          "signature": "{ (commands: readonly string[], aliases?: readonly PmCommandAliasContract[]): PmCliGrammarReport; (commands: readonly string[], aliases: readonly PmCommandAliasContract[], destinations: readonly PmCommandDestinationContract[]): PmCliGrammarReport; } | calls: (commands: readonly string[], aliases?: readonly PmCommandAliasContract[]) => PmCliGrammarReport ; (commands: readonly string[], aliases: readonly PmCommandAliasContract[], destinations: readonly PmCommandDestinationContract[]) => PmCliGrammarReport"
         },
         {
           "classification": "contract_data",
@@ -27196,6 +27216,12 @@
         {
           "classification": "contract_data",
           "kind": "function",
+          "name": "derivePackageOwnedCommandDestinations",
+          "signature": "(registrations: readonly PmPackageCommandRegistration[], destinations?: readonly PmCommandDestinationContract[]) => PmCommandDestinationContract[] | calls: (registrations: readonly PmPackageCommandRegistration[], destinations?: readonly PmCommandDestinationContract[]) => PmCommandDestinationContract[]"
+        },
+        {
+          "classification": "contract_data",
+          "kind": "function",
           "name": "derivePmBulkMutationEffect",
           "signature": "(counts: PmBulkMutationEffectCounts) => PmCommandEffectReceipt | calls: (counts: PmBulkMutationEffectCounts) => PmCommandEffectReceipt"
         },
@@ -28612,6 +28638,12 @@
         {
           "classification": "contract_data",
           "kind": "interface",
+          "name": "PmPackageCommandRegistration",
+          "signature": "export interface PmPackageCommandRegistration { command: string; package: string; }"
+        },
+        {
+          "classification": "contract_data",
+          "kind": "interface",
           "name": "PmPositionalActionContract",
           "signature": "export interface PmPositionalActionContract extends PmCommandPositionalContract { parent: \"assurance\" | \"plan\" | \"workspace\" | \"workspace snapshot\"; action: string; accepted_flags: readonly string[]; description: string; example: string; }"
         },
@@ -29501,7 +29533,7 @@
           "classification": "contract_data",
           "kind": "function",
           "name": "verifyPmCliGrammar",
-          "signature": "(commands: readonly string[], aliases?: readonly PmCommandAliasContract[]) => PmCliGrammarReport | calls: (commands: readonly string[], aliases?: readonly PmCommandAliasContract[]) => PmCliGrammarReport"
+          "signature": "{ (commands: readonly string[], aliases?: readonly PmCommandAliasContract[]): PmCliGrammarReport; (commands: readonly string[], aliases: readonly PmCommandAliasContract[], destinations: readonly PmCommandDestinationContract[]): PmCliGrammarReport; } | calls: (commands: readonly string[], aliases?: readonly PmCommandAliasContract[]) => PmCliGrammarReport ; (commands: readonly string[], aliases: readonly PmCommandAliasContract[], destinations: readonly PmCommandDestinationContract[]) => PmCliGrammarReport"
         },
         {
           "classification": "contract_data",
@@ -42475,10 +42507,10 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1382,
+      "checked_functions": 1383,
       "checked_values": 414,
       "exempt_test_seams": 15,
-      "referenced_types": 1078
+      "referenced_types": 1079
     },
     "./sdk/authoring": {
       "checked_functions": 54,
@@ -42487,10 +42519,10 @@
       "referenced_types": 60
     },
     "./sdk/contracts": {
-      "checked_functions": 112,
+      "checked_functions": 113,
       "checked_values": 192,
       "exempt_test_seams": 1,
-      "referenced_types": 72
+      "referenced_types": 73
     },
     "./sdk/core": {
       "checked_functions": 88,

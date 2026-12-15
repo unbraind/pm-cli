@@ -5,6 +5,7 @@ import {
   PM_COMMAND_DESTINATION_CONTRACTS,
   PM_COMMAND_POSITIONAL_CONTRACTS,
   PM_POSITIONAL_ACTION_CONTRACTS,
+  derivePackageOwnedCommandDestinations,
   resolvePmCommandPositionalContract,
   verifyExplicitPositionalSlotCensus,
   verifyPmCliGrammar,
@@ -30,6 +31,60 @@ describe("CLI noun-verb grammar contracts", () => {
       expect(PM_COMMAND_DESTINATION_CONTRACTS.find((row) => row.command === command)).toMatchObject({ disposition: "package_owned", owner: "package:pm-changelog" });
       expect(resolvePmCommandPositionalContract(command)).toMatchObject({ slots });
     }
+  });
+  it("derives census rows only for package subcommands under a root the same package owns", () => {
+    const changelog = (command: string) => ({ command, package: "pm-changelog" });
+    const registrations = [
+      changelog("changelog generate"),
+      changelog(" changelog digest "),
+      changelog("changelog digest"),
+      changelog(""),
+      // A new top-level command and a package command under a core noun stay undeclared.
+      changelog("digest"),
+      changelog("list digest"),
+      // Another package cannot borrow pm-changelog's root.
+      { command: "changelog forged", package: "pm-forged" },
+      // Two registrants make the owner ambiguous.
+      changelog("changelog shared"),
+      { command: "changelog shared", package: "pm-other" },
+      { command: "calendar sync", package: "builtin-calendar" },
+      { command: "calendar", package: "builtin-calendar" },
+    ];
+    const derived = derivePackageOwnedCommandDestinations(registrations);
+    expect(derived).toEqual([
+      {
+        command: "calendar sync",
+        noun: "package",
+        target: "package calendar",
+        disposition: "package_owned",
+        owner: "pm-o3fh",
+      },
+      {
+        command: "changelog digest",
+        noun: "package",
+        target: "package",
+        disposition: "package_owned",
+        owner: "package:pm-changelog",
+      },
+    ]);
+    const census = [...PM_COMMAND_DESTINATION_CONTRACTS, ...derived];
+    const commands = [...census.map(({ command }) => command)];
+    expect(verifyPmCliGrammar(commands, PM_COMMAND_ALIAS_CONTRACTS, census).ok).toBe(true);
+    const undeclared = verifyPmCliGrammar(
+      [...commands, "changelog forged"],
+      PM_COMMAND_ALIAS_CONTRACTS,
+      census,
+    );
+    expect(undeclared.findings).toContainEqual(
+      expect.objectContaining({ code: "missing_destination", spelling: "changelog forged" }),
+    );
+    // Without a live anchor registration from the same package, nothing is derived.
+    expect(
+      derivePackageOwnedCommandDestinations([changelog("changelog digest")]),
+    ).toEqual([]);
+    expect(
+      derivePackageOwnedCommandDestinations(registrations, []),
+    ).toEqual([]);
   });
   it("maps every checked-in command exactly once and keeps alias targets live", () => {
     const commands = PM_COMMAND_DESTINATION_CONTRACTS.map(

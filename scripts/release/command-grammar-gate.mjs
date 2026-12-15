@@ -4,7 +4,7 @@
  * Fail closed when live CLI contracts drift from the accepted noun–verb
  * destination census, alias targets, or visible-surface ceiling.
  *
- * Tracker: pm-wt43zj, pm-yy8rmx.
+ * Tracker: pm-wt43zj, pm-yy8rmx, pm-j5za12.
  */
 import { execFileSync } from "node:child_process";
 import { ASSURANCE_ACTIONS } from "../../dist/sdk/governance/assurance-action.js";
@@ -19,6 +19,7 @@ import {
   TOOL_CREATE_OPTION_CONTRACTS,
   TOOL_UPDATE_OPTION_CONTRACTS,
   UPDATE_FLAG_CONTRACTS,
+  derivePackageOwnedCommandDestinations,
   verifyPmCliGrammar,
   verifyPmCommandPositionalContracts,
   verifyToolOptionCliParity,
@@ -473,8 +474,29 @@ const raw = execFileSync(
   },
 );
 const contracts = JSON.parse(raw);
+// pm-j5za12: a subcommand that a managed package adds under a root it already
+// owns is judged by the package's own contract, not by a hand-listed census row.
+const packageCommandRegistrations = Array.isArray(contracts.extension_commands)
+  ? contracts.extension_commands.flatMap((entry) =>
+      Object(entry) === entry &&
+      typeof entry.command === "string" &&
+      typeof entry.source?.name === "string"
+        ? [{ command: entry.command, package: entry.source.name }]
+        : [],
+    )
+  : [];
+const derivedPackageDestinations = derivePackageOwnedCommandDestinations(
+  packageCommandRegistrations,
+);
+const derivedPackageCommandSet = new Set(
+  derivedPackageDestinations.map(({ command }) => command),
+);
+const destinationCensus = [
+  ...PM_COMMAND_DESTINATION_CONTRACTS,
+  ...derivedPackageDestinations,
+];
 const packageOwnedCommandSet = new Set(
-  PM_COMMAND_DESTINATION_CONTRACTS.filter(
+  destinationCensus.filter(
     ({ disposition }) => disposition === "package_owned",
   ).map(({ command }) => command),
 );
@@ -506,7 +528,11 @@ const liveCliSurface = collectLiveCliCommandSurface(
   registeredCommandSeeds,
 );
 const commands = liveCliSurface.commands;
-const grammarReport = verifyPmCliGrammar(commands, PM_COMMAND_ALIAS_CONTRACTS);
+const grammarReport = verifyPmCliGrammar(
+  commands,
+  PM_COMMAND_ALIAS_CONTRACTS,
+  destinationCensus,
+);
 const ownerSnapshot = JSON.parse(execFileSync(process.execPath, [
   "dist/cli.js", "list", "--all", "--fields", "id,status", "--json", "--output-budget", "unbounded",
 ], {
@@ -550,12 +576,15 @@ for (const command of liveCliSurface.helpFailures) {
     nearest_target: `pm ${command} --help --json`,
   });
 }
-const observedPositionalContracts = liveCliSurface.positionals;
+// A derived package command's positional signature is its package's contract.
+const observedPositionalContracts = liveCliSurface.positionals.filter(
+  ({ command }) => !derivedPackageCommandSet.has(command),
+);
 const activeCommandSet = new Set(commands);
 const observedSignatureCommandSet = new Set(
   observedPositionalContracts.map(({ command }) => command),
 );
-const inactivePackageCommands = PM_COMMAND_DESTINATION_CONTRACTS.filter(
+const inactivePackageCommands = destinationCensus.filter(
   ({ command, disposition }) =>
     disposition === "package_owned" && !activeCommandSet.has(command),
 ).map(({ command }) => command);
@@ -595,7 +624,9 @@ const report = {
   positionals: {
     ...positionalReport,
     inactive_package_commands: inactivePackageCommands,
+    derived_package_commands: [...derivedPackageCommandSet],
   },
+  derived_package_destinations: derivedPackageDestinations,
 };
 process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 if (!report.ok) {

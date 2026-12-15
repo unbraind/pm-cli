@@ -30,6 +30,7 @@ async function runGrammarGate(
   commandSummaries: unknown,
   options: {
     argumentOverrides?: Readonly<Record<string, readonly unknown[]>>;
+    extensionCommands?: unknown;
     helpFailures?: readonly string[];
     rootHelpRows?: readonly unknown[];
     positionalSignatures?: unknown;
@@ -46,7 +47,9 @@ async function runGrammarGate(
       ok: boolean;
       findings: Array<{ code: string; command: string }>;
       inactive_package_commands: string[];
+      derived_package_commands: string[];
     };
+    derived_package_destinations: Array<{ command: string; owner: string }>;
     mcp: {
       ok: boolean;
       findings: Array<{ code: string }>;
@@ -93,6 +96,9 @@ async function runGrammarGate(
     ({ disposition }) => disposition !== "package_owned",
   ).map(({ command }) => command);
   const ownerSnapshot = options.ownerSnapshot ?? { items: [...new Set(PM_COMMAND_DESTINATION_CONTRACTS.map(({ owner }) => owner))].filter((id) => id !== "pm-xkgq" || options.ownerStatus !== "missing").map((id) => ({ id, status: id === "pm-xkgq" ? options.ownerStatus ?? "open" : "open" })), completeness: { status: "complete" }, has_more: false };
+  const extensionContracts = Object.hasOwn(options, "extensionCommands")
+    ? { extension_commands: options.extensionCommands }
+    : {};
   const execFileSync = vi.fn((_executable: string, args: string[]) => {
     if (args[1] === "list") {
       return JSON.stringify(ownerSnapshot);
@@ -100,6 +106,7 @@ async function runGrammarGate(
     if (args.includes("contracts")) {
       return JSON.stringify({
         command_summaries: commandSummaries,
+        ...extensionContracts,
         grammar_contracts: {
           positional_signatures: Object.hasOwn(options, "positionalSignatures")
             ? options.positionalSignatures
@@ -202,7 +209,9 @@ async function runGrammarGate(
         ok: boolean;
         findings: Array<{ code: string; command: string }>;
         inactive_package_commands: string[];
+        derived_package_commands: string[];
       };
+      derived_package_destinations: Array<{ command: string; owner: string }>;
       mcp: {
         ok: boolean;
         findings: Array<{ code: string }>;
@@ -261,6 +270,67 @@ describe("command grammar gate", () => {
         (left, right) => left.localeCompare(right),
       ),
     );
+  });
+
+  it("admits a subcommand a newly published managed package adds under its own root (pm-j5za12)", async () => {
+    const changelogRegistrations = PM_COMMAND_DESTINATION_CONTRACTS.filter(
+      ({ owner }) => owner === "package:pm-changelog",
+    ).map(({ command }) => ({
+      command,
+      source: { layer: "project", name: "pm-changelog" },
+    }));
+    const runtimeCommands = [
+      ...PM_COMMAND_DESTINATION_CONTRACTS.map(({ command }) => command),
+      "changelog digest",
+    ];
+    const summaries = [
+      ...liveCommandSummaries,
+      { command: "changelog digest", positionals: [] },
+    ];
+    const argumentOverrides = {
+      "changelog digest": [{ name: "window", required: false, variadic: false }],
+    };
+    // Negative control: without a same-package anchor the new command still fails.
+    const undeclared = await runGrammarGate(summaries, {
+      argumentOverrides,
+      runtimeCommands,
+      extensionCommands: [
+        ...changelogRegistrations,
+        null,
+        { command: 42 },
+        { command: "changelog digest" },
+        { command: "changelog digest", source: { layer: "project", name: 7 } },
+        { command: "changelog digest", source: { layer: "project", name: "pm-other" } },
+      ],
+    });
+    expect(undeclared.exitCode).toBe(1);
+    expect(undeclared.report.findings).toContainEqual(
+      expect.objectContaining({ code: "missing_destination", spelling: "changelog digest" }),
+    );
+    expect(undeclared.report.positionals.findings).toContainEqual(
+      expect.objectContaining({ code: "stale_observed_signature", command: "changelog digest" }),
+    );
+    expect(undeclared.report.derived_package_destinations).toEqual([]);
+    process.exitCode = initialExitCode;
+    vi.resetModules();
+
+    const derived = await runGrammarGate(summaries, {
+      argumentOverrides,
+      runtimeCommands,
+      extensionCommands: [
+        ...changelogRegistrations,
+        { command: "changelog digest", source: { layer: "project", name: "pm-changelog" } },
+      ],
+    });
+    expect(derived.report).toMatchObject({
+      ok: true,
+      findings: [],
+      positionals: { ok: true, findings: [], derived_package_commands: ["changelog digest"] },
+      derived_package_destinations: [
+        expect.objectContaining({ command: "changelog digest", owner: "package:pm-changelog" }),
+      ],
+    });
+    expect(derived.exitCode ?? 0).toBe(0);
   });
 
   it.each(["closed", "canceled", "missing"])("rejects a %s consolidation owner through the mandatory gate", async (ownerStatus) => {

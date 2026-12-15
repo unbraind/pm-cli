@@ -120,6 +120,14 @@ describe("release automation contract", () => {
       "changelog:pm:install",
     );
     expect(packageJson.scripts?.["changelog:pm:check"]).toContain("--check");
+    // pm-gh1864: a closed item pinned to a released version that its saved
+    // section lacks fails the check instead of passing with an advisory.
+    expect(packageJson.scripts?.["changelog:pm:check"]).toMatch(
+      / --check --fail-on-omitted$/u,
+    );
+    expect(packageJson.scripts?.["changelog:pm"]).not.toContain(
+      "--fail-on-omitted",
+    );
 
     const gateRegistry = JSON.parse(
       await readFile(

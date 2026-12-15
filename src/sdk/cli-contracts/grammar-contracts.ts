@@ -1329,12 +1329,85 @@ function validateAliasTargets(
     }));
 }
 
+/** One live command path and the installed package that registers it. */
+export interface PmPackageCommandRegistration {
+  /** Live command path, for example `changelog generate`. */
+  command: string;
+  /** Name of the installed package that registers the command. */
+  package: string;
+}
+
+/**
+ * Derive census rows for package subcommands that the checked-in census does not list.
+ *
+ * A package's own command contract is the authority for its subcommands, so a
+ * newly published release of a managed package must not fail the grammar gate
+ * by itself (pm-j5za12). A registration is derived only when the census has no
+ * row for its command, exactly one package registers it, and a `package_owned`
+ * row with the same root token is registered live by that same package; the
+ * anchor row's noun, target and owner carry over. A command under a root that
+ * no row of that package owns, such as a new top-level command or a package
+ * command under a core noun, stays undeclared, so the gate still asks for a
+ * deliberate placement.
+ */
+export function derivePackageOwnedCommandDestinations(
+  registrations: readonly PmPackageCommandRegistration[],
+  destinations: readonly PmCommandDestinationContract[] = PM_COMMAND_DESTINATION_CONTRACTS,
+): PmCommandDestinationContract[] {
+  const packagesByCommand = new Map<string, Set<string>>();
+  for (const registration of registrations) {
+    const command = registration.command.trim();
+    if (command.length === 0) continue;
+    const packages = packagesByCommand.get(command) ?? new Set<string>();
+    packages.add(registration.package);
+    packagesByCommand.set(command, packages);
+  }
+  const soleRegistrant = (command: string): string | undefined => {
+    const packages = packagesByCommand.get(command);
+    return packages?.size === 1 ? [...packages][0] : undefined;
+  };
+  const rootOf = (command: string): string => command.split(" ")[0]!;
+  const declared = new Set(destinations.map(({ command }) => command));
+  const derived: PmCommandDestinationContract[] = [];
+  for (const command of [...packagesByCommand.keys()].sort((left, right) =>
+    left.localeCompare(right),
+  )) {
+    const registrant = soleRegistrant(command);
+    if (declared.has(command) || registrant === undefined) continue;
+    const anchor = destinations.find(
+      (row) =>
+        row.disposition === "package_owned" &&
+        rootOf(row.command) === rootOf(command) &&
+        soleRegistrant(row.command) === registrant,
+    );
+    if (anchor === undefined) continue;
+    derived.push({
+      command,
+      noun: anchor.noun,
+      target: anchor.target,
+      disposition: "package_owned",
+      owner: anchor.owner,
+    });
+  }
+  return derived;
+}
+
 /** Verify exhaustive census parity, noun ownership, alias targets, and growth. */
 export function verifyPmCliGrammar(
   commands: readonly string[],
   aliases?: readonly PmCommandAliasContract[],
 ): PmCliGrammarReport;
-/** Implementation seam accepts an injected census for isolated conformance tests. */
+/**
+ * Verify a live surface against an explicit census, such as the checked-in
+ * census extended with {@link derivePackageOwnedCommandDestinations} rows for
+ * subcommands a managed package added after the census was written.
+ */
+export function verifyPmCliGrammar(
+  commands: readonly string[],
+  aliases: readonly PmCommandAliasContract[],
+  destinations: readonly PmCommandDestinationContract[],
+): PmCliGrammarReport;
+/** Implementation: the census defaults to the checked-in destination table. */
 export function verifyPmCliGrammar(
   commands: readonly string[],
   aliases: readonly PmCommandAliasContract[] = [],

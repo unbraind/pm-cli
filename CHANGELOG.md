@@ -2,8 +2,16 @@
 
 ## Unreleased
 
+### Changed
+
+- GH-1864: make changelog:pm:check fail on a pinned closed-item omission once pm-changelog publishes --fail-on-omitted ([pm-gh1864](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-gh1864.toon))
+- Make changelog:pm:check fail on a closed item omitted from the changelog, once pm-changelog offers that check mode ([pm-a010rn](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-a010rn.toon))
+
 ### Fixed
 
+- A pm-changelog release that adds commands turns every open pm-cli PR red: CI installs the newest package while the grammar census is hand-listed ([pm-j5za12](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-j5za12.toon))
+- GH-1839: the morning auto-release dispatch on an already released head fails the analyzer provenance gate instead of skipping as unchanged ([pm-gh1839](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1839.toon))
+- pm-changelog drops a closed item whose release field names an already-released version, with no warning (upstream unbraind/pm-changelog\#471) ([pm-dqzodm](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-dqzodm.toon))
 - GH-1865: on Windows a stored-item refusal names an entry by the platform's basename, so a backslash in a scanned file name splits it and the refusal text differs from Linux ([pm-gh1865](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1865.toon))
 - GH-1855: a flag-typo refusal records the corrected flag as the attempted command, so the recovery bundle loses what the caller typed ([pm-gh1855](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1855.toon))
 - GH-1854: pm context --limit help says per section while the focus groups share one cap, and later context and search pages drop has_more while returning next_cursor ([pm-gh1854](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1854.toon))

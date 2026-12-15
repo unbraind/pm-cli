@@ -2,18 +2,57 @@ id: pm-j5za12
 title: "A pm-changelog release that adds commands turns every open pm-cli PR red: CI installs the newest package while the grammar census is hand-listed"
 description: "CI runs `pnpm changelog:pm:install` (`package install npm:pm-changelog --project`), which always resolves the newest published pm-changelog. pm-changelog 2026.10.31, published at 17:01 UTC on 2026-10-31, added the commands `changelog corrections` and `changelog drift`. From then on, Gates (static) failed on every pm-cli PR at the command-grammar gate (`missing_destination` and `stale_observed_signature`) until the hand-maintained census in `src/sdk/cli-contracts/grammar-contracts.ts` (package destination rows plus positional declarations) and the contract snapshot were updated, on PR #1638. A sibling package release therefore turns unrelated PRs red, and nothing in the package's release path warns pm-cli first.\n\nThe census for a package-owned command could be derived from the installed package's own command contract (`registerCommand` metadata), not hand-listed. The installed version could also be pinned in `.agents/pm/extensions/.managed-extensions.json` and advanced deliberately, for example by Dependabot or the hosted auto-update job."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: ci,extensions,grammar,pm-changelog
 created_at: "2026-10-31T18:35:23.883Z"
-updated_at: "2026-10-31T18:35:23.883Z"
+updated_at: "2026-12-15T13:31:18.946Z"
+closed_at: "2026-12-15T13:31:18.812Z"
+completed_at: "2026-12-15T13:31:18.812Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "A package-owned command added by a newly published managed extension no longer fails pm-cli CI by itself: either the grammar census and positional declarations for package_owned commands derive from the installed package's command contract, or CI installs the version recorded in .managed-extensions.json and a dedicated update path advances it with the census in the same change; a regression test registers an extra package command and shows the gate verdict"
 parent: pm-u9d0
 risk: medium
 confidence: high
+resolution: "The grammar gate derives census rows for package subcommands from the installed package's own registration (contracts.extension_commands) through the new SDK primitive derivePackageOwnedCommandDestinations: a command the census lacks, registered by exactly one package under a root that package already owns, inherits the anchor row's noun, target and owner, and its positional signature is left to the package's contract. New top-level package commands, package commands under a core noun, and doubly registered commands still need a deliberate census row."
 expected_result: Publishing a sibling package never fails unrelated pm-cli PRs; any census change arrives in the same change that adopts the new package version.
+actual_result: "Gate regression test: an extra changelog digest command with a positional passes when pm-changelog registers it (derived_package_destinations lists it) and fails missing_destination plus stale_observed_signature when another package registers it; with the derivation removed the passing case fails. Against the live tree with pm-changelog 2026.12.15 the gate derives nothing because every command is already declared."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-ugqx,related,"2026-10-31T18:35:23.883Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-15T13:23:19.479Z","harness:claude-code","Implemented the first AC option: the census for a package-owned subcommand now derives from the installed package's command registration. New SDK primitive derivePackageOwnedCommandDestinations(registrations, destinations) returns a package_owned row for a live command the census lacks when exactly one package registers it and a package_owned row with the same root token is registered live by that same package; the anchor's noun, target and owner carry over. verifyPmCliGrammar gains a public overload taking that explicit census. The gate reads contracts.extension_commands (command plus source.name), judges the live surface against the census plus derived rows, and drops derived commands from pm-cli's positional census because their signature is the package's contract; the report lists them under derived_package_destinations and positionals.derived_package_commands. A new top-level package command, a package command under a core noun, or a command two packages register still fails missing_destination. Regression test: an extra changelog digest command with a positional passes when pm-changelog registers it, and fails with missing_destination plus stale_observed_signature when another package registers it; replacing the derivation with an empty list fails that test (negative control). The pin-the-version option was not taken because the user's policy is to run the latest pm-changelog."
+notes[1]{created_at,author,text}:
+  "2026-12-15T13:23:34.376Z","harness:claude-code","Scope boundary kept on purpose: a declared package command whose positional signature changes in a new package release still fails positional_signature_mismatch, because pm contracts publishes pm-cli's declarations as positional_signatures and runtime-contracts resolves them through resolvePmCommandPositionalContract. Only commands the census never declared are left to the package's own contract."
+files[5]{path,scope,note}:
+  scripts/release/command-grammar-gate.mjs,project,derives rows from contracts.extension_commands and leaves derived positionals to the package
+  sdk/public-surface.json,project,acknowledged additive overload plus two new symbols
+  src/sdk/cli-contracts/grammar-contracts.ts,project,derivePackageOwnedCommandDestinations and the explicit-census verifyPmCliGrammar overload
+  tests/unit/scripts/release/command-grammar-gate.spec.ts,project,"regression: an extra pm-changelog subcommand passes; another package's spelling still fails"
+  tests/unit/sdk/cli-contracts/grammar-contracts.spec.ts,project,"derivation rule: same root, same sole registrant, no core or top-level borrowing"
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/scripts/release/command-grammar-gate.spec.ts tests/unit/sdk/cli-contracts/grammar-contracts.spec.ts,project,600,"harness:claude-code","2026-12-15T13:23:17.678Z",local_mutation,fix/changelog-omission-gate-and-package-census
+test_runs[1]:
+  - run_id: test-local-mxoqo930-gxar6d
+    kind: test
+    status: passed
+    started_at: "2026-12-15T13:29:53.696Z"
+    finished_at: "2026-12-15T13:30:16.956Z"
+    recorded_at: "2026-12-15T13:30:16.956Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test tests/unit/scripts/release/command-grammar-gate.spec.ts tests/unit/sdk/cli-contracts/grammar-contracts.spec.ts,schema,schema,source,local_source_ref
+docs[1]{path,scope,note}:
+  docs/CLI_GRAMMAR.md,project,derived package census rule
+close_reason: A subcommand a managed package adds under its own root no longer fails pm-cli CI by itself
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-j5za12
+  gate_id: command-grammar
+  negative_control: "Replace the derivePackageOwnedCommandDestinations call in scripts/release/command-grammar-gate.mjs with an empty list: the gate spec admits a subcommand a newly published managed package adds under its own root (pm-j5za12) fails because changelog digest reports missing_destination and stale_observed_signature"
+  local_checks[2]: node scripts/run-tests.mjs test tests/unit/scripts/release/command-grammar-gate.spec.ts tests/unit/sdk/cli-contracts/grammar-contracts.spec.ts,"pnpm quality:command-grammar"
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

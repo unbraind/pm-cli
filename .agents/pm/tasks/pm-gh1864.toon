@@ -2,18 +2,45 @@ id: pm-gh1864
 title: "GH-1864: make changelog:pm:check fail on a pinned closed-item omission once pm-changelog publishes --fail-on-omitted"
 description: "The hosted static gate runs changelog:pm:check, which installs pm-changelog and runs changelog generate --check. A closed item pinned to a tagged release whose saved section lacks it passes with an omission advisory. pm-changelog issue 517 added --fail-on-omitted, closed on 2026-12-14 after pm-changelog 2026.12.14 was published, so no published release carries it yet. Once one does, add the flag to changelog:pm:check."
 type: Task
-status: open
+status: closed
 priority: 2
-tags[5]: changelog,"gh:1864",pm-changelog,release,upstream
+tags[6]: changed,changelog,"gh:1864",pm-changelog,release,upstream
 created_at: "2026-12-15T04:49:38.331Z"
-updated_at: "2026-12-15T04:49:38.331Z"
+updated_at: "2026-12-15T14:11:15.296Z"
+closed_at: "2026-12-15T13:31:27.988Z"
+completed_at: "2026-12-15T13:31:27.988Z"
 author: "harness:claude-code"
 estimated_minutes: 30
 acceptance_criteria: "a published pm-changelog release carries --fail-on-omitted; changelog:pm:check passes it; the real downstream command exits nonzero and names the item and the tagged release for a pinned omission, in a scratch worktree, and exits zero on main's unchanged tracker; the hosted static gate passes with the flag"
 parent: pm-u9d0
 risk: low
 confidence: high
+resolution: "changelog:pm:check ends with --check --fail-on-omitted, adopting pm-changelog 2026.12.15 (pm-changelog#517). A selected closed item that no section lists fails the check with closed_item_omitted, its id and pinned release; changelog:pm is unchanged. The release automation contract spec pins the flag, docs/RELEASING.md documents it, and pm-gh1856's waiver became gate_strengthened evidence."
 expected_result: "changelog:pm:check fails when a closed item pinned to a tagged release is missing from that release's saved section."
-dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+actual_result: "Scratch worktree of main 2df499522: pm-gh1865 pinned to v2026.12.14 exits 1 with closed_item_omitted naming pm-gh1865 and 2026.12.14 under the flag and exits 0 with a warning without it; pnpm changelog:pm:check on the real tracker exits 0 with check true and changed false. Hosted Gates (static) evidence follows on the PR."
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1856,related,"2026-12-15T04:49:38.331Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1865,related,"2026-12-15T13:29:37.384Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-15T13:23:06.015Z","harness:claude-code","Evidence (pm-changelog 2026.12.15, the first release with --fail-on-omitted from pm-changelog#517): changelog:pm:check now ends with --check --fail-on-omitted. Negative control in a scratch worktree of main 2df499522: with pm-gh1865 pinned to release v2026.12.14 (closed after that cut, so the published 2026.12.14 section lacks it), the check without the flag exits 0 and prints the closed_item_omitted warning; the same command with the flag exits 1 with code closed_item_omitted naming pm-gh1865 and release 2026.12.14. Positive control: pnpm changelog:pm:check on the branch's real tracker exits 0 with check true, changed false, 3039 items, and no omission. changelog:pm keeps writing the file without the flag, since it only applies to a file check or a check preview. The release workflow's non-tag changelog step runs the same script, so a pinned omission now fails there too; exact-tag recovery uses changelog:pm and is unchanged."
+files[2]{path,scope,note}:
+  package.json,project,"changelog:pm:check passes --fail-on-omitted"
+  tests/integration/release-automation-contract.spec.ts,project,"pins the flag on the check script and keeps it off changelog:pm"
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/integration/release-automation-contract.spec.ts,project,600,"harness:claude-code","2026-12-15T13:23:04.566Z",local_mutation,fix/changelog-omission-gate-and-package-census
+test_runs[1]:
+  - run_id: test-local-mxoqopsa-ef20nt
+    kind: test
+    status: passed
+    started_at: "2026-12-15T13:30:17.752Z"
+    finished_at: "2026-12-15T13:30:38.602Z"
+    recorded_at: "2026-12-15T13:30:38.602Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test tests/integration/release-automation-contract.spec.ts,schema,schema,source,local_source_ref
+docs[1]{path,scope,note}:
+  docs/RELEASING.md,project,documents the omission failure and the release-pinning rule
+close_reason: "changelog:pm:check fails on a pinned closed-item omission with pm-changelog 2026.12.15"
 body: ""
