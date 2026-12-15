@@ -342,14 +342,14 @@ function redactSensitiveFlagTypo(params: { argv: string[]; rawArgv: readonly str
   const safeArgv = redactedInEitherReading(params.argv, typoNormalizedArgv);
   const safeTypoDisplay = sensitiveCanonicalFlag && rawTypoEqualsIndex >= 0 ? `${rawTypoFlag}=[redacted]` : rawTypoToken;
   const safeNormalizedDisplay = sensitiveCanonicalFlag && params.normalizedDisplay.includes("=") ? `${sensitiveCanonicalFlag}=[redacted]` : params.normalizedDisplay;
-  const hidden = hiddenTexts(params.argv, params.trace);
-  // The message names the typo and its correction, which may themselves be a value the normalized redaction hides.
-  const [sourceDisplay, normalizedDisplay] = withholdOverShown([safeTypoDisplay, safeNormalizedDisplay], hidden);
+  // The message names the typo and its correction, which bootstrap may have read as a matcher value: then it names
+  // neither (Codex review on PR #1862).
+  const typoIsHiddenValue = typoReadAsHiddenValue(params.argv, params.normalizedTokens[0]);
   return {
     argv: safeArgv,
-    typed: typedAttemptInvocation(params.rawArgv, params.argv, params.trace, hidden),
-    normalizedDisplay: normalizedDisplay!,
-    sourceDisplay: sourceDisplay!,
+    typed: typedAttemptInvocation(params.rawArgv, params.argv, safeArgv, params.trace),
+    normalizedDisplay: typoIsHiddenValue ? "[redacted]" : safeNormalizedDisplay,
+    sourceDisplay: typoIsHiddenValue ? "[redacted]" : safeTypoDisplay,
   };
 }
 
@@ -361,131 +361,18 @@ function flagOf(token: string): string {
 /** One bootstrap normalization trace entry, as the typed attempt reads it. */
 type BootstrapTraceEntry = { from: unknown; to: unknown; reason: string };
 
-/** The first token a trace entry rewrote its input to. */
-function firstRewrittenToken(entry: BootstrapTraceEntry): string {
-  return String(Array.isArray(entry.to) ? entry.to[0] : entry.to);
-}
-
-/** A bare `key=value` or `key:value` token, in the shape bootstrap's shorthand reads, without its exclusions. */
-const BARE_KEY_VALUE = /^([A-Za-z][A-Za-z0-9_-]*)([:=])(.*)$/su;
-
-/** Whether the shared redactor removes a flag's value in a history-redact invocation. */
-function isSensitiveHistoryRedactFlag(flag: string): boolean {
-  return redactSensitiveCommandArgs(["history-redact", flag, "value"])[2] === "[redacted]";
-}
-
-/** A token as bootstrap's flag corrections read it: a typo or alias spelling takes the flag it was corrected to. */
-function correctedFlagToken(token: string, trace: readonly BootstrapTraceEntry[]): string {
-  for (const entry of trace) {
-    if (entry.reason !== "flag_typo" && entry.reason !== "flag_alias") continue;
-    const from = String(entry.from);
-    const to = firstRewrittenToken(entry);
-    // A long flag keeps its own inline value under the corrected name; any other spelling is matched whole.
-    if (from.startsWith("--") && token.startsWith("--") && flagOf(from) === flagOf(token)) return `${flagOf(to)}${token.slice(flagOf(token).length)}`;
-    if (token === from) return to;
-  }
-  return token;
-}
-
 /**
- * Whether bootstrap converted a bare `key=value` or `key:value` token into an
- * option whose value the redactor removes. A token bootstrap left as typed (a
- * value such as `"Literal: keep text"`) is not redacted by the normalized
- * invocation either (Codex review on PR #1862).
+ * Whether bootstrap read a typo's corrected token only as a value the
+ * normalized invocation's redaction hides, so naming the typo would show it.
+ * The normalized tokens and their redaction line up one for one, so this is
+ * read by position; a corrected token not found as a whole token is treated
+ * as hidden.
  */
-function isSensitiveBareKeyValue(token: string, trace: readonly BootstrapTraceEntry[]): boolean {
-  return trace.some((entry) => entry.reason === "bare_key_value" && String(entry.from) === token && isSensitiveHistoryRedactFlag(flagOf(firstRewrittenToken(entry))));
-}
-
-/**
- * A token with its value redacted: a long flag or bare key keeps its name and
- * separator when the text withheld (placeholders masked) lies in its value,
- * and any other spelling, which may hold the value in its name, is redacted
- * whole.
- */
-function withRedactedValue(token: string, withheld?: string): string {
-  const inValue = (value: string): boolean => withheld === undefined || maskPlaceholders(value).includes(withheld);
-  const flag = /^(--[^=]+)=(.*)$/su.exec(token);
-  if (flag && inValue(flag[2]!)) return `${flag[1]}=[redacted]`;
-  const bare = BARE_KEY_VALUE.exec(token);
-  return bare && inValue(bare[3]!) ? `${bare[1]}${bare[2]}[redacted]` : "[redacted]";
-}
-
-/**
- * The tokens of a typed history-redact invocation with every value redacted
- * that a reading of it would redact: as typed, and with bootstrap's flag
- * corrections applied before the terminator, which bootstrap does not rewrite
- * past. A bare `key=value` naming a redacted flag keeps only its key.
- */
-function redactTypedHistoryTokens(typed: readonly string[], trace: readonly BootstrapTraceEntry[]): string[] {
-  const terminator = typed.indexOf("--");
-  const readings = [typed, typed.map((token, index) => (terminator >= 0 && index >= terminator ? token : correctedFlagToken(token, trace)))];
-  const redactedReadings = readings.map((reading) => redactSensitiveCommandArgs(["history-redact", ...reading]).slice(1));
-  return typed.map((token, index) => {
-    const outcomes = readings.map((reading, readingIndex) => ({ input: reading[index], output: redactedReadings[readingIndex]![index] }));
-    if (outcomes.some(({ input, output }) => output !== input && output === "[redacted]")) return "[redacted]";
-    if (outcomes.some(({ input, output }) => output !== input) || isSensitiveBareKeyValue(token, trace)) return withRedactedValue(token);
-    return token;
-  });
-}
-
-/** Text with the redaction placeholder masked, so a value it happens to contain is not found in every redacted token. */
-function maskPlaceholders(text: string): string {
-  return text.replaceAll("[redacted]", "\u0000");
-}
-
-/** What the normalized invocation's own redaction hides, each with the spellings it may be typed in, and the tokens that redaction shows. */
-type HiddenTexts = { groups: string[][]; safe: string[] };
-
-/**
- * The texts the normalized invocation's redaction hides: each whole token it
- * redacts, together with every typed spelling bootstrap rewrote into that
- * token (an alias such as `--mess_age=apple`), and each inline value.
- * Placeholders are masked, and a spelling that is nothing but placeholders is
- * left out.
- */
-function hiddenTexts(normalizedArgv: readonly string[], trace: readonly BootstrapTraceEntry[]): HiddenTexts {
+function typoReadAsHiddenValue(normalizedArgv: readonly string[], correctedToken: string | undefined): boolean {
+  if (correctedToken === undefined || !isHistoryRedactInvocation(normalizedArgv)) return false;
   const safe = redactSensitiveCommandArgs(normalizedArgv);
-  const groups: HiddenTexts["groups"] = [];
-  const add = (spellings: string[]): void => {
-    const kept = [...new Set(spellings.map(maskPlaceholders))].filter((spelling) => spelling.replaceAll("\u0000", "") !== "");
-    if (kept.length > 0) groups.push(kept);
-  };
-  normalizedArgv.forEach((token, index) => {
-    if (safe[index] === token) return;
-    if (safe[index] !== "[redacted]") {
-      add([token.slice(token.indexOf("=") + 1)]);
-      return;
-    }
-    const sources = trace.filter((entry) => (Array.isArray(entry.to) ? entry.to.map(String) : [String(entry.to)]).includes(token)).map((entry) => String(entry.from));
-    add([token, ...sources]);
-  });
-  return { groups, safe };
-}
-
-/**
- * Withhold every hidden text wherever more of these tokens hold it than tokens
- * the normalized redaction shows. Bootstrap may move or reshape a token between
- * typing and normalization (an item id given with `--id`, a bare `key:value`),
- * so this binds a field to the normalized redaction whatever a reading of the
- * typed tokens missed. A token keeps its option name when what it withholds
- * lies in its value, and is withheld whole when the name it kept still holds
- * more than the bound allows (Codex and Greptile reviews on PR #1862).
- */
-function withholdOverShown(tokens: readonly string[], hidden: HiddenTexts): string[] {
-  const heldSpelling = (token: string, spellings: readonly string[]): string | undefined => spellings.find((spelling) => maskPlaceholders(token).includes(spelling));
-  const holding = (field: readonly string[], spellings: readonly string[]): number => field.filter((token) => heldSpelling(token, spellings) !== undefined).length;
-  const overShown = (field: readonly string[]) => hidden.groups.filter((spellings) => holding(field, spellings) > holding(hidden.safe, spellings));
-  const valuesWithheld = tokens.map((token) => overShown(tokens).reduce((shown, spellings) => {
-    const spelling = heldSpelling(shown, spellings);
-    return spelling === undefined ? shown : withRedactedValue(shown, spelling);
-  }, token));
-  // A whole token holds nothing once withheld, so this ends.
-  let field = valuesWithheld;
-  for (let excess = overShown(field); excess.length > 0; excess = overShown(field)) {
-    field = field.map((token) => (excess.some((spellings) => heldSpelling(token, spellings) !== undefined) ? "[redacted]" : token));
-  }
-  return field;
+  const positions = normalizedArgv.flatMap((token, index) => (token === correctedToken ? [index] : []));
+  return positions.every((index) => safe[index] === "[redacted]");
 }
 
 /**
@@ -500,30 +387,31 @@ function redactedInEitherReading(normalizedArgv: readonly string[], typoNormaliz
   return normalizedArgv.map((token, index) => {
     if (plain[index] === "[redacted]" || corrected[index] === "[redacted]") return "[redacted]";
     if (plain[index] !== token) return plain[index]!;
-    return corrected[index] === typoNormalizedArgv[index] ? token : withRedactedValue(token);
+    // Only a token re-spelled from the typo's `flag=value` form is redacted inline by the corrected reading alone.
+    return corrected[index] === typoNormalizedArgv[index] ? token : `${flagOf(token)}=[redacted]`;
   });
 }
 
 /**
  * The attempted invocation as the caller typed it, typos and spellings
- * included (GH-1855). For history redact, every value is redacted that a
- * reading of the typed tokens, or the normalized invocation's own redaction,
- * removes. `provided_fields` lists the typed flags up to the typed terminator.
+ * included, with `provided_fields` listing the typed flags up to the typed
+ * terminator (GH-1855). A history-redact invocation is the exception: its
+ * matcher values must never be shown, and bootstrap moves and reshapes tokens
+ * (an item id given with `--id`, a bare `key:value`, a flag-shaped value it
+ * corrects), so no reading of the typed tokens can be bound to the normalized
+ * invocation's redaction. Its attempt is that redacted invocation, as on main
+ * (Codex and Greptile reviews on PR #1862; an exact typed echo needs source
+ * positions from bootstrap).
  */
-function typedAttemptInvocation(rawArgv: readonly string[], normalizedArgv: readonly string[], trace: readonly BootstrapTraceEntry[], hidden: HiddenTexts): { argv: string[]; fields: string[] } {
+function typedAttemptInvocation(rawArgv: readonly string[], normalizedArgv: readonly string[], safeArgv: readonly string[], trace: readonly BootstrapTraceEntry[]): { argv: string[]; fields: string[] } {
   // Bootstrap drops an executable alias (`pm`) at the command position; renderPmCommand adds its own.
   const aliasIndex = findBootstrapCommandTokenIndex([...rawArgv]);
   const typed = aliasIndex !== undefined && trace.some((entry) => entry.reason === "executable_alias" && String(entry.from) === rawArgv[aliasIndex])
     ? [...rawArgv.slice(0, aliasIndex), ...rawArgv.slice(aliasIndex + 1)]
     : [...rawArgv];
-  const shown = isHistoryRedactInvocation(normalizedArgv) ? withholdOverShown(redactTypedHistoryTokens(typed, trace), hidden) : typed;
-  const terminator = typed.indexOf("--");
+  const shown = isHistoryRedactInvocation(normalizedArgv) || isHistoryRedactInvocation(typed) ? [...safeArgv] : typed;
+  const terminator = shown.indexOf("--");
   return { argv: shown, fields: extractTypedOptionFlags(terminator >= 0 ? shown.slice(0, terminator) : shown) };
-}
-
-/** Whether a refusal is a flag-typo refusal, whose recovery already echoes the typed, redacted invocation (GH-1855). */
-export function isFlagTypoRefusalCode(code: unknown): boolean {
-  return code === "flag_typo_requires_retry" || code === "mutating_flag_typo_requires_retry";
 }
 
 /** Refuse unknown flags with correction guidance while requiring an explicit retry for mutations. */

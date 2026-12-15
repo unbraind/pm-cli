@@ -199,7 +199,7 @@ import type { RuntimeExtensionActivationProbe } from "./runtime/activation.js";
 import { activationCommandMatchesProbe,buildBootstrapActivationProbe,buildRuntimeExtensionActivationScope,buildRuntimeExtensionFilterForProbe,collectActivationCommandCandidates,collectLeadingCommandArgs,collectParsedActivationCommandArgs,commandPathNeedsSearchExtensions,commandPathNeedsTemplateExtensions,discoveryNeedsActivationForProbe,extensionActivationCommands,extensionCapabilities,extensionNeedsActivationForProbe,extensionProvidesTemplatesRuntime,hasAnyCapability,hasGlobalExtensionContributions,matchesStaticExtensionCommand,probeUsesAnyFlag,resolveStaticExtensionActivationDecision } from "./runtime/activation.js";
 import { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,readCliHandlerOptions,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation } from "./runtime/invocation-options.js";
 import type { CoreCommandRegistrationSelection } from "./runtime/selection.js";
-import { LIST_QUERY_COMMAND_NAMES,enforceExplicitRetryForFlagTypos,invocationRequestsVersion,isFlagTypoRefusalCode,isStaticExtensionInventoryInvocation,resolveStructuredMutationPreviewInvocation,resolveCoreCommandRegistrationSelection,shouldAttachRichHelpTextForInvocation,shouldRegisterDynamicExtensionPaths,shouldRegisterRuntimeSchemaFlags } from "./runtime/selection.js";
+import { LIST_QUERY_COMMAND_NAMES,enforceExplicitRetryForFlagTypos,invocationRequestsVersion,isStaticExtensionInventoryInvocation,resolveStructuredMutationPreviewInvocation,resolveCoreCommandRegistrationSelection,shouldAttachRichHelpTextForInvocation,shouldRegisterDynamicExtensionPaths,shouldRegisterRuntimeSchemaFlags } from "./runtime/selection.js";
 import { currentInvocationLegacyActionPath, recordInvocationLegacyAction, recordInvocationPromotions } from "./runtime/invocation-rewrites.js";
 import { buildPostActionTelemetryOutcome,inferPostActionErrorCode,inferPostActionFailureMessage,normalizeTelemetryCommandResolution,normalizeTelemetryErrorCategory,normalizeTelemetryResolutionStage,readRecordBoolean,readRecordNumber,readRecordString } from "./runtime/telemetry-outcome.js";
 
@@ -463,27 +463,6 @@ function closeRetryScopePrefix(argv: readonly string[]): readonly string[] | nul
   return finalTracker !== undefined && environmentScope.length > 0 ? null : environmentScope;
 }
 
-/**
- * Re-render every command a history-redact refusal inherited from the redacted
- * invocation, so no matcher value survives in it. A flag-typo refusal's attempt
- * stays: it was built from the typed argv and redacted by the canonical flag's
- * rule, and it is what the caller sent (GH-1855).
- */
-function sanitizeHistoryRedactRecovery(
-  recovery: PmCliErrorRecoveryPayload,
-  safeInvocationArgv: string[],
-  code: unknown,
-): PmCliErrorRecoveryPayload {
-  const typedAttempt = isFlagTypoRefusalCode(code);
-  return {
-    ...recovery,
-    ...(recovery.attempted_command && !typedAttempt ? { attempted_command: renderAttemptedCommand(safeInvocationArgv) } : {}),
-    ...(recovery.normalized_args ? { normalized_args: [...safeInvocationArgv] } : {}),
-    ...(recovery.suggested_retry ? { suggested_retry: renderAttemptedCommand(safeInvocationArgv) } : {}),
-    ...(recovery.suggested_retry_args ? { suggested_retry_args: [...safeInvocationArgv] } : {}),
-  };
-}
-
 /** Build replayable recovery guidance after removing sensitive matcher values from every invocation representation. */
 function buildPmCliRecoveryContext(context: PmCliErrorContext | undefined, invocationArgv: string[], rawMessage: string): PmCliErrorContext {
   const safeInvocationArgv = redactSensitiveCommandArgs(invocationArgv);
@@ -496,7 +475,13 @@ function buildPmCliRecoveryContext(context: PmCliErrorContext | undefined, invoc
   const rawExistingRecovery = repairInvocationRecovery(safeInvocationArgv, context);
   const existingRecovery =
     rawExistingRecovery && (rootCommand === "history-redact" || (rootCommand === "history" && subcommand === "redact"))
-      ? sanitizeHistoryRedactRecovery(rawExistingRecovery, safeInvocationArgv, context?.code)
+      ? {
+          ...rawExistingRecovery,
+          ...(rawExistingRecovery.attempted_command ? { attempted_command: renderAttemptedCommand(safeInvocationArgv) } : {}),
+          ...(rawExistingRecovery.normalized_args ? { normalized_args: [...safeInvocationArgv] } : {}),
+          ...(rawExistingRecovery.suggested_retry ? { suggested_retry: renderAttemptedCommand(safeInvocationArgv) } : {}),
+          ...(rawExistingRecovery.suggested_retry_args ? { suggested_retry_args: [...safeInvocationArgv] } : {}),
+        }
       : rawExistingRecovery;
   if (existingRecovery?.recovery_mode === "compact" && !explainRequested) {
     return withContextRecovery(context, existingRecovery);

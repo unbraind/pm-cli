@@ -1,0 +1,19 @@
+id: pm-y0kn93
+title: "A history-redact flag-typo refusal shows the normalized, redacted invocation as its attempt, because bootstrap reports no source position for the tokens it moves or reshapes"
+description: "Every other flag-typo refusal echoes what the caller typed in attempted_command and provided_fields (pm-gh1855). History redact cannot yet: its matcher values must never be shown, and bootstrap moves an --id value to the positional, splits an attached --id=, converts a bare key:value, re-spells a flag-shaped value it corrects, merges lists and binds help, so a typed token has no reliable partner in the normalized invocation whose redaction decides what is hidden. PR #1862 tried readings of the typed tokens bounded by how often the normalized redaction shows each hidden text, across twelve Codex and Greptile rounds; each fix met a new interaction (text spanning rendered argument boundaries, repeated occurrences inside one token, a typo whose name holds a common substring) and the count bound cost cubic time on repeated matchers. The PR kept main's redacted invocation for history redact. A sound echo needs bootstrap to report, for each normalized token, the typed token span it came from, so each typed token is redacted exactly when the token it became is."
+type: Feature
+status: open
+priority: 3
+tags[4]: agent-ux,"area:recovery",redaction,refusal-contract
+created_at: "2026-12-15T01:46:27.077Z"
+updated_at: "2026-12-15T01:46:27.077Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "normalizeBootstrapInvocation reports a source span for every normalized token (moves, splits, bare key conversions, list merges and help or binding rewrites included); a history-redact flag-typo refusal echoes the typed invocation with each typed token redacted exactly when a normalized token it produced is; the seeded property test in tests/unit/cli/flag-typo-typed-attempt.spec.ts asserts no hidden canary in any field, the message included, and that the typed typo stays visible when it holds no hidden text; refusal construction stays linear in the argument count, measured on 240 repeated matchers; a negative control dropping one span kind fails the property test"
+parent: pm-mpbb
+risk: medium
+confidence: medium
+expected_result: "A history-redact flag-typo refusal shows the flag as typed, with every matcher value redacted, like every other typo refusal."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1855,discovered_from,"2026-12-15T01:46:27.077Z","harness:claude-code","cli:create:dep",detected
+body: ""

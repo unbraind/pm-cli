@@ -663,15 +663,15 @@ describe("CLI main error helpers", () => {
     }
   });
 
-  it("keeps a flag-typo refusal's typed history-redact attempt, already redacted, as it was built (GH-1855)", () => {
+  it("renders a flag-typo refusal's history-redact attempt from the redacted invocation, as every history-redact refusal (Codex reviews on PR #1862)", () => {
     for (const code of ["flag_typo_requires_retry", "mutating_flag_typo_requires_retry"]) {
       const context = _testOnly.buildPmCliRecoveryContext(
         {
           code,
           recovery: {
-            attempted_command: 'pm history-redact pm-example --literl "[redacted]"',
+            attempted_command: 'pm history-redact pm-example --literal "[redacted]"',
             normalized_args: ["history-redact", "pm-example", "--literal", "[redacted]"],
-            provided_fields: ["--literl"],
+            provided_fields: ["--literal"],
             suggested_retry: 'pm history-redact pm-example --literal "[redacted]"',
           },
         },
@@ -680,8 +680,8 @@ describe("CLI main error helpers", () => {
       );
       expect(JSON.stringify(context), code).not.toContain("typed-attempt-canary");
       expect(context.recovery, code).toMatchObject({
-        attempted_command: 'pm history-redact pm-example --literl "[redacted]"',
-        provided_fields: ["--literl"],
+        attempted_command: expect.stringContaining('--literal "[redacted]"'),
+        provided_fields: ["--literal"],
         suggested_retry: expect.stringContaining("--literal"),
       });
     }
@@ -3722,8 +3722,10 @@ export default {
     expect(thrown).toBeDefined();
     expect(JSON.stringify(thrown)).not.toContain(canary);
     expect(thrown).toMatchObject({ message: expect.not.stringContaining(canary) });
+    // A corrected token missing from the normalized argv may have been read as a value, so the message names
+    // neither spelling then (Codex review on PR #1862).
     expect(thrown).toMatchObject({
-      message: expect.stringContaining(`${typo}=[redacted]`),
+      message: expect.stringContaining(normalized === canonical ? `${typo}=[redacted]` : "option [redacted] to [redacted]"),
       context: {
         examples: [expect.stringContaining(`${normalized}=[redacted]`)],
         recovery: {
@@ -3826,44 +3828,19 @@ export default {
       }),
     );
     // Greptile review on PR #1862: every mistyped sensitive flag is redacted, not just the first one the refusal names.
-    for (const [rawArgv, argv] of [
-      [["history-redact", "pm-example", "--literl=first-typo-canary", "--replacment=second-typo-canary"], ["history-redact", "pm-example", "--literal=first-typo-canary", "--replacement=second-typo-canary"]],
-      [["history-redact", "pm-example", "--literl", "first-typo-canary", "--replacment", "second-typo-canary"], ["history-redact", "pm-example", "--literal", "first-typo-canary", "--replacement", "second-typo-canary"]],
+    for (const rawArgv of [
+      ["history-redact", "pm-example", "--literl=first-typo-canary", "--replacment=second-typo-canary"],
+      ["history-redact", "pm-example", "--literl", "first-typo-canary", "--replacment", "second-typo-canary"],
     ]) {
       let twoTypoError: unknown;
       try {
-        enforceTypo({
-          commandName: "history-redact",
-          argv,
-          trace: [
-            // A normalization other than a typo corrects no flag, so it renames nothing in the typed attempt.
-            { reason: "command_alias", from: "history-redact", to: ["history", "redact"] },
-            { reason: "flag_typo", from: rawArgv[2], to: [argv[2]] },
-            { reason: "flag_typo", from: rawArgv[rawArgv.length === 4 ? 3 : 4], to: [argv[argv.length === 4 ? 3 : 4]] },
-          ],
-        }, rawArgv);
+        enforceTypo(normalizeBootstrapInvocation([...rawArgv]), rawArgv);
       } catch (error) {
         twoTypoError = error;
       }
       expect(JSON.stringify(twoTypoError)).not.toContain("first-typo-canary");
       expect(JSON.stringify(twoTypoError)).not.toContain("second-typo-canary");
-      expect(twoTypoError).toMatchObject({
-        context: { recovery: { attempted_command: expect.stringMatching(/--literl.*--replacment/u), provided_fields: ["--literl", "--replacment"] } },
-      });
-    }
-
-    // A mistyped sensitive flag is shown as typed with its value redacted, in either spelling.
-    for (const rawArgv of [["history-redact", "pm-example", `--litteral=${separateValueCanary}`], ["history-redact", "pm-example", "--litteral", separateValueCanary]]) {
-      let typedError: unknown;
-      try {
-        enforceTypo({ commandName: "history-redact", argv: ["history-redact", "pm-example", "--literal", separateValueCanary], trace: [{ reason: "flag_typo", from: rawArgv[2], to: "--literal" }] }, rawArgv);
-      } catch (error) {
-        typedError = error;
-      }
-      expect(JSON.stringify(typedError)).not.toContain(separateValueCanary);
-      expect(typedError).toMatchObject({
-        context: { recovery: { attempted_command: expect.stringContaining("--litteral"), provided_fields: ["--litteral"] } },
-      });
+      expect((twoTypoError as Error).message).not.toMatch(/typo-canary/u);
     }
 
     expect(() =>
@@ -3875,150 +3852,69 @@ export default {
     ).toThrow("Refusing to auto-correct");
   });
 
-  it("redacts a typed history-redact attempt that starts with an executable alias or holds a typo as a value (CodeRabbit review on PR #1862)", () => {
+  it("echoes a flag-typo refusal's typed attempt outside history redact, and the normalized redaction inside it (GH-1855, Codex and Greptile reviews on PR #1862)", () => {
     type TypoInvocation = Parameters<typeof _testOnly.enforceExplicitRetryForFlagTypos>[0];
-    const enforceTypo = (invocation: TypoInvocation, rawArgv: readonly string[]): void =>
-      _testOnly.enforceExplicitRetryForFlagTypos(invocation, rawArgv);
-    // The command is read from the normalized invocation, so a typed attempt that starts
-    // with an executable alias, which bootstrap strips, is still redacted.
+    const refusal = (rawArgv: string[], invocation: TypoInvocation = normalizeBootstrapInvocation([...rawArgv])) => {
+      try {
+        _testOnly.enforceExplicitRetryForFlagTypos(invocation, rawArgv);
+      } catch (error) {
+        const { context, message } = error as Error & { context: { examples: string[]; recovery: { attempted_command: string; provided_fields: string[] } } };
+        return { attempted: context.recovery.attempted_command, fields: context.recovery.provided_fields, examples: context.examples, message, text: `${message}\u0000${JSON.stringify(error)}` };
+      }
+      throw new Error("expected a typo refusal");
+    };
+    // Outside history redact nothing is redacted, so the attempt is what was typed, whatever bootstrap merges,
+    // replaces or binds; an executable alias is dropped, and provided_fields stops at the terminator.
+    expect(refusal(["create", "Task", "Sample", "--tags", "first", "--tgs", "second", "--json"]))
+      .toMatchObject({ attempted: "pm create Task Sample --tags first --tgs second --json", fields: ["--tags", "--tgs", "--json"] });
+    expect(refusal(["get", "pm-example", "--deph", "--help", "--depth", "brief", "--json"]))
+      .toMatchObject({ attempted: "pm get pm-example --deph --help --depth brief --json", fields: ["--deph", "--help", "--depth", "--json"] });
+    expect(refusal(["history", "attest", "pm-example", "--verify", "--ouput", "--output", "done", "--json"]))
+      .toMatchObject({ attempted: "pm history attest pm-example --verify --ouput --output done --json", fields: ["--verify", "--ouput", "--output", "--json"] });
     for (const executable of ["pm", "pm-cli"]) {
-      let prefixedError: unknown;
-      try {
-        enforceTypo({
-          commandName: "history",
-          argv: ["history", "redact", "pm-example", "--literal=prefixed-typo-canary"],
-          trace: [{ reason: "executable_alias", from: executable, to: [] }, { reason: "flag_typo", from: "--literl=prefixed-typo-canary", to: ["--literal=prefixed-typo-canary"] }],
-        }, [executable, "history", "redact", "pm-example", "--literl=prefixed-typo-canary"]);
-      } catch (error) {
-        prefixedError = error;
-      }
-      expect(JSON.stringify(prefixedError), executable).not.toContain("prefixed-typo-canary");
-      expect(prefixedError, executable).toMatchObject({ context: { recovery: { attempted_command: expect.stringContaining("--literl=[redacted]") } } });
+      expect(refusal([executable, "get", "pm-example", "--deph=full", "--json"]), executable)
+        .toMatchObject({ attempted: "pm get pm-example --deph=full --json", fields: ["--deph", "--json"] });
     }
-
-    // A mistyped flag given as another flag's value is redacted like any value, and keeps no restored flag name.
-    let valueTypoError: unknown;
-    try {
-      enforceTypo({
-        commandName: "history-redact",
-        argv: ["history-redact", "pm-example", "--literal", "--literal", "--json"],
-        trace: [{ reason: "flag_typo", from: "--literl", to: ["--literal"] }, { reason: "flag_typo", from: "--literl", to: ["--literal"] }],
-      }, ["history-redact", "pm-example", "--literl", "--literl", "--json"]);
-    } catch (error) {
-      valueTypoError = error;
-    }
-    expect(valueTypoError).toMatchObject({ context: { recovery: { provided_fields: ["--literl", "--json"] } } });
-
-    // Codex and Greptile reviews on PR #1862: the typed attempt is the invocation as typed, every value redacted that
-    // a reading of the typed tokens or the normalized invocation's own redaction removes. Bootstrap's own normalization
-    // drives these cases.
-    const typedAttempt = (rawArgv: string[]): { attempted: string; fields: unknown } => {
-      try {
-        enforceTypo(normalizeBootstrapInvocation([...rawArgv]), rawArgv);
-      } catch (error) {
-        expect(JSON.stringify(error), rawArgv.join(" ")).not.toMatch(/value-canary/u);
-        const recovery = (error as { context: { recovery: { attempted_command: string; provided_fields: unknown } } }).context.recovery;
-        return { attempted: recovery.attempted_command, fields: recovery.provided_fields };
-      }
-      throw new Error("expected a typo refusal");
-    };
-    expect(typedAttempt(["history", "redact", "pm-example", "--lit_eral", "alias-value-canary", "--replacment", "again"]).attempted)
-      .toBe('pm history redact pm-example --lit_eral "[redacted]" --replacment "[redacted]"');
-    // A bare key=value naming a redacted flag keeps its key as typed, a mistyped key included.
-    expect(typedAttempt(["history", "redact", "pm-example", "literal=bare-value-canary", "--replacment", "again"]).attempted)
-      .toBe('pm history redact pm-example "literal=[redacted]" --replacment "[redacted]"');
-    expect(typedAttempt(["history", "redact", "pm-example", "literal=bare-value-canary[redacted]text", "--replacment", "again"]).attempted)
-      .toBe('pm history redact pm-example "literal=[redacted]" --replacment "[redacted]"');
-    expect(typedAttempt(["history", "redact", "pm-example", "literl=bare-value-canary", "--replacment", "again"]).attempted)
-      .toBe('pm history redact pm-example "literl=[redacted]" --replacment "[redacted]"');
-    // Command words, positionals, flag names and the placeholder are not values: a value one of them equals or
-    // contains keeps the typed spelling, a leading boolean option included.
-    for (const value of ["act", "place", "a", "acted", "redact", "history", "pm-example"]) {
-      expect(typedAttempt(["history", "redact", "pm-example", "--literl", value, "--replacement", "done"]), value)
-        .toEqual({ attempted: 'pm history redact pm-example --literl "[redacted]" --replacement "[redacted]"', fields: ["--literl", "--replacement"] });
-    }
-    expect(typedAttempt(["--json", "history", "redact", "pm-example", "--literl", "history", "--replacement", "done"]).attempted)
-      .toBe('pm --json history redact pm-example --literl "[redacted]" --replacement "[redacted]"');
-    expect(typedAttempt(["--json", "history", "redact", "pm-example", "message=Use --json", "--literl", "story", "--replacement", "done"]))
-      .toEqual({ attempted: 'pm --json history redact pm-example "message=Use --json" --literl "[redacted]" --replacement "[redacted]"', fields: ["--json", "--literl", "--replacement"] });
-    // Bootstrap corrects nothing after the terminator, so a mistyped flag there is not read as a redacted one, the
-    // replacement value after it stays redacted, and provided_fields stops at the terminator.
-    expect(typedAttempt(["history", "redact", "pm-example", "--literl", "word", "--json", "--", "--literl", "--replacement", "done-value-canary"]))
-      .toEqual({ attempted: 'pm history redact pm-example --literl "[redacted]" --json -- --literl --replacement "[redacted]"', fields: ["--literl", "--json"] });
-    expect(typedAttempt(["history", "redact", "pm-example", "--json", "--dry-rn", "--literl", "--", "--literl", "--reason", "done"]))
-      .toEqual({ attempted: 'pm history redact pm-example --json --dry-rn --literl "[redacted]" --literl --reason done', fields: ["--json", "--dry-rn", "--literl"] });
-    // A flag-shaped value of a redacted flag stays redacted even when bootstrap corrected its spelling, and a later
-    // token equal to a value the normalized redaction hides is withheld too.
-    expect(typedAttempt(["history", "redact", "--dry-rn", "--literal", "message=done", "--replacement", "--mesage", "pm-example", "message=done", "--json"]))
-      .toEqual({ attempted: 'pm history redact --dry-rn --literal "[redacted]" --replacement "[redacted]" pm-example "[redacted]" --json', fields: ["--dry-rn", "--literal", "--replacement", "--json"] });
-    // Each typed spelling stays at the occurrence typed, and an empty inline value stays redacted.
-    expect(typedAttempt(["history", "redact", "pm-example", "--literal", "a", "--literl", "b"]).attempted)
-      .toBe('pm history redact pm-example --literal "[redacted]" --literl "[redacted]"');
-    expect(typedAttempt(["history", "redact", "pm-example", "--literl=", "--replacement", "again"]).attempted)
-      .toBe('pm history redact pm-example "--literl=[redacted]" --replacement "[redacted]"');
-    // Where bootstrap merges, replaces or binds flags, the attempt still shows what was typed.
-    expect(typedAttempt(["create", "Task", "Sample", "--tags", "first", "--tgs", "second", "--json"]))
-      .toEqual({ attempted: "pm create Task Sample --tags first --tgs second --json", fields: ["--tags", "--tgs", "--json"] });
-    expect(typedAttempt(["get", "pm-example", "--deph", "--help", "--depth", "brief", "--json"]))
-      .toEqual({ attempted: "pm get pm-example --deph --help --depth brief --json", fields: ["--deph", "--help", "--depth", "--json"] });
-    expect(typedAttempt(["history", "attest", "pm-example", "--verify", "--ouput", "--output", "done", "--json"]))
-      .toEqual({ attempted: "pm history attest pm-example --verify --ouput --output done --json", fields: ["--verify", "--ouput", "--output", "--json"] });
-    // Codex and Greptile reviews on PR #1862: a colon bare key, a hidden token typed under an alias after an --id
-    // move, an option inside an attached --id value, a path value spelled like the typo, and a typo that is itself a
-    // hidden value are all withheld, in the message too.
-    const refusalText = (rawArgv: string[]): string => {
-      try {
-        enforceTypo(normalizeBootstrapInvocation([...rawArgv]), rawArgv);
-      } catch (error) {
-        return `${(error as Error).message}\u0000${JSON.stringify(error)}`;
-      }
-      throw new Error("expected a typo refusal");
-    };
+    expect(refusal(["get", "pm-example", "--deph", "full", "--", "--other"]).fields).toEqual(["--deph"]);
+    // history redact never shows a matcher value. Bootstrap moves and reshapes tokens, so no reading of the typed
+    // tokens can be bound to its redaction: the attempt is the normalized, redacted invocation, as on main, and the
+    // message still names the typo.
+    expect(refusal(["history", "redact", "pm-example", "--literl", "word-value-canary", "--replacement", "done"])).toMatchObject({
+      attempted: 'pm history redact pm-example --literal "[redacted]" --replacement "[redacted]"',
+      fields: ["--literal", "--replacement"],
+      message: expect.stringContaining("--literl"),
+    });
+    expect(refusal(["pm", "history-redact", "pm-example", "--literl=prefixed-value-canary"]))
+      .toMatchObject({ attempted: 'pm history-redact pm-example "--literal=[redacted]"', message: expect.stringContaining("--literl=[redacted]") });
+    // Each reproduction from the review rounds keeps every hidden value out of every field, the message included.
     for (const rawArgv of [
+      ["history", "redact", "pm-example", "--dry-rn", "--literl", "word", "--json", "--", "--literl", "--replacement", "done-value-canary"],
+      ["--json", "history", "redact", "pm-example", "message=Use --json", "--literl", "story-value-canary", "--replacement", "done"],
+      ["history", "redact", "--dry-rn", "--literal", "message=done-value-canary", "--replacement", "--mesage", "pm-example", "--json"],
       ["history", "redact", "pm-example", "literal:apple-value-canary", "--replacment", "done"],
+      ["history", "redact", "pm-example", "literl=bare-value-canary", "--replacment", "again"],
       ["history-redact", "--literl", "--id", "pm-example", "--mess_age=apple-value-canary", "--replacement", "done", "--json"],
       ["history", "redact", "--id=--literl=apple-value-canary", "--replacement", "done", "--json"],
       ["history", "redact", "pm-example", "--literl", "apple", "--pm-path", "--literl", "--replacment", "done-value-canary", "--json"],
-      ["--json", "history", "redact", "--lit_eral", "--dry-rn=apple-value-canary", "pm-example"],
+      ["history-redact", "pm-example", "--literal=--mesage literal:done-value-canary", "--mesage", "literal:shown", "--json"],
+      ["history", "redact", "pm-example", "--json", "--dry-rn", "--literl", "--", "--literl", "--reason", "done"],
     ]) {
-      expect(refusalText(rawArgv), rawArgv.join(" ")).not.toMatch(/value-canary/u);
+      expect(refusal(rawArgv).text, rawArgv.join(" ")).not.toMatch(/value-canary/u);
     }
-    expect(typedAttempt(["history", "redact", "pm-example", "literal:apple-value-canary", "--replacment", "done"]).attempted)
-      .toBe('pm history redact pm-example "literal:[redacted]" --replacment "[redacted]"');
-    // Codex review on PR #1862: an option name a withheld token kept is withheld too when it holds the hidden text,
-    // examples show the normalized tokens rather than a re-spelled path value, and prose bootstrap left as a value
-    // keeps its colon.
-    expect(typedAttempt(["history", "redact", "--id=--literl=id", "--replacement", "done", "--json"]))
-      .toEqual({ attempted: 'pm history redact "[redacted]" --replacement "[redacted]" --json', fields: ["--replacement", "--json"] });
-    let pathValueError: unknown;
-    try {
-      const rawArgv = ["history", "redact", "pm-example", "--literl", "literal", "--json", "--pm-path", "--literl"];
-      enforceTypo(normalizeBootstrapInvocation([...rawArgv]), rawArgv);
-    } catch (error) {
-      pathValueError = error;
-    }
-    expect(pathValueError).toMatchObject({ context: { examples: ['pm history redact pm-example --literal "[redacted]" --json --pm-path --literl'] } });
-    expect(typedAttempt(["history", "redact", "pm-example", "--mesage", "Literal: keep text", "--dry-run", "--json"]).attempted)
-      .toBe('pm history redact pm-example --mesage "Literal: keep text" --dry-run --json');
-    // A spelling bootstrap rewrote to a redacted option that is not a long flag (an attached short alias) may hold
-    // the value in its name, so it is redacted whole.
-    let attachedError: unknown;
-    try {
-      enforceTypo({
-        commandName: "history",
-        argv: ["history", "redact", "pm-example", "--literal=attached-value-canary", "--replacement", "again"],
-        trace: [{ reason: "flag_alias", from: "-lattached-value-canary", to: ["--literal=attached-value-canary"] }, { reason: "flag_typo", from: "--replacment", to: ["--replacement"] }],
-      }, ["history", "redact", "pm-example", "-lattached-value-canary", "--replacment", "again"]);
-    } catch (error) {
-      attachedError = error;
-    }
-    expect(JSON.stringify(attachedError)).not.toContain("attached-value-canary");
-    expect(attachedError).toMatchObject({ context: { recovery: { attempted_command: 'pm history redact pm-example "[redacted]" --replacment "[redacted]"' } } });
-    expect((valueTypoError as { context: { recovery: { attempted_command: string } } }).context.recovery.attempted_command).toContain('--literl "[redacted]" --json');
+    // A typo bootstrap read as a matcher value is named in the message by neither spelling.
+    const hiddenTypo = refusal(["--json", "history", "redact", "--lit_eral", "--dry-rn=apple-value-canary", "pm-example"]);
+    expect(hiddenTypo.message).toContain("option [redacted] to [redacted]");
+    expect(hiddenTypo.text).not.toMatch(/value-canary|--dry-rn/u);
+    // Bootstrap rewrites nothing past the terminator, so the corrected reading stops there: the operands keep their
+    // own spelling and only the replacement value after them is redacted.
+    expect(refusal(["history", "redact", "pm-example", "--literl", "word", "--json", "--", "--literl", "--replacement", "done"]).examples)
+      .toEqual(['pm history redact pm-example --literal "[redacted]" --json -- --literl --replacement "[redacted]"']);
+    // examples show the normalized tokens, so a path value spelled like the typo is not re-spelled, and the
+    // replacement value stays redacted.
+    expect(refusal(["history", "redact", "pm-example", "--literl", "literal", "--json", "--pm-path", "--literl"]).examples)
+      .toEqual(['pm history redact pm-example --literal "[redacted]" --json --pm-path --literl']);
   });
-});
 
-describe("CLI migration gate helpers", () => {
   it("collects mandatory migration blockers with normalized statuses and stable fallback ids", () => {
     expect(resolveMigrationId({ id: " explicit " }, 0)).toBe("explicit");
     expect(resolveMigrationId({ id: " " }, 4)).toBe("migration-005");
