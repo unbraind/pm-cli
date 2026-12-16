@@ -38,14 +38,23 @@ export interface ProvenanceValueHealthFinding {
   count: number;
 }
 
+/** A scan ceiling: a positive count, or `"unbounded"` to read every history stream completely. */
+export type ProvenanceScanLimit = number | "unbounded";
+
+/** Optional scan ceilings beyond the positional event limit. */
+export interface ProvenanceResolverHealthScanOptions {
+  /** Maximum bytes read across all streams; defaults to {@link DEFAULT_PROVENANCE_HISTORY_BYTE_LIMIT}. */
+  byteLimit?: ProvenanceScanLimit;
+}
+
 /** Declares exactly which immutable input supports the resolver counters. */
 export interface ProvenanceHealthSample {
   /** Sorted file order, then append order; this is not a recent-time window. */
   scope: "history_prefix";
-  /** Maximum nonblank events inspected. */
-  event_limit: number;
-  /** Maximum bytes read across all streams. */
-  byte_limit: number;
+  /** Maximum nonblank events inspected, or `"unbounded"`. */
+  event_limit: ProvenanceScanLimit;
+  /** Maximum bytes read across all streams, or `"unbounded"`. */
+  byte_limit: ProvenanceScanLimit;
   /** Bytes consumed, including a possible incomplete final line. */
   bytes_read: number;
   /** Nonblank events inspected, including malformed rows. */
@@ -72,7 +81,11 @@ export interface ProvenanceResolverHealthScan {
   sample: ProvenanceHealthSample;
   /** Aggregated invalid legacy values without retaining the values themselves. */
   invalid_values: ProvenanceValueHealthFinding[];
-  /** Advisory warnings for attempted resolvers with no success. */
+  /**
+   * Advisory warnings: a scan ceiling or unreadable input that cut the sample
+   * short, attempted resolvers with no success (complete samples only), and
+   * invalid values, whose counts are marked `lower_bound` on an incomplete sample.
+   */
   warnings: string[];
   /** Number of nonblank history events inspected. */
   events_read: number;
@@ -80,7 +93,10 @@ export interface ProvenanceResolverHealthScan {
   truncated: boolean;
 }
 
-const DEFAULT_PROVENANCE_HISTORY_BYTE_LIMIT = 8_388_608;
+/** Default byte ceiling for one `pm health` provenance scan (8 MiB). */
+export const DEFAULT_PROVENANCE_HISTORY_BYTE_LIMIT = 8_388_608;
+/** Default nonblank-event ceiling for one `pm health` provenance scan. */
+export const DEFAULT_PROVENANCE_HISTORY_EVENT_LIMIT = 10_000;
 const ATTEMPTED_PROVENANCE_OUTCOME_STATUSES = new Set(["resolved", "failed"]);
 const INVALID_PROVENANCE_VALUE_CLASSIFIERS: ReadonlyArray<{
   kind: ProvenanceValueHealthFinding["kind"];
@@ -381,44 +397,93 @@ function collectHistoryContent(
   return { eventsRead, truncated: false };
 }
 
-/** Emit population-wide advisories only when the entire sampled input is readable. */
+/** Which ceiling stopped a truncated scan; `undefined` when none did. */
+type ProvenanceScanStop = "byte_limit" | "event_limit" | undefined;
+
+/** Name the input a scan left out, so an incomplete sample is never mistaken for a clean one. */
+function buildProvenanceSampleWarnings(
+  sample: ProvenanceHealthSample,
+  stoppedBy: ProvenanceScanStop,
+): string[] {
+  const warnings: string[] = [];
+  if (stoppedBy === "byte_limit") {
+    warnings.push(
+      `provenance_scan_truncated:byte_limit:${String(sample.bytes_read)}/${String(sample.byte_limit)}`,
+    );
+  } else if (stoppedBy === "event_limit") {
+    warnings.push(
+      `provenance_scan_truncated:event_limit:${String(sample.events_read)}/${String(sample.event_limit)}`,
+    );
+  }
+  if (sample.unreadable_sources > 0 || sample.malformed_events > 0) {
+    warnings.push(
+      `provenance_scan_incomplete:unreadable_sources:${String(sample.unreadable_sources)}:malformed_events:${String(sample.malformed_events)}`,
+    );
+  }
+  return warnings;
+}
+
+/**
+ * Population-wide zero-success verdicts need the complete input, so an
+ * incomplete sample withholds them. Invalid values the sample did observe stay
+ * reported, as a lower bound when input was left out (GH-1868).
+ */
 function buildProvenanceWarnings(
   outcomes: ProvenanceResolverHealthOutcome[],
   invalidValueFindings: ProvenanceValueHealthFinding[],
-  complete: boolean,
+  sample: ProvenanceHealthSample,
+  stoppedBy: ProvenanceScanStop,
 ): string[] {
-  return !complete
-    ? []
-    : [
-        ...outcomes
-          .filter(
-            (outcome) => outcome.attempts > 0 && outcome.successes === 0,
-          )
+  const countSuffix = sample.complete ? "" : ":lower_bound";
+  return [
+    ...buildProvenanceSampleWarnings(sample, stoppedBy),
+    ...(sample.complete
+      ? outcomes
+          .filter((outcome) => outcome.attempts > 0 && outcome.successes === 0)
           .map(
             (outcome) =>
               `provenance_resolver_zero_success:${outcome.harness}:${outcome.dimension}:${outcome.resolver}:${String(outcome.attempts)}`,
-          ),
-        ...invalidValueFindings.map(
-          (finding) =>
-            `provenance_value_domain_invalid:${finding.harness}:${finding.dimension}:${finding.kind}:${String(finding.count)}`,
-        ),
-      ];
+          )
+      : []),
+    ...invalidValueFindings.map(
+      (finding) =>
+        `provenance_value_domain_invalid:${finding.harness}:${finding.dimension}:${finding.kind}:${String(finding.count)}${countSuffix}`,
+    ),
+  ];
 }
 
-/** Scan immutable history without failing over malformed streams owned by integrity checks. */
-export async function scanProvenanceResolverHealth(
-  pmRoot: string,
-  eventLimit = 10_000,
-): Promise<ProvenanceResolverHealthScan> {
-  if (!Number.isSafeInteger(eventLimit) || eventLimit < 0) {
+/** Reject a ceiling that is neither a non-negative safe integer nor `"unbounded"`. */
+function resolveProvenanceScanLimit(
+  value: ProvenanceScanLimit,
+  label: "event" | "byte",
+): number {
+  if (value === "unbounded") return Number.POSITIVE_INFINITY;
+  if (!Number.isSafeInteger(value) || value < 0) {
     throw new RangeError(
-      "Provenance event limit must be a non-negative safe integer.",
+      `Provenance ${label} limit must be a non-negative safe integer or "unbounded".`,
     );
   }
+  return value;
+}
+
+/**
+ * Scan immutable history without failing over malformed streams owned by integrity checks.
+ *
+ * Both ceilings default to a bounded prefix (10,000 events, 8 MiB); pass
+ * `"unbounded"` for either to read every stream completely.
+ */
+export async function scanProvenanceResolverHealth(
+  pmRoot: string,
+  eventLimit: ProvenanceScanLimit = DEFAULT_PROVENANCE_HISTORY_EVENT_LIMIT,
+  options: ProvenanceResolverHealthScanOptions = {},
+): Promise<ProvenanceResolverHealthScan> {
+  const maxEvents = resolveProvenanceScanLimit(eventLimit, "event");
+  const byteLimit = options.byteLimit ?? DEFAULT_PROVENANCE_HISTORY_BYTE_LIMIT;
+  const maxBytes = resolveProvenanceScanLimit(byteLimit, "byte");
   const sample: ProvenanceHealthSample = {
     scope: "history_prefix",
     event_limit: eventLimit,
-    byte_limit: DEFAULT_PROVENANCE_HISTORY_BYTE_LIMIT,
+    byte_limit: byteLimit,
     bytes_read: 0,
     events_read: 0,
     truncated: false,
@@ -432,14 +497,14 @@ export async function scanProvenanceResolverHealth(
   const invalidValues = new Map<string, ProvenanceValueHealthFinding>();
   let eventsRead = 0;
   let bytesRead = 0;
-  let truncated = false;
+  let stoppedBy: ProvenanceScanStop;
   const files = await listHistoryFiles(pmRoot);
   if (files === null) sample.unreadable_sources += 1;
   for (const file of files ?? []) {
     const history = await readHistoryFile(
       pmRoot,
       file,
-      Math.max(0, DEFAULT_PROVENANCE_HISTORY_BYTE_LIMIT - bytesRead),
+      Math.max(0, maxBytes - bytesRead),
     );
     if (history === null) {
       sample.unreadable_sources += 1;
@@ -450,20 +515,21 @@ export async function scanProvenanceResolverHealth(
       history.content,
       aggregates,
       invalidValues,
-      eventLimit,
+      maxEvents,
       eventsRead,
       sample,
     );
     eventsRead = collected.eventsRead;
     if (collected.truncated) {
-      truncated = true;
+      stoppedBy = "event_limit";
       break;
     }
     if (!history.complete) {
-      truncated = true;
+      stoppedBy = "byte_limit";
       break;
     }
   }
+  const truncated = stoppedBy !== undefined;
   const outcomes = [...aggregates.values()].sort(
     (left, right) =>
       left.harness.localeCompare(right.harness) ||
@@ -490,7 +556,8 @@ export async function scanProvenanceResolverHealth(
     warnings: buildProvenanceWarnings(
       outcomes,
       invalidValueFindings,
-      sample.complete,
+      sample,
+      stoppedBy,
     ),
     events_read: eventsRead,
     truncated,

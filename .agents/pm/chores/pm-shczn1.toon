@@ -1,0 +1,37 @@
+id: pm-shczn1
+title: Adopt vite 7.3.8 for GHSA-p4f5-76q4-ffq7 before it blocks the next cut
+description: "GitHub published GHSA-p4f5-76q4-ffq7 (critical: a network-exposed Vite development server permits remote code execution; vite >=7.0.0 <7.3.8 among other ranges) at 2026-12-16T17:26Z. The repository locks vite 7.3.7 through vitest 5.1.2 and @codspeed/vitest-plugin 6.1.0, development dependencies only: the published package does not ship vite, and no workflow or script starts a network-exposed Vite server. The dependency advisory gate refused the lockfile on its next run (OSV reports vite@7.3.7), which blocks quality:static, every merge and the next auto-release cut. vite 7.3.8 was published 2026-11-09, outside the seven-day cooldown, so raising the existing override floor is the whole fix and no cooldown exclusion is needed."
+type: Chore
+status: closed
+priority: 0
+tags[4]: "area:release",dependencies,security,supply-chain
+created_at: "2026-12-16T17:33:12.574Z"
+updated_at: "2026-12-16T18:01:46.256Z"
+closed_at: "2026-12-16T18:01:46.235Z"
+completed_at: "2026-12-16T18:01:46.235Z"
+author: "harness:claude-code"
+estimated_minutes: 45
+acceptance_criteria: "pnpm-workspace.yaml overrides vite to >=7.3.8 <8.0.0 and pnpm why vite lists only 7.3.8 or later; node scripts/release/dependency-advisories/gate.mjs passes on the updated lockfile; the fast test suite, which runs on vitest and therefore on vite, and the static quality gate pass"
+parent: pm-qwoy
+risk: low
+confidence: high
+resolution: "Fixed by the override floor. vite 7.3.8 was published 2026-11-09, outside the seven-day cooldown, so no cooldown exclusion was added. vite stays development-only and is not in the published package."
+expected_result: "The dependency advisory gate passes with vite locked at 7.3.8 or later, and the test and static gates that load vite still pass."
+actual_result: "pnpm why vite lists only 7.3.8; node scripts/release/dependency-advisories/gate.mjs passes on the updated lockfile (it failed on 7.3.7); the full fast suite on vite 7.3.8 passed 1,050 files / 15,619 tests, and quality:static ran clean to the end, including the mutation score."
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-5sgx37,related,"2026-12-16T17:33:12.574Z","harness:claude-code","cli:create:dep",detected
+  pm-6ixn,implements,"2026-12-16T17:33:12.574Z","harness:claude-code","cli:create:dep",detected
+  pm-tejw3p,related,"2026-12-16T17:33:12.574Z","harness:claude-code","cli:create:dep",detected
+files[2]{path,scope}:
+  pnpm-lock.yaml,project
+  pnpm-workspace.yaml,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/release/dependency-advisories/gate.mjs,project,600,"harness:claude-code","2026-12-16T17:33:38.441Z",local_mutation,fix/bounded-reading-disclosure
+close_reason: Raised the pnpm override floor to vite >=7.3.8 <8.0.0; the lockfile moves vite alone (7.3.7 -> 7.3.8) and the dependency advisory gate passes.
+escape_class: scanner_finding
+gate_evidence:
+  disposition: explicit_waiver
+  owner: pm-shczn1
+  waiver_reason: "No gate changed. The dependency-advisories gate already refused the affected version (on this branch it refused vite 7.3.7 for GHSA-p4f5-76q4-ffq7 within minutes of publication and passes with the 7.3.8 floor), so the fix is the override floor alone and claiming a strengthened gate would overstate it; the evidence vocabulary has no disposition for an existing gate that held."
+  waiver_expires_at: "2027-03-16T00:00:00.000Z"
+body: ""

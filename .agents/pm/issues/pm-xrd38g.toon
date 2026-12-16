@@ -2,19 +2,43 @@ id: pm-xrd38g
 title: "A next_cursor on an output-limited page whose rows carry no id continues past the rows the limit withheld, so a loop that follows it skips them silently"
 description: "An --output-limit that cuts a resumed page sets has_more and truncated, and the page may still carry a next_cursor. The cursor is rebased onto the withheld rows only when each row carries its id (rebaseCompactedProducerCursor in src/sdk/read-output-contracts.ts). A projection without ids, such as search --fields title or context focus collections, keeps the producer's cursor, which continues after the whole producer page. Reproduced on 2026-12-14 with nine matching tasks: search Sample --fields title --limit 3, then --after its cursor with --output-limit 1, returned row 6 and a cursor that resumed at row 3, skipping rows 5 and 4. The default projection, which carries ids, resumed at row 5. Found by Codex while reviewing the has_more documentation in PR #1862 (pm-gh1854); the docs now tell loops to reissue a cut page with a higher limit before following its cursor."
 type: Issue
-status: open
+status: closed
 priority: 1
 tags[3]: defect,output-contract,pagination
 created_at: "2026-12-14T22:45:48.235Z"
-updated_at: "2026-12-14T22:45:48.235Z"
+updated_at: "2026-12-16T17:24:49.349Z"
+closed_at: "2026-12-16T17:24:49.329Z"
+completed_at: "2026-12-16T17:24:49.329Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "A cursor on a page an output limit cut always continues with the first withheld row, whatever the projection, or the page carries no cursor and names the reissue as its recovery; search --fields title and context focus collections are covered by tests that follow the cursor from a cut page and read every row exactly once; a negative control (restoring the id-only rebase) fails those tests; READ_OUTPUT_CONTRACTS.md and OUTPUT_PROJECTION_CONTRACTS.md state the rule without the reissue caveat"
 parent: pm-mpbb
 risk: medium
 confidence: high
-expected_result: "Following next_cursor from a page an output limit cut reads every withheld row exactly once, or the page carries no cursor and points to reissuing it with a higher limit."
-actual_result: "For a projection whose rows carry no id, the cut page's next_cursor resumes after the whole producer page, so the rows the limit withheld are skipped with no warning."
+resolution: "Fixed in read-output-contracts: settleOutputLimitedProducerCursor decides, per cut page, between an exact rebased cursor and a named reissue; the budget path uses the same three-way rebase verdict. Keeping an exact cursor for id-less projections needs row identity carried through projection, filed as pm-cgmdkc; until then those pages name the reissue rather than guess a position."
+expected_result: "Following the cursor from any output-limited page reads every row exactly once, or the page carries no cursor and names the reissue."
+actual_result: "query-pagination follows every cut page for search and list with and without --fields and for context, reading each row exactly once and reissuing only for id-less or context pages; read-output-contracts unit tests cover the rebased, terminal, withheld-in-spelling, nested-path and producer-bound cases; composed-continuation and the packed Node/Bun consumer pass with terminal cut pages now carrying a cursor. Restoring the previous read-output-contracts.ts fails the pagination test (search --fields read 2 of 6 rows). READ_OUTPUT_CONTRACTS.md and OUTPUT_PROJECTION_CONTRACTS.md state the rule without the reissue caveat."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1854,discovered_from,"2026-12-14T22:45:48.235Z","harness:claude-code","cli:create:dep",detected
+comments[2]{created_at,author,text}:
+  "2026-12-16T16:50:46.509Z","harness:claude-code","Implementation (branch fix/bounded-reading-disclosure): an --output-limit cut now settles the page's cursor in settleOutputLimitedProducerCursor. rebaseCompactedProducerCursor returns not_needed | rebased | impossible and also runs on a terminal page from the incoming --after cursor, as the budget path already did, so rows with ids keep a cursor that continues with the first withheld row on every page. Where no cursor can continue there (an id-less --fields projection, context's high_level/low_level split, or a first page that held every matching row) the producer cursor is withheld in the command's own spelling (list: null; search/context: omitted) and applied_bound gains restore_with: recovery and recovery {cli: --output-limit <n>, sdk/mcp: {outputLimit: n}}, n being the largest collection of the uncut page (the bound's own census), so the reissue cannot be cut again. The budget path now replaces an impossible producer cursor with the output cursor on the first pass; before, it converged there only because the compaction callback re-runs during its binary search, so that part is a guarantee made explicit rather than a live defect. Docs state the rule without the reissue-first caveat."
+  "2026-12-16T16:50:47.554Z","harness:claude-code","Evidence: sandbox repro (9 tasks) on main returned Sample task 6 then resumed at task 3 for search --fields title (tasks 5 and 4 skipped); list --fields title and default context skipped the same two rows, and a first page search --fields title --limit 3 --output-limit 1 skipped tasks 8 and 7. On the branch, the new query-pagination test pages search/list with and without --fields and context in threes at --output-limit 1, following the cursor or the named reissue, and reads all 6 rows exactly once; id-bearing pages never reissue. Negative control: HEAD's read-output-contracts.ts rebuilt into dist fails it (search --fields title reads 2 of 6 rows)."
+files[2]{path,scope}:
+  src/sdk/read-output-contracts.ts,project
+  tests/fixtures/read-output/packed-continuation-consumer.mjs,project
+tests[2]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/commands/query/query-pagination.spec.ts tests/unit/sdk/read-output-contracts.spec.ts,project,900,"harness:claude-code","2026-12-16T16:50:45.514Z",local_mutation,fix/bounded-reading-disclosure
+  node scripts/run-tests.mjs test tests/integration/read-output/composed-continuation.integration.spec.ts,project,900,"harness:claude-code","2026-12-16T17:22:20.989Z",local_mutation,fix/bounded-reading-disclosure
+docs[2]{path,scope}:
+  docs/OUTPUT_PROJECTION_CONTRACTS.md,project
+  docs/READ_OUTPUT_CONTRACTS.md,project
+close_reason: "An --output-limit cut never leaves a cursor that skips the rows it withheld. Where every row carries its id, the cursor is rebased onto the first withheld row (a terminal cut page builds one from the incoming --after); otherwise (id-less --fields projections, context's two focus collections, rows withheld outside the paged collection) the producer cursor is withheld in the command's own spelling and applied_bound gains restore_with: recovery with the reissue (--output-limit <n> / outputLimit). The budget path treats an impossible rebase the same way and hands over to the output cursor."
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-xrd38g
+  gate_id: output-limit-cursor-continuity
+  negative_control: "Restoring the previous read-output-contracts.ts failed the query-pagination test that follows every cut page cursor: search --fields title read 2 of 6 rows."
+  local_checks[4]: "linked query-pagination, read-output-contracts and composed-continuation suites passed",full fast suite 1050 files / 15618 tests passed,changed lines fully covered by targeted coverage,packed SDK consumer (Node and Bun) continuation matrix passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

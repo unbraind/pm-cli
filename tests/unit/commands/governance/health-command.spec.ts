@@ -617,8 +617,9 @@ describe("runHealth", () => {
         history_streams: 1,
         provenance_sample: {
           scope: "history_prefix",
-          event_limit: 10_000,
-          byte_limit: 8_388_608,
+          // A full run judges provenance over the complete history (GH-1868).
+          event_limit: "unbounded",
+          byte_limit: "unbounded",
           bytes_read: expect.any(Number),
           events_read: 1,
           truncated: false,
@@ -2185,6 +2186,8 @@ describe("runHealth", () => {
         "missing_directory:history",
         "settings:id_prefix_empty",
         "settings:locks_ttl_non_positive",
+        // Without a history directory the provenance sample says it read nothing (GH-1868).
+        "provenance_scan_incomplete:unreadable_sources:1:malformed_events:0",
       ]);
 
       const directoriesCheck = health.checks.find(
@@ -2230,8 +2233,9 @@ describe("runHealth", () => {
         history_streams: 0,
         provenance_sample: {
           scope: "history_prefix",
-          event_limit: 10_000,
-          byte_limit: 8_388_608,
+          // A full run judges provenance over the complete history (GH-1868).
+          event_limit: "unbounded",
+          byte_limit: "unbounded",
           bytes_read: 0,
           events_read: 0,
           truncated: false,

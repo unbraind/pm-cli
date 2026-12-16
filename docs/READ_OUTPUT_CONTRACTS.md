@@ -165,13 +165,18 @@ is optional in `PmReadOutputProducerContinuation<Result>`. Whether more rows
 follow describes the page itself, so every resumed page carries `has_more`,
 true when `next_cursor` is present and false on the last page. An
 `--output-limit` that cuts a page's rows also sets `has_more`, with `truncated`
-and `applied_bound` naming that limit. Before following `next_cursor` from
-such a page, a loop reissues the same `after` request with a higher
-`--output-limit`, or none, to read the rows it withheld: a cut page may carry no
-usable cursor (`search` and `context` omit `next_cursor`, while `list --json`
-reports it as null), and a cursor it does carry may continue past those rows.
-On any other page, a loop continues with `next_cursor` while `has_more` is
-true. A first
+and `applied_bound` naming that limit. A cursor on such a page continues with
+the first row the limit withheld, so on every page a loop continues with
+`next_cursor` while `has_more` is true. Where no cursor can continue there, the
+page carries none (`search` and `context` omit `next_cursor`, while
+`list --json` reports it as null) and `applied_bound` names the reissue:
+`restore_with: "recovery"` and a `recovery` object whose `cli`
+(`--output-limit <n>`) and `sdk`/`mcp` `outputLimit` give an output limit no
+collection of the page exceeds. Repeat the same request, `after` included,
+with it. That happens for rows without an `id` (a `--fields` projection that
+leaves it out), for `context`, whose two focus collections share one producer
+order, and for a first page that already held every matching row
+([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon); tracker record excluded from npm). A first
 `search` or `context` page that holds every row omits `has_more`, so its
 absence ends the loop. `list` reports it in JSON and in `--full` TOON; its
 other TOON projections (the default brief one, `--compact` and `--fields`) may

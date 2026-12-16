@@ -381,6 +381,12 @@ export const REMEDIATION_REGISTRY: readonly RemediationEntry[] = Object.freeze([
       "Remove invalid bounded provenance observations from affected streams and append privacy-safe aggregate repair receipts.",
   },
   {
+    code: "provenance_scan_truncated",
+    command: "pm health --full --json",
+    summary:
+      "The provenance history scan stopped at its byte or event ceiling, so zero-success verdicts are withheld and invalid-value counts are lower bounds; a full run judges the complete history.",
+  },
+  {
     code: "validate_history_unknown_author_events",
     command:
       'pm history-author-acknowledge --all-actionable --attributed-author "<principal>" --reviewer "<reviewer>" --reason "<evidence>"',

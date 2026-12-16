@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[3]: "area:release",living-map,reliability
 created_at: "2026-06-07T10:24:45.889Z"
-updated_at: "2026-12-15T13:25:34.144Z"
+updated_at: "2026-12-16T16:51:19.647Z"
 reminders[1]{at,text}:
   "2026-11-16T07:00:00.000Z",Independently verify the current UTC-day automatic release or guarded skip and the latest merged delivery. Require at most one automatic daily identity while allowing explicit manual triggers. Check npm latest and GitHub advertisement plus npm/npx/Bun/bunx and fresh Sentry/telemetry. Inspect and preserve any active publication child before recovery; older successful recoveries do not prove today's release. Retain original reliability failures and schedule the following daily check even when this occurrence cannot complete.
 events[1]{start_at,end_at,title,recurrence{freq}}:
@@ -104,7 +104,7 @@ dependencies[16]:
     author: "harness:claude-code"
     source_kind: "cli:update:dep"
     author_source: detected
-comments[282]:
+comments[283]:
   - created_at: "2026-06-10T14:44:30.277Z"
     author: maintainer-agent
     text: "2026-06-10 daily auto-release (scheduled run 27258655654, 06:50Z) FAILED at sentry-telemetry-gate: PM-CLI-1J 'CommandError: {' — a CommandError whose message was the raw guided-error JSON envelope (code tracker_not_initialized) thrown by an ephemeral temp-dir script (readPmItemsForUpsert, source no longer on disk; 2 events 2026-06-09T21:34Z). Gate classifier fix already landed in PR #197 (fba75fb0, merged 11:34Z, adds 'tracker_not_initialized' to KNOWN_EXPECTED_HANDLED_CLI_ISSUE_PATTERNS) but AFTER the scheduled run. Recovery: resolved PM-CLI-1J in Sentry + re-dispatched auto-release.yml with push=true (run 27284359777). Will verify v2026.6.10 npm publish before closing."
@@ -957,6 +957,9 @@ comments[282]:
   - created_at: "2026-12-15T13:25:32.289Z"
     author: "harness:claude-code"
     text: "Release health 2026-12-12 to 2026-12-15: one release per UTC day at most, no duplicate tags. 12-12: the 03:45Z morning_dispatcher cut v2026.12.12, GitHub Latest 05:22Z. 12-13: nothing merged since the tag; the dispatcher (49063101578) and the native schedule (49134814148) both finished no_changes_since_last_tag, so no release. 12-14: the dispatcher (49207470897) found no changes; PRs 1861 and 1848 merged later, and the 17:55Z native_schedule run 49353763820 cut v2026.12.14. Release run 49362564362 attempt 1 published npm, but Registry acceptance (macos-latest, npm) never acquired a runner and was cancelled, so Advertise accepted release was skipped and no GitHub release existed (GH-1863). gh run rerun --failed gave attempt 2 green and GitHub Latest at 04:44Z on 12-15. 12-15: the 03:45Z dispatcher run 49457494568 ran on the v2026.12.14 commit itself, skipped the analyzer provenance gate through the unchanged-head detection and finished no_changes_since_last_tag (pm-gh1839 verified and closed); PRs 1862 and 1866 merged after it, so the 12-15 native schedule should cut 2026.12.15. npm latest is 2026.12.14 and npx and bunx resolve it from a clean directory. Sentry: 0 unresolved issues over 14 days. Telemetry: nine services up, API at 2026.12.14 synced 13:08Z, 54,068 events in 24 hours."
+  - created_at: "2026-12-16T16:51:19.646Z"
+    author: "harness:claude-code"
+    text: "Release health 2026-12-15 to 2026-12-16: one release per UTC day, no duplicate tags. 12-15: PR #1867 merged 4bd40e43e at 18:53Z; the 22:02Z native_schedule run 49658510635 cut v2026.12.15 carrying #1862, #1866 and #1867, and Release run 49666262068 succeeded on attempt 1 (GitHub Latest 01:01Z on 12-16). 12-16: the 03:45Z morning_dispatcher run 49712587731 and the 13:41Z native_schedule run 49810457930 both ran on the cut commit 8eb7a2272 and cut nothing, so no v2026.12.16 tag exists. Verified 16:2xZ: npm latest 2026.12.15, npx and bunx from a clean directory 2026.12.15, Sentry 0 unresolved issues over 14 days with usage-error logs arriving, telemetry API synced 16:47Z with 71,284 events in 24 h. Release Reliability stays red on main, the standing rolling-window state."
 notes[12]:
   - created_at: "2026-07-02T06:41:55.766Z"
     author: claude-code-agent

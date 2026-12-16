@@ -1,0 +1,23 @@
+id: pm-cgmdkc
+title: "An output-limited page of an id-less --fields projection names a reissue instead of keeping an exact cursor, because the read-output layer cannot see the row identity the producer projected away"
+description: "After pm-xrd38g, an --output-limit that cuts a list or search page projected with --fields (no id) withholds the producer cursor and names a reissue (--output-limit <n>), because the read-output layer receives rows whose id the producer already dropped (projectSearchHits and the list --fields projection run before applyReadOutputDimensions). The page is correct but a loop pays one extra request per cut page, while the same page with ids keeps a cursor that continues with the first withheld row. Retaining each row's identity privately through the producer projection (for example a module-scoped WeakMap keyed by row object, read by rebaseCompactedProducerCursor only when the row carries no id) would give id-less projections the same exact cursor. Intent projections that rebuild rows would still fall back to the named reissue."
+type: Issue
+status: open
+priority: 3
+tags[4]: agent-ux,output-contract,pagination,token-efficiency
+created_at: "2026-12-16T16:51:49.828Z"
+updated_at: "2026-12-16T17:42:46.994Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: search --fields title and list --fields title pages cut by --output-limit carry a next_cursor that continues with the first withheld row and no reissue; a row rebuilt by an intent projection still falls back to the named reissue; the query-pagination loop test expects zero reissues for --fields on list and search; a negative control without the retained identity fails it
+parent: pm-mpbb
+risk: low
+confidence: medium
+expected_result: "A page an output limit cut under an id-less --fields projection carries an exact cursor that continues with the first withheld row, so no reissue is needed."
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-xrd38g,discovered_from,"2026-12-16T16:51:49.828Z","harness:claude-code","cli:create:dep",detected
+  pm-dfg0,related,"2026-12-16T16:52:03.782Z","harness:claude-code","cli:update:dep",detected
+  pm-gh1413,related,"2026-12-16T16:52:03.782Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-16T16:51:56.364Z","harness:claude-code","Duplicate check: pm search for output limit cursor fields id, row identity and id-less projection found pm-xrd38g (the fail-closed fix this extends), pm-gh1413 (closed, added the id-based rebase) and pm-dfg0 (closed, cursor pagination); none owns exact cursors for id-less projections."
+body: ""

@@ -2058,6 +2058,7 @@ function projectReadOutputRows(
     bindings,
   );
   if (resolved.amount?.source === "canonical") {
+    const beforeBound = projected;
     projected = applyAmountBound(
       projected,
       resolved.amount.value,
@@ -2066,15 +2067,12 @@ function projectReadOutputRows(
     );
     // Explicit terminal caps remain deliberate partial reads. An advertised
     // producer cursor, however, must never jump past rows removed here.
-    if (continuationState.cursorContinuesExistingPage) {
-      rebaseCompactedProducerCursor(
-        projected,
-        continuationState.originalItems,
-        continuationState.cursorSource,
-        true,
-        continuationState.originalItemOffset,
-      );
-    }
+    settleOutputLimitedProducerCursor(
+      projected,
+      beforeBound,
+      continuationState,
+      resolved.command,
+    );
   }
   refreshReadOutputDeliveredCounts(projected, continuationSource);
   refreshTailRetentionRowCounters(projected, resolved.command, continuationState);
@@ -2391,6 +2389,27 @@ function buildReadOutputContinuation(
 }
 
 /**
+ * Whether a budget-compacted page's `next_cursor` must become the output cursor.
+ *
+ * A producer cursor survives only where the rows it pages were all kept or it
+ * was rebased onto the first withheld row; one positioned after withheld rows
+ * would skip them, so the output cursor that replays them takes its place
+ * (pm-xrd38g). A page with no producer cursor, or one already carrying an
+ * output cursor from an earlier pass, takes the output cursor as well.
+ */
+function outputCursorReplacesProducerCursor(
+  projected: Record<string, unknown>,
+  continuationCursor: ProducerCursorRebase,
+): boolean {
+  if (continuationCursor === "rebased") return false;
+  return (
+    typeof projected.next_cursor !== "string" ||
+    projected.continuation_kind === "output_cursor" ||
+    continuationCursor === "impossible"
+  );
+}
+
+/**
  * Disclose a budget-driven row drop in the envelope that carries it.
  *
  * `has_more` and `truncated` say that rows were withheld but not why, by what,
@@ -2406,7 +2425,7 @@ function attachReadOutputTruncationDisclosure(
     source: PmReadOutputDimensionSource | "session";
     tokens: number;
   },
-  continuationCursorRebased: boolean,
+  continuationCursor: ProducerCursorRebase,
   measuredResultTokens: number,
   collectionsBeforeBudget: ReadonlyMap<
     string,
@@ -2414,6 +2433,7 @@ function attachReadOutputTruncationDisclosure(
   >,
 ): void {
   if (!receipt.rows_compacted) return;
+  const continuationCursorRebased = continuationCursor === "rebased";
   const overridden =
     resolved.amount?.value === "unbounded" ? (["amount"] as const) : [];
   const afterByPath = new Map(
@@ -2446,12 +2466,7 @@ function attachReadOutputTruncationDisclosure(
     effective_budget_tokens: bindingBudget.tokens,
     measured_result_tokens: measuredResultTokens,
   });
-  if (
-    primary &&
-    !continuationCursorRebased &&
-    (typeof projected.next_cursor !== "string" ||
-      projected.continuation_kind === "output_cursor")
-  ) {
+  if (primary && outputCursorReplacesProducerCursor(projected, continuationCursor)) {
     projected.next_cursor = primary.cursor;
   }
   projected.continuation_kind = continuationCursorRebased
@@ -2492,45 +2507,123 @@ function attachReadOutputTruncationDisclosure(
 /** Rebase from unprojected row identities so field projection cannot discard the continuation boundary. */
 function rebaseCompactedProducerCursor(
   projected: Record<string, unknown>,
-  originalItems: readonly unknown[],
-  cursorSource: unknown,
+  state: ReadOutputContinuationState,
   cursorContinuesExistingPage: boolean,
-  originalItemOffset: number,
-): boolean {
+): ProducerCursorRebase {
+  if (!readOutputRowsWithheld(projected, state.collectionsBeforeBudget)) {
+    return "not_needed";
+  }
+  const { originalItems, cursorSource, originalItemOffset } = state;
   if (typeof cursorSource !== "string" || !Array.isArray(projected.items)) {
-    return false;
+    return "impossible";
   }
   const retainedCount = projected.items.length;
   const originalItemCount = originalItems.length;
   if (retainedCount === 0 || retainedCount >= originalItemCount) {
-    return false;
+    return "impossible";
   }
   let cursor;
   try {
     cursor = decodeQueryCursorEnvelope(cursorSource);
   } catch {
-    return false;
+    return "impossible";
   }
   const sourceIndex = cursor.after_index;
-  if (sourceIndex === undefined) return false;
+  if (sourceIndex === undefined) return "impossible";
   const last = originalItems[retainedCount - 1];
   if (Object.prototype.toString.call(last) !== "[object Object]") {
-    return false;
+    return "impossible";
   }
   const lastId = Reflect.get(last as object, "id") as unknown;
-  if (typeof lastId !== "string" || lastId.length === 0) return false;
+  if (typeof lastId !== "string" || lastId.length === 0) return "impossible";
   const afterIndex = cursorContinuesExistingPage
     ? sourceIndex - (originalItemCount - retainedCount)
     : sourceIndex + originalItemOffset + retainedCount;
-  if (afterIndex < 0) return false;
+  if (afterIndex < 0) return "impossible";
   projected.next_cursor = encodeQueryCursor(
     cursor.fingerprint,
     lastId,
     afterIndex,
     cursor.snapshot,
   );
-  return true;
+  return "rebased";
 }
+
+/**
+ * Whether a row ceiling withheld rows from a declared collection, which a
+ * producer cursor positioned after the whole producer page would skip.
+ */
+function readOutputRowsWithheld(
+  projected: Record<string, unknown>,
+  collectionsBeforeBudget: ReadonlyMap<string, ReadOutputCollectionBeforeBudget>,
+): boolean {
+  const retained = new Map(
+    readOutputContinuationRowCollections(projected).map((collection) => [
+      collection.path,
+      rowCount(collection.value),
+    ]),
+  );
+  return [...collectionsBeforeBudget].some(
+    ([path, before]) => (retained.get(path) ?? 0) < before.rows,
+  );
+}
+
+/** Commands whose page reports an absent continuation as `next_cursor: null` rather than omitting it. */
+const NULL_NEXT_CURSOR_READ_SURFACES = new Set<PmReadOutputSurface>(["list"]);
+
+/** Remove a producer cursor that would continue past withheld rows, in the command's own no-cursor spelling. */
+function withholdProducerCursor(
+  projected: Record<string, unknown>,
+  command: PmReadOutputSurface,
+): void {
+  if (NULL_NEXT_CURSOR_READ_SURFACES.has(command)) projected.next_cursor = null;
+  else delete projected.next_cursor;
+}
+
+/**
+ * An --output-limit that cut a page keeps its cursor only when the cursor
+ * continues with the first withheld row. Otherwise the page carries no cursor
+ * and names the reissue that delivers those rows: the same request with an
+ * output limit no collection of this page exceeds (pm-xrd38g).
+ */
+function settleOutputLimitedProducerCursor(
+  projected: Record<string, unknown>,
+  beforeBound: Record<string, unknown>,
+  state: ReadOutputContinuationState,
+  command: PmReadOutputSurface,
+): void {
+  const bound = projected.applied_bound;
+  if (!isRecord(bound) || bound.kind !== "output_limit") return;
+  // A terminal page has no producer cursor, but the incoming one still
+  // positions a cursor after the last row this page keeps, as the budget does.
+  const disposition = rebaseCompactedProducerCursor(
+    projected,
+    state,
+    state.cursorContinuesExistingPage,
+  );
+  if (disposition === "rebased") return;
+  if (disposition === "impossible" && typeof projected.next_cursor === "string") {
+    withholdProducerCursor(projected, command);
+  }
+  // The bound's own census of the uncut page: no collection exceeds this limit.
+  const reissueLimit = Math.max(
+    ...readOutputRowCollections(beforeBound).map((collection) =>
+      rowCount(collection.value),
+    ),
+  );
+  projected.applied_bound = {
+    ...bound,
+    restore_with: "recovery",
+    recovery: {
+      cli: `--output-limit ${String(reissueLimit)}`,
+      sdk: { outputLimit: reissueLimit },
+      mcp: { outputLimit: reissueLimit },
+    },
+  };
+}
+
+/** How a row ceiling left the producer cursor: still exact, rebased onto the withheld rows, or unable to continue there. */
+type ProducerCursorRebase = "not_needed" | "rebased" | "impossible";
 
 /** Producer coordinates and complete selected snapshots, captured before row ceilings. */
 interface ReadOutputContinuationState {
@@ -2656,19 +2749,17 @@ function compactReadOutputProjection(
     (compacted) => {
       refreshReadOutputDeliveredCounts(compacted, deliveredSource);
       refreshTailRetentionRowCounters(compacted, resolved.command, continuationState);
-      const continuationCursorRebased = rebaseCompactedProducerCursor(
+      const continuationCursor = rebaseCompactedProducerCursor(
         compacted,
-        continuationState.originalItems,
-        continuationState.cursorSource,
+        continuationState,
         continuationState.cursorContinuesExistingPage,
-        continuationState.originalItemOffset,
       );
       attachReadOutputTruncationDisclosure(
         compacted,
         resolved,
         receipt,
         bindingBudget,
-        continuationCursorRebased,
+        continuationCursor,
         measuredResultTokens,
         continuationState.collectionsBeforeBudget,
       );

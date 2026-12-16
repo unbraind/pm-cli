@@ -69,7 +69,10 @@ describe("provenance resolver health", () => {
         complete: false,
       },
       invalid_values: [],
-      warnings: [],
+      // An unreadable history directory is input left out, so the sample says so (GH-1868).
+      warnings: [
+        "provenance_scan_incomplete:unreadable_sources:1:malformed_events:0",
+      ],
       events_read: 0,
       truncated: false,
     });
@@ -225,7 +228,15 @@ describe("provenance resolver health", () => {
           successes: 1,
         },
       ],
-      warnings: [],
+      // Malformed rows withhold zero-success verdicts (version/claude_session_file
+      // has none) but keep each observed invalid value as a lower bound (GH-1868).
+      warnings: [
+        `provenance_scan_incomplete:unreadable_sources:${String(result.sample.unreadable_sources)}:malformed_events:2`,
+        "provenance_value_domain_invalid:claude-code:effort:single_digit:1:lower_bound",
+        "provenance_value_domain_invalid:claude-code:role:boolean:1:lower_bound",
+        "provenance_value_domain_invalid:claude-code:role:single_digit:1:lower_bound",
+        "provenance_value_domain_invalid:claude-code:version:single_digit:1:lower_bound",
+      ],
       sample: {
         scope: "history_prefix",
         event_limit: 100,
@@ -269,10 +280,14 @@ describe("provenance resolver health", () => {
       truncated: false,
     });
     expect(result.sample.unreadable_sources).toBeGreaterThanOrEqual(1);
+    const eventStop = [
+      "provenance_scan_truncated:event_limit:1/1",
+      `provenance_scan_incomplete:unreadable_sources:${String(result.sample.unreadable_sources)}:malformed_events:1`,
+    ];
     expect(await scanProvenanceResolverHealth(root, 1)).toMatchObject({
       events_read: 1,
       truncated: true,
-      warnings: [],
+      warnings: eventStop,
     });
     await writeFile(
       path.join(history, "zz-after-limit.jsonl"),
@@ -282,8 +297,79 @@ describe("provenance resolver health", () => {
     expect(await scanProvenanceResolverHealth(root, 1)).toMatchObject({
       events_read: 1,
       truncated: true,
-      warnings: [],
+      warnings: eventStop,
     });
+  });
+
+  it("keeps observed invalid values as a lower bound when history crosses the byte ceiling (GH-1868)", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "pm-provenance-cap-"));
+    tempRoots.push(root);
+    const history = path.join(root, "history");
+    await mkdir(history);
+    const invalidRole = (resolver: string, status: string) =>
+      JSON.stringify({
+        agent_harness: "claude-code",
+        agent_provenance: { role: { source: "legacy", value: "3" } },
+        context: {
+          agent_provenance_outcomes: { model: { status, resolver } },
+        },
+      });
+    const first = `${invalidRole("claude_session_file", "failed")}\n`;
+    await writeFile(path.join(history, "a.jsonl"), first, "utf8");
+    await writeFile(
+      path.join(history, "b.jsonl"),
+      `${invalidRole("claude_session_file", "failed")}\n`,
+      "utf8",
+    );
+    const byteLimit = Buffer.byteLength(first) * 2;
+    // Below the ceiling: the complete sample reports exact counts and the zero-success verdict.
+    const below = await scanProvenanceResolverHealth(root, 10, { byteLimit });
+    expect(below.sample).toMatchObject({ byte_limit: byteLimit, complete: true });
+    expect(below.warnings).toEqual([
+      "provenance_resolver_zero_success:claude-code:model:claude_session_file:2",
+      "provenance_value_domain_invalid:claude-code:role:single_digit:2",
+    ]);
+    // One more stream crosses it, with no change to the two events already judged.
+    await writeFile(
+      path.join(history, "c.jsonl"),
+      `${invalidRole("claude_session_file", "resolved")}\n`,
+      "utf8",
+    );
+    const above = await scanProvenanceResolverHealth(root, 10, { byteLimit });
+    expect(above.sample).toMatchObject({
+      bytes_read: byteLimit,
+      truncated: true,
+      complete: false,
+    });
+    expect(above.invalid_values).toEqual(below.invalid_values);
+    expect(above.warnings).toEqual([
+      `provenance_scan_truncated:byte_limit:${String(byteLimit)}/${String(byteLimit)}`,
+      "provenance_value_domain_invalid:claude-code:role:single_digit:2:lower_bound",
+    ]);
+    // An unbounded scan reads every stream, so the verdicts are exact again.
+    const complete = await scanProvenanceResolverHealth(root, "unbounded", {
+      byteLimit: "unbounded",
+    });
+    expect(complete.sample).toMatchObject({
+      event_limit: "unbounded",
+      byte_limit: "unbounded",
+      events_read: 3,
+      truncated: false,
+      complete: true,
+    });
+    expect(complete.warnings).toEqual([
+      "provenance_value_domain_invalid:claude-code:role:single_digit:3",
+    ]);
+    for (const limit of [-1, 0.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(
+        scanProvenanceResolverHealth(root, 10, { byteLimit: limit }),
+      ).rejects.toThrow(RangeError);
+    }
+    await expect(
+      scanProvenanceResolverHealth(root, 10, {
+        byteLimit: "all" as unknown as number,
+      }),
+    ).rejects.toThrow(/non-negative safe integer or "unbounded"/u);
   });
 
   it("distinguishes an exact event boundary and bounds bytes before reading", async () => {
@@ -313,11 +399,13 @@ describe("provenance resolver health", () => {
       `${failed}\n${"x".repeat(8_388_608)}`,
       "utf8",
     );
+    // The byte ceiling stops the scan: zero-success stays withheld, and the
+    // sample names the ceiling instead of passing for a clean one (GH-1868).
     await expect(scanProvenanceResolverHealth(root, 10)).resolves.toMatchObject(
       {
         events_read: 1,
         truncated: true,
-        warnings: [],
+        warnings: ["provenance_scan_truncated:byte_limit:8388608/8388608"],
       },
     );
     await writeFile(
@@ -329,7 +417,7 @@ describe("provenance resolver health", () => {
       {
         events_read: 0,
         truncated: true,
-        warnings: [],
+        warnings: ["provenance_scan_truncated:byte_limit:8388608/8388608"],
       },
     );
   });

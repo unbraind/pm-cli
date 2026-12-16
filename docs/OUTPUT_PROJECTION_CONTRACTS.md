@@ -360,12 +360,15 @@ query fingerprint and a compact restore instruction. Continuations retain only
 the rows, next cursor and page state needed to advance the chain: `has_more`
 on every resumed page, true when `next_cursor` is present and false on the
 last page. An `--output-limit` that cuts a page's rows also sets `has_more`,
-with `truncated` and `applied_bound` naming that limit. Before following
-`next_cursor` from such a page, reissue the same `after` request with a higher
-limit, or none, to read the rows it withheld: a cut page may carry no usable
-cursor (`search` and `context` omit `next_cursor`, while `list --json` reports
-it as null), and a cursor it does carry may continue past those rows. On any
-other page, continue with `next_cursor` while `has_more` is true. A first
+with `truncated` and `applied_bound` naming that limit. A cursor on such a page
+continues with the first row the limit withheld, so on every page a loop
+continues with `next_cursor` while `has_more` is true. Where no cursor can
+continue there (rows without an `id`, `context`'s two focus collections, or a
+first page that held every matching row), the page carries none (`search` and
+`context` omit `next_cursor`, while `list --json` reports it as null) and
+`applied_bound.recovery` names the reissue: the same request, `after` included,
+with the `--output-limit` (`outputLimit`) it gives, which no collection of the
+page exceeds ([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon); tracker record excluded from npm). A first
 `search` or `context` page
 carries `has_more` only when more rows follow, so its absence ends the loop.
 `list` reports it in JSON and in `--full` TOON; its other TOON projections (the

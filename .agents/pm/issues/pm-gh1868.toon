@@ -2,11 +2,13 @@ id: pm-gh1868
 title: "GH-1868: pm health drops provenance warnings silently when the history scan hits its fixed 8 MiB cap"
 description: "Reported in GitHub issue 1868 from the pm-changelog repository. The provenance health scan reads tracker history up to a fixed 8 MiB byte limit (DEFAULT_PROVENANCE_HISTORY_BYTE_LIMIT in src/sdk/governance/provenance-health.ts). buildProvenanceWarnings returns an empty list whenever the sample is incomplete. A history larger than the cap therefore drops every provenance_value_domain_invalid and provenance_resolver_zero_success warning, and nothing in warnings says the scan was cut short, although details.provenance_invalid_values still lists invalid values found in the sampled prefix. A CI gate that reads warnings changes verdict when history crosses the cap without any change to the data it judges: pm-changelog went red when two small item histories pushed its history from 8,374,226 to 8,411,849 bytes, and a gate requiring no provenance warnings would have gone silently green. This repository is affected today: its history is about 145 MB, so pm health --json --full reads 8,388,608 bytes (310 events), reports complete false, and emits no provenance warnings at all. Withholding population-wide verdicts such as zero-success on a partial sample is right. The defects are the silent truncation and dropping invalid values that were actually observed, which are a valid lower bound."
 type: Issue
-status: open
+status: closed
 priority: 1
 tags[5]: gates,"gh:1868",health,observability,provenance
 created_at: "2026-12-15T18:21:13.077Z"
-updated_at: "2026-12-15T18:29:37.199Z"
+updated_at: "2026-12-16T17:24:39.303Z"
+closed_at: "2026-12-16T17:24:39.277Z"
+completed_at: "2026-12-16T17:24:39.277Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "A truncated provenance scan adds a provenance_scan_truncated advisory naming bytes read and the byte limit to warnings; Invalid provenance values observed in a truncated sample still produce provenance_value_domain_invalid warnings marked as a lower bound, while population-wide zero-success verdicts stay withheld; The byte cap is configurable through a documented setting or flag, including a way to request a complete scan, and the default stays bounded; A test crosses the cap with a fixture and asserts the warnings before and after, and pm health on this repository shows the truncation advisory"
@@ -15,8 +17,36 @@ risk: medium
 confidence: high
 severity: high
 environment: "pm CLI 2026.12.12 (pm-changelog pin) and this repository's build on main, Linux."
-expected_result: "A truncated provenance scan emits an explicit advisory naming bytes read and the byte limit, keeps emitting invalid-value warnings found in the sampled prefix marked as a lower bound, and a supported setting or flag can raise or remove the byte cap so CI can request a complete scan."
-actual_result: "With history above 8 MiB, pm health reports provenance_sample complete false and emits no provenance warning of any kind, exits 0, and offers no way to raise the cap from the CLI."
+resolution: "Fixed in the provenance scanner and health: truncation and incompleteness are named, lower-bound invalid values are kept, and --full is the documented way to request a complete scan. Deviation from AC3, recorded in the design comment: the CLI offers the bounded default or a complete scan (--full) rather than a numeric cap flag, because health is at its ratcheted flag maximum and --full already promises complete details; arbitrary numeric ceilings remain available through the SDK scanner (eventLimit, { byteLimit })."
+expected_result: "A truncated scan is disclosed, invalid values seen before the cap still warn as a lower bound, a complete scan can be requested, and the default stays bounded."
+actual_result: "On this repository the default run reports provenance_scan_truncated:byte_limit:8388608/8388608 and stays ok; pm health --full reads 145.6 MB / 86,945 events in about 12 s, completes, and reports provenance_value_domain_invalid:claude-code:role:single_digit:264. Unit and integration tests cross the 8 MiB cap with a fixture and assert the warnings before and after; the negative control fails 5 of 7."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-1wiugq,related,"2026-12-15T18:21:13.077Z","harness:claude-code","cli:create:dep",detected
+comments[3]{created_at,author,text}:
+  "2026-12-16T16:28:37.887Z","harness:claude-code","Implementation (branch fix/bounded-reading-disclosure): scanProvenanceResolverHealth now names every incomplete sample in warnings. A ceiling that stops the scan adds provenance_scan_truncated:byte_limit:<bytes_read>/<byte_limit> or provenance_scan_truncated:event_limit:<events_read>/<event_limit>; unreadable sources or malformed rows add provenance_scan_incomplete:unreadable_sources:<n>:malformed_events:<n>. Zero-success verdicts stay withheld on an incomplete sample; observed invalid values keep their warning with :lower_bound after the count. Both new codes are advisory (isAdvisoryHealthWarning) and carry remediation entries. The SDK takes eventLimit and options.byteLimit as a non-negative safe integer or \"unbounded\" (RangeError otherwise); pm health takes --provenance-byte-limit and --provenance-event-limit (positive integer or unbounded, invalid_argument_value exit 2 otherwise), also as MCP/SDK provenanceByteLimit/provenanceEventLimit. Defaults stay 10,000 events and 8 MiB and are exported as DEFAULT_PROVENANCE_HISTORY_EVENT_LIMIT/BYTE_LIMIT."
+  "2026-12-16T16:28:38.723Z","harness:claude-code","Evidence on this repository (built dist, 2026-12-16): default pm health --json now reports provenance_scan_truncated:byte_limit:8388608/8388608 (310 events, complete false) where it previously reported no provenance warning. With --provenance-byte-limit unbounded --provenance-event-limit unbounded the scan reads 145,582,646 bytes and 86,925 events in about 3.8 s, completes, and surfaces provenance_value_domain_invalid:claude-code:role:single_digit:264 — a legacy finding the 8 MiB prefix had hidden. I did not run pm history-repair --all --normalize-provenance: it rewrites history records across many streams, and the docs keep the finding advisory until an operator chooses to normalize. Downstream note: pm-changelog's CI health filter rejects unknown warnings, so its next pm-cli pin bump must accept provenance_scan_truncated and the :lower_bound suffix."
+  "2026-12-16T17:22:18.514Z","harness:claude-code","Design change before review: health was already at its ratcheted flag maximum (37), so two new flags (--provenance-byte-limit/--provenance-event-limit) failed the flag-lexicon budget, and a ratchet is not raised for a knob an existing flag already promises. --full is documented as running every check with complete details, yet its provenance scan was silently bounded, so pm health --full (SDK/MCP full: true) now scans with both ceilings \"unbounded\"; every other run keeps the 10,000-event / 8 MiB prefix and names any ceiling that stopped it. That is the supported way to request a complete scan, and pm-changelog's CI, which already runs --full, gets exact counts again without a workflow change. Numeric ceilings stay available to SDK callers through scanProvenanceResolverHealth(pmRoot, eventLimit, { byteLimit }). The truncation advisory's remediation is pm health --full --json; provenance_scan_incomplete carries no remediation because a full run cannot repair unreadable or malformed history (the integrity findings own that). This supersedes the flag design in the implementation comment above."
+files[7]{path,scope}:
+  docs/generated/REFUSAL_CLOSURE_CENSUS.md,project
+  sdk/public-surface.json,project
+  src/core/diagnostics/remediation.ts,project
+  src/sdk/generated/generated-error-code-catalog-part-2.ts,project
+  src/sdk/governance/health.ts,project
+  src/sdk/governance/provenance-health.ts,project
+  tests/fixtures/contracts/full.json,project
+tests[2]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/sdk/provenance-health.spec.ts tests/integration/provenance-value-health.integration.spec.ts,project,600,"harness:claude-code","2026-12-16T16:28:29.612Z",local_mutation,fix/bounded-reading-disclosure
+  node scripts/run-tests.mjs test tests/unit/commands/governance/health-command.spec.ts,project,900,"harness:claude-code","2026-12-16T17:22:19.321Z",local_mutation,fix/bounded-reading-disclosure
+docs[2]{path,scope}:
+  docs/COMMANDS.md,project
+  docs/SDK_AGENT_SESSION_CONTEXT.md,project
+close_reason: "Bounded health provenance scans now say what they could not see. A run stopped by a ceiling reports provenance_scan_truncated:<byte_limit|event_limit>:<read>/<limit> (advisory, remediation pm health --full --json); unreadable sources or malformed events report provenance_scan_incomplete; invalid values observed in an incomplete sample still warn with a :lower_bound suffix, while zero-success verdicts stay withheld. pm health --full (SDK/MCP full: true) scans the whole history with both ceilings \"unbounded\"; every other run keeps the 10,000-event / 8 MiB default."
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-gh1868
+  gate_id: provenance-health-truncation-disclosure
+  negative_control: "Restoring the previous provenance-health.ts and health.ts failed 5 of 7 tests in tests/unit/sdk/provenance-health.spec.ts and tests/integration/provenance-value-health.integration.spec.ts (the truncation advisory, lower-bound invalid values and unbounded --full scan were all missing)."
+  local_checks[4]: "linked provenance unit, integration and health-command suites passed",full fast suite 1050 files / 15618 tests passed,changed lines fully covered by targeted coverage,"pm health on this repository: default run shows provenance_scan_truncated:byte_limit:8388608/8388608; --full reads 86945 events, complete, exact invalid-value count 264"
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

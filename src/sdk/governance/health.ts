@@ -276,7 +276,7 @@ export interface RunHealthOptions {
   skipIntegrity?: boolean;
   /** Value that configures or reports skip drift for this contract. */
   skipDrift?: boolean;
-  /** Run every check, overriding skip flags and check-only fast paths; returns complete details unless `summary` or `brief` selects a compact projection. */
+  /** Run every check, overriding skip flags and check-only fast paths, and judge provenance over the complete history instead of the bounded prefix; returns complete details unless `summary` or `brief` selects a compact projection. */
   full?: boolean;
   /** Render compact per-check details; takes precedence over the complete details `full` would return. */
   brief?: boolean;
@@ -370,6 +370,8 @@ function isAdvisoryHealthWarning(
     warning.startsWith("in_progress_idle:") ||
     warning.startsWith("provenance_resolver_zero_success:") ||
     warning.startsWith("provenance_value_domain_invalid:") ||
+    warning.startsWith("provenance_scan_truncated:") ||
+    warning.startsWith("provenance_scan_incomplete:") ||
     (!requireMergeDrivers &&
       warning.startsWith("merge_driver_configuration_missing:"))
   );
@@ -2397,6 +2399,20 @@ function resolveVectorRefreshPolicy(
   };
 }
 
+/**
+ * A full run judges provenance over the complete history, as its drift check
+ * already reads every stream; other runs keep the bounded prefix and name any
+ * ceiling that stopped it (GH-1868).
+ */
+function scanHealthProvenance(
+  pmRoot: string,
+  full: boolean,
+): Promise<ProvenanceResolverHealthScan> {
+  return full
+    ? scanProvenanceResolverHealth(pmRoot, "unbounded", { byteLimit: "unbounded" })
+    : scanProvenanceResolverHealth(pmRoot);
+}
+
 type HealthCheckResult = { check: HealthCheck; warnings: string[] };
 type HealthTypeRegistry = ReturnType<typeof resolveItemTypeRegistry>;
 
@@ -3063,7 +3079,10 @@ export async function runHealth(
     open: workStatuses.open_status,
   }, resolvePmCommandScopeArgs(global));
   const staleWorkWarnings = [...staleInProgress.warnings, ...inProgressWorkHealth.warnings];
-  const provenanceResolverHealth = await scanProvenanceResolverHealth(pmRoot);
+  const provenanceResolverHealth = await scanHealthProvenance(
+    pmRoot,
+    options.full === true,
+  );
   const provenanceWarnings = provenanceResolverHealth.warnings;
   const locksCheck = await buildLocksCheck(pmRoot);
   const integrityCheck = skipPolicy.skipIntegrity && !requireMergeDrivers

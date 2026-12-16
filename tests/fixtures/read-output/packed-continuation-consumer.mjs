@@ -104,7 +104,12 @@ for (const [name, reader, options] of [
       assert.equal(page.output_budget_truncation, undefined);
       reads += 1;
       if (!page.next_cursor) {
-        assert.equal(page.has_more, true, "Explicit terminal caps still disclose withheld rows");
+        // A terminal page an output limit cut carries a cursor from the incoming one (pm-xrd38g),
+        // so a page without one is the natural end, unless the cut could not be continued.
+        if (page.has_more !== true) {
+          ids.push(...rows);
+          break;
+        }
         const tail = await reader({ ...base, outputInclude, outputLimit: "unbounded", outputBudget, ...(after ? { after } : {}) });
         const tailIds = tail.items.map((row) => row[outputInclude]);
         assert.deepEqual(tailIds.slice(0, rows.length), rows);

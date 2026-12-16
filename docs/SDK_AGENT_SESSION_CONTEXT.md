@@ -153,12 +153,25 @@ and the earliest/latest valid event timestamps inspected. Files are traversed
 by sorted name and events by append order: this is a bounded history prefix,
 not a rolling recent window. Timestamp bounds describe observed events only.
 `sample.complete=false` suppresses population-wide zero-success conclusions;
-`truncated` separately identifies byte/event limits. Missing or malformed input
+`truncated` separately identifies byte/event limits. An incomplete sample is
+never silent: a ceiling that stopped the scan adds the advisory
+`provenance_scan_truncated:byte_limit:<bytes_read>/<byte_limit>` or
+`provenance_scan_truncated:event_limit:<events_read>/<event_limit>`, and
+unreadable sources or malformed rows add
+`provenance_scan_incomplete:unreadable_sources:<n>:malformed_events:<n>`.
+Invalid values the sample did observe are still reported, with `:lower_bound`
+appended to their count, because a prefix can only undercount them
+([pm-gh1868](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1868.toon);
+tracker record excluded from npm). Missing or malformed input
 is diagnosed by the integrity checks. An empty or unavailable-only sample is
 not proof that a resolver works. These measurements describe the sampled
 history, not current probe availability or an unobserved historical success.
-The optional `eventLimit` argument must be a non-negative safe integer;
-invalid bounds throw `RangeError`, and zero requests an empty bounded sample.
+The optional `eventLimit` argument and the `byteLimit` option each take a
+non-negative safe integer or `"unbounded"`, which reads every stream
+completely; other bounds throw `RangeError`, and zero requests an empty
+bounded sample. `pm health --full` (SDK and MCP `full: true`) scans with both
+ceilings `"unbounded"`, so a CI gate can ask for a complete scan; every other
+health run keeps the 10,000-event and 8 MiB prefix.
 
 The `ProvenanceResolverHealthScan` TypeScript result adds a required `sample`
 receipt. Consumers that construct this result themselves must supply the receipt;
@@ -168,7 +181,7 @@ Older immutable history can also contain roles outside the controlled domain,
 including values recorded from presence-only harness flags before semantic role
 validation existed. `pm health` retains the privacy-safe
 `provenance_value_domain_invalid:<harness>:<dimension>:<value-shape>:<count>`
-warning and its bounded storage aggregate, but treats the finding as advisory:
+warning (`:lower_bound` follows the count on an incomplete sample) and its bounded storage aggregate, but treats the finding as advisory:
 truthful append-only history is not rewritten merely to make health green. New
 session, environment, MCP, and inferred provenance still pass through the
 controlled write-time validator, so this disposition does not permit new

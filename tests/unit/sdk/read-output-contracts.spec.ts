@@ -1148,6 +1148,130 @@ describe("read output contracts", () => {
     expect(composedSerializations).toBeLessThanOrEqual(144);
   });
 
+  it("keeps an output-limited cursor only where it continues with the first withheld row (pm-xrd38g)", () => {
+    const rows = (prefix: string, withIds: boolean, length = 3) =>
+      Array.from({ length }, (_, index) => ({
+        ...(withIds ? { id: `${prefix}-${index}` } : {}),
+        title: `${prefix} ${index}`,
+      }));
+    const producerCursor = encodeQueryCursor("scope", "row-5", 5);
+    const page = (command: string, items: unknown[], extra: Record<string, unknown> = {}) =>
+      applyReadOutputDimensions(
+        command,
+        { outputLimit: 1, ...(extra.options as object) },
+        {
+          items,
+          has_more: true,
+          ...(extra.cursor === null ? {} : { next_cursor: producerCursor }),
+          row_contract: { command, row_keys: ["items"] },
+          ...(extra.result as object),
+        },
+      ) as Record<string, unknown>;
+    const recovery = {
+      restore_with: "recovery",
+      recovery: { cli: "--output-limit 3", sdk: { outputLimit: 3 }, mcp: { outputLimit: 3 } },
+    };
+
+    // Rows with ids: the cursor is rebased onto the last kept row, and no reissue is named.
+    const rebased = page("search", rows("row", true));
+    expect(decodeQueryCursorState(String(rebased.next_cursor), "scope")).toEqual({ after_id: "row-0", after_index: 3 });
+    expect(rebased.applied_bound).toEqual({ kind: "output_limit", source: "explicit", value: 1 });
+
+    // A terminal page has no producer cursor; the incoming one positions the next.
+    const terminal = page("search", rows("row", true), {
+      cursor: null,
+      options: { after: encodeQueryCursor("scope", "row-2", 2) },
+    });
+    expect(decodeQueryCursorState(String(terminal.next_cursor), "scope")).toEqual({ after_id: "row-0", after_index: 3 });
+
+    // Id-less rows: the cursor is withheld in each command's own spelling and the reissue is named.
+    const listFields = page("list", rows("title", false));
+    expect(listFields.next_cursor).toBeNull();
+    expect(listFields.applied_bound).toMatchObject(recovery);
+    const searchFields = page("search", rows("title", false));
+    expect(searchFields).not.toHaveProperty("next_cursor");
+    expect(searchFields.applied_bound).toMatchObject(recovery);
+
+    // Two focus collections cannot share one position, so context names the reissue too.
+    const context = applyReadOutputDimensions(
+      "context",
+      { outputLimit: 1 },
+      {
+        high_level: rows("high", true, 2),
+        low_level: rows("low", true),
+        has_more: true,
+        next_cursor: producerCursor,
+        row_contract: { command: "context", row_keys: ["high_level", "low_level"] },
+      },
+    ) as Record<string, unknown>;
+    expect(context).not.toHaveProperty("next_cursor");
+    expect(context.applied_bound).toMatchObject(recovery);
+
+    // Rows withheld outside the paged collection leave the producer cursor exact, and the reissue still names them.
+    const unpagedCut = page("list", rows("row", true, 1), {
+      result: {
+        related: rows("related", true),
+        row_contract: { command: "list", row_keys: ["items", "related"], continuation_row_keys: ["items"] },
+      },
+    });
+    expect(unpagedCut.next_cursor).toBe(producerCursor);
+    expect(unpagedCut.applied_bound).toMatchObject(recovery);
+
+    // A nested path the cut removes with its owning row counts as withheld, so the cursor is withheld too.
+    const nested = page("list", [{ title: "kept" }, { title: "cut", details: { rows: rows("nested", true) } }], {
+      result: {
+        // As validate declares diagnostic rows: continued, but bounded only through their owning row.
+        row_contract: { command: "list", row_keys: ["items"], continuation_row_keys: ["items.1.details.rows"] },
+      },
+    });
+    expect(nested.next_cursor).toBeNull();
+    expect(nested.applied_bound).toMatchObject({ restore_with: "recovery" });
+
+    // A producer's own bound is not an output-limit cut.
+    const producerBound = page("list", rows("row", true, 1), {
+      result: { applied_bound: { kind: "limit", source: "explicit", value: 1 } },
+    });
+    expect(producerBound.next_cursor).toBe(producerCursor);
+    expect(producerBound.applied_bound).toEqual({ kind: "limit", source: "explicit", value: 1 });
+  });
+
+  it("replaces a producer cursor that would skip budget-withheld rows with the output cursor (pm-xrd38g)", () => {
+    const rows = (prefix: string, withIds: boolean) =>
+      Array.from({ length: 8 }, (_, index) => ({
+        ...(withIds ? { id: `${prefix}-${index}` } : {}),
+        title: `${prefix} ${index} ${"x".repeat(600)}`,
+      }));
+    const producerCursor = encodeQueryCursor("scope", "page-7", 7);
+    for (const [command, page] of [
+      // A --fields projection without ids cannot be rebased onto the last kept row.
+      ["search", { items: rows("title", false), row_contract: { command: "search", row_keys: ["items"] } }],
+      // Context focus rows split one producer order across two collections.
+      ["context", {
+        high_level: rows("high", true),
+        low_level: rows("low", true),
+        row_contract: { command: "context", row_keys: ["high_level", "low_level"] },
+      }],
+    ] as const) {
+      const compacted = applyReadOutputDimensions(
+        command,
+        { outputBudget: 650 },
+        { ...page, has_more: true, next_cursor: producerCursor },
+      );
+      if (isReadOutputBudgetExceeded(compacted)) {
+        throw new Error(`Expected compacted ${command} rows, not an omission.`);
+      }
+      const truncation = compacted.output_budget_truncation as {
+        continuation_cursor_rebased: boolean;
+        recovery: { cursor: string };
+      };
+      expect(truncation.continuation_cursor_rebased, command).toBe(false);
+      expect(compacted.continuation_kind, command).toBe("output_cursor");
+      // next_cursor mirrors the output cursor that replays the withheld rows, never the producer's.
+      expect(compacted.next_cursor, command).toBe(truncation.recovery.cursor);
+      expect(compacted.next_cursor, command).not.toBe(producerCursor);
+    }
+  });
+
   it("compacts explanatory text and rows before omitting a budgeted result", () => {
     const textCompacted = applyReadOutputDimensions(
       "stats",

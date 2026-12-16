@@ -50,6 +50,49 @@ function focusIds(result: PageResult): string[] {
   ];
 }
 
+type CutPage = PageResult & {
+  items?: Array<Record<string, unknown>>;
+  applied_bound?: { restore_with?: string; recovery?: { cli: string; sdk: { outputLimit: number } } };
+};
+
+function pageRowKeys(page: CutPage): string[] {
+  return [...(page.items ?? []), ...(page.high_level ?? []), ...(page.low_level ?? [])].map((row) =>
+    String((row as Record<string, unknown>).id ?? (row as Record<string, unknown>).title),
+  );
+}
+
+/**
+ * Page in threes with one row delivered per collection: follow next_cursor where the
+ * page has one, and otherwise reissue the same request with the output limit it names.
+ */
+function readCutPages(
+  runCli: (args: string[], options: { expectJson: boolean }) => { json?: unknown },
+  base: string[],
+): { seen: string[]; reissues: number } {
+  const seen: string[] = [];
+  let after: string | undefined;
+  let outputLimit = "1";
+  let reissues = 0;
+  for (let pages = 0; pages < 20; pages += 1) {
+    const page = runCli(
+      [...base, "--limit", "3", ...(after === undefined ? [] : ["--after", after]), "--output-limit", outputLimit, "--json"],
+      { expectJson: true },
+    ).json as CutPage;
+    const recovery = page.applied_bound?.recovery;
+    if (typeof page.next_cursor !== "string" && recovery !== undefined) {
+      expect(recovery.cli, base.join(" ")).toBe(`--output-limit ${String(recovery.sdk.outputLimit)}`);
+      outputLimit = String(recovery.sdk.outputLimit);
+      reissues += 1;
+      continue;
+    }
+    seen.push(...pageRowKeys(page));
+    outputLimit = "1";
+    if (typeof page.next_cursor !== "string") break;
+    after = page.next_cursor;
+  }
+  return { seen, reissues };
+}
+
 describe("query cursor pagination", () => {
   it("continues list, search, and context without duplicate rows", async () => {
     await withTempPmPath(async ({ runCli, tempRoot }) => {
@@ -187,17 +230,47 @@ describe("query cursor pagination", () => {
         const whole = runCli([...base, "--limit", "10", "--json"], { expectJson: true }).json as PageResult;
         expect(whole, base[0]).not.toHaveProperty("has_more");
         expect(whole, base[0]).not.toHaveProperty("next_cursor");
-        // On a resumed last page, has_more true without a cursor means an --output-limit cut rows, and the page names it.
+        // On a resumed last page, an --output-limit cut sets has_more, and the page names it.
         // Its three rows leave at least two in one collection, so a limit of one cuts on both commands.
         const first = runCli([...base, "--limit", "3", "--json"], { expectJson: true }).json as PageResult;
         const last = runCli([...base, "--limit", "3", "--after", String(first.next_cursor), "--output-limit", "1", "--json"], { expectJson: true }).json as PageResult & { applied_bound?: unknown };
-        expect(last, base[0]).not.toHaveProperty("next_cursor");
+        // search rows carry ids, so its cursor continues with the first withheld row; context's two
+        // focus collections cannot share one position, so it carries none and names the reissue (pm-xrd38g).
+        if (base[0] === "search") expect(typeof last.next_cursor, base[0]).toBe("string");
+        else expect(last, base[0]).not.toHaveProperty("next_cursor");
         expect(last.has_more, base[0]).toBe(true);
         expect(last.truncated, base[0]).toBe(true);
-        expect(last.applied_bound, base[0]).toEqual({ kind: "output_limit", source: "explicit", value: 1 });
+        expect(last.applied_bound, base[0]).toMatchObject({ kind: "output_limit", source: "explicit", value: 1 });
+        // Without a cursor the cut page names its reissue: an output limit no collection of this page exceeds.
+        expect(Object.hasOwn(last.applied_bound as object, "recovery"), base[0]).toBe(base[0] === "context");
         const uncut = runCli([...base, "--limit", "3", "--after", String(first.next_cursor), "--json"], { expectJson: true }).json as PageResult;
         expect([...(uncut.items ?? []).map((item) => item.id), ...focusIds(uncut)], base[0]).toHaveLength(3);
         expect(uncut.has_more, base[0]).toBe(false);
+      }
+    });
+  });
+
+  it("never follows a cut page's cursor past the rows the output limit withheld (pm-xrd38g)", async () => {
+    await withTempPmPath(async ({ runCli }) => {
+      createPaginationItems(runCli);
+      for (const base of [
+        ["search", "Pagination", "--fields", "title"],
+        ["list", "--status", "open", "--fields", "title"],
+        ["search", "Pagination"],
+        ["list", "--status", "open"],
+        ["context"],
+      ]) {
+        const all = pageRowKeys(runCli([...base, "--limit", "50", "--json"], { expectJson: true }).json as CutPage);
+        expect(all, base.join(" ")).toHaveLength(6);
+        const { seen, reissues } = readCutPages(runCli, base);
+        // Every row is read exactly once, whichever continuation the pages offered: in producer order
+        // for one collection, while context splits each page across its two focus collections.
+        expect(new Set(seen).size, base.join(" ")).toBe(seen.length);
+        if (base[0] === "context") expect([...seen].sort(), base.join(" ")).toEqual([...all].sort());
+        else expect(seen, base.join(" ")).toEqual(all);
+        // Rows that carry an id keep an exact cursor; an id-less or multi-collection page names the reissue.
+        const exactCursor = base[0] !== "context" && !base.includes("--fields");
+        expect(reissues === 0, base.join(" ")).toBe(exactCursor);
       }
     });
   });

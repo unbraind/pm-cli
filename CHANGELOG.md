@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A next_cursor on an output-limited page whose rows carry no id continues past the rows the limit withheld, so a loop that follows it skips them silently ([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon))
+- GH-1868: pm health drops provenance warnings silently when the history scan hits its fixed 8 MiB cap ([pm-gh1868](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1868.toon))
+
+### Security
+
+- Adopt vite 7.3.8 for GHSA-p4f5-76q4-ffq7 before it blocks the next cut ([pm-shczn1](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-shczn1.toon))
+
 ## 2026.12.15 - 2026-12-15
 
 ### Changed

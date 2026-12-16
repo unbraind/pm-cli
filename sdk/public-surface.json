@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2218,
+    "covered_symbols": 2222,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2219
+    "required_symbols": 2223
   },
   "breaking_acknowledgements": [
     {
@@ -3795,6 +3795,16 @@
       ],
       "package_version": "2026.12.14",
       "reason": "pm-j5za12: verifyPmCliGrammar gains a first public overload that takes an explicit destination census (the checked-in census plus derivePackageOwnedCommandDestinations rows). The original two-argument overload is unchanged and declared last, so existing calls, Parameters<typeof verifyPmCliGrammar> and strict apply() calls keep their types (tests/types/grammar-census-overloads.test-d.ts)."
+    },
+    {
+      "changes": [
+        "signature ./sdk:ProvenanceHealthSample",
+        "signature ./sdk:scanProvenanceResolverHealth",
+        "signature ./sdk/governance:ProvenanceHealthSample",
+        "signature ./sdk/governance:scanProvenanceResolverHealth"
+      ],
+      "package_version": "2026.12.15",
+      "reason": "GH-1868: scanProvenanceResolverHealth gains an optional third options argument ({ byteLimit }), and its eventLimit, like byteLimit, accepts \"unbounded\". ProvenanceHealthSample.event_limit and byte_limit widen from number to number | \"unbounded\"; only an unbounded scan (pm health --full, or an explicit SDK call) reports the string, and other scans still report 10000 and 8388608. Existing calls compile and behave unchanged; a reader that does arithmetic on event_limit or byte_limit must now narrow the union."
     }
   ],
   "entrypoints": {
@@ -7904,6 +7914,18 @@
           "kind": "value",
           "name": "DEFAULT_EVAL_QUERIES_RELATIVE_PATH",
           "signature": "string"
+        },
+        {
+          "classification": "supported",
+          "kind": "value",
+          "name": "DEFAULT_PROVENANCE_HISTORY_BYTE_LIMIT",
+          "signature": "8388608"
+        },
+        {
+          "classification": "supported",
+          "kind": "value",
+          "name": "DEFAULT_PROVENANCE_HISTORY_EVENT_LIMIT",
+          "signature": "10000"
         },
         {
           "classification": "supported",
@@ -18091,7 +18113,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "ProvenanceHealthSample",
-          "signature": "export interface ProvenanceHealthSample { scope: \"history_prefix\"; event_limit: number; byte_limit: number; bytes_read: number; events_read: number; truncated: boolean; unreadable_sources: number; malformed_events: number; earliest_event_at: string | null; latest_event_at: string | null; complete: boolean; }"
+          "signature": "export interface ProvenanceHealthSample { scope: \"history_prefix\"; event_limit: ProvenanceScanLimit; byte_limit: ProvenanceScanLimit; bytes_read: number; events_read: number; truncated: boolean; unreadable_sources: number; malformed_events: number; earliest_event_at: string | null; latest_event_at: string | null; complete: boolean; }"
         },
         {
           "classification": "supported",
@@ -18116,6 +18138,18 @@
           "kind": "interface",
           "name": "ProvenanceResolverHealthScan",
           "signature": "export interface ProvenanceResolverHealthScan { outcomes: ProvenanceResolverHealthOutcome[]; sample: ProvenanceHealthSample; invalid_values: ProvenanceValueHealthFinding[]; warnings: string[]; events_read: number; truncated: boolean; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ProvenanceResolverHealthScanOptions",
+          "signature": "export interface ProvenanceResolverHealthScanOptions { byteLimit?: ProvenanceScanLimit; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "ProvenanceScanLimit",
+          "signature": "export type ProvenanceScanLimit = number | \"unbounded\";"
         },
         {
           "classification": "supported",
@@ -21877,7 +21911,7 @@
           "classification": "supported",
           "kind": "function",
           "name": "scanProvenanceResolverHealth",
-          "signature": "(pmRoot: string, eventLimit?: number) => Promise<ProvenanceResolverHealthScan> | calls: (pmRoot: string, eventLimit?: number) => Promise<ProvenanceResolverHealthScan>"
+          "signature": "(pmRoot: string, eventLimit?: ProvenanceScanLimit, options?: ProvenanceResolverHealthScanOptions) => Promise<ProvenanceResolverHealthScan> | calls: (pmRoot: string, eventLimit?: ProvenanceScanLimit, options?: ProvenanceResolverHealthScanOptions) => Promise<ProvenanceResolverHealthScan>"
         },
         {
           "classification": "supported",
@@ -31770,6 +31804,18 @@
         {
           "classification": "supported",
           "kind": "value",
+          "name": "DEFAULT_PROVENANCE_HISTORY_BYTE_LIMIT",
+          "signature": "8388608"
+        },
+        {
+          "classification": "supported",
+          "kind": "value",
+          "name": "DEFAULT_PROVENANCE_HISTORY_EVENT_LIMIT",
+          "signature": "10000"
+        },
+        {
+          "classification": "supported",
+          "kind": "value",
           "name": "DEFECT_ESCAPE_CLASSES",
           "signature": "readonly [\"production_defect\", \"nightly_regression\", \"scanner_finding\", \"review_caught_late\"]"
         },
@@ -32737,7 +32783,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "ProvenanceHealthSample",
-          "signature": "export interface ProvenanceHealthSample { scope: \"history_prefix\"; event_limit: number; byte_limit: number; bytes_read: number; events_read: number; truncated: boolean; unreadable_sources: number; malformed_events: number; earliest_event_at: string | null; latest_event_at: string | null; complete: boolean; }"
+          "signature": "export interface ProvenanceHealthSample { scope: \"history_prefix\"; event_limit: ProvenanceScanLimit; byte_limit: ProvenanceScanLimit; bytes_read: number; events_read: number; truncated: boolean; unreadable_sources: number; malformed_events: number; earliest_event_at: string | null; latest_event_at: string | null; complete: boolean; }"
         },
         {
           "classification": "supported",
@@ -32762,6 +32808,18 @@
           "kind": "interface",
           "name": "ProvenanceResolverHealthScan",
           "signature": "export interface ProvenanceResolverHealthScan { outcomes: ProvenanceResolverHealthOutcome[]; sample: ProvenanceHealthSample; invalid_values: ProvenanceValueHealthFinding[]; warnings: string[]; events_read: number; truncated: boolean; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ProvenanceResolverHealthScanOptions",
+          "signature": "export interface ProvenanceResolverHealthScanOptions { byteLimit?: ProvenanceScanLimit; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "ProvenanceScanLimit",
+          "signature": "export type ProvenanceScanLimit = number | \"unbounded\";"
         },
         {
           "classification": "supported",
@@ -33025,7 +33083,7 @@
           "classification": "supported",
           "kind": "function",
           "name": "scanProvenanceResolverHealth",
-          "signature": "(pmRoot: string, eventLimit?: number) => Promise<ProvenanceResolverHealthScan> | calls: (pmRoot: string, eventLimit?: number) => Promise<ProvenanceResolverHealthScan>"
+          "signature": "(pmRoot: string, eventLimit?: ProvenanceScanLimit, options?: ProvenanceResolverHealthScanOptions) => Promise<ProvenanceResolverHealthScan> | calls: (pmRoot: string, eventLimit?: ProvenanceScanLimit, options?: ProvenanceResolverHealthScanOptions) => Promise<ProvenanceResolverHealthScan>"
         },
         {
           "classification": "supported",
@@ -42314,6 +42372,7 @@
     "project_runtime_stale_read",
     "project_schema_field_requires_declared_flag",
     "projection_options_mutually_exclusive",
+    "provenance_scan_truncated",
     "provenance_value_domain_invalid",
     "read_output_cursor_command_mismatch",
     "read_output_cursor_invalid",
@@ -42514,9 +42573,9 @@
     },
     "./sdk": {
       "checked_functions": 1384,
-      "checked_values": 414,
+      "checked_values": 416,
       "exempt_test_seams": 15,
-      "referenced_types": 1079
+      "referenced_types": 1081
     },
     "./sdk/authoring": {
       "checked_functions": 54,
@@ -42538,9 +42597,9 @@
     },
     "./sdk/governance": {
       "checked_functions": 127,
-      "checked_values": 30,
+      "checked_values": 32,
       "exempt_test_seams": 4,
-      "referenced_types": 135
+      "referenced_types": 137
     },
     "./sdk/graph": {
       "checked_functions": 76,
