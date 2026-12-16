@@ -2677,14 +2677,16 @@ function readOutputRowsWithheld(
   projected: Record<string, unknown>,
   collectionsBeforeBudget: ReadonlyMap<string, ReadOutputCollectionBeforeBudget>,
 ): boolean {
-  const retained = new Map(
-    readOutputContinuationRowCollections(projected).map((collection) => [
-      collection.path,
-      rowCount(collection.value),
-    ]),
+  // A cut slices arrays and empties records, so every captured collection is
+  // still on the page; one that were not would hold zero rows, and count as withheld.
+  const retained = new Map<string, number>(
+    [...collectionsBeforeBudget.keys()].map((path) => [path, 0]),
   );
+  for (const collection of readOutputContinuationRowCollections(projected)) {
+    retained.set(collection.path, rowCount(collection.value));
+  }
   return [...collectionsBeforeBudget].some(
-    ([path, before]) => (retained.get(path) ?? 0) < before.rows,
+    ([path, before]) => (retained.get(path) as number) < before.rows,
   );
 }
 
