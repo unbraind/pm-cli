@@ -456,6 +456,69 @@ describe("provenance resolver health", () => {
     }
   });
 
+  it("counts a stream that broke off even when the event ceiling ends the scan inside it", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "pm-provenance-broken-limit-"));
+    tempRoots.push(root);
+    await mkdir(path.join(root, "history"));
+    const prefix = "{}\n{}\n";
+    await writeFile(path.join(root, "history", "a-broken.jsonl"), `${prefix}{}\n`);
+    const open = fs.open.bind(fs);
+    const spy = vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+      const handle = await open(...args);
+      const read = handle.read.bind(handle) as (...readArgs: unknown[]) => Promise<{ bytesRead: number }>;
+      let reads = 0;
+      Object.assign(handle, {
+        read: (buffer: Buffer, offset: number, _length: number, position: number) => {
+          reads += 1;
+          return reads > 1 ? Promise.reject(new Error("EIO")) : read(buffer, offset, prefix.length, position);
+        },
+      });
+      return handle;
+    });
+    try {
+      const scan = await scanProvenanceResolverHealth(root, 1, { byteLimit: "unbounded" });
+      expect(scan.sample).toMatchObject({ bytes_read: prefix.length, unreadable_sources: 1, truncated: true });
+      expect(scan.warnings).toEqual([
+        "provenance_scan_truncated:event_limit:1/1",
+        "provenance_scan_incomplete:unreadable_sources:1:malformed_events:0",
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("reports a stream it cannot decode as unreadable and still charges its bytes", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "pm-provenance-undecodable-"));
+    tempRoots.push(root);
+    await mkdir(path.join(root, "history"));
+    const invalid = JSON.stringify({
+      agent_harness: "claude-code",
+      agent_provenance: { role: { source: "legacy", value: "7" } },
+    });
+    // Only this stream's prefix has this length: decoding it fails as one past V8's string limit would.
+    const undecodable = `${"{}\n".repeat(13)}{"pad":"${"y".repeat(40)}"}\n`;
+    await writeFile(path.join(root, "history", "a-huge.jsonl"), undecodable);
+    await writeFile(path.join(root, "history", "b-whole.jsonl"), `${invalid}\n`);
+    const toString = Buffer.prototype.toString;
+    const spy = vi.spyOn(Buffer.prototype, "toString").mockImplementation(function (this: Buffer, ...args: unknown[]) {
+      if (this.length === undecodable.length) throw new RangeError("Cannot create a string longer than 0x1fffffe8 characters");
+      return toString.apply(this, args as Parameters<typeof toString>);
+    });
+    try {
+      const scan = await scanProvenanceResolverHealth(root, "unbounded", { byteLimit: "unbounded" });
+      expect(scan.sample).toMatchObject({
+        bytes_read: undecodable.length + invalid.length + 1,
+        unreadable_sources: 1,
+        events_read: 1,
+        truncated: false,
+        complete: false,
+      });
+      expect(scan.warnings).toContain("provenance_scan_incomplete:unreadable_sources:1:malformed_events:0");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("distinguishes an exact event boundary and bounds bytes before reading", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "pm-provenance-bounds-"));
     tempRoots.push(root);

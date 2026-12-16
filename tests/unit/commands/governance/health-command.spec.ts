@@ -23,6 +23,8 @@ import {
   setActiveExtensionHooks,
 } from "../../../../src/core/extensions/index.js";
 import { writeWorkspaceJsonWithHistory } from "../../../../src/core/history/workspace-history.js";
+import { renderPmCommand } from "../../../../src/sdk/command-line.js";
+import { PmClient } from "../../../../src/sdk/runtime.js";
 import { writeVectorizationStatusLedger } from "../../../../src/core/search/cache.js";
 import {
   EXIT_CODE,
@@ -1206,7 +1208,7 @@ describe("runHealth", () => {
       );
       // The tracker was selected explicitly, so the complete scan names it: run from
       // any other directory, the command still reads this tracker.
-      const fullScan = `pm health --full --json --pm-path ${context.pmPath}`;
+      const fullScan = renderPmCommand(["health", "--full", "--json", "--pm-path", context.pmPath]);
       expect(storageCheck?.details).toMatchObject({
         remediation_map: {
           history_stream_over_compact_threshold:
@@ -1217,6 +1219,39 @@ describe("runHealth", () => {
       expect(
         health.findings.find((finding) => finding.code === "provenance_scan_truncated")?.remediation,
       ).toBe(fullScan);
+    });
+  });
+
+  it("names an explicitly selected tracker's resolved root in provenance remedies", async () => {
+    await withTempPmPath(async (context) => {
+      const invalid = JSON.stringify({
+        agent_harness: "claude-code",
+        agent_provenance: { role: { source: "legacy", value: "7" } },
+      });
+      // An invalid value, then padding past the 8 MiB default: both provenance remedies appear.
+      const padding = `${JSON.stringify({ pad: "x".repeat(1_000) })}\n`.repeat(8_600);
+      await writeFile(path.join(context.pmPath, "history", "_padding.jsonl"), `${invalid}\n${padding}`);
+      const selectedPath = process.env.PM_PATH;
+      delete process.env.PM_PATH;
+      try {
+        // A path relative to the client's cwd is named by the root it resolved to, so a copied
+        // remedy reads the diagnosed tracker from any directory.
+        const explicit = await new PmClient({ cwd: context.tempRoot, pmRoot: path.join(".agents", "pm") }).health({ skipDrift: true });
+        const remedy = (code: string) => explicit.findings.find((finding) => finding.code === code)?.remediation;
+        expect(remedy("provenance_scan_truncated")).toBe(
+          renderPmCommand(["health", "--full", "--json", "--pm-path", context.pmPath]),
+        );
+        expect(remedy("provenance_value_domain_invalid")).toBe(
+          renderPmCommand(["history-repair", "--all", "--normalize-provenance", "--pm-path", context.pmPath]),
+        );
+        // The tracker a client's cwd selects by itself stays unscoped, as all guidance relative to that cwd is.
+        const implicit = await new PmClient({ cwd: context.tempRoot }).health({ skipDrift: true });
+        expect(implicit.findings.find((finding) => finding.code === "provenance_scan_truncated")?.remediation).toBe(
+          "pm health --full --json",
+        );
+      } finally {
+        process.env.PM_PATH = selectedPath;
+      }
     });
   });
 

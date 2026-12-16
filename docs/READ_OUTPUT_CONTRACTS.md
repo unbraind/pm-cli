@@ -173,10 +173,13 @@ page carries none (`search` and `context` omit `next_cursor`, while
 `restore_with: "recovery"` and a `recovery` object whose `cli`
 (`--output-limit <n>`) and `sdk`/`mcp` `outputLimit` give an output limit no
 collection of the page exceeds. Repeat the same request, `after` included,
-with it. That happens for rows that do not carry the identity the producer's
-cursor names its last row by (a `--fields` projection that leaves the `id`
-out, or an extension handler whose cursor pages another collection; a full
-`search` hit counts its item's `id`, as does a `--fields item.id` row), for
+with it. A cursor is rebased only through the identity the request gave its
+rows (a row's `id`; a `search --full` hit's item `id`; a search
+`--fields item.id` row's literal key) and only when that identity also names
+the producer cursor's last row. So a cut to any declared collection names the
+reissue for rows without that identity (a `--fields` projection that leaves the
+`id` out, or a custom field that happens to be called `item`), for an
+extension page, for
 `context`,
 whose two focus collections share one producer order, and for the producer's
 last page, which has no cursor of its own: a position taken from the incoming
@@ -417,7 +420,11 @@ disclosure's `continuations` entries name the row path, retained/remaining/total
 counts, and an opaque cursor. `continuation_kind` distinguishes a rebased
 producer cursor, a universal output cursor, and a terminal page;
 `next_cursor` mirrors the first universal entry for ordinary one-path
-consumers. Replay the same query and budget
+consumers. Where no declared path can be replayed and the producer cursor
+would skip the withheld rows, the page carries no cursor
+(`continuation_kind: "none"`) and the budget hint names the reissue
+([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon); tracker record excluded from npm).
+Replay the same query and budget
 with `--output-cursor <cursor>` / `outputCursor`. The cursor validates the
 command, declared continuation path, total, and canonical content fingerprint
 before slicing, so same-cardinality content changes and other stale replays

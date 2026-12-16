@@ -1189,14 +1189,26 @@ describe("read output contracts", () => {
     expect(terminal).not.toHaveProperty("next_cursor");
     expect(terminal.applied_bound).toMatchObject(recovery);
 
-    // The identity is the one the producer's cursor names its last row by: a full search hit's
-    // item id, or the literal key a `--fields item.id` projection emits.
+    // The identity comes from the request that shaped the rows: a full search hit's item id, or the
+    // literal key a search `--fields item.id` projection emits.
     const hits = Array.from({ length: 3 }, (_, index) => ({ item: { id: `hit-${index}` }, score: 1 }));
-    const fullHits = page("search", hits, { cursorId: "hit-2" });
+    const fullHits = page("search", hits, { cursorId: "hit-2", options: { full: true } });
     expect(decodeQueryCursorState(String(fullHits.next_cursor), "scope")).toEqual({ after_id: "hit-0", after_index: 3 });
     const literal = Array.from({ length: 3 }, (_, index) => ({ "item.id": `lit-${index}` }));
-    const literalIds = page("search", literal, { cursorId: "lit-2" });
+    const literalIds = page("search", literal, { cursorId: "lit-2", options: { fields: "item.id" } });
     expect(decodeQueryCursorState(String(literalIds.next_cursor), "scope")).toEqual({ after_id: "lit-0", after_index: 3 });
+    // A list row's `item` is a custom field, never a hit, even when its id happens to match the cursor's
+    // row; likewise a search field projection never reads a nested `item`.
+    const coincidence = [{ title: "a", item: { id: "D" } }, { title: "b", item: { id: "A" } }, { title: "c", item: { id: "C" } }];
+    const customList = page("list", coincidence, { cursorId: "C" });
+    expect(customList.next_cursor).toBeNull();
+    expect(customList.applied_bound).toMatchObject(recovery);
+    const customSearch = page("search", coincidence, { cursorId: "C", options: { fields: "item,title" } });
+    expect(customSearch).not.toHaveProperty("next_cursor");
+    // A full search page whose rows are not hits has no hit identity to continue from.
+    const notHits = page("search", rows("row", true), { options: { full: true } });
+    expect(notHits).not.toHaveProperty("next_cursor");
+    expect(notHits.applied_bound).toMatchObject(recovery);
     // Where nothing reads the last row as the cursor's row there is no position to continue from: rows
     // that are not records, a custom `item` field, or a handler whose cursor pages another collection.
     // A retained row without that identity (none, or empty) has none either.
@@ -1247,15 +1259,29 @@ describe("read output contracts", () => {
     expect(context).not.toHaveProperty("next_cursor");
     expect(context.applied_bound).toMatchObject(recovery);
 
-    // Rows withheld outside the paged collection leave the producer cursor exact, and the reissue still names them.
+    // A cut to any collection the page declares withholds a cursor the layer cannot rebase: which
+    // collections a producer's cursor pages is not declared, so the reissue names them all.
     const unpagedCut = page("list", rows("row", true, 1), {
       result: {
         related: rows("related", true),
         row_contract: { command: "list", row_keys: ["items", "related"], continuation_row_keys: ["items"] },
       },
     });
-    expect(unpagedCut.next_cursor).toBe(producerCursor);
+    expect(unpagedCut.next_cursor).toBeNull();
     expect(unpagedCut.applied_bound).toMatchObject(recovery);
+    // Producer rows count even when the contract declares nothing for output-cursor replay.
+    const focusOnly = applyReadOutputDimensions(
+      "context",
+      { outputLimit: 1 },
+      {
+        low_level: rows("low", true),
+        has_more: true,
+        next_cursor: producerCursor,
+        row_contract: { command: "context", row_keys: ["low_level"], continuation_row_keys: [] },
+      },
+    ) as Record<string, unknown>;
+    expect(focusOnly).not.toHaveProperty("next_cursor");
+    expect(focusOnly.applied_bound).toMatchObject(recovery);
 
     // A nested path the cut removes with its owning row counts as withheld, so the cursor is withheld too.
     const nested = page("list", [{ title: "kept" }, { title: "cut", details: { rows: rows("nested", true) } }], {
@@ -1310,6 +1336,46 @@ describe("read output contracts", () => {
       expect(compacted.next_cursor, command).toBe(truncation.recovery.cursor);
       expect(compacted.next_cursor, command).not.toBe(producerCursor);
     }
+
+    // With no collection declared for replay there is no output cursor: the producer cursor that would
+    // skip the withheld rows is withheld too, and the budget reissue is the recovery.
+    for (const command of ["search", "list"] as const) {
+      const unreplayable = applyReadOutputDimensions(
+        command,
+        { outputBudget: 650 },
+        {
+          items: rows("title", false),
+          has_more: true,
+          next_cursor: producerCursor,
+          row_contract: { command, row_keys: ["items"], continuation_row_keys: [] },
+        },
+      );
+      if (isReadOutputBudgetExceeded(unreplayable)) throw new Error("Expected compacted rows.");
+      expect(unreplayable.continuation_kind, command).toBe("none");
+      if (command === "list") expect(unreplayable.next_cursor).toBeNull();
+      else expect(unreplayable).not.toHaveProperty("next_cursor");
+      expect(unreplayable.read_output.migration_hints[0], command).toMatch(/raise --output-budget$/u);
+    }
+
+    // An output limit that removes a nested collection with its owning row leaves budget compaction
+    // nothing to replay there: no output cursor is built for the missing path, and the cut's reissue stands.
+    const nested = applyReadOutputDimensions(
+      "list",
+      { outputLimit: 1, outputBudget: 650 },
+      {
+        items: [
+          { id: "kept", tags: Array.from({ length: 100 }, (_, index) => `tag-${index} ${"x".repeat(60)}`) },
+          { id: "cut", details: { rows: rows("nested", true) } },
+        ],
+        has_more: true,
+        next_cursor: encodeQueryCursor("scope", "cut", 7),
+        row_contract: { command: "list", row_keys: ["items"], continuation_row_keys: ["items.1.details.rows"] },
+      },
+    );
+    if (isReadOutputBudgetExceeded(nested)) throw new Error("Expected compacted rows.");
+    expect(nested.output_budget_truncation?.continuation_available).toBe(false);
+    expect(decodeQueryCursorState(String(nested.next_cursor), "scope")).toEqual({ after_id: "kept", after_index: 6 });
+    expect(nested.applied_bound).toMatchObject({ kind: "output_limit", value: 1 });
   });
 
   it("compacts explanatory text and rows before omitting a budgeted result", () => {

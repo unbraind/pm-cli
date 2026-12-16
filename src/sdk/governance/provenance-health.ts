@@ -285,41 +285,48 @@ async function readHistoryFile(
   let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
   let buffer = Buffer.alloc(0);
   let bytesRead = 0;
+  let size = 0;
+  let endOfFile = false;
+  let failed = false;
   try {
     handle = await fs.open(path.join(pmRoot, "history", file), "r");
-    const size = (await handle.stat()).size;
+    size = (await handle.stat()).size;
     const length = Math.min(size, Math.max(0, byteLimit));
     buffer = Buffer.alloc(length);
     // One read may return fewer bytes than asked, so read until the requested
     // length or the end of the file: only the ceiling may leave a file unread.
-    let endOfFile = false;
     while (!endOfFile && bytesRead < length) {
       const chunk = await handle.read(buffer, bytesRead, length - bytesRead, bytesRead);
       bytesRead += chunk.bytesRead;
       endOfFile = chunk.bytesRead === 0;
     }
-    const decoded = buffer.subarray(0, bytesRead).toString("utf8");
-    // A file that ends before its stat size (it shrank) was still read whole.
-    const complete = endOfFile || bytesRead >= size;
-    return {
-      content: complete ? decoded : completeHistoryLines(decoded),
-      bytesRead,
-      complete,
-      failed: false,
-    };
   } catch {
-    // Bytes already consumed count against the ceiling, and the complete lines
-    // among them are still judged; the stream itself is reported unreadable.
-    return bytesRead === 0
-      ? null
-      : {
-          content: completeHistoryLines(buffer.subarray(0, bytesRead).toString("utf8")),
-          bytesRead,
-          complete: false,
-          failed: true,
-        };
+    failed = true;
   } finally {
     await handle?.close();
+  }
+  // Bytes already consumed count against the ceiling, and the complete lines
+  // among them are still judged; a stream that broke off is reported unreadable.
+  if (failed && bytesRead === 0) return null;
+  const decoded = decodeHistoryPrefix(buffer.subarray(0, bytesRead));
+  // A prefix too large to decode is charged and reported unreadable, never retried.
+  if (decoded === null) return { content: "", bytesRead, complete: false, failed: true };
+  // A file that ends before its stat size (it shrank) was still read whole.
+  const complete = !failed && (endOfFile || bytesRead >= size);
+  return {
+    content: complete ? decoded : completeHistoryLines(decoded),
+    bytesRead,
+    complete,
+    failed,
+  };
+}
+
+/** Decode a read prefix, or null when it cannot become one string (past V8's string limit). */
+function decodeHistoryPrefix(bytes: Buffer): string | null {
+  try {
+    return bytes.toString("utf8");
+  } catch {
+    return null;
   }
 }
 
@@ -538,6 +545,8 @@ export async function scanProvenanceResolverHealth(
       continue;
     }
     bytesRead += history.bytesRead;
+    // A stream that broke off is counted before any ceiling ends the scan.
+    if (history.failed) sample.unreadable_sources += 1;
     const collected = collectHistoryContent(
       history.content,
       aggregates,
@@ -551,10 +560,7 @@ export async function scanProvenanceResolverHealth(
       stoppedBy = "event_limit";
       break;
     }
-    if (history.failed) {
-      sample.unreadable_sources += 1;
-      continue;
-    }
+    if (history.failed) continue;
     if (!history.complete) {
       stoppedBy = "byte_limit";
       break;

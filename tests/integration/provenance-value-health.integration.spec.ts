@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { renderPmCommand } from "../../src/sdk/command-line.js";
 import { runHealth } from "../../src/sdk/governance/health.js";
 import { withTempPmPath } from "../helpers/withTempPmPath.js";
 
@@ -67,7 +68,12 @@ describe("provenance value health projection", () => {
       expect(bounded.ok, bounded.warnings.join("\n")).toBe(true);
       expect(
         bounded.findings.find((finding) => finding.code === "provenance_scan_truncated"),
-      ).toMatchObject({ check: "storage", severity: "advisory", remediation: `pm health --full --json --pm-path ${pmPath}` });
+      ).toMatchObject({
+        check: "storage",
+        severity: "advisory",
+        // Rendered for the shell, so a temp directory with a space is quoted.
+        remediation: renderPmCommand(["health", "--full", "--json", "--pm-path", pmPath]),
+      });
 
       const complete = await health({ full: true });
       expect(complete.warnings).toContain("provenance_value_domain_invalid:legacy-host:role:boolean:2");

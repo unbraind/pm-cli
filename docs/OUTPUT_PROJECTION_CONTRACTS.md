@@ -363,8 +363,8 @@ last page. An `--output-limit` that cuts a page's rows also sets `has_more`,
 with `truncated` and `applied_bound` naming that limit. A cursor on such a page
 continues with the first row the limit withheld, so on every page a loop
 continues with `next_cursor` while `has_more` is true. Where no cursor can
-continue there (rows without the identity the producer's cursor names its
-last row by, `context`'s two focus collections, or
+continue there (rows without the identity their request gave them, a cut to
+a collection other than the paged rows, `context`'s two focus collections, or
 the producer's last page, whose position the incoming `after` could only
 guess), the page carries none (`search` and
 `context` omit `next_cursor`, while `list --json` reports it as null) and
