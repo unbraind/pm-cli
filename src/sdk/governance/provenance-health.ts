@@ -38,7 +38,7 @@ export interface ProvenanceValueHealthFinding {
   count: number;
 }
 
-/** A scan ceiling: a positive count, or `"unbounded"` to read every history stream completely. */
+/** A scan ceiling: a count, or `"unbounded"` to remove that ceiling (both must be, for a complete scan). */
 export type ProvenanceScanLimit = number | "unbounded";
 
 /** Optional scan ceilings beyond the positional event limit. */
@@ -275,6 +275,8 @@ interface HistoryFileRead {
   bytesRead: number;
   complete: boolean;
   failed: boolean;
+  /** The allowance, not the end of the file, stopped the read. */
+  capped: boolean;
 }
 
 async function readHistoryFile(
@@ -286,12 +288,13 @@ async function readHistoryFile(
   let buffer = Buffer.alloc(0);
   let bytesRead = 0;
   let size = 0;
+  let length = 0;
   let endOfFile = false;
   let failed = false;
   try {
     handle = await fs.open(path.join(pmRoot, "history", file), "r");
     size = (await handle.stat()).size;
-    const length = Math.min(size, Math.max(0, byteLimit));
+    length = Math.min(size, Math.max(0, byteLimit));
     buffer = Buffer.alloc(length);
     // One read may return fewer bytes than asked, so read until the requested
     // length or the end of the file: only the ceiling may leave a file unread.
@@ -308,9 +311,10 @@ async function readHistoryFile(
   // Bytes already consumed count against the ceiling, and the complete lines
   // among them are still judged; a stream that broke off is reported unreadable.
   if (failed && bytesRead === 0) return null;
+  const capped = length < size && bytesRead >= length;
   const decoded = decodeHistoryPrefix(buffer.subarray(0, bytesRead));
   // A prefix too large to decode is charged and reported unreadable, never retried.
-  if (decoded === null) return { content: "", bytesRead, complete: false, failed: true };
+  if (decoded === null) return { content: "", bytesRead, complete: false, failed: true, capped };
   // A file that ends before its stat size (it shrank) was still read whole.
   const complete = !failed && (endOfFile || bytesRead >= size);
   return {
@@ -318,6 +322,7 @@ async function readHistoryFile(
     bytesRead,
     complete,
     failed,
+    capped,
   };
 }
 
@@ -432,6 +437,17 @@ function collectHistoryContent(
 /** Which ceiling stopped a truncated scan; `undefined` when none did. */
 type ProvenanceScanStop = "byte_limit" | "event_limit" | undefined;
 
+/**
+ * Which ceiling, if any, ended the scan in one stream: the event ceiling, or
+ * the byte allowance when it ran out before the stream ended. A stream that
+ * broke off is not a ceiling unless the allowance also ran out in it.
+ */
+function historyScanStop(history: HistoryFileRead, eventCeilingReached: boolean): ProvenanceScanStop {
+  if (eventCeilingReached) return "event_limit";
+  if (history.failed && !history.capped) return undefined;
+  return history.complete ? undefined : "byte_limit";
+}
+
 /** Name the input a scan left out, so an incomplete sample is never mistaken for a clean one. */
 function buildProvenanceSampleWarnings(
   sample: ProvenanceHealthSample,
@@ -501,8 +517,9 @@ function resolveProvenanceScanLimit(
 /**
  * Scan immutable history without failing over malformed streams owned by integrity checks.
  *
- * Both ceilings default to a bounded prefix (10,000 events, 8 MiB); pass
- * `"unbounded"` for either to read every stream completely.
+ * Both ceilings default to a bounded prefix (10,000 events, 8 MiB). Each
+ * `"unbounded"` removes only its own ceiling: pass it for both to read every
+ * stream completely.
  */
 export async function scanProvenanceResolverHealth(
   pmRoot: string,
@@ -556,15 +573,8 @@ export async function scanProvenanceResolverHealth(
       sample,
     );
     eventsRead = collected.eventsRead;
-    if (collected.truncated) {
-      stoppedBy = "event_limit";
-      break;
-    }
-    if (history.failed) continue;
-    if (!history.complete) {
-      stoppedBy = "byte_limit";
-      break;
-    }
+    stoppedBy = historyScanStop(history, collected.truncated);
+    if (stoppedBy !== undefined) break;
   }
   const truncated = stoppedBy !== undefined;
   const outcomes = [...aggregates.values()].sort(

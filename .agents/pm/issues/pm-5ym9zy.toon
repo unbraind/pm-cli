@@ -1,0 +1,22 @@
+id: pm-5ym9zy
+title: "Budget compaction shortens executable command strings (remediation, suggested commands) into non-runnable text"
+description: "String compaction exempts continuation tokens (cursor, *_cursor; GH-1710) because they are input for the next call. Command strings that a reader runs as given are not exempt: a health finding's remediation, the storage check's remediation_map values, and other suggested commands are cut at 240 characters with the compaction marker. A remediation scoped to a long tracker path (the in-progress sweeps since pm-gh1677; the provenance full-scan and repair remedies since PR #1869) can be cut inside its quoted --pm-path argument, which leaves an unterminated, non-runnable command. Codex reproduced this with a 1,300-character tracker root and a 550-token health summary. The marker discloses the cut, so nothing is silent, but the remedy the page offers cannot run as written."
+type: Issue
+status: open
+priority: 3
+tags[4]: budget,health,read-output,sdk
+created_at: "2026-12-16T22:08:09.246Z"
+updated_at: "2026-12-16T22:08:14.581Z"
+author: "harness:claude-code"
+estimated_minutes: 150
+acceptance_criteria: "Budget compaction never shortens a string a contract declares as an executable command (remediation, remediation_map values, suggested commands): it is kept whole or the row carrying it is withheld with a receipt.; The exemption is declared as data beside the continuation-token rule, not as a key-name heuristic per surface.; A test drives health with a tracker root long enough to exceed the string cutoff under a small budget, and replays the remedy it returns."
+parent: pm-5t33or
+risk: low
+confidence: medium
+expected_result: Every command string a budgeted page offers runs as written.
+actual_result: A scoped remedy longer than 240 characters is compacted mid-argument and cannot run.
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1710,related,"2026-12-16T22:08:09.246Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1868,discovered_from,"2026-12-16T22:08:09.246Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1677,related,"2026-12-16T22:08:14.293Z","harness:claude-code","cli:update:dep",detected
+body: ""

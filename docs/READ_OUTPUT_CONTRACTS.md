@@ -173,22 +173,29 @@ page carries none (`search` and `context` omit `next_cursor`, while
 `restore_with: "recovery"` and a `recovery` object whose `cli`
 (`--output-limit <n>`) and `sdk`/`mcp` `outputLimit` give an output limit no
 collection of the page exceeds. Repeat the same request, `after` included,
-with it. A cursor is rebased only through the identity the request gave its
-rows (a row's `id`; a `search --full` hit's item `id`; a search
-`--fields item.id` row's literal key) and only when that identity also names
-the producer cursor's last row. So a cut to any declared collection names the
-reissue for rows without that identity (a `--fields` projection that leaves the
-`id` out, or a custom field that happens to be called `item`), for an
-extension page, for
+with it. A cursor is rebased only on a page the native handler produced,
+only when `items` is the one collection the limit cut, and only through each
+row's own `id`, which must also name the producer cursor's last row. Every
+other cut page names the reissue: rows without their own `id` (a full `search`
+hit, a `--fields` projection that leaves it out, `--fields item.id`), a cut to
+another collection beside `items`, a page from an extension or from a handler
+that replaced a native command, and
 `context`,
-whose two focus collections share one producer order, and for the producer's
+whose two focus collections share one producer order. The same holds for the producer's
 last page, which has no cursor of its own: a position taken from the incoming
 `after` would be a guess once that row is deleted, while the reissue repeats it
-and the producer places it exactly
+and the producer places it exactly. An output budget on the same read that
+withholds no rows of its own (it only shortens strings) leaves the cursor as
+the limit settled it; one that withholds rows continues them as described
+under budget compaction. A later output limit applied to a result that
+already carries a budget continuation retires that continuation, whose offsets
+count the rows the earlier pass delivered
 ([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon); tracker record excluded from npm). A typed
 SDK read that passes `outputLimit` (or `output_limit` to the projection helper)
 declares this receipt as `applied_bound` (`PmReadOutputAppliedBound`); a
-producer's own applied bound widens to include it, because a cut replaces it. A first
+producer's own applied bound widens to include it, because a cut replaces it.
+The projection helper's result admits an absent cursor whenever an output
+limit or budget may apply. A first
 `search` or `context` page that holds every row omits `has_more`, so its
 absence ends the loop. `list` reports it in JSON and in `--full` TOON; its
 other TOON projections (the default brief one, `--compact` and `--fields`) may

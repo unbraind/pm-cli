@@ -167,9 +167,9 @@ is diagnosed by the integrity checks. An empty or unavailable-only sample is
 not proof that a resolver works. These measurements describe the sampled
 history, not current probe availability or an unobserved historical success.
 The optional `eventLimit` argument and the `byteLimit` option each take a
-non-negative safe integer or `"unbounded"`, which reads every stream
-completely; other bounds throw `RangeError`, and zero requests an empty
-bounded sample. `pm health --full` (SDK and MCP `full: true`) scans with both
+non-negative safe integer or `"unbounded"`. Each `"unbounded"` removes only
+its own ceiling, so a complete direct SDK scan sets both; other bounds throw
+`RangeError`, and zero requests an empty bounded sample. `pm health --full` (SDK and MCP `full: true`) scans with both
 ceilings `"unbounded"`, so a CI gate can ask for a complete scan; every other
 health run keeps the 10,000-event and 8 MiB prefix.
 

@@ -373,8 +373,10 @@ export type PmReadOutputResult<Result> = ReadOutputEnvelope<Result | PmReadOutpu
  * Row ceiling an explicit output limit applied to a page.
  *
  * When the cut page carries no cursor that continues with the first withheld
- * row, `restore_with` is `"recovery"` and `recovery` names the reissue that
- * returns every row of the page (pm-xrd38g).
+ * row, `restore_with` is `"recovery"` and `recovery` names the reissue with an
+ * output limit no collection of the page exceeds. It lifts only this limit: an
+ * output budget on the same read still applies and discloses its own
+ * truncation (pm-xrd38g).
  */
 export interface PmReadOutputAppliedBound {
   /** The page was cut by an explicit output limit. */
@@ -385,7 +387,7 @@ export interface PmReadOutputAppliedBound {
   value: number;
   /** Present when no cursor continues the cut page; the reissue is in `recovery`. */
   restore_with?: "recovery";
-  /** The same read with an output limit that keeps every row of the page. */
+  /** The same read with an output limit no collection of the page exceeds; a budget still applies. */
   recovery?: {
     cli: string;
     sdk: { outputLimit: number };
@@ -416,6 +418,19 @@ type OutputLimitOption<Options> =
 type MayCarryOutputLimit<Options> = [OutputLimitOption<Options>] extends [never]
   ? false
   : [OutputLimitOption<Options>] extends [undefined]
+    ? false
+    : true;
+
+/** The output budget or session a caller may pass, in either spelling the helper reads. */
+type OutputBudgetOption<Options> =
+  | ("outputBudget" extends keyof Options ? Options["outputBudget"] : never)
+  | ("output_budget" extends keyof Options ? Options["output_budget"] : never)
+  | ReadOutputSessionOption<Options>;
+
+/** Whether options may carry a budget, whose compaction may also withhold a producer cursor (pm-xrd38g). */
+type MayCarryOutputBudget<Options> = [OutputBudgetOption<Options>] extends [never]
+  ? false
+  : [OutputBudgetOption<Options>] extends [undefined]
     ? false
     : true;
 
@@ -465,7 +480,9 @@ export type ReadOutputResultForSession<Result, Options> = Options extends unknow
  * as `null` and other commands omit it (pm-xrd38g). Typed client reads declare
  * their commands' own spelling already; this covers a caller's own result type.
  */
-type OutputLimitedCursor<Result, Options> = MayCarryOutputLimit<Options> extends true
+type OutputLimitedCursor<Result, Options> = true extends
+  | MayCarryOutputLimit<Options>
+  | MayCarryOutputBudget<Options>
   ? Result extends unknown
     ? "next_cursor" extends keyof Result
       ? {
@@ -2599,66 +2616,46 @@ function attachReadOutputTruncationDisclosure(
   };
 }
 
-/** Where a row may carry the identity a producer keys its cursor by. */
-type ReadOutputRowIdentity = (row: Record<string, unknown>) => unknown;
-
-/** A row's own `id`: list rows, brief search hits, and main's last-page rebase (GH-1371). */
-const readOutputOwnRowId: ReadOutputRowIdentity = (row) => row.id;
-
-/** A full search hit wraps its item: `{ item, score, matched_fields }`. */
-const readOutputFullHitId: ReadOutputRowIdentity = (row) =>
-  isRecord(row.item) ? row.item.id : undefined;
-
-/** `search --fields item.id` emits the selector as one literal key. */
-const readOutputLiteralItemId: ReadOutputRowIdentity = (row) => row["item.id"];
-
 /**
- * The identities a producer may key its cursor by, from the request that
- * shaped its rows: only a `search` that is not a field projection wraps its
- * hits, and only a search field projection names `item.id` literally. A list
- * row that carries an `item` field is a custom field, never a hit.
+ * The producer cursor a budget pass leaves: rebased onto its delivered rows
+ * where it withheld rows of its own, else as an output limit settled it.
  */
-function readOutputProducerIdentities(
-  command: PmReadOutputSurface,
-  options: Record<string, unknown>,
-): readonly ReadOutputRowIdentity[] {
-  if (command !== "search") return [readOutputOwnRowId];
-  if (options.fields !== undefined) return [readOutputOwnRowId, readOutputLiteralItemId];
-  return options.full === true ? [readOutputFullHitId] : [readOutputOwnRowId];
-}
-
-/** Read one row's identity through an accessor; a row that is not a record has none. */
-function readOutputRowIdentity(row: unknown, identity: ReadOutputRowIdentity): unknown {
-  return isRecord(row) ? identity(row) : undefined;
-}
-
-/**
- * The accessor a producer keyed its cursor by: one its request admits that
- * also reads the page's last row as the cursor's after_id, since a producer
- * cursor names that row. None (an id-less projection, a handler paging another
- * collection) leaves no position to continue from. A budget-compacted last
- * page has only the incoming cursor, whose row is not on the page, so it keeps
- * the row's own id (pm-2lx2fs owns that guess).
- */
-function producerCursorIdentity(
+function settleBudgetPassProducerCursor(
+  compacted: Record<string, unknown>,
   state: ReadOutputContinuationState,
-  afterId: string,
-  cursorContinuesExistingPage: boolean,
-): ReadOutputRowIdentity | undefined {
-  if (!cursorContinuesExistingPage) return readOutputOwnRowId;
-  const anchor = state.originalItems.at(-1);
-  return state.identities.find(
-    (candidate) => readOutputRowIdentity(anchor, candidate) === afterId,
-  );
+  rowsCompacted: boolean,
+): ProducerCursorRebase {
+  if (!rowsCompacted && outputLimitNamedReissue(compacted)) return "impossible";
+  return rebaseCompactedProducerCursor(compacted, state, state.cursorContinuesExistingPage);
 }
 
-/** Rebase from unprojected row identities so field projection cannot discard the continuation boundary. */
+/**
+ * Whether an output limit already settled this page by naming its reissue. A
+ * budget pass that withholds no rows of its own (it only shortens strings)
+ * leaves the cursor as the limit settled it; one that withholds rows owns the
+ * cursor again (GH-1371).
+ */
+function outputLimitNamedReissue(projected: Record<string, unknown>): boolean {
+  return isRecord(projected.applied_bound) && projected.applied_bound.restore_with === "recovery";
+}
+
+/**
+ * A row's own `id`, the identity a native list or search cursor is keyed by
+ * whenever its rows carry one. A rebase reads no other field: a full search
+ * hit, a `--fields item.id` row, or a custom field that happens to be called
+ * `item` may carry an id-shaped value that is not that identity, so those
+ * pages name the reissue instead (PR #1869 review round 4).
+ */
+function readOutputOwnRowId(row: unknown): unknown {
+  return isRecord(row) ? row.id : undefined;
+}
+
 function rebaseCompactedProducerCursor(
   projected: Record<string, unknown>,
   state: ReadOutputContinuationState,
   cursorContinuesExistingPage: boolean,
 ): ProducerCursorRebase {
-  if (!readOutputRowsWithheld(projected, state.rowsBefore)) return "not_needed";
+  if (readOutputCutPaths(projected, state.rowsBefore).length === 0) return "not_needed";
   // Native producers page `items`; an extension may page another collection
   // and return `items` beside it, so its cursor is never rebased from them.
   if (state.command.startsWith("extension:")) return "impossible";
@@ -2679,9 +2676,13 @@ function rebaseCompactedProducerCursor(
   }
   const sourceIndex = cursor.after_index;
   if (sourceIndex === undefined) return "impossible";
-  const identity = producerCursorIdentity(state, cursor.after_id, cursorContinuesExistingPage);
-  if (identity === undefined) return "impossible";
-  const lastId = readOutputRowIdentity(originalItems[retainedCount - 1], identity);
+  // A producer cursor names its page's last row; a row that does not read as
+  // that id is not the row the cursor was keyed by. A budget-compacted last
+  // page has only the incoming cursor, whose row is not on the page (pm-2lx2fs).
+  if (cursorContinuesExistingPage && readOutputOwnRowId(originalItems.at(-1)) !== cursor.after_id) {
+    return "impossible";
+  }
+  const lastId = readOutputOwnRowId(originalItems[retainedCount - 1]);
   if (typeof lastId !== "string" || lastId.length === 0) return "impossible";
   const afterIndex = cursorContinuesExistingPage
     ? sourceIndex - (originalItemCount - retainedCount)
@@ -2697,21 +2698,23 @@ function rebaseCompactedProducerCursor(
 }
 
 /**
- * Whether a row ceiling withheld rows from any collection the page declares,
- * as producer rows or for output-cursor replay, which a producer cursor
- * positioned after the whole producer page would skip.
+ * The declared collections a row ceiling cut, as producer rows or for
+ * output-cursor replay: a producer cursor positioned after the whole producer
+ * page would skip their withheld rows.
  */
-function readOutputRowsWithheld(
+function readOutputCutPaths(
   projected: Record<string, unknown>,
   rowsBefore: ReadonlyMap<string, number>,
-): boolean {
+): string[] {
   // A nested collection under a row the cut removed leaves the page: seeded
-  // at zero rows, it counts as withheld.
+  // at zero rows, it counts as cut.
   const retained = new Map<string, number>([...rowsBefore.keys()].map((path) => [path, 0]));
   for (const collection of readOutputDeclaredRowCollections(projected)) {
     retained.set(collection.path, rowCount(collection.value));
   }
-  return [...rowsBefore].some(([path, before]) => (retained.get(path) as number) < before);
+  return [...rowsBefore].flatMap(([path, before]) =>
+    (retained.get(path) as number) < before ? [path] : [],
+  );
 }
 
 /** Every collection a page declares: its producer rows and its replayable collections. */
@@ -2722,6 +2725,30 @@ function readOutputDeclaredRowCollections(
     ...readOutputRowCollections(result),
     ...readOutputContinuationRowCollections(result),
   ];
+}
+
+/**
+ * Retire an output-cursor continuation an earlier budget pass attached: its
+ * offsets count the rows that pass delivered, which this cut has reduced, so
+ * replaying it would skip them. The budget recovery keeps the earlier budget
+ * and defers to the reissue `applied_bound.recovery` names.
+ */
+function invalidateInheritedOutputContinuation(projected: Record<string, unknown>): void {
+  const truncation = projected.output_budget_truncation as PmReadOutputTruncationDisclosure | undefined;
+  if (truncation === undefined || truncation.continuations.length === 0) return;
+  const tokens = truncation.budget_tokens;
+  projected.continuation_kind = "none";
+  projected.output_budget_truncation = {
+    ...truncation,
+    continuation_available: false,
+    continuations: [],
+    restore_with: `Reissue with applied_bound.recovery and --output-budget ${String(tokens)}: a later output limit cut rows this continuation would have replayed.`,
+    recovery: {
+      cli: `--output-budget ${String(tokens)}`,
+      sdk: { outputBudget: tokens },
+      mcp: { outputBudget: tokens },
+    },
+  };
 }
 
 /** Commands whose page reports an absent continuation as `next_cursor: null` rather than omitting it. */
@@ -2755,10 +2782,19 @@ function settleOutputLimitedProducerCursor(
   // On a last page they would be a guess from the incoming cursor: the producer
   // starts after its row, or at its index once that row is deleted. The reissue
   // repeats that cursor and lets the producer place it, so it stays exact.
+  invalidateInheritedOutputContinuation(projected);
   // This pass cut a declared collection, so a cursor that is not rebased
-  // would skip the rows it withheld.
+  // would skip the rows it withheld. Only a native page whose single cut
+  // collection is the `items` its cursor pages can be rebased: a cut to any
+  // other collection has no cursor of its own on this path.
   if (state.cursorContinuesExistingPage) {
-    if (rebaseCompactedProducerCursor(projected, state, true) === "rebased") return;
+    if (
+      state.nativeHandler &&
+      readOutputCutPaths(projected, state.rowsBefore).every((path) => path === "items") &&
+      rebaseCompactedProducerCursor(projected, state, true) === "rebased"
+    ) {
+      return;
+    }
     withholdProducerCursor(projected, command);
   }
   // The bound's own census of the uncut page: no collection exceeds this limit.
@@ -2802,8 +2838,8 @@ interface ReadOutputContinuationState {
   command: PmReadOutputSurface;
   /** Rows in every declared collection before row ceilings, by path. */
   rowsBefore: ReadonlyMap<string, number>;
-  /** The identities the producer's request admits for its cursor. */
-  identities: readonly ReadOutputRowIdentity[];
+  /** Whether the native handler produced the page, so its cursor pages `items`. */
+  nativeHandler: boolean;
 }
 
 /** Count array entries or object-map values in one row collection. */
@@ -2869,7 +2905,7 @@ function captureReadOutputContinuationState(
         rowCount(collection.value),
       ]),
     ),
-    identities: readOutputProducerIdentities(command, options),
+    nativeHandler: !command.startsWith("extension:") && nativeHandlerRuns(command, options),
   };
 }
 
@@ -2919,10 +2955,10 @@ function compactReadOutputProjection(
     (compacted) => {
       refreshReadOutputDeliveredCounts(compacted, deliveredSource);
       refreshTailRetentionRowCounters(compacted, resolved.command, continuationState);
-      const continuationCursor = rebaseCompactedProducerCursor(
+      const continuationCursor = settleBudgetPassProducerCursor(
         compacted,
         continuationState,
-        continuationState.cursorContinuesExistingPage,
+        receipt.rows_compacted,
       );
       attachReadOutputTruncationDisclosure(
         compacted,

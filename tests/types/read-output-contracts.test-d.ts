@@ -188,6 +188,16 @@ if (!isReadOutputBudgetExceeded(snakeCutPage)) {
   const snakeBound: PmReadOutputAppliedBound | undefined = snakeCutPage.applied_bound;
   void snakeBound;
 }
+// Budget compaction with nothing to replay withholds a producer cursor too, so a budget alone admits it.
+const budgetOnlyPage = applyReadOutputDimensions(
+  "search",
+  { outputBudget: 650 },
+  { items: [{ title: "one" }, { title: "two" }], next_cursor: "opaque-producer-cursor" },
+);
+if (!isReadOutputBudgetExceeded(budgetOnlyPage)) {
+  // @ts-expect-error a budget-compacted page may carry no cursor.
+  void budgetOnlyPage.next_cursor.length;
+}
 /** A cut replaces a producer's own applied bound, so its declared type widens to the receipt. */
 declare const cappedActivity: PmReadOutputResultFor<QueryActivityResult, { outputLimit: number }>;
 if (cappedActivity.applied_bound.kind === "output_limit") {

@@ -271,9 +271,9 @@ describe("query cursor pagination", () => {
         expect(new Set(seen).size, base.join(" ")).toBe(seen.length);
         if (base[0] === "context") expect([...seen].sort(), base.join(" ")).toEqual([...all].sort());
         else expect(seen, base.join(" ")).toEqual(all);
-        // Rows that carry an id keep an exact cursor, so only the producer's last page names a reissue;
-        // an id-less or multi-collection read names one on every cut page.
-        const exactCursor = base[0] !== "context" && (!base.includes("--fields") || base.includes("item.id"));
+        // Rows that carry their own id keep an exact cursor, so only the producer's last page names a
+        // reissue; full hits, field projections and multi-collection reads name one on every cut page.
+        const exactCursor = base[0] !== "context" && !base.includes("--fields") && !base.includes("--full");
         if (exactCursor) expect(reissues, base.join(" ")).toBe(1);
         else expect(reissues, base.join(" ")).toBeGreaterThan(1);
       }

@@ -519,6 +519,29 @@ describe("provenance resolver health", () => {
     }
   });
 
+  it("keeps the byte ceiling when the prefix it stopped in cannot be decoded", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "pm-provenance-capped-undecodable-"));
+    tempRoots.push(root);
+    await mkdir(path.join(root, "history"));
+    await writeFile(path.join(root, "history", "a-long.jsonl"), "{}\n{}\n{}\n{}\n");
+    const byteLimit = 7;
+    const toString = Buffer.prototype.toString;
+    const spy = vi.spyOn(Buffer.prototype, "toString").mockImplementation(function (this: Buffer, ...args: unknown[]) {
+      if (this.length === byteLimit) throw new RangeError("Cannot create a string longer than 0x1fffffe8 characters");
+      return toString.apply(this, args as Parameters<typeof toString>);
+    });
+    try {
+      const scan = await scanProvenanceResolverHealth(root, "unbounded", { byteLimit });
+      expect(scan.sample).toMatchObject({ bytes_read: byteLimit, unreadable_sources: 1, truncated: true });
+      expect(scan.warnings).toEqual([
+        `provenance_scan_truncated:byte_limit:${byteLimit}/${byteLimit}`,
+        "provenance_scan_incomplete:unreadable_sources:1:malformed_events:0",
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("distinguishes an exact event boundary and bounds bytes before reading", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "pm-provenance-bounds-"));
     tempRoots.push(root);

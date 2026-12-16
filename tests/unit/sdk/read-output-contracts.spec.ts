@@ -1189,14 +1189,32 @@ describe("read output contracts", () => {
     expect(terminal).not.toHaveProperty("next_cursor");
     expect(terminal.applied_bound).toMatchObject(recovery);
 
-    // The identity comes from the request that shaped the rows: a full search hit's item id, or the
-    // literal key a search `--fields item.id` projection emits.
+    // Only a row's own id is read: a full search hit or a `--fields item.id` row carries an id-shaped
+    // value a handler or custom field could also produce, so those pages name the reissue.
     const hits = Array.from({ length: 3 }, (_, index) => ({ item: { id: `hit-${index}` }, score: 1 }));
-    const fullHits = page("search", hits, { cursorId: "hit-2", options: { full: true } });
-    expect(decodeQueryCursorState(String(fullHits.next_cursor), "scope")).toEqual({ after_id: "hit-0", after_index: 3 });
     const literal = Array.from({ length: 3 }, (_, index) => ({ "item.id": `lit-${index}` }));
-    const literalIds = page("search", literal, { cursorId: "lit-2", options: { fields: "item.id" } });
-    expect(decodeQueryCursorState(String(literalIds.next_cursor), "scope")).toEqual({ after_id: "lit-0", after_index: 3 });
+    for (const [nested, cursorId, options] of [[hits, "hit-2", { full: true }], [literal, "lit-2", { fields: "item.id" }]] as const) {
+      const cut = page("search", [...nested], { cursorId, options });
+      expect(cut, cursorId).not.toHaveProperty("next_cursor");
+      expect(cut.applied_bound, cursorId).toMatchObject(recovery);
+    }
+    // A handler that replaced the native command pages its own collection, so its cursor is withheld
+    // even when its rows carry ids that happen to match.
+    const replaced = page("search", rows("row", true), {
+      options: { [Symbol.for("pm.dispatchNativeHandlerRuns")]: false },
+    });
+    expect(replaced).not.toHaveProperty("next_cursor");
+    expect(replaced.applied_bound).toMatchObject(recovery);
+    // A cut to another collection beside the paged rows has no cursor of its own on this path: a cursor
+    // rebased onto the paged rows would lose the related row the limit withheld from a delivered item.
+    const besideItems = page("list", rows("row", true), {
+      result: {
+        related: rows("related", true),
+        row_contract: { command: "list", row_keys: ["items", "related"] },
+      },
+    });
+    expect(besideItems.next_cursor).toBeNull();
+    expect(besideItems.applied_bound).toMatchObject(recovery);
     // A list row's `item` is a custom field, never a hit, even when its id happens to match the cursor's
     // row; likewise a search field projection never reads a nested `item`.
     const coincidence = [{ title: "a", item: { id: "D" } }, { title: "b", item: { id: "A" } }, { title: "c", item: { id: "C" } }];
@@ -1205,10 +1223,6 @@ describe("read output contracts", () => {
     expect(customList.applied_bound).toMatchObject(recovery);
     const customSearch = page("search", coincidence, { cursorId: "C", options: { fields: "item,title" } });
     expect(customSearch).not.toHaveProperty("next_cursor");
-    // A full search page whose rows are not hits has no hit identity to continue from.
-    const notHits = page("search", rows("row", true), { options: { full: true } });
-    expect(notHits).not.toHaveProperty("next_cursor");
-    expect(notHits.applied_bound).toMatchObject(recovery);
     // Where nothing reads the last row as the cursor's row there is no position to continue from: rows
     // that are not records, a custom `item` field, or a handler whose cursor pages another collection.
     // A retained row without that identity (none, or empty) has none either.
@@ -1228,6 +1242,42 @@ describe("read output contracts", () => {
       result: { row_contract: { command: "list", row_keys: ["items"], continuation_row_keys: [] } },
     });
     expect(decodeQueryCursorState(String(undeclared.next_cursor), "scope")).toEqual({ after_id: "row-0", after_index: 3 });
+    // A budget pass on the same read keeps the limit's decision: it re-creates no cursor the limit withheld,
+    // even where it only shortens strings.
+    const limitedThenBudgeted = applyReadOutputDimensions(
+      "list",
+      { outputLimit: 1, outputBudget: 300, after: encodeQueryCursor("scope", "prev", 2) },
+      {
+        items: [0, 1, 2].map((index) => ({ id: `row-${index}`, title: `t${index} ${"x".repeat(700)}` })),
+        has_more: false,
+        next_cursor: null,
+        row_contract: { command: "list", row_keys: ["items"] },
+      },
+    ) as Record<string, unknown>;
+    expect(limitedThenBudgeted.next_cursor).toBeNull();
+    expect(limitedThenBudgeted.applied_bound).toMatchObject(recovery);
+    expect(limitedThenBudgeted.read_output).toMatchObject({ strings_compacted: true, rows_compacted: false });
+    // A later output limit retires the output-cursor continuation an earlier budget pass attached: its
+    // offsets count the rows that pass delivered, so replaying it would skip the rows this cut withheld.
+    const budgeted = applyReadOutputDimensions(
+      "search",
+      { outputBudget: 620 },
+      {
+        items: Array.from({ length: 8 }, (_, index) => ({ title: `${index}${"x".repeat(600)}` })),
+        has_more: true,
+        row_contract: { command: "search", row_keys: ["items"] },
+      },
+    ) as Record<string, unknown>;
+    expect(budgeted.continuation_kind).toBe("output_cursor");
+    const recut = applyReadOutputDimensions("search", { outputLimit: 1 }, budgeted) as Record<string, unknown>;
+    expect(recut).not.toHaveProperty("next_cursor");
+    expect(recut.continuation_kind).toBe("none");
+    expect(recut.output_budget_truncation).toMatchObject({
+      continuation_available: false,
+      continuations: [],
+      recovery: { cli: "--output-budget 620", sdk: { outputBudget: 620 }, mcp: { outputBudget: 620 } },
+    });
+    expect(recut.applied_bound).toMatchObject({ kind: "output_limit", restore_with: "recovery" });
     // A result projected again keeps the receipt it carries: this pass cut nothing.
     const lastPage = page("list", rows("row", true), { cursor: null });
     expect(lastPage.applied_bound).toMatchObject(recovery);
