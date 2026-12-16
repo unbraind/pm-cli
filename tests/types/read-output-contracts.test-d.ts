@@ -23,6 +23,7 @@ import {
   type OutputOmissionReceipt, type PmReadOutputReceipt, type PmReadOutputTruncationDisclosure,
   type PmReadOutputMetadata,
   type PmReadOutputAppliedBound,
+  type PmReadOutputResultFor,
 } from "../../src/sdk/index.js";
 import type {
   PmReadOutputOptions as CoreReadOutputOptions,
@@ -40,7 +41,7 @@ import type {
   PmReadOutputSurfaceContract,
   PmReadOutputSessionState as RuntimeReadOutputSessionState,
 } from "../../src/sdk/runtime.js";
-import type { PmReadOutputMetadata as QueryReadMetadata, ListResult as QueryListResult } from "../../src/sdk/query.js";
+import type { PmReadOutputMetadata as QueryReadMetadata, ListResult as QueryListResult, ActivityResult as QueryActivityResult } from "../../src/sdk/query.js";
 
 declare const rawQuery: QueryListResult;
 const rawOmissions: OutputOmissionReceipt | undefined = rawQuery.omission_receipt;
@@ -175,6 +176,27 @@ if (!isReadOutputBudgetExceeded(cutPage)) {
   const cutBound: PmReadOutputAppliedBound | undefined = cutPage.applied_bound;
   void [withheld, cutBound];
 }
+// The helper reads the snake_case spelling too, with the same precedence as the runtime.
+const snakeCutPage = applyReadOutputDimensions(
+  "search",
+  { output_limit: 1 },
+  { items: [{ title: "one" }, { title: "two" }], next_cursor: "opaque-producer-cursor" },
+);
+if (!isReadOutputBudgetExceeded(snakeCutPage)) {
+  // @ts-expect-error a cut page may carry no cursor, whichever spelling set the limit.
+  void snakeCutPage.next_cursor.length;
+  const snakeBound: PmReadOutputAppliedBound | undefined = snakeCutPage.applied_bound;
+  void snakeBound;
+}
+/** A cut replaces a producer's own applied bound, so its declared type widens to the receipt. */
+declare const cappedActivity: PmReadOutputResultFor<QueryActivityResult, { outputLimit: number }>;
+if (cappedActivity.applied_bound.kind === "output_limit") {
+  const reissue: number | undefined = cappedActivity.applied_bound.recovery?.sdk.outputLimit;
+  void reissue;
+}
+declare const uncappedActivity: PmReadOutputResultFor<QueryActivityResult, Record<never, never>>;
+// @ts-expect-error without an output limit the producer's own bound is the only kind.
+void (uncappedActivity.applied_bound.kind === "output_limit");
 const uncutPage = applyReadOutputDimensions(
   "search",
   { outputInclude: "title" },

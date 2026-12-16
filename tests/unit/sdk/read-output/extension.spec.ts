@@ -55,10 +55,10 @@ describe("extension producer cursors under an output limit (pm-xrd38g)", () => {
     const delivered = attachReadOutputContracts("board lanes", { outputLimit: 1 }, page()) as Record<string, unknown>;
     expect(delivered).not.toHaveProperty("next_cursor");
     expect(delivered.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 3 } } });
-    // A native list page with the same rows rebases onto its first withheld row.
-    const native = attachReadOutputContracts("list", { outputLimit: 1 }, page()) as Record<string, unknown>;
+    // A native list page whose cursor names its last row rebases onto its first withheld row.
+    const native = attachReadOutputContracts("list", { outputLimit: 1 }, { ...page(), next_cursor: encodeQueryCursor("lanes", "card-c", 9) }) as Record<string, unknown>;
     expect(typeof native.next_cursor).toBe("string");
-    expect(native.next_cursor).not.toBe(producerCursor);
+    expect(native.next_cursor).not.toBe(encodeQueryCursor("lanes", "card-c", 9));
   });
 });
 

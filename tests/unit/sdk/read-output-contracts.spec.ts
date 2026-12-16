@@ -1154,7 +1154,8 @@ describe("read output contracts", () => {
         ...(withIds ? { id: `${prefix}-${index}` } : {}),
         title: `${prefix} ${index}`,
       }));
-    const producerCursor = encodeQueryCursor("scope", "row-5", 5);
+    // A producer's cursor names its page's last row (row-2 here) at that row's index.
+    const producerCursor = encodeQueryCursor("scope", "row-2", 5);
     const page = (command: string, items: unknown[], extra: Record<string, unknown> = {}) =>
       applyReadOutputDimensions(
         command,
@@ -1162,7 +1163,9 @@ describe("read output contracts", () => {
         {
           items,
           has_more: true,
-          ...(extra.cursor === null ? {} : { next_cursor: producerCursor }),
+          ...(extra.cursor === null
+            ? {}
+            : { next_cursor: typeof extra.cursorId === "string" ? encodeQueryCursor("scope", extra.cursorId, 5) : producerCursor }),
           row_contract: { command, row_keys: ["items"] },
           ...(extra.result as object),
         },
@@ -1186,15 +1189,39 @@ describe("read output contracts", () => {
     expect(terminal).not.toHaveProperty("next_cursor");
     expect(terminal.applied_bound).toMatchObject(recovery);
 
-    // A full search hit is keyed by its item's id, as the producer's cursor is.
+    // The identity is the one the producer's cursor names its last row by: a full search hit's
+    // item id, or the literal key a `--fields item.id` projection emits.
     const hits = Array.from({ length: 3 }, (_, index) => ({ item: { id: `hit-${index}` }, score: 1 }));
-    const fullHits = page("search", hits);
+    const fullHits = page("search", hits, { cursorId: "hit-2" });
     expect(decodeQueryCursorState(String(fullHits.next_cursor), "scope")).toEqual({ after_id: "hit-0", after_index: 3 });
-    // Rows that are not records, or whose id is empty, have no identity to continue from.
-    for (const unkeyed of [["a", "b", "c"], [{ id: "" }, { id: "" }, { id: "" }]]) {
-      const cut = page("search", unkeyed);
-      expect(cut).not.toHaveProperty("next_cursor");
-      expect(cut.applied_bound).toMatchObject(recovery);
+    const literal = Array.from({ length: 3 }, (_, index) => ({ "item.id": `lit-${index}` }));
+    const literalIds = page("search", literal, { cursorId: "lit-2" });
+    expect(decodeQueryCursorState(String(literalIds.next_cursor), "scope")).toEqual({ after_id: "lit-0", after_index: 3 });
+    // Where nothing reads the last row as the cursor's row there is no position to continue from: rows
+    // that are not records, a custom `item` field, or a handler whose cursor pages another collection.
+    // A retained row without that identity (none, or empty) has none either.
+    for (const [unkeyed, cursorId] of [
+      [["a", "b", "c"], "c"],
+      [[{ title: "a", item: { id: "pm-d" } }, { title: "b" }, { title: "c" }], "pm-c"],
+      [rows("card", true), "lane-9"],
+      [[{ id: "" }, { id: "x" }, { id: "y" }], "y"],
+      [[{ title: "t" }, { id: "x" }, { id: "y" }], "y"],
+    ] as const) {
+      const cut = page("search", [...unkeyed], { cursorId });
+      expect(cut, cursorId).not.toHaveProperty("next_cursor");
+      expect(cut.applied_bound, cursorId).toMatchObject(recovery);
+    }
+    // A cut to the paged rows is caught even when no collection is declared for output-cursor replay.
+    const undeclared = page("list", rows("row", true), {
+      result: { row_contract: { command: "list", row_keys: ["items"], continuation_row_keys: [] } },
+    });
+    expect(decodeQueryCursorState(String(undeclared.next_cursor), "scope")).toEqual({ after_id: "row-0", after_index: 3 });
+    // A result projected again keeps the receipt it carries: this pass cut nothing.
+    const lastPage = page("list", rows("row", true), { cursor: null });
+    expect(lastPage.applied_bound).toMatchObject(recovery);
+    for (const outputInclude of ["id", "has_more"]) {
+      const again = applyReadOutputDimensions("list", { outputLimit: 1, outputInclude }, lastPage) as Record<string, unknown>;
+      expect(again.applied_bound, outputInclude).toEqual(lastPage.applied_bound);
     }
 
     // Id-less rows: the cursor is withheld in each command's own spelling and the reissue is named.
@@ -1435,7 +1462,8 @@ describe("read output contracts", () => {
         output_budget_truncation: { continuation_cursor_rebased: false },
       });
     }
-    const negativeRebase = compactPage(encodeQueryCursor("scope", "row-0", 0));
+    // The cursor names the page's last row, as a producer's does, at an index the cut would make negative.
+    const negativeRebase = compactPage(encodeQueryCursor("scope", "defensive-7", 0));
     expect(negativeRebase).toMatchObject({
       output_budget_truncation: { continuation_cursor_rebased: false },
     });
@@ -1480,7 +1508,7 @@ describe("read output contracts", () => {
       after_index: 9 + continuedFromInput.items.length,
     });
     const snapshotted = compactPage(
-      encodeQueryCursor("snapshot-scope", "page-7", 7, "tree-1"),
+      encodeQueryCursor("snapshot-scope", "defensive-7", 7, "tree-1"),
     );
     if (isReadOutputBudgetExceeded(snapshotted)) {
       throw new Error("Expected the snapshot cursor to be rebased.");

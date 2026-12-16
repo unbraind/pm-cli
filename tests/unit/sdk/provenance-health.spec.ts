@@ -409,6 +409,53 @@ describe("provenance resolver health", () => {
     }
   });
 
+  it("charges the bytes a failed read consumed and still judges its complete lines", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "pm-provenance-broken-"));
+    tempRoots.push(root);
+    await mkdir(path.join(root, "history"));
+    const invalid = JSON.stringify({
+      agent_harness: "claude-code",
+      agent_provenance: { role: { source: "legacy", value: "7" } },
+    });
+    // a-broken breaks off after its first line; b-whole is read only with the allowance left.
+    const brokenPrefix = `${invalid}\n`;
+    await writeFile(path.join(root, "history", "a-broken.jsonl"), `${brokenPrefix}{"partial":`);
+    await writeFile(path.join(root, "history", "b-whole.jsonl"), `${invalid}\n`);
+    const open = fs.open.bind(fs);
+    const spy = vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+      const handle = await open(...args);
+      if (!String(args[0]).endsWith("a-broken.jsonl")) return handle;
+      const read = handle.read.bind(handle) as (...readArgs: unknown[]) => Promise<{ bytesRead: number }>;
+      let reads = 0;
+      Object.assign(handle, {
+        read: (buffer: Buffer, offset: number, _length: number, position: number) => {
+          reads += 1;
+          if (reads > 1) return Promise.reject(new Error("EIO"));
+          return read(buffer, offset, brokenPrefix.length, position);
+        },
+      });
+      return handle;
+    });
+    try {
+      const byteLimit = brokenPrefix.length + 4;
+      const scan = await scanProvenanceResolverHealth(root, "unbounded", { byteLimit });
+      expect(scan.sample).toMatchObject({
+        bytes_read: byteLimit,
+        byte_limit: byteLimit,
+        truncated: true,
+        unreadable_sources: 1,
+        events_read: 1,
+      });
+      expect(scan.warnings).toEqual([
+        `provenance_scan_truncated:byte_limit:${byteLimit}/${byteLimit}`,
+        "provenance_scan_incomplete:unreadable_sources:1:malformed_events:0",
+        "provenance_value_domain_invalid:claude-code:role:single_digit:1:lower_bound",
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("distinguishes an exact event boundary and bounds bytes before reading", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "pm-provenance-bounds-"));
     tempRoots.push(root);

@@ -59,7 +59,9 @@ function pageRowKeys(page: CutPage): string[] {
   // A full search hit nests its item: { item, score, matched_fields }.
   return [...(page.items ?? []), ...(page.high_level ?? []), ...(page.low_level ?? [])].map((row) => {
     const record = row as Record<string, unknown>;
-    return String(record.id ?? (record.item as Record<string, unknown> | undefined)?.id ?? record.title);
+    return String(
+      record.id ?? (record.item as Record<string, unknown> | undefined)?.id ?? record["item.id"] ?? record.title,
+    );
   });
 }
 
@@ -257,6 +259,7 @@ describe("query cursor pagination", () => {
         ["list", "--status", "open", "--fields", "title"],
         ["search", "Pagination"],
         ["search", "Pagination", "--full"],
+        ["search", "Pagination", "--fields", "item.id"],
         ["list", "--status", "open"],
         ["context"],
       ]) {
@@ -270,7 +273,7 @@ describe("query cursor pagination", () => {
         else expect(seen, base.join(" ")).toEqual(all);
         // Rows that carry an id keep an exact cursor, so only the producer's last page names a reissue;
         // an id-less or multi-collection read names one on every cut page.
-        const exactCursor = base[0] !== "context" && !base.includes("--fields");
+        const exactCursor = base[0] !== "context" && (!base.includes("--fields") || base.includes("item.id"));
         if (exactCursor) expect(reissues, base.join(" ")).toBe(1);
         else expect(reissues, base.join(" ")).toBeGreaterThan(1);
       }

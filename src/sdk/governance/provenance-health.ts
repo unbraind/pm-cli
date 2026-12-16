@@ -263,24 +263,35 @@ async function listHistoryFiles(pmRoot: string): Promise<string[] | null> {
   }
 }
 
+/** Keep only the complete lines of a prefix: a line cut by the end of the read is never judged. */
+function completeHistoryLines(decoded: string): string {
+  const finalNewline = decoded.lastIndexOf("\n");
+  return finalNewline === -1 ? "" : decoded.slice(0, finalNewline + 1);
+}
+
+/** One history stream read up to a byte allowance; `failed` marks a read that broke off after consuming bytes. */
+interface HistoryFileRead {
+  content: string;
+  bytesRead: number;
+  complete: boolean;
+  failed: boolean;
+}
+
 async function readHistoryFile(
   pmRoot: string,
   file: string,
   byteLimit: number,
-): Promise<{
-  content: string;
-  bytesRead: number;
-  complete: boolean;
-} | null> {
+): Promise<HistoryFileRead | null> {
   let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
+  let buffer = Buffer.alloc(0);
+  let bytesRead = 0;
   try {
     handle = await fs.open(path.join(pmRoot, "history", file), "r");
     const size = (await handle.stat()).size;
     const length = Math.min(size, Math.max(0, byteLimit));
-    const buffer = Buffer.alloc(length);
+    buffer = Buffer.alloc(length);
     // One read may return fewer bytes than asked, so read until the requested
     // length or the end of the file: only the ceiling may leave a file unread.
-    let bytesRead = 0;
     let endOfFile = false;
     while (!endOfFile && bytesRead < length) {
       const chunk = await handle.read(buffer, bytesRead, length - bytesRead, bytesRead);
@@ -290,18 +301,23 @@ async function readHistoryFile(
     const decoded = buffer.subarray(0, bytesRead).toString("utf8");
     // A file that ends before its stat size (it shrank) was still read whole.
     const complete = endOfFile || bytesRead >= size;
-    const finalNewline = decoded.lastIndexOf("\n");
-    let content = decoded;
-    if (!complete) {
-      content = finalNewline === -1 ? "" : decoded.slice(0, finalNewline + 1);
-    }
     return {
-      content,
+      content: complete ? decoded : completeHistoryLines(decoded),
       bytesRead,
       complete,
+      failed: false,
     };
   } catch {
-    return null;
+    // Bytes already consumed count against the ceiling, and the complete lines
+    // among them are still judged; the stream itself is reported unreadable.
+    return bytesRead === 0
+      ? null
+      : {
+          content: completeHistoryLines(buffer.subarray(0, bytesRead).toString("utf8")),
+          bytesRead,
+          complete: false,
+          failed: true,
+        };
   } finally {
     await handle?.close();
   }
@@ -534,6 +550,10 @@ export async function scanProvenanceResolverHealth(
     if (collected.truncated) {
       stoppedBy = "event_limit";
       break;
+    }
+    if (history.failed) {
+      sample.unreadable_sources += 1;
+      continue;
     }
     if (!history.complete) {
       stoppedBy = "byte_limit";
