@@ -1,7 +1,7 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import fs, { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   listInvalidProvenanceHistoryStreamIds,
   scanProvenanceResolverHealth,
@@ -370,6 +370,43 @@ describe("provenance resolver health", () => {
         byteLimit: "all" as unknown as number,
       }),
     ).rejects.toThrow(/non-negative safe integer or "unbounded"/u);
+    // Only an omitted byte limit takes the default; null is refused like any other invalid limit.
+    await expect(
+      scanProvenanceResolverHealth(root, 10, { byteLimit: null as unknown as number }),
+    ).rejects.toThrow(RangeError);
+  });
+
+  it("reads a stream whole when reads come back short or the file ends before its stat size", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "pm-provenance-short-"));
+    tempRoots.push(root);
+    await mkdir(path.join(root, "history"));
+    const invalid = JSON.stringify({
+      agent_harness: "claude-code",
+      agent_provenance: { role: { source: "legacy", value: "7" } },
+    });
+    await writeFile(path.join(root, "history", "pm-short.jsonl"), `{}\n${invalid}\n{}\n`);
+    const open = fs.open.bind(fs);
+    const spy = vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+      const handle = await open(...args);
+      const read = handle.read.bind(handle) as (...readArgs: unknown[]) => Promise<{ bytesRead: number }>;
+      const stat = handle.stat.bind(handle);
+      // At most three bytes per read, and a stat size past the real end of the file.
+      Object.assign(handle, {
+        read: (buffer: Buffer, offset: number, length: number, position: number) =>
+          read(buffer, offset, Math.min(length, 3), position),
+        stat: async () => ({ ...(await stat()), size: (await stat()).size + 64 }),
+      });
+      return handle;
+    });
+    try {
+      for (const options of [{ byteLimit: "unbounded" as const }, {}]) {
+        const scan = await scanProvenanceResolverHealth(root, "unbounded", options);
+        expect(scan.sample).toMatchObject({ events_read: 3, truncated: false, complete: true });
+        expect(scan.warnings).toEqual(["provenance_value_domain_invalid:claude-code:role:single_digit:1"]);
+      }
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("distinguishes an exact event boundary and bounds bytes before reading", async () => {

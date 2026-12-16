@@ -174,9 +174,15 @@ page carries none (`search` and `context` omit `next_cursor`, while
 (`--output-limit <n>`) and `sdk`/`mcp` `outputLimit` give an output limit no
 collection of the page exceeds. Repeat the same request, `after` included,
 with it. That happens for rows without an `id` (a `--fields` projection that
-leaves it out), for `context`, whose two focus collections share one producer
-order, and for a first page that already held every matching row
-([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon); tracker record excluded from npm). A first
+leaves it out; a full `search` hit counts its item's `id`), for `context`,
+whose two focus collections share one producer order, and for the producer's
+last page, which has no cursor of its own: a position taken from the incoming
+`after` would be a guess once that row is deleted, while the reissue repeats it
+and the producer places it exactly
+([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon); tracker record excluded from npm). A typed
+SDK read that passes `outputLimit` declares this receipt as `applied_bound`
+(`PmReadOutputAppliedBound`) unless its producer types an applied bound of its
+own. A first
 `search` or `context` page that holds every row omits `has_more`, so its
 absence ends the loop. `list` reports it in JSON and in `--full` TOON; its
 other TOON projections (the default brief one, `--compact` and `--fields`) may

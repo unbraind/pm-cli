@@ -278,9 +278,18 @@ async function readHistoryFile(
     const size = (await handle.stat()).size;
     const length = Math.min(size, Math.max(0, byteLimit));
     const buffer = Buffer.alloc(length);
-    const { bytesRead } = await handle.read(buffer, 0, length, 0);
+    // One read may return fewer bytes than asked, so read until the requested
+    // length or the end of the file: only the ceiling may leave a file unread.
+    let bytesRead = 0;
+    let endOfFile = false;
+    while (!endOfFile && bytesRead < length) {
+      const chunk = await handle.read(buffer, bytesRead, length - bytesRead, bytesRead);
+      bytesRead += chunk.bytesRead;
+      endOfFile = chunk.bytesRead === 0;
+    }
     const decoded = buffer.subarray(0, bytesRead).toString("utf8");
-    const complete = bytesRead >= size;
+    // A file that ends before its stat size (it shrank) was still read whole.
+    const complete = endOfFile || bytesRead >= size;
     const finalNewline = decoded.lastIndexOf("\n");
     let content = decoded;
     if (!complete) {
@@ -478,7 +487,9 @@ export async function scanProvenanceResolverHealth(
   options: ProvenanceResolverHealthScanOptions = {},
 ): Promise<ProvenanceResolverHealthScan> {
   const maxEvents = resolveProvenanceScanLimit(eventLimit, "event");
-  const byteLimit = options.byteLimit ?? DEFAULT_PROVENANCE_HISTORY_BYTE_LIMIT;
+  // Only an omitted limit takes the default: null is refused like any other invalid limit.
+  const byteLimit =
+    options.byteLimit === undefined ? DEFAULT_PROVENANCE_HISTORY_BYTE_LIMIT : options.byteLimit;
   const maxBytes = resolveProvenanceScanLimit(byteLimit, "byte");
   const sample: ProvenanceHealthSample = {
     scope: "history_prefix",

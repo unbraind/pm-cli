@@ -44,6 +44,24 @@ describe("extension --after operands (GH-1798)", () => {
   });
 });
 
+describe("extension producer cursors under an output limit (pm-xrd38g)", () => {
+  it("never rebases an extension's cursor from its items, which it may not page", async () => {
+    const activation = await activateSyntheticExtensions([{ name: "board", capabilities: ["commands"], activate(api) {
+      api.registerCommand({ name: "board lanes", read_output: { row_keys: ["items"] }, run: () => ({}) });
+    } }]);
+    setActiveExtensionRegistrations(activation.registrations);
+    const producerCursor = encodeQueryCursor("lanes", "lane-9", 9);
+    const page = () => ({ items: [{ id: "card-a" }, { id: "card-b" }, { id: "card-c" }], has_more: true, next_cursor: producerCursor });
+    const delivered = attachReadOutputContracts("board lanes", { outputLimit: 1 }, page()) as Record<string, unknown>;
+    expect(delivered).not.toHaveProperty("next_cursor");
+    expect(delivered.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 3 } } });
+    // A native list page with the same rows rebases onto its first withheld row.
+    const native = attachReadOutputContracts("list", { outputLimit: 1 }, page()) as Record<string, unknown>;
+    expect(typeof native.next_cursor).toBe("string");
+    expect(native.next_cursor).not.toBe(producerCursor);
+  });
+});
+
 describe("extension commands under a native root", () => {
   it("finalizes a declared extension read by its admitted surface, never as the native mutation it shadows", async () => {
     const activation = await activateSyntheticExtensions([{ name: "digest", capabilities: ["commands"], activate(api) {

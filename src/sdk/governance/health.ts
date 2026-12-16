@@ -2866,6 +2866,9 @@ function buildHealthFindings(params: {
   return findings;
 }
 
+/** Storage finding whose remedy becomes the bulk sweep when several streams exceed the compaction threshold. */
+const HISTORY_COMPACTION_REMEDIATION_CODE = "history_stream_over_compact_threshold";
+
 function rewriteBulkHealthRemediation(params: {
   check: HealthCheck;
   remediationMap: Record<string, string>;
@@ -2875,10 +2878,12 @@ function rewriteBulkHealthRemediation(params: {
   if (params.check.name === "history_drift" && params.historyDriftedCount > 1) {
     rewriteBulkHistoryDriftRemediation(params.remediationMap);
   }
+  // Only the compaction finding is swept in bulk: the other storage findings
+  // (provenance scans, missing directories) keep their own remedies. Every
+  // over-threshold stream emits that finding, so the code is always present.
   if (params.check.name === "storage" && params.overThresholdCount > 1) {
-    for (const code of Object.keys(params.remediationMap)) {
-      params.remediationMap[code] = "pm history-compact --all-streams";
-    }
+    params.remediationMap[HISTORY_COMPACTION_REMEDIATION_CODE] =
+      "pm history-compact --all-streams";
   }
 }
 

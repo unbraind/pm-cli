@@ -292,6 +292,7 @@ export type {
 } from "./workspace-contracts.js";
 
 export type {
+  PmReadOutputAppliedBound,
   PmReadOutputBudgetExceeded, PmReadOutputMetadata,
   PmReadOutputOptions,
   PmReadOutputProducerContinuation,

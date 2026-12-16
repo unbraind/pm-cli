@@ -1177,12 +1177,25 @@ describe("read output contracts", () => {
     expect(decodeQueryCursorState(String(rebased.next_cursor), "scope")).toEqual({ after_id: "row-0", after_index: 3 });
     expect(rebased.applied_bound).toEqual({ kind: "output_limit", source: "explicit", value: 1 });
 
-    // A terminal page has no producer cursor; the incoming one positions the next.
+    // A last page has no producer cursor of its own: a position taken from the incoming one would be a
+    // guess (the producer starts at its index once its row is deleted), so the page names the reissue.
     const terminal = page("search", rows("row", true), {
       cursor: null,
       options: { after: encodeQueryCursor("scope", "row-2", 2) },
     });
-    expect(decodeQueryCursorState(String(terminal.next_cursor), "scope")).toEqual({ after_id: "row-0", after_index: 3 });
+    expect(terminal).not.toHaveProperty("next_cursor");
+    expect(terminal.applied_bound).toMatchObject(recovery);
+
+    // A full search hit is keyed by its item's id, as the producer's cursor is.
+    const hits = Array.from({ length: 3 }, (_, index) => ({ item: { id: `hit-${index}` }, score: 1 }));
+    const fullHits = page("search", hits);
+    expect(decodeQueryCursorState(String(fullHits.next_cursor), "scope")).toEqual({ after_id: "hit-0", after_index: 3 });
+    // Rows that are not records, or whose id is empty, have no identity to continue from.
+    for (const unkeyed of [["a", "b", "c"], [{ id: "" }, { id: "" }, { id: "" }]]) {
+      const cut = page("search", unkeyed);
+      expect(cut).not.toHaveProperty("next_cursor");
+      expect(cut.applied_bound).toMatchObject(recovery);
+    }
 
     // Id-less rows: the cursor is withheld in each command's own spelling and the reissue is named.
     const listFields = page("list", rows("title", false));

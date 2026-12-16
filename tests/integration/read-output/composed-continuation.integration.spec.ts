@@ -122,12 +122,7 @@ async function verifyAmountOnlyContinuation(run: RunRead, base: string[], output
     expect(page.read_output).toMatchObject({ within_budget: true, rows_compacted: false });
     expect(page.output_budget_truncation).toBeUndefined();
     if (!page.next_cursor) {
-      // A terminal page an output limit cut carries a cursor from the incoming one (pm-xrd38g),
-      // so a page without one is the natural end, unless the cut could not be continued.
-      if (page.has_more !== true) {
-        delivered.push(...rows);
-        break;
-      }
+      expect(page.has_more).toBe(true);
       const tail = await run([...projectedBase, "--output-limit", "unbounded", "--output-budget", outputBudget, ...(after ? ["--after", after] : [])]);
       expect(tail.code, tail.stderr).toBe(0);
       const tailValues = (tail.json as ReadPage).items!.map((row) => row[outputInclude]!);

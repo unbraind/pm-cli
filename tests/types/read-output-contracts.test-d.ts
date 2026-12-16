@@ -22,6 +22,7 @@ import {
   type PackageCommandResult,
   type OutputOmissionReceipt, type PmReadOutputReceipt, type PmReadOutputTruncationDisclosure,
   type PmReadOutputMetadata,
+  type PmReadOutputAppliedBound,
 } from "../../src/sdk/index.js";
 import type {
   PmReadOutputOptions as CoreReadOutputOptions,
@@ -146,6 +147,43 @@ const budgetedManageRead: Promise<PmReadOutputResult<PackageCommandResult>> = cl
 });
 const standaloneManageRead: Promise<PmReadOutputResult<PackageCommandResult>> = packageManage(undefined, { outputBudget: 400 });
 void [ordinaryManageRead, budgetedManageRead, standaloneManageRead];
+
+/** pm-xrd38g: an amount-only read exposes the reissue when no cursor continues the cut page. */
+async function followOutputLimitRecovery(): Promise<void> {
+  const page = await client.search("anchor", { fields: "title", outputLimit: 1 });
+  const bound: PmReadOutputAppliedBound | undefined = page.applied_bound;
+  if (page.next_cursor === undefined && bound?.restore_with === "recovery") {
+    const reissueLimit: number | undefined = bound.recovery?.sdk.outputLimit;
+    await client.search("anchor", { fields: "title", outputLimit: reissueLimit });
+  }
+  const unlimited = await client.search("anchor");
+  // @ts-expect-error an unlimited read declares no output-limit receipt.
+  void unlimited.applied_bound;
+}
+void followOutputLimitRecovery;
+
+/** pm-xrd38g: the projection helper admits the cursor an output limit withholds. */
+const cutPage = applyReadOutputDimensions(
+  "search",
+  { outputLimit: 1 },
+  { items: [{ title: "one" }, { title: "two" }], next_cursor: "opaque-producer-cursor" },
+);
+if (!isReadOutputBudgetExceeded(cutPage)) {
+  const withheld: string | null | undefined = cutPage.next_cursor;
+  // @ts-expect-error a cut page may carry no cursor.
+  void cutPage.next_cursor.length;
+  const cutBound: PmReadOutputAppliedBound | undefined = cutPage.applied_bound;
+  void [withheld, cutBound];
+}
+const uncutPage = applyReadOutputDimensions(
+  "search",
+  { outputInclude: "title" },
+  { items: [{ title: "one" }], next_cursor: "opaque-producer-cursor" },
+);
+if (!isReadOutputBudgetExceeded(uncutPage)) {
+  const kept: string = uncutPage.next_cursor;
+  void kept;
+}
 void ordinaryClientRead;
 void budgetedClientRead;
 void sessionClientRead;

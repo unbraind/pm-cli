@@ -1177,6 +1177,46 @@ describe("runHealth", () => {
     });
   });
 
+  it("sweeps only the compaction finding in bulk, so a truncated provenance scan keeps its read-only remedy", async () => {
+    await withTempPmPath(async (context) => {
+      const first = createSeedItem(context);
+      const second = createSeedItem(context);
+      for (const itemId of [first, second]) {
+        for (let index = 0; index < 5; index += 1) {
+          expect(
+            context.runCli(["update", itemId, "--priority", String(index % 5)])
+              .code,
+          ).toBe(0);
+        }
+      }
+      const settings = await readSettings(context.pmPath);
+      settings.history.compact_policy = {
+        enabled: true,
+        max_entries: 3,
+        trigger: "auto",
+      };
+      await writeSettings(context.pmPath, settings, "test:compact-policy");
+      // Push the provenance scan past its 8 MiB default with lines that carry no stream entries.
+      const padding = `${JSON.stringify({ pad: "x".repeat(1_000) })}\n`.repeat(8_600);
+      await writeFile(path.join(context.pmPath, "history", "_padding.jsonl"), padding);
+
+      const health = await runHealth({ path: context.pmPath }, { skipDrift: true, skipVectors: true });
+      const storageCheck = health.checks.find(
+        (check) => check.name === "storage",
+      );
+      expect(storageCheck?.details).toMatchObject({
+        remediation_map: {
+          history_stream_over_compact_threshold:
+            "pm history-compact --all-streams",
+          provenance_scan_truncated: "pm health --full --json",
+        },
+      });
+      expect(
+        health.findings.find((finding) => finding.code === "provenance_scan_truncated")?.remediation,
+      ).toBe("pm health --full --json");
+    });
+  });
+
   it("warns when telemetry queue entries approach retry exhaustion", async () => {
     await withTempPmPath(async (context) => {
       const globalRoot = context.env.PM_GLOBAL_PATH as string;

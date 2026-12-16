@@ -6,7 +6,7 @@ status: closed
 priority: 0
 tags[4]: "area:release",dependencies,security,supply-chain
 created_at: "2026-12-16T17:33:12.574Z"
-updated_at: "2026-12-16T18:01:46.256Z"
+updated_at: "2026-12-16T18:14:11.094Z"
 closed_at: "2026-12-16T18:01:46.235Z"
 completed_at: "2026-12-16T18:01:46.235Z"
 author: "harness:claude-code"
@@ -18,10 +18,13 @@ confidence: high
 resolution: "Fixed by the override floor. vite 7.3.8 was published 2026-11-09, outside the seven-day cooldown, so no cooldown exclusion was added. vite stays development-only and is not in the published package."
 expected_result: "The dependency advisory gate passes with vite locked at 7.3.8 or later, and the test and static gates that load vite still pass."
 actual_result: "pnpm why vite lists only 7.3.8; node scripts/release/dependency-advisories/gate.mjs passes on the updated lockfile (it failed on 7.3.7); the full fast suite on vite 7.3.8 passed 1,050 files / 15,619 tests, and quality:static ran clean to the end, including the mutation score."
-dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-5sgx37,related,"2026-12-16T17:33:12.574Z","harness:claude-code","cli:create:dep",detected
   pm-6ixn,implements,"2026-12-16T17:33:12.574Z","harness:claude-code","cli:create:dep",detected
   pm-tejw3p,related,"2026-12-16T17:33:12.574Z","harness:claude-code","cli:create:dep",detected
+  pm-ifrtau,related,"2026-12-16T18:14:10.744Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-16T18:14:09.948Z","harness:claude-code","Greptile (PR #1869) noted that this explicit_waiver makes the defect-evidence gate fail on 2027-03-16 even if vite stays patched. pm-ifrtau owns the fix: it adds the held-gate disposition this record needs and now re-records pm-shczn1 under it before the expiry, alongside pm-tejw3p (expiry 2027-03-05, so pm-ifrtau must land first anyway)."
 files[2]{path,scope}:
   pnpm-lock.yaml,project
   pnpm-workspace.yaml,project

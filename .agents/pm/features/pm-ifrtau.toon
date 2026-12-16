@@ -6,19 +6,20 @@ status: open
 priority: 2
 tags[4]: "area:release",defect-evidence,governance,sdk
 created_at: "2026-12-05T02:15:15.065Z"
-updated_at: "2026-12-05T02:17:08.836Z"
+updated_at: "2026-12-16T18:14:09.199Z"
 author: "harness:claude-code"
 estimated_minutes: 180
-acceptance_criteria: "DEFECT_GATE_EVIDENCE_DISPOSITIONS gains the held-gate disposition; the evidence validator accepts it only with gate_id, negative_control, local_checks, hosted_checks and owner, and only for the escape classes whose detector is an existing check (a spec proves a production_defect item carrying it is a finding); evidence_disposition_counts reports it separately from gate_added and gate_strengthened; docs/DEFECT_RECURRENCE.md lists it with its required fields; pm-tejw3p and pm-64yye3 are re-recorded under it, which removes the pm-tejw3p waiver before its 2027-03-05 expiry; pnpm quality:defect-evidence passes with 0 findings"
+acceptance_criteria: "DEFECT_GATE_EVIDENCE_DISPOSITIONS gains the held-gate disposition; the evidence validator accepts it only with gate_id, negative_control, local_checks, hosted_checks and owner, and only for the escape classes whose detector is an existing check (a spec proves a production_defect item carrying it is a finding); evidence_disposition_counts reports it separately from gate_added and gate_strengthened; docs/DEFECT_RECURRENCE.md lists it with its required fields; pm-tejw3p and pm-64yye3 are re-recorded under it, which removes the pm-tejw3p waiver before its 2027-03-05 expiry; pnpm quality:defect-evidence passes with 0 findings; pm-shczn1 (vite GHSA-p4f5-76q4-ffq7, the same held-gate shape) is re-recorded under it too, which removes its waiver before its 2027-03-16 expiry"
 why_now: pm-tejw3p carries a waiver that expires on 2027-03-05 and every further dependency-only fix repeats the choice
 parent: pm-u9d0
 risk: low
 confidence: medium
 expected_result: "A defect that an existing gate caught unchanged is recorded with a held-gate disposition that names the gate, the commit where it refused and its checks; it never expires, and the disposition counts keep gate improvements separate from gates that held"
-dependencies[5]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[6]{id,kind,created_at,author,source_kind,author_source}:
   pm-1qkivy,related,"2026-12-05T02:15:15.065Z","harness:claude-code","cli:create:dep",detected
   pm-64yye3,related,"2026-12-05T02:15:15.065Z","harness:claude-code","cli:create:dep",detected
   pm-rtn5h6,related,"2026-12-05T02:15:15.065Z","harness:claude-code","cli:create:dep",detected
   pm-tejw3p,discovered_from,"2026-12-05T02:15:15.065Z","harness:claude-code","cli:create:dep",detected
   pm-xcndcu,related,"2026-12-05T02:15:15.065Z","harness:claude-code","cli:create:dep",detected
+  pm-shczn1,related,"2026-12-16T18:14:08.975Z","harness:claude-code","cli:update:dep",detected
 body: ""
