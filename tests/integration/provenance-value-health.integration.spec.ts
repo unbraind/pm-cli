@@ -62,11 +62,12 @@ describe("provenance value health projection", () => {
           "provenance_value_domain_invalid:legacy-host:role:boolean:1:lower_bound",
         ]),
       );
-      // Both advisories leave the verdict alone, and the truncation names the full run as its remedy.
+      // Both advisories leave the verdict alone, and the truncation names the full run of the
+      // tracker it read as its remedy.
       expect(bounded.ok, bounded.warnings.join("\n")).toBe(true);
       expect(
         bounded.findings.find((finding) => finding.code === "provenance_scan_truncated"),
-      ).toMatchObject({ check: "storage", severity: "advisory", remediation: "pm health --full --json" });
+      ).toMatchObject({ check: "storage", severity: "advisory", remediation: `pm health --full --json --pm-path ${pmPath}` });
 
       const complete = await health({ full: true });
       expect(complete.warnings).toContain("provenance_value_domain_invalid:legacy-host:role:boolean:2");

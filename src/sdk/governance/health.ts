@@ -125,7 +125,7 @@ import {
   buildInProgressWorkHealthSummary,
   type InProgressWorkHealthDetails,
 } from "./in-progress-work-health.js";
-import { resolvePmCommandScopeArgs } from "../command-line.js";
+import { renderPmCommand, resolvePmCommandScopeArgs } from "../command-line.js";
 import { scanTrackedRuntimeCache } from "./tracked-runtime-cache.js";
 import {
   buildMergeReceiptEvidenceWarnings,
@@ -3079,10 +3079,11 @@ export async function runHealth(
     threshold_hours: settings.mutation_guard.stale_in_progress_hours,
   });
   const staleInProgress = buildStaleInProgressHealthSummary(inProgressWork.stale);
+  const commandScopeArgs = resolvePmCommandScopeArgs(global);
   const inProgressWorkHealth = buildInProgressWorkHealthSummary(inProgressWork, {
     in_progress: workStatuses.in_progress_status,
     open: workStatuses.open_status,
-  }, resolvePmCommandScopeArgs(global));
+  }, commandScopeArgs);
   const staleWorkWarnings = [...staleInProgress.warnings, ...inProgressWorkHealth.warnings];
   const provenanceResolverHealth = await scanHealthProvenance(
     pmRoot,
@@ -3203,7 +3204,12 @@ export async function runHealth(
     remediationSources,
     historyDriftedCount: extractHistoryDriftedCount(historyDriftCheck),
     overThresholdCount: historySummary.over_threshold.length,
-    storageRemediation: inProgressWorkHealth.remediation,
+    storageRemediation: {
+      ...inProgressWorkHealth.remediation,
+      // The complete scan reads the tracker this diagnosis read, even when the
+      // caller selected it explicitly rather than through the working directory.
+      provenance_scan_truncated: renderPmCommand(["health", "--full", "--json", ...commandScopeArgs]),
+    },
   });
   // Telemetry is an opt-out, non-critical observability feature. Its operational
   // state (queue backlog, unreachable endpoint, corrupt local state) is advisory:

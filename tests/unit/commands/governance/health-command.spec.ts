@@ -1204,16 +1204,19 @@ describe("runHealth", () => {
       const storageCheck = health.checks.find(
         (check) => check.name === "storage",
       );
+      // The tracker was selected explicitly, so the complete scan names it: run from
+      // any other directory, the command still reads this tracker.
+      const fullScan = `pm health --full --json --pm-path ${context.pmPath}`;
       expect(storageCheck?.details).toMatchObject({
         remediation_map: {
           history_stream_over_compact_threshold:
             "pm history-compact --all-streams",
-          provenance_scan_truncated: "pm health --full --json",
+          provenance_scan_truncated: fullScan,
         },
       });
       expect(
         health.findings.find((finding) => finding.code === "provenance_scan_truncated")?.remediation,
-      ).toBe("pm health --full --json");
+      ).toBe(fullScan);
     });
   });
 
