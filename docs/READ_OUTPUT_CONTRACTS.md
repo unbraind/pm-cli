@@ -271,9 +271,12 @@ them; an output cursor over those nested rows themselves (`items.0.rows`)
 still continues them. A page an output cursor served offers no
 continuation for a collection that contains or lies inside the one that cursor
 sliced, since its rows there are not the rows a replay holds. Unless that
-cursor sliced `items` itself, such a page keeps no producer cursor either: its
-`items` are the producer's rows cut again from the first, so a cursor after
-them would repeat rows an earlier page delivered. Wherever a budget
+cursor sliced `items` itself, such a page that withholds rows keeps no
+producer cursor either: its `items` restart at the producer page's first row,
+so a cursor after them would repeat rows an earlier page delivered, and its
+`next_cursor` carries the sliced collection's continuation, if any. One that
+withholds no rows keeps the producer's own cursor, which continues after the
+full producer page. Wherever a budget
 receipt offers no continuation while this read's own output limit named the
 reissue, its retry carries both: `recovery.sdk` is `{ outputLimit, outputBudget }`
 (`--output-limit N --output-budget M`), with a budget estimated for the rows

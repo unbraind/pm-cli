@@ -97,8 +97,11 @@ function readCutPages(
     }
     seen.push(...pageRowKeys(page));
     outputLimit = "1";
-    // The walk ends only on a terminal page: neither a cursor nor a reissue.
-    if (typeof page.next_cursor !== "string") return { seen, reissues };
+    // The walk ends only on a terminal page: neither a cursor nor a reissue, and no claim that more rows follow.
+    if (typeof page.next_cursor !== "string") {
+      expect(page.has_more, base.join(" ")).not.toBe(true);
+      return { seen, reissues };
+    }
     after = page.next_cursor;
   }
   throw new Error(`${base.join(" ")} never reached a terminal page (last cursor ${String(after)})`);

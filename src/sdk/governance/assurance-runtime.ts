@@ -41,7 +41,7 @@ import {
   resolveItemTypeRegistry,
   resolveRuntimeStatusRegistry,
 } from "../runtime-primitives.js";
-import { HEALTH_BOUNDED_PROVENANCE_SCAN } from "./health-scan-scope.js";
+import { withBoundedProvenanceScan } from "./health-scan-scope.js";
 
 /** Resolver contributed by an embedding host or extension package. */
 export type AssuranceProviderResolver = (
@@ -210,9 +210,7 @@ function valueAtPath(
 
 /** Health options that run every check while provenance keeps its bounded scan. */
 function boundedProvenanceHealthOptions(): RunHealthOptions {
-  const options: RunHealthOptions = { checkOnly: true, full: true };
-  Reflect.set(options, HEALTH_BOUNDED_PROVENANCE_SCAN, true);
-  return options;
+  return withBoundedProvenanceScan<RunHealthOptions>({ checkOnly: true, full: true });
 }
 
 function checkValue(

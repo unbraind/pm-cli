@@ -1933,6 +1933,69 @@ describe("read output contracts", () => {
     expect(decodeQueryCursorEnvelope(itemsOnly.next_cursor as string).after_id).toBe("i0");
   });
 
+  it("keeps the sliced collection's chain on a replay whose siblings the budget cut again (Greptile review of PR #1869)", () => {
+    const rows = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => ({ id: `${prefix}${index}`, t: "x".repeat(400) }));
+    const page = () => ({
+      items: rows("i", 6),
+      extras: rows("e", 14),
+      has_more: true,
+      next_cursor: encodeQueryCursor("s", "i5", 5),
+      row_contract: { command: "list", row_keys: ["items", "extras"], continuation_row_keys: ["extras"] },
+    });
+    const first = applyReadOutputDimensions("list", { outputBudget: 800 }, page());
+    if (isReadOutputBudgetExceeded(first)) throw new Error("Expected compacted rows.");
+    const delivered = first.extras.map((row) => row.id);
+    let cursor = first.output_budget_truncation?.continuations.find((entry) => entry.path === "extras")?.cursor;
+    // Each replay cuts the restarted items again; the consumer reads only extras from it, so its chain continues.
+    for (let hop = 0; hop < 3; hop += 1) {
+      if (cursor === undefined) throw new Error(`Expected an extras continuation on hop ${String(hop)}.`);
+      const replay = applyReadOutputDimensions("list", { outputBudget: 800, outputCursor: cursor }, page());
+      if (isReadOutputBudgetExceeded(replay)) throw new Error("Expected compacted rows.");
+      delivered.push(...replay.extras.map((row) => row.id));
+      cursor = replay.output_budget_truncation?.continuations.find((entry) => entry.path === "extras")?.cursor;
+    }
+    expect(delivered).toEqual(["e0", "e1", "e2", "e3"]);
+  });
+
+  it("cuts an inherited sibling collection after replacing its owner (CodeRabbit review of PR #1869)", () => {
+    const section = Object.assign(Object.create({ beta: [1, 2] }) as Record<string, unknown>, { alpha: [3, 4] });
+    const cut = applyReadOutputDimensions("list", { outputLimit: 1 }, { section, row_contract: { command: "list", row_keys: ["section.alpha", "section.beta"] } });
+    if (isReadOutputBudgetExceeded(cut)) throw new Error("Expected the cut page.");
+    expect(JSON.parse(JSON.stringify(cut.section))).toEqual({ alpha: [3], beta: [1] });
+  });
+
+  it("reads no field of a producer's receipt it did not write (Codex review round 20 of PR #1869)", () => {
+    const throwing = (target: Record<string, unknown>, key: string) =>
+      Object.defineProperty(target, key, {
+        enumerable: false,
+        get() {
+          throw new Error("unloaded");
+        },
+      });
+    const titles = () => [{ title: "A" }, { title: "B" }];
+    // An inherited budget receipt whose continuations cannot be read offers none: the cut still names its reissue.
+    const unreadableContinuations = applyReadOutputDimensions("search", { outputLimit: 1 }, {
+      items: titles(),
+      output_budget_truncation: throwing({ budget_tokens: 500 }, "continuations"),
+    });
+    if (isReadOutputBudgetExceeded(unreadableContinuations)) throw new Error("Expected the cut page.");
+    expect(unreadableContinuations.items).toEqual([{ title: "A" }]);
+    expect(unreadableContinuations.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
+    // A cursor kind to retire beside an unreadable budget leaves the receipt as it was.
+    const unreadableBudget = applyReadOutputDimensions("search", { outputLimit: 1 }, {
+      items: titles(),
+      continuation_kind: "output_cursor",
+      output_budget_truncation: throwing({}, "budget_tokens"),
+    });
+    if (isReadOutputBudgetExceeded(unreadableBudget)) throw new Error("Expected the cut page.");
+    expect(unreadableBudget.continuation_kind).toBe("none");
+    // A producer's own applied_bound is never read: an uncut page keeps it untouched.
+    const producerBound = throwing({}, "kind");
+    const uncut = applyReadOutputDimensions("search", { outputLimit: 2, outputRowContract: true }, { items: titles(), applied_bound: producerBound });
+    if (isReadOutputBudgetExceeded(uncut)) throw new Error("Expected the page.");
+    expect(uncut.items).toEqual(titles());
+  });
+
   it("rebases no producer cursor in the budget pass beside a companion an earlier budget shortened (Codex review round 19 of PR #1869)", () => {
     const rows = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => ({ id: `${prefix}${index}`, t: "x".repeat(220) }));
     const budgeted = applyReadOutputDimensions("list", { outputBudget: 950 }, {

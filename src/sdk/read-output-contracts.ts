@@ -2623,6 +2623,7 @@ function attachReadOutputTruncationDisclosure(
     continuationCursor,
     continuationState.outputLimitReissue !== undefined,
     [...collectionsBeforeBudget.keys(), ...continuationState.declaredPaths],
+    continuationState.continuedPath,
   );
   const continuationCursorRebased = settledCursor === "rebased";
   const primary = continuations[0];
@@ -2689,7 +2690,8 @@ function attachReadOutputTruncationDisclosure(
  * reissue, which a loop takes first; a nested continuation never resumes it
  * (Codex review round 18). Rows nested inside a row of another collection are
  * values of that row, not a collection of the page: a collection under a plain
- * object (`details.extras`) is one (Greptile review of PR #1869).
+ * object (`details.extras`) is one (Greptile review of PR #1869). On a page an
+ * output cursor served, only the sliced collection is read.
  */
 function settleBudgetContinuations(
   offered: PmReadOutputContinuation[],
@@ -2697,11 +2699,15 @@ function settleBudgetContinuations(
   continuationCursor: ProducerCursorRebase,
   limitReissued: boolean,
   collectionPaths: readonly string[],
+  continuedPath: string | undefined,
 ): { continuations: PmReadOutputContinuation[]; settledCursor: ProducerCursorRebase } {
   const resumed = (path: string): boolean =>
     offered.some((entry) => entry.path === path) || (path === "items" && (continuationCursor === "rebased" || limitReissued));
   const insideRow = (path: string): boolean => collectionPaths.some((owner) => path.startsWith(`${owner}.`));
-  const stranded = cutPaths.some((path) => !insideRow(path) && !resumed(path));
+  // A page an output cursor served is read for its sliced collection alone: its
+  // siblings repeat rows their own chains deliver (Greptile review of PR #1869).
+  const read = (path: string): boolean => continuedPath === undefined || path === continuedPath;
+  const stranded = cutPaths.some((path) => read(path) && !insideRow(path) && !resumed(path));
   return stranded ? { continuations: [], settledCursor: "impossible" } : { continuations: offered, settledCursor: continuationCursor };
 }
 
@@ -2875,7 +2881,12 @@ function settleBudgetPassProducerCursor(
  * cursor again (GH-1371).
  */
 function outputLimitNamedReissue(projected: Record<string, unknown>): boolean {
-  return isRecord(projected.applied_bound) && projected.applied_bound.restore_with === "recovery";
+  // A producer's receipt is payload: one that throws when read names no reissue (Codex review round 20 of PR #1869).
+  try {
+    return isRecord(projected.applied_bound) && projected.applied_bound.restore_with === "recovery";
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -3029,21 +3040,19 @@ function invalidateInheritedOutputContinuation(
   continuation: "producer_cursor" | "none",
   reissueLimit?: number,
 ): void {
-  const truncation = isRecord(projected.output_budget_truncation) ? projected.output_budget_truncation : undefined;
+  const receipt = readInheritedBudgetReceipt(projected.output_budget_truncation);
   // The guidance to retire: an output continuation, or a cursor an earlier cut
   // named, which this cut may have rebased again or withheld. A projection that
   // dropped the receipt can still carry its continuation_kind.
   const continues =
-    (Array.isArray(truncation?.continuations) && truncation.continuations.length > 0) ||
-    projected.continuation_kind === "producer_cursor" ||
-    projected.continuation_kind === "output_cursor";
+    receipt.continues || projected.continuation_kind === "producer_cursor" || projected.continuation_kind === "output_cursor";
   if (!continues) return;
   projected.continuation_kind = continuation;
   // A receipt without a positive whole budget names no recovery that could run.
-  const tokens = truncation?.budget_tokens;
-  if (typeof tokens !== "number" || !Number.isSafeInteger(tokens) || tokens <= 0) return;
+  const tokens = receipt.tokens;
+  if (tokens === undefined) return;
   projected.output_budget_truncation = {
-    ...truncation,
+    ...receipt.fields,
     continuation_available: false,
     continuation_cursor_rebased: continuation === "producer_cursor",
     continuations: [],
@@ -3055,6 +3064,26 @@ function invalidateInheritedOutputContinuation(
       reissueLimit === undefined ? undefined : { limit: reissueLimit, budget: tokens },
     ),
   };
+}
+
+/**
+ * The inherited budget receipt's fields a later cut reads, each read once. The
+ * receipt is payload: one whose fields throw when read offers no continuation
+ * and no usable budget, and is left as it was (Codex review round 20 of PR #1869).
+ */
+function readInheritedBudgetReceipt(value: unknown): { continues: boolean; tokens?: number; fields: Record<string, unknown> } {
+  try {
+    if (!isRecord(value)) return { continues: false, fields: {} };
+    const continuations: unknown = value.continuations;
+    const tokens: unknown = value.budget_tokens;
+    return {
+      continues: Array.isArray(continuations) && continuations.length > 0,
+      ...(typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0 ? { tokens } : {}),
+      fields: { ...value },
+    };
+  } catch {
+    return { continues: false, fields: {} };
+  }
 }
 
 /** Commands whose page reports an absent continuation as `next_cursor: null` rather than omitting it. */
@@ -3083,7 +3112,8 @@ function settleOutputLimitedProducerCursor(
 ): number | undefined {
   const bound = projected.applied_bound;
   // Only a receipt this pass wrote settles: a result projected again keeps the one it already carries.
-  if (!isRecord(bound) || bound.kind !== "output_limit" || bound === beforeBound.applied_bound) return undefined;
+  // Identity first: a receipt the producer supplied is payload, whose fields this pass never reads (Codex review round 20).
+  if (!isRecord(bound) || bound === beforeBound.applied_bound || bound.kind !== "output_limit") return undefined;
   // Only a page whose own producer cursor fixes the rows' positions is rebased.
   // On a last page they would be a guess from the incoming cursor: the producer
   // starts after its row, or at its index once that row is deleted. The reissue

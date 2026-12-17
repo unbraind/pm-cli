@@ -155,10 +155,13 @@ function replaceValueAtPath(
       return cloned;
     }
     const record = value as Record<string, unknown>;
-    return {
-      ...record,
-      [segment]: replace(record[segment], offset + 1),
-    };
+    // The clone keeps the owner's prototype, so a later cut still finds an
+    // inherited sibling collection where the first read found it (CodeRabbit
+    // review of PR #1869).
+    return Object.setPrototypeOf(
+      { ...record, [segment]: replace(record[segment], offset + 1) },
+      Object.getPrototypeOf(record) as object | null,
+    ) as Record<string, unknown>;
   };
   return replace(result, 0) as Record<string, unknown>;
 }

@@ -364,7 +364,13 @@ with `truncated` and `applied_bound` naming that limit. On every page a loop
 continues with `next_cursor` while `has_more` is true: a producer cursor goes
 to `--after`, and an output cursor a budget left
 (`continuation_kind: "output_cursor"`) to `--output-cursor` with the same
-request and budget. The two resume at different rows. A producer cursor kept
+request and budget. A page whose budget shortened only values inside its rows
+(an undeclared nested list) keeps the producer's own cursor with
+`continuation_kind: "none"` beside a budget retry: every row is present, so the
+cursor still goes to `--after`, but a caller that needs the shortened values
+takes `output_budget_truncation.recovery` first, replacing the page, and
+continues from the replacement's cursor. The two cursors resume at different
+rows. A producer cursor kept
 after an output limit cut was rebased onto the first row the limit withheld;
 a budget output cursor resumes at the first row of its own collection the
 page did not deliver. Where a budget cut a collection that nothing on the page

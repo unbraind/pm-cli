@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[3]: context-intent,read-output,recovery
 created_at: "2026-12-17T02:51:19.834Z"
-updated_at: "2026-12-17T03:41:25.200Z"
+updated_at: "2026-12-17T17:32:44.889Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: "A list read with --status and --after whose legacy --token-budget cannot fit offers a retry that, when executed against a decoy tracker, returns the requested page of the same population; A search read keeps its query, filters and --after in the retry; The canonical numeric budget omission keeps its delta recovery unchanged"
@@ -18,4 +18,6 @@ actual_result: "The retry keeps only projection, intent, budget and limit, so it
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1662,related,"2026-12-17T02:51:19.834Z","harness:claude-code","cli:create:dep",detected
   pm-xrd38g,discovered_from,"2026-12-17T02:51:19.834Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-17T17:32:44.888Z","harness:claude-code","CodeRabbit review of PR #1869 reached this builder again: an over-budget list or search page an extension reordered is omitted under --token-budget, and its restore_with keeps only the positional, --fields, --for, the token budget and --limit, dropping filters such as --status and the --after cursor. The defect is the builder's for every over-budget filtered legacy list read, as recorded here; unchanged on main."
 body: ""
