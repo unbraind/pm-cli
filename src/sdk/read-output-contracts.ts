@@ -50,6 +50,7 @@ import {
   readOutputBudgetCollections,
   type PmReadOutputRowCollection,
   readOutputContinuationRowCollections,
+  readOutputContinuationRowPaths,
   readOutputRowPaths,
   readOutputRowCollections,
   reconcileReadRowContract,
@@ -2588,7 +2589,7 @@ function attachReadOutputTruncationDisclosure(
     ReadOutputCollectionBeforeBudget
   >,
   cutPaths: readonly string[],
-  continuationState: Pick<ReadOutputContinuationState, "continuedPath" | "outputLimitReissue" | "rowsBefore">,
+  continuationState: Pick<ReadOutputContinuationState, "continuedPath" | "outputLimitReissue" | "declaredPaths">,
   format: "json" | "toon" | undefined,
 ): void {
   if (!receipt.rows_compacted) return;
@@ -2597,7 +2598,8 @@ function attachReadOutputTruncationDisclosure(
     resolved.amount?.value === "unbounded" ? (["amount"] as const) : [];
   const continuations = buildBudgetContinuations(projected, resolved.command, collectionsBeforeBudget, cutPaths, continuationState);
   const primary = continuations[0];
-  attachTailRetentionTotal(projected, resolved.command, continuations);
+  // A withheld tail reports its total whether or not a cursor may continue it (Greptile review of PR #1869).
+  attachTailRetentionTotal(projected, resolved.command, budgetShortenedCollections(projected, collectionsBeforeBudget));
   const continuationHint = primary ? "; page --output-cursor" : "";
   const budgetHint =
     bindingBudget.source === "session"
@@ -2691,7 +2693,14 @@ function sizeOutputLimitReissue(
   format: "json" | "toon" | undefined,
 ): { limit: number; recovery: PmReadOutputRecoveryBudget } | undefined {
   if (reissue === undefined) return undefined;
-  const restored = Math.max(0, estimateReadOutputTokens(reissue.before, format) - estimateReadOutputTokens(reissue.after, format));
+  let restored = 0;
+  try {
+    restored = Math.max(0, estimateReadOutputTokens(reissue.before, format) - estimateReadOutputTokens(reissue.after, format));
+  } catch {
+    // Rows the page withheld may not render at all (a structure nested past the
+    // stack); the estimate then counts only the page, and the replay's own
+    // receipt names any further step (Codex review round 11 of PR #1869).
+  }
   return {
     limit: reissue.limit,
     recovery: resolveReadOutputRecoveryBudget({
@@ -2714,7 +2723,7 @@ function buildBudgetContinuations(
   command: PmReadOutputSurface,
   collectionsBeforeBudget: ReadonlyMap<string, ReadOutputCollectionBeforeBudget>,
   cutPaths: readonly string[],
-  state: Pick<ReadOutputContinuationState, "continuedPath" | "rowsBefore">,
+  state: Pick<ReadOutputContinuationState, "continuedPath" | "declaredPaths">,
 ): PmReadOutputContinuation[] {
   const kept = new Map(readOutputContinuationRowCollections(projected).map((collection) => [collection.path, collection.value]));
   return [...collectionsBeforeBudget.entries()].flatMap(([path, before]) => {
@@ -2722,7 +2731,7 @@ function buildBudgetContinuations(
     const retainedRows = rows === undefined ? before.rows : rowCount(rows);
     return retainedRows >= before.rows ||
       keptRowLostNestedRows(path, rows, cutPaths) ||
-      (before.backward && declaresNestedCollection(path, state.rowsBefore)) ||
+      positionalNestingUnverifiable(path, command, state) ||
       overlapsContinuedPath(path, state.continuedPath)
       ? []
       : [buildReadOutputContinuation(command, path, before, retainedRows)];
@@ -2730,15 +2739,36 @@ function buildBudgetContinuations(
 }
 
 /**
- * Whether the page declares a collection nested under the one at `path`. A
- * nested declaration names its row by position, and a collection that keeps
- * its newest tail moves every kept row to a new one, so neither census can say
- * which kept row lost nested rows: such a collection offers no continuation
- * (Codex review round 10 of PR #1869).
+ * Whether a nested declaration may name a different row than the one the page
+ * holds there. A nested declaration names its row by position. A collection
+ * that keeps its newest tail moves every kept row, and so does the slice an
+ * output cursor served, so neither census can say which kept row lost nested
+ * rows. Such a collection, and every collection below a tail-keeping one,
+ * offers no continuation: the page names its budget retry (Codex review rounds
+ * 10 and 11 of PR #1869).
  */
-function declaresNestedCollection(path: string, rowsBefore: ReadonlyMap<string, number>): boolean {
-  const prefix = `${path}.`;
-  return [...rowsBefore.keys()].some((nested) => nested.startsWith(prefix));
+function positionalNestingUnverifiable(
+  path: string,
+  command: PmReadOutputSurface,
+  state: Pick<ReadOutputContinuationState, "continuedPath" | "declaredPaths">,
+): boolean {
+  const segments = path.split(".");
+  for (let end = 1; end < segments.length; end += 1) {
+    if (readOutputRetainsTail(command, segments.slice(0, end).join("."))) return true;
+  }
+  const moved = readOutputRetainsTail(command, path) || path === state.continuedPath;
+  return moved && state.declaredPaths.some((declared) => declared.startsWith(`${path}.`));
+}
+
+/** The collections a budget pass shortened, each with the complete row count it was captured with. */
+function budgetShortenedCollections(
+  projected: Record<string, unknown>,
+  collectionsBeforeBudget: ReadonlyMap<string, ReadOutputCollectionBeforeBudget>,
+): { path: string; total_rows: number }[] {
+  const kept = new Map(readOutputContinuationRowCollections(projected).map((collection) => [collection.path, rowCount(collection.value)]));
+  return [...collectionsBeforeBudget.entries()].flatMap(([path, before]) =>
+    (kept.get(path) ?? before.rows) < before.rows ? [{ path, total_rows: before.totalRows }] : [],
+  );
 }
 
 /**
@@ -2804,6 +2834,20 @@ function readOutputOwnRowId(row: unknown): unknown {
   return isRecord(row) ? row.id : undefined;
 }
 
+/**
+ * Whether a cursor after the kept `items` could skip nested rows a cut
+ * withheld from them, as an output cursor would (Codex review round 9 of PR
+ * #1869), including where no census can tell which rows those are because the
+ * kept rows moved (round 11).
+ */
+function keptItemsMayHaveLostNestedRows(
+  projected: Record<string, unknown>,
+  state: ReadOutputContinuationState,
+  cutPaths: readonly string[],
+): boolean {
+  return keptRowLostNestedRows("items", projected.items, cutPaths) || positionalNestingUnverifiable("items", state.command, state);
+}
+
 function rebaseCompactedProducerCursor(
   projected: Record<string, unknown>,
   state: ReadOutputContinuationState,
@@ -2811,9 +2855,7 @@ function rebaseCompactedProducerCursor(
 ): ProducerCursorRebase {
   const cutPaths = readOutputCutPaths(projected, state.rowsBefore);
   if (cutPaths.length === 0) return "not_needed";
-  // A cursor after the kept rows would skip nested rows a cut withheld from
-  // them, as an output cursor would (Codex review round 9 of PR #1869).
-  if (keptRowLostNestedRows("items", projected.items, cutPaths)) return "impossible";
+  if (keptItemsMayHaveLostNestedRows(projected, state, cutPaths)) return "impossible";
   // Native producers page `items`. An extension may page another collection
   // and return `items` beside it, a replacing handler pages its own rows, and
   // an output_format service may reorder the producer's: none of their
@@ -3023,6 +3065,8 @@ interface ReadOutputContinuationState {
   nativeHandler: boolean;
   /** The collection the output cursor that served this page sliced, if one did. */
   continuedPath: string | undefined;
+  /** Every collection path the row contract declared before any ceiling, resolved or not. */
+  declaredPaths: readonly string[];
   /**
    * The reissue this read's own output limit named, with the page before and
    * after its cut: a budget retry carries it, sized for the rows it restores.
@@ -3098,6 +3142,7 @@ function captureReadOutputContinuationState(
     rowsBefore: readOutputRowCensus(projected),
     nativeHandler: readOutputPageIsNative(command, options),
     continuedPath: cursor?.path,
+    declaredPaths: [...new Set([...readOutputRowPaths(projected), ...readOutputContinuationRowPaths(projected)])],
   };
 }
 

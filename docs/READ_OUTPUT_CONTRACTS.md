@@ -215,8 +215,10 @@ reissue, its retry carries both: `recovery.sdk` is `{ outputLimit, outputBudget 
 (`--output-limit N --output-budget M`), with a budget estimated for the rows
 the reissue restores, because the budget alone would cut the same rows again.
 The estimate leaves out what it cannot see before the replay (a session
-ledger's growth, a different rendering), so a replay it does not fit carries
-its own receipt: that costs another step, never a row. The receipt's
+ledger's growth, a different rendering), and counts only the delivered page
+when the withheld rows cannot be rendered at all (a structure nested past the
+stack), so a replay it does not fit carries its own receipt: that costs another
+step, never a row. The receipt's
 `recovery_budget_multiplier` is the one that budget came from. An
 `applied_bound` the producer supplied never adds a limit to that retry. A later output limit applied to a result that
 already carries a budget continuation retires that continuation, whose offsets
@@ -516,7 +518,10 @@ direction disagrees with the path's declared retention is refused as
 the delivered page. Keeping the tail moves every kept row to a new position, so
 a collection nested under one of those paths, whose declaration names its row
 by position, no longer names the same row. Such a page offers no continuation
-for the tail path and names its budget retry instead.
+for the tail path or for any collection below it, and names its budget retry
+instead. The slice an output cursor served moves its rows the same way: a page
+it served offers no continuation for that collection, nor rebases a producer
+cursor over it, where the contract declares a collection nested under it.
 
 The MCP `pm_comments` listing applies no producer page of its own
 ([pm-sbqn4h](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-sbqn4h.toon);

@@ -1666,6 +1666,8 @@ describe("read output contracts", () => {
     // The kept tail moved C to a new position, so `notes.2.rows` no longer names it: a cursor resuming before the kept rows would skip C's withheld rows.
     expect(cut.notes.at(-1)).toMatchObject({ id: "C" });
     expect(cut.output_budget_truncation).toMatchObject({ continuation_available: false, continuations: [] });
+    // The withheld tail still reports the complete collection (Greptile review of PR #1869).
+    expect(cut.total_count).toBe(3);
     expect(cut.continuation_kind).toBe("none");
     expect(cut).not.toHaveProperty("next_cursor");
   });
@@ -1701,6 +1703,63 @@ describe("read output contracts", () => {
     if (isReadOutputBudgetExceeded(cut)) throw new Error("Expected the cut page.");
     expect(cut.items).toEqual([{ id: "A" }]);
     expect(decodeQueryCursorEnvelope(String(cut.next_cursor))).toMatchObject({ after_id: "A", after_index: 0 });
+  });
+
+  it("offers no continuation below a tail-kept collection whose rows moved (Codex review round 11 of PR #1869)", () => {
+    const fields = (char: string) => Object.fromEntries(Array.from({ length: 4 }, (_, index) => [`f${index}`, char.repeat(220)]));
+    const rows = (prefix: string, length: number) => Array.from({ length }, (_, index) => ({ id: `${prefix}${index}` }));
+    const cut = applyReadOutputDimensions("notes", { outputBudget: 650 }, {
+      notes: [
+        { id: "A", ...fields("a"), rows: rows("a", 4) },
+        { id: "B", ...fields("b"), rows: rows("b", 2) },
+        { id: "C", ...fields("c"), rows: rows("c", 2) },
+      ],
+      count: 3,
+      row_contract: { command: "notes", row_keys: ["notes", "notes.0.rows"] },
+    });
+    if (isReadOutputBudgetExceeded(cut)) throw new Error("Expected compacted rows.");
+    // `notes.0.rows` named A's rows, but the kept tail put C at index 0: a cursor there would re-deliver C and lose A and B.
+    expect(cut.notes.map((note) => (note as { id: string }).id)).toEqual(["C"]);
+    expect(cut.output_budget_truncation).toMatchObject({ continuation_available: false, continuations: [] });
+    expect(cut).not.toHaveProperty("next_cursor");
+  });
+
+  it("offers no continuation from a slice an output cursor served under positional nesting (Codex review round 11 of PR #1869)", () => {
+    const fields = (char: string, count: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`f${index}`, char.repeat(220)]));
+    const page = () => ({
+      items: [
+        { id: "A", title: "A", ...fields("a", 3) },
+        { id: "B", title: "B", rows: Array.from({ length: 8 }, (_, index) => String(index).repeat(220)) },
+        { id: "C", title: "C", ...fields("c", 7) },
+      ],
+      count: 3,
+      row_contract: { command: "search", row_keys: ["items", "items.1.rows"] },
+    });
+    const first = applyReadOutputDimensions("search", { outputBudget: 550 }, page());
+    if (isReadOutputBudgetExceeded(first)) throw new Error("Expected compacted rows.");
+    const cursor = first.output_budget_truncation!.continuations[0]!.cursor;
+    // The slice moved B to index 0, so `items.1.rows` no longer names it: no census can see B's withheld rows.
+    const sliced = applyReadOutputDimensions("search", { outputBudget: 550, outputCursor: cursor }, page());
+    if (isReadOutputBudgetExceeded(sliced)) throw new Error("Expected compacted rows.");
+    expect(sliced.output_budget_truncation?.continuations).toEqual([]);
+    const retry = sliced.output_budget_truncation?.recovery.sdk;
+    if (typeof retry !== "object") throw new Error("Expected a budget retry.");
+    const replaced = applyReadOutputDimensions("search", { outputCursor: cursor, ...retry }, page());
+    if (isReadOutputBudgetExceeded(replaced)) throw new Error("Expected the retried page.");
+    expect(replaced.items).toEqual(page().items.slice(1));
+    expect(replaced).not.toHaveProperty("output_budget_truncation");
+  });
+
+  it("falls back to the measured page when withheld rows cannot be estimated (Codex review round 11 of PR #1869)", () => {
+    let deep: unknown = 1;
+    for (let depth = 0; depth < 20_000; depth += 1) deep = [deep];
+    const cut = applyReadOutputDimensions("search", { outputLimit: 1, outputBudget: 650, outputFormat: "json" }, {
+      items: [{ id: "A", tags: Array.from({ length: 80 }, () => "t".repeat(60)) }, { id: "B", deep }],
+      row_contract: { command: "search", row_keys: ["items"], continuation_row_keys: [] },
+    });
+    if (isReadOutputBudgetExceeded(cut)) throw new Error("Expected compacted rows.");
+    expect(cut.items).toEqual([expect.objectContaining({ id: "A" })]);
+    expect(cut.output_budget_truncation?.recovery.sdk).toEqual({ outputLimit: 2, outputBudget: expect.any(Number) });
   });
 
   it("never offers a budget continuation that resumes after a kept row whose nested rows were cut (CodeRabbit review round 8 of PR #1869)", () => {
