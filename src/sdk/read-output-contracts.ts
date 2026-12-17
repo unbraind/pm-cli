@@ -2866,17 +2866,21 @@ function readOutputOwnRowId(rows: readonly unknown[], index: number): unknown {
 }
 
 /**
- * Whether a cursor after the kept `items` could skip nested rows a cut
- * withheld from them, as an output cursor would (Codex review round 9 of PR
- * #1869), including where no census can tell which rows those are because the
- * kept rows moved (round 11).
+ * Whether a producer cursor after the kept `items` would strand rows a cut
+ * withheld. It continues `items` alone, so a companion collection a cut
+ * shortened would be left behind on this producer page (CodeRabbit review of
+ * PR #1869: the round-4 rule, on the budget pass too). It could skip nested
+ * rows withheld from the kept rows, as an output cursor would (Codex review
+ * round 9), including where no census can tell which rows those are because
+ * the kept rows moved (round 11).
  */
-function keptItemsMayHaveLostNestedRows(
+function producerCursorWouldStrandRows(
   projected: Record<string, unknown>,
   state: ReadOutputContinuationState,
   cutPaths: readonly string[],
 ): boolean {
   return (
+    cutPaths.some((path) => path !== "items" && !path.startsWith("items.")) ||
     keptRowLostNestedRows("items", projected.items, cutPaths) ||
     positionalNestingUnverifiable("items", state.command, state) ||
     // A nested output cursor sliced rows inside `items`, so a producer cursor
@@ -2892,7 +2896,7 @@ function rebaseCompactedProducerCursor(
 ): ProducerCursorRebase {
   const cutPaths = readOutputCutPaths(projected, state.rowsBefore);
   if (cutPaths.length === 0) return "not_needed";
-  if (keptItemsMayHaveLostNestedRows(projected, state, cutPaths)) return "impossible";
+  if (producerCursorWouldStrandRows(projected, state, cutPaths)) return "impossible";
   // Native producers page `items`. An extension may page another collection
   // and return `items` beside it, a replacing handler pages its own rows, and
   // an output_format service may reorder the producer's: none of their
@@ -2900,14 +2904,13 @@ function rebaseCompactedProducerCursor(
   // round 6 of PR #1869).
   if (!state.nativeHandler) return "impossible";
   const { originalItems, cursorSource, originalItemOffset } = state;
-  if (typeof cursorSource !== "string" || !Array.isArray(projected.items)) {
-    return "impossible";
-  }
-  const retainedCount = projected.items.length;
+  const kept = projected.items;
   const originalItemCount = originalItems.length;
-  if (retainedCount === 0 || retainedCount >= originalItemCount) {
+  // A cut keeps at least one row and drops at least one, else no rebase applies.
+  if (typeof cursorSource !== "string" || !Array.isArray(kept) || kept.length === 0 || kept.length >= originalItemCount) {
     return "impossible";
   }
+  const retainedCount = kept.length;
   let cursor;
   try {
     cursor = decodeQueryCursorEnvelope(cursorSource);

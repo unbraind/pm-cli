@@ -163,10 +163,14 @@ function replaceValueAtPath(
   return replace(result, 0) as Record<string, unknown>;
 }
 
-/** Whether a value still holds the next segment of a declared row path. */
+/**
+ * Whether a value still holds the next segment of a declared row path, by the
+ * rule `valueAtPath` reads it with: a collection it finds, inherited included,
+ * is one a cut replaces (CodeRabbit review of PR #1869).
+ */
 function hasPathSegment(value: unknown, segment: string): boolean {
   if (Array.isArray(value)) return Number.isInteger(Number(segment)) && Number(segment) >= 0 && Number(segment) < value.length;
-  return value !== null && typeof value === "object" && Object.hasOwn(value, segment);
+  return value !== null && typeof value === "object" && segment in value;
 }
 
 /** Replace one declared row collection with a suffix beginning at an offset. */

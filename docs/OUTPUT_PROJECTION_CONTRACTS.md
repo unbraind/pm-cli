@@ -366,9 +366,10 @@ to `--after`, and an output cursor a budget left
 (`continuation_kind: "output_cursor"`) to `--output-cursor` with the same
 request and budget. The two resume at different rows. A producer cursor kept
 after an output limit cut was rebased onto the first row the limit withheld;
-a budget output cursor resumes at the first row the budget withheld in its
-own collection. Neither recovers a row withheld from another collection,
-which the page's `applied_bound.recovery` still names. Where the output limit
+a budget output cursor resumes at the first row of its own collection the
+page did not deliver. A producer cursor is kept only where `items` is the one
+collection either cut withheld rows from. Neither recovers a row withheld from another collection,
+which the page's `applied_bound.recovery` or budget retry still names. Where the output limit
 step cannot keep a producer cursor (rows without their own `id`, such as full `search` hits, a
 cut to a collection beside `items`, a page from an extension, a replacing
 handler or an extension hook (a command-result override or an `output_format`
