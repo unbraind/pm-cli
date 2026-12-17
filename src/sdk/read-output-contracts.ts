@@ -2573,30 +2573,13 @@ function attachReadOutputTruncationDisclosure(
     string,
     ReadOutputCollectionBeforeBudget
   >,
+  cutPaths: readonly string[],
 ): void {
   if (!receipt.rows_compacted) return;
   const continuationCursorRebased = continuationCursor === "rebased";
   const overridden =
     resolved.amount?.value === "unbounded" ? (["amount"] as const) : [];
-  const afterByPath = new Map(
-    readOutputContinuationRowCollections(projected).map((collection) => [
-      collection.path,
-      Array.isArray(collection.value)
-        ? collection.value.length
-        : Object.keys(collection.value).length,
-    ]),
-  );
-  const continuations = [...collectionsBeforeBudget.entries()].flatMap(
-    ([path, before]) => {
-      // Budget compaction shortens every declared collection it keeps, but an
-      // output limit may already have removed a nested one with its row: that
-      // cut's own reissue covers it, and no cursor can replay a missing path.
-      const retainedRows = afterByPath.get(path) ?? before.rows;
-      return retainedRows >= before.rows
-        ? []
-        : [buildReadOutputContinuation(resolved.command, path, before, retainedRows)];
-    },
-  );
+  const continuations = buildBudgetContinuations(projected, resolved.command, collectionsBeforeBudget, cutPaths);
   const primary = continuations[0];
   attachTailRetentionTotal(projected, resolved.command, continuations);
   const continuationHint = primary ? "; page --output-cursor" : "";
@@ -2629,7 +2612,9 @@ function attachReadOutputTruncationDisclosure(
     continuations,
     restore_with: primary
       ? "recovery"
-      : `Retry with --output-budget ${recoveryBudget.output_budget} because no declared row collection can be continued.`,
+      : outputLimitNamedReissue(projected)
+        ? `The output limit cut rows this page cannot continue: reissue with applied_bound.recovery, with --output-budget ${recoveryBudget.output_budget}.`
+        : `Retry with --output-budget ${recoveryBudget.output_budget} because no declared row collection can be continued.`,
     recovery: primary
       ? {
           cursor: primary.cursor,
@@ -2643,6 +2628,40 @@ function attachReadOutputTruncationDisclosure(
           mcp: { outputBudget: recoveryBudget.output_budget },
         },
   };
+}
+
+/**
+ * The output-cursor continuations a budget pass can offer: one per declared
+ * collection it shortened, unless a row the page keeps there lost nested rows
+ * to either cut. A cursor resuming after the kept rows would skip those, so
+ * the page names the reissue instead (CodeRabbit review round 8 of PR #1869).
+ * An output limit may already have removed a nested collection with its row:
+ * that cut's own reissue covers it, and no cursor can replay a missing path.
+ */
+function buildBudgetContinuations(
+  projected: Record<string, unknown>,
+  command: PmReadOutputSurface,
+  collectionsBeforeBudget: ReadonlyMap<string, ReadOutputCollectionBeforeBudget>,
+  cutPaths: readonly string[],
+): PmReadOutputContinuation[] {
+  const kept = new Map(readOutputContinuationRowCollections(projected).map((collection) => [collection.path, collection.value]));
+  return [...collectionsBeforeBudget.entries()].flatMap(([path, before]) => {
+    const rows = kept.get(path);
+    const retainedRows = rows === undefined ? before.rows : rowCount(rows);
+    return retainedRows >= before.rows || keptRowLostNestedRows(path, rows, cutPaths)
+      ? []
+      : [buildReadOutputContinuation(command, path, before, retainedRows)];
+  });
+}
+
+/** Whether a cut path lies under a row the page keeps in the collection at `path`. */
+function keptRowLostNestedRows(path: string, rows: unknown, cutPaths: readonly string[]): boolean {
+  const prefix = `${path}.`;
+  return cutPaths.some((cut) => {
+    if (!cut.startsWith(prefix)) return false;
+    const row = cut.slice(prefix.length).split(".", 1)[0]!;
+    return Array.isArray(rows) ? Number(row) < rows.length : isRecord(rows) && Object.hasOwn(rows, row);
+  });
 }
 
 /**
@@ -3032,6 +3051,7 @@ function compactReadOutputProjection(
         continuationCursor,
         measuredResultTokens,
         continuationState.collectionsBeforeBudget,
+        readOutputCutPaths(compacted, continuationState.rowsBefore),
       );
       if (resolved.command === "history" && isRecord(compacted.projection)) {
         compacted.has_more =

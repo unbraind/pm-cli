@@ -145,6 +145,9 @@ function replaceValueAtPath(
   const replace = (value: unknown, offset: number): unknown => {
     if (offset === segments.length) return replacement;
     const segment = segments[offset]!;
+    // A collection declared under a row an earlier cut removed left with that
+    // row: there is nothing to replace (PR #1869 review round 8).
+    if (!hasPathSegment(value, segment)) return value;
     if (Array.isArray(value)) {
       const index = Number(segment);
       const cloned = [...value];
@@ -158,6 +161,12 @@ function replaceValueAtPath(
     };
   };
   return replace(result, 0) as Record<string, unknown>;
+}
+
+/** Whether a value still holds the next segment of a declared row path. */
+function hasPathSegment(value: unknown, segment: string): boolean {
+  if (Array.isArray(value)) return Number.isInteger(Number(segment)) && Number(segment) >= 0 && Number(segment) < value.length;
+  return value !== null && typeof value === "object" && Object.hasOwn(value, segment);
 }
 
 /** Replace one declared row collection with a suffix beginning at an offset. */

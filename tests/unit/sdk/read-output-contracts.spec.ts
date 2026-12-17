@@ -1546,6 +1546,57 @@ describe("read output contracts", () => {
     expect(nestedCut.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
   });
 
+  it("never offers a budget continuation that resumes after a kept row whose nested rows were cut (CodeRabbit review round 8 of PR #1869)", () => {
+    const tags = Array.from({ length: 100 }, (_, index) => `tag-${index} ${"x".repeat(60)}`);
+    const page = (continuationRowKeys: string[], keptRows: unknown) => ({
+      items: keptRows,
+      has_more: true,
+      next_cursor: encodeQueryCursor("scope", "cut", 7),
+      row_contract: { command: "list", row_keys: ["items", "items.0.details.rows"], continuation_row_keys: continuationRowKeys },
+    });
+    // The limit cut d2 from the kept row: an `items` cursor at offset 1 would start after it and never deliver d2.
+    const nested = applyReadOutputDimensions(
+      "list",
+      { outputLimit: 1, outputBudget: 650 },
+      page(["items"], [{ id: "kept", tags, details: { rows: [{ id: "d1" }, { id: "d2" }] } }, { id: "cut" }]),
+    );
+    if (isReadOutputBudgetExceeded(nested)) throw new Error("Expected compacted rows.");
+    expect(nested.next_cursor).toBeNull();
+    expect(nested.continuation_kind).toBe("none");
+    expect(nested.output_budget_truncation).toMatchObject({ continuation_available: false, continuations: [] });
+    expect(nested.output_budget_truncation?.restore_with).toMatch(/^The output limit cut rows this page cannot continue: reissue with applied_bound\.recovery, with --output-budget \d+\.$/u);
+    expect(nested.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
+
+    // A nested cut under a row the page withheld leaves the kept rows whole: the continuation re-delivers that row.
+    const underWithheld = applyReadOutputDimensions(
+      "list",
+      { outputLimit: 1, outputBudget: 650 },
+      {
+        ...page(["items"], [{ id: "kept", tags }, { id: "cut", details: { rows: [{ id: "d1" }, { id: "d2" }] } }]),
+        row_contract: { command: "list", row_keys: ["items", "items.1.details.rows"], continuation_row_keys: ["items"] },
+      },
+    );
+    if (isReadOutputBudgetExceeded(underWithheld)) throw new Error("Expected compacted rows.");
+    expect(underWithheld.output_budget_truncation?.continuations).toEqual([expect.objectContaining({ path: "items", retained_rows: 1 })]);
+
+    // A keyed collection: a cut under a key the page keeps withholds its continuation; one under a key it
+    // withheld does not.
+    const keyed = (nestedUnder: string) =>
+      applyReadOutputDimensions(
+        "list",
+        { outputLimit: 1, outputBudget: 650 },
+        {
+          rows: { a: { tags, details: { rows: [{ id: "d1" }, { id: "d2" }] } }, b: { details: { rows: [{ id: "e1" }, { id: "e2" }] } } },
+          row_contract: { command: "list", row_keys: ["rows", `rows.${nestedUnder}.details.rows`], continuation_row_keys: ["rows"] },
+        },
+      );
+    const keptKey = keyed("a");
+    const withheldKey = keyed("b");
+    if (isReadOutputBudgetExceeded(keptKey) || isReadOutputBudgetExceeded(withheldKey)) throw new Error("Expected compacted rows.");
+    expect(keptKey.output_budget_truncation?.continuations).toEqual([]);
+    expect(withheldKey.output_budget_truncation?.continuations).toEqual([expect.objectContaining({ path: "rows", retained_rows: 1 })]);
+  });
+
   it("compacts explanatory text and rows before omitting a budgeted result", () => {
     const textCompacted = applyReadOutputDimensions(
       "stats",

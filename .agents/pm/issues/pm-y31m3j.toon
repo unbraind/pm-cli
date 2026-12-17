@@ -6,10 +6,10 @@ status: open
 priority: 3
 tags[3]: read-output,sdk,types
 created_at: "2026-12-17T02:51:11.432Z"
-updated_at: "2026-12-17T03:41:25.999Z"
+updated_at: "2026-12-17T03:58:22.926Z"
 author: "harness:claude-code"
 estimated_minutes: 240
-acceptance_criteria: "A result type declaring output_budget_truncation: null keeps a usable success variant whose receipt is typed null, and a type test reads items from it; A result typed Record<string, Row[]> types applied_bound and output_budget_truncation as the receipts after an output limit, and a type test rejects applied_bound.map; Typed PmClient reads keep their declared receipts, and the SDK surface snapshot records the classified change with an acknowledgement"
+acceptance_criteria: "A result type declaring output_budget_truncation: null keeps a usable success variant whose receipt is typed null, and a type test reads items from it; A result typed Record<string, Row[]> types applied_bound and output_budget_truncation as the receipts after an output limit, and a type test rejects applied_bound.map; Typed PmClient reads keep their declared receipts, and the SDK surface snapshot records the classified change with an acknowledgement; PmReadOutputMetadata declares continuation_kind (producer_cursor, output_cursor, none), so a typed list or search caller can tell whether next_cursor goes to after or outputCursor without a cast or a comparison with the budget receipt"
 parent: pm-5t33or
 risk: medium
 confidence: high
@@ -18,4 +18,6 @@ actual_result: "A declared null receipt collapses the success variant, so omissi
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-xrd38g,discovered_from,"2026-12-17T02:51:11.432Z","harness:claude-code","cli:create:dep",detected
   pm-z4ne7a,related,"2026-12-17T02:51:11.432Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-17T03:58:22.926Z","harness:claude-code","Scope extended from CodeRabbit's review of PR #1869: the runtime sets continuation_kind on any budget-compacted read (main did too), and next_cursor carries an output cursor whenever a budget cuts a page whose producer cursor cannot be rebuilt, but no public result type declares the discriminator. Today a typed caller reads the transport from output_budget_truncation.recovery (sdk outputCursor with its cursor) or continuation_cursor_rebased. Declaring continuation_kind belongs with this item's envelope types, because a result that declares its own continuation_kind meets the same intersection."
 body: ""
