@@ -1933,6 +1933,44 @@ describe("read output contracts", () => {
     expect(decodeQueryCursorEnvelope(itemsOnly.next_cursor as string).after_id).toBe("i0");
   });
 
+  it("rebases no producer cursor in the budget pass beside a companion an earlier budget shortened (Codex review round 19 of PR #1869)", () => {
+    const rows = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => ({ id: `${prefix}${index}`, t: "x".repeat(220) }));
+    const budgeted = applyReadOutputDimensions("list", { outputBudget: 950 }, {
+      items: rows("i", 10),
+      extras: rows("e", 10),
+      has_more: true,
+      next_cursor: encodeQueryCursor("s", "i9", 9),
+      row_contract: { command: "list", row_keys: ["items", "extras"] },
+    });
+    if (isReadOutputBudgetExceeded(budgeted)) throw new Error("Expected compacted rows.");
+    expect(budgeted.output_budget_truncation?.compacted_row_paths).toContain("extras");
+    // The limit withholds its cursor; the budget pass must not rebase one, and neither may the page its reissue names.
+    for (const options of [{ outputLimit: 5, outputBudget: 600 }, { outputLimit: 8, outputBudget: 600 }]) {
+      const recut = applyReadOutputDimensions("list", options, budgeted);
+      if (isReadOutputBudgetExceeded(recut)) throw new Error("Expected the re-cut page.");
+      expect(recut.next_cursor, JSON.stringify(options)).toBeNull();
+      expect(recut.continuation_kind).toBe("none");
+      expect(recut.output_budget_truncation?.continuations).toEqual([]);
+      expect(recut.output_budget_truncation?.recovery.sdk).toEqual(expect.objectContaining({ outputBudget: expect.any(Number) }));
+    }
+  });
+
+  it("reads an unreadable inherited receipt as naming no companion (Codex review round 19 of PR #1869)", () => {
+    const cut = applyReadOutputDimensions("list", { outputInclude: "items", outputLimit: 1, outputBudget: "unbounded" }, {
+      items: [{ id: "a" }, { id: "b" }],
+      has_more: true,
+      next_cursor: encodeQueryCursor("s", "b", 1),
+      output_budget_truncation: {
+        get compacted_row_paths(): never {
+          throw new Error("unloaded");
+        },
+      },
+    });
+    if (isReadOutputBudgetExceeded(cut)) throw new Error("Expected the cut page.");
+    expect(cut.items).toEqual([{ id: "a" }]);
+    expect(decodeQueryCursorEnvelope(cut.next_cursor as string).after_id).toBe("a");
+  });
+
   it("reads an inherited receipt's paths without calling a method the payload owns (Codex review round 18 of PR #1869)", () => {
     const cut = applyReadOutputDimensions("list", { outputLimit: 1 }, {
       items: [{ id: "a" }, { id: "b" }],

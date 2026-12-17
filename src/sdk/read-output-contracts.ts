@@ -2611,7 +2611,7 @@ function attachReadOutputTruncationDisclosure(
     ReadOutputCollectionBeforeBudget
   >,
   cutPaths: readonly string[],
-  continuationState: Pick<ReadOutputContinuationState, "continuedPath" | "outputLimitReissue" | "declaredPaths">,
+  continuationState: Pick<ReadOutputContinuationState, "continuedPath" | "outputLimitReissue" | "declaredPaths" | "inheritedCompanionPaths">,
   format: "json" | "toon" | undefined,
 ): void {
   if (!receipt.rows_compacted) return;
@@ -2776,8 +2776,10 @@ function buildBudgetContinuations(
   command: PmReadOutputSurface,
   collectionsBeforeBudget: ReadonlyMap<string, ReadOutputCollectionBeforeBudget>,
   cutPaths: readonly string[],
-  state: Pick<ReadOutputContinuationState, "continuedPath" | "declaredPaths">,
+  state: Pick<ReadOutputContinuationState, "continuedPath" | "declaredPaths" | "inheritedCompanionPaths">,
 ): PmReadOutputContinuation[] {
+  // A replay of this page never holds the rows its input already withheld.
+  if (inheritedCompanionCut(projected, state)) return [];
   const kept = new Map(readOutputContinuationRowCollections(projected).map((collection) => [collection.path, collection.value]));
   return [...collectionsBeforeBudget.entries()].flatMap(([path, before]) => {
     const rows = kept.get(path);
@@ -2914,7 +2916,8 @@ function producerCursorWouldStrandRows(
   return (
     keptRowLostNestedRows("items", projected.items, cutPaths) ||
     positionalNestingUnverifiable("items", state.command, state) ||
-    (state.continuedPath !== undefined && state.continuedPath !== "items")
+    (state.continuedPath !== undefined && state.continuedPath !== "items") ||
+    inheritedCompanionCut(projected, state)
   );
 }
 
@@ -2998,12 +3001,17 @@ function readOutputDeclaredRowCollections(
 
 /**
  * Whether the page still delivers a collection beside `items` that an earlier
- * budget pass shortened. This cut retires that collection's continuation, and
- * a producer cursor continues `items` alone, so only the reissue still
- * restores those rows (Codex review rounds 17 and 18 of PR #1869). A
- * collection an include selection dropped is not delivered at all.
+ * budget pass shortened. A cut on this read retires that collection's
+ * continuation, a producer cursor continues `items` alone, and a replay of
+ * this page never holds the rows its input withheld, so neither pass rebases
+ * the cursor or offers a budget continuation here: only the reissue or the
+ * retry still restores those rows (Codex review rounds 17 to 19 of PR #1869).
+ * A collection an include selection dropped is not delivered at all.
  */
-function inheritedCompanionCut(projected: Record<string, unknown>, state: ReadOutputContinuationState): boolean {
+function inheritedCompanionCut(
+  projected: Record<string, unknown>,
+  state: Pick<ReadOutputContinuationState, "inheritedCompanionPaths">,
+): boolean {
   return state.inheritedCompanionPaths.some((path) => Object.hasOwn(projected, path.split(".", 1)[0]!));
 }
 
@@ -3088,7 +3096,6 @@ function settleOutputLimitedProducerCursor(
     state.cursorContinuesExistingPage &&
     state.nativeHandler &&
     readOutputCutPaths(projected, state.rowsBefore).every((path) => path === "items") &&
-    !inheritedCompanionCut(projected, state) &&
     rebaseCompactedProducerCursor(projected, state, true) === "rebased"
   ) {
     invalidateInheritedOutputContinuation(projected, "producer_cursor");
@@ -3240,17 +3247,23 @@ function captureReadOutputContinuationState(
  * The collections beside `items` an incoming budget receipt names as
  * shortened. Indexed reads into a host-owned array: the receipt is payload,
  * and its array may carry its own `some` (Codex review round 18 of PR #1869).
+ * A receipt that throws when read names none, as the read did before it was
+ * consulted here (Codex review round 19).
  */
 function inheritedCompanionPaths(source: Record<string, unknown>): string[] {
-  const truncation = source.output_budget_truncation;
-  const listed: unknown = isRecord(truncation) ? truncation.compacted_row_paths : undefined;
   const paths: string[] = [];
-  if (!Array.isArray(listed)) return paths;
-  for (let index = 0; index < listed.length; index += 1) {
-    const path: unknown = listed[index];
-    if (typeof path === "string" && path !== "items" && !path.startsWith("items.")) paths.push(path);
+  try {
+    const truncation = source.output_budget_truncation;
+    const listed: unknown = isRecord(truncation) ? truncation.compacted_row_paths : undefined;
+    if (!Array.isArray(listed)) return paths;
+    for (let index = 0; index < listed.length; index += 1) {
+      const path: unknown = listed[index];
+      if (typeof path === "string" && path !== "items" && !path.startsWith("items.")) paths.push(path);
+    }
+    return paths;
+  } catch {
+    return [];
   }
-  return paths;
 }
 
 /**

@@ -292,11 +292,14 @@ count the rows the earlier pass delivered; the page continues with the cursor
 this cut rebased (`continuation_kind: "producer_cursor"`) or with the reissue,
 and a further cut rewrites that guidance again. Where the earlier receipt
 names a collection beside `items` that its budget shortened and the page still
-delivers, the cut keeps no producer cursor: that cursor continues `items`
-alone, and retiring the collection's continuation leaves the reissue as the
-only route to its rows. The receipt is read before an include selection
-applies, so a selection that drops the receipt but keeps the collection still
-withholds the cursor.
+delivers, a read that cuts rows keeps no producer cursor and offers no budget
+continuation, in the limit and the budget pass alike: that cursor continues
+`items` alone, and a replay of this page never holds the rows its input
+withheld, so only the reissue or the retry still restores them. The receipt
+is read before an include selection applies, so a selection that drops the
+receipt but keeps the collection still withholds the cursor. A read that cuts
+nothing leaves the input's cursor as it was, and a selection there drops the
+receipt with its disclosure ([pm-mvdxul](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-mvdxul.toon); tracker record excluded from npm).
 Two checks decide this
 separately. A page whose `continuation_kind` names a cursor has one to retire
 even when a lean rendering dropped the `continuations` array, and its
