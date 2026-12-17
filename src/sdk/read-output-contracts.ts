@@ -2214,10 +2214,7 @@ function projectReadOutputRows(
     // Only a ceiling that may cut rows needs the census: a read neither can
     // cut, an explicitly unbounded one included, never reads a collection it
     // does not otherwise touch (Codex review rounds 21 and 22 of PR #1869).
-    {
-      limit: resolved.amount?.source === "canonical" && resolved.amount.value !== "unbounded",
-      budget: resolveBindingReadOutputBudget(resolved, session) !== undefined,
-    },
+    resolved.amount?.source === "canonical" && resolved.amount.value !== "unbounded",
   );
   if (resolved.amount?.source === "canonical") {
     const beforeBound = projected;
@@ -2696,7 +2693,8 @@ function attachReadOutputTruncationDisclosure(
  * its own continuation, by a rebased producer cursor, or by the output limit's
  * reissue, which a loop takes first; a nested continuation never resumes it
  * (Codex review round 18). A nested collection that left the page with its
- * row returns whole when its owner's chain delivers that row; one the page
+ * row, which a declared owner withheld, returns whole when that owner's chain
+ * delivers the row; one the page
  * still holds, shortened, is resumed only by its own continuation (Codex
  * review round 22 of PR #1869). A collection under a plain object
  * (`details.extras`) has no owner row (Greptile review of PR #1869). On a page
@@ -2714,8 +2712,12 @@ function settleBudgetContinuations(
 ): { continuations: PmReadOutputContinuation[]; settledCursor: ProducerCursorRebase } {
   const resumed = (path: string): boolean =>
     offered.some((entry) => entry.path === path) || (path === "items" && (continuationCursor === "rebased" || limitReissued));
+  // Only a declared owner that lost the row returns it: an undeclared
+  // collection a cut shortened under a kept row has no chain of its own
+  // (Codex review round 24 of PR #1869).
   const leftWithItsRow = (path: string): boolean =>
-    !cut.retained.has(path) && collectionPaths.some((owner) => path.startsWith(`${owner}.`));
+    !cut.retained.has(path) &&
+    collectionPaths.some((owner) => path.startsWith(`${owner}.`) && !cut.keepsRow(owner, path.slice(owner.length + 1).split(".", 1)[0]!));
   // A page an output cursor served is read for its sliced collection alone,
   // nested or not, with what its kept rows hold: its siblings repeat rows
   // their own chains deliver (Greptile review of PR #1869, Codex review
@@ -2868,11 +2870,12 @@ function overlapsContinuedPath(path: string, continuedPath: string | undefined):
 /** Whether a cut path lies under a row the page keeps in the collection at `path`. */
 function keptRowLostNestedRows(path: string, rows: unknown, cutPaths: readonly string[]): boolean {
   const prefix = `${path}.`;
-  return cutPaths.some((cut) => {
-    if (!cut.startsWith(prefix)) return false;
-    const row = cut.slice(prefix.length).split(".", 1)[0]!;
-    return Array.isArray(rows) ? Number(row) < rows.length : isRecord(rows) && Object.hasOwn(rows, row);
-  });
+  return cutPaths.some((cut) => cut.startsWith(prefix) && collectionHoldsRow(rows, cut.slice(prefix.length).split(".", 1)[0]!));
+}
+
+/** Whether a collection on the page still holds the row a nested path names by position or key. */
+function collectionHoldsRow(rows: unknown, row: string): boolean {
+  return Array.isArray(rows) ? Number(row) < rows.length : isRecord(rows) && Object.hasOwn(rows, row);
 }
 
 /**
@@ -3019,10 +3022,11 @@ function readOutputCutPaths(
   return readOutputCutCensus(projected, rowsBefore).paths;
 }
 
-/** The collections a cut shortened, and the row counts of every collection the page still holds. */
+/** The collections a cut shortened, the row counts of every collection the page still holds, and which rows each holds. */
 interface ReadOutputCutCensus {
   readonly paths: readonly string[];
   readonly retained: ReadonlyMap<string, number>;
+  keepsRow(owner: string, row: string): boolean;
 }
 
 function readOutputCutCensus(
@@ -3031,10 +3035,13 @@ function readOutputCutCensus(
 ): ReadOutputCutCensus {
   // A nested collection under a row the cut removed leaves the page: absent
   // from the census, it counts as cut.
-  const retained = readOutputRowCensus(projected);
+  const kept = new Map<string, unknown>(readOutputDeclaredRowCollections(projected).map((collection) => [collection.path, collection.value]));
+  if (!kept.has("items") && Array.isArray(projected.items)) kept.set("items", projected.items);
+  const retained = new Map([...kept].map(([path, value]) => [path, rowCount(value as unknown[] | Record<string, unknown>)]));
   return {
     paths: [...rowsBefore].flatMap(([path, before]) => ((retained.get(path) ?? 0) < before ? [path] : [])),
     retained,
+    keepsRow: (owner, row) => collectionHoldsRow(kept.get(owner), row),
   };
 }
 
@@ -3263,14 +3270,17 @@ function captureReadOutputContinuationState(
   cursor: PmReadOutputCursorEnvelope | undefined,
   options: Record<string, unknown>,
   bindings: ReadonlyMap<string, PmReadOutputRowCollection> | undefined,
-  ceilings: { readonly limit: boolean; readonly budget: boolean },
+  limitMayCut: boolean,
 ): ReadOutputContinuationState {
   // An output limit cuts before anything else reads the page, so its census is
-  // taken now. A budget cuts only an envelope that does not fit, so without a
-  // limit the census waits for the compaction that first reads it: a page that
-  // fits never reads a collection main does not (Codex review round 23 of PR
-  // #1869). The page it counts is this one, which later steps copy, never edit.
-  let rowsBefore: ReadonlyMap<string, number> | undefined = ceilings.limit ? readOutputRowCensus(projected) : undefined;
+  // taken now, as the limit reads the page. A budget cuts only an envelope that
+  // does not fit, so without a limit the census waits for the compaction that
+  // first reads it, and counts what that compaction reads: a page that fits,
+  // or a collection it never copies, is never read (Codex review rounds 23 and
+  // 24 of PR #1869). The page it counts is this one, which later steps copy,
+  // never edit.
+  let rowsBefore: ReadonlyMap<string, number> | undefined = limitMayCut ? readOutputRowCensus(projected) : undefined;
+  let declaredPaths: readonly string[] | undefined;
   const collectionsBeforeBudget = new Map(
     readOutputContinuationRowCollections(projected).map((collection) => {
       const rows = rowCount(collection.value);
@@ -3315,13 +3325,16 @@ function captureReadOutputContinuationState(
     producer: source,
     command,
     get rowsBefore(): ReadonlyMap<string, number> {
-      rowsBefore ??= readOutputRowCensus(projected);
+      rowsBefore ??= readOutputDeliveredRowCensus(projected);
       return rowsBefore;
     },
     nativeHandler: readOutputPageIsNative(command, options),
     continuedPath: cursor?.path,
-    declaredPaths:
-      ceilings.limit || ceilings.budget ? [...new Set([...readOutputRowPaths(projected), ...readOutputContinuationRowPaths(projected)])] : [],
+    // Read only once a cut needs the positional check (Codex review round 24).
+    get declaredPaths(): readonly string[] {
+      declaredPaths ??= [...new Set([...readOutputRowPaths(projected), ...readOutputContinuationRowPaths(projected)])];
+      return declaredPaths;
+    },
     inheritedCompanionPaths: inheritedCompanionPaths(source),
   };
 }
@@ -3358,6 +3371,29 @@ function inheritedCompanionPaths(source: Record<string, unknown>): string[] {
 function readOutputRowCensus(projected: Record<string, unknown>): Map<string, number> {
   const census = new Map(readOutputDeclaredRowCollections(projected).map((collection) => [collection.path, rowCount(collection.value)]));
   if (!census.has("items") && Array.isArray(projected.items)) census.set("items", projected.items.length);
+  return census;
+}
+
+/**
+ * The census a budget pass counts: the collections its compaction copies.
+ * String compaction copies each owner's own enumerable fields, so a collection
+ * reached through any other field never enters the compacted page and is
+ * never read here (Codex review round 24 of PR #1869).
+ */
+function readOutputDeliveredRowCensus(page: Record<string, unknown>): Map<string, number> {
+  const census = new Map<string, number>();
+  for (const path of [...readOutputRowPaths(page), ...readOutputContinuationRowPaths(page)]) {
+    let value: unknown = page;
+    for (const segment of path.split(".")) {
+      if (typeof value !== "object" || value === null || !Object.prototype.propertyIsEnumerable.call(value, segment)) {
+        value = undefined;
+        break;
+      }
+      value = (value as Record<string, unknown>)[segment];
+    }
+    if (Array.isArray(value) || isRecord(value)) census.set(path, rowCount(value));
+  }
+  if (!census.has("items") && Object.prototype.propertyIsEnumerable.call(page, "items") && Array.isArray(page.items)) census.set("items", page.items.length);
   return census;
 }
 

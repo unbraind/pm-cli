@@ -246,9 +246,11 @@ continuation replays, a collection under a plain object such as
 rows: neither an `items` continuation nor a rebased producer cursor resumes
 it then, and a replay of the nested rows cuts `items` again from their first
 row. A nested collection that left the page with its row returns whole when
-its owner's chain delivers that row, but one the page still holds, shortened,
-is resumed only by its own continuation, which a cut below one of its kept
-rows withholds. On a page an output cursor served, only the sliced collection counts,
+the declared owner that withheld that row delivers it through its chain, but
+one the page still holds, shortened, is resumed only by its own continuation,
+which a cut below one of its kept rows withholds. One that left because a cut
+shortened an undeclared collection under a kept row has no chain at all, and
+the page names its retry. On a page an output cursor served, only the sliced collection counts,
 nested or not, with the collections its kept rows hold: where no continuation
 resumes one of them, the page names its retry and no cursor, never a
 sibling's cursor, which would restart the sliced rows.

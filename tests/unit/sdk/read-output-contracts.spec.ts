@@ -1580,15 +1580,18 @@ describe("read output contracts", () => {
 
   it("rebases a producer cursor past items a budget cut although the contract declares other rows (Codex review round 9 of PR #1869)", () => {
     const items = Array.from({ length: 8 }, (_, index) => ({ id: `i${index}`, title: `${index}${"x".repeat(600)}` }));
-    const page = applyReadOutputDimensions(
-      "list",
-      { outputBudget: 650 },
-      { items, has_more: true, next_cursor: encodeQueryCursor("scope", "i7", 7), related: [{}], row_contract: { command: "list", row_keys: ["related"] } },
-    );
-    if (isReadOutputBudgetExceeded(page)) throw new Error("Expected compacted rows.");
-    const delivered = (page.items as Array<{ id: string }>).map((row) => row.id);
-    expect(delivered.length).toBeLessThan(8);
-    expect(decodeQueryCursorEnvelope(page.next_cursor as string)).toMatchObject({ after_id: delivered.at(-1), after_index: delivered.length - 1 });
+    // The budget-only census and the census an output limit takes up front both count the undeclared items.
+    for (const options of [{ outputBudget: 650 }, { outputLimit: 50, outputBudget: 650 }]) {
+      const page = applyReadOutputDimensions(
+        "list",
+        options,
+        { items, has_more: true, next_cursor: encodeQueryCursor("scope", "i7", 7), related: [{}], row_contract: { command: "list", row_keys: ["related"] } },
+      );
+      if (isReadOutputBudgetExceeded(page)) throw new Error("Expected compacted rows.");
+      const delivered = (page.items as Array<{ id: string }>).map((row) => row.id);
+      expect(delivered.length, JSON.stringify(options)).toBeLessThan(8);
+      expect(decodeQueryCursorEnvelope(page.next_cursor as string)).toMatchObject({ after_id: delivered.at(-1), after_index: delivered.length - 1 });
+    }
   });
 
   it("never rebases a producer cursor past a kept row whose nested rows a budget withheld (Codex review round 9 of PR #1869)", () => {
@@ -2163,6 +2166,57 @@ describe("read output contracts", () => {
       { outputRowContract: true, outputBudget: 10000 },
       { items: [{ id: "a" }], section, row_contract: { command: "list", row_keys: ["items", "section.rows"], continuation_row_keys: ["items"] } },
     );
+    if (isReadOutputBudgetExceeded(page)) throw new Error("Expected the page.");
+    expect(page.items).toEqual([{ id: "a" }]);
+  });
+
+  it("names the retry where an undeclared collection under a kept row lost a declared one (Codex review round 24 of PR #1869)", () => {
+    const text = "漢".repeat(240);
+    const page = () => ({
+      history: [{ children: [{}, { parts: [{ a: text, b: text, c: text }] }] }],
+      diff: [1, 2],
+      row_contract: { command: "history", row_keys: ["history", "history.0.children.1.parts", "diff"] },
+    });
+    const first = applyReadOutputDimensions("history", { outputBudget: 400 }, page());
+    if (isReadOutputBudgetExceeded(first)) throw new Error("Expected compacted rows.");
+    // The history row stays, so no history chain returns the child a cut to its undeclared children removed.
+    expect((first.history as { children: unknown[] }[])[0]!.children).toHaveLength(1);
+    expect(first.output_budget_truncation?.continuations).toEqual([]);
+    const retry = first.output_budget_truncation?.recovery.sdk;
+    if (typeof retry !== "object") throw new Error("Expected the budget retry.");
+    const restored = applyReadOutputDimensions("history", retry, page());
+    if (isReadOutputBudgetExceeded(restored)) throw new Error("Expected the restored page.");
+    expect((restored.history as { children: { parts?: unknown[] }[] }[])[0]!.children[1]!.parts).toHaveLength(1);
+  });
+
+  it("counts only the collections a budget pass copies (Codex review round 24 of PR #1869)", () => {
+    const hidden = () =>
+      Object.defineProperty({}, "rows", {
+        enumerable: false,
+        get() {
+          throw new Error("unloaded");
+        },
+      });
+    const contract = { command: "list", row_keys: ["items", "section.rows"], continuation_row_keys: ["items"] };
+    // String compaction alone, then a cut to items: neither reads a collection the compacted copy never holds.
+    const strings = applyReadOutputDimensions("list", { outputBudget: 400, outputRowContract: true }, { items: [{ id: "i0", title: "t".repeat(3000) }], section: hidden(), row_contract: contract });
+    if (isReadOutputBudgetExceeded(strings)) throw new Error("Expected the string-compacted page.");
+    expect(strings.items).toHaveLength(1);
+    const items = Array.from({ length: 12 }, (_, index) => ({ id: `i${index}`, title: "t".repeat(300) }));
+    const cut = applyReadOutputDimensions("list", { outputBudget: 700, outputRowContract: true }, { items, section: hidden(), row_contract: contract });
+    if (isReadOutputBudgetExceeded(cut)) throw new Error("Expected compacted rows.");
+    expect((cut.items as unknown[]).length).toBeLessThan(12);
+    expect(cut.output_budget_truncation?.continuations.map((entry) => entry.path)).toEqual(["items"]);
+  });
+
+  it("reads no row_keys declaration when the envelope fits its budget (Codex review round 24 of PR #1869)", () => {
+    const rowContract = Object.defineProperty({ command: "list", continuation_row_keys: ["items"] }, "row_keys", {
+      enumerable: false,
+      get() {
+        throw new Error("unloaded keys");
+      },
+    });
+    const page = applyReadOutputDimensions("list", { outputRowContract: true, outputBudget: 10000 }, { items: [{ id: "a" }], row_contract: rowContract });
     if (isReadOutputBudgetExceeded(page)) throw new Error("Expected the page.");
     expect(page.items).toEqual([{ id: "a" }]);
   });
