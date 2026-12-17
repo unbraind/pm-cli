@@ -376,7 +376,12 @@ function collectResolverOutcomes(
     if (!isRecord(rawOutcome) || typeof rawOutcome.resolver !== "string") {
       return;
     }
-    if (!ATTEMPTED_PROVENANCE_OUTCOME_STATUSES.has(String(rawOutcome.status))) {
+    // Only a string status is classified: coercing another value (an array, an
+    // object whose toString is not callable) misclassifies or throws.
+    if (
+      typeof rawOutcome.status !== "string" ||
+      !ATTEMPTED_PROVENANCE_OUTCOME_STATUSES.has(rawOutcome.status)
+    ) {
       return;
     }
     const key = `${harness}\0${dimension}\0${rawOutcome.resolver}`;

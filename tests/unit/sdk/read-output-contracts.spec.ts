@@ -1302,6 +1302,26 @@ describe("read output contracts", () => {
     expect(keyedRecut.output_budget_truncation).toMatchObject({ continuation_available: false, continuations: [] });
     expect((keyedRecut.output_budget_truncation as { restore_with: string }).restore_with).toContain("continue with next_cursor");
     expect((keyedRecut.output_budget_truncation as { restore_with: string }).restore_with).not.toContain("applied_bound.recovery");
+    // A second cut that withholds the cursor an earlier re-cut named retires that guidance too, although the
+    // earlier cut already emptied the continuations (Codex review round 6).
+    const seventeen = applyReadOutputDimensions(
+      "search",
+      { outputBudget: 800 },
+      {
+        items: Array.from({ length: 17 }, (_, index) => ({ id: `row-${index}`, title: `${index}${"x".repeat(600)}` })),
+        has_more: true,
+        next_cursor: encodeQueryCursor("scope", "row-16", 16),
+        row_contract: { command: "search", row_keys: ["items"] },
+      },
+    ) as Record<string, unknown>;
+    const titled = applyReadOutputDimensions("search", { outputLimit: 3, outputInclude: "title" }, seventeen) as Record<string, unknown>;
+    expect(titled.continuation_kind).toBe("producer_cursor");
+    expect(typeof titled.next_cursor).toBe("string");
+    const titledAgain = applyReadOutputDimensions("search", { outputLimit: 1 }, titled) as Record<string, unknown>;
+    expect(titledAgain).not.toHaveProperty("next_cursor");
+    expect(titledAgain.continuation_kind).toBe("none");
+    expect((titledAgain.output_budget_truncation as { restore_with: string }).restore_with).toContain("applied_bound.recovery");
+    expect(titledAgain.applied_bound).toMatchObject({ restore_with: "recovery" });
     // A lean rendering drops an empty continuations array; a re-cut of that parsed page carries none to retire.
     const { continuations: _dropped, ...sparseTruncation } = budgeted.output_budget_truncation as Record<string, unknown>;
     const leanBudgeted = { ...budgeted, output_budget_truncation: sparseTruncation, continuation_kind: "none" };
@@ -1310,7 +1330,14 @@ describe("read output contracts", () => {
     expect(leanRecut.output_budget_truncation).toEqual(sparseTruncation);
     expect(leanRecut.continuation_kind).toBe("none");
     // Malformed inherited metadata on a caller's own record is not a continuation to retire either.
-    for (const output_budget_truncation of [null, "truncated", { continuations: "none" }]) {
+    for (const output_budget_truncation of [
+      null,
+      "truncated",
+      { continuations: "none" },
+      { continuations: [{}] },
+      { continuations: [{}], budget_tokens: { toString: 0 } },
+      { continuations: [{}], budget_tokens: 0 },
+    ]) {
       const malformed = applyReadOutputDimensions(
         "search",
         { outputLimit: 1, outputBudget: "unbounded" },

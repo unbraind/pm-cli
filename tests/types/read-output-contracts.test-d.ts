@@ -216,6 +216,18 @@ if (!isReadOutputBudgetExceeded(uncutPage)) {
   const kept: string = uncutPage.next_cursor;
   void kept;
 }
+/** A cut retires an inherited budget continuation and rewrites its recovery to a budget reissue. */
+declare const cursorRecoveryPage: {
+  items: { title: string }[];
+  output_budget_truncation: PmReadOutputTruncationDisclosure & {
+    recovery: { cursor: string; cli: "--output-cursor"; sdk: "outputCursor"; mcp: "outputCursor" };
+  };
+};
+const recutRecovery = applyReadOutputDimensions("search", { outputLimit: 1 }, cursorRecoveryPage);
+if (!isReadOutputBudgetExceeded(recutRecovery)) {
+  // @ts-expect-error the cut may have replaced the cursor recovery with a budget reissue.
+  void recutRecovery.output_budget_truncation.recovery.cursor.length;
+}
 /** No budget given means the default budget binds, and it may withhold the cursor too. */
 const defaultBudgetPage = applyReadOutputDimensions(
   "search",

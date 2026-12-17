@@ -1103,6 +1103,30 @@ describe("core/output/output", () => {
     expect(replaced.applied_bound).toMatchObject({ kind: "output_limit", restore_with: "recovery" });
   });
 
+  it("continues a service-replaced page compacted by a budget with its output cursor (Codex review round 6 of PR #1869)", () => {
+    const items = "ABCDEFGHIJKLMNOPQR".split("").map((id) => ({ id, title: `${id}${"x".repeat(600)}` }));
+    const page = { items, count: 18, total: 40, has_more: true, next_cursor: encodeQueryCursor("scope", "R", 17) };
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "swap-output-service-ext",
+          service: "output_format",
+          run: (context) => {
+            const rows = [...(context.payload as { result: typeof page }).result.items];
+            [rows[0], rows[6]] = [rows[6]!, rows[0]!];
+            return { ...page, items: rows };
+          },
+        },
+      ],
+    });
+    // A producer cursor rebuilt after D would skip A, which the service moved past it.
+    const replaced = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "8", outputBudget: "820", json: true }));
+    expect(replaced.items.map((row: { id: string }) => row.id)).toEqual(["G", "B", "C", "D"]);
+    expect(replaced.continuation_kind).toBe("output_cursor");
+    expect(() => decodeQueryCursorEnvelope(replaced.next_cursor)).toThrow();
+  });
+
   it("uses non-string output service results as the rendered payload and falls back for non-string errors", () => {
     setActiveExtensionServices({
       overrides: [

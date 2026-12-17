@@ -120,6 +120,16 @@ describe("provenance resolver health", () => {
               status: "unavailable",
               resolver: "claude_session_file",
             },
+            // Only a string status is classified: coercing these would throw
+            // or count a zero-success attempt (Codex review round 6 of PR #1869).
+            ignored_uncoercible_status: {
+              status: { toString: "x" },
+              resolver: "claude_session_file",
+            },
+            ignored_array_status: {
+              status: ["resolved"],
+              resolver: "claude_session_file",
+            },
             model: {
               status: "failed",
               resolver: "claude_session_file",

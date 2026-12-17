@@ -401,14 +401,26 @@ export interface PmReadOutputAppliedBound {
  * bound, so a declared one widens to the union and keeps its optionality.
  */
 type WithOutputLimitBound<Result> = Result extends unknown
-  ? "applied_bound" extends keyof Result
-    ? {
-        [Key in keyof Result]: Key extends "applied_bound"
-          ? Result[Key] | PmReadOutputAppliedBound
-          : Result[Key];
-      }
-    : Result & { applied_bound?: PmReadOutputAppliedBound }
+  ? WithReplacedOutputLimitReceipts<Result> &
+      ("applied_bound" extends keyof Result ? unknown : { applied_bound?: PmReadOutputAppliedBound })
   : never;
+
+/**
+ * A cut replaces a producer's own applied bound and retires an inherited
+ * budget continuation, rewriting its recovery, so both declared receipts
+ * widen to what the cut writes (Codex review round 6 of PR #1869).
+ */
+type WithReplacedOutputLimitReceipts<Result> = [
+  Extract<keyof Result, "applied_bound" | "output_budget_truncation">,
+] extends [never]
+  ? Result
+  : {
+      [Key in keyof Result]: Key extends "applied_bound"
+        ? Result[Key] | PmReadOutputAppliedBound
+        : Key extends "output_budget_truncation"
+          ? Result[Key] | PmReadOutputTruncationDisclosure
+          : Result[Key];
+    };
 
 /** The output limit a caller may pass, in either spelling the runtime reads (`outputLimit ?? output_limit`). */
 type OutputLimitOption<Options> =
@@ -2668,9 +2680,12 @@ function rebaseCompactedProducerCursor(
   cursorContinuesExistingPage: boolean,
 ): ProducerCursorRebase {
   if (readOutputCutPaths(projected, state.rowsBefore).length === 0) return "not_needed";
-  // Native producers page `items`; an extension may page another collection
-  // and return `items` beside it, so its cursor is never rebased from them.
-  if (state.command.startsWith("extension:")) return "impossible";
+  // Native producers page `items`. An extension may page another collection
+  // and return `items` beside it, a replacing handler pages its own rows, and
+  // an output_format service may reorder the producer's: none of their
+  // cursors is rebased from the rows delivered, on either pass (Codex review
+  // round 6 of PR #1869).
+  if (!state.nativeHandler) return "impossible";
   const { originalItems, cursorSource, originalItemOffset } = state;
   if (typeof cursorSource !== "string" || !Array.isArray(projected.items)) {
     return "impossible";
@@ -2751,9 +2766,18 @@ function invalidateInheritedOutputContinuation(
   projected: Record<string, unknown>,
   continuation: "producer_cursor" | "none",
 ): void {
-  const truncation = projected.output_budget_truncation as Partial<PmReadOutputTruncationDisclosure> | undefined;
-  if (!Array.isArray(truncation?.continuations) || truncation.continuations.length === 0) return;
-  const tokens = truncation.budget_tokens as number;
+  const truncation = projected.output_budget_truncation;
+  if (!isRecord(truncation)) return;
+  // A receipt without a positive whole budget names no recovery that could run.
+  const tokens = truncation.budget_tokens;
+  if (typeof tokens !== "number" || !Number.isSafeInteger(tokens) || tokens <= 0) return;
+  // The guidance to retire: an output continuation, or a cursor an earlier cut
+  // named, which this cut may have rebased again or withheld.
+  const continues =
+    (Array.isArray(truncation.continuations) && truncation.continuations.length > 0) ||
+    projected.continuation_kind === "producer_cursor" ||
+    projected.continuation_kind === "output_cursor";
+  if (!continues) return;
   const next =
     continuation === "producer_cursor"
       ? "continue with next_cursor"
@@ -2763,7 +2787,7 @@ function invalidateInheritedOutputContinuation(
     ...truncation,
     continuation_available: false,
     continuations: [],
-    restore_with: `A later output limit cut rows this continuation would have replayed: ${next}, with --output-budget ${String(tokens)}.`,
+    restore_with: `A later output limit cut this page: ${next}, with --output-budget ${String(tokens)}.`,
     recovery: {
       cli: `--output-budget ${String(tokens)}`,
       sdk: { outputBudget: tokens },
