@@ -1855,6 +1855,27 @@ describe("read output contracts", () => {
     expect(replay.continuation_kind).toBe("none");
   });
 
+  it("names the reissue when a re-cut retires the only route to a companion an earlier budget shortened (Codex review round 17 of PR #1869)", () => {
+    const rows = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => ({ id: `${prefix}${index}`, t: "x".repeat(220) }));
+    const budgeted = applyReadOutputDimensions("list", { outputBudget: 700 }, {
+      items: rows("i", 6),
+      extras: rows("e", 6),
+      has_more: true,
+      next_cursor: encodeQueryCursor("s", "i5", 5),
+      row_contract: { command: "list", row_keys: ["items", "extras"] },
+    });
+    if (isReadOutputBudgetExceeded(budgeted)) throw new Error("Expected compacted rows.");
+    expect(budgeted.output_budget_truncation?.compacted_row_paths).toContain("extras");
+    const recut = applyReadOutputDimensions("list", { outputLimit: 1 }, budgeted);
+    if (isReadOutputBudgetExceeded(recut)) throw new Error("Expected the re-cut page.");
+    // A producer cursor after i0 continues items alone, so e1-e5 would have no route left.
+    expect(recut.next_cursor).toBeNull();
+    expect(recut.continuation_kind).toBe("none");
+    expect(recut.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 4 } } });
+    // The retired continuation's retry keeps the earlier budget, so its multiplier is 1.
+    expect(recut.output_budget_truncation).toMatchObject({ recovery_budget_multiplier: 1, recovery: { sdk: { outputLimit: 4, outputBudget: 700 } } });
+  });
+
   it("cuts a declared collection the page inherits by the rule it counts it with (CodeRabbit review of PR #1869)", () => {
     const section: Record<string, unknown> = Object.create({ rows: [{ title: "A" }, { title: "B" }] });
     const cut = applyReadOutputDimensions("search", { outputLimit: 1, outputBudget: "unbounded" }, {

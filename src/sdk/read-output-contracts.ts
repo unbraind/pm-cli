@@ -2986,6 +2986,18 @@ function readOutputDeclaredRowCollections(
 }
 
 /**
+ * Whether an earlier budget pass's receipt names a collection beside `items`
+ * that it shortened. This cut retires that collection's continuation, and a
+ * producer cursor continues `items` alone, so only the reissue still restores
+ * those rows (Codex review round 17 of PR #1869).
+ */
+function inheritedCompanionCut(projected: Record<string, unknown>): boolean {
+  const truncation = projected.output_budget_truncation;
+  const paths: unknown[] = isRecord(truncation) && Array.isArray(truncation.compacted_row_paths) ? truncation.compacted_row_paths : [];
+  return paths.some((path) => typeof path === "string" && path !== "items" && !path.startsWith("items."));
+}
+
+/**
  * Retire an output-cursor continuation an earlier budget pass attached: its
  * offsets count the rows that pass delivered, which this cut has reduced, so
  * replaying it would skip them. The page continues with the producer cursor
@@ -3017,6 +3029,8 @@ function invalidateInheritedOutputContinuation(
     continuation_available: false,
     continuation_cursor_rebased: continuation === "producer_cursor",
     continuations: [],
+    // The retry keeps the earlier budget, so its multiplier is 1 (Codex review round 17 of PR #1869).
+    recovery_budget_multiplier: 1,
     ...budgetReissue(
       tokens,
       `A later output limit cut this page: continue with next_cursor, with --output-budget ${String(tokens)}.`,
@@ -3064,6 +3078,7 @@ function settleOutputLimitedProducerCursor(
     state.cursorContinuesExistingPage &&
     state.nativeHandler &&
     readOutputCutPaths(projected, state.rowsBefore).every((path) => path === "items") &&
+    !inheritedCompanionCut(projected) &&
     rebaseCompactedProducerCursor(projected, state, true) === "rebased"
   ) {
     invalidateInheritedOutputContinuation(projected, "producer_cursor");
