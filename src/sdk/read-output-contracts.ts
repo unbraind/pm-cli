@@ -35,6 +35,7 @@ import {
   resolveReadOutputPassHooks,
   resolveReadOutputRecoveryBudget,
   updateReadOutputReceiptEstimate,
+  type PmReadOutputRecoveryBudget,
 } from "./read-output-budget.js";
 export { resolveReadOutputRecoveryBudget } from "./read-output-budget.js";
 export type {
@@ -2587,14 +2588,14 @@ function attachReadOutputTruncationDisclosure(
     ReadOutputCollectionBeforeBudget
   >,
   cutPaths: readonly string[],
-  continuationState: Pick<ReadOutputContinuationState, "continuedPath" | "outputLimitReissue">,
+  continuationState: Pick<ReadOutputContinuationState, "continuedPath" | "outputLimitReissue" | "rowsBefore">,
   format: "json" | "toon" | undefined,
 ): void {
   if (!receipt.rows_compacted) return;
   const continuationCursorRebased = continuationCursor === "rebased";
   const overridden =
     resolved.amount?.value === "unbounded" ? (["amount"] as const) : [];
-  const continuations = buildBudgetContinuations(projected, resolved.command, collectionsBeforeBudget, cutPaths, continuationState.continuedPath);
+  const continuations = buildBudgetContinuations(projected, resolved.command, collectionsBeforeBudget, cutPaths, continuationState);
   const primary = continuations[0];
   attachTailRetentionTotal(projected, resolved.command, continuations);
   const continuationHint = primary ? "; page --output-cursor" : "";
@@ -2603,10 +2604,16 @@ function attachReadOutputTruncationDisclosure(
       ? `Truncated by the remaining ${bindingBudget.tokens}-token session budget; start a new output session with a larger token_budget${continuationHint}.`
       : `${bindingBudget.tokens}-token: raise --output-budget${continuationHint}`;
   receipt.migration_hints = [budgetHint, ...resolved.migration_hints];
-  const recoveryBudget = resolveReadOutputRecoveryBudget({
-    effective_budget_tokens: bindingBudget.tokens,
-    measured_result_tokens: measuredResultTokens,
-  });
+  const sizedReissue = primary
+    ? undefined
+    : sizeOutputLimitReissue(continuationState.outputLimitReissue, bindingBudget.tokens, measuredResultTokens, format);
+  // A combined retry reports the multiplier its own budget came from (Codex review round 10 of PR #1869).
+  const recoveryBudget =
+    sizedReissue?.recovery ??
+    resolveReadOutputRecoveryBudget({
+      effective_budget_tokens: bindingBudget.tokens,
+      measured_result_tokens: measuredResultTokens,
+    });
   settleBudgetNextCursor(projected, resolved.command, primary?.cursor, continuationCursor);
   projected.continuation_kind = continuationCursorRebased
     ? "producer_cursor"
@@ -2638,7 +2645,7 @@ function attachReadOutputTruncationDisclosure(
       : budgetReissue(
           recoveryBudget.output_budget,
           `Retry with --output-budget ${recoveryBudget.output_budget} because no declared row collection can be continued.`,
-          sizeOutputLimitReissue(continuationState.outputLimitReissue, bindingBudget.tokens, measuredResultTokens, format),
+          sizedReissue && { limit: sizedReissue.limit, budget: sizedReissue.recovery.output_budget },
         )),
   };
 }
@@ -2671,25 +2678,26 @@ function budgetReissue(
 }
 
 /**
- * The reissue this read's own output limit named, with a budget sized for the
- * page it restores: the measured page plus the rows the limit withheld, so
- * replaying it fits them (Codex review round 9 of PR #1869). A receipt a
- * producer supplied names no reissue here (Greptile review round 10).
+ * The reissue this read's own output limit named, with a budget estimated for
+ * the page it restores: the measured page plus the rows the limit withheld
+ * (Codex review round 9 of PR #1869). It is an estimate: a replay it does not
+ * fit carries its own receipt, so it costs another step, never a row. A
+ * receipt a producer supplied names no reissue here (Greptile review round 10).
  */
 function sizeOutputLimitReissue(
   reissue: OutputLimitReissue | undefined,
   budgetTokens: number,
   measuredResultTokens: number,
   format: "json" | "toon" | undefined,
-): { limit: number; budget: number | "unbounded" } | undefined {
+): { limit: number; recovery: PmReadOutputRecoveryBudget } | undefined {
   if (reissue === undefined) return undefined;
   const restored = Math.max(0, estimateReadOutputTokens(reissue.before, format) - estimateReadOutputTokens(reissue.after, format));
   return {
     limit: reissue.limit,
-    budget: resolveReadOutputRecoveryBudget({
+    recovery: resolveReadOutputRecoveryBudget({
       effective_budget_tokens: budgetTokens,
       measured_result_tokens: measuredResultTokens + restored,
-    }).output_budget,
+    }),
   };
 }
 
@@ -2706,16 +2714,31 @@ function buildBudgetContinuations(
   command: PmReadOutputSurface,
   collectionsBeforeBudget: ReadonlyMap<string, ReadOutputCollectionBeforeBudget>,
   cutPaths: readonly string[],
-  continuedPath: string | undefined,
+  state: Pick<ReadOutputContinuationState, "continuedPath" | "rowsBefore">,
 ): PmReadOutputContinuation[] {
   const kept = new Map(readOutputContinuationRowCollections(projected).map((collection) => [collection.path, collection.value]));
   return [...collectionsBeforeBudget.entries()].flatMap(([path, before]) => {
     const rows = kept.get(path);
     const retainedRows = rows === undefined ? before.rows : rowCount(rows);
-    return retainedRows >= before.rows || keptRowLostNestedRows(path, rows, cutPaths) || overlapsContinuedPath(path, continuedPath)
+    return retainedRows >= before.rows ||
+      keptRowLostNestedRows(path, rows, cutPaths) ||
+      (before.backward && declaresNestedCollection(path, state.rowsBefore)) ||
+      overlapsContinuedPath(path, state.continuedPath)
       ? []
       : [buildReadOutputContinuation(command, path, before, retainedRows)];
   });
+}
+
+/**
+ * Whether the page declares a collection nested under the one at `path`. A
+ * nested declaration names its row by position, and a collection that keeps
+ * its newest tail moves every kept row to a new one, so neither census can say
+ * which kept row lost nested rows: such a collection offers no continuation
+ * (Codex review round 10 of PR #1869).
+ */
+function declaresNestedCollection(path: string, rowsBefore: ReadonlyMap<string, number>): boolean {
+  const prefix = `${path}.`;
+  return [...rowsBefore.keys()].some((nested) => nested.startsWith(prefix));
 }
 
 /**
@@ -2817,7 +2840,8 @@ function rebaseCompactedProducerCursor(
   // A producer cursor names its page's last row; a row that does not read as
   // that id is not the row the cursor was keyed by. A budget-compacted last
   // page has only the incoming cursor, whose row is not on the page (pm-2lx2fs).
-  if (cursorContinuesExistingPage && readOutputOwnRowId(originalItems.at(-1)) !== cursor.after_id) {
+  // An indexed read: a payload array may carry its own `at` (Codex review round 10 of PR #1869).
+  if (cursorContinuesExistingPage && readOutputOwnRowId(originalItems[originalItems.length - 1]) !== cursor.after_id) {
     return "impossible";
   }
   const lastId = readOutputOwnRowId(originalItems[retainedCount - 1]);

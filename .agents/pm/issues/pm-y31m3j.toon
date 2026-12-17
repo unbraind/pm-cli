@@ -6,10 +6,10 @@ status: open
 priority: 3
 tags[3]: read-output,sdk,types
 created_at: "2026-12-17T02:51:11.432Z"
-updated_at: "2026-12-17T03:58:22.926Z"
+updated_at: "2026-12-17T07:28:07.966Z"
 author: "harness:claude-code"
 estimated_minutes: 240
-acceptance_criteria: "A result type declaring output_budget_truncation: null keeps a usable success variant whose receipt is typed null, and a type test reads items from it; A result typed Record<string, Row[]> types applied_bound and output_budget_truncation as the receipts after an output limit, and a type test rejects applied_bound.map; Typed PmClient reads keep their declared receipts, and the SDK surface snapshot records the classified change with an acknowledgement; PmReadOutputMetadata declares continuation_kind (producer_cursor, output_cursor, none), so a typed list or search caller can tell whether next_cursor goes to after or outputCursor without a cast or a comparison with the budget receipt"
+acceptance_criteria: "A result type declaring output_budget_truncation: null keeps a usable success variant whose receipt is typed null | PmReadOutputTruncationDisclosure (a budget pass that compacts rows writes the disclosure even over a declared null, so a null-only type would be unsound), and a type test reads items from it; A result typed Record<string, Row[]> types applied_bound and output_budget_truncation as the receipts after an output limit, and a type test rejects applied_bound.map; Typed PmClient reads keep their declared receipts, and the SDK surface snapshot records the classified change with an acknowledgement; PmReadOutputMetadata declares continuation_kind (producer_cursor, output_cursor, none), so a typed list or search caller can tell whether next_cursor goes to after or outputCursor without a cast or a comparison with the budget receipt"
 parent: pm-5t33or
 risk: medium
 confidence: high

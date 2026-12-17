@@ -95,10 +95,11 @@ function readCutPages(
     }
     seen.push(...pageRowKeys(page));
     outputLimit = "1";
-    if (typeof page.next_cursor !== "string") break;
+    // The walk ends only on a terminal page: neither a cursor nor a reissue.
+    if (typeof page.next_cursor !== "string") return { seen, reissues };
     after = page.next_cursor;
   }
-  return { seen, reissues };
+  throw new Error(`${base.join(" ")} never reached a terminal page (last cursor ${String(after)})`);
 }
 
 describe("query cursor pagination", () => {

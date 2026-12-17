@@ -361,7 +361,9 @@ the rows, next cursor and page state needed to advance the chain: `has_more`
 on every resumed page, true when `next_cursor` is present and false on the
 last page. An `--output-limit` that cuts a page's rows also sets `has_more`,
 with `truncated` and `applied_bound` naming that limit. A cursor on such a page
-continues with the first row the limit withheld, so on every page a loop
+continues its own collection from the first row the limit withheld there; it
+recovers no row withheld from another collection, which the page's
+`applied_bound.recovery` still names. On every page a loop
 continues with `next_cursor` while `has_more` is true: a producer cursor goes
 to `--after`, and an output cursor a budget left in its place
 (`continuation_kind: "output_cursor"`) to `--output-cursor` with the same
@@ -376,8 +378,8 @@ guess), the page carries none (`search` and
 `context` omit `next_cursor`, while `list --json` reports it as null) and
 `applied_bound.recovery` names the reissue: the same request, `after` included,
 with the `--output-limit` (`outputLimit`) it gives, which no collection of the
-page exceeds. When a budget on the same read also withheld rows and no cursor
-can recover them, `output_budget_truncation.recovery` carries the combined
+page exceeds. Where the budget on the same read left no cursor,
+`output_budget_truncation.recovery` carries the combined
 retry (`outputLimit` with `outputBudget`, `--output-limit <n> --output-budget
 <m>`); `applied_bound.recovery` stays the amount-only fallback. A page whose
 `applied_bound` names the reissue needs it before a loop ends, even beside a

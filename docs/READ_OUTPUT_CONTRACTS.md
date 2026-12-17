@@ -181,10 +181,12 @@ with it, and replace the cut page with the reissued one rather than appending
 it: the reissue returns the cut page's rows again. A page whose `applied_bound`
 names that reissue needs it before the loop ends, even when it also carries a
 cursor: the cursor continues only the collection it covers, and replaying it
-keeps the same output limit, so another cut collection would stay cut. When a
-budget on the same read also withheld rows, `output_budget_truncation.recovery`
-carries the combined retry (`outputLimit` with `outputBudget`); use it in place
-of the amount-only `applied_bound.recovery`. A cursor is rebased only on a page the native handler produced,
+keeps the same output limit, so another cut collection would stay cut. Where
+`output_budget_truncation.recovery` carries `outputLimit` (the combined retry
+with `outputBudget`, offered where the budget left no cursor), use it in place
+of the amount-only `applied_bound.recovery`. Otherwise, even beside a budget
+cursor, reissue with `applied_bound.recovery`: its replay names any further
+budget step in its own receipt. A cursor is rebased only on a page the native handler produced,
 only when `items` is the one collection the limit cut, and only through each
 row's own `id`, which must also name the producer cursor's last row. Every
 other cut page names the reissue: rows without their own `id` (a full `search`
@@ -210,8 +212,12 @@ continuation for a collection that contains or lies inside the one that cursor
 sliced, since its rows there are not the rows a replay holds. Wherever a budget
 receipt offers no continuation while this read's own output limit named the
 reissue, its retry carries both: `recovery.sdk` is `{ outputLimit, outputBudget }`
-(`--output-limit N --output-budget M`), with a budget sized for the rows the
-reissue restores, because the budget alone would cut the same rows again. An
+(`--output-limit N --output-budget M`), with a budget estimated for the rows
+the reissue restores, because the budget alone would cut the same rows again.
+The estimate leaves out what it cannot see before the replay (a session
+ledger's growth, a different rendering), so a replay it does not fit carries
+its own receipt: that costs another step, never a row. The receipt's
+`recovery_budget_multiplier` is the one that budget came from. An
 `applied_bound` the producer supplied never adds a limit to that retry. A later output limit applied to a result that
 already carries a budget continuation retires that continuation, whose offsets
 count the rows the earlier pass delivered; the page continues with the cursor
@@ -507,7 +513,10 @@ replaying the cursor delivers the newest rows before that offset. A cursor whose
 direction disagrees with the path's declared retention is refused as
 `read_output_cursor_stale`. A withheld tail also sets the policy's `total_key`
 (`total_count`) beside `count`, and a producer `returned_count` is refreshed to
-the delivered page.
+the delivered page. Keeping the tail moves every kept row to a new position, so
+a collection nested under one of those paths, whose declaration names its row
+by position, no longer names the same row. Such a page offers no continuation
+for the tail path and names its budget retry instead.
 
 The MCP `pm_comments` listing applies no producer page of its own
 ([pm-sbqn4h](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-sbqn4h.toon);
