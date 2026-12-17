@@ -2850,10 +2850,19 @@ function outputLimitNamedReissue(projected: Record<string, unknown>): boolean {
  * whenever its rows carry one. A rebase reads no other field: a full search
  * hit, a `--fields item.id` row, or a custom field that happens to be called
  * `item` may carry an id-shaped value that is not that identity, so those
- * pages name the reissue instead (PR #1869 review round 4).
+ * pages name the reissue instead (PR #1869 review round 4). A row whose
+ * element or `id` getter throws has no identity a cursor can be keyed by, so
+ * its page names the reissue rather than failing the read (Codex review round
+ * 15 of PR #1869).
  */
-function readOutputOwnRowId(row: unknown): unknown {
-  return isRecord(row) ? row.id : undefined;
+function readOutputOwnRowId(rows: readonly unknown[], index: number): unknown {
+  try {
+    // An indexed read: a payload array may carry its own `at` (Codex review round 10 of PR #1869).
+    const row = rows[index];
+    return isRecord(row) ? row.id : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -2910,11 +2919,10 @@ function rebaseCompactedProducerCursor(
   // A producer cursor names its page's last row; a row that does not read as
   // that id is not the row the cursor was keyed by. A budget-compacted last
   // page has only the incoming cursor, whose row is not on the page (pm-2lx2fs).
-  // An indexed read: a payload array may carry its own `at` (Codex review round 10 of PR #1869).
-  if (cursorContinuesExistingPage && readOutputOwnRowId(originalItems[originalItems.length - 1]) !== cursor.after_id) {
+  if (cursorContinuesExistingPage && readOutputOwnRowId(originalItems, originalItems.length - 1) !== cursor.after_id) {
     return "impossible";
   }
-  const lastId = readOutputOwnRowId(originalItems[retainedCount - 1]);
+  const lastId = readOutputOwnRowId(originalItems, retainedCount - 1);
   if (typeof lastId !== "string" || lastId.length === 0) return "impossible";
   const afterIndex = cursorContinuesExistingPage
     ? sourceIndex - (originalItemCount - retainedCount)

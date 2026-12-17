@@ -1776,6 +1776,20 @@ describe("read output contracts", () => {
     expect((replaced.items[1] as { rows: unknown[] }).rows).toEqual(["2", "3", big]);
   });
 
+  it("names the reissue rather than failing where a row's identity getter throws (Codex review round 15 of PR #1869)", () => {
+    const unreadable = Object.defineProperty({ title: "B" }, "id", {
+      get() {
+        throw new Error("unloaded");
+      },
+    });
+    const page = () => ({ items: [{ id: "A", title: "A" }, unreadable], has_more: true, next_cursor: encodeQueryCursor("scope", "B", 1) });
+    const cut = applyReadOutputDimensions("list", { outputLimit: 1 }, page());
+    if (isReadOutputBudgetExceeded(cut)) throw new Error("Expected the cut page.");
+    expect(cut.items).toEqual([{ id: "A", title: "A" }]);
+    expect(cut.next_cursor).toBeNull();
+    expect(cut.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
+  });
+
   it("falls back to the measured page when withheld rows cannot be estimated (Codex review round 11 of PR #1869)", () => {
     let deep: unknown = 1;
     for (let depth = 0; depth < 20_000; depth += 1) deep = [deep];
