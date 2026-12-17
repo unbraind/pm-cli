@@ -1219,16 +1219,24 @@ export function formatOutput(result: unknown, options: OutputOptions): string {
 interface PagedRowSnapshot {
   readonly rows: readonly unknown[];
   readonly cursor: unknown;
+  /** A row identity could not be read (a throwing getter), so nothing can show the page unchanged. */
+  readonly unreadable?: true;
 }
 
 /** Copy the identities out, so a hook that later mutates the page in place cannot change the snapshot. */
 function snapshotPagedRows(page: unknown): PagedRowSnapshot {
   const record = isPlainObject(page) ? page : {};
-  const items: unknown = record.items;
-  const rows: unknown[] = [];
-  // Indexed reads into a host-owned array: a payload array may carry its own `map` (CodeRabbit review of PR #1869).
-  if (Array.isArray(items)) for (let index = 0; index < items.length; index += 1) rows.push(contextIntentRowId(items[index]));
-  return { rows, cursor: record.next_cursor };
+  try {
+    const items: unknown = record.items;
+    const rows: unknown[] = [];
+    // Indexed reads into a host-owned array: a payload array may carry its own `map` (CodeRabbit review of PR #1869).
+    if (Array.isArray(items)) for (let index = 0; index < items.length; index += 1) rows.push(contextIntentRowId(items[index]));
+    return { rows, cursor: record.next_cursor };
+  } catch {
+    // A payload getter may throw where serialization never reads it; the page
+    // still renders, and counts as changed (Codex review round 14 of PR #1869).
+    return { rows: [], cursor: undefined, unreadable: true };
+  }
 }
 
 /**
@@ -1241,6 +1249,7 @@ function snapshotPagedRows(page: unknown): PagedRowSnapshot {
  */
 function hookChangedPagedRows(producer: PagedRowSnapshot, delivered: unknown): boolean {
   const after = snapshotPagedRows(delivered);
+  if (producer.unreadable === true || after.unreadable === true) return true;
   return (
     after.cursor !== producer.cursor ||
     after.rows.length !== producer.rows.length ||

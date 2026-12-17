@@ -179,9 +179,10 @@ cursor, and two receipts can name a reissue:
   to `--after`. It resumes at the first row the budget withheld in the one
   collection it covers, not at a row the output limit withheld.
 - `applied_bound.recovery` (`restore_with: "recovery"`) names the output
-  limit's reissue: the same request, `after` included, with the
-  `--output-limit <n>` (`outputLimit`) it gives, which no collection of the
-  page exceeds.
+  limit's reissue: the same request, `after` and any `--output-cursor`
+  included, with the `--output-limit <n>` (`outputLimit`) it gives, which no
+  collection of the page exceeds. On a page an output cursor served, the
+  reissue keeps that cursor and replaces only that slice.
 - `output_budget_truncation.recovery` names the budget's own next step: a
   cursor, or a retry. Apply every control a retry carries. Where it carries
   `outputLimit` with `outputBudget` (the combined retry, offered where the
@@ -200,7 +201,14 @@ A loop therefore, on each page:
    continues from the replacement's own cursor and receipts, never from the
    cut page's cursor: the replacement returns the cut page's rows again, so
    rows a cursor from the cut page delivered would arrive twice. Rows already
-   collected through such a cursor are discarded with the cut page;
+   collected through such a cursor are discarded with the cut page. A retry
+   that leaves an output cursor out restarts the producer page instead, and
+   so replaces that page and every page served by its cursors. Under an
+   output session, the reissue replays the session state the cut page was
+   read with, and the loop carries the replacement's `read_session.next_state`
+   forward: the state a discarded page returned already counts its rows as
+   seen and its tokens as spent, so the replacement would return those rows
+   as `context_ref` rows and charge them twice;
 3. otherwise follows `next_cursor` while `has_more` is true, to `--after` or
    `--output-cursor` according to its kind.
 
@@ -216,17 +224,19 @@ override or an `output_format` service) that changed its rows' identities or
 order (a hook that returns the producer's rows in order, such as a structured
 copy that adds fields, keeps the cursor exact), and
 `context`,
-whose two focus collections share one producer order. A cut page that names
-the reissue offers no cursor at all, whatever the cursor's type (an
-extension's own offset token included). The same holds for the producer's
-last page, which has no cursor of its own: a position taken from the incoming
+whose two focus collections share one producer order. The limit step keeps
+no producer cursor on a cut page that names the reissue, whatever the
+cursor's type (an extension's own offset token included); a budget pass on the
+same read may still add its own output cursor beside the reissue. The same
+holds for the producer's last page, which has no cursor of its own: a position taken from the incoming
 `after` would be a guess once that row is deleted, while the reissue repeats it
 and the producer places it exactly. An output budget on the same read that
 withholds no rows of its own (it only shortens strings) leaves the cursor as
 the limit settled it; one that withholds rows continues them as described
-under budget compaction. No cursor, producer or output, resumes after a row
-the page keeps whose nested rows either cut withheld, since it would skip
-them: such a page offers none. A page an output cursor served offers no
+under budget compaction. No cursor, producer or output, advances past a
+row the page keeps whose nested rows either cut withheld, since it would skip
+them; an output cursor over those nested rows themselves (`items.0.rows`)
+still continues them. A page an output cursor served offers no
 continuation for a collection that contains or lies inside the one that cursor
 sliced, since its rows there are not the rows a replay holds. Wherever a budget
 receipt offers no continuation while this read's own output limit named the
@@ -472,7 +482,7 @@ from the exact active result passed to telemetry and after-command hooks.
 
 String compaction shortens an explanatory string longer than 240 UTF-16 code units to a Unicode-safe prefix followed by the compaction marker `…[+N chars]`, where `N` is the number of code units left out. The marker is the write-side signal: `pm comments`, `pm notes` and `pm learnings` refuse an `--edit` whose replacement text ends with it (`annotation_text_compacted`, exit 2, nothing written), because that text came from a compacted read and would replace the stored entry with the prefix. Re-read the entry with `--output-budget unbounded`, apply the change to the full text, and retry; a bare trailing ellipsis is ordinary text and is accepted. A continuation token is never compacted: any string under a `cursor` key or a key ending in `_cursor` (`next_cursor`, `output_cursor`, `source_cursor`, ...) is emitted whole in JSON and TOON, with or without `--for`. The exemption covers the envelope and its sections, not tracker item documents: on the native item reads `get`, `list` and `search`, the fields of `item` and of every `items` row are item content, so a custom field named like a continuation key (`sync_cursor`, `next_cursor`) compacts like any other string and a budgeted page still returns its rows. Every other surface keeps the exemption at any depth, including an extension that declares `items` rows, because its rows may carry genuine tokens. A cursor argument that still carries an ellipsis is refused with `invalid_query_cursor` (or `read_output_cursor_invalid` for `--output-cursor`) and the reason `cursor_compacted`, naming the larger-budget read that returns it whole.
 
-When rows are dropped to satisfy a ceiling, the result also carries `output_budget_truncation`, naming the binding budget and its source, any explicitly requested dimension the budget overrode, every compacted collection path, and executable CLI/SDK/MCP recovery options — a default ceiling can override an explicit `--output-limit unbounded`, and that override is reported rather than silent. If a producer supplied an opaque item-page cursor, compaction may rebase it to the last row actually returned, reporting `continuation_cursor_rebased: true` and `continuation_kind: "producer_cursor"`, whether or not the row contract declares `items`; following a rebased cursor therefore cannot skip rows removed from the middle of a producer page. It rebases only a page the native handler produced and whose `items` no extension hook (a command-result override or an `output_format` service) reordered, removed or replaced, and only where each kept row's own `id` names its position; rows without one (title-only `search` rows, for example) leave the cursor withheld, and the receipt's `continuation_kind` and `recovery` say how the page continues. A context-intent budget compacts `list` and `search` rows only on such a page; an extension's, a replacing handler's or a hook's page continues with its output cursor instead; keeps its retained rows with `continuation_kind: "none"` and a budget retry when its row contract declares no collection a cursor can replay; or is omitted with its recovery (`PmReadOutputBudgetExceeded`) only when no useful result fits at all. If no useful content can fit, `PmReadOutputBudgetExceeded` provides a discriminated omission result, a compact `{ outputBudget: "unbounded" }` recovery object, and `omitted_result_estimated_tokens`, the last useful-result estimate before omission; use `isReadOutputBudgetExceeded` before accessing result-specific fields. The encoding control `--output-format <toon|json>` also applies to mutation envelopes, including the mutation modes of `comments`, `notes`, `files`, and `docs`. Other universal read controls remain rejected before mutation execution. `--json` remains supported.
+When rows are dropped to satisfy a ceiling, the result also carries `output_budget_truncation`, naming the binding budget and its source, any explicitly requested dimension the budget overrode, every compacted collection path, and executable CLI/SDK/MCP recovery options — a default ceiling can override an explicit `--output-limit unbounded`, and that override is reported rather than silent. If a producer supplied an opaque item-page cursor, compaction may rebase it to the last row actually returned, reporting `continuation_cursor_rebased: true` and `continuation_kind: "producer_cursor"`, whether or not the row contract declares `items`; following a rebased cursor therefore cannot skip rows removed from the middle of a producer page. It rebases only a page the native handler produced and whose `items` no extension hook (a command-result override or an `output_format` service) reordered, removed or replaced, and only where each kept row's own `id` names its position; rows without one (title-only `search` rows, for example) leave the cursor withheld, and the receipt's `continuation_kind` and `recovery` say how the page continues. A context-intent budget (`--for`) compacts `list` and `search` rows only on such a page. Under an intent budget, a replacing handler's or a hook's `list` or `search` page is delivered whole when it fits and otherwise omitted with its recovery (`PmReadOutputBudgetExceeded`), since the intent pass cannot rebuild a cursor from rows it did not order ([pm-w00mm7](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-w00mm7.toon); tracker record excluded from npm). Without an intent, the shared budget pass continues an extension's, a replacing handler's or a hook's page with its output cursor; keeps its retained rows with `continuation_kind: "none"` and a budget retry when its row contract declares no collection a cursor can replay; or is omitted with its recovery (`PmReadOutputBudgetExceeded`) only when no useful result fits at all. If no useful content can fit, `PmReadOutputBudgetExceeded` provides a discriminated omission result, a compact `{ outputBudget: "unbounded" }` recovery object, and `omitted_result_estimated_tokens`, the last useful-result estimate before omission; use `isReadOutputBudgetExceeded` before accessing result-specific fields. The encoding control `--output-format <toon|json>` also applies to mutation envelopes, including the mutation modes of `comments`, `notes`, `files`, and `docs`. Other universal read controls remain rejected before mutation execution. `--json` remains supported.
 
 A command that is not a read surface refuses every universal output control that shapes a read (`--output-include`, `--output-limit`, `--output-budget`, `--output-session`, `--output-cursor`, `--output-row-contract`) with `read_output_surface_unsupported` (exit 2) before it runs; a renderer-only `--output-format toon|json` stays accepted: "Universal output controls apply only to read commands; <command> is not a read surface." `details.output_option_keys` names the control keys the caller supplied. An extension command is a read surface only when it declares `read_output`; its refusal says so ("extension command <command> (<package>) declares no read_output.") and adds `details.extension`, `details.extension_package`, `details.declared_read_output: false` and an author-facing `details.author_recovery` naming the declaration, and the test harness's `findUndeclaredReadSurfaces` reports a read command that lacks it. An importer's or exporter's command (`<name> import`, `<name> export`) cannot declare one, since `registerImporter` and `registerExporter` accept no `read_output`; it is judged by the handler dispatch runs, so a `registerCommand` that later replaces the path is judged as itself. Its refusal keeps naming the owner, adds `details.import_export_command: true`, and advises dropping the controls or exposing the rows through a separate `registerCommand` read command, and the harness never reports it. A custom path bound to a native action (`{ action: "list" }`) can never declare `read_output` either; its refusal still names the extension that owns the path, and a `registerCommand` so bound adds `details.native_action`, and both its `required` text and its `author_recovery` advise binding it to an action of its own before declaring `read_output` ([pm-gh1814](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1814.toon); tracker record excluded from npm). One known exception remains open: a custom path bound to a native action whose first word names a native read surface resolves to that surface, so `files export` registered by `registerExporter("files", handler, { action: "list" })` admits `--output-limit` that its handler never applies instead of refusing it ([pm-db6kl1](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-db6kl1.toon); tracker record excluded from npm). Until it is fixed, do not rely on the refusal for such a path. The CLI, `PmClient.run` and the extension test harness apply the same check, and `READ_OUTPUT_SURFACE_UNSUPPORTED_CODE` is exported ([pm-gh1769](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1769.toon); tracker record excluded from npm).
 

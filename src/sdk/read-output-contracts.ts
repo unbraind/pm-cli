@@ -429,8 +429,16 @@ type WithReplacedOutputLimitReceipts<Result> = [Extract<OutputLimitRewrittenKey,
 /** What a cut may write under a key, for each receipt whose name the key admits. */
 type OutputLimitReceiptRewrite<Value, Key> =
   | ("applied_bound" extends Key ? PmReadOutputAppliedBound : never)
-  // A cut rewrites only a truncation receipt that is a record, so a
-  // declaration that cannot hold one (null) keeps its own type.
+  | BudgetReceiptRewrite<Value, Key>;
+
+/**
+ * What a budget, with or without an output limit, may write under a key: a
+ * continuation kind, and a truncation receipt whose recovery it re-derives
+ * (Codex review rounds 13 and 14 of PR #1869). It rewrites only a truncation
+ * receipt that is a record, so a declaration that cannot hold one (null)
+ * keeps its own type (pm-y31m3j).
+ */
+type BudgetReceiptRewrite<Value, Key> =
   | ("output_budget_truncation" extends Key
       ? [Extract<Value, object>] extends [never]
         ? never
@@ -523,25 +531,27 @@ export type ReadOutputResultForSession<Result, Options> = Options extends unknow
  * already; this covers a caller's own result type. An index signature that
  * admits `next_cursor` widens the same way, so an indexed read sees the
  * withheld cursor, null or omitted (Codex review rounds 12 and 13 of PR
- * #1869). A declared `continuation_kind` widens to every kind a budget or a
- * cut may write, with or without an output limit (round 13).
+ * #1869). A declared `continuation_kind` or truncation receipt widens to
+ * what a budget may write, with or without an output limit (rounds 13-14).
  */
 type OutputLimitedCursor<Result, Options> = MayWithholdCursor<Options> extends true
   ? Result extends unknown
-    ? "next_cursor" extends keyof Result
-      ? WithBudgetRewrittenKeys<Result> & { next_cursor?: Result["next_cursor"] | string | null }
-      : "continuation_kind" extends keyof Result
-        ? WithBudgetRewrittenKeys<Result>
-        : Result
+    ? [Extract<BudgetRewrittenKey, keyof Result>] extends [never]
+      ? Result
+      : WithBudgetRewrittenKeys<Result> &
+          ("next_cursor" extends keyof Result ? { next_cursor?: Result["next_cursor"] | string | null } : unknown)
     : never
   : Result;
+
+/** The keys a bounded read may rewrite on any page: its cursor and the receipts beside it. */
+type BudgetRewrittenKey = "next_cursor" | "continuation_kind" | "output_budget_truncation";
 
 /** Every key but the named cursor, each widened by what a bounded read may write under it. */
 type WithBudgetRewrittenKeys<Result> = {
   [Key in keyof Result as Key extends "next_cursor" ? never : Key]:
     | Result[Key]
     | ("next_cursor" extends Key ? string | null | undefined : never)
-    | ("continuation_kind" extends Key ? "producer_cursor" | "output_cursor" | "none" : never);
+    | BudgetReceiptRewrite<Result[Key], Key>;
 };
 
 const READ_OUTPUT_PRECEDENCE = [
@@ -2857,7 +2867,13 @@ function keptItemsMayHaveLostNestedRows(
   state: ReadOutputContinuationState,
   cutPaths: readonly string[],
 ): boolean {
-  return keptRowLostNestedRows("items", projected.items, cutPaths) || positionalNestingUnverifiable("items", state.command, state);
+  return (
+    keptRowLostNestedRows("items", projected.items, cutPaths) ||
+    positionalNestingUnverifiable("items", state.command, state) ||
+    // A nested output cursor sliced rows inside `items`, so a producer cursor
+    // after the kept rows would deliver them again (Codex review round 14).
+    overlapsContinuedPath("items", state.continuedPath)
+  );
 }
 
 function rebaseCompactedProducerCursor(

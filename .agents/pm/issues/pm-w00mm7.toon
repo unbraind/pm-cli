@@ -1,0 +1,22 @@
+id: pm-w00mm7
+title: "An intent read omits a hook-reordered or handler-replaced list or search page over a numeric budget, although a prefix fits"
+description: "With an output_format service or command-result override that reorders a list or search page, or a handler that replaces the native one, an intent read (--for triage, say) under a numeric --output-budget that the full page exceeds is omitted (output_budget_exceeded, omitted_result: true, recovery outputBudget unbounded). compactContextIntentRows refuses to compact such a page, because a producer cursor rebuilt from rows the hook ordered would skip rows (PR #1869 round 7), and intentBudgetOutcome then omits it. The native page at the same budget returns a prefix with a producer cursor, and without an intent the shared budget pass returns such a page's prefix with an output cursor. Main rebased the producer cursor over the reordered rows instead and could skip rows silently; the omission is safe and its recovery works, but it withholds a prefix that fits. Found by CodeRabbit review of PR #1869."
+type: Issue
+status: open
+priority: 3
+tags[3]: context-intent,extensions,read-output
+created_at: "2026-12-17T10:59:15.042Z"
+updated_at: "2026-12-17T10:59:15.042Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "An intent read of a hook-reordered or handler-replaced list or search page over a numeric budget delivers the retained prefix with an output cursor rather than omitting it, and never a producer cursor rebuilt from the reordered rows; Following that output cursor reaches every withheld row once; READ_OUTPUT_CONTRACTS drops the omission exception"
+parent: pm-5t33or
+risk: medium
+confidence: high
+repro_steps: "Format a list page of 18 long rows with command list, for triage, output limit 1 and output budget 820 under an output_format service that swaps two rows: the result is output_budget_exceeded."
+expected_result: "An intent read of a hook-reordered or handler-replaced list or search page that exceeds a numeric budget returns the prefix that fits with an output cursor, and still withholds the producer cursor."
+actual_result: The page is omitted with output_budget_exceeded and an unbounded recovery.
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-u7fv8i,related,"2026-12-17T10:59:15.042Z","harness:claude-code","cli:create:dep",detected
+  pm-xrd38g,discovered_from,"2026-12-17T10:59:15.042Z","harness:claude-code","cli:create:dep",detected
+body: ""

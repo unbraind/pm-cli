@@ -299,6 +299,14 @@ if (!isReadOutputBudgetExceeded(namedTemplateCut)) {
     void omittedCursor.toUpperCase();
   }
 }
+/** A budget alone re-derives a declared cursor recovery when it compacts again (Codex review round 14 of PR #1869). */
+type CursorReceipt = PmReadOutputTruncationDisclosure & { recovery: Extract<PmReadOutputTruncationDisclosure["recovery"], { cursor: string }> };
+declare const cursorReceiptPage: { items: { title: string }[]; output_budget_truncation: CursorReceipt };
+const reprojectedReceipt = applyReadOutputDimensions("search", { outputBudget: 500 }, cursorReceiptPage);
+if (!isReadOutputBudgetExceeded(reprojectedReceipt) && reprojectedReceipt.output_budget_truncation !== undefined) {
+  // @ts-expect-error the recompaction may name a budget retry instead of a cursor.
+  void reprojectedReceipt.output_budget_truncation.recovery.cursor.length;
+}
 /** A budget alone may replace a declared producer cursor with its own output cursor (Codex review round 13 of PR #1869). */
 declare const budgetOnlyKindPage: { items: { title: string }[]; next_cursor?: string; continuation_kind: "producer_cursor" };
 const budgetOnlyKind = applyReadOutputDimensions("list", { outputBudget: 550 }, budgetOnlyKindPage);

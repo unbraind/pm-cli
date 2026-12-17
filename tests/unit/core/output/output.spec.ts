@@ -1257,6 +1257,20 @@ describe("core/output/output", () => {
     expect(decodeQueryCursorEnvelope(delivered.next_cursor)).toMatchObject({ after_id: "A", after_index: 0 });
   });
 
+  it("renders rows whose identity getter throws, since serialization never reads it (Codex review round 14 of PR #1869)", () => {
+    const row = Object.defineProperty({ title: "b" }, "id", {
+      get() {
+        throw new Error("unloaded");
+      },
+    });
+    expect(JSON.parse(formatOutput({ items: [row] }, { json: true }))).toEqual({ items: [{ title: "b" }] });
+    // On a paged read the unreadable identity cannot show the page unchanged, so no cursor is rebased onto it.
+    const paged = { items: [row, { id: "B", title: "B" }], has_more: true, next_cursor: encodeQueryCursor("scope", "B", 1) };
+    const delivered = JSON.parse(formatOutput(paged, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
+    expect(delivered.items).toEqual([{ title: "b" }]);
+    expect(delivered.next_cursor).toBeNull();
+  });
+
   it("continues a service-replaced page compacted by a budget with its output cursor (Codex review round 6 of PR #1869)", () => {
     const items = "ABCDEFGHIJKLMNOPQR".split("").map((id) => ({ id, title: `${id}${"x".repeat(600)}` }));
     const page = { items, count: 18, total: 40, has_more: true, next_cursor: encodeQueryCursor("scope", "R", 17) };
@@ -1280,6 +1294,8 @@ describe("core/output/output", () => {
     expect(replaced.continuation_kind).toBe("output_cursor");
     // The cursor is the budget's own output cursor, resuming after the four rows this page delivered.
     expect(decodeReadOutputContinuationCursor(replaced.next_cursor)).toMatchObject({ offset: 4 });
+    // The limit's reissue stays beside it: the cursor never resumes at a row the limit withheld (CodeRabbit review of PR #1869).
+    expect(replaced.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 18 } } });
   });
 
   it("uses non-string output service results as the rendered payload and falls back for non-string errors", () => {

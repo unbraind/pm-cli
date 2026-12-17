@@ -378,9 +378,9 @@ the producer's last page, whose position the incoming `after` could only
 guess), the page carries no producer cursor (`search` and
 `context` omit `next_cursor`, while `list --json` reports it as null, unless
 a budget left its own output cursor) and
-`applied_bound.recovery` names the reissue: the same request, `after` included,
-with the `--output-limit` (`outputLimit`) it gives, which no collection of the
-page exceeds. Where the budget on the same read left no cursor,
+`applied_bound.recovery` names the reissue: the same request, `after` and any
+`--output-cursor` included, with the `--output-limit` (`outputLimit`) it gives,
+which no collection of the page exceeds. Where the budget on the same read left no cursor,
 `output_budget_truncation.recovery` carries the combined
 retry (`outputLimit` with `outputBudget`, `--output-limit <n> --output-budget
 <m>`); `applied_bound.recovery` stays the amount-only fallback. A page whose
@@ -388,7 +388,10 @@ retry (`outputLimit` with `outputBudget`, `--output-limit <n> --output-budget
 either kind: a budget cursor never makes it optional. The reissued page
 replaces the cut one, whose rows it returns again, rather than being appended
 to it, and the loop continues from the replacement's own cursor and receipts,
-never from the cut page's cursor, whose rows the replacement would repeat ([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon); tracker record excluded from npm). A first
+never from the cut page's cursor, whose rows the replacement would repeat. A
+retry without the output cursor restarts the producer page and so replaces
+that page and every page its cursors served. Under an output session the
+reissue replays the state the cut page was read with ([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon); tracker record excluded from npm). A first
 `search` or `context` page
 carries `has_more` only when more rows follow, so its absence ends the loop.
 `list` reports it in JSON and in `--full` TOON; its other TOON projections (the

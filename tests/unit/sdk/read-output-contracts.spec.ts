@@ -1750,6 +1750,32 @@ describe("read output contracts", () => {
     expect(replaced).not.toHaveProperty("output_budget_truncation");
   });
 
+  it("keeps no producer cursor on a page whose nested rows an output cursor sliced (Codex review round 14 of PR #1869)", () => {
+    const big = Object.fromEntries(Array.from({ length: 8 }, (_, index) => [`f${index}`, "x".repeat(220)]));
+    const page = () => ({
+      items: [{ id: "a", title: "a" }, { id: "b", title: "b", rows: ["1", "2", "3", big] }, { id: "c", title: "c", ...big }],
+      has_more: true,
+      next_cursor: encodeQueryCursor("scope", "c", 2),
+      row_contract: { command: "list", row_keys: ["items", "items.1.rows"] },
+    });
+    const first = applyReadOutputDimensions("list", { outputBudget: 440 }, page());
+    if (isReadOutputBudgetExceeded(first)) throw new Error("Expected compacted rows.");
+    expect(first.output_budget_truncation?.continuations.map((continuation) => continuation.path)).toEqual(["items.1.rows"]);
+    const cursor = first.output_budget_truncation!.continuations[0]!.cursor;
+    const replay = applyReadOutputDimensions("list", { outputBudget: 440, outputCursor: cursor }, page());
+    if (isReadOutputBudgetExceeded(replay)) throw new Error("Expected compacted rows.");
+    expect(replay.items.map((item) => (item as { id: string }).id)).toEqual(["a"]);
+    // A producer cursor after `a` would deliver `b` with row 1, which the first page already did.
+    expect(replay.next_cursor).toBeNull();
+    expect(replay.continuation_kind).toBe("none");
+    const retry = replay.output_budget_truncation?.recovery.sdk;
+    if (typeof retry !== "object") throw new Error("Expected a budget retry.");
+    const replaced = applyReadOutputDimensions("list", { outputCursor: cursor, ...retry }, page());
+    if (isReadOutputBudgetExceeded(replaced)) throw new Error("Expected the retried page.");
+    expect(replaced.items.map((item) => (item as { id: string }).id)).toEqual(["a", "b", "c"]);
+    expect((replaced.items[1] as { rows: unknown[] }).rows).toEqual(["2", "3", big]);
+  });
+
   it("falls back to the measured page when withheld rows cannot be estimated (Codex review round 11 of PR #1869)", () => {
     let deep: unknown = 1;
     for (let depth = 0; depth < 20_000; depth += 1) deep = [deep];
