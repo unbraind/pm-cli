@@ -378,8 +378,10 @@ resumes, the page keeps no cursor of either kind and names its budget retry:
 a collection beside `items` that no continuation replays (one under a plain
 object such as `details.extras` included), or `items` itself where a row it
 keeps lost nested rows. A producer `next_cursor` and an `items` entry in
-`continuations` are alternative routes for `items`: follow one. Neither recovers a row withheld from another collection,
-which the page's `applied_bound.recovery` or budget retry still names. Where the output limit
+`continuations` are alternative routes for `items`: follow one. Neither recovers a row withheld from another collection:
+that collection's own entry in `continuations` does, where the page offers
+one, and otherwise the reissue `applied_bound.recovery` names or the budget
+retry. Where the output limit
 step cannot keep a producer cursor (rows without their own `id`, such as full `search` hits, a
 cut to a collection beside `items`, a page from an extension, a replacing
 handler or an extension hook (a command-result override or an `output_format`

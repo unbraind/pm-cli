@@ -1,0 +1,22 @@
+id: pm-opl1t1
+title: "An outputInclude selection and declared nested row collections disagree: a nested collection under an owner the selection projected away crashes on main and is dropped on PR #1869, while excluded direct children come back"
+description: "applyReadOutputDimensions projects declared row collections one at a time through mapReadOutputRows. The parent projection (items) runs first and applies the include selection to each row, then each declared nested collection (items.0.children, items.0.details.children) is projected on its own and written back at its declared path. The two projections do not agree on what the selection keeps. With row_keys [items, items.0.details.children] and outputInclude items.id,items.0.details.children.title, the parent projection removes details, and the nested write then reads through the missing owner: main throws TypeError (Cannot read properties of undefined), and PR #1869 returns the page without the selected children. With outputInclude items.id, which selects no child field, the nested write restores items.0.children beside the projected row on main and on PR #1869 (string children come back whole, record children as {id}), and a session that replaced the row with {id, context_ref} gets the children back beside it. Each collection's projection should be derived from one reading of the selection, so a nested collection is kept exactly when the selection names it, and its owners are kept with it."
+type: Issue
+status: open
+priority: 3
+tags[3]: output-include,projection,read-output
+created_at: "2026-12-17T22:09:35.649Z"
+updated_at: "2026-12-17T22:43:33.279Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "With row_keys [items, items.0.details.children] and outputInclude items.id,items.0.details.children.title, the page keeps items[0].details.children with only title per child and throws nothing; With row_keys [items, items.0.children] and outputInclude items.id, the page carries no children on any row, with or without an output session; A unit test pins both cases and the session-replaced row; The include projection derives every collection's kept fields from one parse of the selection"
+parent: pm-5t33or
+risk: medium
+confidence: high
+severity: medium
+repro_steps: "1. applyReadOutputDimensions('list', { outputInclude: 'items.id,items.0.details.children.title' }, { items: [{ id: 'A', details: { children: [{ id: 'c1', title: 'one' }] } }, { id: 'B' }], row_contract: { command: 'list', row_keys: ['items', 'items.0.details.children'] } }). 2. Main throws; PR #1869 returns items without details. 3. Repeat with outputInclude 'items.id' and row_keys [items, items.0.children] over items[0].children ['x','y']: children come back."
+expected_result: "A declared nested collection is delivered exactly when the include selection names a path into it, with the owners on that path kept, and is absent when the selection does not name it, with or without an output session."
+actual_result: On main a nested collection under an owner the selection removed throws TypeError; on PR #1869 it is dropped silently. A nested collection the selection excludes comes back beside the projected row on both.
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-xrd38g,discovered_from,"2026-12-17T22:09:35.649Z","harness:claude-code","cli:create:dep",detected
+body: ""

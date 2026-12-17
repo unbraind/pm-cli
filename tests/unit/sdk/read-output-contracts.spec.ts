@@ -2221,6 +2221,64 @@ describe("read output contracts", () => {
     expect(page.items).toEqual([{ id: "a" }]);
   });
 
+  it("names the retry where a replay cuts a descendant its declaration names at another position (Codex review round 25 of PR #1869)", () => {
+    const big = (id: string) => ({ id, ...Object.fromEntries(Array.from({ length: 8 }, (_, index) => [`s${index}`, "q".repeat(200)])) });
+    const page = () => ({
+      items: [{ id: "A" }, { id: "B", children: [big("b1"), big("b2")] }],
+      extras: [1, 2],
+      row_contract: { command: "list", row_keys: ["items", "items.1.children", "extras"] },
+    });
+    const first = applyReadOutputDimensions("list", { outputBudget: 800 }, page());
+    if (isReadOutputBudgetExceeded(first)) throw new Error("Expected compacted rows.");
+    const cursor = first.output_budget_truncation?.continuations.find((entry) => entry.path === "items")?.cursor;
+    if (cursor === undefined) throw new Error("Expected an items continuation.");
+    const replay = applyReadOutputDimensions("list", { outputBudget: 800, outputCursor: cursor }, page());
+    if (isReadOutputBudgetExceeded(replay)) throw new Error("Expected the replay page.");
+    const childIds = (result: Record<string, unknown>) => (result.items as { children: { id: string }[] }[])[0]!.children.map((child) => child.id);
+    // B moved to position 0, so its children are undeclared here; the compactor still names the cut below the slice.
+    expect(childIds(replay)).toEqual(["b1"]);
+    expect(replay.output_budget_truncation?.compacted_row_paths).toContain("items.0.children");
+    expect(replay.output_budget_truncation?.continuations).toEqual([]);
+    const retry = replay.output_budget_truncation?.recovery.sdk;
+    if (typeof retry !== "object") throw new Error("Expected the budget retry.");
+    const restored = applyReadOutputDimensions("list", { outputCursor: cursor, ...retry }, page());
+    if (isReadOutputBudgetExceeded(restored)) throw new Error("Expected the restored page.");
+    expect(childIds(restored)).toEqual(["b1", "b2"]);
+  });
+
+  it("counts a declaration with a padded row index as the row lookup resolves it (Codex review round 25 of PR #1869)", () => {
+    const items = Array.from({ length: 6 }, (_, index) => ({
+      id: `r${index}`,
+      title: "t".repeat(220),
+      ...(index === 0 ? { parts: Array.from({ length: 9 }, () => "p".repeat(220)) } : {}),
+    }));
+    const page = applyReadOutputDimensions(
+      "list",
+      { outputBudget: 600 },
+      { items, has_more: true, next_cursor: encodeQueryCursor("s", "r5", 5), row_contract: { command: "list", row_keys: ["items", "items.00.parts"], continuation_row_keys: ["items"] } },
+    );
+    if (isReadOutputBudgetExceeded(page)) throw new Error("Expected compacted rows.");
+    // r0 keeps one of its nine parts: neither a producer cursor nor an items continuation would deliver the other eight.
+    expect((page.items as { parts: unknown[] }[])[0]!.parts).toHaveLength(1);
+    expect(page.next_cursor).toBeNull();
+    expect(page.output_budget_truncation?.continuations).toEqual([]);
+  });
+
+  it("reads no row declaration the compacted copy does not hold (Codex review round 25 of PR #1869)", () => {
+    for (const count of [1, 10]) {
+      const rowContract = Object.defineProperty({ command: "list", continuation_row_keys: ["items"] }, "row_keys", {
+        enumerable: false,
+        get() {
+          throw new Error("unloaded keys");
+        },
+      });
+      const items = Array.from({ length: count }, (_, index) => ({ id: `i${index}`, title: "t".repeat(3000) }));
+      const page = applyReadOutputDimensions("list", { outputBudget: 500 }, { items, row_contract: rowContract });
+      if (isReadOutputBudgetExceeded(page)) throw new Error("Expected the compacted page.");
+      expect((page.items as unknown[]).length).toBeGreaterThan(0);
+    }
+  });
+
   it("cuts an inherited sibling collection after replacing its owner (CodeRabbit review of PR #1869)", () => {
     const section = Object.assign(Object.create({ beta: [1, 2], inner: { rows: [5, 6] } }) as Record<string, unknown>, { alpha: [3, 4] });
     const cut = applyReadOutputDimensions("list", { outputLimit: 1 }, {

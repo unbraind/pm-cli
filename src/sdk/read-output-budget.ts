@@ -493,6 +493,7 @@ export function compactReadOutputToBudget(
   retainsTail: (path: string) => boolean = () => false,
   surface?: string,
   deferredPath: (path: string) => boolean = () => false,
+  beforeRows?: (copy: Record<string, unknown>) => void,
 ): Record<string, unknown> {
   const stringCompactionState: StringCompactionState = { compacted: false };
   const compacted = Object.fromEntries(
@@ -509,6 +510,8 @@ export function compactReadOutputToBudget(
   preserveReadOutputRowContract(result, compacted);
   receipt.strings_compacted = stringCompactionState.compacted;
   compacted.read_output = receipt;
+  // The copy row compaction is about to cut, for a caller that counts its rows first.
+  beforeRows?.(compacted);
   compactRowsToBudget(compacted, receipt, budget, minimumRowsByPath, format, finalize, retainsTail, deferredPath);
   updateReadOutputReceiptEstimate(compacted, receipt, format);
   return compacted;

@@ -210,10 +210,11 @@ void (uncappedActivity.applied_bound.kind === "output_limit");
 const uncutPage = applyReadOutputDimensions(
   "search",
   { outputInclude: "title", outputBudget: "unbounded" as const },
-  { items: [{ title: "one" }], next_cursor: "opaque-producer-cursor" },
+  { items: [{ title: "one" }], next_cursor: "opaque-producer-cursor" as const },
 );
 if (!isReadOutputBudgetExceeded(uncutPage)) {
-  const kept: string = uncutPage.next_cursor;
+  // An unbounded projection keeps the producer's literal cursor type (CodeRabbit review of PR #1869).
+  const kept: "opaque-producer-cursor" = uncutPage.next_cursor;
   void kept;
 }
 /** A cut retires an inherited budget continuation and rewrites its recovery to a budget reissue. */

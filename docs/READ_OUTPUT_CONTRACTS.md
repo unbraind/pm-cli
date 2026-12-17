@@ -251,9 +251,9 @@ one the page still holds, shortened, is resumed only by its own continuation,
 which a cut below one of its kept rows withholds. One that left because a cut
 shortened an undeclared collection under a kept row has no chain at all, and
 the page names its retry. On a page an output cursor served, only the sliced collection counts,
-nested or not, with the collections its kept rows hold: where no continuation
-resumes one of them, the page names its retry and no cursor, never a
-sibling's cursor, which would restart the sliced rows.
+nested or not, with the collections its kept rows hold, declared or not:
+where no continuation resumes one of them, the page names its retry and no
+cursor, never a sibling's cursor, which would restart the sliced rows.
 Where its continuation stands, it leads `continuations`, so `next_cursor` and
 the recovery continue the sliced collection.
 

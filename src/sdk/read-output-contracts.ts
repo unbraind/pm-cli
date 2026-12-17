@@ -2628,6 +2628,7 @@ function attachReadOutputTruncationDisclosure(
     continuationState.outputLimitReissue !== undefined,
     [...collectionsBeforeBudget.keys(), ...continuationState.declaredPaths],
     continuationState.continuedPath,
+    receipt.compacted_row_paths!,
   );
   const continuationCursorRebased = settledCursor === "rebased";
   const primary = continuations[0];
@@ -2709,6 +2710,7 @@ function settleBudgetContinuations(
   limitReissued: boolean,
   collectionPaths: readonly string[],
   continuedPath: string | undefined,
+  compactedPaths: readonly string[],
 ): { continuations: PmReadOutputContinuation[]; settledCursor: ProducerCursorRebase } {
   const resumed = (path: string): boolean =>
     offered.some((entry) => entry.path === path) || (path === "items" && (continuationCursor === "rebased" || limitReissued));
@@ -2719,14 +2721,16 @@ function settleBudgetContinuations(
     !cut.retained.has(path) &&
     collectionPaths.some((owner) => path.startsWith(`${owner}.`) && !cut.keepsRow(owner, path.slice(owner.length + 1).split(".", 1)[0]!));
   // A page an output cursor served is read for its sliced collection alone,
-  // nested or not, with what its kept rows hold: its siblings repeat rows
-  // their own chains deliver (Greptile review of PR #1869, Codex review
-  // rounds 21 and 23).
-  const mustResume = (path: string): boolean =>
-    continuedPath === undefined
-      ? !leftWithItsRow(path)
-      : path === continuedPath || (path.startsWith(`${continuedPath}.`) && !leftWithItsRow(path));
-  const stranded = cut.paths.some((path) => mustResume(path) && !resumed(path));
+  // nested or not: its siblings repeat rows their own chains deliver (Greptile
+  // review of PR #1869, Codex review round 21).
+  const mustResume = (path: string): boolean => (continuedPath === undefined ? !leftWithItsRow(path) : path === continuedPath);
+  // What its kept rows hold counts too. The compactor names every collection
+  // it shortened, declared or not, and one below the sliced collection has no
+  // continuation on a replay page, whatever position its declaration names
+  // (Codex review rounds 23 and 25 of PR #1869). A cut an output limit made
+  // there is restored by the reissue its receipt names.
+  const descendantCut = continuedPath !== undefined && compactedPaths.some((path) => path.startsWith(`${continuedPath}.`));
+  const stranded = descendantCut || cut.paths.some((path) => mustResume(path) && !resumed(path));
   if (stranded) return { continuations: [], settledCursor: "impossible" };
   const continuations =
     continuedPath === undefined
@@ -3230,6 +3234,8 @@ interface ReadOutputContinuationState {
   command: PmReadOutputSurface;
   /** Rows in every declared collection, and in the `items` a producer cursor pages, before row ceilings, by path. */
   rowsBefore: ReadonlyMap<string, number>;
+  /** Whether the census still waits for the copy a budget's row compaction cuts, because no output limit took it. */
+  censusFromBudgetCopy: boolean;
   /** Whether the native handler produced the page and no service replaced it, so its cursor pages these `items`. */
   nativeHandler: boolean;
   /** The collection the output cursor that served this page sliced, if one did. */
@@ -3272,15 +3278,12 @@ function captureReadOutputContinuationState(
   bindings: ReadonlyMap<string, PmReadOutputRowCollection> | undefined,
   limitMayCut: boolean,
 ): ReadOutputContinuationState {
-  // An output limit cuts before anything else reads the page, so its census is
-  // taken now, as the limit reads the page. A budget cuts only an envelope that
-  // does not fit, so without a limit the census waits for the compaction that
-  // first reads it, and counts what that compaction reads: a page that fits,
-  // or a collection it never copies, is never read (Codex review rounds 23 and
-  // 24 of PR #1869). The page it counts is this one, which later steps copy,
-  // never edit.
-  let rowsBefore: ReadonlyMap<string, number> | undefined = limitMayCut ? readOutputRowCensus(projected) : undefined;
-  let declaredPaths: readonly string[] | undefined;
+  // An output limit cuts before anything else reads the page, so its census
+  // and declared paths are taken now, as the limit reads the page. Without a
+  // limit only a budget cuts, so they are taken from the copy its compaction
+  // is about to cut, with the reader that counts what it kept: a page that
+  // fits, or a collection or declaration the copy does not hold, is never
+  // read (Codex review rounds 23 to 25 of PR #1869).
   const collectionsBeforeBudget = new Map(
     readOutputContinuationRowCollections(projected).map((collection) => {
       const rows = rowCount(collection.value);
@@ -3324,17 +3327,11 @@ function captureReadOutputContinuationState(
       : options.after,
     producer: source,
     command,
-    get rowsBefore(): ReadonlyMap<string, number> {
-      rowsBefore ??= readOutputDeliveredRowCensus(projected);
-      return rowsBefore;
-    },
+    rowsBefore: limitMayCut ? readOutputRowCensus(projected) : new Map(),
+    censusFromBudgetCopy: !limitMayCut,
     nativeHandler: readOutputPageIsNative(command, options),
     continuedPath: cursor?.path,
-    // Read only once a cut needs the positional check (Codex review round 24).
-    get declaredPaths(): readonly string[] {
-      declaredPaths ??= [...new Set([...readOutputRowPaths(projected), ...readOutputContinuationRowPaths(projected)])];
-      return declaredPaths;
-    },
+    declaredPaths: limitMayCut ? readOutputDeclaredRowPaths(projected) : [],
     inheritedCompanionPaths: inheritedCompanionPaths(source),
   };
 }
@@ -3374,27 +3371,17 @@ function readOutputRowCensus(projected: Record<string, unknown>): Map<string, nu
   return census;
 }
 
-/**
- * The census a budget pass counts: the collections its compaction copies.
- * String compaction copies each owner's own enumerable fields, so a collection
- * reached through any other field never enters the compacted page and is
- * never read here (Codex review round 24 of PR #1869).
- */
-function readOutputDeliveredRowCensus(page: Record<string, unknown>): Map<string, number> {
-  const census = new Map<string, number>();
-  for (const path of [...readOutputRowPaths(page), ...readOutputContinuationRowPaths(page)]) {
-    let value: unknown = page;
-    for (const segment of path.split(".")) {
-      if (typeof value !== "object" || value === null || !Object.prototype.propertyIsEnumerable.call(value, segment)) {
-        value = undefined;
-        break;
-      }
-      value = (value as Record<string, unknown>)[segment];
-    }
-    if (Array.isArray(value) || isRecord(value)) census.set(path, rowCount(value));
-  }
-  if (!census.has("items") && Object.prototype.propertyIsEnumerable.call(page, "items") && Array.isArray(page.items)) census.set("items", page.items.length);
-  return census;
+/** Every collection path a page's row contract declares, resolved or not. */
+function readOutputDeclaredRowPaths(page: Record<string, unknown>): string[] {
+  return [...new Set([...readOutputRowPaths(page), ...readOutputContinuationRowPaths(page)])];
+}
+
+/** Count the copy a budget's row compaction is about to cut, where no output limit counted the page already. */
+function adoptBudgetCopyCensus(state: ReadOutputContinuationState, copy: Record<string, unknown>): void {
+  if (!state.censusFromBudgetCopy) return;
+  state.censusFromBudgetCopy = false;
+  state.rowsBefore = readOutputRowCensus(copy);
+  state.declaredPaths = readOutputDeclaredRowPaths(copy);
 }
 
 /** Recompact the rendered envelope after attaching disclosure, cursor, and session metadata while retaining nonpassing assurance rows. */
@@ -3481,6 +3468,7 @@ function compactReadOutputProjection(
     (path) => readOutputRetainsTail(resolved.command, path),
     resolved.command,
     deferredPath,
+    (copy) => adoptBudgetCopyCensus(continuationState, copy),
   );
 }
 
