@@ -12,8 +12,7 @@ import {
 import { resolvePmHistoryOperation } from "./cli-contracts/command-aliases.js";
 import { isNativeExtensionOutputCommand } from "../core/extensions/read-output-contract.js";
 import { resolveFilesActionRoute } from "./runtime/files-route.js";
-import { isActiveImportExportCommand, nativeHandlerRuns, resolveExtensionCommandOwner, resolveExtensionOutputCommand } from "./read-output/extension.js";
-import { READ_OUTPUT_PAGE_REPLACED_BY_SERVICE } from "./read-output/provenance.js";
+import { isActiveImportExportCommand, nativeHandlerRuns, readOutputPageIsNative, resolveExtensionCommandOwner, resolveExtensionOutputCommand } from "./read-output/extension.js";
 import {
   BEHAVIOR_PRESERVING_MIGRATION_HINTS,
   LEGACY_FLAGS_BY_COMMAND,
@@ -405,21 +404,27 @@ type WithOutputLimitBound<Result> = Result extends unknown
       ("applied_bound" extends keyof Result ? unknown : { applied_bound?: PmReadOutputAppliedBound })
   : never;
 
+/** The receipts a cut may rewrite on a result that declares them. */
+type OutputLimitRewrittenKey = "applied_bound" | "output_budget_truncation" | "continuation_kind";
+
 /**
  * A cut replaces a producer's own applied bound and retires an inherited
- * budget continuation, rewriting its recovery, so both declared receipts
- * widen to what the cut writes (Codex review round 6 of PR #1869).
+ * budget continuation, rewriting its recovery and continuation kind, so each
+ * declared receipt widens to what the cut writes. A string index signature
+ * declares them too (Codex review rounds 6 and 7 of PR #1869).
  */
-type WithReplacedOutputLimitReceipts<Result> = [
-  Extract<keyof Result, "applied_bound" | "output_budget_truncation">,
-] extends [never]
+type WithReplacedOutputLimitReceipts<Result> = [Extract<OutputLimitRewrittenKey, keyof Result>] extends [never]
   ? Result
   : {
       [Key in keyof Result]: Key extends "applied_bound"
         ? Result[Key] | PmReadOutputAppliedBound
         : Key extends "output_budget_truncation"
-          ? Result[Key] | PmReadOutputTruncationDisclosure
-          : Result[Key];
+          ? // A cut rewrites only a receipt that is a record, so a declaration
+            // that cannot hold one (null) keeps its own type.
+            Result[Key] | ([Extract<Result[Key], object>] extends [never] ? never : PmReadOutputTruncationDisclosure)
+          : Key extends "continuation_kind"
+            ? Result[Key] | "producer_cursor" | "none"
+            : Result[Key];
     };
 
 /** The output limit a caller may pass, in either spelling the runtime reads (`outputLimit ?? output_limit`). */
@@ -2649,7 +2654,15 @@ function settleBudgetPassProducerCursor(
   state: ReadOutputContinuationState,
   rowsCompacted: boolean,
 ): ProducerCursorRebase {
-  if (!rowsCompacted && outputLimitNamedReissue(compacted)) return "impossible";
+  // An output limit's reissue stands unless this pass withheld rows of its own
+  // from a page whose only cut collection is `items`: a cursor rebuilt over a
+  // nested collection either pass cut would skip that collection's rows.
+  if (
+    outputLimitNamedReissue(compacted) &&
+    !(rowsCompacted && readOutputCutPaths(compacted, state.rowsBefore).every((path) => path === "items"))
+  ) {
+    return "impossible";
+  }
   return rebaseCompactedProducerCursor(compacted, state, state.cursorContinuesExistingPage);
 }
 
@@ -2766,26 +2779,27 @@ function invalidateInheritedOutputContinuation(
   projected: Record<string, unknown>,
   continuation: "producer_cursor" | "none",
 ): void {
-  const truncation = projected.output_budget_truncation;
-  if (!isRecord(truncation)) return;
-  // A receipt without a positive whole budget names no recovery that could run.
-  const tokens = truncation.budget_tokens;
-  if (typeof tokens !== "number" || !Number.isSafeInteger(tokens) || tokens <= 0) return;
+  const truncation = isRecord(projected.output_budget_truncation) ? projected.output_budget_truncation : undefined;
   // The guidance to retire: an output continuation, or a cursor an earlier cut
-  // named, which this cut may have rebased again or withheld.
+  // named, which this cut may have rebased again or withheld. A projection that
+  // dropped the receipt can still carry its continuation_kind.
   const continues =
-    (Array.isArray(truncation.continuations) && truncation.continuations.length > 0) ||
+    (Array.isArray(truncation?.continuations) && truncation.continuations.length > 0) ||
     projected.continuation_kind === "producer_cursor" ||
     projected.continuation_kind === "output_cursor";
   if (!continues) return;
+  projected.continuation_kind = continuation;
+  // A receipt without a positive whole budget names no recovery that could run.
+  const tokens = truncation?.budget_tokens;
+  if (typeof tokens !== "number" || !Number.isSafeInteger(tokens) || tokens <= 0) return;
   const next =
     continuation === "producer_cursor"
       ? "continue with next_cursor"
       : "reissue with applied_bound.recovery";
-  projected.continuation_kind = continuation;
   projected.output_budget_truncation = {
     ...truncation,
     continuation_available: false,
+    continuation_cursor_rebased: continuation === "producer_cursor",
     continuations: [],
     restore_with: `A later output limit cut this page: ${next}, with --output-budget ${String(tokens)}.`,
     recovery: {
@@ -2831,23 +2845,27 @@ function settleOutputLimitedProducerCursor(
   // would skip the rows it withheld. Only a native page whose single cut
   // collection is the `items` its cursor pages can be rebased: a cut to any
   // other collection has no cursor of its own on this path.
-  if (state.cursorContinuesExistingPage) {
-    if (
-      state.nativeHandler &&
-      readOutputCutPaths(projected, state.rowsBefore).every((path) => path === "items") &&
-      rebaseCompactedProducerCursor(projected, state, true) === "rebased"
-    ) {
-      invalidateInheritedOutputContinuation(projected, "producer_cursor");
-      return;
-    }
+  if (
+    state.cursorContinuesExistingPage &&
+    state.nativeHandler &&
+    readOutputCutPaths(projected, state.rowsBefore).every((path) => path === "items") &&
+    rebaseCompactedProducerCursor(projected, state, true) === "rebased"
+  ) {
+    invalidateInheritedOutputContinuation(projected, "producer_cursor");
+    return;
+  }
+  // Any cursor the page still offers, whatever its representation (an
+  // extension's own offset token), would skip the rows this cut withheld.
+  if (projected.next_cursor !== undefined && projected.next_cursor !== null) {
     withholdProducerCursor(projected, command);
   }
   invalidateInheritedOutputContinuation(projected, "none");
   // The bound's own census of the uncut page: no collection exceeds this limit.
-  const reissueLimit = Math.max(
-    ...readOutputRowCollections(beforeBound).map((collection) =>
-      rowCount(collection.value),
-    ),
+  // A fold, not a spread: a caller's contract may declare more collections
+  // than an engine accepts as arguments.
+  const reissueLimit = readOutputRowCollections(beforeBound).reduce(
+    (largest, collection) => Math.max(largest, rowCount(collection.value)),
+    0,
   );
   projected.applied_bound = {
     ...bound,
@@ -2951,10 +2969,7 @@ function captureReadOutputContinuationState(
         rowCount(collection.value),
       ]),
     ),
-    nativeHandler:
-      !command.startsWith("extension:") &&
-      nativeHandlerRuns(command, options) &&
-      Reflect.get(options, READ_OUTPUT_PAGE_REPLACED_BY_SERVICE) !== true,
+    nativeHandler: readOutputPageIsNative(command, options),
   };
 }
 

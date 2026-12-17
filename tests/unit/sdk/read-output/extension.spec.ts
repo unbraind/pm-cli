@@ -48,6 +48,8 @@ describe("extension producer cursors under an output limit (pm-xrd38g)", () => {
   it("never rebases an extension's cursor from its items, which it may not page", async () => {
     const activation = await activateSyntheticExtensions([{ name: "board", capabilities: ["commands"], activate(api) {
       api.registerCommand({ name: "board lanes", read_output: { row_keys: ["items"] }, run: () => ({}) });
+    } }, { name: "orders", capabilities: ["commands"], activate(api) {
+      api.registerCommand({ name: "orders page", read_output: { row_keys: ["orders"] }, run: () => ({}) });
     } }]);
     setActiveExtensionRegistrations(activation.registrations);
     const page = (next_cursor: string) => ({ items: [{ id: "card-a" }, { id: "card-b" }, { id: "card-c" }], has_more: true, next_cursor });
@@ -58,6 +60,11 @@ describe("extension producer cursors under an output limit (pm-xrd38g)", () => {
       expect(delivered).not.toHaveProperty("next_cursor");
       expect(delivered.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 3 } } });
     }
+    // An extension's own token of any type is withheld too: an offset handler resuming at 3 would skip b and c.
+    const offsetPage = attachReadOutputContracts("orders page", { outputLimit: 1 }, { orders: ["a", "b", "c"], next_cursor: 3, has_more: true }) as Record<string, unknown>;
+    expect(offsetPage.orders).toEqual(["a"]);
+    expect(offsetPage).not.toHaveProperty("next_cursor");
+    expect(offsetPage.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 3 } } });
     // The same page and matching cursor on a native list rebases onto its first withheld row.
     const native = attachReadOutputContracts("list", { outputLimit: 1 }, page(encodeQueryCursor("lanes", "card-c", 9))) as Record<string, unknown>;
     expect(decodeQueryCursorEnvelope(native.next_cursor as string)).toMatchObject({ after_id: "card-a", after_index: 7 });

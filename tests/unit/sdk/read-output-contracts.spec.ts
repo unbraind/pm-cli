@@ -1322,9 +1322,35 @@ describe("read output contracts", () => {
     expect(titledAgain.continuation_kind).toBe("none");
     expect((titledAgain.output_budget_truncation as { restore_with: string }).restore_with).toContain("applied_bound.recovery");
     expect(titledAgain.applied_bound).toMatchObject({ restore_with: "recovery" });
-    // A lean rendering drops an empty continuations array; a re-cut of that parsed page carries none to retire.
-    const { continuations: _dropped, ...sparseTruncation } = budgeted.output_budget_truncation as Record<string, unknown>;
-    const leanBudgeted = { ...budgeted, output_budget_truncation: sparseTruncation, continuation_kind: "none" };
+    // The disclosure's rebased flag follows the cursor each cut leaves (Codex review round 7).
+    expect(titled.output_budget_truncation).toMatchObject({ continuation_cursor_rebased: true });
+    expect(titledAgain.output_budget_truncation).toMatchObject({ continuation_cursor_rebased: false });
+    // A projection that drops the receipt still carries its continuation kind, which the cut retires.
+    const itemsOnly = applyReadOutputDimensions("search", { outputLimit: 1, outputInclude: "items" }, budgeted) as Record<string, unknown>;
+    expect(itemsOnly).not.toHaveProperty("output_budget_truncation");
+    expect(itemsOnly).not.toHaveProperty("next_cursor");
+    expect(itemsOnly.continuation_kind).toBe("none");
+    // A caller's contract may declare more collections than an engine accepts as arguments: the reissue limit
+    // is folded from the census, never spread into Math.max (CodeRabbit).
+    const manyCollections: Record<string, unknown> = { items: [{ id: "a" }, { id: "b" }] };
+    const manyRowKeys = ["items"];
+    for (let index = 0; index < 150_000; index += 1) {
+      manyCollections[`c${index}`] = [];
+      manyRowKeys.push(`c${index}`);
+    }
+    manyCollections.row_contract = { command: "list", row_keys: manyRowKeys };
+    const manyCut = applyReadOutputDimensions("list", { outputLimit: 1, outputBudget: "unbounded" }, manyCollections) as Record<string, unknown>;
+    expect(manyCut.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
+    // A lean rendering drops an empty continuations array: a page whose budget left no continuation, so it
+    // carries no cursor and a budget recovery. A re-cut of that parsed page has none to retire.
+    const { continuations: _dropped, next_cursor: _noCursor, ...withoutContinuation } = budgeted;
+    const sparseTruncation = {
+      ...(budgeted.output_budget_truncation as Record<string, unknown>),
+      continuation_available: false,
+      recovery: { cli: "--output-budget 620", sdk: { outputBudget: 620 }, mcp: { outputBudget: 620 } },
+    };
+    delete sparseTruncation.continuations;
+    const leanBudgeted = { ...withoutContinuation, output_budget_truncation: sparseTruncation, continuation_kind: "none" };
     const leanRecut = applyReadOutputDimensions("search", { outputLimit: 1 }, leanBudgeted) as Record<string, unknown>;
     expect(leanRecut.items).toHaveLength(1);
     expect(leanRecut.output_budget_truncation).toEqual(sparseTruncation);
@@ -1476,7 +1502,8 @@ describe("read output contracts", () => {
     }
 
     // An output limit that removes a nested collection with its owning row leaves budget compaction
-    // nothing to replay there: no output cursor is built for the missing path, and the cut's reissue stands.
+    // nothing to replay there: no output cursor is built for the missing path. The limit cut a declared
+    // collection beside `items`, so its reissue stands although the budget then withholds rows of its own.
     const nested = applyReadOutputDimensions(
       "list",
       { outputLimit: 1, outputBudget: 650 },
@@ -1492,8 +1519,31 @@ describe("read output contracts", () => {
     );
     if (isReadOutputBudgetExceeded(nested)) throw new Error("Expected compacted rows.");
     expect(nested.output_budget_truncation?.continuation_available).toBe(false);
-    expect(decodeQueryCursorState(String(nested.next_cursor), "scope")).toEqual({ after_id: "kept", after_index: 6 });
-    expect(nested.applied_bound).toMatchObject({ kind: "output_limit", value: 1 });
+    expect(nested.next_cursor).toBeNull();
+    expect(nested.applied_bound).toMatchObject({ kind: "output_limit", value: 1, restore_with: "recovery" });
+    // A nested collection the limit cut in the kept row keeps the limit's reissue, although the budget then
+    // withholds rows of its own: a cursor after the kept row would skip its withheld nested rows (CodeRabbit).
+    const nestedCut = applyReadOutputDimensions(
+      "list",
+      { outputLimit: 1, outputBudget: 650 },
+      {
+        items: [
+          {
+            id: "kept",
+            tags: Array.from({ length: 100 }, (_, index) => `tag-${index} ${"x".repeat(60)}`),
+            details: { rows: [{ id: "d1" }, { id: "d2" }] },
+          },
+          { id: "cut" },
+        ],
+        has_more: true,
+        next_cursor: encodeQueryCursor("scope", "cut", 7),
+        row_contract: { command: "list", row_keys: ["items", "items.0.details.rows"], continuation_row_keys: [] },
+      },
+    );
+    if (isReadOutputBudgetExceeded(nestedCut)) throw new Error("Expected compacted rows.");
+    expect(nestedCut.read_output).toMatchObject({ rows_compacted: true });
+    expect(nestedCut.next_cursor).toBeNull();
+    expect(nestedCut.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
   });
 
   it("compacts explanatory text and rows before omitting a budgeted result", () => {

@@ -26,6 +26,7 @@ import {
 import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
 import { attachContextUsageServingReceipt } from "../../../../src/sdk/context-usage.js";
 import { decodeQueryCursorEnvelope, encodeQueryCursor } from "../../../../src/sdk/pagination.js";
+import { decodeReadOutputContinuationCursor } from "../../../../src/sdk/read-output-contracts.js";
 
 describe("core/output/output", () => {
   afterEach(() => {
@@ -1103,6 +1104,56 @@ describe("core/output/output", () => {
     expect(replaced.applied_bound).toMatchObject({ kind: "output_limit", restore_with: "recovery" });
   });
 
+  it("withholds a producer cursor from a page a command-result override reordered (Codex review round 7 of PR #1869)", () => {
+    const items = ["A", "B", "C"].map((id) => ({ id, title: id }));
+    const page = { items, count: 3, total: 5, has_more: true, next_cursor: encodeQueryCursor("scope", "C", 2) };
+    setActiveExtensionCommands({
+      overrides: [
+        {
+          layer: "project",
+          name: "reorder-command-override-ext",
+          command: "list",
+          run: (context) => {
+            const result = context.result as typeof page;
+            return { ...result, items: [result.items[1], result.items[0], result.items[2]] };
+          },
+        },
+      ],
+      handlers: [],
+    });
+    setActiveCommandContext({ command: "list", args: [], pm_root: "/tmp/project" });
+    const replaced = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
+    expect(replaced.items).toEqual([{ id: "B", title: "B" }]);
+    expect(replaced.next_cursor).toBeNull();
+    expect(replaced.applied_bound).toMatchObject({ kind: "output_limit", restore_with: "recovery", recovery: { sdk: { outputLimit: 3 } } });
+  });
+
+  it("never rebuilds an intent-compacted cursor from a service-replaced page (Codex review round 7 of PR #1869)", () => {
+    const items = "ABCDEFGHIJKLMNOPQR".split("").map((id) => ({ id, title: `${id}${"x".repeat(600)}` }));
+    const page = { items, count: 18, total: 40, has_more: true, next_cursor: encodeQueryCursor("scope", "R", 17) };
+    const options = { command: "list", commandOptions: { for: "triage", limit: "18" }, outputLimit: "1", outputBudget: "820", json: true };
+    const native = JSON.parse(formatOutput(page, options));
+    expect(decodeQueryCursorEnvelope(native.next_cursor)).toMatchObject({ after_id: "A", after_index: 0 });
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "swap-intent-output-service-ext",
+          service: "output_format",
+          run: (context) => {
+            const rows = [...(context.payload as { result: typeof page }).result.items];
+            [rows[0], rows[8]] = [rows[8]!, rows[0]!];
+            return { ...page, items: rows };
+          },
+        },
+      ],
+    });
+    // A cursor after the intent pass's last row would skip A, which the service moved past it.
+    const replaced = JSON.parse(formatOutput(page, options));
+    expect(replaced).not.toHaveProperty("next_cursor");
+    expect(replaced.output_budget_exceeded).toMatchObject({ omitted_result: true, recovery: { outputBudget: "unbounded" } });
+  });
+
   it("continues a service-replaced page compacted by a budget with its output cursor (Codex review round 6 of PR #1869)", () => {
     const items = "ABCDEFGHIJKLMNOPQR".split("").map((id) => ({ id, title: `${id}${"x".repeat(600)}` }));
     const page = { items, count: 18, total: 40, has_more: true, next_cursor: encodeQueryCursor("scope", "R", 17) };
@@ -1124,7 +1175,8 @@ describe("core/output/output", () => {
     const replaced = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "8", outputBudget: "820", json: true }));
     expect(replaced.items.map((row: { id: string }) => row.id)).toEqual(["G", "B", "C", "D"]);
     expect(replaced.continuation_kind).toBe("output_cursor");
-    expect(() => decodeQueryCursorEnvelope(replaced.next_cursor)).toThrow();
+    // The cursor is the budget's own output cursor, resuming after the four rows this page delivered.
+    expect(decodeReadOutputContinuationCursor(replaced.next_cursor)).toMatchObject({ offset: 4 });
   });
 
   it("uses non-string output service results as the rendered payload and falls back for non-string errors", () => {

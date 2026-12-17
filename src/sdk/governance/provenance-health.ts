@@ -263,12 +263,6 @@ async function listHistoryFiles(pmRoot: string): Promise<string[] | null> {
   }
 }
 
-/** Keep only the complete lines of a prefix: a line cut by the end of the read is never judged. */
-function completeHistoryLines(decoded: string): string {
-  const finalNewline = decoded.lastIndexOf("\n");
-  return finalNewline === -1 ? "" : decoded.slice(0, finalNewline + 1);
-}
-
 /** One history stream read up to a byte allowance; `failed` marks a read that broke off after consuming bytes. */
 interface HistoryFileRead {
   content: string;
@@ -312,24 +306,29 @@ async function readHistoryFile(
   // among them are still judged; a stream that broke off is reported unreadable.
   if (failed && bytesRead === 0) return null;
   const capped = length < size && bytesRead >= length;
-  const decoded = decodeHistoryPrefix(buffer.subarray(0, bytesRead));
-  // A prefix too large to decode is charged and reported unreadable, never retried.
-  if (decoded === null) return { content: "", bytesRead, complete: false, failed: true, capped };
   // A file that ends before its stat size (it shrank) was still read whole.
   const complete = !failed && (endOfFile || bytesRead >= size);
-  return {
-    content: complete ? decoded : completeHistoryLines(decoded),
-    bytesRead,
-    complete,
-    failed,
-    capped,
-  };
+  const prefix = buffer.subarray(0, bytesRead);
+  // A stream read in part is judged by its complete lines alone: the line the
+  // ceiling or a failed read cut off may end inside a character.
+  const judged = complete ? prefix : prefix.subarray(0, prefix.lastIndexOf(0x0a) + 1);
+  const decoded = decodeHistoryPrefix(judged);
+  // Judged bytes that are not UTF-8, or too many to decode, are charged and
+  // reported unreadable, never retried or judged as replacement characters.
+  if (decoded === null) return { content: "", bytesRead, complete: false, failed: true, capped };
+  return { content: decoded, bytesRead, complete, failed, capped };
 }
 
-/** Decode a read prefix, or null when it cannot become one string (past V8's string limit). */
-function decodeHistoryPrefix(bytes: Buffer): string | null {
+/** Strict UTF-8 that keeps a byte-order mark, as the lines were written. */
+const HISTORY_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/**
+ * Decode the judged bytes, or null when they are not UTF-8 or cannot become
+ * one string (past V8's string limit) (Codex review round 7 of PR #1869).
+ */
+function decodeHistoryPrefix(bytes: Uint8Array): string | null {
   try {
-    return bytes.toString("utf8");
+    return HISTORY_DECODER.decode(bytes);
   } catch {
     return null;
   }

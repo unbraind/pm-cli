@@ -362,17 +362,22 @@ on every resumed page, true when `next_cursor` is present and false on the
 last page. An `--output-limit` that cuts a page's rows also sets `has_more`,
 with `truncated` and `applied_bound` naming that limit. A cursor on such a page
 continues with the first row the limit withheld, so on every page a loop
-continues with `next_cursor` while `has_more` is true. Where no cursor can
+continues with `next_cursor` while `has_more` is true: a producer cursor goes
+to `--after`, and an output cursor a budget left in its place
+(`continuation_kind: "output_cursor"`) to `--output-cursor` with the same
+request and budget. Where no cursor can
 continue there (rows without their own `id`, such as full `search` hits, a
 cut to a collection beside `items`, a page from an extension, a replacing
-handler or an `output_format` service that replaced its rows, `context`'s two
+handler or an extension hook (a command-result override or an `output_format`
+service) that replaced its rows, `context`'s two
 focus collections, or
 the producer's last page, whose position the incoming `after` could only
 guess), the page carries none (`search` and
 `context` omit `next_cursor`, while `list --json` reports it as null) and
 `applied_bound.recovery` names the reissue: the same request, `after` included,
 with the `--output-limit` (`outputLimit`) it gives, which no collection of the
-page exceeds ([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon); tracker record excluded from npm). A first
+page exceeds. The reissued page replaces the cut one, whose rows it returns
+again, rather than being appended to it ([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon); tracker record excluded from npm). A first
 `search` or `context` page
 carries `has_more` only when more rows follow, so its absence ends the loop.
 `list` reports it in JSON and in `--full` TOON; its other TOON projections (the

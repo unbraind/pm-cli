@@ -509,10 +509,10 @@ describe("provenance resolver health", () => {
     const undecodable = `${"{}\n".repeat(13)}{"pad":"${"y".repeat(40)}"}\n`;
     await writeFile(path.join(root, "history", "a-huge.jsonl"), undecodable);
     await writeFile(path.join(root, "history", "b-whole.jsonl"), `${invalid}\n`);
-    const toString = Buffer.prototype.toString;
-    const spy = vi.spyOn(Buffer.prototype, "toString").mockImplementation(function (this: Buffer, ...args: unknown[]) {
-      if (this.length === undecodable.length) throw new RangeError("Cannot create a string longer than 0x1fffffe8 characters");
-      return toString.apply(this, args as Parameters<typeof toString>);
+    const decode = TextDecoder.prototype.decode;
+    const spy = vi.spyOn(TextDecoder.prototype, "decode").mockImplementation(function (this: TextDecoder, ...args: Parameters<typeof decode>) {
+      if ((args[0] as Uint8Array | undefined)?.byteLength === undecodable.length) throw new RangeError("Cannot create a string longer than 0x1fffffe8 characters");
+      return decode.apply(this, args);
     });
     try {
       const scan = await scanProvenanceResolverHealth(root, "unbounded", { byteLimit: "unbounded" });
@@ -535,10 +535,12 @@ describe("provenance resolver health", () => {
     await mkdir(path.join(root, "history"));
     await writeFile(path.join(root, "history", "a-long.jsonl"), "{}\n{}\n{}\n{}\n");
     const byteLimit = 7;
-    const toString = Buffer.prototype.toString;
-    const spy = vi.spyOn(Buffer.prototype, "toString").mockImplementation(function (this: Buffer, ...args: unknown[]) {
-      if (this.length === byteLimit) throw new RangeError("Cannot create a string longer than 0x1fffffe8 characters");
-      return toString.apply(this, args as Parameters<typeof toString>);
+    // The ceiling stops inside the third line: only the two complete lines are decoded.
+    const judgedLength = "{}\n{}\n".length;
+    const decode = TextDecoder.prototype.decode;
+    const spy = vi.spyOn(TextDecoder.prototype, "decode").mockImplementation(function (this: TextDecoder, ...args: Parameters<typeof decode>) {
+      if ((args[0] as Uint8Array | undefined)?.byteLength === judgedLength) throw new RangeError("Cannot create a string longer than 0x1fffffe8 characters");
+      return decode.apply(this, args);
     });
     try {
       const scan = await scanProvenanceResolverHealth(root, "unbounded", { byteLimit });
@@ -550,6 +552,36 @@ describe("provenance resolver health", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it("reports judged bytes that are not UTF-8 as unreadable, never as replacement characters (Codex review round 7 of PR #1869)", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "pm-provenance-invalid-utf8-"));
+    tempRoots.push(root);
+    await mkdir(path.join(root, "history"));
+    const failedEvent = JSON.stringify({
+      agent_harness: "claude-code",
+      context: { agent_provenance_outcomes: { model: { status: "failed", resolver: "claude_session_file" } } },
+    });
+    await writeFile(
+      path.join(root, "history", "a-corrupt.jsonl"),
+      Buffer.concat([Buffer.from(`${failedEvent}\n{"note":"`), Buffer.from([0xff]), Buffer.from(`"}\n`)]),
+    );
+    const scan = await scanProvenanceResolverHealth(root, "unbounded", { byteLimit: "unbounded" });
+    expect(scan.sample).toMatchObject({ unreadable_sources: 1, complete: false });
+    expect(scan.outcomes).toEqual([]);
+    expect(scan.warnings.some((warning) => warning.startsWith("provenance_scan_incomplete:unreadable_sources:1"))).toBe(true);
+  });
+
+  it("judges the complete lines before a character the byte ceiling split", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "pm-provenance-split-char-"));
+    tempRoots.push(root);
+    await mkdir(path.join(root, "history"));
+    const line = JSON.stringify({ note: "é" });
+    await writeFile(path.join(root, "history", "a-split.jsonl"), `${line}\n${line}\n`);
+    // The ceiling stops inside the second line's two-byte character.
+    const byteLimit = Buffer.byteLength(`${line}\n`) + line.indexOf("é") + 1;
+    const scan = await scanProvenanceResolverHealth(root, "unbounded", { byteLimit });
+    expect(scan.sample).toMatchObject({ bytes_read: byteLimit, unreadable_sources: 0, malformed_events: 0, truncated: true });
   });
 
   it("distinguishes an exact event boundary and bounds bytes before reading", async () => {

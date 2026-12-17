@@ -289,6 +289,7 @@ describe("query cursor pagination", () => {
       const seen: string[] = [];
       let after: string | undefined;
       let outputLimit = "1";
+      let cursorsFollowed = 0;
       for (let pages = 0; pages < 20 && seen.length < all.length; pages += 1) {
         const page = runCli(
           [...base, ...(after === undefined ? [] : ["--after", after]), "--output-limit", outputLimit, "--json"],
@@ -299,14 +300,18 @@ describe("query cursor pagination", () => {
         // Closing a delivered row moves every later row down; the producer's deletion fallback must still land on the next one.
         for (const id of delivered) expect(runCli(["close", id, "Delivered", "--json"], { expectJson: true }).code).toBe(0);
         const recovery = page.applied_bound?.recovery;
+        // The first cut is not the producer's last page, so it continues with a cursor whose row was just closed.
+        if (pages === 0) expect(typeof page.next_cursor).toBe("string");
         if (typeof page.next_cursor === "string") {
           after = page.next_cursor;
           outputLimit = "1";
+          cursorsFollowed += 1;
         } else if (recovery !== undefined) {
           outputLimit = String(recovery.sdk.outputLimit);
         } else break;
       }
       expect(seen).toEqual(all);
+      expect(cursorsFollowed).toBeGreaterThan(1);
     });
   });
 

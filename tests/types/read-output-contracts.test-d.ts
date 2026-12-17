@@ -228,6 +228,32 @@ if (!isReadOutputBudgetExceeded(recutRecovery)) {
   // @ts-expect-error the cut may have replaced the cursor recovery with a budget reissue.
   void recutRecovery.output_budget_truncation.recovery.cursor.length;
 }
+/** A declared receipt that cannot hold a record keeps its type: a cut rewrites only a record. */
+declare const nullReceiptPage: { items: { id: string }[]; output_budget_truncation: null };
+const nullReceiptCut = applyReadOutputDimensions("search", { outputLimit: 1, outputBudget: "unbounded" as const }, nullReceiptPage);
+if (!isReadOutputBudgetExceeded(nullReceiptCut)) {
+  // @ts-expect-error the helper returns the caller's null receipt unchanged.
+  void nullReceiptCut.output_budget_truncation.budget_tokens;
+}
+/** A cut may retire a declared continuation kind. */
+declare const outputCursorKindPage: { items: { title: string }[]; continuation_kind: "output_cursor" };
+const recutKind = applyReadOutputDimensions("search", { outputLimit: 1, outputBudget: "unbounded" as const }, outputCursorKindPage);
+if (!isReadOutputBudgetExceeded(recutKind)) {
+  // @ts-expect-error the cut may rewrite the kind to "none" or "producer_cursor".
+  const kind: "output_cursor" = recutKind.continuation_kind;
+  void kind;
+}
+/** A string index signature declares the receipts too, so they widen as well. */
+interface IndexedReceiptPage extends Record<string, unknown> {
+  items: { id: string }[];
+  applied_bound: { kind: "limit"; custom: string };
+}
+declare const indexedReceiptPage: IndexedReceiptPage;
+const indexedCut = applyReadOutputDimensions("search", { outputLimit: 1 }, indexedReceiptPage);
+if (!isReadOutputBudgetExceeded(indexedCut)) {
+  // @ts-expect-error the cut replaces the producer's bound with its own receipt.
+  void indexedCut.applied_bound.custom.length;
+}
 /** No budget given means the default budget binds, and it may withhold the cursor too. */
 const defaultBudgetPage = applyReadOutputDimensions(
   "search",

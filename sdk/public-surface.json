@@ -3813,7 +3813,7 @@
         "signature ./sdk/core:ReadOutputResultForSession"
       ],
       "package_version": "2026.12.15",
-      "reason": "pm-xrd38g: ReadOutputResultForSession, the return type of applyReadOutputDimensions, now admits what an output limit does to a caller's own result type: when the options may carry outputLimit, next_cursor becomes optional and nullable (a cut page whose cursor cannot continue with the first withheld row carries none: null on list, omitted elsewhere), and applied_bound is declared as PmReadOutputAppliedBound when the result type declares none. Code that read next_cursor as a required string from the helper must now narrow it; options without outputLimit keep the previous type."
+      "reason": "pm-xrd38g: ReadOutputResultForSession, the return type of applyReadOutputDimensions, now admits what an output limit does to a caller's own result type: when the options may carry outputLimit, next_cursor becomes optional and nullable (a cut page whose cursor cannot continue with the first withheld row carries none: null on list, omitted elsewhere), and applied_bound is declared as PmReadOutputAppliedBound when the result type declares none. Because a budget compacts a page too, the same holds whenever a budget other than a literal \"unbounded\" may bind, the default budget included when none is given: next_cursor may be absent, null, or a substituted output cursor. Code that read next_cursor as a required string from the helper must now narrow it; applied_bound is declared only when the options may carry outputLimit."
     }
   ],
   "entrypoints": {

@@ -158,7 +158,9 @@ never silent: a ceiling that stopped the scan adds the advisory
 `provenance_scan_truncated:byte_limit:<bytes_read>/<byte_limit>` or
 `provenance_scan_truncated:event_limit:<events_read>/<event_limit>`, and
 unreadable sources or malformed rows add
-`provenance_scan_incomplete:unreadable_sources:<n>:malformed_events:<n>`.
+`provenance_scan_incomplete:unreadable_sources:<n>:malformed_events:<n>`. A
+stream whose judged lines are not UTF-8 counts as unreadable; the line a
+ceiling cut off is never judged, so a character it splits is not.
 Invalid values the sample did observe are still reported, with `:lower_bound`
 appended to their count, because a prefix can only undercount them
 ([pm-gh1868](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1868.toon);

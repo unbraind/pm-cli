@@ -5,7 +5,7 @@
  * workspace configuration, and packages.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { attachExtensionReadOutputRows, nativeHandlerRuns, resolveExtensionOutputCommand } from "./read-output/extension.js";
+import { attachExtensionReadOutputRows, nativeHandlerRuns, readOutputPageIsNative, resolveExtensionOutputCommand } from "./read-output/extension.js";
 import { quoteCommandArg, renderPmCommand } from "./command-line.js";
 import { attachOutputOmissionReceipt } from "./output-projection.js";
 import { resolvePmHistoryOperation } from "./cli-contracts/command-aliases.js";
@@ -923,6 +923,9 @@ function compactContextIntentRows(
   options: Record<string, unknown>,
 ): boolean {
   if (command === "list" || command === "search") {
+    // A cursor is rebuilt only from the native handler's own page: rows an
+    // extension hook reordered would place it past rows never delivered.
+    if (!readOutputPageIsNative(command, options)) return false;
     return compactPaginatedContextIntentRows(projected, receipt, options);
   }
   if (command !== "next" || typeof projected.next_cursor === "string") {

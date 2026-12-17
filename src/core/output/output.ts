@@ -26,7 +26,7 @@ import {
 } from "../../sdk/read-output-contracts.js";
 import { readOutputPositionalRowPaths } from "../../sdk/read-output/positional-rows.js";
 import { resolveFinalizedRowPaths } from "../../sdk/read-output/row-command.js";
-import { READ_OUTPUT_PAGE_REPLACED_BY_SERVICE } from "../../sdk/read-output/provenance.js";
+import { READ_OUTPUT_PAGE_REPLACED_BY_EXTENSION } from "../../sdk/read-output/provenance.js";
 import { resolvePmHistoryOperation } from "../../sdk/cli-contracts/command-aliases.js";
 import { GET_FACET_ROOTS } from "../../sdk/query/get-facet-roots.js";
 import { withDeliveredOutputRenderer } from "../../sdk/read-output-budget.js";
@@ -975,6 +975,7 @@ function formatEffectiveOutput(
   nativeOutput: boolean,
   options: OutputOptions,
   defaultFormat: "json" | "toon",
+  commandOverridden: boolean,
 ): string {
   const { command, cliInvocation, commandOptions, format } = resolveOutputEncoding(options, defaultFormat);
   const resolvedCommandOptions = {
@@ -992,6 +993,11 @@ function formatEffectiveOutput(
     effectiveOptions,
     format,
   );
+  // A page an extension hook replaced (a command-result override, or a
+  // service's structured result) carries the hook's rows, not the producer's:
+  // mark it so the read layer never rebuilds the producer's cursor from them.
+  const contractOptions = (pageReplaced: boolean): Record<string, unknown> =>
+    pageReplaced ? { ...resolvedCommandOptions, [READ_OUTPUT_PAGE_REPLACED_BY_EXTENSION]: true } : resolvedCommandOptions;
   // Only the CLI's own lifecycle-root read declares its fields unsupported; an SDK caller's result keeps its own
   // declaration (Codex review round 28 of PR #1815).
   const lifecycleFields = <T>(result: T): T => (cliInvocation === null ? result : withCliLifecycleRootFields(cliInvocation.command, result));
@@ -1005,18 +1011,13 @@ function formatEffectiveOutput(
     return deliverServiceRendering(service.rendered, {
       format,
       renderNative,
-      contract: () => attachReadOutputContracts(command, resolvedCommandOptions, lifecycleFields(effectiveResult)),
+      contract: () => attachReadOutputContracts(command, contractOptions(commandOverridden), lifecycleFields(effectiveResult)),
       effectiveResult,
       quiet: options.quiet === true,
     });
   }
   const outputResult = service.result;
-  // A structured replacement is the service's page, not the producer's: mark it so
-  // the read layer never rebases the producer's cursor onto its rows.
-  const contractOptions =
-    outputResult === effectiveResult
-      ? resolvedCommandOptions
-      : { ...resolvedCommandOptions, [READ_OUTPUT_PAGE_REPLACED_BY_SERVICE]: true };
+  const pageReplaced = commandOverridden || outputResult !== effectiveResult;
   propagateContextUsageServingReceipt(effectiveResult, outputResult);
   const projectedOutputResult = projectLinkedTestReply(command, outputResult, {
     lean: options.lean === true,
@@ -1050,7 +1051,7 @@ function formatEffectiveOutput(
   };
   return deliverContractedRead({
     format,
-    contract: () => attachReadOutputContracts(command, contractOptions, lifecycleFields(projectedOutputResult)),
+    contract: () => attachReadOutputContracts(command, contractOptions(pageReplaced), lifecycleFields(projectedOutputResult)),
     renderDelivered,
     renderNative,
     useNativeRendering: () => {
@@ -1205,6 +1206,7 @@ export function formatOutput(result: unknown, options: OutputOptions): string {
     nativeOutput,
     options,
     resolveDefaultOutputFormat(options),
+    commandOverride.overridden,
   );
 }
 

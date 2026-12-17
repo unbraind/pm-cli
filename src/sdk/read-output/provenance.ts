@@ -29,12 +29,13 @@ export const CLI_HANDLER_READ_OPTIONS = Symbol.for("pm.cliHandlerReadOptions");
 export const DISPATCH_NATIVE_HANDLER_RUNS = Symbol.for("pm.dispatchNativeHandlerRuns");
 
 /**
- * Private: an `output_format` service replaced the command's structured page
- * before projection. The handler that ran is still native, but the rows are
- * the service's, in its order, so no producer cursor can be rebased onto them
- * (Codex review round 5 of PR #1869).
+ * Private: an extension hook replaced the command's page before projection: a
+ * command-result override or an `output_format` service returned rows of its
+ * own. The handler that ran is still native, but the rows are the hook's, in
+ * its order, so no producer cursor is rebuilt from them (Codex review rounds 5
+ * and 7 of PR #1869).
  */
-export const READ_OUTPUT_PAGE_REPLACED_BY_SERVICE = Symbol.for("pm.readOutputPageReplacedByService");
+export const READ_OUTPUT_PAGE_REPLACED_BY_EXTENSION = Symbol.for("pm.readOutputPageReplacedByExtension");
 
 /** Internal evidence that distinguishes caller aliases from forwarded command options. */
 export interface PmReadOutputInvocationProvenance {
