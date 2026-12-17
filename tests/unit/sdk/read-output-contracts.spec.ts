@@ -1559,7 +1559,8 @@ describe("read output contracts", () => {
 
   it("retries a producer receipt that names a reissue without a usable limit with the budget alone (Greptile review round 9 of PR #1869)", () => {
     const tags = Array.from({ length: 100 }, (_, index) => `tag-${index} ${"x".repeat(60)}`);
-    for (const recovery of [null, "bad", { sdk: "bad" }, { sdk: { outputLimit: 0 } }, { sdk: { outputLimit: "2" } }]) {
+    // A usable limit in a producer's receipt is not this read's reissue either (Greptile review round 10).
+    for (const recovery of [null, "bad", { sdk: "bad" }, { sdk: { outputLimit: 0 } }, { sdk: { outputLimit: "2" } }, { sdk: { outputLimit: 1 } }]) {
       const producerReceipt = applyReadOutputDimensions(
         "list",
         { outputBudget: 650 },
@@ -1575,6 +1576,79 @@ describe("read output contracts", () => {
       const budgetRecovery = producerReceipt.output_budget_truncation?.recovery;
       expect(budgetRecovery?.sdk, JSON.stringify(recovery)).toEqual({ outputBudget: expect.any(Number) });
     }
+  });
+
+  it("rebases a producer cursor past items a budget cut although the contract declares other rows (Codex review round 9 of PR #1869)", () => {
+    const items = Array.from({ length: 8 }, (_, index) => ({ id: `i${index}`, title: `${index}${"x".repeat(600)}` }));
+    const page = applyReadOutputDimensions(
+      "list",
+      { outputBudget: 650 },
+      { items, has_more: true, next_cursor: encodeQueryCursor("scope", "i7", 7), related: [{}], row_contract: { command: "list", row_keys: ["related"] } },
+    );
+    if (isReadOutputBudgetExceeded(page)) throw new Error("Expected compacted rows.");
+    const delivered = (page.items as Array<{ id: string }>).map((row) => row.id);
+    expect(delivered.length).toBeLessThan(8);
+    expect(decodeQueryCursorEnvelope(page.next_cursor as string)).toMatchObject({ after_id: delivered.at(-1), after_index: delivered.length - 1 });
+  });
+
+  it("never rebases a producer cursor past a kept row whose nested rows a budget withheld (Codex review round 9 of PR #1869)", () => {
+    const page = () => ({
+      items: Array.from({ length: 9 }, (_, index) =>
+        index === 0 ? { id: "i0", rows: Array.from({ length: 8 }, (_, row) => `${row}${"y".repeat(220)}`) } : { id: `i${index}` },
+      ),
+      has_more: true,
+      next_cursor: encodeQueryCursor("scope", "i8", 8),
+      row_contract: { command: "list", row_keys: ["items", "items.0.rows"], continuation_row_keys: ["items"] },
+    });
+    for (const options of [{ outputLimit: 8, outputBudget: 420 }, { outputBudget: 420 }]) {
+      const cut = applyReadOutputDimensions("list", options, page());
+      if (isReadOutputBudgetExceeded(cut)) throw new Error("Expected compacted rows.");
+      expect((cut.items as Array<{ rows?: unknown[] }>)[0]?.rows?.length, JSON.stringify(options)).toBeLessThan(8);
+      expect(cut.next_cursor, JSON.stringify(options)).toBeNull();
+      expect(cut.continuation_kind).toBe("none");
+      expect(cut.output_budget_truncation).toMatchObject({ continuations: [], recovery: { sdk: { outputBudget: expect.any(Number) } } });
+    }
+  });
+
+  it("never continues a collection that overlaps the one an output cursor sliced (Codex review round 9 of PR #1869)", () => {
+    const page = () => ({
+      items: [{ tags: Array.from({ length: 100 }, () => "x".repeat(60)), rows: ["A", "B"] }, {}],
+      row_contract: { command: "search", row_keys: ["items", "items.0.rows"] },
+    });
+    const first = applyReadOutputDimensions("search", { outputLimit: 1, outputBudget: 650 }, page());
+    if (isReadOutputBudgetExceeded(first)) throw new Error("Expected compacted rows.");
+    expect(first.output_budget_truncation?.continuations?.map((continuation) => continuation.path)).toEqual(["items.0.rows"]);
+    const recovery = first.output_budget_truncation?.recovery;
+    if (recovery?.sdk !== "outputCursor") throw new Error("Expected an output cursor.");
+    const second = applyReadOutputDimensions("search", { outputLimit: 1, outputBudget: 650, outputCursor: recovery.cursor }, page());
+    if (isReadOutputBudgetExceeded(second)) throw new Error("Expected compacted rows.");
+    expect((second.items as Array<{ rows: string[] }>)[0]?.rows).toEqual(["B"]);
+    // An `items` cursor fingerprinted over the sliced rows would be refused as stale: the page names the reissue.
+    expect(second.output_budget_truncation).toMatchObject({ continuations: [], recovery: { sdk: { outputLimit: 2 } } });
+    const reissue = second.output_budget_truncation?.recovery;
+    if (reissue === undefined || typeof reissue.sdk !== "object") throw new Error("Expected a reissue.");
+    const replayed = applyReadOutputDimensions("search", reissue.sdk, page());
+    if (isReadOutputBudgetExceeded(replayed)) throw new Error("Expected the reissued page.");
+    expect(replayed.items).toEqual(page().items);
+  });
+
+  it("sizes a budget retry that carries an output limit's reissue for the rows it restores (Codex review round 9 of PR #1869)", () => {
+    const page = () => ({
+      items: [
+        { tags: Array.from({ length: 40 }, () => "t".repeat(60)) },
+        Object.fromEntries(Array.from({ length: 20 }, (_, index) => [`f${index}`, "z".repeat(200)])),
+      ],
+      row_contract: { command: "search", row_keys: ["items"], continuation_row_keys: [] },
+    });
+    const cut = applyReadOutputDimensions("search", { outputLimit: 1, outputBudget: 600 }, page());
+    if (isReadOutputBudgetExceeded(cut)) throw new Error("Expected compacted rows.");
+    const recovery = cut.output_budget_truncation?.recovery;
+    if (recovery === undefined || typeof recovery.sdk !== "object") throw new Error("Expected a reissue.");
+    expect(recovery.sdk.outputLimit).toBe(2);
+    const replayed = applyReadOutputDimensions("search", recovery.sdk, page());
+    if (isReadOutputBudgetExceeded(replayed)) throw new Error("Expected the reissued page.");
+    expect(replayed.items).toEqual(page().items);
+    expect(replayed).not.toHaveProperty("output_budget_truncation");
   });
 
   it("never offers a budget continuation that resumes after a kept row whose nested rows were cut (CodeRabbit review round 8 of PR #1869)", () => {

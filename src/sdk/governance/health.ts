@@ -125,6 +125,7 @@ import {
   buildInProgressWorkHealthSummary,
   type InProgressWorkHealthDetails,
 } from "./in-progress-work-health.js";
+import { HEALTH_BOUNDED_PROVENANCE_SCAN } from "./health-scan-scope.js";
 import { renderPmCommand, resolvePmCommandScopeArgs } from "../command-line.js";
 import { scanTrackedRuntimeCache } from "./tracked-runtime-cache.js";
 import {
@@ -2402,13 +2403,14 @@ function resolveVectorRefreshPolicy(
 /**
  * A full run judges provenance over the complete history, as its drift check
  * already reads every stream; other runs keep the bounded prefix and name any
- * ceiling that stopped it (GH-1868).
+ * ceiling that stopped it (GH-1868). An assurance measurement runs every check
+ * but keeps the prefix, since no field it measures needs the complete history.
  */
 function scanHealthProvenance(
   pmRoot: string,
-  full: boolean,
+  options: RunHealthOptions,
 ): Promise<ProvenanceResolverHealthScan> {
-  return full
+  return options.full === true && Reflect.get(options, HEALTH_BOUNDED_PROVENANCE_SCAN) !== true
     ? scanProvenanceResolverHealth(pmRoot, "unbounded", { byteLimit: "unbounded" })
     : scanProvenanceResolverHealth(pmRoot);
 }
@@ -3098,7 +3100,7 @@ export async function runHealth(
   const staleWorkWarnings = [...staleInProgress.warnings, ...inProgressWorkHealth.warnings];
   const provenanceResolverHealth = await scanHealthProvenance(
     pmRoot,
-    options.full === true,
+    options,
   );
   const provenanceWarnings = provenanceResolverHealth.warnings;
   const locksCheck = await buildLocksCheck(pmRoot);

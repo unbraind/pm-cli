@@ -416,21 +416,25 @@ type OutputLimitRewrittenKey = "applied_bound" | "output_budget_truncation" | "c
  * A cut replaces a producer's own applied bound and retires an inherited
  * budget continuation, rewriting its recovery and continuation kind, so each
  * declared receipt widens to what the cut writes. A string index signature
- * declares them too (Codex review rounds 6 and 7 of PR #1869).
+ * declares them too (Codex review rounds 6 and 7 of PR #1869), including a
+ * receipt it alone supplies: a key widens by every receipt whose name it
+ * admits (CodeRabbit review of PR #1869).
  */
 type WithReplacedOutputLimitReceipts<Result> = [Extract<OutputLimitRewrittenKey, keyof Result>] extends [never]
   ? Result
-  : {
-      [Key in keyof Result]: Key extends "applied_bound"
-        ? Result[Key] | PmReadOutputAppliedBound
-        : Key extends "output_budget_truncation"
-          ? // A cut rewrites only a receipt that is a record, so a declaration
-            // that cannot hold one (null) keeps its own type.
-            Result[Key] | ([Extract<Result[Key], object>] extends [never] ? never : PmReadOutputTruncationDisclosure)
-          : Key extends "continuation_kind"
-            ? Result[Key] | "producer_cursor" | "output_cursor" | "none"
-            : Result[Key];
-    };
+  : { [Key in keyof Result]: Result[Key] | OutputLimitReceiptRewrite<Result[Key], Key> };
+
+/** What a cut may write under a key, for each receipt whose name the key admits. */
+type OutputLimitReceiptRewrite<Value, Key> =
+  | ("applied_bound" extends Key ? PmReadOutputAppliedBound : never)
+  // A cut rewrites only a truncation receipt that is a record, so a
+  // declaration that cannot hold one (null) keeps its own type.
+  | ("output_budget_truncation" extends Key
+      ? [Extract<Value, object>] extends [never]
+        ? never
+        : PmReadOutputTruncationDisclosure
+      : never)
+  | ("continuation_kind" extends Key ? "producer_cursor" | "output_cursor" | "none" : never);
 
 /** The output limit a caller may pass, in either spelling the runtime reads (`outputLimit ?? output_limit`). */
 type OutputLimitOption<Options> =
@@ -2194,12 +2198,16 @@ function projectReadOutputRows(
     );
     // Explicit terminal caps remain deliberate partial reads. An advertised
     // producer cursor, however, must never jump past rows removed here.
-    settleOutputLimitedProducerCursor(
+    const reissueLimit = settleOutputLimitedProducerCursor(
       projected,
       beforeBound,
       continuationState,
       resolved.command,
     );
+    if (reissueLimit !== undefined) {
+      // A copy of the cut page as the limit left it: later stages attach receipts to `projected`.
+      continuationState.outputLimitReissue = { limit: reissueLimit, before: beforeBound, after: { ...projected } };
+    }
   }
   refreshReadOutputDeliveredCounts(projected, continuationSource);
   refreshTailRetentionRowCounters(projected, resolved.command, continuationState);
@@ -2579,12 +2587,14 @@ function attachReadOutputTruncationDisclosure(
     ReadOutputCollectionBeforeBudget
   >,
   cutPaths: readonly string[],
+  continuationState: Pick<ReadOutputContinuationState, "continuedPath" | "outputLimitReissue">,
+  format: "json" | "toon" | undefined,
 ): void {
   if (!receipt.rows_compacted) return;
   const continuationCursorRebased = continuationCursor === "rebased";
   const overridden =
     resolved.amount?.value === "unbounded" ? (["amount"] as const) : [];
-  const continuations = buildBudgetContinuations(projected, resolved.command, collectionsBeforeBudget, cutPaths);
+  const continuations = buildBudgetContinuations(projected, resolved.command, collectionsBeforeBudget, cutPaths, continuationState.continuedPath);
   const primary = continuations[0];
   attachTailRetentionTotal(projected, resolved.command, continuations);
   const continuationHint = primary ? "; page --output-cursor" : "";
@@ -2626,9 +2636,9 @@ function attachReadOutputTruncationDisclosure(
           },
         }
       : budgetReissue(
-          projected,
           recoveryBudget.output_budget,
           `Retry with --output-budget ${recoveryBudget.output_budget} because no declared row collection can be continued.`,
+          sizeOutputLimitReissue(continuationState.outputLimitReissue, bindingBudget.tokens, measuredResultTokens, format),
         )),
   };
 }
@@ -2639,35 +2649,48 @@ function attachReadOutputTruncationDisclosure(
  * would cut the same rows again (Greptile review round 9 of PR #1869).
  */
 function budgetReissue(
-  projected: Record<string, unknown>,
   budget: number | "unbounded",
   budgetOnly: string,
+  reissue: { limit: number; budget: number | "unbounded" } | undefined,
 ): Pick<PmReadOutputTruncationDisclosure, "restore_with" | "recovery"> {
-  const outputLimit = outputLimitReissueLimit(projected);
-  if (outputLimit === undefined) {
+  if (reissue === undefined) {
     return {
       restore_with: budgetOnly,
       recovery: { cli: `--output-budget ${budget}`, sdk: { outputBudget: budget }, mcp: { outputBudget: budget } },
     };
   }
+  const { limit: outputLimit, budget: outputBudget } = reissue;
   return {
-    restore_with: `Reissue with --output-limit ${outputLimit} and --output-budget ${budget}: the output limit cut rows this page cannot continue.`,
+    restore_with: `Reissue with --output-limit ${outputLimit} and --output-budget ${outputBudget}: the output limit cut rows this page cannot continue.`,
     recovery: {
-      cli: `--output-limit ${outputLimit} --output-budget ${budget}`,
-      sdk: { outputLimit, outputBudget: budget },
-      mcp: { outputLimit, outputBudget: budget },
+      cli: `--output-limit ${outputLimit} --output-budget ${outputBudget}`,
+      sdk: { outputLimit, outputBudget },
+      mcp: { outputLimit, outputBudget },
     },
   };
 }
 
 /**
- * The output limit of the reissue an output limit on this page named, if it
- * named a usable one: a producer's own receipt may carry any value there.
+ * The reissue this read's own output limit named, with a budget sized for the
+ * page it restores: the measured page plus the rows the limit withheld, so
+ * replaying it fits them (Codex review round 9 of PR #1869). A receipt a
+ * producer supplied names no reissue here (Greptile review round 10).
  */
-function outputLimitReissueLimit(projected: Record<string, unknown>): number | undefined {
-  if (!outputLimitNamedReissue(projected)) return undefined;
-  const limit: unknown = (projected.applied_bound as { recovery?: { sdk?: { outputLimit?: unknown } } }).recovery?.sdk?.outputLimit;
-  return Number.isSafeInteger(limit) && (limit as number) > 0 ? (limit as number) : undefined;
+function sizeOutputLimitReissue(
+  reissue: OutputLimitReissue | undefined,
+  budgetTokens: number,
+  measuredResultTokens: number,
+  format: "json" | "toon" | undefined,
+): { limit: number; budget: number | "unbounded" } | undefined {
+  if (reissue === undefined) return undefined;
+  const restored = Math.max(0, estimateReadOutputTokens(reissue.before, format) - estimateReadOutputTokens(reissue.after, format));
+  return {
+    limit: reissue.limit,
+    budget: resolveReadOutputRecoveryBudget({
+      effective_budget_tokens: budgetTokens,
+      measured_result_tokens: measuredResultTokens + restored,
+    }).output_budget,
+  };
 }
 
 /**
@@ -2683,15 +2706,27 @@ function buildBudgetContinuations(
   command: PmReadOutputSurface,
   collectionsBeforeBudget: ReadonlyMap<string, ReadOutputCollectionBeforeBudget>,
   cutPaths: readonly string[],
+  continuedPath: string | undefined,
 ): PmReadOutputContinuation[] {
   const kept = new Map(readOutputContinuationRowCollections(projected).map((collection) => [collection.path, collection.value]));
   return [...collectionsBeforeBudget.entries()].flatMap(([path, before]) => {
     const rows = kept.get(path);
     const retainedRows = rows === undefined ? before.rows : rowCount(rows);
-    return retainedRows >= before.rows || keptRowLostNestedRows(path, rows, cutPaths)
+    return retainedRows >= before.rows || keptRowLostNestedRows(path, rows, cutPaths) || overlapsContinuedPath(path, continuedPath)
       ? []
       : [buildReadOutputContinuation(command, path, before, retainedRows)];
   });
+}
+
+/**
+ * Whether a collection contains, or lies inside, the one the output cursor
+ * that served this page sliced. Its rows on this page are not the rows a
+ * replay of the original request holds at that path, so a cursor fingerprinted
+ * here would be refused as stale, or resume at the wrong rows (Codex review
+ * round 9 of PR #1869). The sliced collection itself continues by offset.
+ */
+function overlapsContinuedPath(path: string, continuedPath: string | undefined): boolean {
+  return continuedPath !== undefined && (continuedPath.startsWith(`${path}.`) || path.startsWith(`${continuedPath}.`));
 }
 
 /** Whether a cut path lies under a row the page keeps in the collection at `path`. */
@@ -2751,7 +2786,11 @@ function rebaseCompactedProducerCursor(
   state: ReadOutputContinuationState,
   cursorContinuesExistingPage: boolean,
 ): ProducerCursorRebase {
-  if (readOutputCutPaths(projected, state.rowsBefore).length === 0) return "not_needed";
+  const cutPaths = readOutputCutPaths(projected, state.rowsBefore);
+  if (cutPaths.length === 0) return "not_needed";
+  // A cursor after the kept rows would skip nested rows a cut withheld from
+  // them, as an output cursor would (Codex review round 9 of PR #1869).
+  if (keptRowLostNestedRows("items", projected.items, cutPaths)) return "impossible";
   // Native producers page `items`. An extension may page another collection
   // and return `items` beside it, a replacing handler pages its own rows, and
   // an output_format service may reorder the producer's: none of their
@@ -2805,14 +2844,11 @@ function readOutputCutPaths(
   projected: Record<string, unknown>,
   rowsBefore: ReadonlyMap<string, number>,
 ): string[] {
-  // A nested collection under a row the cut removed leaves the page: seeded
-  // at zero rows, it counts as cut.
-  const retained = new Map<string, number>([...rowsBefore.keys()].map((path) => [path, 0]));
-  for (const collection of readOutputDeclaredRowCollections(projected)) {
-    retained.set(collection.path, rowCount(collection.value));
-  }
+  // A nested collection under a row the cut removed leaves the page: absent
+  // from the census, it counts as cut.
+  const retained = readOutputRowCensus(projected);
   return [...rowsBefore].flatMap(([path, before]) =>
-    (retained.get(path) as number) < before ? [path] : [],
+    (retained.get(path) ?? 0) < before ? [path] : [],
   );
 }
 
@@ -2837,6 +2873,7 @@ function readOutputDeclaredRowCollections(
 function invalidateInheritedOutputContinuation(
   projected: Record<string, unknown>,
   continuation: "producer_cursor" | "none",
+  reissueLimit?: number,
 ): void {
   const truncation = isRecord(projected.output_budget_truncation) ? projected.output_budget_truncation : undefined;
   // The guidance to retire: an output continuation, or a cursor an earlier cut
@@ -2857,9 +2894,9 @@ function invalidateInheritedOutputContinuation(
     continuation_cursor_rebased: continuation === "producer_cursor",
     continuations: [],
     ...budgetReissue(
-      projected,
       tokens,
       `A later output limit cut this page: continue with next_cursor, with --output-budget ${String(tokens)}.`,
+      reissueLimit === undefined ? undefined : { limit: reissueLimit, budget: tokens },
     ),
   };
 }
@@ -2887,10 +2924,10 @@ function settleOutputLimitedProducerCursor(
   beforeBound: Record<string, unknown>,
   state: ReadOutputContinuationState,
   command: PmReadOutputSurface,
-): void {
+): number | undefined {
   const bound = projected.applied_bound;
   // Only a receipt this pass wrote settles: a result projected again keeps the one it already carries.
-  if (!isRecord(bound) || bound.kind !== "output_limit" || bound === beforeBound.applied_bound) return;
+  if (!isRecord(bound) || bound.kind !== "output_limit" || bound === beforeBound.applied_bound) return undefined;
   // Only a page whose own producer cursor fixes the rows' positions is rebased.
   // On a last page they would be a guess from the incoming cursor: the producer
   // starts after its row, or at its index once that row is deleted. The reissue
@@ -2906,7 +2943,7 @@ function settleOutputLimitedProducerCursor(
     rebaseCompactedProducerCursor(projected, state, true) === "rebased"
   ) {
     invalidateInheritedOutputContinuation(projected, "producer_cursor");
-    return;
+    return undefined;
   }
   // Any cursor the page still offers, whatever its representation (an
   // extension's own offset token), would skip the rows this cut withheld.
@@ -2930,7 +2967,8 @@ function settleOutputLimitedProducerCursor(
     },
   };
   // After the reissue is named, so a retired budget continuation's retry carries it.
-  invalidateInheritedOutputContinuation(projected, "none");
+  invalidateInheritedOutputContinuation(projected, "none", reissueLimit);
+  return reissueLimit;
 }
 
 /** How a row ceiling left the producer cursor: still exact, rebased onto the withheld rows, or unable to continue there. */
@@ -2955,10 +2993,25 @@ interface ReadOutputContinuationState {
   producer: Record<string, unknown>;
   /** Read surface the page belongs to; only native producers page `items`. */
   command: PmReadOutputSurface;
-  /** Rows in every declared collection before row ceilings, by path. */
+  /** Rows in every declared collection, and in the `items` a producer cursor pages, before row ceilings, by path. */
   rowsBefore: ReadonlyMap<string, number>;
   /** Whether the native handler produced the page and no service replaced it, so its cursor pages these `items`. */
   nativeHandler: boolean;
+  /** The collection the output cursor that served this page sliced, if one did. */
+  continuedPath: string | undefined;
+  /**
+   * The reissue this read's own output limit named, with the page before and
+   * after its cut: a budget retry carries it, sized for the rows it restores.
+   * Never read from a receipt the producer supplied.
+   */
+  outputLimitReissue?: OutputLimitReissue;
+}
+
+/** A reissue an output limit named on this read, and the pages that size its budget. */
+interface OutputLimitReissue {
+  readonly limit: number;
+  readonly before: Record<string, unknown>;
+  readonly after: Record<string, unknown>;
 }
 
 /** Count array entries or object-map values in one row collection. */
@@ -3018,14 +3071,22 @@ function captureReadOutputContinuationState(
       : options.after,
     producer: source,
     command,
-    rowsBefore: new Map(
-      readOutputDeclaredRowCollections(projected).map((collection) => [
-        collection.path,
-        rowCount(collection.value),
-      ]),
-    ),
+    rowsBefore: readOutputRowCensus(projected),
     nativeHandler: readOutputPageIsNative(command, options),
+    continuedPath: cursor?.path,
   };
+}
+
+/**
+ * Rows in every collection a ceiling may cut, by path: each declared
+ * collection, and the `items` a producer cursor pages whether or not the
+ * contract declares them, since budget compaction cuts undeclared arrays too
+ * (Codex review round 9 of PR #1869).
+ */
+function readOutputRowCensus(projected: Record<string, unknown>): Map<string, number> {
+  const census = new Map(readOutputDeclaredRowCollections(projected).map((collection) => [collection.path, rowCount(collection.value)]));
+  if (!census.has("items") && Array.isArray(projected.items)) census.set("items", projected.items.length);
+  return census;
 }
 
 /** Recompact the rendered envelope after attaching disclosure, cursor, and session metadata while retaining nonpassing assurance rows. */
@@ -3088,6 +3149,8 @@ function compactReadOutputProjection(
         measuredResultTokens,
         continuationState.collectionsBeforeBudget,
         readOutputCutPaths(compacted, continuationState.rowsBefore),
+        continuationState,
+        format,
       );
       if (resolved.command === "history" && isRecord(compacted.projection)) {
         compacted.has_more =

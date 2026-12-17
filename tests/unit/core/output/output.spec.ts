@@ -1238,9 +1238,23 @@ describe("core/output/output", () => {
       ],
     });
     // A cursor after the intent pass's last row would skip A, which the service moved past it.
-    const replaced = JSON.parse(formatOutput(page, options));
-    expect(replaced).not.toHaveProperty("next_cursor");
-    expect(replaced.output_budget_exceeded).toMatchObject({ omitted_result: true, recovery: { outputBudget: "unbounded" } });
+    // An omission sets the usage exit code; restore it so later tests in this worker start clean.
+    const previousExitCode = process.exitCode;
+    try {
+      const replaced = JSON.parse(formatOutput(page, options));
+      expect(replaced).not.toHaveProperty("next_cursor");
+      expect(replaced.output_budget_exceeded).toMatchObject({ omitted_result: true, recovery: { outputBudget: "unbounded" } });
+    } finally {
+      process.exitCode = previousExitCode;
+    }
+  });
+
+  it("snapshots row identities without calling a payload array's own map (CodeRabbit review of PR #1869)", () => {
+    const items = Object.assign([{ id: "A", title: "A" }, { id: "B", title: "B" }], { map: "metadata" });
+    const page = { items, count: 2, total: 4, has_more: true, next_cursor: encodeQueryCursor("scope", "B", 1) };
+    const delivered = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
+    expect(delivered.items).toEqual([{ id: "A", title: "A" }]);
+    expect(decodeQueryCursorEnvelope(delivered.next_cursor)).toMatchObject({ after_id: "A", after_index: 0 });
   });
 
   it("continues a service-replaced page compacted by a budget with its output cursor (Codex review round 6 of PR #1869)", () => {

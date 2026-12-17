@@ -162,7 +162,7 @@ unreadable sources or malformed rows add
 judged line that is not UTF-8 counts as a malformed event once the scan
 reaches it, and the lines before it are still judged; the line a ceiling cut
 off is never judged, so a character it splits is not.
-Invalid values the sample did observe are still reported, with `:lower_bound`
+Invalid values the sample observed on events that name their harness are still reported (an event without `agent_harness` is not attributed), with `:lower_bound`
 appended to their count, because a prefix can only undercount them
 ([pm-gh1868](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1868.toon);
 tracker record excluded from npm). Missing or malformed input
@@ -174,7 +174,9 @@ non-negative safe integer or `"unbounded"`. Each `"unbounded"` removes only
 its own ceiling, so a complete direct SDK scan sets both; other bounds throw
 `RangeError`, and zero requests an empty bounded sample. `pm health --full` (SDK and MCP `full: true`) scans with both
 ceilings `"unbounded"`, so a CI gate can ask for a complete scan; every other
-health run keeps the 10,000-event and 8 MiB prefix.
+health run keeps the 10,000-event and 8 MiB prefix. That includes the health
+measurements of `pm assurance`, which run every check as `full` does but keep the
+bounded provenance scan, since no measured field needs the complete history.
 
 The `ProvenanceResolverHealthScan` TypeScript result adds a required `sample`
 receipt. Consumers that construct this result themselves must supply the receipt;

@@ -253,6 +253,21 @@ if (!isReadOutputBudgetExceeded(indexedCut)) {
   // @ts-expect-error the cut replaces the producer's bound with its own receipt.
   void indexedCut.applied_bound.custom.length;
 }
+/** A receipt only an index signature supplies widens too (CodeRabbit review of PR #1869). */
+interface IndexOnlyReceiptPage {
+  items: { title: string }[];
+  [key: string]: { title: string }[] | "output_cursor" | undefined;
+}
+declare const indexOnlyReceiptPage: IndexOnlyReceiptPage;
+const indexOnlyCut = applyReadOutputDimensions("search", { outputLimit: 1, outputBudget: "unbounded" }, indexOnlyReceiptPage);
+if (!isReadOutputBudgetExceeded(indexOnlyCut)) {
+  // @ts-expect-error the cut may rewrite the inherited kind to "none".
+  const indexOnlyKind: { title: string }[] | "output_cursor" | undefined = indexOnlyCut.continuation_kind;
+  void indexOnlyKind;
+  // A named collection keeps its own type.
+  const indexOnlyTitles: { title: string }[] = indexOnlyCut.items;
+  void indexOnlyTitles;
+}
 /** No budget given means the default budget binds, and it may withhold the cursor too. */
 const defaultBudgetPage = applyReadOutputDimensions(
   "search",

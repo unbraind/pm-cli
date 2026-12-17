@@ -188,6 +188,14 @@ describe("assurance workspace runtime", () => {
           field: "status",
         }),
       ).resolves.toMatchObject({ value: 1 });
+      // Every check runs, but provenance keeps its bounded scan: a measured field never waits on the complete history.
+      await expect(
+        context.external({
+          kind: "health",
+          check: "storage",
+          field: "provenance_sample.byte_limit",
+        }),
+      ).resolves.toMatchObject({ value: 8_388_608 });
       await expect(
         context.external({
           kind: "health",

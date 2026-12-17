@@ -376,7 +376,12 @@ guess), the page carries none (`search` and
 `context` omit `next_cursor`, while `list --json` reports it as null) and
 `applied_bound.recovery` names the reissue: the same request, `after` included,
 with the `--output-limit` (`outputLimit`) it gives, which no collection of the
-page exceeds. The reissued page replaces the cut one, whose rows it returns
+page exceeds. When a budget on the same read also withheld rows and no cursor
+can recover them, `output_budget_truncation.recovery` carries the combined
+retry (`outputLimit` with `outputBudget`, `--output-limit <n> --output-budget
+<m>`); `applied_bound.recovery` stays the amount-only fallback. A page whose
+`applied_bound` names the reissue needs it before a loop ends, even beside a
+cursor, which continues only its own collection. The reissued page replaces the cut one, whose rows it returns
 again, rather than being appended to it ([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon); tracker record excluded from npm). A first
 `search` or `context` page
 carries `has_more` only when more rows follow, so its absence ends the loop.

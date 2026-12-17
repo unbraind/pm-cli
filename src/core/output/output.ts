@@ -1224,7 +1224,11 @@ interface PagedRowSnapshot {
 /** Copy the identities out, so a hook that later mutates the page in place cannot change the snapshot. */
 function snapshotPagedRows(page: unknown): PagedRowSnapshot {
   const record = isPlainObject(page) ? page : {};
-  return { rows: Array.isArray(record.items) ? record.items.map(contextIntentRowId) : [], cursor: record.next_cursor };
+  const items: unknown = record.items;
+  const rows: unknown[] = [];
+  // Indexed reads into a host-owned array: a payload array may carry its own `map` (CodeRabbit review of PR #1869).
+  if (Array.isArray(items)) for (let index = 0; index < items.length; index += 1) rows.push(contextIntentRowId(items[index]));
+  return { rows, cursor: record.next_cursor };
 }
 
 /**

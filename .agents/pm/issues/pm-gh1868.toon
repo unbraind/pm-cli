@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[5]: gates,"gh:1868",health,observability,provenance
 created_at: "2026-12-15T18:21:13.077Z"
-updated_at: "2026-12-17T04:50:37.397Z"
+updated_at: "2026-12-17T06:49:37.419Z"
 closed_at: "2026-12-16T17:24:39.277Z"
 completed_at: "2026-12-16T17:24:39.277Z"
 author: "harness:claude-code"
@@ -24,7 +24,7 @@ dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-1wiugq,related,"2026-12-15T18:21:13.077Z","harness:claude-code","cli:create:dep",detected
   pm-gh1611,related,"2026-12-16T21:06:49.589Z","harness:claude-code","cli:update:dep",detected
   pm-5ym9zy,related,"2026-12-16T22:12:48.003Z","harness:claude-code","cli:update:dep",detected
-comments[13]{created_at,author,text}:
+comments[14]{created_at,author,text}:
   "2026-12-16T16:28:37.887Z","harness:claude-code","Implementation (branch fix/bounded-reading-disclosure): scanProvenanceResolverHealth now names every incomplete sample in warnings. A ceiling that stops the scan adds provenance_scan_truncated:byte_limit:<bytes_read>/<byte_limit> or provenance_scan_truncated:event_limit:<events_read>/<event_limit>; unreadable sources or malformed rows add provenance_scan_incomplete:unreadable_sources:<n>:malformed_events:<n>. Zero-success verdicts stay withheld on an incomplete sample; observed invalid values keep their warning with :lower_bound after the count. Both new codes are advisory (isAdvisoryHealthWarning) and carry remediation entries. The SDK takes eventLimit and options.byteLimit as a non-negative safe integer or \"unbounded\" (RangeError otherwise); pm health takes --provenance-byte-limit and --provenance-event-limit (positive integer or unbounded, invalid_argument_value exit 2 otherwise), also as MCP/SDK provenanceByteLimit/provenanceEventLimit. Defaults stay 10,000 events and 8 MiB and are exported as DEFAULT_PROVENANCE_HISTORY_EVENT_LIMIT/BYTE_LIMIT."
   "2026-12-16T16:28:38.723Z","harness:claude-code","Evidence on this repository (built dist, 2026-12-16): default pm health --json now reports provenance_scan_truncated:byte_limit:8388608/8388608 (310 events, complete false) where it previously reported no provenance warning. With --provenance-byte-limit unbounded --provenance-event-limit unbounded the scan reads 145,582,646 bytes and 86,925 events in about 3.8 s, completes, and surfaces provenance_value_domain_invalid:claude-code:role:single_digit:264 — a legacy finding the 8 MiB prefix had hidden. I did not run pm history-repair --all --normalize-provenance: it rewrites history records across many streams, and the docs keep the finding advisory until an operator chooses to normalize. Downstream note: pm-changelog's CI health filter rejects unknown warnings, so its next pm-cli pin bump must accept provenance_scan_truncated and the :lower_bound suffix."
   "2026-12-16T17:22:18.514Z","harness:claude-code","Design change before review: health was already at its ratcheted flag maximum (37), so two new flags (--provenance-byte-limit/--provenance-event-limit) failed the flag-lexicon budget, and a ratchet is not raised for a knob an existing flag already promises. --full is documented as running every check with complete details, yet its provenance scan was silently bounded, so pm health --full (SDK/MCP full: true) now scans with both ceilings \"unbounded\"; every other run keeps the 10,000-event / 8 MiB prefix and names any ceiling that stopped it. That is the supported way to request a complete scan, and pm-changelog's CI, which already runs --full, gets exact counts again without a workflow change. Numeric ceilings stay available to SDK callers through scanProvenanceResolverHealth(pmRoot, eventLimit, { byteLimit }). The truncation advisory's remediation is pm health --full --json; provenance_scan_incomplete carries no remediation because a full run cannot repair unreadable or malformed history (the integrity findings own that). This supersedes the flag design in the implementation comment above."
@@ -38,15 +38,30 @@ comments[13]{created_at,author,text}:
   "2026-12-17T01:26:08.283Z","harness:claude-code","PR #1869 Codex review round 7: history streams are decoded as strict UTF-8 (fatal TextDecoder, which behaves the same on Node and Bun), and only the complete lines being judged are decoded. A corrupt stream counts as an unreadable source, so it suppresses the population-wide zero-success verdict instead of being judged with replacement characters, while a character the byte ceiling split is never judged. The negative controls (non-fatal decoder; decoding the whole prefix) both fail."
   "2026-12-17T02:51:34.158Z","harness:claude-code","PR #1869 Codex review round 8: strict decoding no longer turns a whole stream unreadable over one corrupt line. A judged line that is not UTF-8 is replaced by a NUL stand-in that never parses, so it counts as a malformed event once the scan reaches it. The lines before it are still judged, and a corrupt line past the event ceiling no longer erases the events or the event-limit advisory the ceiling produced. A prefix that cannot become one string is still reported unreadable."
   "2026-12-17T04:50:37.397Z","harness:claude-code","PR #1869 Greptile review of 29edd1c47: the per-line UTF-8 fallback retained two buffer views per line, which a newline-dense stream near the byte cap (or an unbounded --full scan) could turn into millions of live objects. Lines are now copied into one buffer no larger than the input, with the NUL stand-in for a line that is not UTF-8, and decoded once. A half-million-line stream with one corrupt line is judged in one pass."
-files[8]{path,scope}:
-  docs/generated/REFUSAL_CLOSURE_CENSUS.md,project
-  sdk/public-surface.json,project
-  src/core/diagnostics/remediation.ts,project
-  src/sdk/generated/generated-error-code-catalog-part-2.ts,project
-  src/sdk/governance/health.ts,project
-  src/sdk/governance/provenance-health.ts,project
-  tests/fixtures/contracts/full.json,project
-  tests/unit/commands/governance/health-command.spec.ts,project
+  "2026-12-17T06:20:00.954Z","harness:claude-code","PR #1869 CodeRabbit full review of 47cc962cd: assurance health measurements now keep the bounded provenance scan (they forced the complete history through full, unlike main), and the SDK session doc qualifies invalid-value reporting to events that name their harness."
+files[10]:
+  - path: docs/generated/REFUSAL_CLOSURE_CENSUS.md
+    scope: project
+  - path: sdk/public-surface.json
+    scope: project
+  - path: src/core/diagnostics/remediation.ts
+    scope: project
+  - path: src/sdk/generated/generated-error-code-catalog-part-2.ts
+    scope: project
+  - path: src/sdk/governance/assurance-runtime.ts
+    scope: project
+    note: Assurance health measurements pass the bounded-scan marker instead of forcing the complete provenance history
+  - path: src/sdk/governance/health-scan-scope.ts
+    scope: project
+    note: Internal marker that keeps assurance health measurements on the bounded provenance scan (CodeRabbit review of PR #1869)
+  - path: src/sdk/governance/health.ts
+    scope: project
+  - path: src/sdk/governance/provenance-health.ts
+    scope: project
+  - path: tests/fixtures/contracts/full.json
+    scope: project
+  - path: tests/unit/commands/governance/health-command.spec.ts
+    scope: project
 tests[2]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test tests/unit/sdk/provenance-health.spec.ts tests/integration/provenance-value-health.integration.spec.ts,project,600,"harness:claude-code","2026-12-16T16:28:29.612Z",local_mutation,fix/bounded-reading-disclosure
   node scripts/run-tests.mjs test tests/unit/commands/governance/health-command.spec.ts,project,900,"harness:claude-code","2026-12-16T17:22:19.321Z",local_mutation,fix/bounded-reading-disclosure
