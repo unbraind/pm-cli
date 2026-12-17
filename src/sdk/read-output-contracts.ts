@@ -2211,6 +2211,10 @@ function projectReadOutputRows(
     cursor,
     options,
     bindings,
+    // Only a ceiling that may cut rows needs the census: a read neither can
+    // cut never reads a collection it does not otherwise touch (Codex review
+    // round 21 of PR #1869).
+    resolved.amount?.source === "canonical" || resolveBindingReadOutputBudget(resolved, session) !== undefined,
   );
   if (resolved.amount?.source === "canonical") {
     const beforeBound = projected;
@@ -2704,10 +2708,11 @@ function settleBudgetContinuations(
   const resumed = (path: string): boolean =>
     offered.some((entry) => entry.path === path) || (path === "items" && (continuationCursor === "rebased" || limitReissued));
   const insideRow = (path: string): boolean => collectionPaths.some((owner) => path.startsWith(`${owner}.`));
-  // A page an output cursor served is read for its sliced collection alone: its
-  // siblings repeat rows their own chains deliver (Greptile review of PR #1869).
-  const read = (path: string): boolean => continuedPath === undefined || path === continuedPath;
-  const stranded = cutPaths.some((path) => read(path) && !insideRow(path) && !resumed(path));
+  // A page an output cursor served is read for its sliced collection alone,
+  // nested or not: its siblings repeat rows their own chains deliver (Greptile
+  // review of PR #1869, Codex review round 21).
+  const mustResume = (path: string): boolean => (continuedPath === undefined ? !insideRow(path) : path === continuedPath);
+  const stranded = cutPaths.some((path) => mustResume(path) && !resumed(path));
   return stranded ? { continuations: [], settledCursor: "impossible" } : { continuations: offered, settledCursor: continuationCursor };
 }
 
@@ -3220,7 +3225,8 @@ function captureReadOutputContinuationState(
   command: PmReadOutputSurface,
   cursor: PmReadOutputCursorEnvelope | undefined,
   options: Record<string, unknown>,
-  bindings?: ReadonlyMap<string, PmReadOutputRowCollection>,
+  bindings: ReadonlyMap<string, PmReadOutputRowCollection> | undefined,
+  ceilingMayCut: boolean,
 ): ReadOutputContinuationState {
   const collectionsBeforeBudget = new Map(
     readOutputContinuationRowCollections(projected).map((collection) => {
@@ -3265,7 +3271,7 @@ function captureReadOutputContinuationState(
       : options.after,
     producer: source,
     command,
-    rowsBefore: readOutputRowCensus(projected),
+    rowsBefore: ceilingMayCut ? readOutputRowCensus(projected) : new Map(),
     nativeHandler: readOutputPageIsNative(command, options),
     continuedPath: cursor?.path,
     declaredPaths: [...new Set([...readOutputRowPaths(projected), ...readOutputContinuationRowPaths(projected)])],

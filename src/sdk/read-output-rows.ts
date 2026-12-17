@@ -135,6 +135,14 @@ function reconciledRowContractEntry(
   }
 }
 
+/**
+ * Each owner a row-path replacement cloned, mapped to the payload object it
+ * copied. A clone holds only the owner's own fields, so whether the owner
+ * holds a segment, an inherited one or a class accessor included, is judged
+ * on that object (CodeRabbit review, Codex review round 21 of PR #1869).
+ */
+const rowPathCloneSources = new WeakMap<object, Record<string, unknown>>();
+
 /** Clone the owners along one row path and replace only its terminal value. */
 function replaceValueAtPath(
   result: Record<string, unknown>,
@@ -147,33 +155,25 @@ function replaceValueAtPath(
     const segment = segments[offset]!;
     // A collection declared under a row an earlier cut removed left with that
     // row: there is nothing to replace (PR #1869 review round 8).
-    if (!hasPathSegment(value, segment)) return value;
     if (Array.isArray(value)) {
       const index = Number(segment);
+      if (!Number.isInteger(index) || index < 0 || index >= value.length) return value;
       const cloned = [...value];
       cloned[index] = replace(value[index], offset + 1);
       return cloned;
     }
     const record = value as Record<string, unknown>;
-    // The clone keeps the owner's prototype, so a later cut still finds an
-    // inherited sibling collection where the first read found it (CodeRabbit
-    // review of PR #1869).
-    return Object.setPrototypeOf(
-      { ...record, [segment]: replace(record[segment], offset + 1) },
-      Object.getPrototypeOf(record) as object | null,
-    ) as Record<string, unknown>;
+    // A WeakMap answers undefined for a primitive key, so the owner test runs first.
+    const source = rowPathCloneSources.get(record) ?? record;
+    if (typeof value !== "object" || value === null || (!(segment in record) && !(segment in source))) return value;
+    // The terminal collection is written without reading it, so no accessor
+    // runs on a clone; an owner further down is read from the payload object.
+    const next = offset + 1 === segments.length ? replacement : replace((segment in record ? record : source)[segment], offset + 1);
+    const clone = { ...record, [segment]: next };
+    rowPathCloneSources.set(clone, source);
+    return clone;
   };
   return replace(result, 0) as Record<string, unknown>;
-}
-
-/**
- * Whether a value still holds the next segment of a declared row path, by the
- * rule `valueAtPath` reads it with: a collection it finds, inherited included,
- * is one a cut replaces (CodeRabbit review of PR #1869).
- */
-function hasPathSegment(value: unknown, segment: string): boolean {
-  if (Array.isArray(value)) return Number.isInteger(Number(segment)) && Number(segment) >= 0 && Number(segment) < value.length;
-  return value !== null && typeof value === "object" && segment in value;
 }
 
 /** Replace one declared row collection with a suffix beginning at an offset. */

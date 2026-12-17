@@ -1957,11 +1957,69 @@ describe("read output contracts", () => {
     expect(delivered).toEqual(["e0", "e1", "e2", "e3"]);
   });
 
-  it("cuts an inherited sibling collection after replacing its owner (CodeRabbit review of PR #1869)", () => {
-    const section = Object.assign(Object.create({ beta: [1, 2] }) as Record<string, unknown>, { alpha: [3, 4] });
-    const cut = applyReadOutputDimensions("list", { outputLimit: 1 }, { section, row_contract: { command: "list", row_keys: ["section.alpha", "section.beta"] } });
+  it("names the retry on a replay that cannot continue its nested sliced collection (Codex review round 21 of PR #1869)", () => {
+    const page = () => ({
+      items: [{ id: "I", children: Array.from({ length: 10 }, (_, index) => ({ id: `u${String(index)}`, t: "x".repeat(200), parts: [1] })) }],
+      extras: Array.from({ length: 8 }, (_, index) => ({ id: `e${String(index)}`, t: "y".repeat(200) })),
+      row_contract: { command: "list", row_keys: ["items", "items.0.children", "items.0.children.0.parts", "extras"] },
+    });
+    const children = (result: Record<string, unknown>) =>
+      ((result.items as { children: { id: string }[] }[])[0]?.children ?? []).map((child) => child.id);
+    const first = applyReadOutputDimensions("list", { outputBudget: 650 }, page());
+    if (isReadOutputBudgetExceeded(first)) throw new Error("Expected compacted rows.");
+    const cursor = first.output_budget_truncation?.continuations.find((entry) => entry.path === "items.0.children")?.cursor;
+    if (cursor === undefined) throw new Error("Expected a children continuation.");
+    const replay = applyReadOutputDimensions("list", { outputBudget: 650, outputCursor: cursor }, page());
+    if (isReadOutputBudgetExceeded(replay)) throw new Error("Expected compacted rows.");
+    // The slice moved the children, so no continuation can name them; a sibling's cursor would restart them at u0.
+    expect(children(replay)).toEqual(["u1"]);
+    expect(replay.output_budget_truncation?.continuations).toEqual([]);
+    expect(replay.next_cursor).toBeNull();
+    const retry = replay.output_budget_truncation?.recovery.sdk;
+    if (typeof retry !== "object") throw new Error("Expected the budget retry.");
+    const retried = applyReadOutputDimensions("list", { outputCursor: cursor, ...retry }, page());
+    if (isReadOutputBudgetExceeded(retried)) throw new Error("Expected the retried page.");
+    expect(children(retried)).toEqual(["u1", "u2", "u3", "u4", "u5", "u6", "u7", "u8", "u9"]);
+  });
+
+  it("cuts a collection a class exposes through an accessor without running it on a clone (Codex review round 21 of PR #1869)", () => {
+    class Section {
+      alpha = [1, 2];
+      readonly #beta = [3, 4];
+      get beta(): number[] {
+        return this.#beta;
+      }
+    }
+    const cut = applyReadOutputDimensions("list", { outputLimit: 1 }, { section: new Section(), row_contract: { command: "list", row_keys: ["section.alpha", "section.beta"] } });
     if (isReadOutputBudgetExceeded(cut)) throw new Error("Expected the cut page.");
-    expect(JSON.parse(JSON.stringify(cut.section))).toEqual({ alpha: [3], beta: [1] });
+    expect(JSON.parse(JSON.stringify(cut.section))).toEqual({ alpha: [1], beta: [3] });
+  });
+
+  it("reads no collection a read cannot cut (Codex review round 21 of PR #1869)", () => {
+    const section = Object.defineProperty({}, "rows", {
+      enumerable: false,
+      get() {
+        throw new Error("unloaded");
+      },
+    });
+    const page = applyReadOutputDimensions("list", { outputBudget: "unbounded", outputRowContract: true }, {
+      items: [{ id: "a" }],
+      section,
+      row_contract: { command: "list", row_keys: ["section.rows"], continuation_row_keys: [] },
+    });
+    if (isReadOutputBudgetExceeded(page)) throw new Error("Expected the page.");
+    expect(page.items).toEqual([{ id: "a" }]);
+  });
+
+  it("cuts an inherited sibling collection after replacing its owner (CodeRabbit review of PR #1869)", () => {
+    const section = Object.assign(Object.create({ beta: [1, 2], inner: { rows: [5, 6] } }) as Record<string, unknown>, { alpha: [3, 4] });
+    const cut = applyReadOutputDimensions("list", { outputLimit: 1 }, {
+      section,
+      row_contract: { command: "list", row_keys: ["section.alpha", "section.beta", "section.inner.rows"] },
+    });
+    if (isReadOutputBudgetExceeded(cut)) throw new Error("Expected the cut page.");
+    // An inherited owner further down is read from the payload object the first clone copied.
+    expect(JSON.parse(JSON.stringify(cut.section))).toEqual({ alpha: [3], beta: [1], inner: { rows: [5] } });
   });
 
   it("reads no field of a producer's receipt it did not write (Codex review round 20 of PR #1869)", () => {

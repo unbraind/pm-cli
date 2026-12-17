@@ -242,7 +242,9 @@ continuation replays, a collection under a plain object such as
 `details.extras` included, or `items` itself where a row it keeps lost nested
 rows: neither an `items` continuation nor a rebased producer cursor resumes
 it then, and a replay of the nested rows cuts `items` again from their first
-row.
+row. On a page an output cursor served, only the sliced collection counts,
+nested or not: where no continuation resumes it, the page names its retry and
+no cursor, never a sibling's cursor, which would restart the sliced rows.
 
 `continuation_kind` names the cursor a page carries even where a lean
 rendering drops an empty `continuations` array. A cursor is rebased only on a page the native handler produced,
