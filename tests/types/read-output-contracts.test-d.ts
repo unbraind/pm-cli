@@ -283,6 +283,30 @@ if (!isReadOutputBudgetExceeded(templateCut)) {
     void indexedCursor.toUpperCase();
   }
 }
+/** Search omits a withheld cursor, so an indexed read admits undefined too (Codex review round 13 of PR #1869). */
+type NamedTemplateCursorPage = {
+  items: { title: string }[];
+  next_cursor: string;
+  [key: `next_${string}`]: string;
+};
+declare const namedTemplateCursorPage: NamedTemplateCursorPage;
+const namedTemplateCut = applyReadOutputDimensions("search", { outputLimit: 1 }, namedTemplateCursorPage);
+if (!isReadOutputBudgetExceeded(namedTemplateCut)) {
+  const namedCursorKey: `next_${string}` = "next_cursor";
+  const omittedCursor = namedTemplateCut[namedCursorKey];
+  if (omittedCursor !== null) {
+    // @ts-expect-error an omitted cursor is undefined.
+    void omittedCursor.toUpperCase();
+  }
+}
+/** A budget alone may replace a declared producer cursor with its own output cursor (Codex review round 13 of PR #1869). */
+declare const budgetOnlyKindPage: { items: { title: string }[]; next_cursor?: string; continuation_kind: "producer_cursor" };
+const budgetOnlyKind = applyReadOutputDimensions("list", { outputBudget: 550 }, budgetOnlyKindPage);
+if (!isReadOutputBudgetExceeded(budgetOnlyKind)) {
+  // @ts-expect-error the budget may continue with an output cursor or none.
+  const budgetOnlyProducerKind: "producer_cursor" = budgetOnlyKind.continuation_kind;
+  void budgetOnlyProducerKind;
+}
 /** No budget given means the default budget binds, and it may withhold the cursor too. */
 const defaultBudgetPage = applyReadOutputDimensions(
   "search",

@@ -188,18 +188,21 @@ cursor, and two receipts can name a reissue:
   budget left no cursor while this read's own output limit named the
   reissue), use it in place of the amount-only `applied_bound.recovery`.
 
-A loop therefore:
+A loop therefore, on each page:
 
-1. follows `next_cursor` while `has_more` is true, to `--after` or
-   `--output-cursor` according to its kind;
-2. reissues with `applied_bound.recovery` before it ends whenever the page
-   names it, even when the page also carries either kind of cursor. A cursor
-   continues only its own collection, and replaying it keeps the same output
-   limit, so another cut collection would stay cut: a budget cursor never
-   makes that reissue optional;
-3. replaces the cut page with the reissued one rather than appending it. The
-   reissue returns the cut page's rows again, and its replay names any
-   further budget step in its own receipt.
+1. reissues first whenever `applied_bound.recovery` is named, even when the
+   page also carries either kind of cursor. A cursor continues only its own
+   collection, and replaying it keeps the same output limit, so another cut
+   collection would stay cut: a budget cursor never makes that reissue
+   optional. Use the combined retry instead where the budget receipt carries
+   one, as described above;
+2. replaces the cut page with the reissued one rather than appending it, and
+   continues from the replacement's own cursor and receipts, never from the
+   cut page's cursor: the replacement returns the cut page's rows again, so
+   rows a cursor from the cut page delivered would arrive twice. Rows already
+   collected through such a cursor are discarded with the cut page;
+3. otherwise follows `next_cursor` while `has_more` is true, to `--after` or
+   `--output-cursor` according to its kind.
 
 `continuation_kind` names the cursor a page carries even where a lean
 rendering drops an empty `continuations` array. A cursor is rebased only on a page the native handler produced,

@@ -522,19 +522,27 @@ export type ReadOutputResultForSession<Result, Options> = Options extends unknow
  * (pm-xrd38g). Typed client reads declare their commands' own spelling
  * already; this covers a caller's own result type. An index signature that
  * admits `next_cursor` widens the same way, so an indexed read sees the
- * withheld cursor too (Codex review round 12 of PR #1869).
+ * withheld cursor, null or omitted (Codex review rounds 12 and 13 of PR
+ * #1869). A declared `continuation_kind` widens to every kind a budget or a
+ * cut may write, with or without an output limit (round 13).
  */
 type OutputLimitedCursor<Result, Options> = MayWithholdCursor<Options> extends true
   ? Result extends unknown
     ? "next_cursor" extends keyof Result
-      ? {
-          [Key in keyof Result as Key extends "next_cursor" ? never : Key]: "next_cursor" extends Key
-            ? Result[Key] | string | null
-            : Result[Key];
-        } & { next_cursor?: Result["next_cursor"] | string | null }
-      : Result
+      ? WithBudgetRewrittenKeys<Result> & { next_cursor?: Result["next_cursor"] | string | null }
+      : "continuation_kind" extends keyof Result
+        ? WithBudgetRewrittenKeys<Result>
+        : Result
     : never
   : Result;
+
+/** Every key but the named cursor, each widened by what a bounded read may write under it. */
+type WithBudgetRewrittenKeys<Result> = {
+  [Key in keyof Result as Key extends "next_cursor" ? never : Key]:
+    | Result[Key]
+    | ("next_cursor" extends Key ? string | null | undefined : never)
+    | ("continuation_kind" extends Key ? "producer_cursor" | "output_cursor" | "none" : never);
+};
 
 const READ_OUTPUT_PRECEDENCE = [
   "canonical",

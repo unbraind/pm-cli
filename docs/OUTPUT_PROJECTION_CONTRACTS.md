@@ -384,9 +384,11 @@ page exceeds. Where the budget on the same read left no cursor,
 `output_budget_truncation.recovery` carries the combined
 retry (`outputLimit` with `outputBudget`, `--output-limit <n> --output-budget
 <m>`); `applied_bound.recovery` stays the amount-only fallback. A page whose
-`applied_bound` names the reissue needs it before a loop ends, even beside a
-cursor of either kind: a budget cursor never makes it optional. The reissued page replaces the cut one, whose rows it returns
-again, rather than being appended to it ([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon); tracker record excluded from npm). A first
+`applied_bound` names the reissue takes it first, even beside a cursor of
+either kind: a budget cursor never makes it optional. The reissued page
+replaces the cut one, whose rows it returns again, rather than being appended
+to it, and the loop continues from the replacement's own cursor and receipts,
+never from the cut page's cursor, whose rows the replacement would repeat ([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon); tracker record excluded from npm). A first
 `search` or `context` page
 carries `has_more` only when more rows follow, so its absence ends the loop.
 `list` reports it in JSON and in `--full` TOON; its other TOON projections (the
