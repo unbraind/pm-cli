@@ -14,7 +14,7 @@ import { EXIT_CODE } from "../shared/constants.js";
 import { isHostOutputSuppressed } from "./output-control.js";
 import { projectMutationResult } from "./mutation-projection.js";
 import { projectLinkedTestReply } from "./linked-test-projection.js";
-import { attachReadOutputContracts } from "../../sdk/context-intent-contracts.js";
+import { attachReadOutputContracts, contextIntentRowId } from "../../sdk/context-intent-contracts.js";
 import { isReadRowContract, resolveReadRowContract } from "../../sdk/output-projection.js";
 import { attachOutputTokenAccounting } from "../../sdk/output-token-accounting.js";
 import { propagateContextUsageServingReceipt } from "../../sdk/context-usage.js";
@@ -975,7 +975,7 @@ function formatEffectiveOutput(
   nativeOutput: boolean,
   options: OutputOptions,
   defaultFormat: "json" | "toon",
-  commandOverridden: boolean,
+  overrideChangedPagedRows: boolean,
 ): string {
   const { command, cliInvocation, commandOptions, format } = resolveOutputEncoding(options, defaultFormat);
   const resolvedCommandOptions = {
@@ -993,9 +993,10 @@ function formatEffectiveOutput(
     effectiveOptions,
     format,
   );
-  // A page an extension hook replaced (a command-result override, or a
-  // service's structured result) carries the hook's rows, not the producer's:
-  // mark it so the read layer never rebuilds the producer's cursor from them.
+  // A page whose paged rows an extension hook changed (a command-result
+  // override, or a service's structured result) carries the hook's rows, not
+  // the producer's: mark it so the read layer never rebuilds the producer's
+  // cursor from them.
   const contractOptions = (pageReplaced: boolean): Record<string, unknown> =>
     pageReplaced ? { ...resolvedCommandOptions, [READ_OUTPUT_PAGE_REPLACED_BY_EXTENSION]: true } : resolvedCommandOptions;
   // Only the CLI's own lifecycle-root read declares its fields unsupported; an SDK caller's result keeps its own
@@ -1011,13 +1012,13 @@ function formatEffectiveOutput(
     return deliverServiceRendering(service.rendered, {
       format,
       renderNative,
-      contract: () => attachReadOutputContracts(command, contractOptions(commandOverridden), lifecycleFields(effectiveResult)),
+      contract: () => attachReadOutputContracts(command, contractOptions(overrideChangedPagedRows), lifecycleFields(effectiveResult)),
       effectiveResult,
       quiet: options.quiet === true,
     });
   }
   const outputResult = service.result;
-  const pageReplaced = commandOverridden || outputResult !== effectiveResult;
+  const pageReplaced = overrideChangedPagedRows || hookChangedPagedRows(effectiveResult, outputResult);
   propagateContextUsageServingReceipt(effectiveResult, outputResult);
   const projectedOutputResult = projectLinkedTestReply(command, outputResult, {
     lean: options.lean === true,
@@ -1206,8 +1207,21 @@ export function formatOutput(result: unknown, options: OutputOptions): string {
     nativeOutput,
     options,
     resolveDefaultOutputFormat(options),
-    commandOverride.overridden,
+    commandOverride.overridden && hookChangedPagedRows(result, commandOverride.result),
   );
+}
+
+/**
+ * Whether a hook changed the rows a producer cursor positions: its `items` no
+ * longer carry the producer's row identities in the producer's order. A hook
+ * that returns a structured copy, or only adds fields, leaves the cursor exact
+ * (Codex review rounds 5-8 of PR #1869).
+ */
+function hookChangedPagedRows(producer: unknown, delivered: unknown): boolean {
+  if (producer === delivered) return false;
+  const before: unknown[] = isPlainObject(producer) && Array.isArray(producer.items) ? producer.items : [];
+  const after: unknown[] = isPlainObject(delivered) && Array.isArray(delivered.items) ? delivered.items : [];
+  return before.length !== after.length || before.some((row, index) => contextIntentRowId(row) !== contextIntentRowId(after[index]));
 }
 
 /** The encoding used when no read-output control names one: JSON for `--json` or a JSON workspace default, TOON otherwise. */

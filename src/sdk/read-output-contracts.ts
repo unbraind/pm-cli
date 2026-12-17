@@ -423,7 +423,7 @@ type WithReplacedOutputLimitReceipts<Result> = [Extract<OutputLimitRewrittenKey,
             // that cannot hold one (null) keeps its own type.
             Result[Key] | ([Extract<Result[Key], object>] extends [never] ? never : PmReadOutputTruncationDisclosure)
           : Key extends "continuation_kind"
-            ? Result[Key] | "producer_cursor" | "none"
+            ? Result[Key] | "producer_cursor" | "output_cursor" | "none"
             : Result[Key];
     };
 

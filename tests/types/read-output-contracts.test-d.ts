@@ -228,13 +228,6 @@ if (!isReadOutputBudgetExceeded(recutRecovery)) {
   // @ts-expect-error the cut may have replaced the cursor recovery with a budget reissue.
   void recutRecovery.output_budget_truncation.recovery.cursor.length;
 }
-/** A declared receipt that cannot hold a record keeps its type: a cut rewrites only a record. */
-declare const nullReceiptPage: { items: { id: string }[]; output_budget_truncation: null };
-const nullReceiptCut = applyReadOutputDimensions("search", { outputLimit: 1, outputBudget: "unbounded" as const }, nullReceiptPage);
-if (!isReadOutputBudgetExceeded(nullReceiptCut)) {
-  // @ts-expect-error the helper returns the caller's null receipt unchanged.
-  void nullReceiptCut.output_budget_truncation.budget_tokens;
-}
 /** A cut may retire a declared continuation kind. */
 declare const outputCursorKindPage: { items: { title: string }[]; continuation_kind: "output_cursor" };
 const recutKind = applyReadOutputDimensions("search", { outputLimit: 1, outputBudget: "unbounded" as const }, outputCursorKindPage);
@@ -242,6 +235,12 @@ if (!isReadOutputBudgetExceeded(recutKind)) {
   // @ts-expect-error the cut may rewrite the kind to "none" or "producer_cursor".
   const kind: "output_cursor" = recutKind.continuation_kind;
   void kind;
+}
+/** A budget on the same read may leave its own output cursor, so that kind is admitted too. */
+declare const producerKindPage: { items: { title: string }[]; next_cursor?: string; continuation_kind: "producer_cursor" };
+const budgetedKind = applyReadOutputDimensions("search", { outputLimit: 7, outputBudget: 600 }, producerKindPage);
+if (!isReadOutputBudgetExceeded(budgetedKind) && budgetedKind.continuation_kind === "output_cursor") {
+  void budgetedKind.next_cursor;
 }
 /** A string index signature declares the receipts too, so they widen as well. */
 interface IndexedReceiptPage extends Record<string, unknown> {

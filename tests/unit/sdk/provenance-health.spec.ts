@@ -554,7 +554,7 @@ describe("provenance resolver health", () => {
     }
   });
 
-  it("reports judged bytes that are not UTF-8 as unreadable, never as replacement characters (Codex review round 7 of PR #1869)", async () => {
+  it("counts a judged line that is not UTF-8 as malformed, never as replacement characters (Codex review rounds 7 and 8 of PR #1869)", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "pm-provenance-invalid-utf8-"));
     tempRoots.push(root);
     await mkdir(path.join(root, "history"));
@@ -564,12 +564,50 @@ describe("provenance resolver health", () => {
     });
     await writeFile(
       path.join(root, "history", "a-corrupt.jsonl"),
-      Buffer.concat([Buffer.from(`${failedEvent}\n{"note":"`), Buffer.from([0xff]), Buffer.from(`"}\n`)]),
+      // The corrupt line is the last, with no newline after it.
+      Buffer.concat([Buffer.from(`${failedEvent}\n{"note":"`), Buffer.from([0xff]), Buffer.from(`"}`)]),
     );
     const scan = await scanProvenanceResolverHealth(root, "unbounded", { byteLimit: "unbounded" });
-    expect(scan.sample).toMatchObject({ unreadable_sources: 1, complete: false });
-    expect(scan.outcomes).toEqual([]);
-    expect(scan.warnings.some((warning) => warning.startsWith("provenance_scan_incomplete:unreadable_sources:1"))).toBe(true);
+    // The failed attempt before the corrupt line is still judged; the corrupt line leaves the sample incomplete.
+    expect(scan.sample).toMatchObject({ unreadable_sources: 0, malformed_events: 1, complete: false });
+    expect(scan.outcomes).toEqual([
+      { harness: "claude-code", dimension: "model", resolver: "claude_session_file", attempts: 1, successes: 0 },
+    ]);
+    expect(scan.warnings).toContain("provenance_scan_incomplete:unreadable_sources:0:malformed_events:1");
+  });
+
+  it("reports a stream unreadable when even its marked lines cannot become one string", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "pm-provenance-marked-undecodable-"));
+    tempRoots.push(root);
+    await mkdir(path.join(root, "history"));
+    await writeFile(path.join(root, "history", "a-marked.jsonl"), Buffer.concat([Buffer.from("{}\n"), Buffer.from([0xff]), Buffer.from("\n")]));
+    const decode = TextDecoder.prototype.decode;
+    // Only the marked stream carries the NUL stand-in: decoding it fails as one past V8's string limit would.
+    const spy = vi.spyOn(TextDecoder.prototype, "decode").mockImplementation(function (this: TextDecoder, ...args: Parameters<typeof decode>) {
+      if ((args[0] as Uint8Array | undefined)?.includes?.(0x00)) throw new RangeError("Cannot create a string longer than 0x1fffffe8 characters");
+      return decode.apply(this, args);
+    });
+    try {
+      const scan = await scanProvenanceResolverHealth(root, "unbounded", { byteLimit: "unbounded" });
+      expect(scan.sample).toMatchObject({ unreadable_sources: 1, complete: false });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("never lets a corrupt line past the event ceiling erase the events it judged", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "pm-provenance-corrupt-tail-"));
+    tempRoots.push(root);
+    await mkdir(path.join(root, "history"));
+    const invalid = JSON.stringify({ agent_harness: "claude-code", agent_provenance: { role: { source: "legacy", value: "7" } } });
+    await writeFile(
+      path.join(root, "history", "a-tail.jsonl"),
+      Buffer.concat([Buffer.from(`${invalid}\n{}\n`), Buffer.from([0xff]), Buffer.from("\n")]),
+    );
+    const scan = await scanProvenanceResolverHealth(root, 1, { byteLimit: "unbounded" });
+    expect(scan.sample).toMatchObject({ events_read: 1, truncated: true, unreadable_sources: 0, malformed_events: 0 });
+    expect(scan.warnings).toContain("provenance_scan_truncated:event_limit:1/1");
+    expect(scan.invalid_values).toEqual([expect.objectContaining({ harness: "claude-code", dimension: "role", count: 1 })]);
   });
 
   it("judges the complete lines before a character the byte ceiling split", async () => {

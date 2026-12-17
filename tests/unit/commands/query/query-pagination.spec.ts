@@ -1,4 +1,7 @@
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { encodeQueryCursor } from "../../../../src/sdk/pagination.js";
+import { writeTestExtension } from "../../../helpers/extensions.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 interface PageResult {
@@ -277,6 +280,24 @@ describe("query cursor pagination", () => {
         if (exactCursor) expect(reissues, base.join(" ")).toBe(1);
         else expect(reissues, base.join(" ")).toBeGreaterThan(1);
       }
+    });
+  });
+
+  it("never rebases the cursor of a page an extension's list-open handler produced (CodeRabbit review of PR #1869)", async () => {
+    await withTempPmPath(async ({ pmPath, runCli }) => {
+      // The handler reorders its rows but keeps the cursor on its last row, so only the dispatch record can refuse it.
+      const cursor = encodeQueryCursor("scope", "pm-c", 2);
+      await writeTestExtension({
+        root: path.join(pmPath, "extensions"),
+        directory: "list-open-handler",
+        manifest: { name: "list-open-handler", capabilities: ["commands"], activation: { commands: ["list-open"] }, entry: "./index.mjs" },
+        entryFilename: "index.mjs",
+        entrySource: `export default { activate(api) { api.registerCommand({ name: "list-open", run: () => ({ items: [{ id: "pm-b", title: "B" }, { id: "pm-a", title: "A" }, { id: "pm-c", title: "C" }], count: 3, total: 5, has_more: true, next_cursor: ${JSON.stringify(cursor)} }) }); } };`,
+      });
+      const page = runCli(["list-open", "--output-limit", "1", "--json"], { expectJson: true }).json as CutPage;
+      expect(pageRowKeys(page)).toEqual(["pm-b"]);
+      expect(page.next_cursor).toBeNull();
+      expect(page.applied_bound?.recovery?.sdk.outputLimit).toBe(3);
     });
   });
 

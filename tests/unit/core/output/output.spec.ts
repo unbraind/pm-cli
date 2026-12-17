@@ -1128,6 +1128,31 @@ describe("core/output/output", () => {
     expect(replaced.applied_bound).toMatchObject({ kind: "output_limit", restore_with: "recovery", recovery: { sdk: { outputLimit: 3 } } });
   });
 
+  it("keeps an exact cursor when a hook returns the producer's rows in order (Codex review round 8 of PR #1869)", () => {
+    const items = "ABCDEFGHIJKLMNOPQR".split("").map((id) => ({ id, title: `${id}${"x".repeat(600)}` }));
+    const page = { items, count: 18, total: 40, has_more: true, next_cursor: encodeQueryCursor("scope", "R", 17) };
+    const options = { command: "list", commandOptions: { for: "triage", limit: "18" }, outputLimit: "1", outputBudget: "820", json: true };
+    const native = JSON.parse(formatOutput(page, options));
+    // A structured copy that only adds a field changes no row a producer cursor positions.
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "copy-output-service-ext",
+          service: "output_format",
+          run: (context) => {
+            const result = (context.payload as { result: typeof page }).result;
+            return { ...result, items: result.items.map((row) => ({ ...row, decorated: true })) };
+          },
+        },
+      ],
+    });
+    const copied = JSON.parse(formatOutput(page, options));
+    expect(copied.items.map((row: { id: string }) => row.id)).toEqual(native.items.map((row: { id: string }) => row.id));
+    expect(copied.next_cursor).toBe(native.next_cursor);
+    expect(decodeQueryCursorEnvelope(copied.next_cursor)).toMatchObject({ after_id: "A", after_index: 0 });
+  });
+
   it("never rebuilds an intent-compacted cursor from a service-replaced page (Codex review round 7 of PR #1869)", () => {
     const items = "ABCDEFGHIJKLMNOPQR".split("").map((id) => ({ id, title: `${id}${"x".repeat(600)}` }));
     const page = { items, count: 18, total: 40, has_more: true, next_cursor: encodeQueryCursor("scope", "R", 17) };

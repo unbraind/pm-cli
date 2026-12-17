@@ -313,8 +313,7 @@ async function readHistoryFile(
   // ceiling or a failed read cut off may end inside a character.
   const judged = complete ? prefix : prefix.subarray(0, prefix.lastIndexOf(0x0a) + 1);
   const decoded = decodeHistoryPrefix(judged);
-  // Judged bytes that are not UTF-8, or too many to decode, are charged and
-  // reported unreadable, never retried or judged as replacement characters.
+  // Judged bytes too many to decode are charged and reported unreadable, never retried.
   if (decoded === null) return { content: "", bytesRead, complete: false, failed: true, capped };
   return { content: decoded, bytesRead, complete, failed, capped };
 }
@@ -322,15 +321,48 @@ async function readHistoryFile(
 /** Strict UTF-8 that keeps a byte-order mark, as the lines were written. */
 const HISTORY_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
+/** Stands in for a line that is not UTF-8: a NUL never parses, so the line counts as a malformed event. */
+const UNDECODABLE_HISTORY_LINE = Uint8Array.of(0x00);
+
 /**
- * Decode the judged bytes, or null when they are not UTF-8 or cannot become
- * one string (past V8's string limit) (Codex review round 7 of PR #1869).
+ * Decode the judged bytes, or null when they cannot become one string (past
+ * V8's string limit). A line that is not UTF-8 becomes a malformed event in
+ * its place, never replacement characters judged as if whole, so only a scan
+ * that reaches it counts it and the lines before it are still judged (Codex
+ * review rounds 7 and 8 of PR #1869).
  */
 function decodeHistoryPrefix(bytes: Uint8Array): string | null {
   try {
     return HISTORY_DECODER.decode(bytes);
+  } catch (error) {
+    if (!(error instanceof TypeError)) return null;
+  }
+  try {
+    return HISTORY_DECODER.decode(markUndecodableHistoryLines(bytes));
   } catch {
     return null;
+  }
+}
+
+/** The bytes with each line that is not UTF-8 replaced by the stand-in, its newline kept. */
+function markUndecodableHistoryLines(bytes: Uint8Array): Uint8Array {
+  const parts: Uint8Array[] = [];
+  for (let start = 0; start < bytes.length; ) {
+    const newline = bytes.indexOf(0x0a, start);
+    const end = newline === -1 ? bytes.length : newline + 1;
+    const content = bytes.subarray(start, newline === -1 ? end : newline);
+    parts.push(isUtf8HistoryLine(content) ? content : UNDECODABLE_HISTORY_LINE, bytes.subarray(content.length + start, end));
+    start = end;
+  }
+  return Buffer.concat(parts);
+}
+
+function isUtf8HistoryLine(line: Uint8Array): boolean {
+  try {
+    HISTORY_DECODER.decode(line);
+    return true;
+  } catch {
+    return false;
   }
 }
 

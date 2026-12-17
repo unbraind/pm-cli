@@ -369,7 +369,7 @@ request and budget. Where no cursor can
 continue there (rows without their own `id`, such as full `search` hits, a
 cut to a collection beside `items`, a page from an extension, a replacing
 handler or an extension hook (a command-result override or an `output_format`
-service) that replaced its rows, `context`'s two
+service) that changed its rows' identities or order, `context`'s two
 focus collections, or
 the producer's last page, whose position the incoming `after` could only
 guess), the page carries none (`search` and
