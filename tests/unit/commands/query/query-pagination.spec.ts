@@ -325,28 +325,44 @@ export default { activate(api) { api.registerCommand({ name: "list-open", run: (
       let after: string | undefined;
       let outputLimit = "1";
       let cursorsFollowed = 0;
+      let reissuedPage: string[] | undefined;
+      let reissues = 0;
       for (let pages = 0; pages < 20 && seen.length < all.length; pages += 1) {
         const page = runCli(
           [...base, ...(after === undefined ? [] : ["--after", after]), "--output-limit", outputLimit, "--json"],
           { expectJson: true },
         ).json as CutPage;
         const delivered = pageRowKeys(page);
-        seen.push(...delivered);
-        // Closing a delivered row moves every later row down; the producer's deletion fallback must still land on the next one.
-        for (const id of delivered) expect(runCli(["close", id, "Delivered", "--json"], { expectJson: true }).code).toBe(0);
         const recovery = page.applied_bound?.recovery;
         // The first cut is not the producer's last page, so it continues with a cursor whose row was just closed.
         if (pages === 0) expect(typeof page.next_cursor).toBe("string");
+        if (typeof page.next_cursor !== "string" && recovery !== undefined) {
+          // The reissue replaces this page, so its rows stay open: the replacement must return them itself (CodeRabbit review of PR #1869).
+          reissuedPage = delivered;
+          outputLimit = String(recovery.sdk.outputLimit);
+          reissues += 1;
+          continue;
+        }
+        if (reissuedPage !== undefined) {
+          // The replacement returns the cut page's rows first, then the rows the limit withheld, and nothing continues past them.
+          expect(delivered.slice(0, reissuedPage.length)).toEqual(reissuedPage);
+          expect(delivered.length).toBeGreaterThan(reissuedPage.length);
+          expect(page.next_cursor ?? null).toBeNull();
+          expect(page.applied_bound?.recovery).toBeUndefined();
+          reissuedPage = undefined;
+        }
+        seen.push(...delivered);
+        // Closing a delivered row moves every later row down; the producer's deletion fallback must still land on the next one.
+        for (const id of delivered) expect(runCli(["close", id, "Delivered", "--json"], { expectJson: true }).code).toBe(0);
         if (typeof page.next_cursor === "string") {
           after = page.next_cursor;
           outputLimit = "1";
           cursorsFollowed += 1;
-        } else if (recovery !== undefined) {
-          outputLimit = String(recovery.sdk.outputLimit);
         } else break;
       }
       expect(seen).toEqual(all);
       expect(cursorsFollowed).toBeGreaterThan(1);
+      expect(reissues).toBe(1);
     });
   });
 

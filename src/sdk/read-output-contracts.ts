@@ -2214,8 +2214,10 @@ function projectReadOutputRows(
     // Only a ceiling that may cut rows needs the census: a read neither can
     // cut, an explicitly unbounded one included, never reads a collection it
     // does not otherwise touch (Codex review rounds 21 and 22 of PR #1869).
-    (resolved.amount?.source === "canonical" && resolved.amount.value !== "unbounded") ||
-      resolveBindingReadOutputBudget(resolved, session) !== undefined,
+    {
+      limit: resolved.amount?.source === "canonical" && resolved.amount.value !== "unbounded",
+      budget: resolveBindingReadOutputBudget(resolved, session) !== undefined,
+    },
   );
   if (resolved.amount?.source === "canonical") {
     const beforeBound = projected;
@@ -2698,8 +2700,9 @@ function attachReadOutputTruncationDisclosure(
  * still holds, shortened, is resumed only by its own continuation (Codex
  * review round 22 of PR #1869). A collection under a plain object
  * (`details.extras`) has no owner row (Greptile review of PR #1869). On a page
- * an output cursor served, only the sliced collection is read, and its own
- * continuation leads, so `next_cursor` and the recovery continue it.
+ * an output cursor served, only the sliced collection is read, with the
+ * collections its kept rows hold, and its own continuation leads, so
+ * `next_cursor` and the recovery continue it.
  */
 function settleBudgetContinuations(
   offered: PmReadOutputContinuation[],
@@ -2714,9 +2717,13 @@ function settleBudgetContinuations(
   const leftWithItsRow = (path: string): boolean =>
     !cut.retained.has(path) && collectionPaths.some((owner) => path.startsWith(`${owner}.`));
   // A page an output cursor served is read for its sliced collection alone,
-  // nested or not: its siblings repeat rows their own chains deliver (Greptile
-  // review of PR #1869, Codex review round 21).
-  const mustResume = (path: string): boolean => (continuedPath === undefined ? !leftWithItsRow(path) : path === continuedPath);
+  // nested or not, with what its kept rows hold: its siblings repeat rows
+  // their own chains deliver (Greptile review of PR #1869, Codex review
+  // rounds 21 and 23).
+  const mustResume = (path: string): boolean =>
+    continuedPath === undefined
+      ? !leftWithItsRow(path)
+      : path === continuedPath || (path.startsWith(`${continuedPath}.`) && !leftWithItsRow(path));
   const stranded = cut.paths.some((path) => mustResume(path) && !resumed(path));
   if (stranded) return { continuations: [], settledCursor: "impossible" };
   const continuations =
@@ -3256,8 +3263,14 @@ function captureReadOutputContinuationState(
   cursor: PmReadOutputCursorEnvelope | undefined,
   options: Record<string, unknown>,
   bindings: ReadonlyMap<string, PmReadOutputRowCollection> | undefined,
-  ceilingMayCut: boolean,
+  ceilings: { readonly limit: boolean; readonly budget: boolean },
 ): ReadOutputContinuationState {
+  // An output limit cuts before anything else reads the page, so its census is
+  // taken now. A budget cuts only an envelope that does not fit, so without a
+  // limit the census waits for the compaction that first reads it: a page that
+  // fits never reads a collection main does not (Codex review round 23 of PR
+  // #1869). The page it counts is this one, which later steps copy, never edit.
+  let rowsBefore: ReadonlyMap<string, number> | undefined = ceilings.limit ? readOutputRowCensus(projected) : undefined;
   const collectionsBeforeBudget = new Map(
     readOutputContinuationRowCollections(projected).map((collection) => {
       const rows = rowCount(collection.value);
@@ -3301,10 +3314,14 @@ function captureReadOutputContinuationState(
       : options.after,
     producer: source,
     command,
-    rowsBefore: ceilingMayCut ? readOutputRowCensus(projected) : new Map(),
+    get rowsBefore(): ReadonlyMap<string, number> {
+      rowsBefore ??= readOutputRowCensus(projected);
+      return rowsBefore;
+    },
     nativeHandler: readOutputPageIsNative(command, options),
     continuedPath: cursor?.path,
-    declaredPaths: ceilingMayCut ? [...new Set([...readOutputRowPaths(projected), ...readOutputContinuationRowPaths(projected)])] : [],
+    declaredPaths:
+      ceilings.limit || ceilings.budget ? [...new Set([...readOutputRowPaths(projected), ...readOutputContinuationRowPaths(projected)])] : [],
     inheritedCompanionPaths: inheritedCompanionPaths(source),
   };
 }

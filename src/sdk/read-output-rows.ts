@@ -136,19 +136,22 @@ function reconciledRowContractEntry(
 }
 
 /**
- * Each owner a row-path replacement cloned, mapped to the payload object it
- * copied. A clone holds only the owner's own enumerable fields, so a segment
- * it lacks, an inherited one or a class accessor included, is read from that
- * object, on which its accessor runs (CodeRabbit review, Codex review round 21
- * of PR #1869).
+ * Each owner a batch of row-path replacements cloned, mapped to the payload
+ * object it copied. A clone holds only the owner's own enumerable fields, so a
+ * segment it lacks, an inherited one or a class accessor included, is read
+ * from that object, on which its accessor runs (CodeRabbit review, Codex
+ * review round 21 of PR #1869). The map lives only as long as its batch, so a
+ * returned page never keeps the rows it dropped alive (CodeRabbit and Greptile
+ * reviews of PR #1869).
  */
-const rowPathCloneSources = new WeakMap<object, Record<string, unknown>>();
+type RowPathCloneSources = Map<object, Record<string, unknown>>;
 
 /** Clone the owners along one row path and replace only its terminal value. */
 function replaceValueAtPath(
   result: Record<string, unknown>,
   rowPath: string,
   replacement: unknown,
+  rowPathCloneSources: RowPathCloneSources = new Map(),
 ): Record<string, unknown> {
   const segments = rowPath.split(".");
   const replace = (value: unknown, offset: number): unknown => {
@@ -167,12 +170,16 @@ function replaceValueAtPath(
     if (typeof value !== "object" || value === null) return value;
     const record = value as Record<string, unknown>;
     const source = rowPathCloneSources.get(record) ?? record;
-    // Read as the collection lookup reads, so a proxy's own `get` answers
-    // (Codex review round 22 of PR #1869); a segment that reads as nothing
-    // left with an earlier cut.
-    const current = record !== source && !Object.hasOwn(record, segment) ? source[segment] : record[segment];
-    if (current === undefined) return value;
-    const next = offset + 1 === segments.length ? replacement : replace(current, offset + 1);
+    let next = replacement;
+    // The terminal is written unread, as main writes it, even where a parent
+    // projection removed it (Codex review round 23 of PR #1869). An owner is
+    // read as the collection lookup reads, so a proxy's own `get` answers
+    // (round 22); one that reads as nothing left with an earlier cut.
+    if (offset + 1 < segments.length) {
+      const owner = record !== source && !Object.hasOwn(record, segment) ? source[segment] : record[segment];
+      if (owner === undefined) return value;
+      next = replace(owner, offset + 1);
+    }
     const clone = { ...record, [segment]: next };
     rowPathCloneSources.set(clone, source);
     return clone;
@@ -313,6 +320,7 @@ export function mapReadOutputRows(
   transform: (row: unknown, path: string, index: number) => unknown,
 ): Record<string, unknown> {
   let projected = result;
+  const sources: RowPathCloneSources = new Map();
   for (const collection of readOutputRowCollections(projected)) {
     const replacement = Array.isArray(collection.value)
       ? collection.value.map((row, index) =>
@@ -324,7 +332,7 @@ export function mapReadOutputRows(
             transform(row, collection.path, index),
           ]),
         );
-    projected = replaceValueAtPath(projected, collection.path, replacement);
+    projected = replaceValueAtPath(projected, collection.path, replacement, sources);
   }
   return projected;
 }
@@ -341,6 +349,7 @@ export function boundReadOutputRows(
 ): { result: Record<string, unknown>; truncated: boolean } {
   let projected = result;
   let truncated = false;
+  const sources: RowPathCloneSources = new Map();
   for (const collection of readOutputRowCollections(projected)) {
     const entries = Array.isArray(collection.value)
       ? collection.value
@@ -352,7 +361,7 @@ export function boundReadOutputRows(
     const replacement = Array.isArray(collection.value)
       ? kept
       : Object.fromEntries(kept as [string, unknown][]);
-    projected = replaceValueAtPath(projected, collection.path, replacement);
+    projected = replaceValueAtPath(projected, collection.path, replacement, sources);
   }
   return { result: projected, truncated };
 }
