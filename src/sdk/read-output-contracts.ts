@@ -2212,9 +2212,10 @@ function projectReadOutputRows(
     options,
     bindings,
     // Only a ceiling that may cut rows needs the census: a read neither can
-    // cut never reads a collection it does not otherwise touch (Codex review
-    // round 21 of PR #1869).
-    resolved.amount?.source === "canonical" || resolveBindingReadOutputBudget(resolved, session) !== undefined,
+    // cut, an explicitly unbounded one included, never reads a collection it
+    // does not otherwise touch (Codex review rounds 21 and 22 of PR #1869).
+    (resolved.amount?.source === "canonical" && resolved.amount.value !== "unbounded") ||
+      resolveBindingReadOutputBudget(resolved, session) !== undefined,
   );
   if (resolved.amount?.source === "canonical") {
     const beforeBound = projected;
@@ -2614,7 +2615,7 @@ function attachReadOutputTruncationDisclosure(
     string,
     ReadOutputCollectionBeforeBudget
   >,
-  cutPaths: readonly string[],
+  cut: ReadOutputCutCensus,
   continuationState: Pick<ReadOutputContinuationState, "continuedPath" | "outputLimitReissue" | "declaredPaths" | "inheritedCompanionPaths">,
   format: "json" | "toon" | undefined,
 ): void {
@@ -2622,8 +2623,8 @@ function attachReadOutputTruncationDisclosure(
   const overridden =
     resolved.amount?.value === "unbounded" ? (["amount"] as const) : [];
   const { continuations, settledCursor } = settleBudgetContinuations(
-    buildBudgetContinuations(projected, resolved.command, collectionsBeforeBudget, cutPaths, continuationState),
-    cutPaths,
+    buildBudgetContinuations(projected, resolved.command, collectionsBeforeBudget, cut.paths, continuationState),
+    cut,
     continuationCursor,
     continuationState.outputLimitReissue !== undefined,
     [...collectionsBeforeBudget.keys(), ...continuationState.declaredPaths],
@@ -2692,14 +2693,17 @@ function attachReadOutputTruncationDisclosure(
  * cursor of either kind (CodeRabbit review of PR #1869). `items` is resumed by
  * its own continuation, by a rebased producer cursor, or by the output limit's
  * reissue, which a loop takes first; a nested continuation never resumes it
- * (Codex review round 18). Rows nested inside a row of another collection are
- * values of that row, not a collection of the page: a collection under a plain
- * object (`details.extras`) is one (Greptile review of PR #1869). On a page an
- * output cursor served, only the sliced collection is read.
+ * (Codex review round 18). A nested collection that left the page with its
+ * row returns whole when its owner's chain delivers that row; one the page
+ * still holds, shortened, is resumed only by its own continuation (Codex
+ * review round 22 of PR #1869). A collection under a plain object
+ * (`details.extras`) has no owner row (Greptile review of PR #1869). On a page
+ * an output cursor served, only the sliced collection is read, and its own
+ * continuation leads, so `next_cursor` and the recovery continue it.
  */
 function settleBudgetContinuations(
   offered: PmReadOutputContinuation[],
-  cutPaths: readonly string[],
+  cut: ReadOutputCutCensus,
   continuationCursor: ProducerCursorRebase,
   limitReissued: boolean,
   collectionPaths: readonly string[],
@@ -2707,13 +2711,19 @@ function settleBudgetContinuations(
 ): { continuations: PmReadOutputContinuation[]; settledCursor: ProducerCursorRebase } {
   const resumed = (path: string): boolean =>
     offered.some((entry) => entry.path === path) || (path === "items" && (continuationCursor === "rebased" || limitReissued));
-  const insideRow = (path: string): boolean => collectionPaths.some((owner) => path.startsWith(`${owner}.`));
+  const leftWithItsRow = (path: string): boolean =>
+    !cut.retained.has(path) && collectionPaths.some((owner) => path.startsWith(`${owner}.`));
   // A page an output cursor served is read for its sliced collection alone,
   // nested or not: its siblings repeat rows their own chains deliver (Greptile
   // review of PR #1869, Codex review round 21).
-  const mustResume = (path: string): boolean => (continuedPath === undefined ? !insideRow(path) : path === continuedPath);
-  const stranded = cutPaths.some((path) => mustResume(path) && !resumed(path));
-  return stranded ? { continuations: [], settledCursor: "impossible" } : { continuations: offered, settledCursor: continuationCursor };
+  const mustResume = (path: string): boolean => (continuedPath === undefined ? !leftWithItsRow(path) : path === continuedPath);
+  const stranded = cut.paths.some((path) => mustResume(path) && !resumed(path));
+  if (stranded) return { continuations: [], settledCursor: "impossible" };
+  const continuations =
+    continuedPath === undefined
+      ? offered
+      : [...offered.filter((entry) => entry.path === continuedPath), ...offered.filter((entry) => entry.path !== continuedPath)];
+  return { continuations, settledCursor: continuationCursor };
 }
 
 /**
@@ -2907,8 +2917,10 @@ function outputLimitNamedReissue(projected: Record<string, unknown>): boolean {
 function readOutputOwnRowId(rows: readonly unknown[], index: number): unknown {
   try {
     // An indexed read: a payload array may carry its own `at` (Codex review round 10 of PR #1869).
+    // Only the row's own field names it: an inherited one does not serialize
+    // (CodeRabbit review of PR #1869).
     const row = rows[index];
-    return isRecord(row) ? row.id : undefined;
+    return isRecord(row) && Object.hasOwn(row, "id") ? row.id : undefined;
   } catch {
     return undefined;
   }
@@ -2996,13 +3008,27 @@ function rebaseCompactedProducerCursor(
 function readOutputCutPaths(
   projected: Record<string, unknown>,
   rowsBefore: ReadonlyMap<string, number>,
-): string[] {
+): readonly string[] {
+  return readOutputCutCensus(projected, rowsBefore).paths;
+}
+
+/** The collections a cut shortened, and the row counts of every collection the page still holds. */
+interface ReadOutputCutCensus {
+  readonly paths: readonly string[];
+  readonly retained: ReadonlyMap<string, number>;
+}
+
+function readOutputCutCensus(
+  projected: Record<string, unknown>,
+  rowsBefore: ReadonlyMap<string, number>,
+): ReadOutputCutCensus {
   // A nested collection under a row the cut removed leaves the page: absent
   // from the census, it counts as cut.
   const retained = readOutputRowCensus(projected);
-  return [...rowsBefore].flatMap(([path, before]) =>
-    (retained.get(path) ?? 0) < before ? [path] : [],
-  );
+  return {
+    paths: [...rowsBefore].flatMap(([path, before]) => ((retained.get(path) ?? 0) < before ? [path] : [])),
+    retained,
+  };
 }
 
 /** Every collection a page declares: its producer rows and its replayable collections. */
@@ -3022,7 +3048,11 @@ function readOutputDeclaredRowCollections(
  * this page never holds the rows its input withheld, so neither pass rebases
  * the cursor or offers a budget continuation here: only the reissue or the
  * retry still restores those rows (Codex review rounds 17 to 19 of PR #1869).
- * A collection an include selection dropped is not delivered at all.
+ * A collection under a top-level field an include selection dropped is not
+ * delivered at all. One under a field the page keeps counts whatever the
+ * selection removed below it: a nested path names its row by position, which
+ * the earlier cut may have moved, so only the owner field is judged (Greptile
+ * review of PR #1869).
  */
 function inheritedCompanionCut(
   projected: Record<string, unknown>,
@@ -3274,7 +3304,7 @@ function captureReadOutputContinuationState(
     rowsBefore: ceilingMayCut ? readOutputRowCensus(projected) : new Map(),
     nativeHandler: readOutputPageIsNative(command, options),
     continuedPath: cursor?.path,
-    declaredPaths: [...new Set([...readOutputRowPaths(projected), ...readOutputContinuationRowPaths(projected)])],
+    declaredPaths: ceilingMayCut ? [...new Set([...readOutputRowPaths(projected), ...readOutputContinuationRowPaths(projected)])] : [],
     inheritedCompanionPaths: inheritedCompanionPaths(source),
   };
 }
@@ -3373,7 +3403,7 @@ function compactReadOutputProjection(
         continuationCursor,
         measuredResultTokens,
         continuationState.collectionsBeforeBudget,
-        readOutputCutPaths(compacted, continuationState.rowsBefore),
+        readOutputCutCensus(compacted, continuationState.rowsBefore),
         continuationState,
         format,
       );

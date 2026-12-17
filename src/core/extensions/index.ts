@@ -715,6 +715,19 @@ export function runActiveCommandOverride(
 }
 
 /**
+ * Whether an active command-result override or `output_format` service could
+ * replace a rendered page. Only then does output compare the page's row
+ * identities before and after, so a page no hook can touch is rendered
+ * without reading them (CodeRabbit review of PR #1869).
+ */
+export function hasActiveResultReplacingHooks(): boolean {
+  const state = runtimeState();
+  const commands = state ? state.commands : activeExtensionCommands;
+  const services = state ? state.services : activeExtensionServices;
+  return (commands?.overrides.length ?? 0) > 0 || (services?.overrides.some((entry) => entry.service === "output_format") ?? false);
+}
+
+/**
  * Whether an active extension handler takes this command path. Dispatch hands
  * such a handler the CLI's command options rather than a native handler's view.
  */

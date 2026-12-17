@@ -5,7 +5,14 @@
  * exporter's command by the handler dispatch runs.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { hasActiveCommandHandler, isActiveImportExportCommand, runWithIsolatedExtensionRuntime, setActiveExtensionCommands } from "../../../../src/core/extensions/index.js";
+import {
+  hasActiveCommandHandler,
+  hasActiveResultReplacingHooks,
+  isActiveImportExportCommand,
+  runWithIsolatedExtensionRuntime,
+  setActiveExtensionCommands,
+  setActiveExtensionServices,
+} from "../../../../src/core/extensions/index.js";
 import { findCommandHandler, isImportExportCommand } from "../../../../src/core/extensions/extension-hook-runtime.js";
 import { isImportExportCommandHandler, markImportExportCommandHandler } from "../../../../src/core/extensions/extension-runtime-helpers.js";
 import type { ExtensionCommandRegistry } from "../../../../src/core/extensions/extension-types.js";
@@ -16,6 +23,29 @@ function registry(...commands: string[]): ExtensionCommandRegistry {
 
 afterEach(() => {
   setActiveExtensionCommands(null);
+  setActiveExtensionServices(null);
+});
+
+describe("result-replacing hooks (CodeRabbit review of PR #1869)", () => {
+  const service = (name: string) => ({ overrides: [{ layer: "project", name: "probe", service: name, run: () => ({ handled: false }) }] }) as never;
+  const override = { handlers: [], overrides: [{ layer: "project", name: "probe", command: "list", run: () => ({}) }] } as never;
+
+  it("answers for a command override or an output_format service, the isolated runtime's included", async () => {
+    expect(hasActiveResultReplacingHooks()).toBe(false);
+    setActiveExtensionServices(service("search"));
+    expect(hasActiveResultReplacingHooks()).toBe(false);
+    setActiveExtensionServices(service("output_format"));
+    expect(hasActiveResultReplacingHooks()).toBe(true);
+    setActiveExtensionServices(null);
+    setActiveExtensionCommands(override);
+    expect(hasActiveResultReplacingHooks()).toBe(true);
+    await runWithIsolatedExtensionRuntime(async () => {
+      // The isolated runtime starts with no registries of its own.
+      expect(hasActiveResultReplacingHooks()).toBe(false);
+      setActiveExtensionServices(service("output_format"));
+      expect(hasActiveResultReplacingHooks()).toBe(true);
+    });
+  });
 });
 
 describe("active command handler lookup", () => {

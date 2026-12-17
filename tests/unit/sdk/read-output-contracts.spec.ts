@@ -2011,6 +2011,107 @@ describe("read output contracts", () => {
     expect(page.items).toEqual([{ id: "a" }]);
   });
 
+  it("names the retry where a nested collection the page still holds loses its only continuation (Codex review round 22 of PR #1869)", () => {
+    const page = () => ({
+      items: [
+        {
+          id: "I",
+          children: Array.from({ length: 10 }, (_, index) => ({
+            id: `u${index}`,
+            t: "x".repeat(200),
+            parts: Array.from({ length: 9 }, (_, part) => ({ id: `p${part}`, t: "z".repeat(200) })),
+          })),
+        },
+      ],
+      extras: Array.from({ length: 8 }, (_, index) => ({ id: `e${index}`, t: "y".repeat(200) })),
+      row_contract: { command: "list", row_keys: ["items", "items.0.children", "items.0.children.0.parts", "extras"] },
+    });
+    const first = applyReadOutputDimensions("list", { outputBudget: 760 }, page());
+    if (isReadOutputBudgetExceeded(first)) throw new Error("Expected compacted rows.");
+    const children = (result: Record<string, unknown>) => ((result.items as { children: { id: string }[] }[])[0]!.children).map((child) => child.id);
+    // Child u0 stays with its parts cut, so no children cursor can be fingerprinted; the parts and extras chains never deliver u1-u9.
+    expect(children(first)).toEqual(["u0"]);
+    expect(first.output_budget_truncation?.continuations).toEqual([]);
+    expect(first.next_cursor).toBeNull();
+    const retry = first.output_budget_truncation?.recovery.sdk;
+    if (typeof retry !== "object") throw new Error("Expected the budget retry.");
+    const restored = applyReadOutputDimensions("list", retry, page());
+    if (isReadOutputBudgetExceeded(restored)) throw new Error("Expected the restored page.");
+    expect(children(restored)).toEqual(Array.from({ length: 10 }, (_, index) => `u${index}`));
+  });
+
+  it("leads a replay page's continuations with its sliced collection (Greptile review of PR #1869)", () => {
+    const rows = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => ({ id: `${prefix}${index}`, t: "y".repeat(200) }));
+    const page = () => ({
+      items: rows("i", 6),
+      extras: rows("e", 12),
+      others: rows("o", 6),
+      row_contract: { command: "list", row_keys: ["items", "extras", "others"], continuation_row_keys: ["items", "extras", "others"] },
+    });
+    const first = applyReadOutputDimensions("list", { outputBudget: 700 }, page());
+    if (isReadOutputBudgetExceeded(first)) throw new Error("Expected compacted rows.");
+    const cursor = first.output_budget_truncation?.continuations.find((entry) => entry.path === "extras")?.cursor;
+    if (cursor === undefined) throw new Error("Expected an extras continuation.");
+    const replay = applyReadOutputDimensions("list", { outputBudget: 700, outputCursor: cursor }, page());
+    if (isReadOutputBudgetExceeded(replay)) throw new Error("Expected the replay page.");
+    // The siblings restarted, so a cursor of theirs as next_cursor would leave the extras chain behind.
+    expect(replay.output_budget_truncation?.continuations.map((entry) => entry.path)[0]).toBe("extras");
+    expect(decodeReadOutputContinuationCursor(replay.next_cursor as string).path).toBe("extras");
+    expect(replay.output_budget_truncation?.recovery).toMatchObject({ cursor: replay.next_cursor });
+  });
+
+  it("cuts a proxy-backed collection the lookup reads through its get trap (Codex review round 22 of PR #1869)", () => {
+    const backing: Record<string, unknown> = { rows: Array.from({ length: 20 }, (_, index) => ({ id: `r${index}` })) };
+    const section = new Proxy(
+      {},
+      {
+        get: (_target, key) => backing[key as string],
+        ownKeys: () => Reflect.ownKeys(backing),
+        getOwnPropertyDescriptor: (_target, key) => ({ ...Reflect.getOwnPropertyDescriptor(backing, key)!, configurable: true }),
+      },
+    );
+    const cut = applyReadOutputDimensions("list", { outputLimit: 1 }, { section, row_contract: { command: "list", row_keys: ["section.rows"] } });
+    if (isReadOutputBudgetExceeded(cut)) throw new Error("Expected the cut page.");
+    expect(JSON.parse(JSON.stringify(cut.section))).toEqual({ rows: [{ id: "r0" }] });
+  });
+
+  it("leaves a nested path whose owner row a transform made a primitive (Codex review round 22 of PR #1869)", () => {
+    const mapped = mapReadOutputRows(
+      { items: [{ id: "a", children: [1] }], row_contract: { command: "list", row_keys: ["items", "items.0.children"] } },
+      (row, path) => (path === "items" ? "a" : row),
+    );
+    expect(mapped.items).toEqual(["a"]);
+  });
+
+  it("reads no collection under an explicitly unbounded limit and budget (Codex review round 22 of PR #1869)", () => {
+    const section = Object.defineProperty({}, "rows", {
+      enumerable: false,
+      get() {
+        throw new Error("unloaded");
+      },
+    });
+    const page = applyReadOutputDimensions(
+      "list",
+      { outputLimit: "unbounded", outputBudget: "unbounded", outputRowContract: true },
+      { items: [{ id: "a" }], section, row_contract: { command: "list", row_keys: ["section.rows"], continuation_row_keys: [] } },
+    );
+    if (isReadOutputBudgetExceeded(page)) throw new Error("Expected the page.");
+    expect(page.items).toEqual([{ id: "a" }]);
+  });
+
+  it("rebases no cursor onto a row whose id it inherits (CodeRabbit review of PR #1869)", () => {
+    const first = Object.assign(Object.create({ id: "A" }) as Record<string, unknown>, { title: "A" });
+    const page = { items: [first, { id: "B", title: "B" }], has_more: true, next_cursor: encodeQueryCursor("s", "B", 1) };
+    const cut = applyReadOutputDimensions("list", { outputLimit: 1 }, page);
+    if (isReadOutputBudgetExceeded(cut)) throw new Error("Expected the cut page.");
+    expect(cut.next_cursor).toBeNull();
+    expect(cut.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
+    // A row with its own id rebases as before.
+    const own = applyReadOutputDimensions("list", { outputLimit: 1 }, { ...page, items: [{ id: "A", title: "A" }, { id: "B", title: "B" }] });
+    if (isReadOutputBudgetExceeded(own)) throw new Error("Expected the cut page.");
+    expect(decodeQueryCursorEnvelope(own.next_cursor as string).after_id).toBe("A");
+  });
+
   it("cuts an inherited sibling collection after replacing its owner (CodeRabbit review of PR #1869)", () => {
     const section = Object.assign(Object.create({ beta: [1, 2], inner: { rows: [5, 6] } }) as Record<string, unknown>, { alpha: [3, 4] });
     const cut = applyReadOutputDimensions("list", { outputLimit: 1 }, {

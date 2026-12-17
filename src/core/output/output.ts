@@ -5,6 +5,7 @@
  */
 import {
   getActiveCommandContext,
+  hasActiveResultReplacingHooks,
   runActiveCommandOverride,
   runActiveRendererOverride,
   runActiveServiceOverrideSync,
@@ -979,7 +980,7 @@ function formatEffectiveOutput(
 ): string {
   const { command, cliInvocation, commandOptions, format } = resolveOutputEncoding(options, defaultFormat);
   // Taken before the service runs: a service may reorder the page in place and return it.
-  const producerRows = snapshotPagedRows(effectiveResult);
+  const producerRows = hasActiveResultReplacingHooks() ? snapshotPagedRows(effectiveResult) : undefined;
   const resolvedCommandOptions = {
     ...commandOptions,
     resolvedOutputFormat: format,
@@ -1189,8 +1190,10 @@ function receiptsUnderstateDelivery(value: unknown, text: string): boolean {
 
 /** Resolve command ownership and suppression before projecting and rendering the result. */
 export function formatOutput(result: unknown, options: OutputOptions): string {
-  // Taken before the override runs: an override may reorder the page in place and return it.
-  const producerRows = snapshotPagedRows(result);
+  // Taken before the override runs: an override may reorder the page in place
+  // and return it. With no hook registered nothing can, and the page renders
+  // without its row identities being read (CodeRabbit review of PR #1869).
+  const producerRows = hasActiveResultReplacingHooks() ? snapshotPagedRows(result) : undefined;
   const commandOverride = runActiveCommandOverride(result);
   const suppressedOutput = isHostOutputSuppressed(commandOverride.result)
     ? commandOverride.result
@@ -1247,7 +1250,8 @@ function snapshotPagedRows(page: unknown): PagedRowSnapshot {
  * page in place is caught, because the producer's side was copied before it
  * ran (Codex review rounds 5-8, Greptile review round 9 of PR #1869).
  */
-function hookChangedPagedRows(producer: PagedRowSnapshot, delivered: unknown): boolean {
+function hookChangedPagedRows(producer: PagedRowSnapshot | undefined, delivered: unknown): boolean {
+  if (producer === undefined) return false;
   const after = snapshotPagedRows(delivered);
   if (producer.unreadable === true || after.unreadable === true) return true;
   return (

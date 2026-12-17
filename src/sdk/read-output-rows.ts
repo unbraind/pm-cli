@@ -137,9 +137,10 @@ function reconciledRowContractEntry(
 
 /**
  * Each owner a row-path replacement cloned, mapped to the payload object it
- * copied. A clone holds only the owner's own fields, so whether the owner
- * holds a segment, an inherited one or a class accessor included, is judged
- * on that object (CodeRabbit review, Codex review round 21 of PR #1869).
+ * copied. A clone holds only the owner's own enumerable fields, so a segment
+ * it lacks, an inherited one or a class accessor included, is read from that
+ * object, on which its accessor runs (CodeRabbit review, Codex review round 21
+ * of PR #1869).
  */
 const rowPathCloneSources = new WeakMap<object, Record<string, unknown>>();
 
@@ -162,13 +163,16 @@ function replaceValueAtPath(
       cloned[index] = replace(value[index], offset + 1);
       return cloned;
     }
+    // A transform may have made an owner row a primitive: nothing is below it.
+    if (typeof value !== "object" || value === null) return value;
     const record = value as Record<string, unknown>;
-    // A WeakMap answers undefined for a primitive key, so the owner test runs first.
     const source = rowPathCloneSources.get(record) ?? record;
-    if (typeof value !== "object" || value === null || (!(segment in record) && !(segment in source))) return value;
-    // The terminal collection is written without reading it, so no accessor
-    // runs on a clone; an owner further down is read from the payload object.
-    const next = offset + 1 === segments.length ? replacement : replace((segment in record ? record : source)[segment], offset + 1);
+    // Read as the collection lookup reads, so a proxy's own `get` answers
+    // (Codex review round 22 of PR #1869); a segment that reads as nothing
+    // left with an earlier cut.
+    const current = record !== source && !Object.hasOwn(record, segment) ? source[segment] : record[segment];
+    if (current === undefined) return value;
+    const next = offset + 1 === segments.length ? replacement : replace(current, offset + 1);
     const clone = { ...record, [segment]: next };
     rowPathCloneSources.set(clone, source);
     return clone;

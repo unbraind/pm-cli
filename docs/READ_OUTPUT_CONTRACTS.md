@@ -189,7 +189,10 @@ cursor, and two receipts can name a reissue:
   budget left no cursor while this read's own output limit named the
   reissue), use it in place of the amount-only `applied_bound.recovery`.
 
-A loop therefore, on each page:
+A loop therefore, on each page, where every reissue and retry reruns the
+producer read the page came from (through the SDK, the producer's own result,
+never a page an earlier projection already cut, which holds none of the rows
+it withheld):
 
 1. reissues first whenever `applied_bound.recovery` is named, even when the
    page also carries either kind of cursor. A cursor continues only its own
@@ -242,9 +245,14 @@ continuation replays, a collection under a plain object such as
 `details.extras` included, or `items` itself where a row it keeps lost nested
 rows: neither an `items` continuation nor a rebased producer cursor resumes
 it then, and a replay of the nested rows cuts `items` again from their first
-row. On a page an output cursor served, only the sliced collection counts,
+row. A nested collection that left the page with its row returns whole when
+its owner's chain delivers that row, but one the page still holds, shortened,
+is resumed only by its own continuation, which a cut below one of its kept
+rows withholds. On a page an output cursor served, only the sliced collection counts,
 nested or not: where no continuation resumes it, the page names its retry and
 no cursor, never a sibling's cursor, which would restart the sliced rows.
+Where its continuation stands, it leads `continuations`, so `next_cursor` and
+the recovery continue the sliced collection.
 
 `continuation_kind` names the cursor a page carries even where a lean
 rendering drops an empty `continuations` array. A cursor is rebased only on a page the native handler produced,
@@ -295,14 +303,19 @@ of it does. The receipt's
 already carries a budget continuation retires that continuation, whose offsets
 count the rows the earlier pass delivered; the page continues with the cursor
 this cut rebased (`continuation_kind: "producer_cursor"`) or with the reissue,
-and a further cut rewrites that guidance again. Where the earlier receipt
+and a further cut rewrites that guidance again. A reissue or retry restores
+withheld rows only when it reruns the producer read: applied to a page an
+earlier pass already shortened, it can deliver only the rows that page holds. Where the earlier receipt
 names a collection beside `items` that its budget shortened and the page still
 delivers, a read that cuts rows keeps no producer cursor and offers no budget
 continuation, in the limit and the budget pass alike: that cursor continues
 `items` alone, and a replay of this page never holds the rows its input
 withheld, so only the reissue or the retry still restores them. The receipt
 is read before an include selection applies, so a selection that drops the
-receipt but keeps the collection still withholds the cursor. A read that cuts
+receipt but keeps the collection still withholds the cursor. Only the
+collection's top-level field is judged: a nested path names its row by
+position, which the earlier cut may have moved, so a selection that keeps
+that field withholds the cursor even where it dropped the nested collection. A read that cuts
 nothing leaves the input's cursor as it was, and a selection there drops the
 receipt with its disclosure ([pm-mvdxul](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-mvdxul.toon); tracker record excluded from npm).
 Two checks decide this

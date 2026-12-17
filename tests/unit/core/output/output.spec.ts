@@ -1257,6 +1257,18 @@ describe("core/output/output", () => {
     expect(decodeQueryCursorEnvelope(delivered.next_cursor)).toMatchObject({ after_id: "A", after_index: 0 });
   });
 
+  it("reads no row identity when no hook could replace the page (CodeRabbit review of PR #1869)", () => {
+    const row: Record<string, unknown> = { title: "A" };
+    Object.defineProperty(row, "id", {
+      enumerable: false,
+      get() {
+        delete row.title;
+        return "A";
+      },
+    });
+    expect(JSON.parse(formatOutput({ items: [row] }, { json: true }))).toEqual({ items: [{ title: "A" }] });
+  });
+
   it("renders rows whose identity getter throws, since serialization never reads it (Codex review round 14 of PR #1869)", () => {
     const row = Object.defineProperty({ title: "b" }, "id", {
       get() {
@@ -1269,6 +1281,13 @@ describe("core/output/output", () => {
     const delivered = JSON.parse(formatOutput(paged, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
     expect(delivered.items).toEqual([{ title: "b" }]);
     expect(delivered.next_cursor).toBeNull();
+    // A registered hook that declines still has its page compared: the unreadable identity counts as changed.
+    setActiveExtensionServices({
+      overrides: [{ layer: "project", name: "declining-output-service", service: "output_format", run: () => ({ handled: false }) }],
+    });
+    const hooked = JSON.parse(formatOutput(paged, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
+    expect(hooked.items).toEqual([{ title: "b" }]);
+    expect(hooked.next_cursor).toBeNull();
   });
 
   it("continues a service-replaced page compacted by a budget with its output cursor (Codex review round 6 of PR #1869)", () => {
@@ -1294,6 +1313,11 @@ describe("core/output/output", () => {
     expect(replaced.continuation_kind).toBe("output_cursor");
     // The cursor is the budget's own output cursor, resuming after the four rows this page delivered.
     expect(decodeReadOutputContinuationCursor(replaced.next_cursor)).toMatchObject({ offset: 4 });
+    // Replayed through the same hook, limit and budget, it resumes at the fifth row the service delivered.
+    const resumed = JSON.parse(
+      formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "8", outputBudget: "820", outputCursor: replaced.next_cursor, json: true }),
+    );
+    expect(resumed.items[0].id).toBe("E");
     // The limit's reissue stays beside it: the cursor never resumes at a row the limit withheld (CodeRabbit review of PR #1869).
     expect(replaced.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 18 } } });
   });
