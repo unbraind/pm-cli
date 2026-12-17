@@ -1817,18 +1817,42 @@ describe("read output contracts", () => {
     const restoredExtras = (options: Record<string, unknown>): string[] => {
       const cut = applyReadOutputDimensions("list", options, page());
       if (isReadOutputBudgetExceeded(cut)) throw new Error("Expected compacted rows.");
-      // A producer cursor would move to the next producer page and strand Y.
-      expect(cut.continuation_kind, JSON.stringify(options)).toBe("output_cursor");
-      const recovery = cut.output_budget_truncation?.recovery;
-      if (recovery?.sdk !== "outputCursor") throw new Error("Expected an output cursor.");
-      const followed = applyReadOutputDimensions("list", { ...options, outputCursor: recovery.cursor }, page());
-      const retry = isReadOutputBudgetExceeded(followed) ? undefined : followed.output_budget_truncation?.recovery.sdk;
+      // Any cursor continues one collection and would strand Y: the page names the retry alone.
+      expect(cut.next_cursor, JSON.stringify(options)).toBeNull();
+      expect(cut.continuation_kind).toBe("none");
+      expect(cut.output_budget_truncation?.continuations).toEqual([]);
+      const retry = cut.output_budget_truncation?.recovery.sdk;
       if (typeof retry !== "object") throw new Error("Expected the budget retry that restores extras.");
-      const restored = applyReadOutputDimensions("list", { ...options, outputCursor: recovery.cursor, ...retry }, page());
+      const restored = applyReadOutputDimensions("list", { ...options, ...retry }, page());
       return isReadOutputBudgetExceeded(restored) ? [] : restored.extras.map((row) => row.id);
     };
     expect(restoredExtras({ outputBudget: 1100 })).toEqual(["X", "Y"]);
     expect(restoredExtras({ outputLimit: 2, outputBudget: 1100 })).toEqual(["X", "Y"]);
+  });
+
+  it("keeps the producer cursor beside a companion its own continuation replays, and none on a sibling's replay (Codex review round 16 of PR #1869)", () => {
+    const rows = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => ({ id: `${prefix}${index}`, t: "x".repeat(220) }));
+    const page = (keys: Record<string, string[]>, count: number) => ({
+      items: rows("i", count),
+      extras: rows("e", count),
+      has_more: true,
+      next_cursor: encodeQueryCursor("s", `i${count - 1}`, count - 1),
+      row_contract: { command: "list", ...keys },
+    });
+    // Both collections replay: following next_cursor advances the producer rather than cycling between output cursors.
+    const both = applyReadOutputDimensions("list", { outputBudget: 700, outputRowContract: false }, page({ row_keys: ["items", "extras"] }, 10));
+    if (isReadOutputBudgetExceeded(both)) throw new Error("Expected compacted rows.");
+    expect(decodeQueryCursorEnvelope(String(both.next_cursor))).toMatchObject({ after_id: "i3" });
+    // A replay of `extras` cuts `items` again from its first row: a producer cursor after them would repeat i1 and i2.
+    const keys = { row_keys: ["items", "extras"], continuation_row_keys: ["extras"] };
+    const first = applyReadOutputDimensions("list", { outputBudget: 600, outputRowContract: false }, page(keys, 5));
+    if (isReadOutputBudgetExceeded(first)) throw new Error("Expected compacted rows.");
+    const extrasCursor = first.output_budget_truncation?.continuations.find((entry) => entry.path === "extras")?.cursor;
+    const replay = applyReadOutputDimensions("list", { outputBudget: 600, outputRowContract: false, outputCursor: extrasCursor }, page(keys, 5));
+    if (isReadOutputBudgetExceeded(replay)) throw new Error("Expected compacted rows.");
+    expect(replay.extras.map((row) => row.id)).toEqual(["e1", "e2", "e3", "e4"]);
+    expect(replay.next_cursor).toBeNull();
+    expect(replay.continuation_kind).toBe("none");
   });
 
   it("cuts a declared collection the page inherits by the rule it counts it with (CodeRabbit review of PR #1869)", () => {

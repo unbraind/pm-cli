@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[4]: context,defect,output-contract,pagination
 created_at: "2026-12-16T18:27:35.466Z"
-updated_at: "2026-12-16T18:27:35.466Z"
+updated_at: "2026-12-17T13:23:42.135Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "An output cursor issued for a page with several declared collections keeps every collection's progress across replays, so following it while continuation_kind is output_cursor ends and delivers every row exactly once; A spec replays the repro (context, outputLimit 9, outputBudget 750, JSON and default format) and asserts termination, every row delivered once, and the producer cursor reached"
@@ -18,4 +18,6 @@ actual_result: The output-cursor replay cycles between collection offsets and ne
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1371,related,"2026-12-16T18:27:35.466Z","harness:claude-code","cli:create:dep",detected
   pm-xrd38g,discovered_from,"2026-12-16T18:27:35.466Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-17T13:23:42.134Z","harness:claude-code","The same cycle reproduces on a list page with two replayable collections (Codex review round 16 of PR #1869, on 78ec1539b): row_keys [items, extras], ten rows each of about 220 characters, outputBudget 700. Following an output cursor for one collection re-cuts the other from its first row, so a continuation a replay page offers for the sibling restarts it (items:1, items:5, extras:1, items:1, and so on). PR #1869 keeps such a first page's producer cursor as next_cursor (as main does), so a single-path loop advances the producer. A replay page served for any collection but items keeps no producer cursor, and a page whose cut companion no continuation replays names its budget retry and no cursor. A multi-path consumer that follows a sibling continuation from a replay page still restarts that sibling; READ_OUTPUT_CONTRACTS tells it to follow each collection's chain from the page that first named it, and cites this item."
 body: ""

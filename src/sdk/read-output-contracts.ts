@@ -2615,10 +2615,14 @@ function attachReadOutputTruncationDisclosure(
   format: "json" | "toon" | undefined,
 ): void {
   if (!receipt.rows_compacted) return;
-  const continuationCursorRebased = continuationCursor === "rebased";
   const overridden =
     resolved.amount?.value === "unbounded" ? (["amount"] as const) : [];
-  const continuations = buildBudgetContinuations(projected, resolved.command, collectionsBeforeBudget, cutPaths, continuationState);
+  const { continuations, settledCursor } = settleBudgetContinuations(
+    buildBudgetContinuations(projected, resolved.command, collectionsBeforeBudget, cutPaths, continuationState),
+    cutPaths,
+    continuationCursor,
+  );
+  const continuationCursorRebased = settledCursor === "rebased";
   const primary = continuations[0];
   // A withheld tail reports its total whether or not a cursor may continue it (Greptile review of PR #1869).
   attachTailRetentionTotal(projected, resolved.command, budgetShortenedCollections(projected, collectionsBeforeBudget));
@@ -2638,7 +2642,7 @@ function attachReadOutputTruncationDisclosure(
       effective_budget_tokens: bindingBudget.tokens,
       measured_result_tokens: measuredResultTokens,
     });
-  settleBudgetNextCursor(projected, resolved.command, primary?.cursor, continuationCursor);
+  settleBudgetNextCursor(projected, resolved.command, primary?.cursor, settledCursor);
   projected.continuation_kind = continuationCursorRebased
     ? "producer_cursor"
     : primary
@@ -2672,6 +2676,22 @@ function attachReadOutputTruncationDisclosure(
           sizedReissue && { limit: sizedReissue.limit, budget: sizedReissue.recovery.output_budget },
         )),
   };
+}
+
+/**
+ * The continuations and producer cursor a budget page keeps. A cursor
+ * continues one collection: where a cut withheld rows of a top-level
+ * collection beside `items` that no offered continuation replays, only the
+ * budget retry restores them, so the page keeps no cursor of either kind
+ * (CodeRabbit review of PR #1869).
+ */
+function settleBudgetContinuations(
+  offered: PmReadOutputContinuation[],
+  cutPaths: readonly string[],
+  continuationCursor: ProducerCursorRebase,
+): { continuations: PmReadOutputContinuation[]; settledCursor: ProducerCursorRebase } {
+  const stranded = cutPaths.some((path) => !path.includes(".") && path !== "items" && !offered.some((entry) => entry.path === path));
+  return stranded ? { continuations: [], settledCursor: "impossible" } : { continuations: offered, settledCursor: continuationCursor };
 }
 
 /**
@@ -2866,13 +2886,14 @@ function readOutputOwnRowId(rows: readonly unknown[], index: number): unknown {
 }
 
 /**
- * Whether a producer cursor after the kept `items` would strand rows a cut
- * withheld. It continues `items` alone, so a companion collection a cut
- * shortened would be left behind on this producer page (CodeRabbit review of
- * PR #1869: the round-4 rule, on the budget pass too). It could skip nested
- * rows withheld from the kept rows, as an output cursor would (Codex review
- * round 9), including where no census can tell which rows those are because
- * the kept rows moved (round 11).
+ * Whether a producer cursor after the kept `items` would skip or repeat rows.
+ * It could skip nested rows withheld from the kept rows, as an output cursor
+ * would (Codex review round 9 of PR #1869), including where no census can tell
+ * which rows those are because the kept rows moved (round 11). On a page an
+ * output cursor served for any collection but `items` itself, `items` holds
+ * the producer's rows cut again from the first, not the rows after those an
+ * earlier page delivered, so a cursor after them would repeat rows (Codex
+ * review rounds 14 and 16).
  */
 function producerCursorWouldStrandRows(
   projected: Record<string, unknown>,
@@ -2880,12 +2901,9 @@ function producerCursorWouldStrandRows(
   cutPaths: readonly string[],
 ): boolean {
   return (
-    cutPaths.some((path) => path !== "items" && !path.startsWith("items.")) ||
     keptRowLostNestedRows("items", projected.items, cutPaths) ||
     positionalNestingUnverifiable("items", state.command, state) ||
-    // A nested output cursor sliced rows inside `items`, so a producer cursor
-    // after the kept rows would deliver them again (Codex review round 14).
-    overlapsContinuedPath("items", state.continuedPath)
+    (state.continuedPath !== undefined && state.continuedPath !== "items")
   );
 }
 
