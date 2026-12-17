@@ -360,22 +360,24 @@ query fingerprint and a compact restore instruction. Continuations retain only
 the rows, next cursor and page state needed to advance the chain: `has_more`
 on every resumed page, true when `next_cursor` is present and false on the
 last page. An `--output-limit` that cuts a page's rows also sets `has_more`,
-with `truncated` and `applied_bound` naming that limit. A cursor on such a page
-continues its own collection from the first row the limit withheld there; it
-recovers no row withheld from another collection, which the page's
-`applied_bound.recovery` still names. On every page a loop
+with `truncated` and `applied_bound` naming that limit. On every page a loop
 continues with `next_cursor` while `has_more` is true: a producer cursor goes
-to `--after`, and an output cursor a budget left in its place
+to `--after`, and an output cursor a budget left
 (`continuation_kind: "output_cursor"`) to `--output-cursor` with the same
-request and budget. Where no cursor can
-continue there (rows without their own `id`, such as full `search` hits, a
+request and budget. The two resume at different rows. A producer cursor kept
+after an output limit cut was rebased onto the first row the limit withheld;
+a budget output cursor resumes at the first row the budget withheld in its
+own collection. Neither recovers a row withheld from another collection,
+which the page's `applied_bound.recovery` still names. Where the output limit
+step cannot keep a producer cursor (rows without their own `id`, such as full `search` hits, a
 cut to a collection beside `items`, a page from an extension, a replacing
 handler or an extension hook (a command-result override or an `output_format`
 service) that changed its rows' identities or order, `context`'s two
 focus collections, or
 the producer's last page, whose position the incoming `after` could only
-guess), the page carries none (`search` and
-`context` omit `next_cursor`, while `list --json` reports it as null) and
+guess), the page carries no producer cursor (`search` and
+`context` omit `next_cursor`, while `list --json` reports it as null, unless
+a budget left its own output cursor) and
 `applied_bound.recovery` names the reissue: the same request, `after` included,
 with the `--output-limit` (`outputLimit`) it gives, which no collection of the
 page exceeds. Where the budget on the same read left no cursor,
@@ -383,7 +385,7 @@ page exceeds. Where the budget on the same read left no cursor,
 retry (`outputLimit` with `outputBudget`, `--output-limit <n> --output-budget
 <m>`); `applied_bound.recovery` stays the amount-only fallback. A page whose
 `applied_bound` names the reissue needs it before a loop ends, even beside a
-cursor, which continues only its own collection. The reissued page replaces the cut one, whose rows it returns
+cursor of either kind: a budget cursor never makes it optional. The reissued page replaces the cut one, whose rows it returns
 again, rather than being appended to it ([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon); tracker record excluded from npm). A first
 `search` or `context` page
 carries `has_more` only when more rows follow, so its absence ends the loop.

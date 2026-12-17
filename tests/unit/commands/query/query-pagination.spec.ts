@@ -87,6 +87,8 @@ function readCutPages(
       { expectJson: true },
     ).json as CutPage;
     const recovery = page.applied_bound?.recovery;
+    // A cut page always says more rows follow: a consumer reading has_more would otherwise stop here.
+    if (typeof page.next_cursor === "string" || recovery !== undefined) expect(page.has_more, base.join(" ")).toBe(true);
     if (typeof page.next_cursor !== "string" && recovery !== undefined) {
       expect(recovery.cli, base.join(" ")).toBe(`--output-limit ${String(recovery.sdk.outputLimit)}`);
       outputLimit = String(recovery.sdk.outputLimit);

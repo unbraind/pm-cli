@@ -520,13 +520,17 @@ export type ReadOutputResultForSession<Result, Options> = Options extends unknow
  * budget may compact: `list` reports a withheld cursor as `null` and other
  * commands omit it, and a budget may substitute its own output cursor
  * (pm-xrd38g). Typed client reads declare their commands' own spelling
- * already; this covers a caller's own result type.
+ * already; this covers a caller's own result type. An index signature that
+ * admits `next_cursor` widens the same way, so an indexed read sees the
+ * withheld cursor too (Codex review round 12 of PR #1869).
  */
 type OutputLimitedCursor<Result, Options> = MayWithholdCursor<Options> extends true
   ? Result extends unknown
     ? "next_cursor" extends keyof Result
       ? {
-          [Key in keyof Result as Key extends "next_cursor" ? never : Key]: Result[Key];
+          [Key in keyof Result as Key extends "next_cursor" ? never : Key]: "next_cursor" extends Key
+            ? Result[Key] | string | null
+            : Result[Key];
         } & { next_cursor?: Result["next_cursor"] | string | null }
       : Result
     : never
@@ -2933,8 +2937,9 @@ function readOutputDeclaredRowCollections(
  * offsets count the rows that pass delivered, which this cut has reduced, so
  * replaying it would skip them. The page continues with the producer cursor
  * this cut rebased, or with the reissue `applied_bound.recovery` names; the
- * budget recovery keeps the earlier budget. A lean rendering that dropped the
- * empty `continuations` array carries none to retire.
+ * budget recovery keeps the earlier budget. A page whose continuation_kind
+ * names a cursor has one to retire even where a lean rendering dropped the
+ * `continuations` array; only the receipt rewrite needs a usable budget.
  */
 function invalidateInheritedOutputContinuation(
   projected: Record<string, unknown>,

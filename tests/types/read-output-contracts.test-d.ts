@@ -268,6 +268,21 @@ if (!isReadOutputBudgetExceeded(indexOnlyCut)) {
   const indexOnlyTitles: { title: string }[] = indexOnlyCut.items;
   void indexOnlyTitles;
 }
+/** An index signature that admits `next_cursor` admits the withheld cursor too (Codex review round 12 of PR #1869). */
+type TemplateCursorPage = {
+  items: { title: string }[];
+  [key: `next_${string}`]: string | undefined;
+};
+declare const templateCursorPage: TemplateCursorPage;
+const templateCut = applyReadOutputDimensions("list", { outputLimit: 1 }, templateCursorPage);
+if (!isReadOutputBudgetExceeded(templateCut)) {
+  const cursorKey: `next_${string}` = "next_cursor";
+  const indexedCursor = templateCut[cursorKey];
+  if (indexedCursor !== undefined) {
+    // @ts-expect-error a withheld cursor is null.
+    void indexedCursor.toUpperCase();
+  }
+}
 /** No budget given means the default budget binds, and it may withhold the cursor too. */
 const defaultBudgetPage = applyReadOutputDimensions(
   "search",

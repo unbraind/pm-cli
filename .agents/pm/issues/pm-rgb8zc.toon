@@ -1,0 +1,22 @@
+id: pm-rgb8zc
+title: "A budget retry bound by an output session's remaining tokens names a larger --output-budget, which cannot lift the session ceiling"
+description: "When budget_source is session, the binding ceiling is the output session's remaining tokens. resolveBindingReadOutputBudget takes the minimum of that and --output-budget, so replaying the same request with the larger outputBudget a receipt's structured recovery names (Retry with --output-budget N) binds the same or a smaller ceiling and cannot recover the withheld rows. The migration hint already says to start a new output session with a larger token_budget, but recovery.sdk and recovery.mcp do not, so a client that executes the structured recovery loops. That holds on main for every budget retry under a binding session; PR #1869 makes such retries more common by naming one wherever positional nesting or a tail move rules out a cursor. Found by Greptile review of PR #1869."
+type: Issue
+status: open
+priority: 2
+tags[3]: output-session,read-output,recovery
+created_at: "2026-12-17T09:20:59.254Z"
+updated_at: "2026-12-17T09:47:02.747Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "Where budget_source is session, the structured recovery names an output session with a token_budget large enough for the retry (or names that a new session is required), never an outputBudget the session ceiling overrides; A regression test replays the structured recovery of a session-bound truncated page with the same session state and reaches the withheld rows without looping; READ_OUTPUT_CONTRACTS states the session case in the recovery rules"
+parent: pm-5t33or
+risk: medium
+confidence: high
+repro_steps: "Read with an output session whose remaining tokens bind below the page size; replay recovery.sdk with the same session state: the page is cut again."
+expected_result: "A session-bound truncated page's structured recovery names an output session large enough for the retry, so replaying it reaches the withheld rows."
+actual_result: "The structured recovery names a larger outputBudget, which the session's remaining tokens override, so replaying it returns the same cut page."
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-hid9g1,related,"2026-12-17T09:20:59.254Z","harness:claude-code","cli:create:dep",detected
+  pm-xrd38g,discovered_from,"2026-12-17T09:20:59.254Z","harness:claude-code","cli:create:dep",detected
+body: ""
