@@ -322,7 +322,7 @@ async function readHistoryFile(
 const HISTORY_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /** Stands in for a line that is not UTF-8: a NUL never parses, so the line counts as a malformed event. */
-const UNDECODABLE_HISTORY_LINE = Uint8Array.of(0x00);
+const UNDECODABLE_HISTORY_LINE = 0x00;
 
 /**
  * Decode the judged bytes, or null when they cannot become one string (past
@@ -344,17 +344,28 @@ function decodeHistoryPrefix(bytes: Uint8Array): string | null {
   }
 }
 
-/** The bytes with each line that is not UTF-8 replaced by the stand-in, its newline kept. */
+/**
+ * The bytes with each line that is not UTF-8 replaced by the stand-in, its
+ * newline kept. Lines are copied into one buffer no larger than the input, so
+ * a newline-dense stream holds no per-line objects (Greptile review round 9
+ * of PR #1869).
+ */
 function markUndecodableHistoryLines(bytes: Uint8Array): Uint8Array {
-  const parts: Uint8Array[] = [];
+  const marked = new Uint8Array(bytes.length);
+  let length = 0;
   for (let start = 0; start < bytes.length; ) {
     const newline = bytes.indexOf(0x0a, start);
-    const end = newline === -1 ? bytes.length : newline + 1;
-    const content = bytes.subarray(start, newline === -1 ? end : newline);
-    parts.push(isUtf8HistoryLine(content) ? content : UNDECODABLE_HISTORY_LINE, bytes.subarray(content.length + start, end));
-    start = end;
+    const contentEnd = newline === -1 ? bytes.length : newline;
+    if (isUtf8HistoryLine(bytes.subarray(start, contentEnd))) {
+      marked.set(bytes.subarray(start, contentEnd), length);
+      length += contentEnd - start;
+    } else {
+      marked[length++] = UNDECODABLE_HISTORY_LINE;
+    }
+    if (newline !== -1) marked[length++] = 0x0a;
+    start = contentEnd + 1;
   }
-  return Buffer.concat(parts);
+  return marked.subarray(0, length);
 }
 
 function isUtf8HistoryLine(line: Uint8Array): boolean {

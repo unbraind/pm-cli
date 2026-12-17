@@ -199,8 +199,10 @@ withholds no rows of its own (it only shortens strings) leaves the cursor as
 the limit settled it; one that withholds rows continues them as described
 under budget compaction. No budget continuation resumes after a row the page
 keeps whose nested rows either cut withheld, since its cursor would skip them:
-such a page offers none, and when the limit named the reissue the budget
-receipt's `restore_with` points to it. A later output limit applied to a result that
+such a page offers none. Wherever a budget receipt offers no continuation
+while the limit's reissue stands, its retry carries both: `recovery.sdk` is
+`{ outputLimit, outputBudget }` (`--output-limit N --output-budget M`), because
+the budget alone would cut the same rows again. A later output limit applied to a result that
 already carries a budget continuation retires that continuation, whose offsets
 count the rows the earlier pass delivered; the page continues with the cursor
 this cut rebased (`continuation_kind: "producer_cursor"`) or with the reissue,

@@ -1128,6 +1128,70 @@ describe("core/output/output", () => {
     expect(replaced.applied_bound).toMatchObject({ kind: "output_limit", restore_with: "recovery", recovery: { sdk: { outputLimit: 3 } } });
   });
 
+  it("withholds a producer cursor from a page a hook reordered in place or gave another cursor (Greptile review round 9 of PR #1869)", () => {
+    const page = () => ({
+      items: ["A", "B", "C"].map((id) => ({ id, title: id })),
+      count: 3,
+      total: 5,
+      has_more: true,
+      next_cursor: encodeQueryCursor("scope", "C", 2),
+    });
+    const expectReissue = (delivered: { items: unknown; next_cursor?: unknown; applied_bound?: unknown }, first: string) => {
+      expect(delivered.items).toEqual([{ id: first, title: first }]);
+      expect(delivered.next_cursor).toBeNull();
+      expect(delivered.applied_bound).toMatchObject({ kind: "output_limit", restore_with: "recovery" });
+    };
+    const read = () => JSON.parse(formatOutput(page(), { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
+    // A service that swaps the first two rows of the page it receives and returns that same object.
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "in-place-output-service-ext",
+          service: "output_format",
+          run: (context) => {
+            const result = (context.payload as { result: ReturnType<typeof page> }).result;
+            result.items.splice(0, 2, result.items[1]!, result.items[0]!);
+            return result;
+          },
+        },
+      ],
+    });
+    expectReissue(read(), "B");
+    setActiveExtensionServices({ overrides: [] });
+    // A command-result override that does the same to the result it receives.
+    setActiveExtensionCommands({
+      overrides: [
+        {
+          layer: "project",
+          name: "in-place-command-override-ext",
+          command: "list",
+          run: (context) => {
+            const result = context.result as ReturnType<typeof page>;
+            result.items.splice(0, 2, result.items[1]!, result.items[0]!);
+            return result;
+          },
+        },
+      ],
+      handlers: [],
+    });
+    setActiveCommandContext({ command: "list", args: [], pm_root: "/tmp/project" });
+    expectReissue(read(), "B");
+    setActiveExtensionCommands({ overrides: [], handlers: [] });
+    // A service that keeps the rows in order but substitutes a cursor from another query.
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "cursor-output-service-ext",
+          service: "output_format",
+          run: (context) => ({ ...(context.payload as { result: ReturnType<typeof page> }).result, next_cursor: encodeQueryCursor("other", "C", 2) }),
+        },
+      ],
+    });
+    expectReissue(read(), "A");
+  });
+
   it("keeps an exact cursor when a hook returns the producer's rows in order (Codex review round 8 of PR #1869)", () => {
     const items = "ABCDEFGHIJKLMNOPQR".split("").map((id) => ({ id, title: `${id}${"x".repeat(600)}` }));
     const page = { items, count: 18, total: 40, has_more: true, next_cursor: encodeQueryCursor("scope", "R", 17) };

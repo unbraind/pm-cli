@@ -292,3 +292,13 @@ async function consumeReadReceipts(): Promise<void> {
   }
 }
 void consumeReadReceipts;
+
+/** A budget retry that must repeat an output limit's reissue types that limit beside the budget. */
+function replayBudgetRecovery(truncation: PmReadOutputTruncationDisclosure): { outputBudget: number | "unbounded"; outputLimit?: number } | undefined {
+  if (typeof truncation.recovery.sdk !== "object") return undefined;
+  const outputLimit: number | undefined = truncation.recovery.sdk.outputLimit;
+  const mcpLimit: number | undefined = truncation.recovery.mcp.outputLimit;
+  void mcpLimit;
+  return outputLimit === undefined ? { outputBudget: truncation.recovery.sdk.outputBudget } : { outputBudget: truncation.recovery.sdk.outputBudget, outputLimit };
+}
+void replayBudgetRecovery;

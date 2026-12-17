@@ -3814,6 +3814,14 @@
       ],
       "package_version": "2026.12.15",
       "reason": "pm-xrd38g: ReadOutputResultForSession, the return type of applyReadOutputDimensions, now admits what an output limit does to a caller's own result type: when the options may carry outputLimit, next_cursor becomes optional and nullable (a cut page whose cursor cannot continue with the first withheld row carries none: null on list, omitted elsewhere), and applied_bound is declared as PmReadOutputAppliedBound when the result type declares none. Because a budget compacts a page too, the same holds whenever a budget other than a literal \"unbounded\" may bind, the default budget included when none is given: next_cursor may be absent, null, or a substituted output cursor. Code that read next_cursor as a required string from the helper must now narrow it; applied_bound is declared only when the options may carry outputLimit."
+    },
+    {
+      "changes": [
+        "signature ./sdk:PmReadOutputTruncationDisclosure",
+        "signature ./sdk/contracts:PmReadOutputTruncationDisclosure"
+      ],
+      "package_version": "2026.12.15",
+      "reason": "pm-xrd38g: the budget recovery branch of PmReadOutputTruncationDisclosure.recovery declares an optional outputLimit beside outputBudget on sdk and mcp. It is present only when an output limit on the same read cut rows the page cannot continue, so replaying the budget alone would cut them again; the retry then carries both (--output-limit N --output-budget M on the CLI). Every other budget recovery keeps the single outputBudget field, so existing readers compile unchanged, and a caller that spreads the recovery into its next call replays the limit too (tests/types/read-output-contracts.test-d.ts)."
     }
   ],
   "entrypoints": {
@@ -17282,7 +17290,7 @@
           "classification": "contract_data",
           "kind": "interface",
           "name": "PmReadOutputTruncationDisclosure",
-          "signature": "export interface PmReadOutputTruncationDisclosure { reason: \"output_budget_reached\"; budget_source: PmReadOutputDimensionSource | \"session\"; budget_tokens: number; overridden_dimensions: PmReadOutputDimension[]; compacted_row_paths: string[]; continuation_cursor_rebased: boolean; continuation_available: boolean; recovery_budget_multiplier: number | null; continuations: PmReadOutputContinuation[]; restore_with: string; recovery: { cursor: string; cli: \"--output-cursor\"; sdk: \"outputCursor\"; mcp: \"outputCursor\"; } | { cli: string; sdk: { outputBudget: number | \"unbounded\"; }; mcp: { outputBudget: number | \"unbounded\"; }; }; }"
+          "signature": "export interface PmReadOutputTruncationDisclosure { reason: \"output_budget_reached\"; budget_source: PmReadOutputDimensionSource | \"session\"; budget_tokens: number; overridden_dimensions: PmReadOutputDimension[]; compacted_row_paths: string[]; continuation_cursor_rebased: boolean; continuation_available: boolean; recovery_budget_multiplier: number | null; continuations: PmReadOutputContinuation[]; restore_with: string; recovery: { cursor: string; cli: \"--output-cursor\"; sdk: \"outputCursor\"; mcp: \"outputCursor\"; } | { cli: string; sdk: { outputBudget: number | \"unbounded\"; outputLimit?: number; }; mcp: { outputBudget: number | \"unbounded\"; outputLimit?: number; }; }; }"
         },
         {
           "classification": "advanced_export",
@@ -28868,7 +28876,7 @@
           "classification": "contract_data",
           "kind": "interface",
           "name": "PmReadOutputTruncationDisclosure",
-          "signature": "export interface PmReadOutputTruncationDisclosure { reason: \"output_budget_reached\"; budget_source: PmReadOutputDimensionSource | \"session\"; budget_tokens: number; overridden_dimensions: PmReadOutputDimension[]; compacted_row_paths: string[]; continuation_cursor_rebased: boolean; continuation_available: boolean; recovery_budget_multiplier: number | null; continuations: PmReadOutputContinuation[]; restore_with: string; recovery: { cursor: string; cli: \"--output-cursor\"; sdk: \"outputCursor\"; mcp: \"outputCursor\"; } | { cli: string; sdk: { outputBudget: number | \"unbounded\"; }; mcp: { outputBudget: number | \"unbounded\"; }; }; }"
+          "signature": "export interface PmReadOutputTruncationDisclosure { reason: \"output_budget_reached\"; budget_source: PmReadOutputDimensionSource | \"session\"; budget_tokens: number; overridden_dimensions: PmReadOutputDimension[]; compacted_row_paths: string[]; continuation_cursor_rebased: boolean; continuation_available: boolean; recovery_budget_multiplier: number | null; continuations: PmReadOutputContinuation[]; restore_with: string; recovery: { cursor: string; cli: \"--output-cursor\"; sdk: \"outputCursor\"; mcp: \"outputCursor\"; } | { cli: string; sdk: { outputBudget: number | \"unbounded\"; outputLimit?: number; }; mcp: { outputBudget: number | \"unbounded\"; outputLimit?: number; }; }; }"
         },
         {
           "classification": "contract_data",

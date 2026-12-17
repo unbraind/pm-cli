@@ -595,6 +595,21 @@ describe("provenance resolver health", () => {
     }
   });
 
+  it("judges a newline-dense stream with one corrupt line in one pass (Greptile review round 9 of PR #1869)", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "pm-provenance-dense-"));
+    tempRoots.push(root);
+    await mkdir(path.join(root, "history"));
+    const event = JSON.stringify({ agent_harness: "claude-code", agent_provenance: { role: { source: "legacy", value: "7" } } });
+    // Half a million empty lines, one event, then a line that is not UTF-8.
+    await writeFile(
+      path.join(root, "history", "a-dense.jsonl"),
+      Buffer.concat([Buffer.alloc(500_000, 0x0a), Buffer.from(`${event}\n`), Buffer.from([0xc3, 0x28, 0x0a])]),
+    );
+    const scan = await scanProvenanceResolverHealth(root, "unbounded", { byteLimit: "unbounded" });
+    expect(scan.sample).toMatchObject({ events_read: 2, malformed_events: 1, unreadable_sources: 0 });
+    expect(scan.invalid_values).toEqual([expect.objectContaining({ dimension: "role", count: 1 })]);
+  });
+
   it("never lets a corrupt line past the event ceiling erase the events it judged", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "pm-provenance-corrupt-tail-"));
     tempRoots.push(root);

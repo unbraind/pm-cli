@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { encodeQueryCursor } from "../../../../src/sdk/pagination.js";
@@ -292,8 +293,15 @@ describe("query cursor pagination", () => {
         directory: "list-open-handler",
         manifest: { name: "list-open-handler", capabilities: ["commands"], activation: { commands: ["list-open"] }, entry: "./index.mjs" },
         entryFilename: "index.mjs",
-        entrySource: `export default { activate(api) { api.registerCommand({ name: "list-open", run: () => ({ items: [{ id: "pm-b", title: "B" }, { id: "pm-a", title: "A" }, { id: "pm-c", title: "C" }], count: 3, total: 5, has_more: true, next_cursor: ${JSON.stringify(cursor)} }) }); } };`,
+        // The page is data beside the entry, so no source text is built from a value.
+        entrySource: `import { readFileSync } from "node:fs";
+const page = JSON.parse(readFileSync(new URL("./page.json", import.meta.url), "utf8"));
+export default { activate(api) { api.registerCommand({ name: "list-open", run: () => page }); } };`,
       });
+      await writeFile(
+        path.join(pmPath, "extensions", "list-open-handler", "page.json"),
+        JSON.stringify({ items: [{ id: "pm-b", title: "B" }, { id: "pm-a", title: "A" }, { id: "pm-c", title: "C" }], count: 3, total: 5, has_more: true, next_cursor: cursor }),
+      );
       const page = runCli(["list-open", "--output-limit", "1", "--json"], { expectJson: true }).json as CutPage;
       expect(pageRowKeys(page)).toEqual(["pm-b"]);
       expect(page.next_cursor).toBeNull();

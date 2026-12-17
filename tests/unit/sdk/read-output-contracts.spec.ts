@@ -1276,10 +1276,17 @@ describe("read output contracts", () => {
     expect(recut.output_budget_truncation).toMatchObject({
       continuation_available: false,
       continuations: [],
-      recovery: { cli: "--output-budget 620", sdk: { outputBudget: 620 }, mcp: { outputBudget: 620 } },
+      // The retry carries the limit's reissue: the budget alone would cut the same rows again (Greptile review round 9).
+      recovery: {
+        cli: "--output-limit 4 --output-budget 620",
+        sdk: { outputLimit: 4, outputBudget: 620 },
+        mcp: { outputLimit: 4, outputBudget: 620 },
+      },
     });
-    expect(recut.applied_bound).toMatchObject({ kind: "output_limit", restore_with: "recovery" });
-    expect((recut.output_budget_truncation as { restore_with: string }).restore_with).toContain("applied_bound.recovery");
+    expect(recut.applied_bound).toMatchObject({ kind: "output_limit", restore_with: "recovery", recovery: { sdk: { outputLimit: 4 } } });
+    expect((recut.output_budget_truncation as { restore_with: string }).restore_with).toBe(
+      "Reissue with --output-limit 4 and --output-budget 620: the output limit cut rows this page cannot continue.",
+    );
     // A re-cut that rebases the producer cursor continues with it: the retired continuation names that
     // cursor, not a reissue the rebase made unnecessary (Codex review round 5).
     const keyedBudgeted = applyReadOutputDimensions(
@@ -1301,7 +1308,8 @@ describe("read output contracts", () => {
     expect(keyedRecut.applied_bound).not.toHaveProperty("recovery");
     expect(keyedRecut.output_budget_truncation).toMatchObject({ continuation_available: false, continuations: [] });
     expect((keyedRecut.output_budget_truncation as { restore_with: string }).restore_with).toContain("continue with next_cursor");
-    expect((keyedRecut.output_budget_truncation as { restore_with: string }).restore_with).not.toContain("applied_bound.recovery");
+    expect(keyedRecut.output_budget_truncation).toMatchObject({ recovery: { sdk: { outputBudget: 650 } } });
+    expect((keyedRecut.output_budget_truncation as { recovery: { sdk: object } }).recovery.sdk).not.toHaveProperty("outputLimit");
     // A second cut that withholds the cursor an earlier re-cut named retires that guidance too, although the
     // earlier cut already emptied the continuations (Codex review round 6).
     const seventeen = applyReadOutputDimensions(
@@ -1320,8 +1328,11 @@ describe("read output contracts", () => {
     const titledAgain = applyReadOutputDimensions("search", { outputLimit: 1 }, titled) as Record<string, unknown>;
     expect(titledAgain).not.toHaveProperty("next_cursor");
     expect(titledAgain.continuation_kind).toBe("none");
-    expect((titledAgain.output_budget_truncation as { restore_with: string }).restore_with).toContain("applied_bound.recovery");
-    expect(titledAgain.applied_bound).toMatchObject({ restore_with: "recovery" });
+    expect(titledAgain.output_budget_truncation).toMatchObject({
+      restore_with: "Reissue with --output-limit 3 and --output-budget 800: the output limit cut rows this page cannot continue.",
+      recovery: { sdk: { outputLimit: 3, outputBudget: 800 }, mcp: { outputLimit: 3, outputBudget: 800 } },
+    });
+    expect(titledAgain.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 3 } } });
     // The disclosure's rebased flag follows the cursor each cut leaves (Codex review round 7).
     expect(titled.output_budget_truncation).toMatchObject({ continuation_cursor_rebased: true });
     expect(titledAgain.output_budget_truncation).toMatchObject({ continuation_cursor_rebased: false });
@@ -1546,6 +1557,26 @@ describe("read output contracts", () => {
     expect(nestedCut.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
   });
 
+  it("retries a producer receipt that names a reissue without a usable limit with the budget alone (Greptile review round 9 of PR #1869)", () => {
+    const tags = Array.from({ length: 100 }, (_, index) => `tag-${index} ${"x".repeat(60)}`);
+    for (const recovery of [null, "bad", { sdk: "bad" }, { sdk: { outputLimit: 0 } }, { sdk: { outputLimit: "2" } }]) {
+      const producerReceipt = applyReadOutputDimensions(
+        "list",
+        { outputBudget: 650 },
+        {
+          items: [{ id: "kept", tags }, { id: "next", tags }],
+          has_more: true,
+          next_cursor: null,
+          applied_bound: { kind: "output_limit", value: 1, restore_with: "recovery", recovery },
+          row_contract: { command: "list", row_keys: ["items"], continuation_row_keys: [] },
+        },
+      );
+      if (isReadOutputBudgetExceeded(producerReceipt)) throw new Error("Expected compacted rows.");
+      const budgetRecovery = producerReceipt.output_budget_truncation?.recovery;
+      expect(budgetRecovery?.sdk, JSON.stringify(recovery)).toEqual({ outputBudget: expect.any(Number) });
+    }
+  });
+
   it("never offers a budget continuation that resumes after a kept row whose nested rows were cut (CodeRabbit review round 8 of PR #1869)", () => {
     const tags = Array.from({ length: 100 }, (_, index) => `tag-${index} ${"x".repeat(60)}`);
     const page = (continuationRowKeys: string[], keptRows: unknown) => ({
@@ -1555,17 +1586,23 @@ describe("read output contracts", () => {
       row_contract: { command: "list", row_keys: ["items", "items.0.details.rows"], continuation_row_keys: continuationRowKeys },
     });
     // The limit cut d2 from the kept row: an `items` cursor at offset 1 would start after it and never deliver d2.
-    const nested = applyReadOutputDimensions(
-      "list",
-      { outputLimit: 1, outputBudget: 650 },
-      page(["items"], [{ id: "kept", tags, details: { rows: [{ id: "d1" }, { id: "d2" }] } }, { id: "cut" }]),
-    );
+    const original = page(["items"], [{ id: "kept", tags, details: { rows: [{ id: "d1" }, { id: "d2" }] } }, { id: "cut" }]);
+    const nested = applyReadOutputDimensions("list", { outputLimit: 1, outputBudget: 650 }, structuredClone(original));
     if (isReadOutputBudgetExceeded(nested)) throw new Error("Expected compacted rows.");
     expect(nested.next_cursor).toBeNull();
     expect(nested.continuation_kind).toBe("none");
     expect(nested.output_budget_truncation).toMatchObject({ continuation_available: false, continuations: [] });
-    expect(nested.output_budget_truncation?.restore_with).toMatch(/^The output limit cut rows this page cannot continue: reissue with applied_bound\.recovery, with --output-budget \d+\.$/u);
+    expect(nested.output_budget_truncation?.restore_with).toMatch(
+      /^Reissue with --output-limit 2 and --output-budget \d+: the output limit cut rows this page cannot continue\.$/u,
+    );
     expect(nested.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
+    // Replaying the structured recovery on the original request delivers the withheld nested row (Greptile review round 9).
+    const recovery = nested.output_budget_truncation?.recovery;
+    if (recovery === undefined || typeof recovery.sdk !== "object") throw new Error("Expected a budget reissue.");
+    expect(recovery.sdk).toEqual({ outputLimit: 2, outputBudget: expect.any(Number) });
+    const replayed = applyReadOutputDimensions("list", recovery.sdk, structuredClone(original));
+    if (isReadOutputBudgetExceeded(replayed)) throw new Error("Expected the reissued page.");
+    expect(replayed.items).toEqual([expect.objectContaining({ id: "kept", details: { rows: [{ id: "d1" }, { id: "d2" }] } }), { id: "cut" }]);
 
     // A nested cut under a row the page withheld leaves the kept rows whole: the continuation re-delivers that row.
     const underWithheld = applyReadOutputDimensions(

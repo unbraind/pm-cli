@@ -978,6 +978,8 @@ function formatEffectiveOutput(
   overrideChangedPagedRows: boolean,
 ): string {
   const { command, cliInvocation, commandOptions, format } = resolveOutputEncoding(options, defaultFormat);
+  // Taken before the service runs: a service may reorder the page in place and return it.
+  const producerRows = snapshotPagedRows(effectiveResult);
   const resolvedCommandOptions = {
     ...commandOptions,
     resolvedOutputFormat: format,
@@ -1018,7 +1020,7 @@ function formatEffectiveOutput(
     });
   }
   const outputResult = service.result;
-  const pageReplaced = overrideChangedPagedRows || hookChangedPagedRows(effectiveResult, outputResult);
+  const pageReplaced = overrideChangedPagedRows || hookChangedPagedRows(producerRows, outputResult);
   propagateContextUsageServingReceipt(effectiveResult, outputResult);
   const projectedOutputResult = projectLinkedTestReply(command, outputResult, {
     lean: options.lean === true,
@@ -1187,6 +1189,8 @@ function receiptsUnderstateDelivery(value: unknown, text: string): boolean {
 
 /** Resolve command ownership and suppression before projecting and rendering the result. */
 export function formatOutput(result: unknown, options: OutputOptions): string {
+  // Taken before the override runs: an override may reorder the page in place and return it.
+  const producerRows = snapshotPagedRows(result);
   const commandOverride = runActiveCommandOverride(result);
   const suppressedOutput = isHostOutputSuppressed(commandOverride.result)
     ? commandOverride.result
@@ -1207,21 +1211,37 @@ export function formatOutput(result: unknown, options: OutputOptions): string {
     nativeOutput,
     options,
     resolveDefaultOutputFormat(options),
-    commandOverride.overridden && hookChangedPagedRows(result, commandOverride.result),
+    hookChangedPagedRows(producerRows, commandOverride.result),
   );
 }
 
+/** What a producer cursor positions on a page: its `items` row identities in order, and the cursor itself. */
+interface PagedRowSnapshot {
+  readonly rows: readonly unknown[];
+  readonly cursor: unknown;
+}
+
+/** Copy the identities out, so a hook that later mutates the page in place cannot change the snapshot. */
+function snapshotPagedRows(page: unknown): PagedRowSnapshot {
+  const record = isPlainObject(page) ? page : {};
+  return { rows: Array.isArray(record.items) ? record.items.map(contextIntentRowId) : [], cursor: record.next_cursor };
+}
+
 /**
- * Whether a hook changed the rows a producer cursor positions: its `items` no
- * longer carry the producer's row identities in the producer's order. A hook
- * that returns a structured copy, or only adds fields, leaves the cursor exact
- * (Codex review rounds 5-8 of PR #1869).
+ * Whether a hook changed what a producer cursor positions: the delivered
+ * `items` no longer carry the producer's row identities in the producer's
+ * order, or the page carries another cursor. A hook that returns a structured
+ * copy, or only adds fields, leaves the cursor exact; one that reorders the
+ * page in place is caught, because the producer's side was copied before it
+ * ran (Codex review rounds 5-8, Greptile review round 9 of PR #1869).
  */
-function hookChangedPagedRows(producer: unknown, delivered: unknown): boolean {
-  if (producer === delivered) return false;
-  const before: unknown[] = isPlainObject(producer) && Array.isArray(producer.items) ? producer.items : [];
-  const after: unknown[] = isPlainObject(delivered) && Array.isArray(delivered.items) ? delivered.items : [];
-  return before.length !== after.length || before.some((row, index) => contextIntentRowId(row) !== contextIntentRowId(after[index]));
+function hookChangedPagedRows(producer: PagedRowSnapshot, delivered: unknown): boolean {
+  const after = snapshotPagedRows(delivered);
+  return (
+    after.cursor !== producer.cursor ||
+    after.rows.length !== producer.rows.length ||
+    producer.rows.some((id, index) => id !== after.rows[index])
+  );
 }
 
 /** The encoding used when no read-output control names one: JSON for `--json` or a JSON workspace default, TOON otherwise. */

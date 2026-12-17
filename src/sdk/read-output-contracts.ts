@@ -291,8 +291,13 @@ export interface PmReadOutputTruncationDisclosure {
       }
     | {
         cli: string;
-        sdk: { outputBudget: number | "unbounded" };
-        mcp: { outputBudget: number | "unbounded" };
+        /**
+         * The budget to retry with. `outputLimit` is present when an output
+         * limit on the same read cut rows the page cannot continue: replaying
+         * the budget alone would cut them again, so the reissue carries both.
+         */
+        sdk: { outputBudget: number | "unbounded"; outputLimit?: number };
+        mcp: { outputBudget: number | "unbounded"; outputLimit?: number };
       };
 }
 
@@ -2610,24 +2615,59 @@ function attachReadOutputTruncationDisclosure(
       ? 1
       : recoveryBudget.recovery_budget_multiplier,
     continuations,
-    restore_with: primary
-      ? "recovery"
-      : outputLimitNamedReissue(projected)
-        ? `The output limit cut rows this page cannot continue: reissue with applied_bound.recovery, with --output-budget ${recoveryBudget.output_budget}.`
-        : `Retry with --output-budget ${recoveryBudget.output_budget} because no declared row collection can be continued.`,
-    recovery: primary
+    ...(primary
       ? {
-          cursor: primary.cursor,
-          cli: "--output-cursor",
-          sdk: "outputCursor",
-          mcp: "outputCursor",
+          restore_with: "recovery",
+          recovery: {
+            cursor: primary.cursor,
+            cli: "--output-cursor",
+            sdk: "outputCursor",
+            mcp: "outputCursor",
+          },
         }
-      : {
-          cli: `--output-budget ${recoveryBudget.output_budget}`,
-          sdk: { outputBudget: recoveryBudget.output_budget },
-          mcp: { outputBudget: recoveryBudget.output_budget },
-        },
+      : budgetReissue(
+          projected,
+          recoveryBudget.output_budget,
+          `Retry with --output-budget ${recoveryBudget.output_budget} because no declared row collection can be continued.`,
+        )),
   };
+}
+
+/**
+ * The budget retry a page without a continuation offers. Where an output
+ * limit's reissue stands, the retry carries that limit too: the budget alone
+ * would cut the same rows again (Greptile review round 9 of PR #1869).
+ */
+function budgetReissue(
+  projected: Record<string, unknown>,
+  budget: number | "unbounded",
+  budgetOnly: string,
+): Pick<PmReadOutputTruncationDisclosure, "restore_with" | "recovery"> {
+  const outputLimit = outputLimitReissueLimit(projected);
+  if (outputLimit === undefined) {
+    return {
+      restore_with: budgetOnly,
+      recovery: { cli: `--output-budget ${budget}`, sdk: { outputBudget: budget }, mcp: { outputBudget: budget } },
+    };
+  }
+  return {
+    restore_with: `Reissue with --output-limit ${outputLimit} and --output-budget ${budget}: the output limit cut rows this page cannot continue.`,
+    recovery: {
+      cli: `--output-limit ${outputLimit} --output-budget ${budget}`,
+      sdk: { outputLimit, outputBudget: budget },
+      mcp: { outputLimit, outputBudget: budget },
+    },
+  };
+}
+
+/**
+ * The output limit of the reissue an output limit on this page named, if it
+ * named a usable one: a producer's own receipt may carry any value there.
+ */
+function outputLimitReissueLimit(projected: Record<string, unknown>): number | undefined {
+  if (!outputLimitNamedReissue(projected)) return undefined;
+  const limit: unknown = (projected.applied_bound as { recovery?: { sdk?: { outputLimit?: unknown } } }).recovery?.sdk?.outputLimit;
+  return Number.isSafeInteger(limit) && (limit as number) > 0 ? (limit as number) : undefined;
 }
 
 /**
@@ -2811,21 +2851,16 @@ function invalidateInheritedOutputContinuation(
   // A receipt without a positive whole budget names no recovery that could run.
   const tokens = truncation?.budget_tokens;
   if (typeof tokens !== "number" || !Number.isSafeInteger(tokens) || tokens <= 0) return;
-  const next =
-    continuation === "producer_cursor"
-      ? "continue with next_cursor"
-      : "reissue with applied_bound.recovery";
   projected.output_budget_truncation = {
     ...truncation,
     continuation_available: false,
     continuation_cursor_rebased: continuation === "producer_cursor",
     continuations: [],
-    restore_with: `A later output limit cut this page: ${next}, with --output-budget ${String(tokens)}.`,
-    recovery: {
-      cli: `--output-budget ${String(tokens)}`,
-      sdk: { outputBudget: tokens },
-      mcp: { outputBudget: tokens },
-    },
+    ...budgetReissue(
+      projected,
+      tokens,
+      `A later output limit cut this page: continue with next_cursor, with --output-budget ${String(tokens)}.`,
+    ),
   };
 }
 
@@ -2878,7 +2913,6 @@ function settleOutputLimitedProducerCursor(
   if (projected.next_cursor !== undefined && projected.next_cursor !== null) {
     withholdProducerCursor(projected, command);
   }
-  invalidateInheritedOutputContinuation(projected, "none");
   // The bound's own census of the uncut page: no collection exceeds this limit.
   // A fold, not a spread: a caller's contract may declare more collections
   // than an engine accepts as arguments.
@@ -2895,6 +2929,8 @@ function settleOutputLimitedProducerCursor(
       mcp: { outputLimit: reissueLimit },
     },
   };
+  // After the reissue is named, so a retired budget continuation's retry carries it.
+  invalidateInheritedOutputContinuation(projected, "none");
 }
 
 /** How a row ceiling left the producer cursor: still exact, rebased onto the withheld rows, or unable to continue there. */
