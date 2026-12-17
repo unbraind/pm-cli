@@ -6,7 +6,7 @@ status: closed
 priority: 0
 tags[4]: "area:release",dependencies,security,supply-chain
 created_at: "2026-12-16T17:33:12.574Z"
-updated_at: "2026-12-16T18:14:11.094Z"
+updated_at: "2026-12-17T14:56:40.191Z"
 closed_at: "2026-12-16T18:01:46.235Z"
 completed_at: "2026-12-16T18:01:46.235Z"
 author: "harness:claude-code"
@@ -23,8 +23,9 @@ dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-6ixn,implements,"2026-12-16T17:33:12.574Z","harness:claude-code","cli:create:dep",detected
   pm-tejw3p,related,"2026-12-16T17:33:12.574Z","harness:claude-code","cli:create:dep",detected
   pm-ifrtau,related,"2026-12-16T18:14:10.744Z","harness:claude-code","cli:update:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-16T18:14:09.948Z","harness:claude-code","Greptile (PR #1869) noted that this explicit_waiver makes the defect-evidence gate fail on 2027-03-16 even if vite stays patched. pm-ifrtau owns the fix: it adds the held-gate disposition this record needs and now re-records pm-shczn1 under it before the expiry, alongside pm-tejw3p (expiry 2027-03-05, so pm-ifrtau must land first anyway)."
+  "2026-12-17T14:56:40.191Z","harness:claude-code","GitHub opened Dependabot alert #55 for GHSA-p4f5-76q4-ffq7 (CVE-2026-140097, critical, vite >=7.0.0 <7.3.8, development scope) at 2026-12-17T14:24Z against main's pnpm-lock.yaml, after this item's fix was already on PR #1869. The branch's pnpm-workspace override vite '>=7.3.8 <8.0.0' resolves vite 7.3.8 everywhere in the lockfile, so the alert closes when PR #1869 merges. Root cause of the lag: the advisory reached the GitHub Advisory Database after npm audit reported it."
 files[2]{path,scope}:
   pnpm-lock.yaml,project
   pnpm-workspace.yaml,project

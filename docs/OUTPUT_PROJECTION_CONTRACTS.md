@@ -367,9 +367,12 @@ to `--after`, and an output cursor a budget left
 request and budget. The two resume at different rows. A producer cursor kept
 after an output limit cut was rebased onto the first row the limit withheld;
 a budget output cursor resumes at the first row of its own collection the
-page did not deliver. Where a budget cut a collection beside `items` that no
-continuation replays, the page keeps no cursor of either kind and names its
-budget retry. Neither recovers a row withheld from another collection,
+page did not deliver. Where a budget cut a collection that nothing on the page
+resumes, the page keeps no cursor of either kind and names its budget retry:
+a collection beside `items` that no continuation replays (one under a plain
+object such as `details.extras` included), or `items` itself where a row it
+keeps lost nested rows. A producer `next_cursor` and an `items` entry in
+`continuations` are alternative routes for `items`: follow one. Neither recovers a row withheld from another collection,
 which the page's `applied_bound.recovery` or budget retry still names. Where the output limit
 step cannot keep a producer cursor (rows without their own `id`, such as full `search` hits, a
 cut to a collection beside `items`, a page from an extension, a replacing

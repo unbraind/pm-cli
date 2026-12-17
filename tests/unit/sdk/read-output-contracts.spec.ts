@@ -1733,7 +1733,8 @@ describe("read output contracts", () => {
     const page = () => ({
       items: [
         { id: "A", title: "A", ...fields("a", 3) },
-        { id: "B", title: "B", rows: Array.from({ length: 8 }, (_, index) => String(index).repeat(220)) },
+        // B's own fields keep it off the first page, whose `items` continuation then starts at B.
+        { id: "B", title: "B", ...fields("b", 2), rows: Array.from({ length: 8 }, (_, index) => String(index).repeat(220)) },
         { id: "C", title: "C", ...fields("c", 7) },
       ],
       count: 3,
@@ -1741,6 +1742,7 @@ describe("read output contracts", () => {
     });
     const first = applyReadOutputDimensions("search", { outputBudget: 550 }, page());
     if (isReadOutputBudgetExceeded(first)) throw new Error("Expected compacted rows.");
+    expect(first.output_budget_truncation?.continuations.map((continuation) => continuation.path)).toEqual(["items"]);
     const cursor = first.output_budget_truncation!.continuations[0]!.cursor;
     // The slice moved B to index 0, so `items.1.rows` no longer names it: no census can see B's withheld rows.
     const sliced = applyReadOutputDimensions("search", { outputBudget: 550, outputCursor: cursor }, page());
@@ -1757,19 +1759,21 @@ describe("read output contracts", () => {
   it("keeps no producer cursor on a page whose nested rows an output cursor sliced (Codex review round 14 of PR #1869)", () => {
     const big = Object.fromEntries(Array.from({ length: 8 }, (_, index) => [`f${index}`, "x".repeat(220)]));
     const page = () => ({
-      items: [{ id: "a", title: "a" }, { id: "b", title: "b", rows: ["1", "2", "3", big] }, { id: "c", title: "c", ...big }],
+      // The first page keeps every item and cuts only b's rows, so its one continuation is b's.
+      items: [{ id: "a", title: "a" }, { id: "b", title: "b", rows: ["1", "2", "3", big] }, { id: "c", title: "c" }],
       has_more: true,
       next_cursor: encodeQueryCursor("scope", "c", 2),
       row_contract: { command: "list", row_keys: ["items", "items.1.rows"] },
     });
     const first = applyReadOutputDimensions("list", { outputBudget: 440 }, page());
     if (isReadOutputBudgetExceeded(first)) throw new Error("Expected compacted rows.");
+    expect(first.items.map((item) => (item as { id: string }).id)).toEqual(["a", "b", "c"]);
     expect(first.output_budget_truncation?.continuations.map((continuation) => continuation.path)).toEqual(["items.1.rows"]);
     const cursor = first.output_budget_truncation!.continuations[0]!.cursor;
     const replay = applyReadOutputDimensions("list", { outputBudget: 440, outputCursor: cursor }, page());
     if (isReadOutputBudgetExceeded(replay)) throw new Error("Expected compacted rows.");
     expect(replay.items.map((item) => (item as { id: string }).id)).toEqual(["a"]);
-    // A producer cursor after `a` would deliver `b` with row 1, which the first page already did.
+    // A producer cursor after `a` would deliver `b` with rows 1-3, which the first page already did.
     expect(replay.next_cursor).toBeNull();
     expect(replay.continuation_kind).toBe("none");
     const retry = replay.output_budget_truncation?.recovery.sdk;
@@ -1777,7 +1781,7 @@ describe("read output contracts", () => {
     const replaced = applyReadOutputDimensions("list", { outputCursor: cursor, ...retry }, page());
     if (isReadOutputBudgetExceeded(replaced)) throw new Error("Expected the retried page.");
     expect(replaced.items.map((item) => (item as { id: string }).id)).toEqual(["a", "b", "c"]);
-    expect((replaced.items[1] as { rows: unknown[] }).rows).toEqual(["2", "3", big]);
+    expect((replaced.items[1] as { rows: unknown[] }).rows).toEqual([big]);
   });
 
   it("names the reissue rather than failing where a row's identity getter throws (Codex review round 15 of PR #1869)", () => {
@@ -1853,6 +1857,92 @@ describe("read output contracts", () => {
     expect(replay.extras.map((row) => row.id)).toEqual(["e1", "e2", "e3", "e4"]);
     expect(replay.next_cursor).toBeNull();
     expect(replay.continuation_kind).toBe("none");
+  });
+
+  it("keeps no producer cursor beside a collection under a plain object a cut withheld rows from (Greptile review of PR #1869)", () => {
+    const page = () => ({
+      items: [{ id: "A", title: "A" }, { id: "B", title: "B" }, { id: "C", title: "C" }],
+      details: {
+        extras: ["X", "Y"].map((id) => ({ id, ...Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`g${index}`, id.toLowerCase().repeat(200)])) })),
+      },
+      has_more: true,
+      next_cursor: encodeQueryCursor("scope", "C", 2),
+      row_contract: { command: "list", row_keys: ["items", "details.extras"], continuation_row_keys: ["items"] },
+    });
+    for (const options of [{ outputBudget: 1100 }, { outputLimit: 2, outputBudget: 1100 }]) {
+      const cut = applyReadOutputDimensions("list", options, page());
+      if (isReadOutputBudgetExceeded(cut)) throw new Error("Expected compacted rows.");
+      // `details` is not a row of another collection, so `details.extras` is a collection of the page.
+      expect(cut.output_budget_truncation?.compacted_row_paths, JSON.stringify(options)).toContain("details.extras");
+      expect(cut.next_cursor).toBeNull();
+      expect(cut.output_budget_truncation?.continuations).toEqual([]);
+      const retry = cut.output_budget_truncation?.recovery.sdk;
+      if (typeof retry !== "object") throw new Error("Expected the budget retry.");
+      const restored = applyReadOutputDimensions("list", { ...options, ...retry }, page());
+      if (isReadOutputBudgetExceeded(restored)) throw new Error("Expected the retried page.");
+      expect((restored.details as { extras: { id: string }[] }).extras.map((row) => row.id)).toEqual(["X", "Y"]);
+    }
+  });
+
+  it("names the budget retry where a nested continuation is the only cursor beside withheld items (Codex review round 18 of PR #1869)", () => {
+    const letters = [..."ABCDEFGHIJK"];
+    const page = () => ({
+      items: letters.map((id, index) =>
+        index === 0 ? { id, title: id, rows: Array.from({ length: 10 }, (_, row) => String(row).repeat(220)) } : { id, title: id },
+      ),
+      has_more: true,
+      next_cursor: encodeQueryCursor("scope", "K", 10),
+      row_contract: { command: "list", row_keys: ["items", "items.0.rows"] },
+    });
+    const cut = applyReadOutputDimensions("list", { outputBudget: 600 }, page());
+    if (isReadOutputBudgetExceeded(cut)) throw new Error("Expected compacted rows.");
+    // A kept A lost nested rows, so neither an items continuation nor a producer cursor resumes B-K,
+    // and a replay of A's rows re-cuts items from their first row: only the retry restores them.
+    expect(cut.items.map((item) => (item as { id: string }).id)).toEqual(["A"]);
+    expect(cut.next_cursor).toBeNull();
+    expect(cut.continuation_kind).toBe("none");
+    expect(cut.output_budget_truncation?.continuations).toEqual([]);
+    const retry = cut.output_budget_truncation?.recovery.sdk;
+    if (typeof retry !== "object") throw new Error("Expected a budget retry.");
+    const retried = applyReadOutputDimensions("list", retry, page());
+    if (isReadOutputBudgetExceeded(retried)) throw new Error("Expected the retried page.");
+    expect(retried.items).toEqual(page().items);
+    expect(retried).not.toHaveProperty("output_budget_truncation");
+  });
+
+  it("names the reissue for a selected companion whose receipt an include selection dropped (Codex review round 18 of PR #1869)", () => {
+    const rows = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => ({ id: `${prefix}${index}`, t: "x".repeat(220) }));
+    const budgeted = applyReadOutputDimensions("list", { outputBudget: 700 }, {
+      items: rows("i", 6),
+      extras: rows("e", 6),
+      has_more: true,
+      next_cursor: encodeQueryCursor("s", "i5", 5),
+      row_contract: { command: "list", row_keys: ["items", "extras"] },
+    });
+    if (isReadOutputBudgetExceeded(budgeted)) throw new Error("Expected compacted rows.");
+    const selected = applyReadOutputDimensions("list", { outputLimit: 1, outputInclude: "items,extras" }, budgeted);
+    if (isReadOutputBudgetExceeded(selected)) throw new Error("Expected the re-cut page.");
+    expect(selected).not.toHaveProperty("output_budget_truncation");
+    expect(selected.next_cursor).toBeNull();
+    expect(selected.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 4 } } });
+    // A selection that leaves the companion out delivers none of its rows: the producer cursor stays.
+    const itemsOnly = applyReadOutputDimensions("list", { outputLimit: 1, outputInclude: "items" }, budgeted);
+    if (isReadOutputBudgetExceeded(itemsOnly)) throw new Error("Expected the re-cut page.");
+    expect(itemsOnly).not.toHaveProperty("extras");
+    expect(itemsOnly.continuation_kind).toBe("producer_cursor");
+    expect(decodeQueryCursorEnvelope(itemsOnly.next_cursor as string).after_id).toBe("i0");
+  });
+
+  it("reads an inherited receipt's paths without calling a method the payload owns (Codex review round 18 of PR #1869)", () => {
+    const cut = applyReadOutputDimensions("list", { outputLimit: 1 }, {
+      items: [{ id: "a" }, { id: "b" }],
+      has_more: true,
+      next_cursor: encodeQueryCursor("s", "b", 1),
+      output_budget_truncation: { compacted_row_paths: Object.assign(["items"], { some: 0 }) },
+    });
+    if (isReadOutputBudgetExceeded(cut)) throw new Error("Expected the cut page.");
+    expect(cut.items).toEqual([{ id: "a" }]);
+    expect(decodeQueryCursorEnvelope(cut.next_cursor as string).after_id).toBe("a");
   });
 
   it("names the reissue when a re-cut retires the only route to a companion an earlier budget shortened (Codex review round 17 of PR #1869)", () => {

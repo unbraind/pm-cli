@@ -227,14 +227,22 @@ A loop therefore, on each page:
 collections lists a continuation for each one a cursor can replay in
 `output_budget_truncation.continuations`, so a consumer of more than one
 collection follows each collection's chain from the page that first named
-it. A page an output cursor served cuts its other collections again from
+it. Where `next_cursor` is a producer cursor, it is the page's `items` route,
+and an `items` entry in `continuations` is an alternative to it, never an
+addition: follow one of the two for `items`, and the entries for the other
+collections. A page an output cursor served cuts its other collections again from
 their first rows, so a continuation it offers for one of them restarts that
 collection ([pm-292pu3](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-292pu3.toon); tracker record excluded from npm). Take only the sliced
 collection's rows from such a page, and from a retry that replaces it: its
 other collections there repeat rows their own chains deliver. Where a budget cut a
-collection beside `items` that no continuation replays, the page names the
-budget retry of step 4 and no cursor at all, since any cursor continues one
-collection and would leave those rows behind.
+collection that nothing on the page resumes, the page names the budget retry
+of step 4 and no cursor at all, since any cursor continues one collection and
+would leave those rows behind. That is a collection beside `items` that no
+continuation replays, a collection under a plain object such as
+`details.extras` included, or `items` itself where a row it keeps lost nested
+rows: neither an `items` continuation nor a rebased producer cursor resumes
+it then, and a replay of the nested rows cuts `items` again from their first
+row.
 
 `continuation_kind` names the cursor a page carries even where a lean
 rendering drops an empty `continuations` array. A cursor is rebased only on a page the native handler produced,
@@ -283,9 +291,12 @@ already carries a budget continuation retires that continuation, whose offsets
 count the rows the earlier pass delivered; the page continues with the cursor
 this cut rebased (`continuation_kind: "producer_cursor"`) or with the reissue,
 and a further cut rewrites that guidance again. Where the earlier receipt
-names a collection beside `items` that its budget shortened, the cut keeps no
-producer cursor: that cursor continues `items` alone, and retiring the
-collection's continuation leaves the reissue as the only route to its rows.
+names a collection beside `items` that its budget shortened and the page still
+delivers, the cut keeps no producer cursor: that cursor continues `items`
+alone, and retiring the collection's continuation leaves the reissue as the
+only route to its rows. The receipt is read before an include selection
+applies, so a selection that drops the receipt but keeps the collection still
+withholds the cursor.
 Two checks decide this
 separately. A page whose `continuation_kind` names a cursor has one to retire
 even when a lean rendering dropped the `continuations` array, and its

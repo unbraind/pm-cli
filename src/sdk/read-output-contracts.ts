@@ -2621,6 +2621,8 @@ function attachReadOutputTruncationDisclosure(
     buildBudgetContinuations(projected, resolved.command, collectionsBeforeBudget, cutPaths, continuationState),
     cutPaths,
     continuationCursor,
+    continuationState.outputLimitReissue !== undefined,
+    [...collectionsBeforeBudget.keys(), ...continuationState.declaredPaths],
   );
   const continuationCursorRebased = settledCursor === "rebased";
   const primary = continuations[0];
@@ -2680,17 +2682,26 @@ function attachReadOutputTruncationDisclosure(
 
 /**
  * The continuations and producer cursor a budget page keeps. A cursor
- * continues one collection: where a cut withheld rows of a top-level
- * collection beside `items` that no offered continuation replays, only the
- * budget retry restores them, so the page keeps no cursor of either kind
- * (CodeRabbit review of PR #1869).
+ * continues one collection: where a cut withheld rows of a collection that
+ * nothing resumes, only the budget retry restores them, so the page keeps no
+ * cursor of either kind (CodeRabbit review of PR #1869). `items` is resumed by
+ * its own continuation, by a rebased producer cursor, or by the output limit's
+ * reissue, which a loop takes first; a nested continuation never resumes it
+ * (Codex review round 18). Rows nested inside a row of another collection are
+ * values of that row, not a collection of the page: a collection under a plain
+ * object (`details.extras`) is one (Greptile review of PR #1869).
  */
 function settleBudgetContinuations(
   offered: PmReadOutputContinuation[],
   cutPaths: readonly string[],
   continuationCursor: ProducerCursorRebase,
+  limitReissued: boolean,
+  collectionPaths: readonly string[],
 ): { continuations: PmReadOutputContinuation[]; settledCursor: ProducerCursorRebase } {
-  const stranded = cutPaths.some((path) => !path.includes(".") && path !== "items" && !offered.some((entry) => entry.path === path));
+  const resumed = (path: string): boolean =>
+    offered.some((entry) => entry.path === path) || (path === "items" && (continuationCursor === "rebased" || limitReissued));
+  const insideRow = (path: string): boolean => collectionPaths.some((owner) => path.startsWith(`${owner}.`));
+  const stranded = cutPaths.some((path) => !insideRow(path) && !resumed(path));
   return stranded ? { continuations: [], settledCursor: "impossible" } : { continuations: offered, settledCursor: continuationCursor };
 }
 
@@ -2986,15 +2997,14 @@ function readOutputDeclaredRowCollections(
 }
 
 /**
- * Whether an earlier budget pass's receipt names a collection beside `items`
- * that it shortened. This cut retires that collection's continuation, and a
- * producer cursor continues `items` alone, so only the reissue still restores
- * those rows (Codex review round 17 of PR #1869).
+ * Whether the page still delivers a collection beside `items` that an earlier
+ * budget pass shortened. This cut retires that collection's continuation, and
+ * a producer cursor continues `items` alone, so only the reissue still
+ * restores those rows (Codex review rounds 17 and 18 of PR #1869). A
+ * collection an include selection dropped is not delivered at all.
  */
-function inheritedCompanionCut(projected: Record<string, unknown>): boolean {
-  const truncation = projected.output_budget_truncation;
-  const paths: unknown[] = isRecord(truncation) && Array.isArray(truncation.compacted_row_paths) ? truncation.compacted_row_paths : [];
-  return paths.some((path) => typeof path === "string" && path !== "items" && !path.startsWith("items."));
+function inheritedCompanionCut(projected: Record<string, unknown>, state: ReadOutputContinuationState): boolean {
+  return state.inheritedCompanionPaths.some((path) => Object.hasOwn(projected, path.split(".", 1)[0]!));
 }
 
 /**
@@ -3078,7 +3088,7 @@ function settleOutputLimitedProducerCursor(
     state.cursorContinuesExistingPage &&
     state.nativeHandler &&
     readOutputCutPaths(projected, state.rowsBefore).every((path) => path === "items") &&
-    !inheritedCompanionCut(projected) &&
+    !inheritedCompanionCut(projected, state) &&
     rebaseCompactedProducerCursor(projected, state, true) === "rebased"
   ) {
     invalidateInheritedOutputContinuation(projected, "producer_cursor");
@@ -3140,6 +3150,12 @@ interface ReadOutputContinuationState {
   continuedPath: string | undefined;
   /** Every collection path the row contract declared before any ceiling, resolved or not. */
   declaredPaths: readonly string[];
+  /**
+   * Collections beside `items` that an earlier budget pass shortened, read
+   * from the receipt the incoming page carried before any projection could
+   * drop it (Codex review round 18 of PR #1869).
+   */
+  inheritedCompanionPaths: readonly string[];
   /**
    * The reissue this read's own output limit named, with the page before and
    * after its cut: a budget retry carries it, sized for the rows it restores.
@@ -3216,7 +3232,25 @@ function captureReadOutputContinuationState(
     nativeHandler: readOutputPageIsNative(command, options),
     continuedPath: cursor?.path,
     declaredPaths: [...new Set([...readOutputRowPaths(projected), ...readOutputContinuationRowPaths(projected)])],
+    inheritedCompanionPaths: inheritedCompanionPaths(source),
   };
+}
+
+/**
+ * The collections beside `items` an incoming budget receipt names as
+ * shortened. Indexed reads into a host-owned array: the receipt is payload,
+ * and its array may carry its own `some` (Codex review round 18 of PR #1869).
+ */
+function inheritedCompanionPaths(source: Record<string, unknown>): string[] {
+  const truncation = source.output_budget_truncation;
+  const listed: unknown = isRecord(truncation) ? truncation.compacted_row_paths : undefined;
+  const paths: string[] = [];
+  if (!Array.isArray(listed)) return paths;
+  for (let index = 0; index < listed.length; index += 1) {
+    const path: unknown = listed[index];
+    if (typeof path === "string" && path !== "items" && !path.startsWith("items.")) paths.push(path);
+  }
+  return paths;
 }
 
 /**
