@@ -364,8 +364,9 @@ with `truncated` and `applied_bound` naming that limit. A cursor on such a page
 continues with the first row the limit withheld, so on every page a loop
 continues with `next_cursor` while `has_more` is true. Where no cursor can
 continue there (rows without their own `id`, such as full `search` hits, a
-cut to a collection beside `items`, a page from an extension or a replacing
-handler, `context`'s two focus collections, or
+cut to a collection beside `items`, a page from an extension, a replacing
+handler or an `output_format` service that replaced its rows, `context`'s two
+focus collections, or
 the producer's last page, whose position the incoming `after` could only
 guess), the page carries none (`search` and
 `context` omit `next_cursor`, while `list --json` reports it as null) and

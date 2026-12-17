@@ -5,7 +5,7 @@ import { setActiveExtensionRegistrations } from "../../../../src/core/extensions
 import { normalizeExtensionReadOutput } from "../../../../src/core/extensions/read-output-contract.js";
 import { attachExtensionReadOutputRows, resolveExtensionReadOutput } from "../../../../src/sdk/read-output/extension.js";
 import { attachReadOutputContracts } from "../../../../src/sdk/context-intent-contracts.js";
-import { encodeQueryCursor } from "../../../../src/sdk/pagination.js";
+import { decodeQueryCursorEnvelope, encodeQueryCursor } from "../../../../src/sdk/pagination.js";
 import type { PmReadOutputReceipt, PmReadOutputBudgetExceeded, PmReadOutputTruncationDisclosure } from "../../../../src/sdk/read-output-contracts.js";
 import type { ReadRowContract } from "../../../../src/sdk/output-projection.js";
 import { decodeReadOutputContinuationCursor, resolveReadOutputSurface, validateReadOutputOptions } from "../../../../src/sdk/read-output-contracts.js";
@@ -50,15 +50,17 @@ describe("extension producer cursors under an output limit (pm-xrd38g)", () => {
       api.registerCommand({ name: "board lanes", read_output: { row_keys: ["items"] }, run: () => ({}) });
     } }]);
     setActiveExtensionRegistrations(activation.registrations);
-    const producerCursor = encodeQueryCursor("lanes", "lane-9", 9);
-    const page = () => ({ items: [{ id: "card-a" }, { id: "card-b" }, { id: "card-c" }], has_more: true, next_cursor: producerCursor });
-    const delivered = attachReadOutputContracts("board lanes", { outputLimit: 1 }, page()) as Record<string, unknown>;
-    expect(delivered).not.toHaveProperty("next_cursor");
-    expect(delivered.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 3 } } });
-    // A native list page whose cursor names its last row rebases onto its first withheld row.
-    const native = attachReadOutputContracts("list", { outputLimit: 1 }, { ...page(), next_cursor: encodeQueryCursor("lanes", "card-c", 9) }) as Record<string, unknown>;
-    expect(typeof native.next_cursor).toBe("string");
-    expect(native.next_cursor).not.toBe(encodeQueryCursor("lanes", "card-c", 9));
+    const page = (next_cursor: string) => ({ items: [{ id: "card-a" }, { id: "card-b" }, { id: "card-c" }], has_more: true, next_cursor });
+    // Both a cursor naming another row and one naming the page's last row are refused: the refusal is the
+    // extension's, not the identity check's.
+    for (const producerCursor of [encodeQueryCursor("lanes", "lane-9", 9), encodeQueryCursor("lanes", "card-c", 9)]) {
+      const delivered = attachReadOutputContracts("board lanes", { outputLimit: 1 }, page(producerCursor)) as Record<string, unknown>;
+      expect(delivered).not.toHaveProperty("next_cursor");
+      expect(delivered.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 3 } } });
+    }
+    // The same page and matching cursor on a native list rebases onto its first withheld row.
+    const native = attachReadOutputContracts("list", { outputLimit: 1 }, page(encodeQueryCursor("lanes", "card-c", 9))) as Record<string, unknown>;
+    expect(decodeQueryCursorEnvelope(native.next_cursor as string)).toMatchObject({ after_id: "card-a", after_index: 7 });
   });
 });
 

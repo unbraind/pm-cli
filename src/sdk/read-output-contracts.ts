@@ -13,6 +13,7 @@ import { resolvePmHistoryOperation } from "./cli-contracts/command-aliases.js";
 import { isNativeExtensionOutputCommand } from "../core/extensions/read-output-contract.js";
 import { resolveFilesActionRoute } from "./runtime/files-route.js";
 import { isActiveImportExportCommand, nativeHandlerRuns, resolveExtensionCommandOwner, resolveExtensionOutputCommand } from "./read-output/extension.js";
+import { READ_OUTPUT_PAGE_REPLACED_BY_SERVICE } from "./read-output/provenance.js";
 import {
   BEHAVIOR_PRESERVING_MIGRATION_HINTS,
   LEGACY_FLAGS_BY_COMMAND,
@@ -427,10 +428,21 @@ type OutputBudgetOption<Options> =
   | ("output_budget" extends keyof Options ? Options["output_budget"] : never)
   | ReadOutputSessionOption<Options>;
 
-/** Whether options may carry a budget, whose compaction may also withhold a producer cursor (pm-xrd38g). */
-type MayCarryOutputBudget<Options> = [OutputBudgetOption<Options>] extends [never]
+/** Whether every budget the options can carry is `"unbounded"`; none given means the default budget binds. */
+type OutputBudgetAlwaysUnbounded<Options> = [OutputBudgetOption<Options>] extends [never]
   ? false
-  : [OutputBudgetOption<Options>] extends [undefined]
+  : [OutputBudgetOption<Options>] extends ["unbounded"]
+    ? true
+    : false;
+
+/**
+ * Whether a page may lose or replace its producer cursor: an output limit may
+ * cut it, and any budget but `"unbounded"` (the default included) may compact
+ * it (pm-xrd38g).
+ */
+type MayWithholdCursor<Options> = MayCarryOutputLimit<Options> extends true
+  ? true
+  : OutputBudgetAlwaysUnbounded<Options> extends true
     ? false
     : true;
 
@@ -476,18 +488,18 @@ export type ReadOutputResultForSession<Result, Options> = Options extends unknow
   : never;
 
 /**
- * Admit a withheld cursor on a page an output limit may cut: `list` reports it
- * as `null` and other commands omit it (pm-xrd38g). Typed client reads declare
- * their commands' own spelling already; this covers a caller's own result type.
+ * Admit a withheld or replaced cursor on a page an output limit may cut or a
+ * budget may compact: `list` reports a withheld cursor as `null` and other
+ * commands omit it, and a budget may substitute its own output cursor
+ * (pm-xrd38g). Typed client reads declare their commands' own spelling
+ * already; this covers a caller's own result type.
  */
-type OutputLimitedCursor<Result, Options> = true extends
-  | MayCarryOutputLimit<Options>
-  | MayCarryOutputBudget<Options>
+type OutputLimitedCursor<Result, Options> = MayWithholdCursor<Options> extends true
   ? Result extends unknown
     ? "next_cursor" extends keyof Result
       ? {
           [Key in keyof Result as Key extends "next_cursor" ? never : Key]: Result[Key];
-        } & { next_cursor?: Result["next_cursor"] | null }
+        } & { next_cursor?: Result["next_cursor"] | string | null }
       : Result
     : never
   : Result;
@@ -2730,19 +2742,28 @@ function readOutputDeclaredRowCollections(
 /**
  * Retire an output-cursor continuation an earlier budget pass attached: its
  * offsets count the rows that pass delivered, which this cut has reduced, so
- * replaying it would skip them. The budget recovery keeps the earlier budget
- * and defers to the reissue `applied_bound.recovery` names.
+ * replaying it would skip them. The page continues with the producer cursor
+ * this cut rebased, or with the reissue `applied_bound.recovery` names; the
+ * budget recovery keeps the earlier budget. A lean rendering that dropped the
+ * empty `continuations` array carries none to retire.
  */
-function invalidateInheritedOutputContinuation(projected: Record<string, unknown>): void {
-  const truncation = projected.output_budget_truncation as PmReadOutputTruncationDisclosure | undefined;
-  if (truncation === undefined || truncation.continuations.length === 0) return;
-  const tokens = truncation.budget_tokens;
-  projected.continuation_kind = "none";
+function invalidateInheritedOutputContinuation(
+  projected: Record<string, unknown>,
+  continuation: "producer_cursor" | "none",
+): void {
+  const truncation = projected.output_budget_truncation as Partial<PmReadOutputTruncationDisclosure> | undefined;
+  if (!Array.isArray(truncation?.continuations) || truncation.continuations.length === 0) return;
+  const tokens = truncation.budget_tokens as number;
+  const next =
+    continuation === "producer_cursor"
+      ? "continue with next_cursor"
+      : "reissue with applied_bound.recovery";
+  projected.continuation_kind = continuation;
   projected.output_budget_truncation = {
     ...truncation,
     continuation_available: false,
     continuations: [],
-    restore_with: `Reissue with applied_bound.recovery and --output-budget ${String(tokens)}: a later output limit cut rows this continuation would have replayed.`,
+    restore_with: `A later output limit cut rows this continuation would have replayed: ${next}, with --output-budget ${String(tokens)}.`,
     recovery: {
       cli: `--output-budget ${String(tokens)}`,
       sdk: { outputBudget: tokens },
@@ -2782,7 +2803,6 @@ function settleOutputLimitedProducerCursor(
   // On a last page they would be a guess from the incoming cursor: the producer
   // starts after its row, or at its index once that row is deleted. The reissue
   // repeats that cursor and lets the producer place it, so it stays exact.
-  invalidateInheritedOutputContinuation(projected);
   // This pass cut a declared collection, so a cursor that is not rebased
   // would skip the rows it withheld. Only a native page whose single cut
   // collection is the `items` its cursor pages can be rebased: a cut to any
@@ -2793,10 +2813,12 @@ function settleOutputLimitedProducerCursor(
       readOutputCutPaths(projected, state.rowsBefore).every((path) => path === "items") &&
       rebaseCompactedProducerCursor(projected, state, true) === "rebased"
     ) {
+      invalidateInheritedOutputContinuation(projected, "producer_cursor");
       return;
     }
     withholdProducerCursor(projected, command);
   }
+  invalidateInheritedOutputContinuation(projected, "none");
   // The bound's own census of the uncut page: no collection exceeds this limit.
   const reissueLimit = Math.max(
     ...readOutputRowCollections(beforeBound).map((collection) =>
@@ -2838,7 +2860,7 @@ interface ReadOutputContinuationState {
   command: PmReadOutputSurface;
   /** Rows in every declared collection before row ceilings, by path. */
   rowsBefore: ReadonlyMap<string, number>;
-  /** Whether the native handler produced the page, so its cursor pages `items`. */
+  /** Whether the native handler produced the page and no service replaced it, so its cursor pages these `items`. */
   nativeHandler: boolean;
 }
 
@@ -2905,7 +2927,10 @@ function captureReadOutputContinuationState(
         rowCount(collection.value),
       ]),
     ),
-    nativeHandler: !command.startsWith("extension:") && nativeHandlerRuns(command, options),
+    nativeHandler:
+      !command.startsWith("extension:") &&
+      nativeHandlerRuns(command, options) &&
+      Reflect.get(options, READ_OUTPUT_PAGE_REPLACED_BY_SERVICE) !== true,
   };
 }
 

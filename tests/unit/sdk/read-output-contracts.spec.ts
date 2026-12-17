@@ -31,6 +31,7 @@ import {
   parseReadOutputSession,
 } from "../../../src/sdk/read-output-session.js";
 import {
+  decodeQueryCursorEnvelope,
   decodeQueryCursorState,
   encodeQueryCursor,
 } from "../../../src/sdk/pagination.js";
@@ -1278,6 +1279,46 @@ describe("read output contracts", () => {
       recovery: { cli: "--output-budget 620", sdk: { outputBudget: 620 }, mcp: { outputBudget: 620 } },
     });
     expect(recut.applied_bound).toMatchObject({ kind: "output_limit", restore_with: "recovery" });
+    expect((recut.output_budget_truncation as { restore_with: string }).restore_with).toContain("applied_bound.recovery");
+    // A re-cut that rebases the producer cursor continues with it: the retired continuation names that
+    // cursor, not a reissue the rebase made unnecessary (Codex review round 5).
+    const keyedBudgeted = applyReadOutputDimensions(
+      "search",
+      { outputBudget: 650 },
+      {
+        items: Array.from({ length: 8 }, (_, index) => ({ id: `row-${index}`, title: `${index}${"x".repeat(600)}` })),
+        has_more: true,
+        next_cursor: encodeQueryCursor("scope", "row-7", 7),
+        row_contract: { command: "search", row_keys: ["items"] },
+      },
+    ) as Record<string, unknown>;
+    expect(keyedBudgeted.continuation_kind).toBe("producer_cursor");
+    expect((keyedBudgeted.output_budget_truncation as { continuations: unknown[] }).continuations.length).toBeGreaterThan(0);
+    const keyedRecut = applyReadOutputDimensions("search", { outputLimit: 1 }, keyedBudgeted) as Record<string, unknown>;
+    expect(decodeQueryCursorEnvelope(keyedRecut.next_cursor as string)).toMatchObject({ after_id: "row-0", after_index: 0 });
+    expect(keyedRecut.continuation_kind).toBe("producer_cursor");
+    expect(keyedRecut.applied_bound).toMatchObject({ kind: "output_limit" });
+    expect(keyedRecut.applied_bound).not.toHaveProperty("recovery");
+    expect(keyedRecut.output_budget_truncation).toMatchObject({ continuation_available: false, continuations: [] });
+    expect((keyedRecut.output_budget_truncation as { restore_with: string }).restore_with).toContain("continue with next_cursor");
+    expect((keyedRecut.output_budget_truncation as { restore_with: string }).restore_with).not.toContain("applied_bound.recovery");
+    // A lean rendering drops an empty continuations array; a re-cut of that parsed page carries none to retire.
+    const { continuations: _dropped, ...sparseTruncation } = budgeted.output_budget_truncation as Record<string, unknown>;
+    const leanBudgeted = { ...budgeted, output_budget_truncation: sparseTruncation, continuation_kind: "none" };
+    const leanRecut = applyReadOutputDimensions("search", { outputLimit: 1 }, leanBudgeted) as Record<string, unknown>;
+    expect(leanRecut.items).toHaveLength(1);
+    expect(leanRecut.output_budget_truncation).toEqual(sparseTruncation);
+    expect(leanRecut.continuation_kind).toBe("none");
+    // Malformed inherited metadata on a caller's own record is not a continuation to retire either.
+    for (const output_budget_truncation of [null, "truncated", { continuations: "none" }]) {
+      const malformed = applyReadOutputDimensions(
+        "search",
+        { outputLimit: 1, outputBudget: "unbounded" },
+        { items: [{ id: "a" }, { id: "b" }], output_budget_truncation, row_contract: { command: "search", row_keys: ["items"] } },
+      ) as Record<string, unknown>;
+      expect(malformed.items, JSON.stringify(output_budget_truncation)).toEqual([{ id: "a" }]);
+      expect(malformed.output_budget_truncation).toEqual(output_budget_truncation);
+    }
     // A result projected again keeps the receipt it carries: this pass cut nothing.
     const lastPage = page("list", rows("row", true), { cursor: null });
     expect(lastPage.applied_bound).toMatchObject(recovery);

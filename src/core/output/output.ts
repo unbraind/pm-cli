@@ -26,6 +26,7 @@ import {
 } from "../../sdk/read-output-contracts.js";
 import { readOutputPositionalRowPaths } from "../../sdk/read-output/positional-rows.js";
 import { resolveFinalizedRowPaths } from "../../sdk/read-output/row-command.js";
+import { READ_OUTPUT_PAGE_REPLACED_BY_SERVICE } from "../../sdk/read-output/provenance.js";
 import { resolvePmHistoryOperation } from "../../sdk/cli-contracts/command-aliases.js";
 import { GET_FACET_ROOTS } from "../../sdk/query/get-facet-roots.js";
 import { withDeliveredOutputRenderer } from "../../sdk/read-output-budget.js";
@@ -1010,6 +1011,12 @@ function formatEffectiveOutput(
     });
   }
   const outputResult = service.result;
+  // A structured replacement is the service's page, not the producer's: mark it so
+  // the read layer never rebases the producer's cursor onto its rows.
+  const contractOptions =
+    outputResult === effectiveResult
+      ? resolvedCommandOptions
+      : { ...resolvedCommandOptions, [READ_OUTPUT_PAGE_REPLACED_BY_SERVICE]: true };
   propagateContextUsageServingReceipt(effectiveResult, outputResult);
   const projectedOutputResult = projectLinkedTestReply(command, outputResult, {
     lean: options.lean === true,
@@ -1043,7 +1050,7 @@ function formatEffectiveOutput(
   };
   return deliverContractedRead({
     format,
-    contract: () => attachReadOutputContracts(command, resolvedCommandOptions, lifecycleFields(projectedOutputResult)),
+    contract: () => attachReadOutputContracts(command, contractOptions, lifecycleFields(projectedOutputResult)),
     renderDelivered,
     renderNative,
     useNativeRendering: () => {

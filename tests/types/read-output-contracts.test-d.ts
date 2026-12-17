@@ -209,12 +209,33 @@ declare const uncappedActivity: PmReadOutputResultFor<QueryActivityResult, Recor
 void (uncappedActivity.applied_bound.kind === "output_limit");
 const uncutPage = applyReadOutputDimensions(
   "search",
-  { outputInclude: "title" },
+  { outputInclude: "title", outputBudget: "unbounded" as const },
   { items: [{ title: "one" }], next_cursor: "opaque-producer-cursor" },
 );
 if (!isReadOutputBudgetExceeded(uncutPage)) {
   const kept: string = uncutPage.next_cursor;
   void kept;
+}
+/** No budget given means the default budget binds, and it may withhold the cursor too. */
+const defaultBudgetPage = applyReadOutputDimensions(
+  "search",
+  { outputInclude: "title" },
+  { items: [{ title: "one" }], next_cursor: "opaque-producer-cursor" },
+);
+if (!isReadOutputBudgetExceeded(defaultBudgetPage)) {
+  // @ts-expect-error the default budget may compact the page and withhold its cursor.
+  void defaultBudgetPage.next_cursor.length;
+}
+/** A budget may substitute its own output cursor for a producer's literal one. */
+const literalCursorPage = applyReadOutputDimensions(
+  "search",
+  { outputBudget: 650 },
+  { items: [{ title: "one" }], next_cursor: "opaque" as const },
+);
+if (!isReadOutputBudgetExceeded(literalCursorPage)) {
+  // @ts-expect-error a substituted output cursor is not the producer's literal.
+  const literal: "opaque" | null | undefined = literalCursorPage.next_cursor;
+  void literal;
 }
 void ordinaryClientRead;
 void budgetedClientRead;

@@ -25,6 +25,7 @@ import {
 } from "../../../../src/core/output/query-summary.js";
 import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
 import { attachContextUsageServingReceipt } from "../../../../src/sdk/context-usage.js";
+import { decodeQueryCursorEnvelope, encodeQueryCursor } from "../../../../src/sdk/pagination.js";
 
 describe("core/output/output", () => {
   afterEach(() => {
@@ -1075,6 +1076,31 @@ describe("core/output/output", () => {
       command_options: { outputLimit: "1" },
     });
     expect(JSON.parse(rendered)).toHaveProperty("execution_context");
+  });
+
+  it("withholds a producer cursor from a page an output_format service replaced (Codex review round 5 of PR #1869)", () => {
+    const items = ["A", "B", "C"].map((id) => ({ id, title: id }));
+    const page = { items, count: 3, total: 5, has_more: true, next_cursor: encodeQueryCursor("scope", "C", 2) };
+    const native = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
+    expect(decodeQueryCursorEnvelope(native.next_cursor)).toMatchObject({ after_id: "A", after_index: 0 });
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "reorder-output-service-ext",
+          service: "output_format",
+          run: (context) => {
+            const result = (context.payload as { result: typeof page }).result;
+            return { ...result, items: [result.items[1], result.items[0], result.items[2]] };
+          },
+        },
+      ],
+    });
+    // The service's page still ends in C, but following a cursor after B would skip A.
+    const replaced = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
+    expect(replaced.items).toEqual([{ id: "B", title: "B" }]);
+    expect(replaced.next_cursor).toBeNull();
+    expect(replaced.applied_bound).toMatchObject({ kind: "output_limit", restore_with: "recovery" });
   });
 
   it("uses non-string output service results as the rendered payload and falls back for non-string errors", () => {

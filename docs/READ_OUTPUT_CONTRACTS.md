@@ -178,8 +178,9 @@ only when `items` is the one collection the limit cut, and only through each
 row's own `id`, which must also name the producer cursor's last row. Every
 other cut page names the reissue: rows without their own `id` (a full `search`
 hit, a `--fields` projection that leaves it out, `--fields item.id`), a cut to
-another collection beside `items`, a page from an extension or from a handler
-that replaced a native command, and
+another collection beside `items`, a page from an extension, from a handler
+that replaced a native command or from an `output_format` service that
+replaced the page with structured rows of its own, and
 `context`,
 whose two focus collections share one producer order. The same holds for the producer's
 last page, which has no cursor of its own: a position taken from the incoming
@@ -189,13 +190,19 @@ withholds no rows of its own (it only shortens strings) leaves the cursor as
 the limit settled it; one that withholds rows continues them as described
 under budget compaction. A later output limit applied to a result that
 already carries a budget continuation retires that continuation, whose offsets
-count the rows the earlier pass delivered
+count the rows the earlier pass delivered; the page continues with the cursor
+this cut rebased (`continuation_kind: "producer_cursor"`) or with the reissue.
+A lean rendering that drops the empty `continuations` array leaves nothing to
+retire
 ([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon); tracker record excluded from npm). A typed
 SDK read that passes `outputLimit` (or `output_limit` to the projection helper)
 declares this receipt as `applied_bound` (`PmReadOutputAppliedBound`); a
 producer's own applied bound widens to include it, because a cut replaces it.
-The projection helper's result admits an absent cursor whenever an output
-limit or budget may apply. A first
+The projection helper's result admits an absent cursor, or a string output
+cursor in place of a producer's own literal, whenever an output limit may
+apply or a budget other than `"unbounded"` may bind; with no budget given the
+default budget binds, so only an `"unbounded"` budget the type keeps as a
+literal leaves the producer's cursor type as it was. A first
 `search` or `context` page that holds every row omits `has_more`, so its
 absence ends the loop. `list` reports it in JSON and in `--full` TOON; its
 other TOON projections (the default brief one, `--compact` and `--fields`) may
