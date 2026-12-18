@@ -559,6 +559,8 @@ export type ReadOutputResultForSession<Result, Options> = Options extends unknow
  * withheld cursor, null or omitted (Codex review rounds 12 and 13 of PR
  * #1869). A declared `continuation_kind` or truncation receipt widens to
  * what a budget may write, with or without an output limit (rounds 13-14).
+ * A declared `next_after`, `aggregate`'s producer cursor, admits the `null` a
+ * cut writes over it (round 47).
  */
 type OutputLimitedCursor<Result, Options> = MayWithholdCursor<Options> extends true
   ? Result extends unknown
@@ -569,14 +571,15 @@ type OutputLimitedCursor<Result, Options> = MayWithholdCursor<Options> extends t
     : never
   : Result;
 
-/** The keys a bounded read may rewrite on any page: its cursor and the receipts beside it. */
-type BudgetRewrittenKey = "next_cursor" | "continuation_kind" | "output_budget_truncation";
+/** The keys a bounded read may rewrite on any page: its cursors and the receipts beside them. */
+type BudgetRewrittenKey = "next_cursor" | "next_after" | "continuation_kind" | "output_budget_truncation";
 
 /** Every key but the named cursor, each widened by what a bounded read may write under it. */
 type WithBudgetRewrittenKeys<Result> = {
   [Key in keyof Result as Key extends "next_cursor" ? never : Key]:
     | Result[Key]
     | ("next_cursor" extends Key ? string | null | undefined : never)
+    | ("next_after" extends Key ? null : never)
     | BudgetReceiptRewrite<Result[Key], Key>;
 };
 

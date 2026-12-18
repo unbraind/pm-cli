@@ -176,6 +176,28 @@ if (!isReadOutputBudgetExceeded(cutPage)) {
   const cutBound: PmReadOutputAppliedBound | undefined = cutPage.applied_bound;
   void [withheld, cutBound];
 }
+/** `aggregate`'s producer cursor is `next_after`, which a cut withholds as `null` (Codex review round 47 of PR #1869). */
+const cutAggregate = applyReadOutputDimensions(
+  "aggregate",
+  { outputLimit: 1, outputBudget: "unbounded" as const },
+  { groups: [{ count: 1 }, { count: 1 }], next_after: 'assignee:"b"' },
+);
+if (!isReadOutputBudgetExceeded(cutAggregate)) {
+  const withheldGroupKey: string | null = cutAggregate.next_after;
+  // @ts-expect-error a cut aggregate page may carry a null group cursor.
+  void cutAggregate.next_after.toUpperCase();
+  void withheldGroupKey;
+}
+const uncutAggregate = applyReadOutputDimensions(
+  "aggregate",
+  { outputBudget: "unbounded" as const },
+  { groups: [{ count: 1 }], next_after: 'assignee:"a"' as const },
+);
+if (!isReadOutputBudgetExceeded(uncutAggregate)) {
+  // Without an output limit nothing withholds it, so the producer's literal type stays.
+  const keptGroupKey: 'assignee:"a"' = uncutAggregate.next_after;
+  void keptGroupKey;
+}
 // The helper reads the snake_case spelling too, with the same precedence as the runtime.
 const snakeCutPage = applyReadOutputDimensions(
   "search",
