@@ -107,6 +107,20 @@ async function probeMissingStreams(pmRoot: string, ids: readonly string[], stopA
   return missing;
 }
 
+/**
+ * The first item, in the order the policy visits them, whose missing history
+ * stream `strict_error` would refuse; `undefined` outside strict mode or where
+ * every stream exists. It only reads, so a run that skipped the policy can
+ * tell whether a run that enforces it would refuse.
+ */
+export async function findStrictlyRefusedHistoryStream(
+  params: Omit<HistoryStreamPolicyManyParams, "commandLabel">,
+): Promise<string | undefined> {
+  if (params.settings.history.missing_stream !== "strict_error") return undefined;
+  const [first] = await probeMissingStreams(params.pmRoot, toSortedUniqueItemIds(params.itemIds), true);
+  return first;
+}
+
 /** Implements enforce history stream policy for item for the public runtime surface of this module. */
 export async function enforceHistoryStreamPolicyForItem(
   params: HistoryStreamPolicyParams,

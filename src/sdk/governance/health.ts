@@ -37,7 +37,7 @@ import {
   KNOWN_EXTENSION_CAPABILITIES,
   type LoadedExtension,
 } from "../../core/extensions/loader.js";
-import { enforceHistoryStreamPolicyForItems } from "../../core/history/history-stream-policy.js";
+import { enforceHistoryStreamPolicyForItems, findStrictlyRefusedHistoryStream } from "../../core/history/history-stream-policy.js";
 import { scanHistoryDrift } from "../../core/history/drift-scan.js";
 import { scanLockHealth } from "../../core/lock/lock-gc.js";
 import {
@@ -2939,18 +2939,45 @@ function attachHealthRemediationMaps(params: {
   }
 }
 
+/**
+ * Whether the complete scan a truncated provenance sample would name refuses.
+ * A run that skipped the drift check skipped the missing-stream policy too, and
+ * the complete scan enforces it, so this asks whether `strict_error` refuses a
+ * live item's missing stream. A run that enforced the policy already passed it.
+ */
+async function resolveCompleteScanRefused(params: {
+  pmRoot: string;
+  settings: PmSettings;
+  items: ReadonlyArray<{ id: string }>;
+  skipDrift: boolean;
+  sampleComplete: boolean;
+}): Promise<boolean> {
+  if (!params.skipDrift || params.sampleComplete) return false;
+  const refused = await findStrictlyRefusedHistoryStream({
+    pmRoot: params.pmRoot,
+    settings: params.settings,
+    itemIds: params.items.map((item) => item.id),
+  });
+  return refused !== undefined;
+}
+
 /** The storage remedies this diagnosis scopes to the tracker it read, in place of the registry's defaults. */
 function buildHealthStorageRemediation(params: {
   inProgressRemediation: Record<string, string>;
   commandScopeArgs: readonly string[];
   normalizable: boolean;
+  completeScanRefused: boolean;
 }): Record<string, string | null> {
   const { commandScopeArgs } = params;
   return {
     ...params.inProgressRemediation,
     // The complete scan and the provenance repair act on the tracker this
-    // diagnosis read, even when the caller selected it explicitly.
-    provenance_scan_truncated: renderPmCommand(["health", "--full", "--json", ...commandScopeArgs]),
+    // diagnosis read, even when the caller selected it explicitly. The scan is
+    // not offered where the missing-stream policy it enforces would refuse it
+    // (Codex review round 44 of PR #1869).
+    provenance_scan_truncated: params.completeScanRefused
+      ? null
+      : renderPmCommand(["health", "--full", "--json", ...commandScopeArgs]),
     // The disposition applies only a plan its own preview fingerprinted, so
     // the remedy is that preview, on the tracker this diagnosis read (Codex
     // review round 31 of PR #1869).
@@ -3143,6 +3170,9 @@ export async function runHealth(
     options,
   );
   const provenanceWarnings = provenanceResolverHealth.warnings;
+  const completeScanRefused = await resolveCompleteScanRefused({
+    pmRoot, settings, items, skipDrift: skipPolicy.skipDrift, sampleComplete: provenanceResolverHealth.sample.complete,
+  });
   const locksCheck = await buildLocksCheck(pmRoot);
   const integrityCheck = skipPolicy.skipIntegrity && !requireMergeDrivers
     ? {
@@ -3261,6 +3291,7 @@ export async function runHealth(
       inProgressRemediation: inProgressWorkHealth.remediation,
       commandScopeArgs,
       normalizable: provenanceResolverHealth.sample.complete,
+      completeScanRefused,
     }),
   });
   // Telemetry is an opt-out, non-critical observability feature. Its operational

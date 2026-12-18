@@ -2517,6 +2517,16 @@ describe("read output contracts", () => {
     expect(JSON.parse(JSON.stringify(page.section))).toEqual({ rows: [1, 2] });
   });
 
+  it("keeps a nested cut whichever spelling a declaration gives its owner's index (Codex review round 44 of PR #1869)", () => {
+    const page = (rowKeys: string[]) => ({
+      items: [{ b: [{ c: [1, 2] }, { c: [3, 4] }] }],
+      row_contract: { command: "list", row_keys: rowKeys },
+    });
+    for (const rowKeys of [["items.00.b", "items.00.b.0.c"], ["items.0.b", "items.00.b.0.c"], ["items.00.b", "items.0.b.0.c"]]) {
+      expect(boundReadOutputRows(page(rowKeys), 1).result.items, rowKeys.join(" ")).toEqual([{ b: [{ c: [1] }] }]);
+    }
+  });
+
   it("cuts a second nested collection through an owner the first cut's copy did not hold", () => {
     // The inherited collection is off the first cut's path, so that cut's copy of the page leaves it out.
     const page = Object.assign(Object.create({ b: [{ id: "b0", y: ["y0", "y1", "y2"] }] }) as Record<string, unknown>, {
