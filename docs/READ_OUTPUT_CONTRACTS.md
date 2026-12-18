@@ -244,10 +244,12 @@ collections. A page an output cursor served cuts its other collections again fro
 their first rows, so a continuation it offers for one of them restarts that
 collection ([pm-292pu3](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-292pu3.toon); tracker record excluded from npm). Take only the sliced
 collection's rows from such a page, and from a retry that replaces it: its
-other collections there repeat rows their own chains deliver. Where a budget cut a
-collection that nothing on the page resumes, the page names the budget retry
-of step 4 and no cursor at all, since any cursor continues one collection and
-would leave those rows behind. That is a collection beside `items` that no
+other collections there repeat rows their own chains deliver. On a page the
+read itself started, where a budget cut a collection that nothing on the page
+resumes, the page names the budget retry of step 4 and no cursor at all, since
+any cursor continues one collection and would leave those rows behind; a page
+an output cursor served follows the replay rule below instead, where only its
+sliced collection counts. That is a collection beside `items` that no
 continuation replays, a collection under a plain object such as
 `details.extras` included, or `items` itself where a row it keeps lost nested
 rows: neither an `items` continuation nor a rebased producer cursor resumes

@@ -1350,6 +1350,37 @@ describe("core/output/output", () => {
       },
     );
     expect(render({ items: [refusing], next_cursor: cursor })).toMatchObject({ items: [{ title: "y" }] });
+    let lengthRefused = false;
+    const refusingRows = new Proxy([{ id: "A" }], {
+      get(target, key, receiver) {
+        if (key === "length" && !lengthRefused) {
+          lengthRefused = true;
+          throw new Error("refused");
+        }
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+    expect(render({ items: refusingRows, next_cursor: cursor })).toMatchObject({ items: [{ id: "A" }] });
+  });
+
+  it("resolves command options once per print with a hook registered (Codex review round 34 of PR #1869)", () => {
+    const countOptionReads = (): number => {
+      let reads = 0;
+      const commandOptions = {
+        get limit(): string {
+          reads += 1;
+          if (reads > 1) throw new Error("twice");
+          return "1";
+        },
+      };
+      formatOutput({ items: [{ id: "A" }] }, { command: "list", commandOptions, outputBudget: "unbounded", json: true });
+      return reads;
+    };
+    const unhooked = countOptionReads();
+    setActiveExtensionServices({
+      overrides: [{ layer: "project", name: "declining-output-service", service: "output_format", run: () => ({ handled: false }) }],
+    });
+    expect(countOptionReads()).toBe(unhooked);
   });
 
   it("renders rows whose identity getter throws, since serialization never reads it (Codex review round 14 of PR #1869)", () => {
