@@ -5,6 +5,7 @@
  * envelopes, including dot-delimited nested paths used by graph projections.
  */
 import { PM_READ_ROW_JQ_SELECTOR } from "./output-projection.js";
+import { canonicalReadOutputRowPath } from "./read-output/row-path-spelling.js";
 
 /** One declared array or object-map row collection in a read envelope. */
 export interface PmReadOutputRowCollection {
@@ -211,29 +212,6 @@ export function sliceReadOutputRowCollection(
   }
   refreshReadOutputDeliveredCounts(sliced);
   return sliced;
-}
-
-/**
- * Spell a declared row path as the row lookup resolves it, so every reader
- * compares one spelling: an array index in its canonical decimal form (`00`
- * reads row 0), every other segment as declared. Only a path with a padded
- * index reads the page (Codex review round 26 of PR #1869).
- */
-function canonicalReadOutputRowPath(result: Record<string, unknown>, rowPath: string): string {
-  const segments = rowPath.split(".");
-  if (!segments.some((segment) => /^0\d/u.test(segment))) return rowPath;
-  let value: unknown = result;
-  for (const [index, segment] of segments.entries()) {
-    if (Array.isArray(value)) {
-      if (!/^\d+$/u.test(segment)) break;
-      segments[index] = String(Number(segment));
-      value = value[Number(segment)];
-    } else {
-      if (!isRecord(value)) break;
-      value = value[segment];
-    }
-  }
-  return segments.join(".");
 }
 
 /** Declared row paths in the spelling the row lookup resolves, each once. */

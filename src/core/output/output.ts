@@ -27,7 +27,7 @@ import {
 } from "../../sdk/read-output-contracts.js";
 import { readOutputPositionalRowPaths } from "../../sdk/read-output/positional-rows.js";
 import { resolveFinalizedRowPaths } from "../../sdk/read-output/row-command.js";
-import { READ_OUTPUT_PAGE_REPLACED_BY_EXTENSION } from "../../sdk/read-output/provenance.js";
+import { READ_OUTPUT_PAGE_REPLACED_BY_EXTENSION, readOutputProducerCursorSource } from "../../sdk/read-output/provenance.js";
 import { resolvePmHistoryOperation } from "../../sdk/cli-contracts/command-aliases.js";
 import { GET_FACET_ROOTS } from "../../sdk/query/get-facet-roots.js";
 import { withDeliveredOutputRenderer } from "../../sdk/read-output-budget.js";
@@ -980,7 +980,7 @@ function formatEffectiveOutput(
 ): string {
   const { command, cliInvocation, commandOptions, format } = resolveOutputEncoding(options, defaultFormat);
   // Taken before the service runs: a service may reorder the page in place and return it.
-  const producerRows = hasActiveResultReplacingHooks() ? snapshotPagedRows(effectiveResult) : undefined;
+  const producerRows = hasActiveResultReplacingHooks() ? snapshotPagedRows(effectiveResult, commandOptions) : undefined;
   const resolvedCommandOptions = {
     ...commandOptions,
     resolvedOutputFormat: format,
@@ -1021,7 +1021,7 @@ function formatEffectiveOutput(
     });
   }
   const outputResult = service.result;
-  const pageReplaced = overrideChangedPagedRows || hookChangedPagedRows(producerRows, outputResult);
+  const pageReplaced = overrideChangedPagedRows || hookChangedPagedRows(producerRows, outputResult, commandOptions);
   propagateContextUsageServingReceipt(effectiveResult, outputResult);
   const projectedOutputResult = projectLinkedTestReply(command, outputResult, {
     lean: options.lean === true,
@@ -1193,7 +1193,10 @@ export function formatOutput(result: unknown, options: OutputOptions): string {
   // Taken before the override runs: an override may reorder the page in place
   // and return it. With no hook registered nothing can, and the page renders
   // without its row identities being read (CodeRabbit review of PR #1869).
-  const producerRows = hasActiveResultReplacingHooks() ? snapshotPagedRows(result) : undefined;
+  const snapshotOptions = hasActiveResultReplacingHooks()
+    ? resolveOutputEncoding(options, resolveDefaultOutputFormat(options)).commandOptions
+    : undefined;
+  const producerRows = snapshotOptions === undefined ? undefined : snapshotPagedRows(result, snapshotOptions);
   const commandOverride = runActiveCommandOverride(result);
   const suppressedOutput = isHostOutputSuppressed(commandOverride.result)
     ? commandOverride.result
@@ -1214,7 +1217,7 @@ export function formatOutput(result: unknown, options: OutputOptions): string {
     nativeOutput,
     options,
     resolveDefaultOutputFormat(options),
-    hookChangedPagedRows(producerRows, commandOverride.result),
+    hookChangedPagedRows(producerRows, commandOverride.result, snapshotOptions ?? {}),
   );
 }
 
@@ -1227,14 +1230,15 @@ interface PagedRowSnapshot {
 }
 
 /** Copy the identities out, so a hook that later mutates the page in place cannot change the snapshot. */
-function snapshotPagedRows(page: unknown): PagedRowSnapshot {
+function snapshotPagedRows(page: unknown, commandOptions: Record<string, unknown>): PagedRowSnapshot {
   const record = isPlainObject(page) ? page : {};
   try {
     const cursor: unknown = record.next_cursor;
-    // Only a producer's own cursor is ever rebased, so a page without one has
-    // no row identity to read; a hook that adds a cursor still differs from
-    // it (CodeRabbit review of PR #1869).
-    if (typeof cursor !== "string") return { rows: [], cursor };
+    // Row identities are read only where the read layer may rebase a producer
+    // cursor onto them, the page's own or the one a terminal page continued
+    // from; a hook that adds a cursor still differs from the page (CodeRabbit
+    // review, Codex review round 27 of PR #1869).
+    if (typeof readOutputProducerCursorSource(record, commandOptions) !== "string") return { rows: [], cursor };
     const items: unknown = record.items;
     const rows: unknown[] = [];
     // Indexed reads into a host-owned array: a payload array may carry its own `map` (CodeRabbit review of PR #1869).
@@ -1255,9 +1259,9 @@ function snapshotPagedRows(page: unknown): PagedRowSnapshot {
  * page in place is caught, because the producer's side was copied before it
  * ran (Codex review rounds 5-8, Greptile review round 9 of PR #1869).
  */
-function hookChangedPagedRows(producer: PagedRowSnapshot | undefined, delivered: unknown): boolean {
+function hookChangedPagedRows(producer: PagedRowSnapshot | undefined, delivered: unknown, commandOptions: Record<string, unknown>): boolean {
   if (producer === undefined) return false;
-  const after = snapshotPagedRows(delivered);
+  const after = snapshotPagedRows(delivered, commandOptions);
   if (producer.unreadable === true || after.unreadable === true) return true;
   return (
     after.cursor !== producer.cursor ||

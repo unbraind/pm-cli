@@ -1261,6 +1261,29 @@ describe("core/output/output", () => {
     expect(decodeQueryCursorEnvelope(delivered.next_cursor)).toMatchObject({ after_id: "A", after_index: 0 });
   });
 
+  it("compares a terminal page's rows where the read continued from a producer cursor (Codex review round 27 of PR #1869)", () => {
+    const ids = "ABCDEFGHIJKLMNOPQR".split("");
+    const page = { items: ids.map((id) => ({ id, title: `${id}${"x".repeat(200)}` })), count: 18, has_more: false, next_cursor: null };
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "reverse-output-service-ext",
+          service: "output_format",
+          run: (context) => {
+            const result = (context.payload as { result: typeof page }).result;
+            return { ...result, items: [...result.items].reverse() };
+          },
+        },
+      ],
+    });
+    const options = { command: "list", commandOptions: { after: encodeQueryCursor("scope", "0", 0) }, outputBudget: "700", json: true };
+    const delivered = JSON.parse(formatOutput(page, options));
+    expect(delivered.items.map((row: { id: string }) => row.id)).toEqual(["R", "Q", "P"]);
+    // The service's order is not the producer's: a cursor after P would skip A to O.
+    expect(delivered.continuation_kind).toBe("output_cursor");
+  });
+
   it("reads no row identity when no hook could replace the page (CodeRabbit review of PR #1869)", () => {
     const row: Record<string, unknown> = { title: "A" };
     Object.defineProperty(row, "id", {

@@ -100,8 +100,10 @@ export type { PmReadOutputProducerContinuation } from "./context-intent-contract
 import {
   CLI_HANDLER_READ_OPTIONS,
   READ_OUTPUT_INVOCATION_PROVENANCE,
+  readOutputProducerCursorSource,
   type PmReadOutputInvocationProvenance,
 } from "./read-output/provenance.js";
+import { canonicalReadOutputRowPath } from "./read-output/row-path-spelling.js";
 
 /** Stable output dimensions shared by every read surface. */
 export const PM_READ_OUTPUT_DIMENSIONS = [
@@ -1890,14 +1892,17 @@ function applyIncludeProjection(
     return applyGetIncludeProjection(result, selectors);
   }
   const rows = readOutputRowPaths(result);
-  const qualifiedRowSelectors = selectors.flatMap((selector) =>
+  // Selectors are matched in the spelling the declared paths are read in, so a
+  // padded index selects as its declaration does (Greptile review of PR #1869).
+  const canonicalSelectors = selectors.map((selector) => canonicalReadOutputRowPath(result, selector));
+  const qualifiedRowSelectors = canonicalSelectors.flatMap((selector) =>
     rows.flatMap((rowPath) =>
       selector.startsWith(`${rowPath}.`)
         ? [selector.slice(rowPath.length + 1)]
         : [],
     ),
   );
-  const selectedRoot = selectors.some(
+  const selectedRoot = canonicalSelectors.some(
     (selector) =>
       Object.hasOwn(result, selector.split(".")[0]!) &&
       !rows.some((rowPath) => selector.startsWith(`${rowPath}.`)),
@@ -2899,12 +2904,15 @@ function replayRowsHoldShortened(
 ): boolean {
   if (continuedPath === undefined) return false;
   const collection = readOutputDeclaredRowCollections(projected).find((entry) => entry.path === continuedPath)?.value;
+  // A pass that shortened only the sliced collection shortened nothing under its rows.
+  if ([...shortened].every((value) => value === collection)) return false;
   const pending: unknown[] = [collection];
   while (pending.length > 0) {
     const value = pending.pop();
     if (typeof value !== "object" || value === null) continue;
     if (value !== collection && shortened.has(value)) return true;
-    pending.push(...(Array.isArray(value) ? value : Object.values(value)));
+    // Queued one at a time: a wide collection would overflow an argument list (Codex review round 27 of PR #1869).
+    for (const entry of Array.isArray(value) ? value : Object.values(value)) pending.push(entry);
   }
   return false;
 }
@@ -3354,9 +3362,7 @@ function captureReadOutputContinuationState(
       : [],
     originalItemOffset,
     cursorContinuesExistingPage,
-    cursorSource: cursorContinuesExistingPage
-      ? projected.next_cursor
-      : options.after,
+    cursorSource: readOutputProducerCursorSource(projected, options),
     producer: source,
     command,
     rowsBefore: limitMayCut ? readOutputRowCensus(projected) : new Map(),
