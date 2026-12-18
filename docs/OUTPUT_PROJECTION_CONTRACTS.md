@@ -414,7 +414,12 @@ never from the cut page's cursor, whose rows the replacement would repeat. A
 retry without the output cursor restarts the producer page and so replaces
 that page and every page its cursors served. A page that names neither a
 cursor nor the reissue continues by the retry `output_budget_truncation.recovery`
-names, which replaces it the same way. Under an output session the reissue
+names, which replaces it the same way. A retry that keeps an output cursor
+replaces only the slice that cursor served. Where the larger budget no longer
+matches the cursor's binding (an intent read's cursor is bound to its token
+budget), the retry is refused as `read_output_cursor_stale`: restart without
+`--output-cursor`, and let the restarted pages replace the producer page and
+every page its cursors served. Under an output session the reissue
 replays the state the cut page was read with; where `budget_source` is
 `"session"`, a larger `outputBudget` cannot lift the session ceiling, so start
 a new output session with a larger `token_budget` ([pm-rgb8zc](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-rgb8zc.toon); tracker record excluded from npm) ([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon); tracker record excluded from npm). A first

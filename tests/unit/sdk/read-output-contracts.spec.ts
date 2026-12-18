@@ -2517,6 +2517,49 @@ describe("read output contracts", () => {
     expect(JSON.parse(JSON.stringify(page.section))).toEqual({ rows: [1, 2] });
   });
 
+  it("offers no continuation cursor the replay decoder would refuse (CodeRabbit review of PR #1869)", () => {
+    // A hidden row contract, as native producers attach it, keeps its declarations through the string pass.
+    const page = (path: string): Record<string, unknown> => {
+      const result: Record<string, unknown> = {
+        items: [{ id: "A" }],
+        [path]: Array.from({ length: 600 }, (_, index) => ({ id: `n${index}`, text: `${index} ${"y".repeat(100)}` })),
+      };
+      Object.defineProperty(result, "row_contract", {
+        value: { command: "search", row_keys: ["items", path], continuation_row_keys: [path] },
+        enumerable: false,
+      });
+      return result;
+    };
+    const budgeted = (path: string) =>
+      applyReadOutputDimensions("search", { outputBudget: 12_000 }, page(path)) as Record<string, unknown> & {
+        output_budget_truncation: Record<string, unknown>;
+      };
+    // A short path continues through a cursor the decoder accepts.
+    const short = budgeted("extras");
+    expect(decodeReadOutputContinuationCursor(short.next_cursor as string).path).toBe("extras");
+    // A path whose cursor would exceed the decoder's ceiling offers none; the page names its budget retry.
+    const long = budgeted("c".repeat(3_200));
+    expect(long).not.toHaveProperty("next_cursor");
+    expect(long.output_budget_truncation).toMatchObject({ continuation_available: false, continuations: [] });
+    expect(long.output_budget_truncation.restore_with).toMatch(/^Retry with --output-budget \d+ because no declared row collection can be continued\.$/);
+  });
+
+  it("inspects no producer receipt where an output limit cuts nothing (Codex review round 41 of PR #1869)", () => {
+    // A receipt the producer supplied, which even a type check throws on; its page serializes without it.
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    const page = {
+      items: [{ id: "A" }],
+      row_contract: { command: "search", row_keys: ["items"] },
+      applied_bound: proxy,
+      toJSON() {
+        return { items: this.items };
+      },
+    };
+    const projected = applyReadOutputDimensions("search", { outputLimit: 2, outputRowContract: true }, page);
+    expect(JSON.parse(JSON.stringify(projected))).toEqual({ items: [{ id: "A" }] });
+  });
+
   it("counts no rows where the budget pass finds nothing to cut (CodeRabbit review of PR #1869)", () => {
     // One row a budget cannot shorten: the page is omitted, as on main, which reads this declaration twice.
     let reads = 0;

@@ -198,6 +198,9 @@ cursor, and two receipts can name a reissue:
   `outputLimit` with `outputBudget` (the combined retry, offered where the
   budget left no cursor while this read's own output limit named the
   reissue), use it in place of the amount-only `applied_bound.recovery`.
+  A retry that keeps an output cursor bound to the old budget (an intent
+  read's) is refused as `read_output_cursor_stale`: restart without
+  `--output-cursor`, as for a refused reissue above.
 
 A loop therefore, on each page, where every reissue and retry reruns the
 producer read the page came from (through the SDK, the producer's own result,
@@ -228,7 +231,11 @@ it withheld):
    below ([pm-rgb8zc](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-rgb8zc.toon); tracker record excluded from npm);
 3. otherwise follows `next_cursor` while `has_more` is true: to
    `--output-cursor` where `continuation_kind` is `"output_cursor"`, else to
-   `--after`. A page whose budget shortened only values inside its rows (an
+   `--after`, dropping any `--output-cursor` (`outputCursor`) the request
+   carried. A producer cursor continues after the full producer page, while
+   an output cursor kept beside it is checked against the slice it served
+   and refused as `read_output_cursor_stale` once the rows differ. Only a
+   reissue or retry of the same slice keeps the output cursor. A page whose budget shortened only values inside its rows (an
    undeclared nested list) keeps the producer's own cursor with
    `continuation_kind: "none"` beside a budget retry: every row is present, so
    the cursor still goes to `--after`, and a caller that needs the shortened

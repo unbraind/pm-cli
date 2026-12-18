@@ -6,7 +6,7 @@ status: open
 priority: 3
 tags[3]: budget,output-cursor,read-output
 created_at: "2026-12-17T16:25:23.362Z"
-updated_at: "2026-12-17T16:25:23.362Z"
+updated_at: "2026-12-18T15:39:51.088Z"
 author: "harness:claude-code"
 estimated_minutes: 150
 acceptance_criteria: "A re-projection that delivers a companion its input's receipt names as shortened never offers a producer cursor without a disclosure that names how the withheld rows are restored; An include selection that keeps a shortened companion keeps the receipt fields that disclose it, or the page names its own route; Regression tests cover the uncut re-projection with and without an include selection"
@@ -20,4 +20,6 @@ actual_result: "budgeted = applyReadOutputDimensions('list', {outputBudget: 700}
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-w00mm7,related,"2026-12-17T16:25:23.362Z","harness:claude-code","cli:create:dep",detected
   pm-xrd38g,discovered_from,"2026-12-17T16:25:23.362Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-18T15:39:51.087Z","harness:claude-code","Another re-projection receipt case, from a CodeRabbit review of PR #1869. A budget pass that shortens only an undeclared list keeps the producer's next_cursor with continuation_kind none and no continuations. When a later output limit on the re-projected page cuts items and rebases that cursor, the budget receipt keeps describing its own pass: continuation_kind stays none and continuation_cursor_rebased false beside the rebased cursor. The cursor itself is correct and continues with after, so no row is lost. Only the receipt's label lags the later pass. The fix belongs with this item's receipt rules for re-projected pages: a later pass that settles the cursor re-labels the inherited receipt."
 body: ""

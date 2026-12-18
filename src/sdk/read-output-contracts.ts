@@ -2851,8 +2851,22 @@ function buildBudgetContinuations(
       positionalNestingUnverifiable(path, command, state) ||
       overlapsContinuedPath(path, state.continuedPath)
       ? []
-      : [buildReadOutputContinuation(command, path, before, retainedRows)];
+      : decodableContinuation(buildReadOutputContinuation(command, path, before, retainedRows));
   });
+}
+
+/**
+ * A continuation whose cursor the replay decoder accepts, else none. A long
+ * declared path can encode past the decoder's ceiling; the cut is then left
+ * unresumed, so the page names its budget retry (CodeRabbit review of PR #1869).
+ */
+function decodableContinuation(continuation: PmReadOutputContinuation): PmReadOutputContinuation[] {
+  try {
+    decodeReadOutputContinuationCursor(continuation.cursor);
+    return [continuation];
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -3268,8 +3282,9 @@ function settleOutputLimitedProducerCursor(
 ): number | undefined {
   const bound = projected.applied_bound;
   // Only a receipt this pass wrote settles: a result projected again keeps the one it already carries.
-  // Identity first: a receipt the producer supplied is payload, whose fields this pass never reads (Codex review round 20).
-  if (!isRecord(bound) || bound === beforeBound.applied_bound || bound.kind !== "output_limit") return undefined;
+  // Identity first: a receipt the producer supplied is payload, which this pass never inspects, not even its
+  // type (Codex review rounds 20 and 41).
+  if (bound === beforeBound.applied_bound || !isRecord(bound) || bound.kind !== "output_limit") return undefined;
   // Only a page whose own producer cursor fixes the rows' positions is rebased.
   // On a last page they would be a guess from the incoming cursor: the producer
   // starts after its row, or at its index once that row is deleted. The reissue
