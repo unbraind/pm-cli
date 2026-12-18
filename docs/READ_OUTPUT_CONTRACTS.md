@@ -188,7 +188,11 @@ cursor, and two receipts can name a reissue:
   limit's reissue: the same request, `after` and any `--output-cursor`
   included, with the `--output-limit <n>` (`outputLimit`) it gives, which no
   collection of the page exceeds. On a page an output cursor served, the
-  reissue keeps that cursor and replaces only that slice.
+  reissue keeps that cursor and replaces only that slice. Where the new limit
+  no longer matches the cursor's binding, the reissue is refused as
+  `read_output_cursor_stale` (a `graph.edges` cursor from `deps --format
+  graph` is one); restart the bounded read without `--output-cursor`, as the
+  refusal says. The restarted pages replace that cursor's chain.
 - `output_budget_truncation.recovery` names the budget's own next step: a
   cursor, or a retry. Apply every control a retry carries. Where it carries
   `outputLimit` with `outputBudget` (the combined retry, offered where the

@@ -11,6 +11,7 @@ import {
   runActiveServiceOverrideSync,
   setActiveCommandResult,
 } from "../extensions/index.js";
+import { types } from "node:util";
 import { EXIT_CODE } from "../shared/constants.js";
 import { isHostOutputSuppressed } from "./output-control.js";
 import { projectMutationResult } from "./mutation-projection.js";
@@ -1225,7 +1226,7 @@ export function formatOutput(result: unknown, options: OutputOptions): string {
 interface PagedRowSnapshot {
   readonly rows: readonly unknown[];
   readonly cursor: unknown;
-  /** A row identity could not be read (a throwing getter), so nothing can show the page unchanged. */
+  /** The page, its cursor or its rows are behind an accessor or a proxy, so nothing can show the page unchanged. */
   readonly unreadable?: true;
 }
 
@@ -1236,56 +1237,55 @@ interface PagedRowSnapshot {
  * round 34 of PR #1869).
  */
 function snapshotPagedRows(page: unknown): PagedRowSnapshot {
+  // A proxy answers through traps that may disagree with its descriptors, so
+  // nothing read from it says what serialization delivers: it is
+  // unverifiable, and none of its traps runs (Greptile review of PR #1869).
+  if (types.isProxy(page)) return { rows: [], cursor: undefined, unreadable: true };
   const record = isPlainObject(page) ? page : {};
-  try {
-    // Only data properties are read, so no accessor runs before serialization
-    // runs it, as on main. A slot behind an accessor cannot be compared
-    // without running it: it is unverifiable, and the page counts as changed
-    // (Codex review rounds 14 and 33 of PR #1869).
-    const cursorSlot = snapshotDataSlot(record, "next_cursor");
-    const itemsSlot = snapshotDataSlot(record, "items");
-    if (cursorSlot.accessor === true || itemsSlot.accessor === true) return { rows: [], cursor: undefined, unreadable: true };
-    const items = itemsSlot.value;
-    const rows: unknown[] = [];
-    // Indexed reads into a host-owned array: a payload array may carry its own `map` (CodeRabbit review of PR #1869).
-    if (Array.isArray(items)) for (let index = 0; index < items.length; index += 1) rows.push(snapshotRowId(items, index));
-    return { rows, cursor: cursorSlot.value };
-  } catch {
-    // A payload getter may throw where serialization never reads it; the page
-    // still renders, and counts as changed (Codex review round 14 of PR #1869).
-    return { rows: [], cursor: undefined, unreadable: true };
-  }
+  // Only own data properties are read, so no accessor or trap runs before
+  // serialization runs it, as on main, and no read can throw. A slot behind
+  // an accessor or a proxy cannot be compared without running it: it is
+  // unverifiable, and the page counts as changed (Codex review rounds 14 and
+  // 33 of PR #1869).
+  const cursorSlot = snapshotDataSlot(record, "next_cursor");
+  const itemsSlot = snapshotDataSlot(record, "items");
+  if (cursorSlot.accessor === true || itemsSlot.accessor === true) return { rows: [], cursor: undefined, unreadable: true };
+  const items = itemsSlot.value;
+  const rows: unknown[] = [];
+  // Indexed reads into a host-owned array: a payload array may carry its own `map` (CodeRabbit review of PR #1869).
+  if (Array.isArray(items)) for (let index = 0; index < items.length; index += 1) rows.push(snapshotRowId(items, index));
+  return { rows, cursor: cursorSlot.value };
 }
 
-/** A slot's value where an own data property holds it; any other slot that answers the key is behind an accessor. */
+/**
+ * A slot's value where an own data property holds a value other than a proxy.
+ * One behind an accessor, or holding a proxy, is unverifiable; an inherited
+ * slot reads as absent, as serialization leaves it out.
+ */
 function snapshotDataSlot(owner: unknown, key: string): { value?: unknown; accessor?: true } {
   if (owner === null || typeof owner !== "object") return {};
   const descriptor = Object.getOwnPropertyDescriptor(owner, key);
-  if (descriptor !== undefined) return "value" in descriptor ? { value: descriptor.value } : { accessor: true };
-  return key in owner ? { accessor: true } : {};
+  if (descriptor === undefined) return {};
+  return "value" in descriptor && !types.isProxy(descriptor.value) ? { value: descriptor.value } : { accessor: true };
 }
 
 /**
  * A row's identity as the read layer names it (its own `id`, else its
- * `item.id`), read from data properties only. One behind an accessor, or one a
- * trap refuses, reads as a value no other snapshot holds, so a comparison that
- * needs it counts the page as changed; one that does not leaves it unread.
+ * `item.id`), read from data properties only. One that is unverifiable reads
+ * as a value no other snapshot holds, so a comparison that needs it counts the
+ * page as changed; one that does not leaves it unread.
  */
 function snapshotRowId(items: readonly unknown[], index: number): unknown {
-  try {
-    const row = snapshotDataSlot(items, String(index));
-    if (row.accessor === true) return Symbol("unverifiable row");
-    const own = snapshotDataSlot(row.value, "id");
-    if (own.accessor === true) return Symbol("unverifiable row id");
-    if (typeof own.value === "string") return own.value;
-    const item = snapshotDataSlot(row.value, "item");
-    if (item.accessor === true) return Symbol("unverifiable row item");
-    const nested = snapshotDataSlot(item.value, "id");
-    if (nested.accessor === true) return Symbol("unverifiable row item id");
-    return typeof nested.value === "string" ? nested.value : undefined;
-  } catch {
-    return Symbol("unreadable row");
-  }
+  const row = snapshotDataSlot(items, String(index));
+  if (row.accessor === true) return Symbol("unverifiable row");
+  const own = snapshotDataSlot(row.value, "id");
+  if (own.accessor === true) return Symbol("unverifiable row id");
+  if (typeof own.value === "string") return own.value;
+  const item = snapshotDataSlot(row.value, "item");
+  if (item.accessor === true) return Symbol("unverifiable row item");
+  const nested = snapshotDataSlot(item.value, "id");
+  if (nested.accessor === true) return Symbol("unverifiable row item id");
+  return typeof nested.value === "string" ? nested.value : undefined;
 }
 
 /**

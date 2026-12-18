@@ -396,7 +396,11 @@ guess), the page carries no producer cursor (`search` and
 a budget left its own output cursor) and
 `applied_bound.recovery` names the reissue: the same request, `after` and any
 `--output-cursor` included, with the `--output-limit` (`outputLimit`) it gives,
-which no collection of the page exceeds. Where the budget on the same read left no cursor,
+which no collection of the page exceeds. Where that limit no longer matches the
+output cursor's binding, the reissue is refused as `read_output_cursor_stale`
+(a `graph.edges` cursor from `deps --format graph` is one): restart the bounded
+read without `--output-cursor`, as the refusal says, and let the restarted
+pages replace that cursor's chain. Where the budget on the same read left no cursor,
 `output_budget_truncation.recovery` carries the combined
 retry (`outputLimit` with `outputBudget`, `--output-limit <n> --output-budget
 <m>`); `applied_bound.recovery` stays the amount-only fallback. A page whose

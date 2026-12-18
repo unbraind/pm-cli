@@ -1335,32 +1335,62 @@ describe("core/output/output", () => {
     expect(render({ items: accessorRows, next_cursor: cursor })).toMatchObject({ items: [{ id: "A" }] });
     expect(render({ items: [{ get item() { return { id: "A" }; } }], next_cursor: cursor })).toMatchObject({ items: [{ item: { id: "A" } }] });
     expect(render({ items: [{ item: { get id() { return "A"; } } }], next_cursor: cursor })).toMatchObject({ items: [{ item: { id: "A" } }] });
+    // An inherited identity reads as absent, as serialization leaves it out.
     expect(render({ items: [{ item: { id: "A" } }, Object.create({ id: "B" }) as object], next_cursor: cursor })).toMatchObject({
       items: [{ item: { id: "A" } }, {}],
     });
-    // Rows without an identity read as none, and a trap that refuses the lookup leaves the page unverified.
+    // Rows without an identity read as none.
     expect(render({ items: [null, { title: "x" }], next_cursor: cursor })).toMatchObject({ items: [null, { title: "x" }] });
-    const refusing = new Proxy(
-      { title: "y" },
-      {
-        getOwnPropertyDescriptor(target, key) {
-          if (key === "id") throw new Error("refused");
-          return Reflect.getOwnPropertyDescriptor(target, key);
+    // A proxy is unverifiable without running a trap: a hooked render asks a
+    // proxy what an unhooked one asks, and no more (Greptile review of PR #1869).
+    const probeRenders = (): string[] => {
+      const probed: string[] = [];
+      const probe = <T extends object>(target: T): T =>
+        new Proxy(target, {
+          getOwnPropertyDescriptor(inner, key) {
+            probed.push(String(key));
+            return Reflect.getOwnPropertyDescriptor(inner, key);
+          },
+        });
+      expect(render({ items: [probe({ title: "y" })], next_cursor: cursor })).toMatchObject({ items: [{ title: "y" }] });
+      expect(render({ items: probe([{ id: "A" }]), next_cursor: cursor })).toMatchObject({ items: [{ id: "A" }] });
+      expect(render({ items: [{ item: probe({ title: "z" }) }], next_cursor: cursor })).toMatchObject({ items: [{ item: { title: "z" } }] });
+      expect(render(probe({ items: [{ id: "A" }], next_cursor: cursor }))).toMatchObject({ items: [{ id: "A" }] });
+      return probed;
+    };
+    const hooked = probeRenders();
+    setActiveExtensionServices({ overrides: [] });
+    expect(hooked).toEqual(probeRenders());
+  });
+
+  it("withholds a producer cursor where a hook returns rows a proxy reorders (Greptile review of PR #1869)", () => {
+    const items = ["A", "B", "C"].map((id) => ({ id, title: id }));
+    const page = { items, count: 3, total: 5, has_more: true, next_cursor: encodeQueryCursor("scope", "C", 2) };
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "proxy-output-service-ext",
+          service: "output_format",
+          run: (context) => {
+            const result = (context.payload as { result: typeof page }).result;
+            // Descriptors report the producer's order; reads deliver B before A.
+            const swapped = new Proxy(result.items, {
+              get(target, key, receiver) {
+                if (key === "0") return target[1];
+                if (key === "1") return target[0];
+                return Reflect.get(target, key, receiver) as unknown;
+              },
+            });
+            return { ...result, items: swapped };
+          },
         },
-      },
-    );
-    expect(render({ items: [refusing], next_cursor: cursor })).toMatchObject({ items: [{ title: "y" }] });
-    let lengthRefused = false;
-    const refusingRows = new Proxy([{ id: "A" }], {
-      get(target, key, receiver) {
-        if (key === "length" && !lengthRefused) {
-          lengthRefused = true;
-          throw new Error("refused");
-        }
-        return Reflect.get(target, key, receiver) as unknown;
-      },
+      ],
     });
-    expect(render({ items: refusingRows, next_cursor: cursor })).toMatchObject({ items: [{ id: "A" }] });
+    const replaced = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
+    expect(replaced.items).toEqual([{ id: "B", title: "B" }]);
+    expect(replaced.next_cursor).toBeNull();
+    expect(replaced.applied_bound).toMatchObject({ kind: "output_limit", restore_with: "recovery" });
   });
 
   it("resolves command options once per print with a hook registered (Codex review round 34 of PR #1869)", () => {
