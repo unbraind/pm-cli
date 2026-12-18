@@ -1280,7 +1280,7 @@ describe("runHealth", () => {
     });
   });
 
-  it("offers no complete scan the strict missing-stream policy would refuse (Codex review round 44 of PR #1869)", async () => {
+  it("offers no complete scan the history stream policy would refuse (Codex review rounds 44 and 45 of PR #1869)", async () => {
     await withTempPmPath(async (context) => {
       const itemId = createSeedItem(context);
       // Padding past the 8 MiB default truncates the provenance scan, which names the complete one.
@@ -1306,6 +1306,14 @@ describe("runHealth", () => {
       // With the stream back the complete scan runs again, and is offered again.
       await writeFile(streamPath, stream);
       expect(await scanRemedy()).toBe(fullScan);
+      // An id that names no single stream file is refused under every policy (Codex review round 45).
+      settings.history.missing_stream = "auto_create";
+      await writeSettings(context.pmPath, settings, "test:default-missing-stream");
+      const itemPath = path.join(context.pmPath, "tasks", `${itemId}.toon`);
+      const item = await readFile(itemPath, "utf8");
+      await writeFile(itemPath, item.replace(`id: ${itemId}`, "id: \"pm:bad\""));
+      expect(await scanRemedy()).toBeUndefined();
+      await expect(runHealth({ path: context.pmPath }, { full: true })).rejects.toThrow("Invalid history item id");
     });
   });
 

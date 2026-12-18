@@ -6,10 +6,10 @@ status: open
 priority: 2
 tags[3]: output-session,read-output,recovery
 created_at: "2026-12-17T09:20:59.254Z"
-updated_at: "2026-12-17T09:47:02.747Z"
+updated_at: "2026-12-18T20:48:18.427Z"
 author: "harness:claude-code"
 estimated_minutes: 180
-acceptance_criteria: "Where budget_source is session, the structured recovery names an output session with a token_budget large enough for the retry (or names that a new session is required), never an outputBudget the session ceiling overrides; A regression test replays the structured recovery of a session-bound truncated page with the same session state and reaches the withheld rows without looping; READ_OUTPUT_CONTRACTS states the session case in the recovery rules"
+acceptance_criteria: "Where budget_source is session, the structured recovery names an output session with a token_budget large enough for the retry (or names that a new session is required), never an outputBudget the session ceiling overrides; A regression test replays the structured recovery of a session-bound truncated page with the same session state and reaches the withheld rows without looping; READ_OUTPUT_CONTRACTS states the session case in the recovery rules; Where the explicit budget equals the session's remaining tokens, the page reports budget_source session and names the session recovery."
 parent: pm-5t33or
 risk: medium
 confidence: high
@@ -19,4 +19,6 @@ actual_result: "The structured recovery names a larger outputBudget, which the s
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-hid9g1,related,"2026-12-17T09:20:59.254Z","harness:claude-code","cli:create:dep",detected
   pm-xrd38g,discovered_from,"2026-12-17T09:20:59.254Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-18T20:48:17.667Z","harness:claude-code","Tie case, CodeRabbit review of PR #1869: where the explicit --output-budget equals the output session's remaining tokens, the binding budget is resolved by a stable sort that lists the explicit budget first, so the page reports budget_source canonical. Its retry raises --output-budget (on that PR's branch also the combined --output-limit/--output-budget reissue), which cannot lift the session ceiling at the same value, and the page omits the session hint. Main resolves the tie identically. In a tie the session binds, so a fix lists it first, or labels the tie as session."
 body: ""

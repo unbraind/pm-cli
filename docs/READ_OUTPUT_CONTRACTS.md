@@ -192,7 +192,9 @@ cursor, and two receipts can name a reissue:
   no longer matches the cursor's binding, the reissue is refused as
   `read_output_cursor_stale` (a `graph.edges` cursor from `deps --format
   graph` is one); restart the bounded read without `--output-cursor`, as the
-  refusal says. The restarted pages replace that cursor's chain.
+  refusal says. The restart reruns the producer page, so the restarted pages
+  replace that page and every page served by its cursors, as step 2
+  describes; only a reissue that keeps the cursor replaces its slice alone.
 - `output_budget_truncation.recovery` names the budget's own next step: a
   cursor, or a retry. Apply every control a retry carries. Where it carries
   `outputLimit` with `outputBudget` (the combined retry, offered where the
@@ -239,7 +241,10 @@ it withheld):
    undeclared nested list) keeps the producer's own cursor with
    `continuation_kind: "none"` beside a budget retry: every row is present, so
    the cursor still goes to `--after`, and a caller that needs the shortened
-   values takes the retry, replacing the page as in step 2, before advancing;
+   values takes the retry, replacing the page as in step 2, before advancing.
+   Where the budget also cut `items` rows, the page names no retry for those
+   values, so such a caller reruns the producer page with a larger
+   `--output-budget` before following the cursor ([pm-ek50sp](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-ek50sp.toon); tracker record excluded from npm);
 4. where a page names neither a cursor nor the reissue but
    `output_budget_truncation.recovery` names a retry, takes that retry before
    it ends, replacing the page as in step 2.

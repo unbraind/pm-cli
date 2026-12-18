@@ -3,6 +3,7 @@
  *
  * Reads bounded, privacy-safe provenance resolver outcomes for health checks.
  */
+import { isUtf8 } from "node:buffer";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
@@ -348,7 +349,9 @@ function decodeHistoryPrefix(bytes: Uint8Array): string | null {
  * The bytes with each line that is not UTF-8 replaced by the stand-in, its
  * newline kept. Lines are copied into one buffer no larger than the input, so
  * a newline-dense stream holds no per-line objects (Greptile review round 9
- * of PR #1869).
+ * of PR #1869). Each line is classified without throwing, so a stream of
+ * corrupt lines costs no exception per line (CodeRabbit review of PR #1869);
+ * the strict decode that follows still judges the marked bytes.
  */
 function markUndecodableHistoryLines(bytes: Uint8Array): Uint8Array {
   const marked = new Uint8Array(bytes.length);
@@ -356,7 +359,7 @@ function markUndecodableHistoryLines(bytes: Uint8Array): Uint8Array {
   for (let start = 0; start < bytes.length; ) {
     const newline = bytes.indexOf(0x0a, start);
     const contentEnd = newline === -1 ? bytes.length : newline;
-    if (isUtf8HistoryLine(bytes.subarray(start, contentEnd))) {
+    if (isUtf8(bytes.subarray(start, contentEnd))) {
       marked.set(bytes.subarray(start, contentEnd), length);
       length += contentEnd - start;
     } else {
@@ -366,15 +369,6 @@ function markUndecodableHistoryLines(bytes: Uint8Array): Uint8Array {
     start = contentEnd + 1;
   }
   return marked.subarray(0, length);
-}
-
-function isUtf8HistoryLine(line: Uint8Array): boolean {
-  try {
-    HISTORY_DECODER.decode(line);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function parseHistoryEntry(line: string): Record<string, unknown> | null {

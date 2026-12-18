@@ -380,7 +380,12 @@ page did not deliver. On a page the read itself started, where a budget cut a
 collection that nothing on the page resumes, the page keeps no cursor of
 either kind and names its budget retry: a collection beside `items` that no
 continuation replays (one under a plain object such as `details.extras`
-included), or `items` itself where a row it keeps lost nested rows. A page an
+included), or `items` itself where a row it keeps lost nested rows. A list
+inside a row that the contract does not declare is not such a collection:
+where the budget cut `items` rows and also shortened such a list inside a row
+the page keeps, the page keeps its `items` cursor and names no retry for those
+values, so a caller that needs them reruns the producer page with a larger
+`--output-budget` before following the cursor ([pm-ek50sp](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-ek50sp.toon); tracker record excluded from npm). A page an
 output cursor served is read for its sliced collection alone: a cut beside
 that collection withholds nothing, the sliced collection's own continuation
 stays, and the cut siblings' rows arrive through their own chains. A producer `next_cursor` and an `items` entry in
@@ -416,8 +421,9 @@ to it, and the loop continues from the replacement's own cursor and receipts,
 never from the cut page's cursor, whose rows the replacement would repeat. A
 retry without the output cursor restarts the producer page and so replaces
 that page and every page its cursors served. A page that names neither a
-cursor nor the reissue continues by the retry `output_budget_truncation.recovery`
-names, which replaces it the same way. A retry that keeps an output cursor
+cursor nor the reissue takes the retry `output_budget_truncation.recovery`
+names, where it names one, which replaces it the same way; a page that names
+none of them ends the loop. A retry that keeps an output cursor
 replaces only the slice that cursor served. Where the larger budget no longer
 matches the cursor's binding (an intent read's cursor is bound to its token
 budget), the retry is refused as `read_output_cursor_stale`: restart without

@@ -6,10 +6,10 @@ status: open
 priority: 3
 tags[3]: agent-ux,"area:sdk",read-output
 created_at: "2026-12-18T17:01:35.322Z"
-updated_at: "2026-12-18T17:01:35.322Z"
+updated_at: "2026-12-18T20:48:20.159Z"
 author: "harness:claude-code"
 estimated_minutes: 90
-acceptance_criteria: "A budget cut that shortens an undeclared list under a row the page keeps names the budget retry beside any row cursor, on first pages as on replay pages.; A cut that shortens only undeclared values keeps today's producer cursor plus retry.; Tests pin the combined case and the values-only case."
+acceptance_criteria: "A budget cut that shortens an undeclared list under a row the page keeps names the budget retry beside any row cursor, on first pages as on replay pages.; A cut that shortens only undeclared values keeps today's producer cursor plus retry.; Tests pin the combined case and the values-only case.; The nested-loss check matches owners structurally: a declaration spelling an array index 00 and a cut declared with 0 name one owner, while 00 and 0 stay distinct keys of an object map."
 parent: pm-doxj
 risk: low
 confidence: high
@@ -19,4 +19,6 @@ actual_result: The page names only the items output cursor (and a rebased produc
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-igjtmp,related,"2026-12-18T17:01:35.322Z","harness:claude-code","cli:create:dep",detected
   pm-xrd38g,discovered_from,"2026-12-18T17:01:35.322Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-18T20:48:19.344Z","harness:claude-code","Same class, declared owners spelled differently, CodeRabbit review of PR #1869: the nested-loss check that withholds the items cursor (indexCutRowKeys, keptRowLostNestedRows, pathOwners, overlapsContinuedPath) compares owner paths as strings. A declaration that spells an array index 00 (root.00.groups) never matches a cut declared as root.0.groups.0.tags, though both name one array element, so the page offers the groups cursor while group zero's tags are cut. Main has no nested-loss check at all and offers that cursor for every spelling, so the 00 spelling behaves as main does. The bound pass settled the same alias by identity (owner objects a cut copied); the budget pass's owner matching needs the same structural rule, with literal keys kept on object maps."
 body: ""

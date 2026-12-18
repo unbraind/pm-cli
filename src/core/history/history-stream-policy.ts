@@ -108,17 +108,30 @@ async function probeMissingStreams(pmRoot: string, ids: readonly string[], stopA
 }
 
 /**
- * The first item, in the order the policy visits them, whose missing history
- * stream `strict_error` would refuse; `undefined` outside strict mode or where
- * every stream exists. It only reads, so a run that skipped the policy can
- * tell whether a run that enforces it would refuse.
+ * Whether enforcing the policy over these items would refuse. An id that names
+ * no single stream file is refused in every mode, and a missing stream is
+ * refused under `strict_error`. It only reads, so a run that skipped the
+ * policy can tell whether a run that enforces it would refuse.
  */
-export async function findStrictlyRefusedHistoryStream(
+export async function historyStreamPolicyRefuses(
   params: Omit<HistoryStreamPolicyManyParams, "commandLabel">,
-): Promise<string | undefined> {
-  if (params.settings.history.missing_stream !== "strict_error") return undefined;
-  const [first] = await probeMissingStreams(params.pmRoot, toSortedUniqueItemIds(params.itemIds), true);
-  return first;
+): Promise<boolean> {
+  const ids = toSortedUniqueItemIds(params.itemIds);
+  // Enforcement resolves every id's stream path once anything is missing, and
+  // an id that resolves to no path is always reported missing.
+  if (!ids.every((itemId) => namesHistoryStream(params.pmRoot, itemId))) return true;
+  if (params.settings.history.missing_stream !== "strict_error") return false;
+  return (await probeMissingStreams(params.pmRoot, ids, true)).length > 0;
+}
+
+/** Whether the id resolves to a history stream path, as enforcement resolves it. */
+function namesHistoryStream(pmRoot: string, itemId: string): boolean {
+  try {
+    getHistoryPath(pmRoot, itemId);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Implements enforce history stream policy for item for the public runtime surface of this module. */

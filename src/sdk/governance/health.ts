@@ -37,7 +37,7 @@ import {
   KNOWN_EXTENSION_CAPABILITIES,
   type LoadedExtension,
 } from "../../core/extensions/loader.js";
-import { enforceHistoryStreamPolicyForItems, findStrictlyRefusedHistoryStream } from "../../core/history/history-stream-policy.js";
+import { enforceHistoryStreamPolicyForItems, historyStreamPolicyRefuses } from "../../core/history/history-stream-policy.js";
 import { scanHistoryDrift } from "../../core/history/drift-scan.js";
 import { scanLockHealth } from "../../core/lock/lock-gc.js";
 import {
@@ -2941,9 +2941,10 @@ function attachHealthRemediationMaps(params: {
 
 /**
  * Whether the complete scan a truncated provenance sample would name refuses.
- * A run that skipped the drift check skipped the missing-stream policy too, and
- * the complete scan enforces it, so this asks whether `strict_error` refuses a
- * live item's missing stream. A run that enforced the policy already passed it.
+ * A run that skipped the drift check skipped the history stream policy too,
+ * and the complete scan enforces it, so this asks whether the policy refuses a
+ * live item: an id that names no stream file, or a missing stream under
+ * `strict_error`. A run that enforced the policy already passed it.
  */
 async function resolveCompleteScanRefused(params: {
   pmRoot: string;
@@ -2953,12 +2954,11 @@ async function resolveCompleteScanRefused(params: {
   sampleComplete: boolean;
 }): Promise<boolean> {
   if (!params.skipDrift || params.sampleComplete) return false;
-  const refused = await findStrictlyRefusedHistoryStream({
+  return historyStreamPolicyRefuses({
     pmRoot: params.pmRoot,
     settings: params.settings,
     itemIds: params.items.map((item) => item.id),
   });
-  return refused !== undefined;
 }
 
 /** The storage remedies this diagnosis scopes to the tracker it read, in place of the registry's defaults. */
@@ -2973,8 +2973,8 @@ function buildHealthStorageRemediation(params: {
     ...params.inProgressRemediation,
     // The complete scan and the provenance repair act on the tracker this
     // diagnosis read, even when the caller selected it explicitly. The scan is
-    // not offered where the missing-stream policy it enforces would refuse it
-    // (Codex review round 44 of PR #1869).
+    // not offered where the history stream policy it enforces would refuse it
+    // (Codex review rounds 44 and 45 of PR #1869).
     provenance_scan_truncated: params.completeScanRefused
       ? null
       : renderPmCommand(["health", "--full", "--json", ...commandScopeArgs]),
