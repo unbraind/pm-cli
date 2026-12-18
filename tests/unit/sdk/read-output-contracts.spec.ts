@@ -2396,6 +2396,60 @@ describe("read output contracts", () => {
     expect(page.output_budget_truncation).toMatchObject({ budget_tokens: 600, recovery: { sdk: { outputBudget: 600 } } });
   });
 
+  it("reads an inherited receipt's fields once each and keeps their order (CodeRabbit review of PR #1869)", () => {
+    let reads = 0;
+    const receipt: Record<string, unknown> = { rows_compacted: true, budget_tokens: 900 };
+    Object.defineProperty(receipt, "continuations", {
+      enumerable: true,
+      get() {
+        reads += 1;
+        if (reads > 1) throw new Error("read twice");
+        return [{ path: "items", cursor: "earlier" }];
+      },
+    });
+    const page = applyReadOutputDimensions(
+      "search",
+      { outputLimit: 1, outputBudget: "unbounded" },
+      { items: [{ id: "a" }, { id: "b" }, { id: "c" }], next_cursor: "p", continuation_kind: "output_cursor", output_budget_truncation: receipt },
+    );
+    if (isReadOutputBudgetExceeded(page)) throw new Error("Expected the cut page.");
+    expect(reads).toBe(1);
+    expect(page.continuation_kind).toBe("none");
+    expect(Object.keys(page.output_budget_truncation ?? {}).slice(0, 3)).toEqual(["rows_compacted", "budget_tokens", "continuations"]);
+    expect(page.output_budget_truncation).toMatchObject({ continuations: [], recovery: { sdk: { outputLimit: 3, outputBudget: 900 } } });
+  });
+
+  it("offers no sibling's cursor once a replay completes its sliced collection (CodeRabbit review of PR #1869)", () => {
+    const wide = (id: string, fields: number) => ({ id, ...Object.fromEntries(Array.from({ length: fields }, (_, index) => [`s${String(index)}`, "q".repeat(200)])) });
+    const page = () => ({
+      items: [{ id: "A" }, wide("B", 10)],
+      extras: [wide("X", 6), wide("Y", 6)],
+      row_contract: { command: "list", row_keys: ["items"], continuation_row_keys: ["items", "extras"] },
+    });
+    const ids = (rows: unknown) => (rows as { id: string }[]).map((row) => row.id).join("");
+    const read = (options: Record<string, unknown>) => {
+      const result = applyReadOutputDimensions("list", options, page());
+      if (isReadOutputBudgetExceeded(result)) throw new Error("Expected a delivered page.");
+      return { result, continuations: result.output_budget_truncation?.continuations ?? [] };
+    };
+    const first = read({ outputBudget: 840 });
+    expect(first.continuations.map((entry) => entry.path)).toEqual(["items", "extras"]);
+    const extras = first.continuations.find((entry) => entry.path === "extras");
+    if (extras === undefined) throw new Error("Expected the extras continuation.");
+    const replay = read({ outputBudget: 840, outputCursor: extras.cursor });
+    // The replay delivers Y and cuts its sibling: offering items@1 would lead
+    // back to extras@1 and Y again, so it names the budget retry instead.
+    expect(ids(replay.result.extras)).toBe("Y");
+    expect(ids(replay.result.items)).toBe("A");
+    expect(replay.continuations).toEqual([]);
+    expect(replay.result.next_cursor ?? null).toBeNull();
+    const retry = replay.result.output_budget_truncation?.recovery?.sdk as { outputBudget?: number } | undefined;
+    if (retry?.outputBudget === undefined) throw new Error("Expected the budget retry.");
+    const retried = read({ outputBudget: retry.outputBudget, outputCursor: extras.cursor });
+    expect(ids(retried.result.extras)).toBe("Y");
+    expect(retried.continuations).toEqual([]);
+  });
+
   it("reads no row declaration a strings-only budget pass leaves uncut (Codex review round 26 of PR #1869)", () => {
     const rowContract = Object.defineProperty({ command: "list", continuation_row_keys: ["items"] }, "row_keys", {
       enumerable: false,

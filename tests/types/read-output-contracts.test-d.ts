@@ -217,6 +217,27 @@ if (!isReadOutputBudgetExceeded(uncutPage)) {
   const kept: "opaque-producer-cursor" = uncutPage.next_cursor;
   void kept;
 }
+/** An `any` budget or limit may be bounded, so it may cost the producer cursor (CodeRabbit review of PR #1869). */
+declare const untypedBudget: ReturnType<typeof JSON.parse>;
+const untypedBudgetPage = applyReadOutputDimensions(
+  "search",
+  { outputBudget: untypedBudget },
+  { items: [{ title: "one" }], next_cursor: "opaque-producer-cursor" },
+);
+if (!isReadOutputBudgetExceeded(untypedBudgetPage)) {
+  // @ts-expect-error an untyped budget may compact the page and withhold its cursor.
+  void untypedBudgetPage.next_cursor.length;
+}
+declare const untypedLimit: ReturnType<typeof JSON.parse>;
+const untypedLimitPage = applyReadOutputDimensions(
+  "search",
+  { outputLimit: untypedLimit, outputBudget: "unbounded" as const },
+  { items: [{ title: "one" }], next_cursor: "opaque-producer-cursor" },
+);
+if (!isReadOutputBudgetExceeded(untypedLimitPage)) {
+  // @ts-expect-error an untyped limit may cut the page and withhold its cursor.
+  void untypedLimitPage.next_cursor.length;
+}
 /** A cut retires an inherited budget continuation and rewrites its recovery to a budget reissue. */
 declare const cursorRecoveryPage: {
   items: { title: string }[];

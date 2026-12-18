@@ -207,9 +207,10 @@ it withheld):
    collected through such a cursor are discarded with the cut page. A retry
    that leaves an output cursor out restarts the producer page instead, and
    so replaces that page and every page served by its cursors. Under an
-   output session, the reissue replays the session state the cut page was
-   read with, and the loop carries the replacement's `read_session.next_state`
-   forward: the state a discarded page returned already counts its rows as
+   output session, a reissue that keeps `outputCursor` replays the input state
+   of the slice it replaces, and a restart without `outputCursor` replays the
+   input state of the producer page it restarts. The loop carries the
+   replacement's `read_session.next_state` forward: the state a discarded page returned already counts its rows as
    seen and its tokens as spent, so the replacement would return those rows
    as `context_ref` rows and charge them twice. Where `budget_source` is
    `"session"`, a larger `outputBudget` cannot lift the session's ceiling:
@@ -258,8 +259,10 @@ where no continuation resumes one of them, the page names its retry and no
 cursor, never a sibling's cursor, which would restart the sliced rows. A
 collection the budget shortened under a row it then dropped left with that
 row, which the sliced collection's continuation delivers.
-Where its continuation stands, it leads `continuations`, so `next_cursor` and
-the recovery continue the sliced collection.
+Where its continuation stands, it is the only continuation the page offers,
+so `next_cursor` and the recovery continue the sliced collection. A page whose
+sliced collection is complete offers no cursor: a sibling's cursor would
+restart the sliced rows, and the sibling's rows arrive through its own chain.
 
 `continuation_kind` names the cursor a page carries even where a lean
 rendering drops an empty `continuations` array. A cursor is rebased only on a page the native handler produced,
