@@ -3150,7 +3150,7 @@ function inheritedCompanionCut(
   projected: Record<string, unknown>,
   state: Pick<ReadOutputContinuationState, "inheritedCompanionPaths">,
 ): boolean {
-  return state.inheritedCompanionPaths.some((path) => Object.hasOwn(projected, path.split(".", 1)[0]!));
+  return state.inheritedCompanionPaths().some((path) => Object.hasOwn(projected, path.split(".", 1)[0]!));
 }
 
 /**
@@ -3332,10 +3332,12 @@ interface ReadOutputContinuationState {
   declaredPaths: readonly string[];
   /**
    * Collections beside `items` that an earlier budget pass shortened, read
-   * from the receipt the incoming page carried before any projection could
-   * drop it (Codex review round 18 of PR #1869).
+   * from the receipt the unprojected producer page carried, so no projection
+   * can drop it (Codex review round 18 of PR #1869). Read once, and only when
+   * a cut needs the answer: a page nothing cuts never reads the receipt
+   * (Codex review round 32).
    */
-  inheritedCompanionPaths: readonly string[];
+  inheritedCompanionPaths: () => readonly string[];
   /**
    * The reissue this read's own output limit named, with the page before and
    * after its cut: a budget retry carries it, sized for the rows it restores.
@@ -3371,6 +3373,7 @@ function captureReadOutputContinuationState(
   // that counts what it kept. A page nothing cuts, one that fits after string
   // compaction, or a collection or declaration the copy does not hold, is
   // never read for them (Codex review rounds 21 to 26, 30 and 31 of PR #1869).
+  let companionPaths: string[] | undefined;
   const collectionsBeforeBudget = new Map(
     readOutputContinuationRowCollections(projected).map((collection) => {
       const rows = rowCount(collection.value);
@@ -3417,7 +3420,7 @@ function captureReadOutputContinuationState(
     nativeHandler: readOutputPageIsNative(command, options),
     continuedPath: cursor?.path,
     declaredPaths: [],
-    inheritedCompanionPaths: inheritedCompanionPaths(source),
+    inheritedCompanionPaths: () => (companionPaths ??= inheritedCompanionPaths(source)),
   };
 }
 

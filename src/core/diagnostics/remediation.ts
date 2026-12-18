@@ -371,7 +371,7 @@ export const REMEDIATION_REGISTRY: readonly RemediationEntry[] = Object.freeze([
     code: "history_unknown_author_events",
     command: "pm history-author-acknowledge --all-actionable --dry-run",
     summary:
-      "Preview the actionable coordinates and the plan_fingerprint that binds them, then record an append-only attribution disposition for the complete current set: rerun with --attributed-author, --reviewer, --reason and --plan-fingerprint <value> in place of --dry-run.",
+      "Preview the actionable coordinates and the plan_fingerprint that binds them, then record an append-only attribution disposition for the complete current set: the fingerprint covers every selected event, while the preview lists at most 50, so where plan.omitted_count is above zero rerun the preview with --limit <n> to review them all, then rerun with --attributed-author, --reviewer, --reason and --plan-fingerprint <value> in place of --dry-run.",
   },
   {
     code: "provenance_value_domain_invalid",
@@ -389,7 +389,7 @@ export const REMEDIATION_REGISTRY: readonly RemediationEntry[] = Object.freeze([
     code: "validate_history_unknown_author_events",
     command: "pm history-author-acknowledge --all-actionable --dry-run",
     summary:
-      "Preview the actionable coordinates and the plan_fingerprint that binds them, then record an append-only attribution disposition for the complete current set: rerun with --attributed-author, --reviewer, --reason and --plan-fingerprint <value> in place of --dry-run.",
+      "Preview the actionable coordinates and the plan_fingerprint that binds them, then record an append-only attribution disposition for the complete current set: the fingerprint covers every selected event, while the preview lists at most 50, so where plan.omitted_count is above zero rerun the preview with --limit <n> to review them all, then rerun with --attributed-author, --reviewer, --reason and --plan-fingerprint <value> in place of --dry-run.",
   },
   // --- pm health: locks ---
   {

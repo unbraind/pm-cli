@@ -2510,6 +2510,34 @@ describe("read output contracts", () => {
     expect(page.items).toEqual([{ id: "a" }]);
   });
 
+  it("reads no inherited receipt on a page nothing cuts (Codex review round 32 of PR #1869)", () => {
+    let reads = 0;
+    let cached: Record<string, unknown> | undefined;
+    const receipt: Record<string, unknown> = { rows_compacted: true };
+    Object.defineProperty(receipt, "compacted_row_paths", {
+      enumerable: true,
+      get() {
+        reads += 1;
+        if (reads > 1) throw new Error("read twice");
+        return ["items"];
+      },
+    });
+    Object.defineProperty(receipt, "toJSON", {
+      value(this: Record<string, unknown>) {
+        cached ??= { ...this };
+        return cached;
+      },
+    });
+    const page = applyReadOutputDimensions(
+      "list",
+      { outputLimit: 2, outputBudget: "unbounded", outputRowContract: true },
+      { items: [{ id: "a" }], output_budget_truncation: receipt },
+    );
+    if (isReadOutputBudgetExceeded(page)) throw new Error("Expected the whole page.");
+    expect(page.items).toEqual([{ id: "a" }]);
+    expect(reads).toBe(1);
+  });
+
   it("reads no row declaration a strings-only budget pass leaves uncut (Codex review round 26 of PR #1869)", () => {
     const rowContract = Object.defineProperty({ command: "list", continuation_row_keys: ["items"] }, "row_keys", {
       enumerable: false,
