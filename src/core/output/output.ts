@@ -15,7 +15,7 @@ import { EXIT_CODE } from "../shared/constants.js";
 import { isHostOutputSuppressed } from "./output-control.js";
 import { projectMutationResult } from "./mutation-projection.js";
 import { projectLinkedTestReply } from "./linked-test-projection.js";
-import { attachReadOutputContracts, contextIntentRowId } from "../../sdk/context-intent-contracts.js";
+import { attachReadOutputContracts } from "../../sdk/context-intent-contracts.js";
 import { isReadRowContract, resolveReadRowContract } from "../../sdk/output-projection.js";
 import { attachOutputTokenAccounting } from "../../sdk/output-token-accounting.js";
 import { propagateContextUsageServingReceipt } from "../../sdk/context-usage.js";
@@ -1233,22 +1233,54 @@ interface PagedRowSnapshot {
 function snapshotPagedRows(page: unknown, commandOptions: Record<string, unknown>): PagedRowSnapshot {
   const record = isPlainObject(page) ? page : {};
   try {
-    const cursor: unknown = record.next_cursor;
+    // Only data properties are read, so no accessor runs before serialization
+    // runs it, as on main. A slot behind an accessor cannot be compared
+    // without running it: it is unverifiable, and the page counts as changed
+    // (Codex review rounds 14 and 33 of PR #1869).
+    const cursorSlot = snapshotDataSlot(record, "next_cursor");
+    const itemsSlot = snapshotDataSlot(record, "items");
+    if (cursorSlot.accessor === true || itemsSlot.accessor === true) return { rows: [], cursor: undefined, unreadable: true };
+    const cursor = cursorSlot.value;
     // Row identities are read only where the read layer may rebase a producer
     // cursor onto them, the page's own or the one a terminal page continued
     // from; a hook that adds a cursor still differs from the page (CodeRabbit
     // review, Codex review round 27 of PR #1869).
-    if (typeof readOutputProducerCursorSource(record, commandOptions) !== "string") return { rows: [], cursor };
-    const items: unknown = record.items;
+    if (typeof readOutputProducerCursorSource({ next_cursor: cursor }, commandOptions) !== "string") return { rows: [], cursor };
+    const items = itemsSlot.value;
     const rows: unknown[] = [];
     // Indexed reads into a host-owned array: a payload array may carry its own `map` (CodeRabbit review of PR #1869).
-    if (Array.isArray(items)) for (let index = 0; index < items.length; index += 1) rows.push(contextIntentRowId(items[index]));
+    if (Array.isArray(items)) for (let index = 0; index < items.length; index += 1) rows.push(snapshotRowId(snapshotDataSlot(items, String(index))));
     return { rows, cursor };
   } catch {
     // A payload getter may throw where serialization never reads it; the page
     // still renders, and counts as changed (Codex review round 14 of PR #1869).
     return { rows: [], cursor: undefined, unreadable: true };
   }
+}
+
+/** A slot's value where an own data property holds it; any other slot that answers the key is behind an accessor. */
+function snapshotDataSlot(owner: unknown, key: string): { value?: unknown; accessor?: true } {
+  if (owner === null || typeof owner !== "object") return {};
+  const descriptor = Object.getOwnPropertyDescriptor(owner, key);
+  if (descriptor !== undefined) return "value" in descriptor ? { value: descriptor.value } : { accessor: true };
+  return key in owner ? { accessor: true } : {};
+}
+
+/**
+ * A row's identity as the read layer names it (its own `id`, else its
+ * `item.id`), read from data properties only. One behind an accessor reads as
+ * a value no other snapshot holds, so the comparison counts it as changed.
+ */
+function snapshotRowId(row: { value?: unknown; accessor?: true }): unknown {
+  if (row.accessor === true) return Symbol("unverifiable row");
+  const own = snapshotDataSlot(row.value, "id");
+  if (own.accessor === true) return Symbol("unverifiable row id");
+  if (typeof own.value === "string") return own.value;
+  const item = snapshotDataSlot(row.value, "item");
+  if (item.accessor === true) return Symbol("unverifiable row item");
+  const nested = snapshotDataSlot(item.value, "id");
+  if (nested.accessor === true) return Symbol("unverifiable row item id");
+  return typeof nested.value === "string" ? nested.value : undefined;
 }
 
 /**

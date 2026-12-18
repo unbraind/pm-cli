@@ -1307,6 +1307,51 @@ describe("core/output/output", () => {
     expect(JSON.parse(formatOutput(matches, { json: true }))).toEqual(matches);
   });
 
+  it("runs no accessor-backed identity or cursor on a page nothing cuts (Codex review round 33 of PR #1869)", () => {
+    setActiveExtensionServices({
+      overrides: [{ layer: "project", name: "declining-output-service", service: "output_format", run: () => ({ handled: false }) }],
+    });
+    const options = { command: "list", commandOptions: {}, outputBudget: "unbounded", json: true };
+    const cursor = encodeQueryCursor("scope", "A", 0);
+    const countReads = (withCursor: boolean): number => {
+      let reads = 0;
+      const row = {
+        get id(): string {
+          reads += 1;
+          return "A";
+        },
+      };
+      formatOutput(withCursor ? { items: [row], next_cursor: cursor } : { items: [row] }, options);
+      return reads;
+    };
+    // The snapshot reads only data properties: a page with a producer cursor runs an identity getter as often as one without.
+    expect(countReads(true)).toBe(countReads(false));
+    // Every other accessor-backed slot is read by serialization alone and renders as main renders it.
+    const render = (page: Record<string, unknown>): unknown => JSON.parse(formatOutput(page, options));
+    expect(render({ items: [{ id: "A" }], get next_cursor() { return cursor; } })).toMatchObject({ next_cursor: cursor });
+    expect(render({ get items() { return [{ id: "A" }]; }, next_cursor: cursor })).toMatchObject({ items: [{ id: "A" }] });
+    const accessorRows: unknown[] = [];
+    Object.defineProperty(accessorRows, 0, { enumerable: true, get: () => ({ id: "A" }) });
+    expect(render({ items: accessorRows, next_cursor: cursor })).toMatchObject({ items: [{ id: "A" }] });
+    expect(render({ items: [{ get item() { return { id: "A" }; } }], next_cursor: cursor })).toMatchObject({ items: [{ item: { id: "A" } }] });
+    expect(render({ items: [{ item: { get id() { return "A"; } } }], next_cursor: cursor })).toMatchObject({ items: [{ item: { id: "A" } }] });
+    expect(render({ items: [{ item: { id: "A" } }, Object.create({ id: "B" }) as object], next_cursor: cursor })).toMatchObject({
+      items: [{ item: { id: "A" } }, {}],
+    });
+    // Rows without an identity read as none, and a trap that refuses the lookup leaves the page unverified.
+    expect(render({ items: [null, { title: "x" }], next_cursor: cursor })).toMatchObject({ items: [null, { title: "x" }] });
+    const refusing = new Proxy(
+      { title: "y" },
+      {
+        getOwnPropertyDescriptor(target, key) {
+          if (key === "id") throw new Error("refused");
+          return Reflect.getOwnPropertyDescriptor(target, key);
+        },
+      },
+    );
+    expect(render({ items: [refusing], next_cursor: cursor })).toMatchObject({ items: [{ title: "y" }] });
+  });
+
   it("renders rows whose identity getter throws, since serialization never reads it (Codex review round 14 of PR #1869)", () => {
     const row = Object.defineProperty({ title: "b" }, "id", {
       get() {
