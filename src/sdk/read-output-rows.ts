@@ -142,16 +142,17 @@ function reconciledRowContractEntry(
  * from that object, on which its accessor runs (CodeRabbit review, Codex
  * review round 21 of PR #1869). The map lives only as long as its batch, so a
  * returned page never keeps the rows it dropped alive (CodeRabbit and Greptile
- * reviews of PR #1869).
+ * reviews of PR #1869), and holds its clones weakly, so the envelopes a batch
+ * supersedes are released as it goes (Codex review round 26).
  */
-type RowPathCloneSources = Map<object, Record<string, unknown>>;
+type RowPathCloneSources = WeakMap<object, Record<string, unknown>>;
 
 /** Clone the owners along one row path and replace only its terminal value. */
 function replaceValueAtPath(
   result: Record<string, unknown>,
   rowPath: string,
   replacement: unknown,
-  rowPathCloneSources: RowPathCloneSources = new Map(),
+  rowPathCloneSources: RowPathCloneSources = new WeakMap(),
 ): Record<string, unknown> {
   const segments = rowPath.split(".");
   const replace = (value: unknown, offset: number): unknown => {
@@ -212,14 +213,45 @@ export function sliceReadOutputRowCollection(
   return sliced;
 }
 
+/**
+ * Spell a declared row path as the row lookup resolves it, so every reader
+ * compares one spelling: an array index in its canonical decimal form (`00`
+ * reads row 0), every other segment as declared. Only a path with a padded
+ * index reads the page (Codex review round 26 of PR #1869).
+ */
+function canonicalReadOutputRowPath(result: Record<string, unknown>, rowPath: string): string {
+  const segments = rowPath.split(".");
+  if (!segments.some((segment) => /^0\d/u.test(segment))) return rowPath;
+  let value: unknown = result;
+  for (const [index, segment] of segments.entries()) {
+    if (Array.isArray(value)) {
+      if (!/^\d+$/u.test(segment)) break;
+      segments[index] = String(Number(segment));
+      value = value[Number(segment)];
+    } else {
+      if (!isRecord(value)) break;
+      value = value[segment];
+    }
+  }
+  return segments.join(".");
+}
+
+/** Declared row paths in the spelling the row lookup resolves, each once. */
+function declaredReadOutputRowPaths(result: Record<string, unknown>, declared: unknown[]): string[] {
+  return [
+    ...new Set(
+      declared
+        .filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+        .map((entry) => canonicalReadOutputRowPath(result, entry)),
+    ),
+  ];
+}
+
 /** Resolve declared row paths, falling back to top-level array properties. */
 export function readOutputRowPaths(result: Record<string, unknown>): string[] {
   const contract = result.row_contract;
   if (isRecord(contract) && Array.isArray(contract.row_keys)) {
-    return contract.row_keys.filter(
-      (entry): entry is string =>
-        typeof entry === "string" && entry.trim().length > 0,
-    );
+    return declaredReadOutputRowPaths(result, contract.row_keys);
   }
   return Object.entries(result)
     .filter(([, value]) => Array.isArray(value))
@@ -232,10 +264,7 @@ export function readOutputContinuationRowPaths(
 ): string[] {
   const contract = result.row_contract;
   if (isRecord(contract) && Array.isArray(contract.continuation_row_keys)) {
-    return contract.continuation_row_keys.filter(
-      (entry): entry is string =>
-        typeof entry === "string" && entry.trim().length > 0,
-    );
+    return declaredReadOutputRowPaths(result, contract.continuation_row_keys);
   }
   return readOutputRowPaths(result);
 }
@@ -320,7 +349,7 @@ export function mapReadOutputRows(
   transform: (row: unknown, path: string, index: number) => unknown,
 ): Record<string, unknown> {
   let projected = result;
-  const sources: RowPathCloneSources = new Map();
+  const sources: RowPathCloneSources = new WeakMap();
   for (const collection of readOutputRowCollections(projected)) {
     const replacement = Array.isArray(collection.value)
       ? collection.value.map((row, index) =>
@@ -349,7 +378,7 @@ export function boundReadOutputRows(
 ): { result: Record<string, unknown>; truncated: boolean } {
   let projected = result;
   let truncated = false;
-  const sources: RowPathCloneSources = new Map();
+  const sources: RowPathCloneSources = new WeakMap();
   for (const collection of readOutputRowCollections(projected)) {
     const entries = Array.isArray(collection.value)
       ? collection.value

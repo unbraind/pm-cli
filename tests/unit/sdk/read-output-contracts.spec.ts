@@ -23,6 +23,7 @@ import {
   mapReadOutputRows,
   readOutputBudgetCollections,
   readOutputRowCollections,
+  readOutputRowPaths,
   sliceReadOutputRowCollection,
 } from "../../../src/sdk/read-output-rows.js";
 import {
@@ -2277,6 +2278,90 @@ describe("read output contracts", () => {
       if (isReadOutputBudgetExceeded(page)) throw new Error("Expected the compacted page.");
       expect((page.items as unknown[]).length).toBeGreaterThan(0);
     }
+  });
+
+  it("spells a padded declaration as its row lookup resolves it, so a replay names the retry for its descendants (Codex review round 26 of PR #1869)", () => {
+    const part = { a: "漢".repeat(240), b: "漢".repeat(240) };
+    const page = () => ({
+      items: [{ children: [{ parts: [part] }, { parts: [part, part] }] }],
+      row_contract: { command: "list", row_keys: ["items.00.children", "items.0.children.0.parts", "items.00.children.1.parts"] },
+    });
+    const partCounts = (result: Record<string, unknown>) =>
+      (result.items as { children: { parts: unknown[] }[] }[])[0]!.children.map((child) => child.parts.length);
+    const first = applyReadOutputDimensions("list", { outputBudget: 760 }, page());
+    if (isReadOutputBudgetExceeded(first)) throw new Error("Expected compacted rows.");
+    const continuation = first.output_budget_truncation?.continuations[0];
+    expect(continuation?.path).toBe("items.0.children");
+    const replay = applyReadOutputDimensions("list", { outputBudget: 760, outputCursor: continuation!.cursor }, page());
+    if (isReadOutputBudgetExceeded(replay)) throw new Error("Expected the replay page.");
+    // The replayed child lost a part: a cursor minted at its position on this sliced page would go stale.
+    expect(partCounts(replay)).toEqual([1]);
+    expect(replay.output_budget_truncation?.continuations).toEqual([]);
+    const retry = replay.output_budget_truncation?.recovery.sdk;
+    if (typeof retry !== "object") throw new Error("Expected the budget retry.");
+    const restored = applyReadOutputDimensions("list", { outputCursor: continuation!.cursor, ...retry }, page());
+    if (isReadOutputBudgetExceeded(restored)) throw new Error("Expected the restored page.");
+    expect(partCounts(restored)).toEqual([2]);
+    expect(readOutputRowPaths({ items: [[1]], extras: { "00": [1] }, row_contract: { row_keys: ["items.00", "items.0", "extras.00", "items.x.00"] } })).toEqual([
+      "items.0",
+      "extras.00",
+      "items.x.00",
+    ]);
+  });
+
+  it("keeps a replay's continuation where the budget shortened a row's collection and then dropped that row (Greptile review of PR #1869)", () => {
+    const page = () => ({
+      items: [
+        { id: "A", title: "a".repeat(400) },
+        { id: "B", title: "b".repeat(400) },
+        { id: "C", title: "c".repeat(400), note: "n".repeat(400), parts: Array.from({ length: 6 }, (_, index) => `${index}${"p".repeat(300)}`) },
+      ],
+      row_contract: { command: "list", row_keys: ["items"] },
+    });
+    const first = applyReadOutputDimensions("list", { outputBudget: 480 }, page());
+    if (isReadOutputBudgetExceeded(first)) throw new Error("Expected compacted rows.");
+    const firstCursor = first.output_budget_truncation?.continuations[0]?.cursor;
+    if (firstCursor === undefined) throw new Error("Expected an items continuation.");
+    const replay = applyReadOutputDimensions("list", { outputBudget: 480, outputCursor: firstCursor }, page());
+    if (isReadOutputBudgetExceeded(replay)) throw new Error("Expected the replay page.");
+    // C's parts were shortened before C left the page whole: B arrives whole, and the continuation delivers C next.
+    expect((replay.items as { id: string }[]).map((row) => row.id)).toEqual(["B"]);
+    expect(replay.output_budget_truncation?.compacted_row_paths).toContain("items.1.parts");
+    const next = replay.output_budget_truncation?.continuations[0];
+    expect(next?.path).toBe("items");
+    const following = applyReadOutputDimensions("list", { outputBudget: 480, outputCursor: next!.cursor }, page());
+    if (isReadOutputBudgetExceeded(following)) throw new Error("Expected the following page.");
+    expect((following.items as { id: string }[]).map((row) => row.id)).toEqual(["C"]);
+  });
+
+  it("bounds a collection declared at an array index (PR #1869)", () => {
+    const page = applyReadOutputDimensions("list", { outputLimit: 1 }, { grid: [[1, 2, 3], [4]], row_contract: { command: "list", row_keys: ["grid.0"] } });
+    if (isReadOutputBudgetExceeded(page)) throw new Error("Expected the bounded page.");
+    expect(page.grid).toEqual([[1], [4]]);
+  });
+
+  it("writes the inherited budget it reads into the rewritten receipt (CodeRabbit review of PR #1869)", () => {
+    const inherited = Object.defineProperty({ continuations: [{ path: "items", cursor: "earlier" }] }, "budget_tokens", { value: 600, enumerable: false });
+    const page = applyReadOutputDimensions("search", { outputLimit: 1 }, { items: [{ title: "A" }, { title: "B" }], output_budget_truncation: inherited });
+    if (isReadOutputBudgetExceeded(page)) throw new Error("Expected the cut page.");
+    expect(page.output_budget_truncation).toMatchObject({ budget_tokens: 600, recovery: { sdk: { outputBudget: 600 } } });
+  });
+
+  it("reads no row declaration a strings-only budget pass leaves uncut (Codex review round 26 of PR #1869)", () => {
+    const rowContract = Object.defineProperty({ command: "list", continuation_row_keys: ["items"] }, "row_keys", {
+      enumerable: false,
+      get() {
+        throw new Error("unloaded keys");
+      },
+    });
+    const page = applyReadOutputDimensions(
+      "list",
+      { outputBudget: 500, outputRowContract: false },
+      { items: [{ id: "i0", title: "t".repeat(3000) }], row_contract: rowContract },
+    );
+    if (isReadOutputBudgetExceeded(page)) throw new Error("Expected the string-compacted page.");
+    expect((page.items as { title: string }[])[0]!.title.length).toBeLessThan(3000);
+    expect(page.output_budget_truncation).toBeUndefined();
   });
 
   it("cuts an inherited sibling collection after replacing its owner (CodeRabbit review of PR #1869)", () => {

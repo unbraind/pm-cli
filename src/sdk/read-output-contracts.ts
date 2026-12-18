@@ -2614,11 +2614,14 @@ function attachReadOutputTruncationDisclosure(
     string,
     ReadOutputCollectionBeforeBudget
   >,
-  cut: ReadOutputCutCensus,
+  cutCensus: () => ReadOutputCutCensus,
   continuationState: Pick<ReadOutputContinuationState, "continuedPath" | "outputLimitReissue" | "declaredPaths" | "inheritedCompanionPaths">,
   format: "json" | "toon" | undefined,
+  shortened: ReadonlySet<object>,
 ): void {
   if (!receipt.rows_compacted) return;
+  // Counted only once rows were cut: a strings-only pass reads no declaration (Codex review round 26 of PR #1869).
+  const cut = cutCensus();
   const overridden =
     resolved.amount?.value === "unbounded" ? (["amount"] as const) : [];
   const { continuations, settledCursor } = settleBudgetContinuations(
@@ -2628,7 +2631,7 @@ function attachReadOutputTruncationDisclosure(
     continuationState.outputLimitReissue !== undefined,
     [...collectionsBeforeBudget.keys(), ...continuationState.declaredPaths],
     continuationState.continuedPath,
-    receipt.compacted_row_paths!,
+    replayRowsHoldShortened(projected, continuationState.continuedPath, shortened),
   );
   const continuationCursorRebased = settledCursor === "rebased";
   const primary = continuations[0];
@@ -2710,7 +2713,7 @@ function settleBudgetContinuations(
   limitReissued: boolean,
   collectionPaths: readonly string[],
   continuedPath: string | undefined,
-  compactedPaths: readonly string[],
+  keptRowsShortened: boolean,
 ): { continuations: PmReadOutputContinuation[]; settledCursor: ProducerCursorRebase } {
   const resumed = (path: string): boolean =>
     offered.some((entry) => entry.path === path) || (path === "items" && (continuationCursor === "rebased" || limitReissued));
@@ -2719,18 +2722,19 @@ function settleBudgetContinuations(
   // (Codex review round 24 of PR #1869).
   const leftWithItsRow = (path: string): boolean =>
     !cut.retained.has(path) &&
-    collectionPaths.some((owner) => path.startsWith(`${owner}.`) && !cut.keepsRow(owner, path.slice(owner.length + 1).split(".", 1)[0]!));
+    collectionPaths.some((owner) => path.startsWith(`${owner}.`) && !collectionHoldsRow(cut.kept.get(owner), path.slice(owner.length + 1).split(".", 1)[0]!));
   // A page an output cursor served is read for its sliced collection alone,
   // nested or not: its siblings repeat rows their own chains deliver (Greptile
   // review of PR #1869, Codex review round 21).
   const mustResume = (path: string): boolean => (continuedPath === undefined ? !leftWithItsRow(path) : path === continuedPath);
-  // What its kept rows hold counts too. The compactor names every collection
-  // it shortened, declared or not, and one below the sliced collection has no
-  // continuation on a replay page, whatever position its declaration names
-  // (Codex review rounds 23 and 25 of PR #1869). A cut an output limit made
-  // there is restored by the reissue its receipt names.
-  const descendantCut = continuedPath !== undefined && compactedPaths.some((path) => path.startsWith(`${continuedPath}.`));
-  const stranded = descendantCut || cut.paths.some((path) => mustResume(path) && !resumed(path));
+  // What its kept rows hold counts too: a collection the budget shortened
+  // under a row the page delivers, declared or not, has no continuation on a
+  // replay page, whatever position its declaration names (Codex review rounds
+  // 23 and 25 of PR #1869). One whose row the budget then dropped left with
+  // that row, which the sliced collection's continuation delivers whole
+  // (Greptile review). A cut an output limit made there is restored by the
+  // reissue its receipt names.
+  const stranded = keptRowsShortened || cut.paths.some((path) => mustResume(path) && !resumed(path));
   if (stranded) return { continuations: [], settledCursor: "impossible" };
   const continuations =
     continuedPath === undefined
@@ -2883,6 +2887,29 @@ function collectionHoldsRow(rows: unknown, row: string): boolean {
 }
 
 /**
+ * Whether a row a replay page delivers from its sliced collection holds a
+ * collection this budget pass shortened, compared by identity: the pass cuts
+ * rows in place, so one whose row it later dropped is no longer reachable
+ * from the rows it delivers.
+ */
+function replayRowsHoldShortened(
+  projected: Record<string, unknown>,
+  continuedPath: string | undefined,
+  shortened: ReadonlySet<object>,
+): boolean {
+  if (continuedPath === undefined) return false;
+  const collection = readOutputDeclaredRowCollections(projected).find((entry) => entry.path === continuedPath)?.value;
+  const pending: unknown[] = [collection];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (typeof value !== "object" || value === null) continue;
+    if (value !== collection && shortened.has(value)) return true;
+    pending.push(...(Array.isArray(value) ? value : Object.values(value)));
+  }
+  return false;
+}
+
+/**
  * The producer cursor a budget pass leaves: rebased onto its delivered rows
  * where it withheld rows of its own, else as an output limit settled it.
  */
@@ -2909,13 +2936,10 @@ function settleBudgetPassProducerCursor(
  * leaves the cursor as the limit settled it; one that withholds rows owns the
  * cursor again (GH-1371).
  */
-function outputLimitNamedReissue(projected: Record<string, unknown>): boolean {
-  // A producer's receipt is payload: one that throws when read names no reissue (Codex review round 20 of PR #1869).
-  try {
-    return isRecord(projected.applied_bound) && projected.applied_bound.restore_with === "recovery";
-  } catch {
-    return false;
-  }
+function outputLimitNamedReissue(compacted: Record<string, unknown>): boolean {
+  // Read on the budget pass's copy, which holds plain data: a producer's
+  // accessor ran when the copy was taken, as on main.
+  return isRecord(compacted.applied_bound) && compacted.applied_bound.restore_with === "recovery";
 }
 
 /**
@@ -3030,13 +3054,18 @@ function readOutputCutPaths(
 interface ReadOutputCutCensus {
   readonly paths: readonly string[];
   readonly retained: ReadonlyMap<string, number>;
-  keepsRow(owner: string, row: string): boolean;
+  /** Each collection the page still holds, by path. */
+  readonly kept: ReadonlyMap<string, unknown>;
 }
 
 function readOutputCutCensus(
   projected: Record<string, unknown>,
   rowsBefore: ReadonlyMap<string, number>,
 ): ReadOutputCutCensus {
+  // Nothing counted before is nothing cut: a budget pass that has not cut rows
+  // yet reads no declaration (Codex review round 26 of PR #1869). Retained
+  // and kept collections are only ever consulted for a cut path.
+  if (rowsBefore.size === 0) return { paths: [], retained: new Map(), kept: new Map() };
   // A nested collection under a row the cut removed leaves the page: absent
   // from the census, it counts as cut.
   const kept = new Map<string, unknown>(readOutputDeclaredRowCollections(projected).map((collection) => [collection.path, collection.value]));
@@ -3045,7 +3074,7 @@ function readOutputCutCensus(
   return {
     paths: [...rowsBefore].flatMap(([path, before]) => ((retained.get(path) ?? 0) < before ? [path] : [])),
     retained,
-    keepsRow: (owner, row) => collectionHoldsRow(kept.get(owner), row),
+    kept,
   };
 }
 
@@ -3106,6 +3135,8 @@ function invalidateInheritedOutputContinuation(
   if (tokens === undefined) return;
   projected.output_budget_truncation = {
     ...receipt.fields,
+    // The budget the retry below carries, as read once (CodeRabbit review of PR #1869).
+    budget_tokens: tokens,
     continuation_available: false,
     continuation_cursor_rebased: continuation === "producer_cursor",
     continuations: [],
@@ -3281,9 +3312,10 @@ function captureReadOutputContinuationState(
   // An output limit cuts before anything else reads the page, so its census
   // and declared paths are taken now, as the limit reads the page. Without a
   // limit only a budget cuts, so they are taken from the copy its compaction
-  // is about to cut, with the reader that counts what it kept: a page that
-  // fits, or a collection or declaration the copy does not hold, is never
-  // read (Codex review rounds 23 to 25 of PR #1869).
+  // is about to cut rows from, with the reader that counts what it kept: a
+  // page that fits after string compaction, or a collection or declaration
+  // the copy does not hold, is never read (Codex review rounds 23 to 26 of
+  // PR #1869).
   const collectionsBeforeBudget = new Map(
     readOutputContinuationRowCollections(projected).map((collection) => {
       const rows = rowCount(collection.value);
@@ -3376,7 +3408,7 @@ function readOutputDeclaredRowPaths(page: Record<string, unknown>): string[] {
   return [...new Set([...readOutputRowPaths(page), ...readOutputContinuationRowPaths(page)])];
 }
 
-/** Count the copy a budget's row compaction is about to cut, where no output limit counted the page already. */
+/** Count the copy a budget's row compaction is about to cut, once, before its first cut, where no output limit counted the page already. */
 function adoptBudgetCopyCensus(state: ReadOutputContinuationState, copy: Record<string, unknown>): void {
   if (!state.censusFromBudgetCopy) return;
   state.censusFromBudgetCopy = false;
@@ -3427,7 +3459,7 @@ function compactReadOutputProjection(
     bindingBudget.tokens,
     minimumRowsByPath,
     format,
-    (compacted) => {
+    (compacted, shortened) => {
       refreshReadOutputDeliveredCounts(compacted, deliveredSource);
       refreshTailRetentionRowCounters(compacted, resolved.command, continuationState);
       const continuationCursor = settleBudgetPassProducerCursor(
@@ -3443,9 +3475,10 @@ function compactReadOutputProjection(
         continuationCursor,
         measuredResultTokens,
         continuationState.collectionsBeforeBudget,
-        readOutputCutCensus(compacted, continuationState.rowsBefore),
+        () => readOutputCutCensus(compacted, continuationState.rowsBefore),
         continuationState,
         format,
+        shortened,
       );
       if (resolved.command === "history" && isRecord(compacted.projection)) {
         compacted.has_more =

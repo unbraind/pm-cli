@@ -1252,6 +1252,10 @@ describe("core/output/output", () => {
   it("snapshots row identities without calling a payload array's own map (CodeRabbit review of PR #1869)", () => {
     const items = Object.assign([{ id: "A", title: "A" }, { id: "B", title: "B" }], { map: "metadata" });
     const page = { items, count: 2, total: 4, has_more: true, next_cursor: encodeQueryCursor("scope", "B", 1) };
+    // A registered hook that declines makes the page's identities be snapshotted and compared.
+    setActiveExtensionServices({
+      overrides: [{ layer: "project", name: "declining-output-service", service: "output_format", run: () => ({ handled: false }) }],
+    });
     const delivered = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
     expect(delivered.items).toEqual([{ id: "A", title: "A" }]);
     expect(decodeQueryCursorEnvelope(delivered.next_cursor)).toMatchObject({ after_id: "A", after_index: 0 });
@@ -1267,6 +1271,14 @@ describe("core/output/output", () => {
       },
     });
     expect(JSON.parse(formatOutput({ items: [row] }, { json: true }))).toEqual({ items: [{ title: "A" }] });
+    // A registered hook that declines leaves a page without a producer cursor unread too: nothing could be rebased.
+    setActiveExtensionServices({
+      overrides: [{ layer: "project", name: "declining-output-service", service: "output_format", run: () => ({ handled: false }) }],
+    });
+    expect(JSON.parse(formatOutput({ items: [row] }, { json: true }))).toEqual({ items: [{ title: "A" }] });
+    // A cursor beside rows held elsewhere than `items` has no item identity to read.
+    const matches = { matches: [{ path: "a.ts" }], next_cursor: "opaque" };
+    expect(JSON.parse(formatOutput(matches, { json: true }))).toEqual(matches);
   });
 
   it("renders rows whose identity getter throws, since serialization never reads it (Codex review round 14 of PR #1869)", () => {

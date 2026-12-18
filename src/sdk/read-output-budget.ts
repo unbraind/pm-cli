@@ -419,18 +419,25 @@ function compactRowsToBudget(
   budget: number,
   minimumRowsByPath: ReadonlyMap<string, number>,
   format: "json" | "toon" | undefined,
-  finalize: ((result: Record<string, unknown>) => void) | undefined,
+  finalize: ((result: Record<string, unknown>, shortened: ReadonlySet<object>) => void) | undefined,
   retainsTail: (path: string) => boolean,
   deferredPath: (path: string) => boolean,
+  beforeRows: (copy: Record<string, unknown>) => void,
 ): void {
+  // Each collection this pass shortened, by identity: rows are cut in place,
+  // so one whose owner row a later cut drops leaves the page with that row.
+  const shortened = new Set<object>();
   for (
     let iteration = 0;
     iteration < MAX_COMPACTION_ITERATIONS;
     iteration += 1
   ) {
-    finalize?.(result);
+    finalize?.(result, shortened);
     settleCandidateEstimate(result, receipt, budget, format);
     if (receipt.estimated_tokens <= budget) return;
+    // The copy rows are about to be cut from, for a caller that counts them
+    // once, before the first cut.
+    beforeRows(result);
     const candidate = selectCompactionCollection(result, minimumRowsByPath, deferredPath);
     if (!candidate) return;
     const minimumRows = Math.max(1, minimumRowsByPath.get(candidate.path) ?? 0);
@@ -453,10 +460,11 @@ function compactRowsToBudget(
       if (typeof result.count === "number") result.count = countReadOutputRows(result);
       if (typeof result.returned_count === "number") result.returned_count = countReadOutputRows(result);
       if (candidate.path === "items") result.applied_limit = length;
-      finalize?.(result);
+      finalize?.(result, shortened);
       settleCandidateEstimate(result, receipt, budget, format);
     };
     receipt.rows_compacted = true;
+    shortened.add(candidate.value);
     receipt.compacted_row_paths = [
       ...new Set([...(receipt.compacted_row_paths ?? []), candidate.path]),
     ].sort((left, right) => left.localeCompare(right));
@@ -488,12 +496,12 @@ export function compactReadOutputToBudget(
   budget: number,
   minimumRowsByPath: ReadonlyMap<string, number> = new Map(),
   format?: "json" | "toon",
-  finalize?: (result: Record<string, unknown>) => void,
+  finalize?: (result: Record<string, unknown>, shortened: ReadonlySet<object>) => void,
   preserveStrings = false,
   retainsTail: (path: string) => boolean = () => false,
   surface?: string,
   deferredPath: (path: string) => boolean = () => false,
-  beforeRows?: (copy: Record<string, unknown>) => void,
+  beforeRows: (copy: Record<string, unknown>) => void = () => {},
 ): Record<string, unknown> {
   const stringCompactionState: StringCompactionState = { compacted: false };
   const compacted = Object.fromEntries(
@@ -510,9 +518,7 @@ export function compactReadOutputToBudget(
   preserveReadOutputRowContract(result, compacted);
   receipt.strings_compacted = stringCompactionState.compacted;
   compacted.read_output = receipt;
-  // The copy row compaction is about to cut, for a caller that counts its rows first.
-  beforeRows?.(compacted);
-  compactRowsToBudget(compacted, receipt, budget, minimumRowsByPath, format, finalize, retainsTail, deferredPath);
+  compactRowsToBudget(compacted, receipt, budget, minimumRowsByPath, format, finalize, retainsTail, deferredPath, beforeRows);
   updateReadOutputReceiptEstimate(compacted, receipt, format);
   return compacted;
 }

@@ -1230,11 +1230,16 @@ interface PagedRowSnapshot {
 function snapshotPagedRows(page: unknown): PagedRowSnapshot {
   const record = isPlainObject(page) ? page : {};
   try {
+    const cursor: unknown = record.next_cursor;
+    // Only a producer's own cursor is ever rebased, so a page without one has
+    // no row identity to read; a hook that adds a cursor still differs from
+    // it (CodeRabbit review of PR #1869).
+    if (typeof cursor !== "string") return { rows: [], cursor };
     const items: unknown = record.items;
     const rows: unknown[] = [];
     // Indexed reads into a host-owned array: a payload array may carry its own `map` (CodeRabbit review of PR #1869).
     if (Array.isArray(items)) for (let index = 0; index < items.length; index += 1) rows.push(contextIntentRowId(items[index]));
-    return { rows, cursor: record.next_cursor };
+    return { rows, cursor };
   } catch {
     // A payload getter may throw where serialization never reads it; the page
     // still renders, and counts as changed (Codex review round 14 of PR #1869).

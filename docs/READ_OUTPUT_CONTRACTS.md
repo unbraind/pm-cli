@@ -26,6 +26,10 @@ returns. A result may additionally declare `continuation_row_keys` when a
 nested evidence collection must resume independently without redefining the
 primary rows that `--output-limit` bounds. Cost compaction may inspect both
 primary and nested collections; it does not rely on command-specific keys.
+A declared path is read in the spelling its row lookup resolves: an array
+index is canonical decimal, so `items.00.children` is the collection
+`items.0.children`, and continuations, cursors and receipts name it that way.
+Two spellings of one collection are one declaration.
 The runtime uses that declaration internally on every read but omits the
 repeated metadata from results by default. Request
 `--output-row-contract` / `outputRowContract: true` when a consumer needs the
@@ -245,15 +249,19 @@ continuation replays, a collection under a plain object such as
 `details.extras` included, or `items` itself where a row it keeps lost nested
 rows: neither an `items` continuation nor a rebased producer cursor resumes
 it then, and a replay of the nested rows cuts `items` again from their first
-row. A nested collection that left the page with its row returns whole when
-the declared owner that withheld that row delivers it through its chain, but
+row. A nested collection that left the page with its row is delivered again
+when the declared owner that withheld that row delivers it through its chain,
+subject to that page's own limits and budget, whose receipt names their
+recovery if they cut it again; but
 one the page still holds, shortened, is resumed only by its own continuation,
 which a cut below one of its kept rows withholds. One that left because a cut
 shortened an undeclared collection under a kept row has no chain at all, and
 the page names its retry. On a page an output cursor served, only the sliced collection counts,
 nested or not, with the collections its kept rows hold, declared or not:
 where no continuation resumes one of them, the page names its retry and no
-cursor, never a sibling's cursor, which would restart the sliced rows.
+cursor, never a sibling's cursor, which would restart the sliced rows. A
+collection the budget shortened under a row it then dropped left with that
+row, which the sliced collection's continuation delivers.
 Where its continuation stands, it leads `continuations`, so `next_cursor` and
 the recovery continue the sliced collection.
 
