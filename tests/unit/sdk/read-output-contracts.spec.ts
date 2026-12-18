@@ -2280,7 +2280,7 @@ describe("read output contracts", () => {
     }
   });
 
-  it("spells a padded declaration as its row lookup resolves it, so a replay names the retry for its descendants (Codex review round 26 of PR #1869)", () => {
+  it("names the retry for a replay's shortened descendants under a padded declaration (Codex review round 26 of PR #1869)", () => {
     const part = { a: "漢".repeat(240), b: "漢".repeat(240) };
     const page = () => ({
       items: [{ children: [{ parts: [part] }, { parts: [part, part] }] }],
@@ -2292,7 +2292,7 @@ describe("read output contracts", () => {
     if (isReadOutputBudgetExceeded(first)) throw new Error("Expected compacted rows.");
     const continuation = first.output_budget_truncation?.continuations[0];
     if (continuation === undefined) throw new Error("Expected a children continuation.");
-    expect(continuation.path).toBe("items.0.children");
+    expect(continuation.path).toBe("items.00.children");
     const replay = applyReadOutputDimensions("list", { outputBudget: 760, outputCursor: continuation.cursor }, page());
     if (isReadOutputBudgetExceeded(replay)) throw new Error("Expected the replay page.");
     // The replayed child lost a part: a cursor minted at its position on this sliced page would go stale.
@@ -2303,20 +2303,30 @@ describe("read output contracts", () => {
     const restored = applyReadOutputDimensions("list", { outputCursor: continuation.cursor, ...retry }, page());
     if (isReadOutputBudgetExceeded(restored)) throw new Error("Expected the restored page.");
     expect(partCounts(restored)).toEqual([2]);
-    expect(readOutputRowPaths({ items: [[1]], extras: { "00": [1] }, row_contract: { row_keys: ["items.00", "items.0", "extras.00", "items.x.00", "missing.00"] } })).toEqual([
-      "items.0",
-      "extras.00",
-      "items.x.00",
-      "missing.00",
-    ]);
-    // Nothing past the last padded index is read (Codex review round 27 of PR #1869).
+    // Declarations are read as declared, without reading the page (Codex review rounds 27 and 28 of PR #1869).
     const owner = Object.defineProperty({}, "children", {
       enumerable: true,
       get() {
         throw new Error("unloaded");
       },
     });
-    expect(readOutputRowPaths({ items: [owner], row_contract: { row_keys: ["items.00.children"] } })).toEqual(["items.0.children"]);
+    expect(readOutputRowPaths({ items: [owner], row_contract: { row_keys: ["items.00.children"] } })).toEqual(["items.00.children"]);
+    // A declared spelling resumes as declared, and a selector is read only as far as it is matched.
+    const sliced = sliceReadOutputRowCollection({ items: [{ parts: [1, 2, 3] }], row_contract: { row_keys: ["items.00.parts"] } }, "items.00.parts", 1);
+    expect((sliced.items as { parts: number[] }[])[0]!.parts).toEqual([2, 3]);
+    const meta = Object.defineProperty({ visible: "yes" }, "cached", {
+      enumerable: false,
+      get() {
+        throw new Error("unloaded");
+      },
+    });
+    const selected = applyReadOutputDimensions(
+      "list",
+      { outputInclude: "meta.cached.00", outputBudget: "unbounded" },
+      { items: [{ id: "a" }], meta, row_contract: { command: "list", row_keys: ["items"] } },
+    );
+    if (isReadOutputBudgetExceeded(selected)) throw new Error("Expected the selected page.");
+    expect(selected.meta).toEqual({ visible: "yes" });
   });
 
   it("keeps a replay's continuation where the budget shortened a row's collection and then dropped that row (Greptile review of PR #1869)", () => {
@@ -2345,17 +2355,15 @@ describe("read output contracts", () => {
     expect((following.items as { id: string }[]).map((row) => row.id)).toEqual(["C"]);
   });
 
-  it("selects a padded declaration's rows by either spelling of its index (Greptile review of PR #1869)", () => {
+  it("selects a padded declaration's rows by its declared spelling (Greptile review of PR #1869)", () => {
     const page = () => ({
       items: [{ id: "A", children: [{ id: "c1", title: "one", body: "b" }] }],
       extras: { "00": [{ title: "kept", body: "b" }] },
       row_contract: { command: "list", row_keys: ["items.00.children", "extras.00"] },
     });
-    for (const selector of ["items.00.children.title", "items.0.children.title"]) {
-      const projected = applyReadOutputDimensions("list", { outputInclude: selector }, page());
-      if (isReadOutputBudgetExceeded(projected)) throw new Error("Expected the projected page.");
-      expect((projected.items as { children: unknown[] }[])[0]!.children).toEqual([{ title: "one" }]);
-    }
+    const projected = applyReadOutputDimensions("list", { outputInclude: "items.00.children.title" }, page());
+    if (isReadOutputBudgetExceeded(projected)) throw new Error("Expected the projected page.");
+    expect((projected.items as { children: unknown[] }[])[0]!.children).toEqual([{ title: "one" }]);
     // An object map's literal "00" key is its own spelling.
     const mapped = applyReadOutputDimensions("list", { outputInclude: "extras.00.title" }, page());
     if (isReadOutputBudgetExceeded(mapped)) throw new Error("Expected the projected page.");

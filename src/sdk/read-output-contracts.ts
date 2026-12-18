@@ -103,7 +103,6 @@ import {
   readOutputProducerCursorSource,
   type PmReadOutputInvocationProvenance,
 } from "./read-output/provenance.js";
-import { canonicalReadOutputRowPath } from "./read-output/row-path-spelling.js";
 
 /** Stable output dimensions shared by every read surface. */
 export const PM_READ_OUTPUT_DIMENSIONS = [
@@ -1892,17 +1891,14 @@ function applyIncludeProjection(
     return applyGetIncludeProjection(result, selectors);
   }
   const rows = readOutputRowPaths(result);
-  // Selectors are matched in the spelling the declared paths are read in, so a
-  // padded index selects as its declaration does (Greptile review of PR #1869).
-  const canonicalSelectors = selectors.map((selector) => canonicalReadOutputRowPath(result, selector));
-  const qualifiedRowSelectors = canonicalSelectors.flatMap((selector) =>
+  const qualifiedRowSelectors = selectors.flatMap((selector) =>
     rows.flatMap((rowPath) =>
       selector.startsWith(`${rowPath}.`)
         ? [selector.slice(rowPath.length + 1)]
         : [],
     ),
   );
-  const selectedRoot = canonicalSelectors.some(
+  const selectedRoot = selectors.some(
     (selector) =>
       Object.hasOwn(result, selector.split(".")[0]!) &&
       !rows.some((rowPath) => selector.startsWith(`${rowPath}.`)),

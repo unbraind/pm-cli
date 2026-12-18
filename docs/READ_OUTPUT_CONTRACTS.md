@@ -26,13 +26,6 @@ returns. A result may additionally declare `continuation_row_keys` when a
 nested evidence collection must resume independently without redefining the
 primary rows that `--output-limit` bounds. Cost compaction may inspect both
 primary and nested collections; it does not rely on command-specific keys.
-A declared path is read in the spelling its row lookup resolves: an array
-index is canonical decimal, so `items.00.children` is the collection
-`items.0.children`, and continuations, cursors and receipts name it that way.
-Two spellings of one collection are one declaration, and an
-`--output-include` selector is matched in that spelling too, so
-`items.00.children.title` and `items.0.children.title` select alike, while an
-object map's literal `"00"` key stays its own.
 The runtime uses that declaration internally on every read but omits the
 repeated metadata from results by default. Request
 `--output-row-contract` / `outputRowContract: true` when a consumer needs the

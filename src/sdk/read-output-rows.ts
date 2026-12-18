@@ -5,7 +5,6 @@
  * envelopes, including dot-delimited nested paths used by graph projections.
  */
 import { PM_READ_ROW_JQ_SELECTOR } from "./output-projection.js";
-import { canonicalReadOutputRowPath } from "./read-output/row-path-spelling.js";
 
 /** One declared array or object-map row collection in a read envelope. */
 export interface PmReadOutputRowCollection {
@@ -214,22 +213,14 @@ export function sliceReadOutputRowCollection(
   return sliced;
 }
 
-/** Declared row paths in the spelling the row lookup resolves, each once. */
-function declaredReadOutputRowPaths(result: Record<string, unknown>, declared: unknown[]): string[] {
-  return [
-    ...new Set(
-      declared
-        .filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
-        .map((entry) => canonicalReadOutputRowPath(result, entry)),
-    ),
-  ];
-}
-
 /** Resolve declared row paths, falling back to top-level array properties. */
 export function readOutputRowPaths(result: Record<string, unknown>): string[] {
   const contract = result.row_contract;
   if (isRecord(contract) && Array.isArray(contract.row_keys)) {
-    return declaredReadOutputRowPaths(result, contract.row_keys);
+    return contract.row_keys.filter(
+      (entry): entry is string =>
+        typeof entry === "string" && entry.trim().length > 0,
+    );
   }
   return Object.entries(result)
     .filter(([, value]) => Array.isArray(value))
@@ -242,7 +233,10 @@ export function readOutputContinuationRowPaths(
 ): string[] {
   const contract = result.row_contract;
   if (isRecord(contract) && Array.isArray(contract.continuation_row_keys)) {
-    return declaredReadOutputRowPaths(result, contract.continuation_row_keys);
+    return contract.continuation_row_keys.filter(
+      (entry): entry is string =>
+        typeof entry === "string" && entry.trim().length > 0,
+    );
   }
   return readOutputRowPaths(result);
 }
