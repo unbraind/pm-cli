@@ -3266,13 +3266,24 @@ function readInheritedBudgetReceipt(value: unknown): { continues: boolean; token
 /** Commands whose page reports an absent continuation as `next_cursor: null` rather than omitting it. */
 const NULL_NEXT_CURSOR_READ_SURFACES = new Set<PmReadOutputSurface>(["list"]);
 
-/** Remove a producer cursor that would continue past withheld rows, in the command's own no-cursor spelling. */
+/**
+ * Remove a producer cursor that would continue past withheld rows, in the
+ * command's own no-cursor spelling. `aggregate` names its producer cursor
+ * `next_after`, the key of the last group it delivered (Codex review round 46
+ * of PR #1869).
+ */
 function withholdProducerCursor(
   projected: Record<string, unknown>,
   command: PmReadOutputSurface,
 ): void {
   if (NULL_NEXT_CURSOR_READ_SURFACES.has(command)) projected.next_cursor = null;
   else delete projected.next_cursor;
+  if (command === "aggregate" && typeof projected.next_after === "string") projected.next_after = null;
+}
+
+/** Whether the page offers a producer cursor: `next_cursor`, or `aggregate`'s `next_after`. */
+function offersProducerCursor(projected: Record<string, unknown>, command: PmReadOutputSurface): boolean {
+  return (projected.next_cursor !== undefined && projected.next_cursor !== null) || (command === "aggregate" && typeof projected.next_after === "string");
 }
 
 /**
@@ -3308,10 +3319,9 @@ function settleOutputLimitedProducerCursor(
     }
   }
   // Any cursor the page still offers, whatever its representation (an
-  // extension's own offset token), would skip the rows this cut withheld.
-  if (projected.next_cursor !== undefined && projected.next_cursor !== null) {
-    withholdProducerCursor(projected, command);
-  }
+  // extension's own offset token, `aggregate`'s group key), would skip the
+  // rows this cut withheld.
+  if (offersProducerCursor(projected, command)) withholdProducerCursor(projected, command);
   // The bound's own census of the uncut page: no collection exceeds this limit.
   // A fold, not a spread: a caller's contract may declare more collections
   // than an engine accepts as arguments.

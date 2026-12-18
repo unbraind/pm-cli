@@ -2496,6 +2496,26 @@ describe("read output contracts", () => {
     expect(retried.continuations).toEqual([]);
   });
 
+  it("withholds aggregate's next_after where an output limit cut its groups (Codex review round 46 of PR #1869)", () => {
+    const page = (nextAfter: string | null) => ({
+      groups: ["a", "b", "c"].map((assignee) => ({ group: { assignee }, count: 1 })),
+      returned_count: 3,
+      truncated: nextAfter !== null,
+      next_after: nextAfter,
+    });
+    // The producer's cursor names group c, so --after would skip b and c; the reissue is the only route.
+    const cut = applyReadOutputDimensions("aggregate", { outputLimit: 1, outputBudget: "unbounded" }, page('assignee:"c"')) as Record<string, unknown>;
+    expect(cut.groups).toEqual([{ group: { assignee: "a" }, count: 1 }]);
+    expect(cut.next_after).toBeNull();
+    expect(cut.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 3 } } });
+    // A last page offers no cursor to withhold.
+    const last = applyReadOutputDimensions("aggregate", { outputLimit: 1, outputBudget: "unbounded" }, page(null)) as Record<string, unknown>;
+    expect(last.next_after).toBeNull();
+    // A page the limit does not cut keeps the producer's cursor.
+    const whole = applyReadOutputDimensions("aggregate", { outputLimit: 3, outputBudget: "unbounded" }, page('assignee:"c"')) as Record<string, unknown>;
+    expect(whole.next_after).toBe('assignee:"c"');
+  });
+
   it("reads a declared collection once where an output limit cuts nothing (Codex review round 30 of PR #1869)", () => {
     let reads = 0;
     const section = { toJSON: () => ({ rows: [1, 2] }) } as Record<string, unknown>;

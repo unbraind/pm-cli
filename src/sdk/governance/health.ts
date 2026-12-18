@@ -37,7 +37,7 @@ import {
   KNOWN_EXTENSION_CAPABILITIES,
   type LoadedExtension,
 } from "../../core/extensions/loader.js";
-import { enforceHistoryStreamPolicyForItems, historyStreamPolicyRefuses } from "../../core/history/history-stream-policy.js";
+import { enforceHistoryStreamPolicyForItems, historyStreamPolicyActs } from "../../core/history/history-stream-policy.js";
 import { scanHistoryDrift } from "../../core/history/drift-scan.js";
 import { scanLockHealth } from "../../core/lock/lock-gc.js";
 import {
@@ -2940,25 +2940,22 @@ function attachHealthRemediationMaps(params: {
 }
 
 /**
- * Whether the complete scan a truncated provenance sample would name refuses.
- * A run that skipped the drift check skipped the history stream policy too,
- * and the complete scan enforces it, so this asks whether the policy refuses a
- * live item: an id that names no stream file, or a missing stream under
- * `strict_error`. A run that enforced the policy already passed it.
+ * Whether this run cannot vouch for the complete scan a truncated provenance
+ * sample would name. A run that skipped the drift check skipped the history
+ * stream policy too, and the complete scan enforces it. Where every live
+ * item's stream exists, that policy does nothing. Where one is missing, or an
+ * id names no stream file, it creates or refuses that stream, and whether it
+ * can is decided only when it runs, so the scan is not offered. A run that
+ * enforced the policy already passed it.
  */
-async function resolveCompleteScanRefused(params: {
+async function resolveCompleteScanUnvouched(params: {
   pmRoot: string;
-  settings: PmSettings;
   items: ReadonlyArray<{ id: string }>;
   skipDrift: boolean;
   sampleComplete: boolean;
 }): Promise<boolean> {
   if (!params.skipDrift || params.sampleComplete) return false;
-  return historyStreamPolicyRefuses({
-    pmRoot: params.pmRoot,
-    settings: params.settings,
-    itemIds: params.items.map((item) => item.id),
-  });
+  return historyStreamPolicyActs({ pmRoot: params.pmRoot, itemIds: params.items.map((item) => item.id) });
 }
 
 /** The storage remedies this diagnosis scopes to the tracker it read, in place of the registry's defaults. */
@@ -2966,16 +2963,16 @@ function buildHealthStorageRemediation(params: {
   inProgressRemediation: Record<string, string>;
   commandScopeArgs: readonly string[];
   normalizable: boolean;
-  completeScanRefused: boolean;
+  completeScanUnvouched: boolean;
 }): Record<string, string | null> {
   const { commandScopeArgs } = params;
   return {
     ...params.inProgressRemediation,
     // The complete scan and the provenance repair act on the tracker this
     // diagnosis read, even when the caller selected it explicitly. The scan is
-    // not offered where the history stream policy it enforces would refuse it
-    // (Codex review rounds 44 and 45 of PR #1869).
-    provenance_scan_truncated: params.completeScanRefused
+    // offered only where the history stream policy it enforces does nothing
+    // (Codex review rounds 44 to 46 of PR #1869).
+    provenance_scan_truncated: params.completeScanUnvouched
       ? null
       : renderPmCommand(["health", "--full", "--json", ...commandScopeArgs]),
     // The disposition applies only a plan its own preview fingerprinted, so
@@ -3170,8 +3167,8 @@ export async function runHealth(
     options,
   );
   const provenanceWarnings = provenanceResolverHealth.warnings;
-  const completeScanRefused = await resolveCompleteScanRefused({
-    pmRoot, settings, items, skipDrift: skipPolicy.skipDrift, sampleComplete: provenanceResolverHealth.sample.complete,
+  const completeScanUnvouched = await resolveCompleteScanUnvouched({
+    pmRoot, items, skipDrift: skipPolicy.skipDrift, sampleComplete: provenanceResolverHealth.sample.complete,
   });
   const locksCheck = await buildLocksCheck(pmRoot);
   const integrityCheck = skipPolicy.skipIntegrity && !requireMergeDrivers
@@ -3291,7 +3288,7 @@ export async function runHealth(
       inProgressRemediation: inProgressWorkHealth.remediation,
       commandScopeArgs,
       normalizable: provenanceResolverHealth.sample.complete,
-      completeScanRefused,
+      completeScanUnvouched,
     }),
   });
   // Telemetry is an opt-out, non-critical observability feature. Its operational

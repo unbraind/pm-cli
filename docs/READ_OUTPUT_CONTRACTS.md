@@ -314,7 +314,11 @@ the limit settled it; one that withholds rows continues them as described
 under budget compaction. No cursor, producer or output, advances past a
 row the page keeps whose nested rows either cut withheld, since it would skip
 them; an output cursor over those nested rows themselves (`items.0.rows`)
-still continues them. A page an output cursor served offers no
+still continues them. A list the contract does not declare holds no nested
+rows in this sense: where a budget only shortened such a list and cut no
+`items` rows, the producer cursor still goes to `--after` with
+`continuation_kind: "none"` beside the budget retry, which a caller that needs
+those values takes first (step 3). A page an output cursor served offers no
 continuation for a collection that contains or lies inside the one that cursor
 sliced, since its rows there are not the rows a replay holds. Unless that
 cursor sliced `items` itself, such a page that withholds rows keeps no

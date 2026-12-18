@@ -1280,7 +1280,7 @@ describe("runHealth", () => {
     });
   });
 
-  it("offers no complete scan the history stream policy would refuse (Codex review rounds 44 and 45 of PR #1869)", async () => {
+  it("offers a complete scan only where the history stream policy it enforces does nothing (Codex review rounds 44 to 46 of PR #1869)", async () => {
     await withTempPmPath(async (context) => {
       const itemId = createSeedItem(context);
       // Padding past the 8 MiB default truncates the provenance scan, which names the complete one.
@@ -1288,22 +1288,24 @@ describe("runHealth", () => {
       await writeFile(path.join(context.pmPath, "history", "_padding.jsonl"), padding);
       const streamPath = path.join(context.pmPath, "history", `${itemId}.jsonl`);
       const stream = await readFile(streamPath, "utf8");
-      await rm(streamPath);
       const fullScan = renderPmCommand(["health", "--full", "--json", "--pm-path", context.pmPath]);
       const scanRemedy = async () => {
         const result = await runHealth({ path: context.pmPath }, { checkOnly: true, summary: true });
         expect(result.warnings.some((warning) => warning.startsWith("provenance_scan_truncated:"))).toBe(true);
         return result.findings.find((finding) => finding.code === "provenance_scan_truncated")?.remediation;
       };
-      // The default policy creates the missing stream when the complete scan runs, so that scan is offered.
+      // Every stream exists, so the policy the complete scan enforces does nothing.
       expect(await scanRemedy()).toBe(fullScan);
+      // A missing stream is one the default policy would create, which only the run itself can vouch for.
+      await rm(streamPath);
+      expect(await scanRemedy()).toBeUndefined();
+      // Under strict_error the complete scan refuses at the missing stream.
       const settings = await readSettings(context.pmPath);
       settings.history.missing_stream = "strict_error";
       await writeSettings(context.pmPath, settings, "test:strict-missing-stream");
-      // Under strict_error the complete scan refuses at the missing stream, so it is not offered.
       expect(await scanRemedy()).toBeUndefined();
       await expect(runHealth({ path: context.pmPath }, { full: true })).rejects.toThrow(`Missing history stream for ${itemId}`);
-      // With the stream back the complete scan runs again, and is offered again.
+      // With the stream back the policy does nothing again, and the scan is offered again.
       await writeFile(streamPath, stream);
       expect(await scanRemedy()).toBe(fullScan);
       // An id that names no single stream file is refused under every policy (Codex review round 45).
