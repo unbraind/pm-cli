@@ -158,8 +158,9 @@ function replaceValueAtPath(
   const replace = (value: unknown, offset: number): unknown => {
     if (offset === segments.length) return replacement;
     const segment = segments[offset]!;
-    // A collection declared under a row an earlier cut removed left with that
-    // row: there is nothing to replace (PR #1869 review round 8).
+    // A collection declared under a row that is no longer there has nothing to
+    // replace. A cut never removes one first, since cuts run deepest first, but
+    // a row transform may shorten an owner's array (PR #1869 review round 8).
     if (Array.isArray(value)) {
       const index = Number(segment);
       if (!Number.isInteger(index) || index < 0 || index >= value.length) return value;
@@ -175,7 +176,8 @@ function replaceValueAtPath(
     // The terminal is written unread, as main writes it, even where a parent
     // projection removed it (Codex review round 23 of PR #1869). An owner is
     // read as the collection lookup reads, so a proxy's own `get` answers
-    // (round 22); one that reads as nothing left with an earlier cut.
+    // (round 22); one that reads as nothing, which a row transform may leave,
+    // has nothing below it.
     if (offset + 1 < segments.length) {
       const owner = record !== source && !Object.hasOwn(record, segment) ? source[segment] : record[segment];
       if (owner === undefined) return value;
@@ -342,6 +344,13 @@ export function mapReadOutputRows(
  * Bound every declared row collection independently and report truncation.
  * A path named by `retainsTail` keeps its newest (last) rows instead of its
  * first rows, matching the producer's own latest-N `--limit`.
+ *
+ * Collections are cut deepest first. A nested declaration names its owner by
+ * position, so its cut writes through that owner before any cut of the owner's
+ * collection moves or drops it, and the owner's cut then keeps the nested cut
+ * rather than the declared rows (CodeRabbit review of PR #1869). A collection
+ * a deeper cut rewrote is read from the page as cut so far, which holds only
+ * the host's own copies along that path.
  */
 export function boundReadOutputRows(
   result: Record<string, unknown>,
@@ -351,20 +360,29 @@ export function boundReadOutputRows(
   let projected = result;
   let truncated = false;
   const sources: RowPathCloneSources = new WeakMap();
-  for (const collection of readOutputRowCollections(projected)) {
-    const entries = Array.isArray(collection.value)
-      ? collection.value
-      : Object.entries(collection.value);
+  const rewritten = new Set<string>();
+  const depth = (path: string): number => path.split(".").length;
+  const collections = readOutputRowCollections(projected).sort((left, right) => depth(right.path) - depth(left.path));
+  for (const collection of collections) {
+    const value = rewritten.has(collection.path) ? readRewrittenCollection(projected, collection.path) : collection.value;
+    const entries = Array.isArray(value) ? value : Object.entries(value);
     if (entries.length <= amount) continue;
     truncated = true;
     const start = retainsTail(collection.path) ? entries.length - amount : 0;
     const kept = entries.slice(start, start + amount);
-    const replacement = Array.isArray(collection.value)
-      ? kept
-      : Object.fromEntries(kept as [string, unknown][]);
+    const replacement = Array.isArray(value) ? kept : Object.fromEntries(kept as [string, unknown][]);
     projected = replaceValueAtPath(projected, collection.path, replacement, sources);
+    const segments = collection.path.split(".");
+    for (let end = 1; end < segments.length; end += 1) rewritten.add(segments.slice(0, end).join("."));
   }
   return { result: projected, truncated };
+}
+
+/** A collection a deeper cut rewrote: every owner along its path is the host's own copy. */
+function readRewrittenCollection(page: Record<string, unknown>, path: string): unknown[] | Record<string, unknown> {
+  let value: unknown = page;
+  for (const segment of path.split(".")) value = (value as Record<string, unknown>)[segment];
+  return value as unknown[] | Record<string, unknown>;
 }
 
 const FOCUS_KEYS = ["high_level", "low_level", "blocked_fallback"];

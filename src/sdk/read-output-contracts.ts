@@ -2184,6 +2184,12 @@ function resolveReadOutputContinuationBindings(
   );
 }
 
+/**
+ * The collections a `history` replay serves: it delivers the one its cursor
+ * names and drops the others, so only these root collections can continue.
+ */
+const HISTORY_REPLAY_ROW_KEYS: ReadonlySet<string> = new Set(["compact_history", "provenance_history", "history", "diff"]);
+
 /** Capture continuation coordinates before amount bounds, then apply row and repeat projections. */
 function projectReadOutputRows(
   result: Record<string, unknown>,
@@ -2200,15 +2206,9 @@ function projectReadOutputRows(
   const bindings = resolveReadOutputContinuationBindings(resolved, options);
   projected = applyReadOutputContinuation(projected, resolved.command, cursor, bindings);
   if (resolved.command === "history" && cursor) {
-    const historyRowKeys = [
-      "compact_history",
-      "provenance_history",
-      "history",
-      "diff",
-    ];
     projected = Object.fromEntries(
       Object.entries(projected).filter(
-        ([key]) => !historyRowKeys.includes(key) || key === cursor.path,
+        ([key]) => !HISTORY_REPLAY_ROW_KEYS.has(key) || key === cursor.path,
       ),
     );
     if (isRecord(projected.projection)) {
@@ -2854,7 +2854,9 @@ function buildBudgetContinuations(
     return retainedRows >= before.rows ||
       keptRowLostNestedRows(path, rows, cutRowKeys) ||
       positionalNestingUnverifiable(path, command, state) ||
-      overlapsContinuedPath(path, state.continuedPath)
+      overlapsContinuedPath(path, state.continuedPath) ||
+      // A history replay serves its root collections only (Greptile review of PR #1869).
+      (command === "history" && !HISTORY_REPLAY_ROW_KEYS.has(path))
       ? []
       : decodableContinuation(buildReadOutputContinuation(command, path, before, retainedRows));
   });

@@ -422,8 +422,12 @@ replaces only the slice that cursor served. Where the larger budget no longer
 matches the cursor's binding (an intent read's cursor is bound to its token
 budget), the retry is refused as `read_output_cursor_stale`: restart without
 `--output-cursor`, and let the restarted pages replace the producer page and
-every page its cursors served. Under an output session the reissue
-replays the state the cut page was read with; where `budget_source` is
+every page its cursors served. Under an output session, a reissue or retry
+that keeps the output cursor replays the input state of the slice it
+replaces, and a restart without it replays the input state of the producer
+page it restarts, so the discarded slices' rows are neither returned as
+`context_ref` rows nor charged again; the loop carries the replacement's
+`read_session.next_state` forward. Where `budget_source` is
 `"session"`, a larger `outputBudget` cannot lift the session ceiling, so start
 a new output session with a larger `token_budget` ([pm-rgb8zc](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-rgb8zc.toon); tracker record excluded from npm) ([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon); tracker record excluded from npm). A first
 `search` or `context` page

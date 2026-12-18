@@ -666,7 +666,10 @@ instead: the budget retry `output_budget_truncation.recovery` carries for a
 budget cut (the combined retry where it carries both controls), and the reissue
 `applied_bound.recovery` names for a cut `--output-limit` alone made. The slice an output cursor served moves its rows the same way: a page
 it served offers no continuation for that collection, nor rebases a producer
-cursor over it, where the contract declares a collection nested under it.
+cursor over it, where the contract declares a collection nested under it. A
+`history` replay delivers one root collection (`history`, `compact_history`,
+`provenance_history` or `diff`), so a collection declared under a history row
+offers no continuation either, and the page names its budget retry.
 
 The MCP `pm_comments` listing applies no producer page of its own
 ([pm-sbqn4h](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-sbqn4h.toon);

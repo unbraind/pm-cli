@@ -1527,6 +1527,9 @@ async function registerDynamicExtensionCommandPaths(rootProgram: Command, invoca
         const scopedOptions = extractCommandScopedOptions(command, command.args.map(String), extensionFlagDefinitions, resolveCommandRefusalListing(command, commandPath, extensionFlagDefinitions));
         const result = await runRequiredExtensionCommand(command, scopedOptions, globalOptions, extensionFlagDefinitions);
         await invalidateSearchCachesForMutation(globalOptions, result);
+        // An extension-only command's page always comes from its extension handler, including where a first
+        // handler call declined and the wrapper fell back to this action (CodeRabbit review of PR #1869).
+        recordCliDispatchedHandler(scopedOptions, false);
         printResult(result, {
           ...globalOptions,
           command: commandPath,

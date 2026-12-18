@@ -2517,6 +2517,79 @@ describe("read output contracts", () => {
     expect(JSON.parse(JSON.stringify(page.section))).toEqual({ rows: [1, 2] });
   });
 
+  it("cuts a second nested collection through an owner the first cut's copy did not hold", () => {
+    // The inherited collection is off the first cut's path, so that cut's copy of the page leaves it out.
+    const page = Object.assign(Object.create({ b: [{ id: "b0", y: ["y0", "y1", "y2"] }] }) as Record<string, unknown>, {
+      a: [{ id: "a0", x: ["x0", "x1", "x2"] }],
+      row_contract: { command: "list", row_keys: ["a.0.x", "b.0.y"] },
+    });
+    const { result, truncated } = boundReadOutputRows(page, 1);
+    expect(truncated).toBe(true);
+    expect(result.a).toEqual([{ id: "a0", x: ["x0"] }]);
+    expect(result.b).toEqual([{ id: "b0", y: ["y0"] }]);
+  });
+
+  it("maps no nested collection under an owner a row transform reshaped", () => {
+    const page = () => ({
+      items: [{ id: "A", rows: [{ id: "r0" }, { id: "r1", tags: ["t0", "t1"] }] }],
+      row_contract: { command: "list", row_keys: ["items", "items.0.rows.1.tags"] },
+    });
+    const upper = (row: unknown) => (typeof row === "string" ? row.toUpperCase() : row);
+    // An owner array the transform shortened holds no row at the declared position.
+    const shortened = mapReadOutputRows(page(), (row, path) => (path === "items" ? { ...(row as object), rows: [] } : upper(row)));
+    expect(shortened.items).toEqual([{ id: "A", rows: [] }]);
+    // An owner the transform left out holds nothing below it.
+    const stubbed = mapReadOutputRows(page(), (row, path) => (path === "items" ? { context_ref: (row as { id: string }).id } : upper(row)));
+    expect(stubbed.items).toEqual([{ context_ref: "A" }]);
+    // An owner the transform kept has its nested rows mapped.
+    const kept = mapReadOutputRows(page(), (row, path) => (path === "items" ? row : upper(row)));
+    expect((kept.items as { rows: { tags?: string[] }[] }[])[0].rows[1].tags).toEqual(["T0", "T1"]);
+  });
+
+  it("cuts a nested collection through its own owner whatever the owner's cut or declaration order (CodeRabbit review of PR #1869)", () => {
+    const limited = (command: "notes" | "list", rowKeys: string[], outputLimit: number) => {
+      const key = command === "notes" ? "notes" : "items";
+      const page = {
+        [key]: ["n0", "n1", "n2"].map((id) => ({ id, tags: [`${id}-a`, `${id}-b`, `${id}-c`] })),
+        row_contract: { command, row_keys: rowKeys },
+      };
+      const projected = applyReadOutputDimensions(command, { outputLimit }, page) as Record<string, { id: string; tags: string[] }[]>;
+      return projected[key].map((row) => `${row.id}[${row.tags.join(",")}]`).join(" ");
+    };
+    // A newest-tail cut moves the kept owners to new positions: each keeps its own nested rows, cut or not.
+    expect(limited("notes", ["notes", "notes.0.tags", "notes.1.tags"], 2)).toBe("n1[n1-a,n1-b] n2[n2-a,n2-b,n2-c]");
+    expect(limited("notes", ["notes", "notes.0.tags"], 1)).toBe("n2[n2-a,n2-b,n2-c]");
+    expect(limited("notes", ["notes", "notes.0.tags", "notes.2.tags"], 1)).toBe("n2[n2-a]");
+    // A nested declaration listed before its owner's is still cut.
+    expect(limited("notes", ["notes.2.tags", "notes"], 1)).toBe("n2[n2-a]");
+    expect(limited("list", ["items.0.tags", "items"], 1)).toBe("n0[n0-a]");
+  });
+
+  it("offers a history continuation only for a collection its replay serves (Greptile review of PR #1869)", () => {
+    const wideRows = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, index) => ({ id: `${prefix}${index}`, t: `${index} ${"t".repeat(220)}` }));
+    // A collection nested under a history row: a history replay keeps root collections only, so it has no cursor.
+    const nested = () => ({
+      history: [{ id: "h0", rows: wideRows("e", 12) }, { id: "h1", t: "x" }],
+      row_contract: { command: "history", row_keys: ["history", "history.0.rows"], continuation_row_keys: ["history", "history.0.rows"] },
+    });
+    const cut = applyReadOutputDimensions("history", { outputBudget: 500 }, nested()) as Record<string, unknown> & {
+      output_budget_truncation: Record<string, unknown>;
+    };
+    expect(cut.output_budget_truncation).toMatchObject({ continuation_available: false, continuations: [] });
+    expect(cut.output_budget_truncation.restore_with).toMatch(/^Retry with --output-budget \d+ /);
+    // The root history collection still continues, and its replay delivers the next rows.
+    const root = () => ({
+      history: wideRows("h", 12),
+      row_contract: { command: "history", row_keys: ["history"], continuation_row_keys: ["history"] },
+    });
+    const first = applyReadOutputDimensions("history", { outputBudget: 500 }, root()) as Record<string, unknown>;
+    const [continuation] = (first.output_budget_truncation as { continuations: { path: string; cursor: string }[] }).continuations;
+    expect(continuation.path).toBe("history");
+    const replay = applyReadOutputDimensions("history", { outputBudget: 500, outputCursor: continuation.cursor }, root()) as Record<string, unknown>;
+    expect((replay.history as { id: string }[])[0].id).toBe(`h${String((first.history as unknown[]).length)}`);
+  });
+
   it("never shortens a declaration the cut census matches (Codex review round 42 of PR #1869)", () => {
     // A nested collection under a key longer than the string pass's cutoff, declared in an enumerable contract.
     const segment = "x".repeat(250);
