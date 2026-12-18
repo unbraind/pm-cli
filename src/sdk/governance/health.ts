@@ -108,6 +108,7 @@ import type {
 import { readManagedExtensionState } from "../extension.js";
 import {
   scanProvenanceResolverHealth,
+  type ProvenanceHealthSample,
   type ProvenanceResolverHealthScan,
 } from "./provenance-health.js";
 import { applyStoredExtensionMigrationState } from "../extension/migrations.js";
@@ -2905,8 +2906,8 @@ function attachHealthRemediationMaps(params: {
   remediationSources: Record<HealthCheck["name"], string[]>;
   historyDriftedCount: number;
   overThresholdCount: number;
-  /** Workspace-specific storage remedies that replace registry defaults for codes present. */
-  storageRemediation: Record<string, string>;
+  /** Workspace-specific storage remedies that replace registry defaults for codes present; `null` withholds the default. */
+  storageRemediation: Record<string, string | null>;
 }): void {
   for (const check of params.checks) {
     const remediationMap = buildRemediationMap(
@@ -2919,12 +2920,60 @@ function attachHealthRemediationMaps(params: {
       overThresholdCount: params.overThresholdCount,
     });
     for (const [code, command] of Object.entries(check.name === "storage" ? params.storageRemediation : {})) {
-      if (Object.hasOwn(remediationMap, code)) remediationMap[code] = command;
+      if (!Object.hasOwn(remediationMap, code)) continue;
+      if (command === null) delete remediationMap[code];
+      else remediationMap[code] = command;
     }
     if (Object.keys(remediationMap).length > 0) {
       check.details = { ...check.details, remediation_map: remediationMap };
     }
   }
+}
+
+/** The storage remedies this diagnosis scopes to the tracker it read, in place of the registry's defaults. */
+function buildHealthStorageRemediation(params: {
+  inProgressRemediation: Record<string, string>;
+  commandScopeArgs: readonly string[];
+  normalizable: boolean;
+}): Record<string, string | null> {
+  const { commandScopeArgs } = params;
+  return {
+    ...params.inProgressRemediation,
+    // The complete scan and the provenance repair act on the tracker this
+    // diagnosis read, even when the caller selected it explicitly.
+    provenance_scan_truncated: renderPmCommand(["health", "--full", "--json", ...commandScopeArgs]),
+    // The disposition applies only a plan its own preview fingerprinted, so
+    // the remedy is that preview, on the tracker this diagnosis read (Codex
+    // review round 31 of PR #1869).
+    history_unknown_author_events: renderPmCommand(["history-author-acknowledge", "--all-actionable", "--dry-run", ...commandScopeArgs]),
+    // Offered only where every stream it would select is known to pass the
+    // history reader; otherwise the advisory stands without it, and the
+    // integrity finding's own repair comes first (Codex review round 37 of
+    // PR #1869).
+    provenance_value_domain_invalid: params.normalizable
+      ? renderPmCommand(["history-repair", "--all", "--normalize-provenance", ...commandScopeArgs])
+      : null,
+  };
+}
+
+/** The integrity codes for the conditions the history reader refuses: conflict markers, invalid JSON, an unreadable stream. */
+const HISTORY_READ_REFUSAL_CODES = /^integrity_history_(?:conflict_marker|invalid_json|unreadable):/;
+
+/**
+ * Whether provenance normalization can read every stream it would select. The
+ * repair reads each through the history reader, which refuses a stream with
+ * conflict markers, invalid JSON or a read failure. A complete provenance
+ * sample that decoded every row proves none does; an incomplete one needs the
+ * integrity check, which reads every stream, to have run and found none.
+ */
+function historyStreamsNormalizable(
+  sample: ProvenanceHealthSample,
+  integrityCheck: Pick<HealthCheckResult, "warnings">,
+  integritySkipped: boolean,
+): boolean {
+  if (sample.malformed_events > 0 || sample.unreadable_sources > 0) return false;
+  if (sample.complete) return true;
+  return !integritySkipped && !integrityCheck.warnings.some((warning) => HISTORY_READ_REFUSAL_CODES.test(warning));
 }
 
 /** Attribute drift to merge receipts only when read-only history repair proves their exact current snapshot. */
@@ -3104,7 +3153,8 @@ export async function runHealth(
   );
   const provenanceWarnings = provenanceResolverHealth.warnings;
   const locksCheck = await buildLocksCheck(pmRoot);
-  const integrityCheck = skipPolicy.skipIntegrity && !requireMergeDrivers
+  const integritySkipped = skipPolicy.skipIntegrity && !requireMergeDrivers;
+  const integrityCheck = integritySkipped
     ? {
         ...buildSkippedHealthCheck("integrity"),
         gitWorkspaceRoot: null,
@@ -3217,27 +3267,11 @@ export async function runHealth(
     remediationSources,
     historyDriftedCount: extractHistoryDriftedCount(historyDriftCheck),
     overThresholdCount: historySummary.over_threshold.length,
-    storageRemediation: {
-      ...inProgressWorkHealth.remediation,
-      // The complete scan and the provenance repair act on the tracker this
-      // diagnosis read, even when the caller selected it explicitly.
-      provenance_scan_truncated: renderPmCommand(["health", "--full", "--json", ...commandScopeArgs]),
-      // The disposition applies only a plan its own preview fingerprinted, so
-      // the remedy is that preview, on the tracker this diagnosis read (Codex
-      // review round 31 of PR #1869).
-      history_unknown_author_events: renderPmCommand([
-        "history-author-acknowledge",
-        "--all-actionable",
-        "--dry-run",
-        ...commandScopeArgs,
-      ]),
-      provenance_value_domain_invalid: renderPmCommand([
-        "history-repair",
-        "--all",
-        "--normalize-provenance",
-        ...commandScopeArgs,
-      ]),
-    },
+    storageRemediation: buildHealthStorageRemediation({
+      inProgressRemediation: inProgressWorkHealth.remediation,
+      commandScopeArgs,
+      normalizable: historyStreamsNormalizable(provenanceResolverHealth.sample, integrityCheck, integritySkipped),
+    }),
   });
   // Telemetry is an opt-out, non-critical observability feature. Its operational
   // state (queue backlog, unreachable endpoint, corrupt local state) is advisory:

@@ -588,15 +588,19 @@ provide retry guidance when no declared row collection can continue.
 Budget-compacted declared row paths are independently resumable. The
 disclosure's `continuations` entries name the row path, retained/remaining/total
 counts, and an opaque cursor. `continuation_kind` distinguishes a rebased
-producer cursor, a universal output cursor, and a terminal page;
-`next_cursor` mirrors the first universal entry for ordinary one-path
-consumers. A budget page therefore continues one of three ways: with a
-producer cursor rebased onto its last delivered row
+producer cursor, a universal output cursor, and a page the budget gave no
+cursor of its own; `next_cursor` mirrors the first universal entry for
+ordinary one-path consumers. A budget page therefore continues one of four
+ways: with a producer cursor rebased onto its last delivered row
 (`continuation_kind: "producer_cursor"`, passed to `--after`), with an output
-cursor where a declared path can be replayed (`"output_cursor"`), or, where no
-declared path can be replayed and the producer cursor would skip the withheld
-rows, with no cursor at all (`continuation_kind: "none"`): the receipt's
-`recovery` then names the retry. Reissue the same request with every control
+cursor where a declared path can be replayed (`"output_cursor"`), with the
+producer's own unchanged cursor where the budget shortened only values inside
+its rows (an undeclared nested list; `continuation_kind: "none"` beside a
+budget retry): every row is present, so pass that cursor to `--after`, and
+take the retry first only to read the shortened values; or, where no declared
+path can be replayed and the producer cursor would skip the withheld rows,
+with no cursor at all (`continuation_kind: "none"`): the receipt's `recovery`
+then names the retry. Reissue the same request with every control
 it carries: a larger `--output-budget`, and `--output-limit` too where it
 names one (a budget-only retry keeps the request's own output limit). Where
 `budget_source` is `"session"`, the binding ceiling is the output session's

@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { renderPmCommand } from "../../src/sdk/command-line.js";
@@ -97,6 +97,45 @@ describe("provenance value health projection", () => {
       expect((full.json as { warnings: string[] }).warnings).toContain(
         "provenance_value_domain_invalid:legacy-host:role:boolean:2",
       );
+    });
+  });
+
+  it("offers provenance normalization only where every stream it would select passes the history reader (Codex review round 37 of PR #1869)", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const history = path.join(pmPath, "history");
+      await mkdir(history, { recursive: true });
+      const legacy = JSON.stringify({
+        agent_harness: "legacy-host",
+        agent_provenance: { role: { source: "legacy", value: "true" } },
+      });
+      const normalize = renderPmCommand(["history-repair", "--all", "--normalize-provenance", "--pm-path", pmPath]);
+      const provenanceFinding = async (options: Record<string, unknown> = {}) => {
+        const result = await runHealth({ path: pmPath }, { skipDrift: true, skipVectors: true, ...options });
+        return {
+          finding: result.findings.find((entry) => entry.code === "provenance_value_domain_invalid"),
+          integrity: result.findings.find((entry) => entry.code === "integrity_history_invalid_json"),
+        };
+      };
+
+      // A stream the reader refuses keeps its lower-bound advisory, without a repair that cannot read it.
+      await writeFile(path.join(history, "pm-test.jsonl"), `${legacy}\n{"ts":`);
+      const malformed = await provenanceFinding();
+      expect(malformed.finding).toMatchObject({ warning: "provenance_value_domain_invalid:legacy-host:role:boolean:1:lower_bound" });
+      expect(malformed.finding).not.toHaveProperty("remediation");
+      expect(malformed.integrity).toMatchObject({ remediation: expect.stringContaining("history-repair") });
+      await rm(path.join(history, "pm-test.jsonl"));
+
+      // An event ceiling leaves the sample incomplete: the integrity check, which reads every stream, decides.
+      const padding = `${JSON.stringify({ pad: 1 })}\n`.repeat(10_000);
+      await writeFile(path.join(history, "_workspace.jsonl"), `${legacy}\n${padding}`);
+      expect((await provenanceFinding()).finding).toMatchObject({ remediation: normalize });
+      expect((await provenanceFinding({ skipIntegrity: true })).finding).not.toHaveProperty("remediation");
+      await writeFile(path.join(history, "_workspace.jsonl"), `${legacy}\n${padding}{"ts":\n`);
+      expect((await provenanceFinding()).finding).not.toHaveProperty("remediation");
+
+      // A complete sample that decoded every row proves every stream reads.
+      await writeFile(path.join(history, "_workspace.jsonl"), `${legacy}\n`);
+      expect((await provenanceFinding({ skipIntegrity: true })).finding).toMatchObject({ remediation: normalize });
     });
   });
 });
