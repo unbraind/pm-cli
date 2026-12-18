@@ -1201,6 +1201,11 @@ describe("runHealth", () => {
       // Push the provenance scan past its 8 MiB default with lines that carry no stream entries.
       const padding = `${JSON.stringify({ pad: "x".repeat(1_000) })}\n`.repeat(8_600);
       await writeFile(path.join(context.pmPath, "history", "_padding.jsonl"), padding);
+      // An actionable unknown-author event keeps its own remedy beside the sweep (Codex review round 31 of PR #1869).
+      await writeFile(
+        path.join(context.pmPath, "history", "pm-actionable.jsonl"),
+        `${JSON.stringify({ ts: "2026-07-15T07:00:00.000Z", author: "unknown" })}\n`,
+      );
 
       const health = await runHealth({ path: context.pmPath }, { skipDrift: true, skipVectors: true });
       const storageCheck = health.checks.find(
@@ -1209,16 +1214,28 @@ describe("runHealth", () => {
       // The tracker was selected explicitly, so the complete scan names it: run from
       // any other directory, the command still reads this tracker.
       const fullScan = renderPmCommand(["health", "--full", "--json", "--pm-path", context.pmPath]);
+      // The disposition applies only a plan its own preview fingerprinted, so its remedy is that preview.
+      const authorPreview = renderPmCommand([
+        "history-author-acknowledge",
+        "--all-actionable",
+        "--dry-run",
+        "--pm-path",
+        context.pmPath,
+      ]);
       expect(storageCheck?.details).toMatchObject({
         remediation_map: {
           history_stream_over_compact_threshold:
             "pm history-compact --all-streams",
           provenance_scan_truncated: fullScan,
+          history_unknown_author_events: authorPreview,
         },
       });
       expect(
         health.findings.find((finding) => finding.code === "provenance_scan_truncated")?.remediation,
       ).toBe(fullScan);
+      expect(
+        health.findings.find((finding) => finding.code === "history_unknown_author_events")?.remediation,
+      ).toBe(authorPreview);
     });
   });
 

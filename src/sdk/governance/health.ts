@@ -3222,6 +3222,15 @@ export async function runHealth(
       // The complete scan and the provenance repair act on the tracker this
       // diagnosis read, even when the caller selected it explicitly.
       provenance_scan_truncated: renderPmCommand(["health", "--full", "--json", ...commandScopeArgs]),
+      // The disposition applies only a plan its own preview fingerprinted, so
+      // the remedy is that preview, on the tracker this diagnosis read (Codex
+      // review round 31 of PR #1869).
+      history_unknown_author_events: renderPmCommand([
+        "history-author-acknowledge",
+        "--all-actionable",
+        "--dry-run",
+        ...commandScopeArgs,
+      ]),
       provenance_value_domain_invalid: renderPmCommand([
         "history-repair",
         "--all",

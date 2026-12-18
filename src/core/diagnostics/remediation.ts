@@ -369,10 +369,9 @@ export const REMEDIATION_REGISTRY: readonly RemediationEntry[] = Object.freeze([
   },
   {
     code: "history_unknown_author_events",
-    command:
-      'pm history-author-acknowledge --all-actionable --attributed-author "<principal>" --reviewer "<reviewer>" --reason "<evidence>"',
+    command: "pm history-author-acknowledge --all-actionable --dry-run",
     summary:
-      "Review the actionable coordinates, then record an append-only attribution disposition for the complete current set.",
+      "Preview the actionable coordinates and the plan_fingerprint that binds them, then record an append-only attribution disposition for the complete current set: rerun with --attributed-author, --reviewer, --reason and --plan-fingerprint <value> in place of --dry-run.",
   },
   {
     code: "provenance_value_domain_invalid",
@@ -388,10 +387,9 @@ export const REMEDIATION_REGISTRY: readonly RemediationEntry[] = Object.freeze([
   },
   {
     code: "validate_history_unknown_author_events",
-    command:
-      'pm history-author-acknowledge --all-actionable --attributed-author "<principal>" --reviewer "<reviewer>" --reason "<evidence>"',
+    command: "pm history-author-acknowledge --all-actionable --dry-run",
     summary:
-      "Review the actionable coordinates, then record an append-only attribution disposition for the complete current set.",
+      "Preview the actionable coordinates and the plan_fingerprint that binds them, then record an append-only attribution disposition for the complete current set: rerun with --attributed-author, --reviewer, --reason and --plan-fingerprint <value> in place of --dry-run.",
   },
   // --- pm health: locks ---
   {

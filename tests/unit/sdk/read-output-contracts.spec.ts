@@ -2488,6 +2488,28 @@ describe("read output contracts", () => {
     expect(JSON.parse(JSON.stringify(page.section))).toEqual({ rows: [1, 2] });
   });
 
+  it("reads row declarations once where an output limit cuts nothing (Codex review round 31 of PR #1869)", () => {
+    let reads = 0;
+    const rowKeys: unknown[] = [];
+    Object.defineProperty(rowKeys, 0, {
+      enumerable: true,
+      get() {
+        reads += 1;
+        if (reads > 1) throw new Error("read twice");
+        return "items";
+      },
+    });
+    Object.defineProperty(rowKeys, "toJSON", { value: () => ["items"] });
+    const page = applyReadOutputDimensions(
+      "list",
+      { outputLimit: 2, outputBudget: "unbounded", outputRowContract: true },
+      { items: [{ id: "a" }], row_contract: { command: "list", row_keys: rowKeys, continuation_row_keys: [] } },
+    );
+    if (isReadOutputBudgetExceeded(page)) throw new Error("Expected the whole page.");
+    expect(reads).toBe(1);
+    expect(page.items).toEqual([{ id: "a" }]);
+  });
+
   it("reads no row declaration a strings-only budget pass leaves uncut (Codex review round 26 of PR #1869)", () => {
     const rowContract = Object.defineProperty({ command: "list", continuation_row_keys: ["items"] }, "row_keys", {
       enumerable: false,

@@ -455,13 +455,13 @@ type OutputLimitOption<Options> =
 /** Whether a type is `any`, which every conditional would otherwise read as its narrowest case (CodeRabbit review of PR #1869). */
 type IsAny<Value> = 0 extends 1 & Value ? true : false;
 
-/** Whether options may carry an output limit at all. */
+/** Whether options may carry an output limit that cuts rows: a literal `"unbounded"` one never does (CodeRabbit review of PR #1869). */
 type MayCarryOutputLimit<Options> =
   IsAny<OutputLimitOption<Options>> extends true
     ? true
     : [OutputLimitOption<Options>] extends [never]
       ? false
-      : [OutputLimitOption<Options>] extends [undefined]
+      : [OutputLimitOption<Options>] extends ["unbounded" | undefined]
         ? false
         : true;
 
@@ -2232,10 +2232,6 @@ function projectReadOutputRows(
     cursor,
     options,
     bindings,
-    // Only a ceiling that may cut rows needs the census: a read neither can
-    // cut, an explicitly unbounded one included, never reads a collection it
-    // does not otherwise touch (Codex review rounds 21 and 22 of PR #1869).
-    resolved.amount?.source === "canonical" && resolved.amount.value !== "unbounded",
   );
   if (resolved.amount?.source === "canonical") {
     const beforeBound = projected;
@@ -3368,15 +3364,13 @@ function captureReadOutputContinuationState(
   cursor: PmReadOutputCursorEnvelope | undefined,
   options: Record<string, unknown>,
   bindings: ReadonlyMap<string, PmReadOutputRowCollection> | undefined,
-  limitMayCut: boolean,
 ): ReadOutputContinuationState {
-  // An output limit cuts before anything else reads the page, so its census
-  // and declared paths are taken now, as the limit reads the page. Without a
-  // limit only a budget cuts, so they are taken from the copy its compaction
-  // is about to cut rows from, with the reader that counts what it kept: a
-  // page that fits after string compaction, or a collection or declaration
-  // the copy does not hold, is never read (Codex review rounds 23 to 26 of
-  // PR #1869).
+  // The census and declared paths are taken only once a row ceiling cuts:
+  // after an output limit cut the page (adoptOutputLimitCensus), else from
+  // the copy a budget's compaction is about to cut rows from, with the reader
+  // that counts what it kept. A page nothing cuts, one that fits after string
+  // compaction, or a collection or declaration the copy does not hold, is
+  // never read for them (Codex review rounds 21 to 26, 30 and 31 of PR #1869).
   const collectionsBeforeBudget = new Map(
     readOutputContinuationRowCollections(projected).map((collection) => {
       const rows = rowCount(collection.value);
@@ -3418,13 +3412,11 @@ function captureReadOutputContinuationState(
     cursorSource: readOutputProducerCursorSource(projected, options),
     producer: source,
     command,
-    // Taken once a row ceiling cuts: the limit's census after its cut, else
-    // the budget's from its copy.
     rowsBefore: new Map(),
     censusFromBudgetCopy: true,
     nativeHandler: readOutputPageIsNative(command, options),
     continuedPath: cursor?.path,
-    declaredPaths: limitMayCut ? readOutputDeclaredRowPaths(projected) : [],
+    declaredPaths: [],
     inheritedCompanionPaths: inheritedCompanionPaths(source),
   };
 }
@@ -3471,10 +3463,10 @@ function readOutputDeclaredRowPaths(page: Record<string, unknown>): string[] {
 
 /** Count the copy a budget's row compaction is about to cut, once, before its first cut, where no output limit counted the page already. */
 /**
- * Take the census where an output limit cut the page. A page it left whole is
- * the page the budget pass copies, so that copy's census stands for it, and no
- * collection is read again for a cut that never happened (Codex review round
- * 30 of PR #1869).
+ * Take the census and declared paths where an output limit cut the page. A
+ * page it left whole is the page the budget pass copies, so that copy's census
+ * stands for it, and no collection or declaration is read again for a cut that
+ * never happened (Codex review rounds 30 and 31 of PR #1869).
  */
 function adoptOutputLimitCensus(
   state: ReadOutputContinuationState,
@@ -3483,6 +3475,7 @@ function adoptOutputLimitCensus(
 ): void {
   if (bounded === beforeBound) return;
   state.rowsBefore = readOutputRowCensus(beforeBound);
+  state.declaredPaths = readOutputDeclaredRowPaths(beforeBound);
   state.censusFromBudgetCopy = false;
 }
 

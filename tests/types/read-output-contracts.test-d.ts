@@ -247,6 +247,17 @@ if (!isReadOutputBudgetExceeded(optionalBudgetPage)) {
   // @ts-expect-error an optional budget may be left out.
   void optionalBudgetPage.next_cursor.length;
 }
+/** A literal unbounded limit cuts nothing, so a declared cursor stays assignable (CodeRabbit review of PR #1869). */
+declare const declaredCursorPage: { items: { title: string }[]; next_cursor: string };
+const unboundedLimitPage = applyReadOutputDimensions(
+  "search",
+  { outputLimit: "unbounded" as const, outputBudget: "unbounded" as const },
+  declaredCursorPage,
+);
+if (!isReadOutputBudgetExceeded(unboundedLimitPage)) {
+  const declared: { items: { title: string }[]; next_cursor: string } = unboundedLimitPage;
+  void declared.next_cursor.length;
+}
 declare const untypedLimit: ReturnType<typeof JSON.parse>;
 const untypedLimitPage = applyReadOutputDimensions(
   "search",
