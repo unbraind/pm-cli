@@ -626,7 +626,8 @@ function compactContextIntentValue(value: unknown, surface: string | undefined, 
     return Object.fromEntries(
       Object.entries(value).map(([key, entry]) => [
         key,
-        exemptTokens && typeof entry === "string" && isContinuationTokenKey(key)
+        // A row contract names paths exactly, as the budget pass keeps it (Codex review round 42 of PR #1869).
+        (exemptTokens && typeof entry === "string" && isContinuationTokenKey(key)) || (root && key === "row_contract")
           ? entry
           : compactContextIntentValue(entry, surface, exemptTokens && !(root && isTrackerItemDocumentKey(surface, key)), false),
       ]),

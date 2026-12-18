@@ -2517,6 +2517,26 @@ describe("read output contracts", () => {
     expect(JSON.parse(JSON.stringify(page.section))).toEqual({ rows: [1, 2] });
   });
 
+  it("never shortens a declaration the cut census matches (Codex review round 42 of PR #1869)", () => {
+    // A nested collection under a key longer than the string pass's cutoff, declared in an enumerable contract.
+    const segment = "x".repeat(250);
+    const child = `items.0.${segment}`;
+    const items: Record<string, unknown>[] = Array.from({ length: 10 }, (_, index) => ({ id: `i${index}`, t: `${index} ${"t".repeat(220)}` }));
+    items[0][segment] = Array.from({ length: 9 }, (_, index) => ({ id: `c${index}`, t: `${index} ${"t".repeat(220)}` }));
+    const page = applyReadOutputDimensions(
+      "search",
+      { outputBudget: 850, outputRowContract: true },
+      { items, row_contract: { command: "search", row_keys: ["items", child], continuation_row_keys: ["items", child] } },
+    ) as Record<string, unknown> & { items: Record<string, unknown[]>[]; output_budget_truncation: Record<string, unknown> };
+    // The declaration is delivered as written, so the census sees the children the budget cut under the kept row.
+    expect((page.row_contract as { row_keys: string[] }).row_keys).toEqual(["items", child]);
+    expect(page.items[0][segment].length).toBeLessThan(9);
+    // An items cursor would skip them for good: the page names its budget retry instead.
+    expect(page).not.toHaveProperty("next_cursor");
+    expect(page.output_budget_truncation).toMatchObject({ continuation_available: false, continuations: [] });
+    expect(page.output_budget_truncation.restore_with).toMatch(/^Retry with --output-budget \d+ /);
+  });
+
   it("offers no continuation cursor the replay decoder would refuse (CodeRabbit review of PR #1869)", () => {
     // A hidden row contract, as native producers attach it, keeps its declarations through the string pass.
     const page = (path: string): Record<string, unknown> => {

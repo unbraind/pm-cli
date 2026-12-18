@@ -362,7 +362,10 @@ on every resumed page, true when `next_cursor` is present and false on the
 last page. An `--output-limit` that cuts a page's rows also sets `has_more`,
 with `truncated` and `applied_bound` naming that limit. On every page a loop
 continues with `next_cursor` while `has_more` is true: a producer cursor goes
-to `--after`, and an output cursor a budget left
+to `--after`, dropping any `--output-cursor` the request carried (a kept one is
+checked against its own slice and refused as `read_output_cursor_stale` once
+the rows differ; only a reissue or retry of the same slice keeps it), and an
+output cursor a budget left
 (`continuation_kind: "output_cursor"`) to `--output-cursor` with the same
 request and budget. A page whose budget shortened only values inside its rows
 (an undeclared nested list) keeps the producer's own cursor with

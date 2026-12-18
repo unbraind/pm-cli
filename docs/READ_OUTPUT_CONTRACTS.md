@@ -661,8 +661,10 @@ direction disagrees with the path's declared retention is refused as
 the delivered page. Keeping the tail moves every kept row to a new position, so
 a collection nested under one of those paths, whose declaration names its row
 by position, no longer names the same row. Such a page offers no continuation
-for the tail path or for any collection below it, and names its budget retry
-instead. The slice an output cursor served moves its rows the same way: a page
+for the tail path or for any collection below it, and names its recovery
+instead: the budget retry `output_budget_truncation.recovery` carries for a
+budget cut (the combined retry where it carries both controls), and the reissue
+`applied_bound.recovery` names for a cut `--output-limit` alone made. The slice an output cursor served moves its rows the same way: a page
 it served offers no continuation for that collection, nor rebases a producer
 cursor over it, where the contract declares a collection nested under it.
 

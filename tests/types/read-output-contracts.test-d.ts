@@ -238,6 +238,16 @@ if (!isReadOutputBudgetExceeded(admittedBudgetPage)) {
   // @ts-expect-error an absent budget means the default one, which may withhold the cursor.
   void admittedBudgetPage.next_cursor.length;
 }
+/** A session key only an index signature admits is not carried either (Codex review round 42 of PR #1869). */
+declare const admittedSession: Record<`outputSession${string}`, "unbounded">;
+const admittedSessionPage = applyReadOutputDimensions("search", admittedSession, {
+  items: [{ title: "one" }],
+  next_cursor: "opaque-producer-cursor" as const,
+});
+if (!isReadOutputBudgetExceeded(admittedSessionPage)) {
+  // @ts-expect-error an absent session leaves the default budget to bind, which may withhold the cursor.
+  void admittedSessionPage.next_cursor.length;
+}
 declare const optionalBudget: { outputBudget?: "unbounded" };
 const optionalBudgetPage = applyReadOutputDimensions("search", optionalBudget, {
   items: [{ title: "one" }],

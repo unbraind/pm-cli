@@ -476,11 +476,16 @@ type CarriedOption<Options, Key extends string> = Key extends keyof Options
     : Options[Key] | undefined
   : never;
 
-/** The output budget or session a caller may pass, in either spelling the helper reads. */
+/**
+ * The output budget or session a caller may pass, in either spelling the
+ * helper reads. A session key, like a budget key, binds only where every
+ * options value carries it (Codex review round 42 of PR #1869).
+ */
 type OutputBudgetOption<Options> =
   | CarriedOption<Options, "outputBudget">
   | CarriedOption<Options, "output_budget">
-  | ReadOutputSessionOption<Options>;
+  | CarriedOption<Options, "outputSession">
+  | CarriedOption<Options, "output_session">;
 
 /** Whether every budget the options can carry is `"unbounded"`; none given means the default budget binds. */
 type OutputBudgetAlwaysUnbounded<Options> =

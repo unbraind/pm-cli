@@ -511,7 +511,10 @@ export function compactReadOutputToBudget(
       compactStrings(
         value,
         stringCompactionState,
-        (preserveStrings && key === "diff") || (typeof value === "string" && isContinuationTokenKey(key)),
+        // A row contract's strings are paths, which the census and every
+        // replay match exactly: the string pass never shortens a declaration
+        // (Codex review round 42 of PR #1869).
+        (preserveStrings && key === "diff") || key === "row_contract" || (typeof value === "string" && isContinuationTokenKey(key)),
         !isTrackerItemDocumentKey(surface, key),
       ),
     ]),
