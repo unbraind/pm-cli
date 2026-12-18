@@ -1245,7 +1245,8 @@ describe("runHealth", () => {
         agent_harness: "claude-code",
         agent_provenance: { role: { source: "legacy", value: "7" } },
       });
-      // An invalid value, then padding past the 8 MiB default: both provenance remedies appear.
+      // An invalid value, then padding past the 8 MiB default: the truncation names the complete scan,
+      // and that scan names the provenance repair.
       const padding = `${JSON.stringify({ pad: "x".repeat(1_000) })}\n`.repeat(8_600);
       await writeFile(path.join(context.pmPath, "history", "_padding.jsonl"), `${invalid}\n${padding}`);
       const selectedPath = process.env.PM_PATH;
@@ -1258,7 +1259,11 @@ describe("runHealth", () => {
         expect(remedy("provenance_scan_truncated")).toBe(
           renderPmCommand(["health", "--full", "--json", "--pm-path", context.pmPath]),
         );
-        expect(remedy("provenance_value_domain_invalid")).toBe(
+        // A lower-bound finding keeps no repair: the scan did not read the streams it would select.
+        expect(explicit.findings.find((finding) => finding.code === "provenance_value_domain_invalid")).toBeDefined();
+        expect(remedy("provenance_value_domain_invalid")).toBeUndefined();
+        const complete = await new PmClient({ cwd: context.tempRoot, pmRoot: path.join(".agents", "pm") }).health({ skipDrift: true, full: true });
+        expect(complete.findings.find((finding) => finding.code === "provenance_value_domain_invalid")?.remediation).toBe(
           renderPmCommand(["history-repair", "--all", "--normalize-provenance", "--pm-path", context.pmPath]),
         );
         // The tracker a client's cwd selects by itself stays unscoped, as all guidance relative to that cwd is.

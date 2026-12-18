@@ -602,7 +602,12 @@ path can be replayed and the producer cursor would skip the withheld rows,
 with no cursor at all (`continuation_kind: "none"`): the receipt's `recovery`
 then names the retry. Reissue the same request with every control
 it carries: a larger `--output-budget`, and `--output-limit` too where it
-names one (a budget-only retry keeps the request's own output limit). Where
+names one (a budget-only retry keeps the request's own output limit). A retry
+on a page an output cursor served keeps that cursor, and a cursor bound to the
+old budget (an intent read's) is refused as `read_output_cursor_stale` before
+any slice is delivered: restart the bounded read without `--output-cursor`, as
+the refusal says, and let the restarted pages replace the producer page and
+every page its cursors served (step 2 above). Where
 `budget_source` is `"session"`, the binding ceiling is the output session's
 remaining tokens, which a larger `--output-budget` cannot lift: start a new
 output session with a larger `token_budget`, as the receipt's migration hint

@@ -100,7 +100,7 @@ describe("provenance value health projection", () => {
     });
   });
 
-  it("offers provenance normalization only where every stream it would select passes the history reader (Codex review round 37 of PR #1869)", async () => {
+  it("offers provenance normalization for a complete sample only (Codex review rounds 37 and 38 of PR #1869)", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const history = path.join(pmPath, "history");
       await mkdir(history, { recursive: true });
@@ -125,17 +125,18 @@ describe("provenance value health projection", () => {
       expect(malformed.integrity).toMatchObject({ remediation: expect.stringContaining("history-repair") });
       await rm(path.join(history, "pm-test.jsonl"));
 
-      // An event ceiling leaves the sample incomplete: the integrity check, which reads every stream, decides.
+      // An event ceiling leaves the sample incomplete: health has not read the rows past it, whatever they
+      // hold (a non-record line the reader refuses, a stream whose drift cannot be repaired), so it vouches for
+      // no repair even where the integrity check finds none.
       const padding = `${JSON.stringify({ pad: 1 })}\n`.repeat(10_000);
-      await writeFile(path.join(history, "_workspace.jsonl"), `${legacy}\n${padding}`);
-      expect((await provenanceFinding()).finding).toMatchObject({ remediation: normalize });
-      expect((await provenanceFinding({ skipIntegrity: true })).finding).not.toHaveProperty("remediation");
-      await writeFile(path.join(history, "_workspace.jsonl"), `${legacy}\n${padding}{"ts":\n`);
-      expect((await provenanceFinding()).finding).not.toHaveProperty("remediation");
+      for (const tail of ["", "null\n"]) {
+        await writeFile(path.join(history, "_workspace.jsonl"), `${legacy}\n${padding}${tail}`);
+        expect((await provenanceFinding()).finding, tail).not.toHaveProperty("remediation");
+      }
 
-      // A complete sample that decoded every row proves every stream reads.
+      // A complete sample keeps main's repair.
       await writeFile(path.join(history, "_workspace.jsonl"), `${legacy}\n`);
-      expect((await provenanceFinding({ skipIntegrity: true })).finding).toMatchObject({ remediation: normalize });
+      expect((await provenanceFinding()).finding).toMatchObject({ remediation: normalize });
     });
   });
 });

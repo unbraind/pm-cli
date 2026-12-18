@@ -108,7 +108,6 @@ import type {
 import { readManagedExtensionState } from "../extension.js";
 import {
   scanProvenanceResolverHealth,
-  type ProvenanceHealthSample,
   type ProvenanceResolverHealthScan,
 } from "./provenance-health.js";
 import { applyStoredExtensionMigrationState } from "../extension/migrations.js";
@@ -2946,34 +2945,16 @@ function buildHealthStorageRemediation(params: {
     // the remedy is that preview, on the tracker this diagnosis read (Codex
     // review round 31 of PR #1869).
     history_unknown_author_events: renderPmCommand(["history-author-acknowledge", "--all-actionable", "--dry-run", ...commandScopeArgs]),
-    // Offered only where every stream it would select is known to pass the
-    // history reader; otherwise the advisory stands without it, and the
-    // integrity finding's own repair comes first (Codex review round 37 of
-    // PR #1869).
+    // Offered for a complete sample only, as main offers it. A lower-bound
+    // finding on an incomplete one keeps no repair: health has not read the
+    // streams the repair would select, so it names none it cannot vouch for,
+    // and the sibling finding names the next step (`health --full` for a
+    // ceiling, the integrity repair for unreadable input) (Codex review
+    // rounds 37 and 38 of PR #1869).
     provenance_value_domain_invalid: params.normalizable
       ? renderPmCommand(["history-repair", "--all", "--normalize-provenance", ...commandScopeArgs])
       : null,
   };
-}
-
-/** The integrity codes for the conditions the history reader refuses: conflict markers, invalid JSON, an unreadable stream. */
-const HISTORY_READ_REFUSAL_CODES = /^integrity_history_(?:conflict_marker|invalid_json|unreadable):/;
-
-/**
- * Whether provenance normalization can read every stream it would select. The
- * repair reads each through the history reader, which refuses a stream with
- * conflict markers, invalid JSON or a read failure. A complete provenance
- * sample that decoded every row proves none does; an incomplete one needs the
- * integrity check, which reads every stream, to have run and found none.
- */
-function historyStreamsNormalizable(
-  sample: ProvenanceHealthSample,
-  integrityCheck: Pick<HealthCheckResult, "warnings">,
-  integritySkipped: boolean,
-): boolean {
-  if (sample.malformed_events > 0 || sample.unreadable_sources > 0) return false;
-  if (sample.complete) return true;
-  return !integritySkipped && !integrityCheck.warnings.some((warning) => HISTORY_READ_REFUSAL_CODES.test(warning));
 }
 
 /** Attribute drift to merge receipts only when read-only history repair proves their exact current snapshot. */
@@ -3153,8 +3134,7 @@ export async function runHealth(
   );
   const provenanceWarnings = provenanceResolverHealth.warnings;
   const locksCheck = await buildLocksCheck(pmRoot);
-  const integritySkipped = skipPolicy.skipIntegrity && !requireMergeDrivers;
-  const integrityCheck = integritySkipped
+  const integrityCheck = skipPolicy.skipIntegrity && !requireMergeDrivers
     ? {
         ...buildSkippedHealthCheck("integrity"),
         gitWorkspaceRoot: null,
@@ -3270,7 +3250,7 @@ export async function runHealth(
     storageRemediation: buildHealthStorageRemediation({
       inProgressRemediation: inProgressWorkHealth.remediation,
       commandScopeArgs,
-      normalizable: historyStreamsNormalizable(provenanceResolverHealth.sample, integrityCheck, integritySkipped),
+      normalizable: provenanceResolverHealth.sample.complete,
     }),
   });
   // Telemetry is an opt-out, non-critical observability feature. Its operational

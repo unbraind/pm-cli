@@ -1259,8 +1259,9 @@ function snapshotPagedRows(page: unknown): PagedRowSnapshot {
 
 /**
  * A slot's value where an own data property holds a value other than a proxy.
- * One behind an accessor, or holding a proxy, is unverifiable; an inherited
- * slot reads as absent, as serialization leaves it out.
+ * One behind an accessor, or holding a proxy, is unverifiable. A missing own
+ * property reads as absent: serialization leaves an inherited object property
+ * out, though not an inherited array index, which the caller handles.
  */
 function snapshotDataSlot(owner: unknown, key: string): { value?: unknown; accessor?: true } {
   if (owner === null || typeof owner !== "object") return {};
@@ -1277,7 +1278,10 @@ function snapshotDataSlot(owner: unknown, key: string): { value?: unknown; acces
  */
 function snapshotRowId(items: readonly unknown[], index: number): unknown {
   const row = snapshotDataSlot(items, String(index));
-  if (row.accessor === true) return Symbol("unverifiable row");
+  // A hole is unverifiable too: serialization, the cut and the rebase read an
+  // array index through its prototype, which this snapshot never reads
+  // (Greptile review of PR #1869).
+  if (!("value" in row)) return Symbol("unverifiable row");
   const own = snapshotDataSlot(row.value, "id");
   if (own.accessor === true) return Symbol("unverifiable row id");
   if (typeof own.value === "string") return own.value;

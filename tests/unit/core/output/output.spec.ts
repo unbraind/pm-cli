@@ -1363,6 +1363,37 @@ describe("core/output/output", () => {
     expect(hooked).toEqual(probeRenders());
   });
 
+  it("withholds a producer cursor where a hook returns rows a sparse array inherits (Greptile review of PR #1869)", () => {
+    // Projected rows without ids, as `--fields title` leaves them: their identities read as absent on both sides.
+    const page = {
+      items: ["A", "B", "C"].map((title) => ({ title })),
+      count: 3,
+      total: 5,
+      has_more: true,
+      next_cursor: encodeQueryCursor("scope", "C", 2),
+    };
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "sparse-output-service-ext",
+          service: "output_format",
+          run: (context) => {
+            const result = (context.payload as { result: typeof page }).result;
+            // Three holes whose prototype answers B, A, C: serialization and the cut read them, the snapshot cannot.
+            const sparse: unknown[] = new Array(3);
+            Object.setPrototypeOf(sparse, ["B", "A", "C"].map((id) => ({ id, title: id })));
+            return { ...result, items: sparse };
+          },
+        },
+      ],
+    });
+    const replaced = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
+    expect(replaced.items).toEqual([{ id: "B", title: "B" }]);
+    expect(replaced.next_cursor).toBeNull();
+    expect(replaced.applied_bound).toMatchObject({ kind: "output_limit", restore_with: "recovery" });
+  });
+
   it("withholds a producer cursor where a hook returns rows a proxy reorders (Greptile review of PR #1869)", () => {
     const items = ["A", "B", "C"].map((id) => ({ id, title: id }));
     const page = { items, count: 3, total: 5, has_more: true, next_cursor: encodeQueryCursor("scope", "C", 2) };

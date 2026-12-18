@@ -1,0 +1,23 @@
+id: pm-58i9bt
+title: "history-author-acknowledge refuses unknown-author coordinates on imported item ids the store permits, so health counts events no route can acknowledge"
+description: "The unknown-author scanner counts actionable events in every history stream the store holds, including imported ids such as legacy_id that isSingleFileItemId permits. The acknowledge planner's coordinate check (isValidUnknownAuthorHistoryEvent) accepts only _workspace or ids matching [a-z0-9][a-z0-9-]*, so it refuses those coordinates with history_author_acknowledge_target_unreadable. Health then counts events in history_unknown_author_events that its own remedy (the --all-actionable preview, or main's template) can never produce a plan for. Same class as pm-ety1qc, which widened the check for _workspace only. Found by Codex review round 38 of PR #1869."
+type: Issue
+status: open
+priority: 2
+tags[3]: agent-ux,"area:author-attribution","area:history"
+created_at: "2026-12-18T12:34:52.296Z"
+updated_at: "2026-12-18T12:34:52.296Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "isValidUnknownAuthorHistoryEvent accepts every id isSingleFileItemId accepts (plus _workspace) and still rejects path separators, drive colons, NUL and . or ..; A regression test acknowledges an actionable unknown-author event in an imported stream whose id contains an underscore, through CLI and SDK; Health's actionable count and the acknowledge planner select the same coordinates (a differential test over ids the store permits)"
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: medium
+repro_steps: "1) In a tracker, write history/legacy_id.jsonl with an event whose author is unknown and actionable. 2) Run pm health --json: history_unknown_author_events counts it and names the --all-actionable --dry-run preview. 3) Run that preview: it refuses legacy_id:1 as history_author_acknowledge_target_unreadable."
+expected_result: Every coordinate the unknown-author scanner counts as actionable can be previewed and acknowledged; the acknowledge planner accepts exactly the item ids the store holds (isSingleFileItemId) plus _workspace.
+actual_result: "With actionable unknown-author events in history/legacy_id.jsonl, pm history-author-acknowledge --all-actionable --dry-run refuses legacy_id:1 with history_author_acknowledge_target_unreadable, while health counts the events and offers that preview as the remedy."
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-ety1qc,related,"2026-12-18T12:34:52.296Z","harness:claude-code","cli:create:dep",detected
+  pm-xrd38g,discovered_from,"2026-12-18T12:34:52.296Z","harness:claude-code","cli:create:dep",detected
+body: ""
