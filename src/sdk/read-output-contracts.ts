@@ -3073,14 +3073,27 @@ function rebaseCompactedProducerCursor(
   const afterIndex = cursorContinuesExistingPage
     ? sourceIndex - (originalItemCount - retainedCount)
     : sourceIndex + originalItemOffset + retainedCount;
-  if (afterIndex < 0) return "impossible";
-  projected.next_cursor = encodeQueryCursor(
-    cursor.fingerprint,
-    lastId,
-    afterIndex,
-    cursor.snapshot,
-  );
+  const rebased = decodableQueryCursor(cursor.fingerprint, lastId, afterIndex, cursor.snapshot);
+  if (rebased === undefined) return "impossible";
+  projected.next_cursor = rebased;
   return "rebased";
+}
+
+/**
+ * The query cursor at a position, where the decoder every replay runs accepts
+ * it. One it refuses, such as one a longer row id pushed past its length
+ * ceiling, is no route, so the page names its reissue instead (Codex review
+ * round 35 of PR #1869).
+ */
+function decodableQueryCursor(fingerprint: string, afterId: string, afterIndex: number, snapshot: string | undefined): string | undefined {
+  if (afterIndex < 0) return undefined;
+  const encoded = encodeQueryCursor(fingerprint, afterId, afterIndex, snapshot);
+  try {
+    decodeQueryCursorEnvelope(encoded);
+    return encoded;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

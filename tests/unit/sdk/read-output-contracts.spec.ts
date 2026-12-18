@@ -35,6 +35,7 @@ import {
   decodeQueryCursorEnvelope,
   decodeQueryCursorState,
   encodeQueryCursor,
+  paginateQueryRows,
 } from "../../../src/sdk/pagination.js";
 
 describe("read output contracts", () => {
@@ -1148,6 +1149,34 @@ describe("read output contracts", () => {
     expect(composed).toHaveProperty("read_session");
     expect(composedSerializations).toBeGreaterThan(0);
     expect(composedSerializations).toBeLessThanOrEqual(144);
+  });
+
+  it("names the reissue where a rebased cursor would exceed what the decoder accepts (Codex review round 35 of PR #1869)", () => {
+    const ids = ["a".repeat(115), "b", "c"];
+    const produce = (snapshot: string) => {
+      const native = paginateQueryRows(ids, { fingerprint: "f".repeat(24), limit: 2, readId: (id) => id, snapshot });
+      return {
+        items: native.rows.map((id) => ({ id })),
+        has_more: true,
+        next_cursor: native.next_cursor,
+        row_contract: { command: "list", row_keys: ["items"] },
+      };
+    };
+    const cut = (page: Record<string, unknown>) =>
+      applyReadOutputDimensions("list", { outputLimit: 1, outputBudget: "unbounded" }, page) as Record<string, unknown>;
+    // The producer's cursor decodes; one keyed by the longer kept row would not.
+    const oversized = produce("s".repeat(2950));
+    expect(() => decodeQueryCursorState(String(oversized.next_cursor), "f".repeat(24))).not.toThrow();
+    const withheld = cut(oversized);
+    // A list page reports its withheld cursor as null.
+    expect(withheld.next_cursor).toBeNull();
+    expect(withheld.applied_bound).toMatchObject({
+      restore_with: "recovery",
+      recovery: { cli: "--output-limit 2", sdk: { outputLimit: 2 }, mcp: { outputLimit: 2 } },
+    });
+    // A rebase the decoder accepts still stands.
+    const rebased = cut(produce("s".repeat(20)));
+    expect(decodeQueryCursorState(String(rebased.next_cursor), "f".repeat(24))).toMatchObject({ after_id: ids[0], after_index: 0 });
   });
 
   it("keeps an output-limited cursor only where it continues with the first withheld row (pm-xrd38g)", () => {

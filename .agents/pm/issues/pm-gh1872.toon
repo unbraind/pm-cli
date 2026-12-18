@@ -1,0 +1,20 @@
+id: pm-gh1872
+title: "GH-1872: add an optional changelog_summary item field so closure evidence never becomes changelog text"
+description: "Changelog generators have no item field that carries release prose: they choose between the title (for an imported bug, the failure) and close_reason/resolution (closure evidence such as the merged PR and passing checks). Add an optional one-line changelog_summary, settable on create/update/close, in schemas and pm get --json, and checked by pm validate."
+type: Issue
+status: open
+priority: 2
+tags[4]: agent-ux,"area:changelog","area:schema","gh:1872"
+created_at: "2026-12-18T09:41:44.623Z"
+updated_at: "2026-12-18T09:41:44.623Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "pm create, pm update and pm close accept --changelog-summary; the value persists on the item; pm schema and the SDK item type declare changelog_summary as an optional one-line string; pm get --json includes it; pm validate warns when changelog_summary spans several lines or repeats close_reason verbatim; Docs describe it as release prose: what changed, not what failed or how it was verified; Contracts, completion, MCP and capability surfaces are regenerated, with full coverage"
+parent: pm-doxj
+risk: medium
+confidence: medium
+severity: medium
+repro_steps: "1) Close an imported bug with pm close <id> carrying closure evidence as its reason. 2) Generate the changelog with a rule that prefers the authored close reason. 3) The entry reads as evidence (Delivered by #N, merged as <sha>, checks passing) instead of the change; with the title it reads as the failure."
+expected_result: "An item can carry a one-line changelog_summary set on pm create, pm update and pm close; it appears in pm schema, the SDK item type and pm get --json; pm validate warns when it spans several lines or repeats close_reason; changelog tools can prefer it over the title."
+actual_result: "No such field exists. pm-changelog must guess between the title and closure text; an automatic close-reason rule rendered closure evidence (merged PR, merge commit, check results) as changelog entries (unbraind/pm-changelog#564)."
+body: ""
