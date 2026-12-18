@@ -228,6 +228,25 @@ if (!isReadOutputBudgetExceeded(untypedBudgetPage)) {
   // @ts-expect-error an untyped budget may compact the page and withhold its cursor.
   void untypedBudgetPage.next_cursor.length;
 }
+/** An index signature admits a budget without carrying one, so the default budget may bind (Codex review round 30 of PR #1869). */
+declare const admittedBudget: Record<`outputBudget${string}`, "unbounded">;
+const admittedBudgetPage = applyReadOutputDimensions("search", admittedBudget, {
+  items: [{ title: "one" }],
+  next_cursor: "opaque-producer-cursor" as const,
+});
+if (!isReadOutputBudgetExceeded(admittedBudgetPage)) {
+  // @ts-expect-error an absent budget means the default one, which may withhold the cursor.
+  void admittedBudgetPage.next_cursor.length;
+}
+declare const optionalBudget: { outputBudget?: "unbounded" };
+const optionalBudgetPage = applyReadOutputDimensions("search", optionalBudget, {
+  items: [{ title: "one" }],
+  next_cursor: "opaque-producer-cursor" as const,
+});
+if (!isReadOutputBudgetExceeded(optionalBudgetPage)) {
+  // @ts-expect-error an optional budget may be left out.
+  void optionalBudgetPage.next_cursor.length;
+}
 declare const untypedLimit: ReturnType<typeof JSON.parse>;
 const untypedLimitPage = applyReadOutputDimensions(
   "search",

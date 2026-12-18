@@ -2419,6 +2419,23 @@ describe("read output contracts", () => {
     expect(page.output_budget_truncation).toMatchObject({ continuations: [], recovery: { sdk: { outputLimit: 3, outputBudget: 900 } } });
   });
 
+  it("copies an inherited receipt's own fields as data, symbols included (Greptile review of PR #1869)", () => {
+    const marker = Symbol("receipt-marker");
+    const receipt = JSON.parse('{"__proto__":{"polluted":true},"rows_compacted":true,"budget_tokens":900,"continuations":[{"path":"items","cursor":"earlier"}]}') as Record<PropertyKey, unknown>;
+    receipt[marker] = "kept";
+    const page = applyReadOutputDimensions(
+      "search",
+      { outputLimit: 1, outputBudget: "unbounded" },
+      { items: [{ id: "a" }, { id: "b" }], next_cursor: "p", continuation_kind: "output_cursor", output_budget_truncation: receipt },
+    );
+    if (isReadOutputBudgetExceeded(page)) throw new Error("Expected the cut page.");
+    const rewritten = page.output_budget_truncation as unknown as Record<PropertyKey, unknown>;
+    expect(Object.getPrototypeOf(rewritten)).toBe(Object.prototype);
+    expect(Object.hasOwn(rewritten, "__proto__")).toBe(true);
+    expect(rewritten[marker]).toBe("kept");
+    expect(rewritten).toMatchObject({ budget_tokens: 900, continuations: [] });
+  });
+
   it("offers no sibling's cursor once a replay completes its sliced collection (CodeRabbit review of PR #1869)", () => {
     const wide = (id: string, fields: number) => ({ id, ...Object.fromEntries(Array.from({ length: fields }, (_, index) => [`s${String(index)}`, "q".repeat(200)])) });
     const page = () => ({
@@ -2448,6 +2465,27 @@ describe("read output contracts", () => {
     const retried = read({ outputBudget: retry.outputBudget, outputCursor: extras.cursor });
     expect(ids(retried.result.extras)).toBe("Y");
     expect(retried.continuations).toEqual([]);
+  });
+
+  it("reads a declared collection once where an output limit cuts nothing (Codex review round 30 of PR #1869)", () => {
+    let reads = 0;
+    const section = { toJSON: () => ({ rows: [1, 2] }) } as Record<string, unknown>;
+    Object.defineProperty(section, "rows", {
+      enumerable: true,
+      get() {
+        reads += 1;
+        if (reads > 1) throw new Error("read twice");
+        return [1, 2];
+      },
+    });
+    const page = applyReadOutputDimensions(
+      "list",
+      { outputLimit: 2, outputBudget: "unbounded", outputRowContract: true },
+      { section, row_contract: { command: "list", row_keys: ["section.rows"], continuation_row_keys: [] } },
+    );
+    if (isReadOutputBudgetExceeded(page)) throw new Error("Expected the whole page.");
+    expect(reads).toBe(1);
+    expect(JSON.parse(JSON.stringify(page.section))).toEqual({ rows: [1, 2] });
   });
 
   it("reads no row declaration a strings-only budget pass leaves uncut (Codex review round 26 of PR #1869)", () => {

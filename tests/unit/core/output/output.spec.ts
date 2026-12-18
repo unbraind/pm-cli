@@ -1282,6 +1282,9 @@ describe("core/output/output", () => {
     expect(delivered.items.map((row: { id: string }) => row.id)).toEqual(["R", "Q", "P"]);
     // The service's order is not the producer's: a cursor after P would skip A to O.
     expect(delivered.continuation_kind).toBe("output_cursor");
+    // Replayed through the same hook and options, the cursor resumes at O, right after P (CodeRabbit review).
+    const resumed = JSON.parse(formatOutput(page, { ...options, outputCursor: delivered.next_cursor }));
+    expect(resumed.items[0].id).toBe("O");
   });
 
   it("reads no row identity when no hook could replace the page (CodeRabbit review of PR #1869)", () => {

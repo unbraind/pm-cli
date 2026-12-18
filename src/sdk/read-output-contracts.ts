@@ -465,10 +465,21 @@ type MayCarryOutputLimit<Options> =
         ? false
         : true;
 
+/**
+ * A key's value where every options value carries it. One that may leave it
+ * out, being optional or admitted only by an index signature, adds `undefined`
+ * (Codex review round 30 of PR #1869).
+ */
+type CarriedOption<Options, Key extends string> = Key extends keyof Options
+  ? Options extends Readonly<Record<Key, unknown>>
+    ? Options[Key]
+    : Options[Key] | undefined
+  : never;
+
 /** The output budget or session a caller may pass, in either spelling the helper reads. */
 type OutputBudgetOption<Options> =
-  | ("outputBudget" extends keyof Options ? Options["outputBudget"] : never)
-  | ("output_budget" extends keyof Options ? Options["output_budget"] : never)
+  | CarriedOption<Options, "outputBudget">
+  | CarriedOption<Options, "output_budget">
   | ReadOutputSessionOption<Options>;
 
 /** Whether every budget the options can carry is `"unbounded"`; none given means the default budget binds. */
@@ -2234,6 +2245,7 @@ function projectReadOutputRows(
       resolved.command,
       continuationState.collectionsBeforeBudget,
     );
+    adoptOutputLimitCensus(continuationState, beforeBound, projected);
     // Explicit terminal caps remain deliberate partial reads. An advertised
     // producer cursor, however, must never jump past rows removed here.
     const reissueLimit = settleOutputLimitedProducerCursor(
@@ -3197,11 +3209,20 @@ function readInheritedBudgetReceipt(value: unknown): { continues: boolean; token
     if (!isRecord(value)) return { continues: false, fields: {} };
     const continuations: unknown = value.continuations;
     const tokens: unknown = value.budget_tokens;
-    // Every field is copied in its place with one read: these two from the
-    // values just read, so no getter is read twice (CodeRabbit review of PR #1869).
-    const captured: Record<string, unknown> = { continuations, budget_tokens: tokens };
-    const fields: Record<string, unknown> = {};
-    for (const key of Object.keys(value)) fields[key] = Object.hasOwn(captured, key) ? captured[key] : value[key];
+    // Every own enumerable field, symbols included, is copied in its place as
+    // a data property, as a spread copies it, with one read: these two from
+    // the values just read, so no getter is read twice (CodeRabbit and
+    // Greptile reviews of PR #1869).
+    const captured = new Map<PropertyKey, unknown>([
+      ["continuations", continuations],
+      ["budget_tokens", tokens],
+    ]);
+    const source = value as Record<PropertyKey, unknown>;
+    const fields: Record<string, unknown> = Object.fromEntries(
+      Reflect.ownKeys(value)
+        .filter((key) => Object.prototype.propertyIsEnumerable.call(value, key))
+        .map((key) => [key, captured.has(key) ? captured.get(key) : source[key]]),
+    );
     return {
       continues: Array.isArray(continuations) && continuations.length > 0,
       ...(typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0 ? { tokens } : {}),
@@ -3305,7 +3326,7 @@ interface ReadOutputContinuationState {
   command: PmReadOutputSurface;
   /** Rows in every declared collection, and in the `items` a producer cursor pages, before row ceilings, by path. */
   rowsBefore: ReadonlyMap<string, number>;
-  /** Whether the census still waits for the copy a budget's row compaction cuts, because no output limit took it. */
+  /** Whether the census still waits for the copy a budget's row compaction cuts, because no output limit cut the page. */
   censusFromBudgetCopy: boolean;
   /** Whether the native handler produced the page and no service replaced it, so its cursor pages these `items`. */
   nativeHandler: boolean;
@@ -3397,8 +3418,10 @@ function captureReadOutputContinuationState(
     cursorSource: readOutputProducerCursorSource(projected, options),
     producer: source,
     command,
-    rowsBefore: limitMayCut ? readOutputRowCensus(projected) : new Map(),
-    censusFromBudgetCopy: !limitMayCut,
+    // Taken once a row ceiling cuts: the limit's census after its cut, else
+    // the budget's from its copy.
+    rowsBefore: new Map(),
+    censusFromBudgetCopy: true,
     nativeHandler: readOutputPageIsNative(command, options),
     continuedPath: cursor?.path,
     declaredPaths: limitMayCut ? readOutputDeclaredRowPaths(projected) : [],
@@ -3447,6 +3470,22 @@ function readOutputDeclaredRowPaths(page: Record<string, unknown>): string[] {
 }
 
 /** Count the copy a budget's row compaction is about to cut, once, before its first cut, where no output limit counted the page already. */
+/**
+ * Take the census where an output limit cut the page. A page it left whole is
+ * the page the budget pass copies, so that copy's census stands for it, and no
+ * collection is read again for a cut that never happened (Codex review round
+ * 30 of PR #1869).
+ */
+function adoptOutputLimitCensus(
+  state: ReadOutputContinuationState,
+  beforeBound: Record<string, unknown>,
+  bounded: Record<string, unknown>,
+): void {
+  if (bounded === beforeBound) return;
+  state.rowsBefore = readOutputRowCensus(beforeBound);
+  state.censusFromBudgetCopy = false;
+}
+
 function adoptBudgetCopyCensus(state: ReadOutputContinuationState, copy: Record<string, unknown>): void {
   if (!state.censusFromBudgetCopy) return;
   state.censusFromBudgetCopy = false;
