@@ -1,0 +1,21 @@
+id: pm-5fb5jz
+title: Recovery commands name a resolved tracker root that --pm-path trimming re-resolves to another directory
+description: "Several recovery and guidance commands render an explicitly selected tracker as its resolved absolute root after --pm-path. Tracker resolution (resolvePmRoot in src/core/store/paths.ts) trims its argument, so a root whose directory name ends in whitespace replays as a different directory, possibly another tracker. The sites on main are the annotation compaction-marker refusal (src/sdk/annotations.ts), the workflow-policy update guidance (src/core/policy/workflow-policy-store.ts) and the bound item-revision scope (src/sdk/runtime.ts). Separately, PmClient resolves its pmRoot to an absolute path before the resolver trims it, so the SDK client cannot select such a tracker at all. PR #1869 fixed health's remedy scope with a local helper that appends a trailing separator and dot to a root ending in whitespace; this item makes that one shared primitive for every renderer, decided by the resolver's own trimming rule."
+type: Issue
+status: open
+priority: 3
+tags[3]: agent-ux,"area:sdk",recovery
+created_at: "2026-12-18T14:35:20.365Z"
+updated_at: "2026-12-18T14:35:20.365Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "One SDK-internal helper renders a resolved root as a --pm-path value that survives the resolver's trimming, and every renderer of a resolved root uses it (annotations, workflow-policy store, runtime revision scope, health).; PmClient resolves an explicit pmRoot through the same trim-safe path, so a directory ending in whitespace is selectable.; A test per site replays the rendered value through resolvePmRoot from another cwd and gets the diagnosed tracker; skipped on win32, where such names are not portable."
+parent: pm-doxj
+risk: low
+confidence: high
+repro_steps: "1. Initialize a tracker in a directory named with a trailing space, beside one without it. 2. Trigger the annotation compaction-marker refusal with --pm-path set to that directory followed by a separator and a dot. 3. Run the rendered recovery command: it selects the directory without the space. 4. new PmClient with pmRoot set to the same spelling fails as not initialized."
+expected_result: "Every rendered --pm-path value selects, on replay from any directory, the tracker the failing command used, and PmClient selects a tracker whose directory name ends in whitespace."
+actual_result: A tracker at a directory ending in a space is named with that space; the replayed command trims it and selects the directory without the space. PmClient fails with tracker-not-initialized for that path.
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-xrd38g,discovered_from,"2026-12-18T14:35:20.365Z","harness:claude-code","cli:create:dep",detected
+body: ""

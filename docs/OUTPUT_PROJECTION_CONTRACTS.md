@@ -400,10 +400,12 @@ which no collection of the page exceeds. Where that limit no longer matches the
 output cursor's binding, the reissue is refused as `read_output_cursor_stale`
 (a `graph.edges` cursor from `deps --format graph` is one): restart the bounded
 read without `--output-cursor`, as the refusal says, and let the restarted
-pages replace that cursor's chain. Where the budget on the same read left no cursor,
-`output_budget_truncation.recovery` carries the combined
+pages replace that cursor's chain. Where the budget on the same read cut rows
+and left no cursor, `output_budget_truncation.recovery` carries the combined
 retry (`outputLimit` with `outputBudget`, `--output-limit <n> --output-budget
-<m>`); `applied_bound.recovery` stays the amount-only fallback. A page whose
+<m>`): use it only where it carries both controls. A budget that shortened only
+strings writes no `output_budget_truncation`, so `applied_bound.recovery` is
+the retry there, and stays the amount-only fallback everywhere. A page whose
 `applied_bound` names the reissue takes it first, even beside a cursor of
 either kind: a budget cursor never makes it optional. The reissued page
 replaces the cut one, whose rows it returns again, rather than being appended

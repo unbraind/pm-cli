@@ -1,5 +1,6 @@
 import {
   access,
+  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -24,6 +25,8 @@ import {
 } from "../../../../src/core/extensions/index.js";
 import { writeWorkspaceJsonWithHistory } from "../../../../src/core/history/workspace-history.js";
 import { renderPmCommand } from "../../../../src/sdk/command-line.js";
+import { resolvePmRoot } from "../../../../src/core/store/paths.js";
+import { runHealth as runSdkHealth } from "../../../../src/sdk/governance/health.js";
 import { PmClient } from "../../../../src/sdk/runtime.js";
 import { writeVectorizationStatusLedger } from "../../../../src/core/search/cache.js";
 import {
@@ -1271,6 +1274,32 @@ describe("runHealth", () => {
         expect(implicit.findings.find((finding) => finding.code === "provenance_scan_truncated")?.remediation).toBe(
           "pm health --full --json",
         );
+      } finally {
+        process.env.PM_PATH = selectedPath;
+      }
+    });
+  });
+
+  it.skipIf(process.platform === "win32")("names a selected root ending in whitespace so replay selects it again (Codex review of PR #1869)", async () => {
+    await withTempPmPath(async (context) => {
+      // A tracker whose directory name ends in a space, beside the one the temp workspace selects.
+      const spaced = path.join(context.tempRoot, "tracker ");
+      await cp(context.pmPath, spaced, { recursive: true });
+      const invalid = JSON.stringify({
+        agent_harness: "claude-code",
+        agent_provenance: { role: { source: "legacy", value: "7" } },
+      });
+      await writeFile(path.join(spaced, "history", "_workspace.jsonl"), `${invalid}\n`);
+      const selectedPath = process.env.PM_PATH;
+      delete process.env.PM_PATH;
+      try {
+        const replayed = `${spaced}${path.sep}.`;
+        const result = await runSdkHealth({ path: replayed }, { skipDrift: true, skipVectors: true });
+        const remedy = result.findings.find((finding) => finding.code === "provenance_value_domain_invalid")?.remediation;
+        expect(remedy).toBe(renderPmCommand(["history-repair", "--all", "--normalize-provenance", "--pm-path", replayed]));
+        // The resolver trims the copied argument, and still selects the diagnosed tracker.
+        expect(resolvePmRoot(context.tempRoot, replayed)).toBe(spaced);
+        expect(resolvePmRoot(context.tempRoot, spaced)).not.toBe(spaced);
       } finally {
         process.env.PM_PATH = selectedPath;
       }

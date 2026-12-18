@@ -2876,7 +2876,17 @@ function buildHealthFindings(params: {
  */
 function resolveHealthCommandScopeArgs(global: GlobalOptions, pmRoot: string): string[] {
   const scope = resolvePmCommandScopeArgs(global);
-  return scope[0] === "--pm-path" ? ["--pm-path", pmRoot, ...scope.slice(2)] : scope;
+  return scope[0] === "--pm-path" ? ["--pm-path", replayablePmRoot(pmRoot), ...scope.slice(2)] : scope;
+}
+
+/**
+ * A resolved root as a `--pm-path` value that selects the same directory on
+ * replay. The resolver trims its argument, so a root ending in whitespace
+ * keeps a trailing `/.`, which trimming leaves alone and resolution folds
+ * away (Codex review of PR #1869).
+ */
+function replayablePmRoot(pmRoot: string): string {
+  return pmRoot === pmRoot.trimEnd() ? pmRoot : `${pmRoot}${path.sep}.`;
 }
 
 /** Storage finding whose remedy becomes the bulk sweep when several streams exceed the compaction threshold. */
