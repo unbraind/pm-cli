@@ -435,11 +435,12 @@ function compactRowsToBudget(
     finalize?.(result, shortened);
     settleCandidateEstimate(result, receipt, budget, format);
     if (receipt.estimated_tokens <= budget) return;
-    // The copy rows are about to be cut from, for a caller that counts them
-    // once, before the first cut.
-    beforeRows(result);
     const candidate = selectCompactionCollection(result, minimumRowsByPath, deferredPath);
     if (!candidate) return;
+    // The copy rows are about to be cut from, for a caller that counts them
+    // once, before the first cut. A pass that finds nothing to cut counts
+    // nothing (CodeRabbit review of PR #1869).
+    beforeRows(result);
     const minimumRows = Math.max(1, minimumRowsByPath.get(candidate.path) ?? 0);
     const values = Array.isArray(candidate.value)
       ? [...candidate.value]

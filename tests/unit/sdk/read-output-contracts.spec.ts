@@ -2517,6 +2517,27 @@ describe("read output contracts", () => {
     expect(JSON.parse(JSON.stringify(page.section))).toEqual({ rows: [1, 2] });
   });
 
+  it("counts no rows where the budget pass finds nothing to cut (CodeRabbit review of PR #1869)", () => {
+    // One row a budget cannot shorten: the page is omitted, as on main, which reads this declaration twice.
+    let reads = 0;
+    const rowContract = {
+      command: "list",
+      row_keys: ["items"],
+      get continuation_row_keys(): string[] {
+        reads += 1;
+        if (reads > 2) throw new Error(`continuation_row_keys read ${String(reads)} times`);
+        return [];
+      },
+    };
+    const page = applyReadOutputDimensions(
+      "list",
+      { outputBudget: 1, outputRowContract: false },
+      { items: [{ id: "A", title: "x".repeat(50) }], row_contract: rowContract },
+    ) as Record<string, unknown>;
+    expect(page).toHaveProperty("output_budget_exceeded");
+    expect(reads).toBe(2);
+  });
+
   it("reads row declarations once where an output limit cuts nothing (Codex review round 31 of PR #1869)", () => {
     let reads = 0;
     const rowKeys: unknown[] = [];
