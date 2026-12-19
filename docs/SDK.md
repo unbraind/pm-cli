@@ -445,16 +445,18 @@ sweep stops there. The `pm health` locks check reports such a refusal as a
 refusal identifies it
 ([GH-1652](https://github.com/unbraind/pm-cli/issues/1652)):
 `details.lock_residue.dev` and `details.lock_residue.ino` give the created
-file's device and inode as decimal strings, and `details.lock_residue.path`
-gives an absolute path where that inode was found. The path is omitted when no
-checked location holds it, so a peer's lock is never named. Without a
-descriptor, a moved directory cannot be located, so the path is omitted then
-too. A path longer than 1024 bytes is also omitted, so the rendered diagnostics
-always fit their budget. The device and inode are always given. The `details`
-channel is rendered in `--json`, text and MCP error output, and it is never sent
-to telemetry or crash reporting. On Linux the bound create lands in the
-verified directory, wherever that directory was moved, so nothing is created in
-the swap target.
+file's device and inode as decimal strings, and are always present.
+`details.lock_residue.path` gives the file's absolute path in the verified
+directory, wherever that directory is now. The path is omitted when the file
+was created somewhere else (an unbound create that a swap redirected), when the
+verified directory cannot be located (without a descriptor, a moved directory
+cannot be found), or when the path is longer than 1024 bytes, so the rendered
+diagnostics always fit their budget. pm never reads an entry outside the
+verified directory to find the file, and never names a peer's lock. The
+`details` channel is rendered in `--json`, text and MCP error output, and it is
+never sent to telemetry or crash reporting. On Linux the bound create lands in
+the verified directory, wherever that directory was moved, so nothing is
+created in the swap target.
 
 pm never deletes the residue. Node has no descriptor-relative conditional
 unlink, and any check followed by an unlink, even through a bound directory,

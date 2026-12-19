@@ -183,7 +183,7 @@ describe.skipIf(!symlinkSupported)("tracker lock confinement (pm-gh1647)", () =>
     },
   );
 
-  it("refuses a late swap without a descriptor binding and names the residue the swap redirected outside (GH-1652)", async () => {
+  it("refuses a late swap without a descriptor binding and identifies the residue the swap redirected outside (GH-1652)", async () => {
     await withTempDir("pm-lock-confine-", async (tempDir) => {
       const { pmRoot, outside } = await makeTracker(tempDir);
       const locksDir = path.join(pmRoot, "locks");
@@ -203,7 +203,9 @@ describe.skipIf(!symlinkSupported)("tracker lock confinement (pm-gh1647)", () =>
         reason: "lock_directory_replaced",
         lock_component: "locks",
       });
-      expect(lockResidue(error)).toEqual({ dev: residue.dev.toString(), ino: residue.ino.toString(), path: residuePath });
+      // The residue is outside the verified directory, where pm reads
+      // nothing: it is identified by device and inode alone.
+      expect(lockResidue(error)).toEqual({ dev: residue.dev.toString(), ino: residue.ino.toString() });
       // pm never deletes the residue: Node has no conditional unlink.
       expect(await fs.readdir(outside)).toEqual(["probe.lock"]);
       const confinedEntries = await fs.readdir(path.join(pmRoot, "locks.orig"));
@@ -1388,6 +1390,59 @@ describe("residue lookup keeps what the proof established", () => {
       expect(lockResidue(error)).not.toHaveProperty("path");
       const outsideReal = await fs.realpath(outside);
       expect(inspected.filter((entry) => entry.startsWith(outsideReal) || entry.startsWith(outside))).toEqual([]);
+    });
+  });
+});
+
+describe("recovery directories and unlistable gates", () => {
+  it("never recreates a lock directory removed before the recovery audit, and reuses an existing recoveries directory", async () => {
+    await withTempDir("pm-lock-recover-", async (tempDir) => {
+      const locksDir = path.join(tempDir, "locks");
+      const lockPath = path.join(locksDir, "probe.lock");
+      await expect(recordDeadLockRecovery(lockPath, "{}")).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(fs.readdir(tempDir)).resolves.toEqual([]);
+      await fs.mkdir(path.join(locksDir, "recoveries"), { recursive: true });
+      await recordDeadLockRecovery(lockPath, "{}");
+      await expect(fs.readdir(path.join(locksDir, "recoveries"))).resolves.toHaveLength(1);
+    });
+  });
+
+  it("retires an expired gate only into an existing or newly made recoveries directory beside it", async () => {
+    await withTempDir("pm-lock-recover-", async (tempDir) => {
+      const lockPath = path.join(tempDir, "probe.lock");
+      const gatePath = `${lockPath}.stale-cleanup`;
+      await fs.mkdir(gatePath);
+      await fs.writeFile(path.join(gatePath, "owner.json"), `${JSON.stringify({ token: "t", pid: 999_999_999, created_at: new Date(0).toISOString() })}\n`);
+      const old = new Date(Date.now() - 24 * 3600 * 1000);
+      await fs.utimes(gatePath, old, old);
+      // recoveries/ is a file: the gate is not retired, and acquisition stays contended.
+      await fs.writeFile(path.join(tempDir, "recoveries"), "occupied");
+      await expect(lockInternals.acquireStaleCleanupGate(lockPath, "probe")).resolves.toBeNull();
+      await expect(fs.readdir(gatePath)).resolves.toEqual(["owner.json"]);
+    });
+  });
+
+  it("removes an empty gate without listing it, and walks only a non-empty one", async () => {
+    await withTempDir("pm-lock-recover-", async (tempDir) => {
+      const gate = path.join(tempDir, "probe.lock.stale-cleanup");
+      await fs.mkdir(gate);
+      const readdir = vi.spyOn(fs, "readdir");
+      await expect(lockInternals.removeStaleCleanupGateDirectory(gate)).resolves.toBe(true);
+      expect(readdir).not.toHaveBeenCalled();
+      await expect(fs.readdir(tempDir)).resolves.toEqual([]);
+
+      const fail = (code: string) => Object.assign(new Error(code), { code });
+      await fs.mkdir(gate);
+      // Some platforms report a non-empty directory as EEXIST; both fall back to the walk.
+      vi.spyOn(fs, "rmdir").mockRejectedValueOnce(fail("EEXIST"));
+      await expect(lockInternals.removeStaleCleanupGateDirectory(gate)).resolves.toBe(true);
+      await fs.mkdir(gate);
+      vi.spyOn(fs, "rmdir").mockRejectedValueOnce(fail("EACCES"));
+      await expect(lockInternals.removeStaleCleanupGateDirectory(gate)).resolves.toBe(false);
+      vi.spyOn(fs, "rmdir").mockRejectedValueOnce(fail("ENOENT"));
+      await expect(lockInternals.removeStaleCleanupGateDirectory(gate)).resolves.toBe(true);
+      vi.restoreAllMocks();
+      await fs.rm(gate, { recursive: true, force: true });
     });
   });
 });

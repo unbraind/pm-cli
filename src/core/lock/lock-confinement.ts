@@ -480,15 +480,15 @@ export async function assertLockEntryNotSymlink(
  * holds the created inode, so a peer's lock is never named as residue.
  */
 /**
- * Find where the created file is now. A `proven` creation was made in the
- * verified directory, so a candidate is inspected only when its directory is
- * that one; an unproven creation may have landed anywhere the path led.
+ * Find where the created file is now. A candidate is inspected only when its
+ * directory is the verified one, so a refusal never reads an entry in a
+ * directory pm did not verify; a file created elsewhere is identified by its
+ * device and inode alone.
  */
 async function locateCreationResidue(
   lockPath: string,
   directory: ConfinedLockDirectory,
   created: LockEntryIdentity,
-  proven: boolean,
 ): Promise<string | undefined> {
   const name = path.basename(lockPath);
   const candidates: Array<() => Promise<string>> = [
@@ -498,7 +498,7 @@ async function locateCreationResidue(
   for (const candidate of directory.bound ? candidates : candidates.slice(1)) {
     try {
       const parent = await candidate();
-      if (proven && !sameIdentity(directory.identity, await fs.stat(parent, { bigint: true }))) continue;
+      if (!sameIdentity(directory.identity, await fs.stat(parent, { bigint: true }))) continue;
       const entry = path.join(parent, name);
       if (sameIdentity(created, await fs.lstat(entry, { bigint: true }))) return entry;
     } catch {
@@ -518,9 +518,9 @@ export interface ConfinedLockCreation {
 
 /** Refuse a creation, naming the file it left behind (GH-1652). */
 export async function refuseConfinedLockCreation(
-  params: ConfinedLockCreation & { created: LockEntryIdentity; proven: boolean },
+  params: ConfinedLockCreation & { created: LockEntryIdentity },
 ): Promise<PmCliError> {
-  const residuePath = await locateCreationResidue(params.lockPath, params.directory, params.created, params.proven);
+  const residuePath = await locateCreationResidue(params.lockPath, params.directory, params.created);
   return buildLockPathUnsafeError({
     pmRoot: params.pmRoot,
     lockPath: params.lockPath,
@@ -549,15 +549,10 @@ export async function verifyConfinedLockCreation(
     dev: createdStats.dev,
     ino: createdStats.ino,
   };
-  // A bound create lands in the verified directory whatever happens to the
-  // path; an unbound one is known to have landed there once the entry, read
-  // right after a passing walk, holds the created inode.
-  let landedInVerified = params.directory.bound;
   let confined: boolean;
   try {
     await params.directory.assertStepConfined();
     const entry = await fs.lstat(params.directory.entryPath(path.basename(params.lockPath)), { bigint: true });
-    landedInVerified ||= !entry.isSymbolicLink() && sameIdentity(created, entry);
     // The link count is read from the same snapshot as the identity. A
     // filesystem that reports no link count (0) cannot show a second name.
     confined = !entry.isSymbolicLink() && sameIdentity(created, entry) && entry.nlink <= 1n;
@@ -566,7 +561,7 @@ export async function verifyConfinedLockCreation(
     confined = false;
   }
   if (confined) return created;
-  throw await refuseConfinedLockCreation({ ...params, created, proven: landedInVerified });
+  throw await refuseConfinedLockCreation({ ...params, created });
 }
 
 /**
@@ -583,5 +578,5 @@ export async function confirmConfinedLockCreation(
   } catch {
     // Refused below with the residue it leaves.
   }
-  throw await refuseConfinedLockCreation({ ...params, proven: true });
+  throw await refuseConfinedLockCreation(params);
 }

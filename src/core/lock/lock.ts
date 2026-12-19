@@ -313,7 +313,7 @@ async function createLockFile(
     // the lease too.
     if (isLockPathUnsafeError(failure)) throw failure;
     if (published !== undefined && isLockPathUnsafeError(releaseError)) {
-      throw await refuseConfinedLockCreation({ ...creation, created: published.created, proven: true });
+      throw await refuseConfinedLockCreation({ ...creation, created: published.created });
     }
     throw releaseError;
   }
@@ -357,7 +357,7 @@ async function publishLockFile(
     try {
       await directory.assertStepConfined();
     } catch {
-      throw await refuseConfinedLockCreation({ ...creation, created, proven: true });
+      throw await refuseConfinedLockCreation({ ...creation, created });
     }
     await unlinkLockWithHook(entryPath, "lock:release", lockPath);
     throw error;
@@ -939,6 +939,16 @@ async function removeTreeSequentially(target: string, guard: LockStepGuard): Pro
   }
   await guard?.();
   if (!stats.isDirectory()) return attemptRemoval(() => fs.unlink(target));
+  // An empty gate is removed without reading it, so one this process may
+  // search but not list still goes; only a non-empty one is walked.
+  try {
+    await fs.rmdir(target);
+    return true;
+  } catch (error: unknown) {
+    if (isFileMissingError(error)) return true;
+    if (!isErrno(error, "ENOTEMPTY") && !isErrno(error, "EEXIST")) return false;
+  }
+  await guard?.();
   let names: string[];
   try {
     names = await fs.readdir(target);
@@ -1035,7 +1045,7 @@ async function retireCleanupGateGeneration(
   const generation = createHash("sha256").update(token).digest("hex");
   await guard?.();
   try {
-    await fs.mkdir(recoveries, { recursive: true });
+    await ensureRecoveryDirectory(recoveries);
   } catch {
     return false;
   }
@@ -1121,6 +1131,21 @@ export async function acquireStaleCleanupGate(
 }
 
 /**
+ * Make the lock directory's `recoveries/` child. Never recursive: a lock
+ * directory removed since its last check is not recreated. An existing
+ * real directory is reused; anything else keeps the native EEXIST.
+ */
+async function ensureRecoveryDirectory(directory: string): Promise<void> {
+  try {
+    await fs.mkdir(directory);
+  } catch (error: unknown) {
+    if (!isErrno(error, "EEXIST")) throw error;
+    const existing = await fs.lstat(directory);
+    if (!existing.isDirectory()) throw error;
+  }
+}
+
+/**
  * Retain an immutable local audit of early-recovery intent before removing
  * the observed owner. `guard` runs before the directory is made and before
  * the audit is written.
@@ -1132,7 +1157,7 @@ export async function recordDeadLockRecovery(
 ): Promise<void> {
   const directory = path.join(path.dirname(lockPath), "recoveries");
   await guard?.();
-  await fs.mkdir(directory, { recursive: true });
+  await ensureRecoveryDirectory(directory);
   await guard?.();
   await fs.writeFile(
     path.join(directory, `${randomUUID()}.json`),
