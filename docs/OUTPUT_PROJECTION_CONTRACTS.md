@@ -412,9 +412,10 @@ restart the bounded read without `--output-cursor`, as the refusal says, and
 let the restarted pages replace the producer page and every page its cursors
 served. No reissue is named where the read's selection depends on what a
 reissue changes: `deps` and a context-intent read (`--for`) under a bounded
-budget select against a token budget measured on the bounded delivery, and a
-first `activity` page's relative window would move on a fresh clock. Their cut
-page discloses the cut in `applied_bound` alone. A budget continuation the page inherited is
+budget select against a token budget measured on the bounded delivery, a
+first `activity` page's relative window would move on a fresh clock, and a read
+that writes as it reads (`validate --auto-fix`, `assurance --apply`) would
+repeat its write. Their cut page discloses the cut in `applied_bound` alone. A budget continuation the page inherited is
 retired there too (`continuation_kind: "none"`). Where the budget on the same read cut rows
 and left no cursor, `output_budget_truncation.recovery` carries the combined
 retry (`outputLimit` with `outputBudget`, `--output-limit <n> --output-budget

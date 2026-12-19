@@ -2603,6 +2603,24 @@ describe("read output contracts", () => {
     expect(pinned.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
   });
 
+  it("names no output-limit reissue for a read that writes as it reads (Codex review round 53 of PR #1869)", () => {
+    const checks = { checks: [{ name: "metadata" }, { name: "resolution" }], row_contract: { command: "validate", row_keys: ["checks"] } };
+    for (const options of [{ autoFix: true }, { autoFix: true, pruneMissing: true }]) {
+      const page = applyReadOutputDimensions("validate", { ...options, outputLimit: 1, outputBudget: "unbounded" }, checks) as Record<string, unknown>;
+      expect(page.applied_bound).toEqual({ kind: "output_limit", source: "explicit", value: 1 });
+    }
+    const applied = applyReadOutputDimensions("assurance", { apply: true, outputLimit: 1, outputBudget: "unbounded" }, {
+      assertions: [{ id: "a" }, { id: "b" }],
+      row_contract: { command: "assurance", row_keys: ["assertions"] },
+    }) as Record<string, unknown>;
+    expect(applied.applied_bound).toEqual({ kind: "output_limit", source: "explicit", value: 1 });
+    // A dry run writes nothing, and a plain read neither: both name the reissue.
+    for (const options of [{ autoFix: true, dryRun: true }, {}]) {
+      const page = applyReadOutputDimensions("validate", { ...options, outputLimit: 1, outputBudget: "unbounded" }, checks) as Record<string, unknown>;
+      expect(page.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
+    }
+  });
+
   it("keeps aggregate's next_after exact where a budget shortens strings (Greptile review of PR #1869)", () => {
     const key = JSON.stringify(Array.from({ length: 30 }, (_, index) => `tag-${String(index)}-${"x".repeat(6)}`));
     const page = applyReadOutputDimensions("aggregate", { outputBudget: 400 }, {

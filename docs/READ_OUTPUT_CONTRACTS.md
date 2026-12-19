@@ -203,7 +203,10 @@ cursor, and two receipts can name a reissue:
     nothing and names the reissue);
   - a first `activity` page, whose relative window (`--from 1h`) a reissue
     would evaluate on a fresh clock (a page read with `--after` replays the
-    cursor's clock and names it).
+    cursor's clock and names it);
+  - a read that writes as it reads (`validate --auto-fix` or
+    `--prune-missing`, `assurance --apply`, without `--dry-run`): a reissue
+    would repeat the write and report the state the first run left.
 - `output_budget_truncation.recovery` names the budget's own next step: a
   cursor, or a retry. Apply every control a retry carries. Where it carries
   `outputLimit` with `outputBudget` (the combined retry, offered where the
@@ -308,8 +311,9 @@ only when `items` is the one collection the limit cut, and only through the
 own `id` of the last row it keeps, the row the rebased cursor names; the
 producer cursor's last row must also carry the `id` that cursor names. Every
 other cut page names the reissue, unless the read's selection depends on what
-a reissue changes (`deps`, a bounded intent read, a first `activity` page; see
-`applied_bound.recovery` above): rows without their own `id` (a full `search`
+a reissue changes or that writes (`deps`, a bounded intent read, a first
+`activity` page, `validate --auto-fix`; see `applied_bound.recovery` above):
+rows without their own `id` (a full `search`
 hit, a `--fields` projection that leaves it out, `--fields item.id`), a cut to
 another collection beside `items`, a page from an extension, from a handler
 that replaced a native command or from an extension hook (a command-result

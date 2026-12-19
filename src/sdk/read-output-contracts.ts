@@ -396,8 +396,8 @@ export interface PmReadOutputAppliedBound {
   /**
    * Present when no cursor continues the cut page; the reissue is in
    * `recovery`. Absent too where no reissue is known to return the same rows:
-   * `deps`, a bounded context-intent pass, or a first `activity` page, whose
-   * window a fresh clock would move.
+   * `deps`, a bounded context-intent pass, a first `activity` page, whose
+   * window a fresh clock would move, or a read that writes as it reads.
    */
   restore_with?: "recovery";
   /** The same read with an output limit no collection of the page exceeds; a budget still applies. */
@@ -3286,17 +3286,39 @@ const DELIVERY_MEASURED_READ_SURFACES: ReadonlySet<PmReadOutputSurface> = new Se
 const CLOCK_WINDOWED_READ_SURFACES: ReadonlySet<PmReadOutputSurface> = new Set<PmReadOutputSurface>(["activity"]);
 
 /**
+ * Options that make a read surface admitted under output controls write as it
+ * reads: a reissue reruns the read, so it would repeat the write and report the
+ * state the first run left, never the rows its cut withheld. A dry run writes
+ * nothing. Hybrid surfaces whose writes admission refuses are declared in
+ * `HYBRID_READ_MUTATION_KEYS` instead (Codex review round 53 of PR #1869).
+ */
+const WRITING_READ_OPTIONS: Readonly<Partial<Record<PmReadOutputSurface, readonly string[]>>> = {
+  validate: ["autoFix", "pruneMissing"],
+  assurance: ["apply"],
+};
+
+/** Whether this read writes as it reads, per {@link WRITING_READ_OPTIONS}. */
+function readWrites(command: PmReadOutputSurface, options: Readonly<Record<string, unknown>>): boolean {
+  const keys = WRITING_READ_OPTIONS[command];
+  if (keys === undefined || options.dryRun === true) return false;
+  return keys.some((key) => requestsMutation(options[key]));
+}
+
+/**
  * Whether a reissue with a larger output limit is known to return the cut
  * page's rows again. It is not where the read's selection depends on what a
  * reissue changes:
  * - a producer that measures its own token budget on the bounded delivery;
  * - a bounded context-intent pass, which charges the delivered envelope before
  *   it settles its rows (the intent layer says so for the pass it ran);
- * - a clock-windowed first page, whose `after` is the only clock pin.
- * Codex review rounds 48 to 52 and Greptile review of PR #1869.
+ * - a clock-windowed first page, whose `after` is the only clock pin;
+ * - a read that writes as it reads, which a rerun cannot repeat.
+ * A relative filter a producer re-resolves on every call moves its own cursor's
+ * window the same way; that producer defect is pm-983tyj.
+ * Codex review rounds 48 to 53 and Greptile review of PR #1869.
  */
 function readReissueIsVouched(command: PmReadOutputSurface, options: Readonly<Record<string, unknown>>): boolean {
-  if (DELIVERY_MEASURED_READ_SURFACES.has(command)) return false;
+  if (DELIVERY_MEASURED_READ_SURFACES.has(command) || readWrites(command, options)) return false;
   if (resolveReadOutputPassHooks(options)?.selectsByBoundedDelivery === true) return false;
   return !CLOCK_WINDOWED_READ_SURFACES.has(command) || typeof options.after === "string";
 }
