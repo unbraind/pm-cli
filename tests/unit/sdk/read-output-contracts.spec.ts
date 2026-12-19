@@ -2545,12 +2545,49 @@ describe("read output contracts", () => {
     // Any other surface names the reissue.
     const list = applyReadOutputDimensions("list", { outputLimit: 1, outputBudget: "unbounded" }, { items: [{ id: "pm-a" }, { id: "pm-b" }] }) as Record<string, unknown>;
     expect(list.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
-    // A context intent charges the bounded envelope before it settles its rows, so it names none either (round 49).
-    const intent = applyReadOutputDimensions("next", { for: "execute", outputLimit: 1, outputBudget: "unbounded" }, {
-      containers: [{ id: "pm-0" }, { id: "pm-1" }],
+    // A bounded context-intent pass charges the delivered envelope before it settles its rows, so it names none
+    // either (round 49); the intent layer says so for the pass it ran.
+    const intentResult = { containers: [{ id: "pm-0" }, { id: "pm-1" }] };
+    const intent = attachReadOutputContracts("next", { for: "execute", outputLimit: 1, outputBudget: 4000 }, intentResult) as Record<string, unknown>;
+    expect(intent.containers).toEqual([{ id: "pm-0" }]);
+    expect(intent.applied_bound).toEqual({ kind: "output_limit", source: "explicit", value: 1 });
+    // An unbounded intent read compacts nothing, and an option spelled `for` on a direct pass ran no intent pass:
+    // both name the reissue (Greptile review).
+    const unbounded = attachReadOutputContracts("next", { for: "execute", outputLimit: 1, outputBudget: "unbounded" }, intentResult) as Record<string, unknown>;
+    expect(unbounded.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
+    const direct = applyReadOutputDimensions("next", { for: "execute", outputLimit: 1, outputBudget: "unbounded" }, {
+      ...intentResult,
       row_contract: { command: "next", row_keys: ["containers"] },
     }) as Record<string, unknown>;
-    expect(intent.applied_bound).toEqual({ kind: "output_limit", source: "explicit", value: 1 });
+    expect(direct.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
+    // An inherited budget continuation is retired on such a cut, naming no cursor and no reissue (Greptile and
+    // CodeRabbit reviews).
+    const edges = Array.from({ length: 60 }, (_, index) => ({ from: "pm-root", to: `pm-${String(index).padStart(3, "0")}`, note: "n".repeat(80) }));
+    const budgeted = applyReadOutputDimensions("deps", { outputBudget: 600 }, { ...graph, graph: { nodes: [{ id: "pm-root" }], edges } }) as Record<string, unknown>;
+    expect(budgeted.continuation_kind).toBe("output_cursor");
+    expect((budgeted.graph as { edges: unknown[] }).edges.length).toBeGreaterThan(1);
+    const recut = applyReadOutputDimensions("deps", { outputLimit: 1, outputBudget: "unbounded" }, budgeted) as Record<string, unknown>;
+    expect((recut.graph as { edges: unknown[] }).edges).toHaveLength(1);
+    expect(recut.continuation_kind).toBe("none");
+    expect(recut.next_cursor).toBeUndefined();
+    expect(recut.applied_bound).toEqual({ kind: "output_limit", source: "explicit", value: 1 });
+    expect(recut.output_budget_truncation).toMatchObject({
+      continuation_available: false,
+      continuations: [],
+      restore_with: expect.stringContaining("no reissue is known to restore the rows it withheld"),
+      recovery: { sdk: { outputBudget: 600 } },
+    });
+  });
+
+  it("asks whether a read selects by its bounded delivery only once its output limit cut rows (Codex review round 50 of PR #1869)", () => {
+    const options = {
+      outputLimit: 2,
+      outputRowContract: true,
+      get for(): string {
+        throw new Error("unexpected read");
+      },
+    };
+    expect(applyReadOutputDimensions("health", options, { checks: [] })).toMatchObject({ checks: [] });
   });
 
   it("reads a declared collection once where an output limit cuts nothing (Codex review round 30 of PR #1869)", () => {

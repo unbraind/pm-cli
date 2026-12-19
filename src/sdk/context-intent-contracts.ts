@@ -1006,6 +1006,8 @@ export function attachContextIntentReceipt<
     declaration_feasible: true,
     result_omitted: false,
   };
+  // Only a bounded pass compacts against its budget, so only it selects by its delivery.
+  if (canonicalBudget !== "unbounded") boundedIntentReceipts.add(receipt);
   const resultWithDiagnostics: Record<string, unknown> = { ...result };
   const budgetDerivedLimit = resolveIntentRowBudget(
     builtInCommand,
@@ -1066,6 +1068,12 @@ export function attachContextIntentReceipt<
   receipt.token_budget = reportedBudget;
   return outcome as Result & { context_intent: PmContextIntentReceipt };
 }
+
+/**
+ * Receipts of the intent passes this module ran against a bounded budget,
+ * keyed by identity, so a payload's own `context_intent` never counts as one.
+ */
+const boundedIntentReceipts = new WeakSet<object>();
 
 /** Project an intent result with its receipt and settle the receipt's estimate over it. */
 function estimatedIntentProjection(
@@ -1650,12 +1658,16 @@ function settledIntentOverBudget(
  * keeps the intent pass's value while candidates are measured, because an
  * accepted candidate fits and the final reconcile only ever clears the flag;
  * mirroring it would let an oversized start settle a fitting page on "false".
+ * A pass this module ran against a bounded budget also says it selects by its
+ * delivery, so its cut page names no output-limit reissue (Codex review round
+ * 49 of PR #1869).
  */
-function intentEstimateMirror(
+function intentPassHooks(
   intentReceipt: unknown,
-): Pick<ReadOutputPassHooks, "mirrorEstimate"> {
+): Pick<ReadOutputPassHooks, "mirrorEstimate" | "selectsByBoundedDelivery"> {
   if (!isOutputRecord(intentReceipt) || intentReceipt.result_omitted === true) return {};
   return {
+    ...(boundedIntentReceipts.has(intentReceipt) ? { selectsByBoundedDelivery: true as const } : {}),
     mirrorEstimate: (result, estimate) => {
       if (isOutputRecord(result.context_intent)) result.context_intent.estimated_tokens = estimate;
     },
@@ -1678,7 +1690,7 @@ function finalizeReadOutputEnvelope(
     ...(continuationBinding === undefined
       ? {}
       : { continuationBinding: collapseContinuationMetadata(command, options, continuationBinding) }),
-    ...intentEstimateMirror(intentProjected.context_intent),
+    ...intentPassHooks(intentProjected.context_intent),
   });
   const projected = applyReadOutputDimensions(
     command,

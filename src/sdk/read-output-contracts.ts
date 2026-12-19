@@ -2262,7 +2262,7 @@ function projectReadOutputRows(
       beforeBound,
       continuationState,
       resolved.command,
-      readSelectsByBoundedDelivery(resolved.command, options),
+      options,
     );
     if (reissueLimit !== undefined) {
       // A copy of the cut page as the limit left it: later stages attach receipts to `projected`.
@@ -3202,14 +3202,16 @@ function inheritedCompanionCut(
  * offsets count the rows that pass delivered, which this cut has reduced, so
  * replaying it would skip them. The page continues with the producer cursor
  * this cut rebased, or with the reissue `applied_bound.recovery` names; the
- * budget recovery keeps the earlier budget. A page whose continuation_kind
+ * budget recovery keeps the earlier budget. `reissueLimit` null: the read
+ * selects by its bounded delivery and named no reissue, so the retry repeats
+ * the read and names neither. A page whose continuation_kind
  * names a cursor has one to retire even where a lean rendering dropped the
  * `continuations` array; only the receipt rewrite needs a usable budget.
  */
 function invalidateInheritedOutputContinuation(
   projected: Record<string, unknown>,
   continuation: "producer_cursor" | "none",
-  reissueLimit?: number,
+  reissueLimit?: number | null,
 ): void {
   const receipt = readInheritedBudgetReceipt(projected.output_budget_truncation);
   // The guidance to retire: an output continuation, or a cursor an earlier cut
@@ -3233,8 +3235,11 @@ function invalidateInheritedOutputContinuation(
     recovery_budget_multiplier: 1,
     ...budgetReissue(
       tokens,
-      `A later output limit cut this page: continue with next_cursor, with --output-budget ${String(tokens)}.`,
-      reissueLimit === undefined ? undefined : { limit: reissueLimit, budget: tokens },
+      // `null`: the cut named no reissue, so the retry names no cursor either and only repeats this read.
+      reissueLimit === null
+        ? `A later output limit cut this page, and this read selects its rows by its bounded delivery: no reissue is known to restore the rows it withheld; --output-budget ${String(tokens)} repeats this read.`
+        : `A later output limit cut this page: continue with next_cursor, with --output-budget ${String(tokens)}.`,
+      reissueLimit === undefined || reissueLimit === null ? undefined : { limit: reissueLimit, budget: tokens },
     ),
   };
 }
@@ -3284,12 +3289,13 @@ const DELIVERY_MEASURED_READ_SURFACES: ReadonlySet<PmReadOutputSurface> = new Se
  * Whether a read selects its rows against a token budget measured on the
  * bounded delivery, so a larger output limit may select other rows and no
  * reissue is known to return the cut page's rows again: a producer that
- * measures its own budget that way, or a context intent, whose pass charges
- * the bounded envelope before it settles its rows (Codex review rounds 48 and
- * 49 of PR #1869).
+ * measures its own budget that way, or a bounded context-intent pass, which
+ * charges the delivered envelope before it settles its rows. The intent layer
+ * says so for the pass it ran; no option is read (Codex review rounds 48 to 50
+ * and Greptile review of PR #1869).
  */
 function readSelectsByBoundedDelivery(command: PmReadOutputSurface, options: Readonly<Record<string, unknown>>): boolean {
-  return DELIVERY_MEASURED_READ_SURFACES.has(command) || typeof options.for === "string";
+  return DELIVERY_MEASURED_READ_SURFACES.has(command) || resolveReadOutputPassHooks(options)?.selectsByBoundedDelivery === true;
 }
 
 /** Commands whose page reports an absent continuation as `next_cursor: null` rather than omitting it. */
@@ -3331,7 +3337,7 @@ function settleOutputLimitedProducerCursor(
   beforeBound: Record<string, unknown>,
   state: ReadOutputContinuationState,
   command: PmReadOutputSurface,
-  selectsByBoundedDelivery: boolean,
+  options: Readonly<Record<string, unknown>>,
 ): number | undefined {
   const bound = projected.applied_bound;
   // Only a receipt this pass wrote settles: a result projected again keeps the one it already carries.
@@ -3359,8 +3365,14 @@ function settleOutputLimitedProducerCursor(
   if (offersProducerCursor(projected, command)) withholdProducerCursor(projected, command);
   // A read that selects by its bounded delivery may select other rows at a
   // larger limit, so its cut page names no reissue the replacement rule would
-  // trust (Codex review rounds 48 and 49 of PR #1869).
-  if (selectsByBoundedDelivery) return undefined;
+  // trust (Codex review rounds 48 and 49 of PR #1869). Asked only here, once
+  // this pass cut rows (round 50). An inherited budget continuation is retired
+  // all the same: its offsets count rows this cut no longer delivers
+  // (Greptile and CodeRabbit reviews).
+  if (readSelectsByBoundedDelivery(command, options)) {
+    invalidateInheritedOutputContinuation(projected, "none", null);
+    return undefined;
+  }
   // The bound's own census of the uncut page: no collection exceeds this limit.
   // A fold, not a spread: a caller's contract may declare more collections
   // than an engine accepts as arguments.

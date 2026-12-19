@@ -47,6 +47,14 @@ export interface ReadOutputPassHooks {
    * that receipt will finally carry instead of a stale earlier estimate.
    */
   mirrorEstimate?: (result: Record<string, unknown>, estimate: number) => void;
+  /**
+   * Set when this pass delivers a context intent's bounded pass, which selects
+   * its rows against a token budget that charges the delivered envelope, so a
+   * larger output limit may select other rows (Codex review round 49 and
+   * Greptile review of PR #1869). An unbounded intent read and an extension's
+   * own `--for` filter never set it.
+   */
+  selectsByBoundedDelivery?: true;
 }
 
 /** Pass hooks keyed by the exact options object the intent layer hands to that pass. */

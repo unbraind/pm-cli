@@ -194,10 +194,12 @@ cursor, and two receipts can name a reissue:
   `--output-cursor`, as the refusal says. The restart reruns the producer
   page, so the restarted pages replace that page and every page served by its
   cursors, as step 2 describes; only a reissue that keeps the cursor replaces
-  its slice alone. `deps` and a context-intent read (`--for`) name no
-  reissue: each selects its rows against a token budget measured on the
-  bounded delivery, so a larger limit may select other rows, and such a cut
-  page discloses the cut in `applied_bound` alone.
+  its slice alone. `deps` and a context-intent read (`--for`) under a bounded
+  budget name no reissue: each selects its rows against a token budget
+  measured on the bounded delivery, so a larger limit may select other rows,
+  and such a cut page discloses the cut in `applied_bound` alone. An intent
+  read with `--output-budget unbounded` compacts nothing and names the
+  reissue.
 - `output_budget_truncation.recovery` names the budget's own next step: a
   cursor, or a retry. Apply every control a retry carries. Where it carries
   `outputLimit` with `outputBudget` (the combined retry, offered where the
@@ -346,7 +348,9 @@ of it does. The receipt's
 already carries a budget continuation retires that continuation, whose offsets
 count the rows the earlier pass delivered; the page continues with the cursor
 this cut rebased (`continuation_kind: "producer_cursor"`) or with the reissue,
-and a further cut rewrites that guidance again. A reissue or retry restores
+and a further cut rewrites that guidance again. On a read that names no
+reissue (`deps`, a bounded intent read) the page continues with neither:
+`continuation_kind` is `"none"` and the retry only repeats the read. A reissue or retry restores
 withheld rows only when it reruns the producer read: applied to a page an
 earlier pass already shortened, it can deliver only the rows that page holds. Where the earlier receipt
 names a collection beside `items` that its budget shortened and the page still
