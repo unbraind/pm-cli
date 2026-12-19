@@ -11,6 +11,7 @@ import {
   runLockGc,
   scanLockHealth,
 } from "../../../../src/core/lock/lock-gc.js";
+import { targetsLockPath } from "../../../helpers/lockPaths.js";
 import { withTempDir } from "../../../helpers/temp.js";
 
 afterEach(() => {
@@ -196,7 +197,7 @@ it.skipIf(process.platform !== "linux").each(["gc", "acquire"])(
       const mkdir = fs.mkdir.bind(fs);
       let recordingRecovery = false;
       vi.spyOn(fs, "mkdir").mockImplementation((...args) => {
-        if (String(args[0]) === path.join(root, "locks/recoveries")) recordingRecovery = true;
+        if (targetsLockPath(args[0], path.join(root, "locks/recoveries"))) recordingRecovery = true;
         return mkdir(...args);
       });
       vi.spyOn(fs, "readlink").mockImplementation((...args) => {
@@ -249,7 +250,7 @@ it("GC retains a receipt replaced after its observation and a lock whose publica
     const read = vi
       .spyOn(fs, "readFile")
       .mockImplementation(async (...args) => {
-        if (args[0] === lockPath && !replaced) {
+        if (targetsLockPath(args[0], lockPath) && !replaced) {
           replaced = true;
           await fs.writeFile(lockPath, fresh);
           return stale;
@@ -283,7 +284,7 @@ it.each(["ENOENT", "EACCES", "ENOTDIR"])(
       const read = fs.readFile.bind(fs);
       let observations = 0;
       vi.spyOn(fs, "readFile").mockImplementation(async (...args) => {
-        if (args[0] === lockPath && ++observations === 2) {
+        if (targetsLockPath(args[0], lockPath) && ++observations === 2) {
           if (code === "ENOENT") await fs.unlink(lockPath);
           throw Object.assign(new Error("Receipt unavailable"), { code });
         }

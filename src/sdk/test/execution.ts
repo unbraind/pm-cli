@@ -19,7 +19,11 @@ import { admitLinkedTestRequest, assertLinkedTestCommand, linkedTestsHaveSameIde
 import { countFailureCategories, createLinkedTestSetupGate, isLinkedTestSetup, orderLinkedTestsSetupFirst, parseLinkedTestPhase, resolveSetupWorkspaceRefusal, withLinkedTestSetupEntries, type LinkedTestFailureCategory } from "./run-phases.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { spawn, type ChildProcess } from "node:child_process";
-import { killProcessTree } from "../../core/shared/process-tree.js";
+import {
+  killProcessTree,
+  watchProcessGroup,
+  type ProcessGroupWatch,
+} from "../../core/shared/process-tree.js";
 
 /** Linked-test cleanup lets a slow `taskkill` finish rather than abandoning the tree. */
 const LINKED_TEST_TREE_KILL = { taskkillTimeoutMs: null } as const;
@@ -1251,6 +1255,11 @@ interface LinkedTestTimerState {
   heartbeat: NodeJS.Timeout | null;
   forceKillTimer: NodeJS.Timeout | null;
   timedOutTimer: NodeJS.Timeout | null;
+  /**
+   * Settles once a timed-out group needs nothing more: it was observed ended,
+   * or the force deadline signalled what remained of it (GH-1837).
+   */
+  escalation: Promise<void> | null;
 }
 
 function clearLinkedTestTimers(timers: LinkedTestTimerState): void {
@@ -1270,6 +1279,7 @@ function clearLinkedTestTimers(timers: LinkedTestTimerState): void {
 function createLinkedTestTerminationRequester(
   child: ReturnType<typeof spawn>,
   timers: LinkedTestTimerState,
+  group: ProcessGroupWatch | null,
 ): () => Promise<void> {
   let terminationRequested = false;
   return async (): Promise<void> => {
@@ -1286,7 +1296,13 @@ function createLinkedTestTerminationRequester(
         if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
       },
     };
-    if (!pid || pid <= 0) {
+    if (!pid || pid <= 0 || group === null) {
+      // Linked-test cleanup waits for taskkill to finish, as it always did:
+      // only an update lookup's teardown needs the short helper deadline.
+      if (process.platform === "win32" && pid && pid > 0) {
+        await killProcessTree(pid, childRoot, LINKED_TEST_TREE_KILL);
+        return;
+      }
       try {
         child.kill("SIGTERM");
       } catch {
@@ -1294,15 +1310,9 @@ function createLinkedTestTerminationRequester(
       }
       return;
     }
-    // Linked-test cleanup waits for taskkill to finish, as it always did:
-    // only an update lookup's teardown needs the short helper deadline.
-    if (process.platform === "win32") {
-      await killProcessTree(pid, childRoot, LINKED_TEST_TREE_KILL);
-      return;
-    }
-    try {
-      process.kill(-pid, "SIGTERM");
-    } catch {
+    // The group is signalled only while it cannot have been reassigned: a
+    // group observed ended is never signalled again (GH-1837).
+    if (!group.signal("SIGTERM") && childRoot.alive()) {
       /* c8 ignore next 4 -- platform-specific process-group fallback path. */
       try {
         child.kill("SIGTERM");
@@ -1310,11 +1320,16 @@ function createLinkedTestTerminationRequester(
         // Child can already be closed.
       }
     }
-    /* c8 ignore next 3 -- exercised only when timeout escalation triggers force-kill fallback. */
-    timers.forceKillTimer = setTimeout(() => {
-      void killProcessTree(pid, childRoot, LINKED_TEST_TREE_KILL);
-    }, linkedTestTimeoutForceKillDelayMs());
-    timers.forceKillTimer.unref?.();
+    // A member that ignores SIGTERM keeps the group alive after its leader
+    // exits. The runner waits for the group to end or for the force deadline,
+    // whichever comes first, so such a member is stopped before the result.
+    timers.escalation = new Promise<void>((resolve) => {
+      timers.forceKillTimer = setTimeout(() => {
+        void killProcessTree(pid, childRoot, { ...LINKED_TEST_TREE_KILL, group }).finally(resolve);
+      }, linkedTestTimeoutForceKillDelayMs());
+      timers.forceKillTimer.unref?.();
+      void group.settled.then(resolve);
+    });
   };
 }
 
@@ -1365,6 +1380,23 @@ function waitForLinkedTestChildClose(
       });
     });
   });
+}
+
+/**
+ * Watch the process group a detached POSIX linked test leads, so termination
+ * never signals its id after the group ended; null on Windows, where the tree
+ * is stopped through taskkill.
+ */
+function watchLinkedTestGroup(
+  child: ReturnType<typeof spawn>,
+): ProcessGroupWatch | null {
+  const pid = child.pid;
+  if (process.platform === "win32" || !pid || pid <= 0) return null;
+  const group = watchProcessGroup(pid, {
+    leaderAlive: () => child.exitCode === null && child.signalCode === null,
+  });
+  child.once("exit", () => group.leaderExited());
+  return group;
 }
 
 function createLinkedTestChild(
@@ -1451,10 +1483,13 @@ async function runLinkedTestCommand(
       heartbeat: beginLinkedTestProgress(progressContext, progressMode),
       forceKillTimer: null,
       timedOutTimer: null,
+      escalation: null,
     };
+    const group = watchLinkedTestGroup(child);
     const requestTermination = createLinkedTestTerminationRequester(
       child,
       timers,
+      group,
     );
     let timedOut = false;
     /* c8 ignore next 4 -- callback scheduling timing is non-deterministic under coverage instrumentation. */
@@ -1465,7 +1500,11 @@ async function runLinkedTestCommand(
     timers.timedOutTimer.unref?.();
 
     const { code, signal } = await childClose;
+    if (timers.timedOutTimer) clearTimeout(timers.timedOutTimer);
+    timers.timedOutTimer = null;
+    if (timers.escalation) await timers.escalation;
     clearLinkedTestTimers(timers);
+    group?.stop();
     const [stdout, stderr] = await Promise.all([
       readLinkedTestCapture(stdoutPath),
       readLinkedTestCapture(stderrPath),
@@ -3689,6 +3728,7 @@ export const _testOnlyTestCommand = {
   commandUsesTestNameFilter,
   copyIntoSandboxIfPresent,
   countLinkedTestItemFiles,
+  createLinkedTestTerminationRequester,
   ensureScope,
   evaluateLinkedTestAssertions,
   endLinkedTestProgress,

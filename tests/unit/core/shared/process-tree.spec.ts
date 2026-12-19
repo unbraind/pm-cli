@@ -28,7 +28,7 @@ vi.mock("node:fs", async (importOriginal) => ({
   readFileSync: readFileSyncMock,
 }));
 
-const { ancestryStillMatches, descendantEntriesFromProcessTable, descendantsFromProcessTable, killProcessTree, parentStillMatches, processTableSharesNamespace, resolveTrustedPs, resolveWindowsSystemRoot, runTeardownHelper } = await import("../../../../src/core/shared/process-tree.js");
+const { ancestryStillMatches, descendantEntriesFromProcessTable, descendantsFromProcessTable, killProcessTree, parentStillMatches, processTableSharesNamespace, resolveTrustedPs, resolveWindowsSystemRoot, runTeardownHelper, watchProcessGroup } = await import("../../../../src/core/shared/process-tree.js");
 
 class FakeStream extends EventEmitter {
   readonly setEncoding = vi.fn();
@@ -637,3 +637,137 @@ describe("killProcessTree", () => {
     }
   });
 });
+
+// GH-1837: a timed-out linked test's group is signalled only while its id
+// cannot have been reassigned to an unrelated group.
+describe("watchProcessGroup", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /**
+   * A recording double for one process-group id: alive until `end()`, then
+   * gone (ESRCH) until `reassign()` hands the id to an unrelated group.
+   */
+  function groupDouble() {
+    let state: "alive" | "ended" | "reassigned" = "alive";
+    const calls: Array<[number, NodeJS.Signals | 0]> = [];
+    return {
+      calls,
+      end: () => {
+        state = "ended";
+      },
+      reassign: () => {
+        state = "reassigned";
+      },
+      signalGroup: (pgid: number, signal: NodeJS.Signals | 0) => {
+        calls.push([pgid, signal]);
+        if (state === "ended") throw Object.assign(new Error("no such process"), { code: "ESRCH" });
+      },
+    };
+  }
+
+  it("signals while the leader lives without probing, since an unreaped leader keeps the group", () => {
+    const double = groupDouble();
+    const group = watchProcessGroup(4242, { leaderAlive: () => true, signalGroup: double.signalGroup });
+    expect(group.ended()).toBe(false);
+    expect(group.signal("SIGTERM")).toBe(true);
+    expect(double.calls).toEqual([[4242, "SIGTERM"]]);
+    group.stop();
+  });
+
+  it("never signals a group it observed ended, even after its id names a new group (reassigned-identity double)", async () => {
+    vi.useFakeTimers();
+    const double = groupDouble();
+    let leaderAlive = true;
+    const group = watchProcessGroup(4242, { leaderAlive: () => leaderAlive, signalGroup: double.signalGroup, pollMs: 10 });
+    expect(group.signal("SIGTERM")).toBe(true);
+    leaderAlive = false;
+    group.leaderExited();
+    // A member outlives the leader: probes keep finding the group.
+    vi.advanceTimersByTime(30);
+    expect(group.ended()).toBe(false);
+    double.end();
+    vi.advanceTimersByTime(10);
+    await expect(group.settled).resolves.toBeUndefined();
+    double.reassign();
+    expect(group.ended()).toBe(true);
+    expect(group.signal("SIGKILL")).toBe(false);
+    await killProcessTree(4242, { kill: vi.fn(), alive: () => false }, { group });
+    expect(double.calls.filter(([, signal]) => signal === "SIGKILL")).toEqual([]);
+    // Probing stopped when the end was observed.
+    const probes = double.calls.length;
+    vi.advanceTimersByTime(100);
+    expect(double.calls).toHaveLength(probes);
+  });
+
+  it("latches the end when a probe at the leader's exit finds no member, and starts no poller", () => {
+    const double = groupDouble();
+    double.end();
+    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+    const group = watchProcessGroup(4242, { leaderAlive: () => false, signalGroup: double.signalGroup });
+    group.leaderExited();
+    expect(group.ended()).toBe(true);
+    expect(setIntervalSpy).not.toHaveBeenCalled();
+  });
+
+  it("starts one poller however often the leader's exit is reported", () => {
+    const double = groupDouble();
+    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+    const group = watchProcessGroup(4242, { leaderAlive: () => false, signalGroup: double.signalGroup });
+    group.leaderExited();
+    group.leaderExited();
+    expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+    group.stop();
+  });
+
+  it("treats a signal the group refuses as its end", () => {
+    let refuse = false;
+    const signalGroup = vi.fn((_pgid: number, signal: NodeJS.Signals | 0) => {
+      if (refuse && signal !== 0) throw Object.assign(new Error("not permitted"), { code: "EPERM" });
+    });
+    const group = watchProcessGroup(4242, { leaderAlive: () => false, signalGroup });
+    refuse = true;
+    expect(group.signal("SIGKILL")).toBe(false);
+    expect(group.ended()).toBe(true);
+  });
+
+  it("probes the real process group by default", () => {
+    // Above the kernel's PID_MAX_LIMIT (2^22), so no group can hold this id.
+    const group = watchProcessGroup(2 ** 22 + 1, { leaderAlive: () => false });
+    expect(group.ended()).toBe(true);
+  });
+
+  it("settles when stopped", async () => {
+    const group = watchProcessGroup(4242, { leaderAlive: () => true, signalGroup: () => undefined });
+    group.stop();
+    await expect(group.settled).resolves.toBeUndefined();
+  });
+
+  it("kills a live leader's group, and stops the leader through its handle when the group refuses", async () => {
+    const restore = withPlatform("linux");
+    try {
+      const signalGroup = vi.fn();
+      const caller = root();
+      await killProcessTree(4242, caller, { group: watchProcessGroup(4242, { leaderAlive: () => true, signalGroup }) });
+      expect(signalGroup.mock.calls).toEqual([[4242, "SIGKILL"]]);
+      expect(caller.kill).not.toHaveBeenCalled();
+      const refusing = vi.fn(() => {
+        throw Object.assign(new Error("not permitted"), { code: "EPERM" });
+      });
+      await killProcessTree(4242, caller, { group: watchProcessGroup(4242, { leaderAlive: () => true, signalGroup: refusing }) });
+      expect(caller.kill).toHaveBeenCalledTimes(1);
+      const gone = root();
+      gone.alive.mockReturnValue(false);
+      await killProcessTree(4242, gone, { group: watchProcessGroup(4242, { leaderAlive: () => false, signalGroup: refusing }) });
+      expect(gone.kill).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+});
+
+function root() {
+  return { kill: vi.fn(), alive: vi.fn(() => true) };
+}
+

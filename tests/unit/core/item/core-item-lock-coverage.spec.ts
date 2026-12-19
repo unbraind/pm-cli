@@ -22,6 +22,7 @@ import { renderPmCommand } from "../../../../src/core/shared/command-line.js";
 import type { PmCliError } from "../../../../src/core/shared/errors.js";
 import { getLockPath } from "../../../../src/core/store/paths.js";
 import type { ItemMetadata } from "../../../../src/types/index.js";
+import { targetsLockPath, unboundLockDirectory } from "../../../helpers/lockPaths.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 const FIXED_TS = "2026-02-21T00:00:00.000Z";
@@ -664,7 +665,7 @@ describe("core/lock/lock additional branch coverage", () => {
       const unlinkSpy = vi
         .spyOn(fs, "unlink")
         .mockImplementation(async (targetPath) => {
-          if (String(targetPath) === lockPath && firstLockUnlink) {
+          if (targetsLockPath(targetPath, lockPath) && firstLockUnlink) {
             firstLockUnlink = false;
             signalOriginalUnlink();
             await originalUnlinkMayContinue;
@@ -864,7 +865,7 @@ describe("core/lock/lock additional branch coverage", () => {
       const readSpy = vi
         .spyOn(fs, "readFile")
         .mockImplementation(async (targetPath, options) => {
-          if (String(targetPath) === lockPath) {
+          if (targetsLockPath(targetPath, lockPath)) {
             throw Object.assign(new Error("permission denied"), {
               code: "EACCES",
             });
@@ -1133,9 +1134,18 @@ describe("core/lock/lock additional branch coverage", () => {
 
   it("falls back to stringified error text when acquire lock failure lacks a message", async () => {
     await withTempPmPath(async ({ pmPath }) => {
+      // Only the exclusive create fails; the lock directory still binds.
+      const realOpen = fs.open.bind(fs);
+      let failed = false;
       const openSpy = vi
         .spyOn(fs, "open")
-        .mockRejectedValueOnce(new Error("   "));
+        .mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+          if (args[1] === "wx" && !failed) {
+            failed = true;
+            throw new Error("   ");
+          }
+          return realOpen(...args);
+        });
       try {
         await expect(
           acquireLock(pmPath, "pm-lock-empty-error", 60, "owner-a", false),
@@ -1164,7 +1174,7 @@ describe("core/lock/lock additional branch coverage", () => {
       const unlinkSpy = vi
         .spyOn(fs, "unlink")
         .mockImplementation(async (targetPath) => {
-          if (String(targetPath) === lockPath) {
+          if (targetsLockPath(targetPath, lockPath)) {
             throw Object.assign(new Error("unlink denied"), { code: "EPERM" });
           }
         });
@@ -1207,6 +1217,7 @@ describe("core/lock/lock additional branch coverage", () => {
       try {
         await expect(
           lockInternals.removeConfirmedStaleLock({
+            directory: await unboundLockDirectory(lockPath, id),
             lockPath,
             id,
             ttlSeconds: 60,
@@ -1691,7 +1702,7 @@ describe("core/lock/lock additional branch coverage", () => {
       const rmSpy = vi
         .spyOn(fs, "rm")
         .mockImplementation(async (targetPath, options) => {
-          if (String(targetPath) === gatePath) {
+          if (targetsLockPath(targetPath, gatePath)) {
             throw Object.assign(new Error("release denied"), {
               code: "EACCES",
             });
@@ -1747,7 +1758,7 @@ describe("core/lock/lock additional branch coverage", () => {
       const mkdirSpy = vi
         .spyOn(fs, "mkdir")
         .mockImplementation(async (targetPath, options) => {
-          if (String(targetPath) === gatePath) {
+          if (targetsLockPath(targetPath, gatePath)) {
             gateMkdirAttempts += 1;
             if (gateMkdirAttempts === 1) {
               throw Object.assign(new Error("cleanup raced"), {
@@ -1789,7 +1800,7 @@ describe("core/lock/lock additional branch coverage", () => {
       const mkdirSpy = vi
         .spyOn(fs, "mkdir")
         .mockImplementation(async (targetPath, options) => {
-          if (String(targetPath) === gatePath) {
+          if (targetsLockPath(targetPath, gatePath)) {
             throw Object.assign(new Error("cleanup busy"), { code: "EEXIST" });
           }
           await realMkdir(targetPath, options);
@@ -1823,7 +1834,7 @@ describe("core/lock/lock additional branch coverage", () => {
       const rmSpy = vi
         .spyOn(fs, "rm")
         .mockImplementation(async (targetPath, options) => {
-          if (String(targetPath) === gatePath) {
+          if (targetsLockPath(targetPath, gatePath)) {
             throw Object.assign(new Error("remove denied"), { code: "EPERM" });
           }
           await realRm(targetPath, options);
@@ -1853,7 +1864,7 @@ describe("core/lock/lock additional branch coverage", () => {
       const mkdirSpy = vi
         .spyOn(fs, "mkdir")
         .mockImplementation(async (targetPath, options) => {
-          if (String(targetPath) === gatePath) {
+          if (targetsLockPath(targetPath, gatePath)) {
             gateMkdirAttempts += 1;
             throw Object.assign(new Error("cleanup busy"), { code: "EEXIST" });
           }
@@ -1892,7 +1903,7 @@ describe("core/lock/lock additional branch coverage", () => {
       const mkdirSpy = vi
         .spyOn(fs, "mkdir")
         .mockImplementation(async (targetPath, options) => {
-          if (String(targetPath) === `${lockPath}.stale-cleanup`) {
+          if (targetsLockPath(targetPath, `${lockPath}.stale-cleanup`)) {
             throw Object.assign(new Error("permission denied"), {
               code: "EACCES",
             });
@@ -1903,6 +1914,7 @@ describe("core/lock/lock additional branch coverage", () => {
       try {
         await expect(
           lockInternals.removeConfirmedStaleLock({
+            directory: await unboundLockDirectory(lockPath, id),
             lockPath,
             id,
             ttlSeconds: 60,
@@ -1941,6 +1953,7 @@ describe("core/lock/lock additional branch coverage", () => {
 
       await expect(
         lockInternals.removeConfirmedStaleLock({
+          directory: await unboundLockDirectory(lockPath, id),
           lockPath,
           id,
           ttlSeconds: 60,
@@ -1977,6 +1990,7 @@ describe("core/lock/lock additional branch coverage", () => {
       );
 
       const result = await lockInternals.removeConfirmedStaleLock({
+        directory: await unboundLockDirectory(lockPath, id),
         lockPath,
         id,
         ttlSeconds: 60,
@@ -2027,6 +2041,7 @@ describe("core/lock/lock additional branch coverage", () => {
 
       await expect(
         lockInternals.removeConfirmedStaleLock({
+          directory: await unboundLockDirectory(lockPath, id),
           lockPath,
           id,
           ttlSeconds: 60,
@@ -2068,7 +2083,7 @@ describe("core/lock/lock additional branch coverage", () => {
         const unlinkSpy = vi
           .spyOn(fs, "unlink")
           .mockImplementation(async (targetPath) => {
-            if (String(targetPath) === lockPath) {
+            if (targetsLockPath(targetPath, lockPath)) {
               unlinkSpy.mockRestore();
               resolve();
               await allowFirstUnlink;

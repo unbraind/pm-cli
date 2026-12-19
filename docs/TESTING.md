@@ -77,6 +77,17 @@ pm test <item-id> --add command="node scripts/run-tests.mjs test -- tests/unit/o
 pm test <item-id> --run --progress
 ```
 
+A linked test that exceeds its timeout is stopped as a process group. On
+POSIX the runner sends `SIGTERM` to the group, waits up to
+`PM_LINKED_TEST_TIMEOUT_FORCE_KILL_DELAY_MS` (3000 ms by default) for every
+member to exit, and then sends `SIGKILL` to whatever remains, including a
+member that ignored `SIGTERM` after its leader exited. The result is reported
+only after that. The group is signalled only while its id still belongs to it
+([GH-1837](https://github.com/unbraind/pm-cli/issues/1837)): the runner probes
+the group after its leader exits and never signals an id it has seen empty, so
+an unrelated process group that later receives the id is never signalled. On
+Windows the runner stops the tree with the system `taskkill /T /F`, unchanged.
+
 For broader sweeps:
 
 ```bash

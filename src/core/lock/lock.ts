@@ -23,8 +23,10 @@ import { nowIso } from "../shared/time.js";
 import {
   LOCK_PATH_UNSAFE_CODE,
   assertLockEntryNotSymlink,
+  bindConfinedLockDirectory,
   inspectConfinedLockDirectory,
   verifyConfinedLockCreation,
+  type ConfinedLockDirectory,
 } from "./lock-confinement.js";
 import {
   captureProcessIdentity,
@@ -123,12 +125,17 @@ function parseLockInfo(raw: string): LockReadResult {
   };
 }
 
+/**
+ * Read and parse a lock. `entryPath` reads it through a bound lock directory
+ * when one is held; hooks always see the tracker path `lockPath`.
+ */
 async function readLockInfo(
   lockPath: string,
   emitReadHook = true,
+  entryPath: string = lockPath,
 ): Promise<LockReadResult> {
   try {
-    const raw = await fs.readFile(lockPath, "utf8");
+    const raw = await fs.readFile(entryPath, "utf8");
     if (emitReadHook) {
       await runActiveOnReadHooks({
         path: lockPath,
@@ -231,31 +238,49 @@ async function buildLockPayload(
 }
 
 /**
+ * Verify the lock directory and bind it for one acquisition attempt. A
+ * symlinked lock directory refuses before mkdir or the cleanup gate can follow
+ * it out of the tracker (pm-gh1647). Without `createParentDirectories`, a
+ * missing directory keeps its native error.
+ */
+async function openAcquisitionDirectory(
+  pmRoot: string,
+  lockPath: string,
+  id: string,
+  createParentDirectories: boolean,
+): Promise<ConfinedLockDirectory> {
+  const existingDirectory = await inspectConfinedLockDirectory(
+    pmRoot,
+    lockPath,
+    id,
+  );
+  if (existingDirectory === null) {
+    if (createParentDirectories)
+      await fs.mkdir(path.dirname(lockPath), { recursive: true });
+    else await fs.access(path.dirname(lockPath));
+  }
+  return bindConfinedLockDirectory(pmRoot, lockPath, id);
+}
+
+/**
  * Publish owner metadata while holding the stale-cleanup coordination gate so
  * an empty, exclusively created file cannot be reclaimed by a competing owner.
- * Failed initialization closes and removes only the file this call created.
+ * The gate and the lock are created through the bound directory. Failed
+ * initialization closes and removes only the file this call created.
  */
 async function createLockFile(
+  directory: ConfinedLockDirectory,
   pmRoot: string,
   lockPath: string,
   id: string,
   owner: string,
   ttlSeconds: number,
   token: string,
-  createParentDirectories: boolean,
 ): Promise<string> {
-  // Refuse a symlinked lock directory before mkdir or the cleanup gate can
-  // follow it out of the tracker (pm-gh1647).
-  const existingDirectory = await inspectConfinedLockDirectory(
-    pmRoot,
-    lockPath,
-    id,
-  );
-  if (createParentDirectories && existingDirectory === null)
-    await fs.mkdir(path.dirname(lockPath), { recursive: true });
+  const entryPath = directory.entryPath(path.basename(lockPath));
   // Publication of an empty file precedes its owner JSON. Fence both steps
   // against stale cleanup so no peer can reclaim a live initializing owner.
-  const releaseCleanupGate = await acquireStaleCleanupGate(lockPath, id);
+  const releaseCleanupGate = await acquireStaleCleanupGate(entryPath, id);
   if (releaseCleanupGate === null) {
     // A removed parent is absence, not another owner's initializing lock.
     // Preserve its native error instead of spending the contention budget.
@@ -266,13 +291,7 @@ async function createLockFile(
   }
   let createdAt: string;
   try {
-    const directory = await inspectConfinedLockDirectory(
-      pmRoot,
-      lockPath,
-      id,
-      false,
-    );
-    const handle = await fs.open(lockPath, "wx");
+    const handle = await fs.open(entryPath, "wx");
     try {
       await verifyConfinedLockCreation({
         pmRoot,
@@ -296,7 +315,7 @@ async function createLockFile(
         await handle.close();
       }
     } catch (error) {
-      await unlinkLockWithHook(lockPath, "lock:release");
+      await unlinkLockWithHook(entryPath, "lock:release", lockPath);
       throw error;
     }
   } finally {
@@ -307,12 +326,13 @@ async function createLockFile(
 }
 
 async function unlinkLockWithHook(
-  lockPath: string,
+  entryPath: string,
   op: "lock:release" | "lock:stale_remove",
+  hookPath: string = entryPath,
 ): Promise<boolean> {
   try {
-    await fs.unlink(lockPath);
-    await emitLockWriteHook(lockPath, op);
+    await fs.unlink(entryPath);
+    await emitLockWriteHook(hookPath, op);
     return true;
   } catch {
     // Lock cleanup is best-effort.
@@ -1000,7 +1020,15 @@ export async function recordDeadLockRecovery(
   );
 }
 
+/**
+ * Remove a stale or dead-owner lock under the cleanup gate. Every step goes
+ * through the directory bound for this attempt, and the tracker path must
+ * still name that directory before the gate, the read and the unlink, so a
+ * directory replaced since the attempt began refuses with lock_path_unsafe
+ * instead of reclaiming through the replacement (pm-jd2zim).
+ */
 async function removeConfirmedStaleLock(params: {
+  directory: ConfinedLockDirectory;
   lockPath: string;
   id: string;
   ttlSeconds: number;
@@ -1011,8 +1039,11 @@ async function removeConfirmedStaleLock(params: {
   startedAtMs: number;
   fallbackLockInfo: LockReadResult;
 }): Promise<StaleLockRemovalResult> {
+  const { directory } = params;
+  const entryPath = directory.entryPath(path.basename(params.lockPath));
+  await directory.assertStillConfined();
   const releaseCleanupGate = await acquireStaleCleanupGate(
-    params.lockPath,
+    entryPath,
     params.id,
   );
   if (releaseCleanupGate === null) {
@@ -1023,7 +1054,8 @@ async function removeConfirmedStaleLock(params: {
     };
   }
   try {
-    const currentLockInfo = await readLockInfo(params.lockPath);
+    await directory.assertStillConfined();
+    const currentLockInfo = await readLockInfo(params.lockPath, true, entryPath);
     if (
       currentLockInfo.info === null &&
       currentLockInfo.warnings.length === 0
@@ -1058,14 +1090,16 @@ async function removeConfirmedStaleLock(params: {
     }
     if (ownerDead)
       await recordDeadLockRecovery(
-        params.lockPath,
+        entryPath,
         JSON.stringify(currentLockInfo.info),
       );
+    await directory.assertStillConfined();
     return {
       lockInfo: currentLockInfo,
       shouldRetryCreate: await unlinkLockWithHook(
-        params.lockPath,
+        entryPath,
         "lock:stale_remove",
+        params.lockPath,
       ),
       staleRemovalCounted: true,
     };
@@ -1078,22 +1112,38 @@ async function removeConfirmedStaleLock(params: {
  * Let only genuine contention reach the wait loop: confinement refusals pass
  * through unchanged, other failures become a generic acquisition error, and a
  * symlinked lock entry refuses instead of being waited on as a peer's lock.
+ * Without a bound directory (its verification failed) nothing is contention.
+ * Returns the directory the wait loop reads through.
  */
 async function assertLockCreateContention(
   error: unknown,
+  directory: ConfinedLockDirectory | null,
   pmRoot: string,
   lockPath: string,
   id: string,
-): Promise<void> {
+): Promise<ConfinedLockDirectory> {
   if (error instanceof PmCliError && error.code === LOCK_PATH_UNSAFE_CODE)
     throw error;
-  if (!(await isLockCreateContention(error, lockPath))) {
-    throw new PmCliError(
-      `Failed to acquire lock for ${id}: ${toErrorMessage(error)}`,
+  const acquisitionFailure = (cause: unknown): PmCliError =>
+    new PmCliError(
+      `Failed to acquire lock for ${id}: ${directory === null ? toErrorMessage(cause) : directory.describe(toErrorMessage(cause))}`,
       EXIT_CODE.GENERIC_FAILURE,
     );
+  const entryPath = directory?.entryPath(path.basename(lockPath));
+  if (
+    directory === null ||
+    entryPath === undefined ||
+    !(await isLockCreateContention(error, entryPath))
+  ) {
+    throw acquisitionFailure(error);
   }
-  await assertLockEntryNotSymlink(pmRoot, lockPath, id);
+  try {
+    await assertLockEntryNotSymlink(pmRoot, lockPath, id, entryPath);
+  } catch (inspectionError: unknown) {
+    if (inspectionError instanceof PmCliError) throw inspectionError;
+    throw acquisitionFailure(inspectionError);
+  }
+  return directory;
 }
 
 /** Public contract for test only, shared by SDK and presentation-layer consumers. */
@@ -1232,15 +1282,25 @@ export async function acquireLockLease(
   const token = randomUUID();
 
   for (;;) {
+    // Each attempt binds the verified lock directory; its create, contention
+    // read and stale reclaim all act through that binding (pm-jd2zim).
+    let directory: ConfinedLockDirectory | null = null;
+    let waitMs: number;
     try {
+      directory = await openAcquisitionDirectory(
+        pmRoot,
+        lockPath,
+        id,
+        options.createParentDirectories !== false,
+      );
       const acquiredAt = await createLockFile(
+        directory,
         pmRoot,
         lockPath,
         id,
         owner,
         ttlSeconds,
         token,
-        options.createParentDirectories !== false,
       );
       const lease = { owner, token, acquiredAt, ttlSeconds };
       return {
@@ -1255,10 +1315,18 @@ export async function acquireLockLease(
         fence: (commit) => fenceOwnedLock(lockPath, id, lease, commit),
       };
     } catch (error: unknown) {
-      await assertLockCreateContention(error, pmRoot, lockPath, id);
-      let lockInfo = await readLockInfo(lockPath);
+      const bound = await assertLockCreateContention(
+        error,
+        directory,
+        pmRoot,
+        lockPath,
+        id,
+      );
+      const entryPath = bound.entryPath(path.basename(lockPath));
+      let lockInfo = await readLockInfo(lockPath, true, entryPath);
       if (await isReclaimableLock(lockInfo.info, ttlSeconds)) {
         const staleRemoval = await removeConfirmedStaleLock({
+          directory: bound,
           lockPath,
           id,
           ttlSeconds,
@@ -1286,8 +1354,12 @@ export async function acquireLockLease(
           observation.ownerHandoffs,
         );
       }
-      await sleepWithJitter(Math.min(backoffMs, observation.remainingMs));
-      backoffMs = Math.min(backoffMs * 2, LOCK_WAIT_MAX_DELAY_MS);
+      waitMs = Math.min(backoffMs, observation.remainingMs);
+    } finally {
+      await directory?.close();
     }
+    // The binding is released before the wait; the next attempt binds afresh.
+    await sleepWithJitter(waitMs);
+    backoffMs = Math.min(backoffMs * 2, LOCK_WAIT_MAX_DELAY_MS);
   }
 }

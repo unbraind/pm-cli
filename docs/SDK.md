@@ -403,19 +403,55 @@ entry is a peer's lock, not a refusal. The refusal carries `context.reason`
 `lock_entry_symlink` or `lock_path_outside_tracker`), the tracker-relative
 `context.lock_component`, and `context.required` recovery text for that reason.
 For these four reasons nothing is created outside the tracker and no cleanup
-gate remains. After creating the lock file, the provider checks that the new
-file is the confined entry in the directory it inspected. A directory swapped
-during acquisition refuses with the same `lock_path_unsafe` code and the
-fifth reason, `lock_directory_replaced`, with `context.lock_component` naming
-the replaced tracker-relative directory, and the lease is never returned.
-The lock file created through the swapped directory stays where the swap
-pointed, which can be outside the tracker, and a cleanup gate
-created before the swap can stay in the displaced directory. pm never deletes
-outside the tracker: Node has no descriptor-relative unlink, so a path-based
-delete could remove a same-name replacement. `pm gc --scope locks`
-applies the same check and refuses to sweep through a symlinked `locks/`
-directory. The tracker root itself may be a symlink: confinement is relative to
-the root you pass.
+gate remains.
+
+Later steps are bound to the directory that check verified
+([pm-jd2zim](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-jd2zim.toon),
+a repository-only tracker record excluded from npm).
+On Linux each acquisition attempt, and each `pm gc --scope locks` sweep, holds
+a descriptor on the verified lock directory and reaches its entries through
+`/proc/self/fd`. A swap of the path after the check cannot redirect them. Where
+no descriptor can be bound (macOS, Windows, or Linux without procfs), the
+provider walks the tracker path again right before each step and refuses if it
+no longer names the verified directory. A swap in the moment between that walk
+and the step is a window that pathname access cannot close.
+
+| Operation | Linux with procfs | Other hosts |
+| --- | --- | --- |
+| Create the lock and its cleanup gate | Created through the held descriptor, so a swap cannot move them outside the tracker. | Created by path after the walk; the walk-to-create window remains. |
+| Prove the new lock is confined | The entry is read through the descriptor. The path must still name the directory, and the new file must have exactly one link. | The path must still name the directory, the entry must hold the new file, and that file must have exactly one link. |
+| Read, gate and remove a stale lock while acquiring | Through the descriptor. The path is re-checked before the gate, the read and the unlink. | By path, after a walk before the gate, the read and the unlink. |
+| `pm gc --scope locks` reads and removals | Through the descriptor. The path is re-checked before each removal. | By path, after a walk before each read and each removal. |
+| `pm health` locks scan (read-only) | Reads through the descriptor. | Reads by path, after a walk before each read. |
+
+The one-link rule means a hard link placed at the tracker path, while the
+create landed elsewhere, cannot pass as the confined entry. While waiting on a
+peer's lock, only a missing entry (ENOENT) counts as absent. On Windows, EPERM,
+EACCES and EBUSY mean a released lock is still delete-pending, so the wait
+continues. Any other failure to inspect the entry ends the acquisition with a
+generic failure rather than waiting on a lock nobody can read. A step whose
+re-check fails refuses with the same `lock_path_unsafe` code and the fifth
+reason, `lock_directory_replaced`, with `context.lock_component` naming the
+replaced tracker-relative directory. The lease is never returned, and a gc
+sweep stops there. The `pm health` locks check reports such a refusal as a
+`warn` with `details.scan_failed: true`, and never classifies what a symlinked
+`locks/` points at. When the acquisition had already created its lock file, the
+refusal identifies it
+([GH-1652](https://github.com/unbraind/pm-cli/issues/1652)):
+`context.residue_dev` and `context.residue_ino` give the created file's device
+and inode as decimal strings, and `context.residue_path` gives an absolute path
+where that inode was found. That path is omitted when no checked location holds
+it, so a peer's lock is never named. On Linux the bound create lands in the
+verified directory, wherever that directory was moved, so nothing is created in
+the swap target.
+
+pm never deletes the residue. Node has no descriptor-relative conditional
+unlink, and any check followed by an unlink, even through a bound directory,
+could remove a peer's lock that replaced the entry in between. Remove the
+residue yourself after checking its device and inode. A cleanup gate created
+before a swap can also remain in the displaced directory. `pm gc --scope locks`
+refuses to sweep through a symlinked `locks/` directory. The tracker root itself
+may be a symlink: confinement is relative to the root you pass.
 
 See
 [Configuration](CONFIGURATION.md#common-settings) for host identity, local

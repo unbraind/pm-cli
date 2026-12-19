@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { classifyLockContent, runLockGc, scanLockHealth } from "../../../../src/core/lock/lock-gc.js";
+import { targetsLockPath } from "../../../helpers/lockPaths.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -427,7 +428,7 @@ describe("runLockGc — unlink failure path", () => {
 
     // Spy on fs.unlink to throw EPERM for this specific path
     const unlinkSpy = vi.spyOn(fs, "unlink").mockImplementationOnce(async (p) => {
-      if (String(p) === lockFile) {
+      if (targetsLockPath(p, lockFile)) {
         throw Object.assign(new Error("unlink denied"), { code: "EPERM" });
       }
     });
@@ -511,7 +512,7 @@ describe("runLockGc — ENOENT on unlink (race)", () => {
     // Simulate a race condition: fs.unlink throws ENOENT (another process already deleted the lock).
     // readFile still succeeds (file was present when we read it), then unlink sees ENOENT.
     const unlinkSpy = vi.spyOn(fs, "unlink").mockImplementationOnce(async (p) => {
-      if (String(p) === lockFile) {
+      if (targetsLockPath(p, lockFile)) {
         throw Object.assign(new Error("no such file"), { code: "ENOENT" });
       }
     });
@@ -536,7 +537,7 @@ describe("runLockGc — ENOENT on unlink (race)", () => {
 
     // Spy on readFile: when called for this specific path, throw ENOENT (file disappeared after readdir)
     const readFileSpy = vi.spyOn(fs, "readFile").mockImplementationOnce(async (p, _enc) => {
-      if (String(p) === lockFile) {
+      if (targetsLockPath(p, lockFile)) {
         throw Object.assign(new Error("no such file"), { code: "ENOENT" });
       }
       // fallback (shouldn't happen in this test)

@@ -2,11 +2,13 @@ id: pm-gh1837
 title: "GH-1837: the linked-test force-kill timer can SIGKILL a reassigned process group after the test's own group has exited"
 description: "Reported in GH-1837 and confirmed in source on 2026.12.8. When a linked test times out, the runner in src/sdk/test/execution.ts sends SIGTERM to the test's process group and arms a force-kill timer that calls killProcessTree. On POSIX, killProcessTree in src/core/shared/process-tree.ts sends SIGKILL to the negative pid without checking that the group is still the one the runner started, and consults its alive callback only on the fallback path. The timer is cleared on the child's close event, or after the pipe-grace timeout that starts when the leader exits. A descendant that left the group with setsid but still holds the stdout or stderr pipe delays close past the force deadline, so the timer can fire after every member of the original group has exited, and if the PGID has been reassigned it kills an unrelated process group. The pm-rust port reproduced the window with a recording double against the 2026.11.18 SDK."
 type: Issue
-status: open
+status: in_progress
 priority: 1
 tags[5]: "area:sdk","gh:1837",linked-tests,process-lifecycle,safety
 created_at: "2026-12-08T15:50:48.177Z"
-updated_at: "2026-12-08T15:50:52.475Z"
+updated_at: "2026-12-19T20:46:45.845Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#00f01a2ba2bdef48ae19320e"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: A regression with a reassigned-identity process double proves the force timer never signals after the original group ended; A positive control proves a live descendant that stays in the group is still killed at the force deadline; Windows termination through taskkill with the tree flag is unchanged
@@ -19,6 +21,7 @@ actual_result: "The force-kill timer sends SIGKILL to the original PGID uncondit
 component: sdk/test
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-dzrj,related,"2026-12-08T15:50:48.177Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-08T15:50:52.475Z","harness:claude-code","Duplicate check: pm search for the linked-test force kill, process group SIGKILL and timeout paths found no open item. The closed linked-test anti-hang work hardened the termination path but never bound the escalation to the group's liveness. Linked as related only, since that work is closed and nothing blocks."
+  "2026-12-19T20:46:45.844Z","harness:claude-code","Implementation on branch fix/identity-bound-teardown-and-lock-confinement. Design: a process-group watch (watchProcessGroup in src/core/shared/process-tree.ts). While the leader is unreaped the group exists, so its id cannot have been reassigned and no probe is needed. After the leader's exit the watch probes with signal 0 at once and then every 25 ms. The first probe that finds no member it may signal latches the group as ended, and an ended group is never signalled again, even if its id later names another group. killProcessTree takes the watch as options.group and signals only through it. The residual window is one poll interval: the group would have to end and its id be reassigned, a full cycle of the PID space, between two probes.\n\nThe initial SIGTERM also goes through the watch. A timeout that fires in the exit-to-close gap therefore never signals an empty group's id either; on main that path had the same unconditional kill(-pid).\n\nBehavior change found while proving the positive control. On main the force timer was cleared on the child's close event, and close follows the leader's exit almost at once, because stdout and stderr go to capture files. So a member that ignored SIGTERM after its leader exited survived every timed-out linked test. The runner now awaits an escalation that settles when the watch observes the group ended or when the force deadline signals what remains. The worst-case result latency is still timeout plus PM_LINKED_TEST_TIMEOUT_FORCE_KILL_DELAY_MS, the same bound as a leader that ignores SIGTERM.\n\nEvidence: tests/unit/core/shared/process-tree.spec.ts covers the watch with a reassigned-identity double (alive, then ended, then reassigned: no SIGKILL is ever sent). tests/unit/commands/test/linked-test-group-termination.spec.ts drives the real termination requester with that double, adds a force-kill case for a live leader, and runs a real-process positive control: sh with a SIGTERM-ignoring member in the group and a leader that exits on SIGTERM. A/B against main's execution.ts: the positive control fails there (the member survives) and passes with the fix. Windows keeps taskkill /T /F unchanged (the watch is never created on win32). docs/TESTING.md documents the timeout sequence.\n"
 body: ""

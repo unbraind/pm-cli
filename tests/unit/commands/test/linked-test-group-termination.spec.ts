@@ -1,0 +1,145 @@
+import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { _testOnlyTestCommand as testInternals } from "../../../../src/cli/commands/test/test.js";
+import { watchProcessGroup } from "../../../../src/core/shared/process-tree.js";
+
+// GH-1837: a timed-out linked test's process group is signalled only while
+// its id cannot have been reassigned, and a member that outlives its leader
+// is still stopped at the force deadline.
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+/** A spawned linked test, as far as the termination requester reads it. */
+class FakeLinkedTestChild extends EventEmitter {
+  exitCode: number | null = null;
+  signalCode: NodeJS.Signals | null = null;
+  readonly kill = vi.fn(() => true);
+  constructor(readonly pid: number) {
+    super();
+  }
+}
+
+function newTimers() {
+  return { heartbeat: null, forceKillTimer: null, timedOutTimer: null, escalation: null } as {
+    heartbeat: NodeJS.Timeout | null;
+    forceKillTimer: NodeJS.Timeout | null;
+    timedOutTimer: NodeJS.Timeout | null;
+    escalation: Promise<void> | null;
+  };
+}
+
+describe.skipIf(process.platform === "win32")("linked-test group termination (GH-1837)", () => {
+  it("never sends the force-kill to a group id reassigned after the original group ended", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("PM_LINKED_TEST_TIMEOUT_FORCE_KILL_DELAY_MS", "1000");
+    const child = new FakeLinkedTestChild(4242);
+    let state: "alive" | "ended" | "reassigned" = "alive";
+    const signals: Array<NodeJS.Signals | 0> = [];
+    const group = watchProcessGroup(child.pid, {
+      leaderAlive: () => child.exitCode === null && child.signalCode === null,
+      pollMs: 10,
+      signalGroup: (_pgid, signal) => {
+        signals.push(signal);
+        if (state === "ended") throw Object.assign(new Error("no such process"), { code: "ESRCH" });
+      },
+    });
+    const timers = newTimers();
+    const requestTermination = testInternals.createLinkedTestTerminationRequester(child as never, timers, group);
+
+    await requestTermination();
+    expect(signals).toEqual(["SIGTERM"]);
+    // The leader exits on SIGTERM; its last member follows before the deadline.
+    child.signalCode = "SIGTERM";
+    group.leaderExited();
+    state = "ended";
+    vi.advanceTimersByTime(10);
+    // The id is handed to an unrelated group before the force deadline.
+    state = "reassigned";
+    await vi.advanceTimersByTimeAsync(2000);
+    await timers.escalation;
+
+    expect(signals).not.toContain("SIGKILL");
+    expect(child.kill).not.toHaveBeenCalled();
+    clearTimeout(timers.forceKillTimer ?? undefined);
+  });
+
+  it("force-kills the group at the deadline while its leader still runs", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("PM_LINKED_TEST_TIMEOUT_FORCE_KILL_DELAY_MS", "500");
+    const child = new FakeLinkedTestChild(4343);
+    const signals: Array<NodeJS.Signals | 0> = [];
+    const group = watchProcessGroup(child.pid, {
+      leaderAlive: () => child.exitCode === null && child.signalCode === null,
+      signalGroup: (_pgid, signal) => {
+        signals.push(signal);
+      },
+    });
+    const timers = newTimers();
+    const requestTermination = testInternals.createLinkedTestTerminationRequester(child as never, timers, group);
+
+    await requestTermination();
+    await requestTermination();
+    await vi.advanceTimersByTimeAsync(500);
+    await timers.escalation;
+
+    expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
+    group.stop();
+  });
+
+  it("falls back to the child's own handle when no group is watched", async () => {
+    const child = new FakeLinkedTestChild(0);
+    const timers = newTimers();
+    await testInternals.createLinkedTestTerminationRequester(child as never, timers, null)();
+    expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+    expect(timers.escalation).toBeNull();
+  });
+
+  it("stops a group member that ignores SIGTERM at the force deadline after its leader exited (positive control)", async () => {
+    const workdir = await mkdtemp(path.join(os.tmpdir(), "pm-linked-group-"));
+    const pidFile = path.join(workdir, "member.pid");
+    let memberPid: number | undefined;
+    vi.stubEnv("PM_LINKED_TEST_TIMEOUT_FORCE_KILL_DELAY_MS", "300");
+    try {
+      // The member ignores SIGTERM and stays in the group; the leader exits on it.
+      const command = `(trap '' TERM; exec sleep 30) & echo $! > '${pidFile}'; trap 'exit 0' TERM; while :; do sleep 0.05; done`;
+      const result = await testInternals.runLinkedTestCommand(
+        command,
+        400,
+        process.env,
+        { index: 1, total: 1, command: "group member", timeoutMs: 400 },
+        "off",
+        workdir,
+      );
+      memberPid = Number((await readFile(pidFile, "utf8")).trim());
+      expect(result.timedOut).toBe(true);
+      expect(Number.isInteger(memberPid) && memberPid > 0).toBe(true);
+      expect(isStopped(memberPid)).toBe(true);
+    } finally {
+      if (memberPid !== undefined && !isStopped(memberPid)) process.kill(memberPid, "SIGKILL");
+      await rm(workdir, { recursive: true, force: true });
+    }
+  });
+});
+
+/** Whether `pid` is gone or a zombie awaiting its reaper (killed, not running). */
+function isStopped(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return true;
+  }
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 1).trim().startsWith("Z");
+  } catch {
+    return false;
+  }
+}

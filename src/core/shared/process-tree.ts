@@ -27,6 +27,103 @@ export interface ProcessTreeRoot {
   alive(): boolean;
 }
 
+/** Sends `signal` to every member of process group `pgid`, throwing when none can receive it. */
+export type ProcessGroupSignaller = (pgid: number, signal: NodeJS.Signals | 0) => void;
+
+/** How often a group whose leader was reaped is probed for its end, by default. */
+const PROCESS_GROUP_POLL_MS = 25;
+
+/**
+ * Liveness of a process group this caller started, for signalling it safely
+ * (GH-1837). While the group's leader is unreaped the group exists, so its id
+ * cannot have been reassigned. Once the leader was reaped, the id stays the
+ * group's only while some member remains, and the kernel can reassign it once
+ * the last member exits. The watch probes the group after the leader exits and
+ * then every `pollMs`; the first probe that finds no member it may signal
+ * latches the group as ended, and an ended group is never signalled again,
+ * even if its id later names a new group. The residual window is one poll
+ * interval: the group would have to end and its id be reassigned, which takes
+ * a full cycle of the PID space, between two probes.
+ */
+export interface ProcessGroupWatch {
+  /** Start probing: call when the leader's exit is observed. */
+  leaderExited(): void;
+  /** Whether the group was observed ended; probes once more when the leader is gone. */
+  ended(): boolean;
+  /** Signal the group unless it ended; returns whether the signal was sent. */
+  signal(signal: NodeJS.Signals): boolean;
+  /** Resolves when the group is observed ended or the watch stops. */
+  readonly settled: Promise<void>;
+  /** Stop probing; later calls to `ended()` still probe once. */
+  stop(): void;
+}
+
+/** Options for {@link watchProcessGroup}; the defaults signal real processes. */
+export interface ProcessGroupWatchOptions {
+  /** Whether the group's leader is still unreaped. */
+  readonly leaderAlive: () => boolean;
+  /** Probe interval after the leader exits, in milliseconds. */
+  readonly pollMs?: number;
+  /** Group signaller, `process.kill(-pgid, signal)` by default. */
+  readonly signalGroup?: ProcessGroupSignaller;
+}
+
+function signalRealProcessGroup(pgid: number, signal: NodeJS.Signals | 0): void {
+  process.kill(-pgid, signal);
+}
+
+/** Watch the process group led by `pgid`; see {@link ProcessGroupWatch}. */
+export function watchProcessGroup(pgid: number, options: ProcessGroupWatchOptions): ProcessGroupWatch {
+  const signalGroup = options.signalGroup ?? signalRealProcessGroup;
+  const pollMs = options.pollMs ?? PROCESS_GROUP_POLL_MS;
+  let groupEnded = false;
+  let poller: NodeJS.Timeout | null = null;
+  const settlers: Array<() => void> = [];
+  const settled = new Promise<void>((resolve) => settlers.push(resolve));
+  const stop = (): void => {
+    if (poller !== null) clearInterval(poller);
+    poller = null;
+    for (const settle of settlers) settle();
+  };
+  const markEnded = (): void => {
+    groupEnded = true;
+    stop();
+  };
+  // A member that changed credentials (EPERM) can no longer be signalled by
+  // this caller either, so any failure ends the group for this watch.
+  const probe = (): void => {
+    try {
+      signalGroup(pgid, 0);
+    } catch {
+      markEnded();
+    }
+  };
+  const ended = (): boolean => {
+    if (!groupEnded && !options.leaderAlive()) probe();
+    return groupEnded;
+  };
+  return {
+    leaderExited: () => {
+      if (ended() || poller !== null) return;
+      poller = setInterval(probe, pollMs);
+      poller.unref?.();
+    },
+    ended,
+    signal: (signal) => {
+      if (ended()) return false;
+      try {
+        signalGroup(pgid, signal);
+        return true;
+      } catch {
+        markEnded();
+        return false;
+      }
+    },
+    settled,
+    stop,
+  };
+}
+
 /** One descendant from a process table, with the parent it had in that snapshot. */
 export interface ProcessTableDescendant {
   /** Process id the snapshot listed for the descendant. */
@@ -271,17 +368,28 @@ export function runTeardownHelper(
  * `taskkill` (by default the 2-second helper deadline an update lookup's
  * teardown needs); `null` waits for it to finish, as linked-test cleanup does,
  * so a slow but working `taskkill` still stops the whole tree.
+ * `options.group` (POSIX only) is the watch of the group `pid` leads: a group
+ * it observed ended is never signalled, and nothing else is either, since its
+ * members are gone and its id may name an unrelated group (GH-1837).
  */
 export async function killProcessTree(
   pid: number,
   root: ProcessTreeRoot = { kill: () => killProcess(pid), alive: () => true },
-  options: { readonly taskkillTimeoutMs?: number | null } = {},
+  options: { readonly taskkillTimeoutMs?: number | null; readonly group?: ProcessGroupWatch } = {},
 ): Promise<void> {
   if (!Number.isInteger(pid) || pid <= 0) {
     return;
   }
   if (process.platform === "win32") {
     await killWindowsTree(pid, root, options.taskkillTimeoutMs === undefined ? TEARDOWN_HELPER_TIMEOUT_MS : options.taskkillTimeoutMs);
+    return;
+  }
+  if (options.group !== undefined) {
+    // An ended group has no members left to stop, and its reaped leader is
+    // not signalled either; a live leader keeps the group, so this signals.
+    // Should the group refuse the signal while its leader lives, the leader
+    // is still stopped through its own handle.
+    if (!options.group.signal("SIGKILL") && root.alive()) root.kill();
     return;
   }
   try {
