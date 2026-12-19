@@ -916,46 +916,48 @@ async function readStaleCleanupGateOwner(
 
 async function removeStaleCleanupGateDirectory(
   gatePath: string,
+  guard?: LockStepGuard,
 ): Promise<boolean> {
-  try {
-    await removeTreeSequentially(gatePath);
-    return true;
-  } catch {
-    return false;
-  }
+  return removeTreeSequentially(gatePath, guard);
 }
 
 /**
  * Remove `target` and, for a directory, everything below it, one awaited
- * operation at a time. Unlike a recursive `fs.rm`, a failure leaves no child
- * operation pending, so none can resolve a descriptor path after the lock
- * directory's binding is released and its descriptor number reused.
+ * operation at a time, running `guard` before each. Unlike a recursive
+ * `fs.rm`, a failure leaves no child operation pending, so none can resolve a
+ * descriptor path after the lock directory's binding is released and its
+ * descriptor number reused. Returns false when a filesystem step fails (an
+ * entry already gone counts as removed); a guard refusal propagates.
  */
-async function removeTreeSequentially(target: string): Promise<void> {
+async function removeTreeSequentially(target: string, guard: LockStepGuard): Promise<boolean> {
+  await guard?.();
   let stats: Awaited<ReturnType<typeof fs.lstat>>;
   try {
     stats = await fs.lstat(target);
   } catch (error: unknown) {
-    if (isFileMissingError(error)) return;
-    throw error;
+    return isFileMissingError(error);
   }
-  if (!stats.isDirectory()) {
-    await unlinkIfPresent(target);
-    return;
-  }
-  for (const name of await fs.readdir(target)) await removeTreeSequentially(path.join(target, name));
+  await guard?.();
+  if (!stats.isDirectory()) return attemptRemoval(() => fs.unlink(target));
+  let names: string[];
   try {
-    await fs.rmdir(target);
+    names = await fs.readdir(target);
   } catch (error: unknown) {
-    if (!isFileMissingError(error)) throw error;
+    return isFileMissingError(error);
   }
+  for (const name of names) {
+    if (!(await removeTreeSequentially(path.join(target, name), guard))) return false;
+  }
+  await guard?.();
+  return attemptRemoval(() => fs.rmdir(target));
 }
 
-async function unlinkIfPresent(target: string): Promise<void> {
+async function attemptRemoval(remove: () => Promise<void>): Promise<boolean> {
   try {
-    await fs.unlink(target);
+    await remove();
+    return true;
   } catch (error: unknown) {
-    if (!isFileMissingError(error)) throw error;
+    return isFileMissingError(error);
   }
 }
 
@@ -981,8 +983,7 @@ async function releaseStaleCleanupGate(
   if (!owner || owner.token !== token) {
     return;
   }
-  await guard?.();
-  await removeStaleCleanupGateDirectory(gatePath);
+  await removeStaleCleanupGateDirectory(gatePath, guard);
 }
 
 async function tryCreateStaleCleanupGate(
@@ -1014,8 +1015,7 @@ async function tryCreateStaleCleanupGate(
     );
   } catch {
     // A refused guard leaves the failed gate where it was made.
-    await guard?.();
-    await removeStaleCleanupGateDirectory(gatePath);
+    await removeStaleCleanupGateDirectory(gatePath, guard);
     return null;
   }
   return owner;
@@ -1091,8 +1091,7 @@ async function removeExpiredStaleCleanupGate(
     return false;
   }
   if (owner !== null) return retireCleanupGateGeneration(gatePath, owner.token, guard);
-  await guard?.();
-  return removeStaleCleanupGateDirectory(gatePath);
+  return removeStaleCleanupGateDirectory(gatePath, guard);
 }
 
 /**

@@ -549,10 +549,15 @@ export async function verifyConfinedLockCreation(
     dev: createdStats.dev,
     ino: createdStats.ino,
   };
+  // A bound create lands in the verified directory whatever happens to the
+  // path; an unbound one is known to have landed there once the entry, read
+  // right after a passing walk, holds the created inode.
+  let landedInVerified = params.directory.bound;
   let confined: boolean;
   try {
     await params.directory.assertStepConfined();
     const entry = await fs.lstat(params.directory.entryPath(path.basename(params.lockPath)), { bigint: true });
+    landedInVerified ||= !entry.isSymbolicLink() && sameIdentity(created, entry);
     // The link count is read from the same snapshot as the identity. A
     // filesystem that reports no link count (0) cannot show a second name.
     confined = !entry.isSymbolicLink() && sameIdentity(created, entry) && entry.nlink <= 1n;
@@ -561,7 +566,7 @@ export async function verifyConfinedLockCreation(
     confined = false;
   }
   if (confined) return created;
-  throw await refuseConfinedLockCreation({ ...params, created, proven: false });
+  throw await refuseConfinedLockCreation({ ...params, created, proven: landedInVerified });
 }
 
 /**

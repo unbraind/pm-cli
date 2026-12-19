@@ -503,8 +503,8 @@ describe("lock confinement primitives", () => {
       await fs.mkdir(path.join(pmRoot, "locks"));
       const lockPath = getLockPath(pmRoot, "x");
       const bound = await bindConfinedLockDirectory(pmRoot, lockPath, "x", "darwin");
-      const directory: ConfinedLockDirectory = { ...bound, identity: { dev: -1n, ino: -1n }, assertStillConfined: bound.assertStillConfined };
-      const replaced = { ...directory, assertStillConfined: () => Promise.reject(new Error("replaced")) };
+      // The entry holds the created inode, but the re-check after reading it fails.
+      const replaced: ConfinedLockDirectory = { ...bound, assertStillConfined: () => Promise.reject(new Error("replaced")) };
       const handle = await fs.open(lockPath, "wx");
       try {
         const error = await captureRefusal(() => verifyConfinedLockCreation({ pmRoot, lockPath, id: "x", handle, directory: replaced }));
@@ -1341,12 +1341,53 @@ describe("lock creation ordering and sequential gate removal", () => {
       await expect(lockInternals.removeStaleCleanupGateDirectory(gate)).resolves.toBe(false);
       vi.spyOn(fs, "unlink").mockRejectedValueOnce(fail("EPERM"));
       await expect(lockInternals.removeStaleCleanupGateDirectory(gate)).resolves.toBe(false);
+      vi.spyOn(fs, "readdir").mockRejectedValueOnce(fail("EIO"));
+      await expect(lockInternals.removeStaleCleanupGateDirectory(gate)).resolves.toBe(false);
+      // A guard refusal between steps propagates: here right before the
+      // unlink, so the entry remains.
+      await expect(lockInternals.removeStaleCleanupGateDirectory(gate, guardRefusingAfter(3).guard)).rejects.toThrow("replaced");
+      await expect(fs.readdir(gate)).resolves.toEqual(["owner.json"]);
       // A child or the directory removed concurrently counts as removed.
+      vi.spyOn(fs, "readdir").mockRejectedValueOnce(fail("ENOENT"));
+      await expect(lockInternals.removeStaleCleanupGateDirectory(gate)).resolves.toBe(true);
       vi.spyOn(fs, "unlink").mockRejectedValueOnce(fail("ENOENT"));
       vi.spyOn(fs, "rmdir").mockRejectedValueOnce(fail("ENOENT"));
       await expect(lockInternals.removeStaleCleanupGateDirectory(gate)).resolves.toBe(true);
       vi.restoreAllMocks();
       await fs.rm(gate, { recursive: true, force: true });
+    });
+  });
+});
+
+describe("residue lookup keeps what the proof established", () => {
+  it.skipIf(!symlinkSupported)("never inspects a replacement directory when the entry proved the create landed in the verified one", async () => {
+    await withTempDir("pm-lock-proofkeep-", async (tempDir) => {
+      const { pmRoot, outside } = await makeTracker(tempDir);
+      const locksDir = path.join(pmRoot, "locks");
+      await fs.mkdir(locksDir);
+      await fs.writeFile(path.join(outside, "probe.lock"), freshPeerLock("peer"));
+      withoutDescriptorBinding();
+      // The entry read matches; the directory is replaced before the re-check after it.
+      const realLstat = fs.lstat.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+      let swapped = false;
+      const inspected: string[] = [];
+      vi.spyOn(fs, "lstat").mockImplementation((async (...args: unknown[]) => {
+        if (swapped) inspected.push(String(args[0]));
+        const stats = await realLstat(...args);
+        if (!swapped && String(args[0]) === path.join(locksDir, "probe.lock")) {
+          swapped = true;
+          await fs.rename(locksDir, path.join(pmRoot, "locks.orig"));
+          await fs.symlink(outside, locksDir, "dir");
+        }
+        return stats;
+      }) as unknown as typeof fs.lstat);
+
+      const error = await captureRefusal(() => acquireLock(pmRoot, "probe", 30, "repro"));
+
+      expect(error.context).toMatchObject({ reason: "lock_directory_replaced" });
+      expect(lockResidue(error)).not.toHaveProperty("path");
+      const outsideReal = await fs.realpath(outside);
+      expect(inspected.filter((entry) => entry.startsWith(outsideReal) || entry.startsWith(outside))).toEqual([]);
     });
   });
 });
