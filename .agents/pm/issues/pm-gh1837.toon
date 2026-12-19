@@ -2,13 +2,13 @@ id: pm-gh1837
 title: "GH-1837: the linked-test force-kill timer can SIGKILL a reassigned process group after the test's own group has exited"
 description: "Reported in GH-1837 and confirmed in source on 2026.12.8. When a linked test times out, the runner in src/sdk/test/execution.ts sends SIGTERM to the test's process group and arms a force-kill timer that calls killProcessTree. On POSIX, killProcessTree in src/core/shared/process-tree.ts sends SIGKILL to the negative pid without checking that the group is still the one the runner started, and consults its alive callback only on the fallback path. The timer is cleared on the child's close event, or after the pipe-grace timeout that starts when the leader exits. A descendant that left the group with setsid but still holds the stdout or stderr pipe delays close past the force deadline, so the timer can fire after every member of the original group has exited, and if the PGID has been reassigned it kills an unrelated process group. The pm-rust port reproduced the window with a recording double against the 2026.11.18 SDK."
 type: Issue
-status: in_progress
+status: closed
 priority: 1
 tags[5]: "area:sdk","gh:1837",linked-tests,process-lifecycle,safety
 created_at: "2026-12-08T15:50:48.177Z"
-updated_at: "2026-12-19T22:19:33.425Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#00f01a2ba2bdef48ae19320e"
+updated_at: "2026-12-19T23:18:49.822Z"
+closed_at: "2026-12-19T23:01:57.204Z"
+completed_at: "2026-12-19T23:01:57.204Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: A regression with a reassigned-identity process double proves the force timer never signals after the original group ended; A positive control proves a live descendant that stays in the group is still killed at the force deadline; Windows termination through taskkill with the tree flag is unchanged
@@ -16,6 +16,7 @@ parent: pm-dj98
 risk: high
 confidence: high
 severity: high
+resolution: "Fixed in src/core/shared/process-tree.ts (watchProcessGroup, group-aware killProcessTree) and src/sdk/test/execution.ts (termination through the watch, an escalation awaited after close, a referenced deadline timer). All three acceptance criteria are met: the reassigned-identity double regression, the real-process positive control (it fails against main), and unchanged Windows termination. Behavior fix found with the positive control: on main, a SIGTERM-ignoring member that outlived its leader was never stopped. Out of scope and filed: hosts whose policy refuses process-group signals while allowing individual ones (pm-rxor4l)."
 expected_result: "The force-kill escalation never signals a process group after the runner has observed that the group ended, while a live descendant that stays in the group is still killed at the force deadline."
 actual_result: "The force-kill timer sends SIGKILL to the original PGID unconditionally, so it can fire after the group exited and hit a process group that reused the id."
 component: sdk/test
@@ -28,4 +29,15 @@ comments[6]{created_at,author,text}:
   "2026-12-19T21:48:26.491Z","harness:claude-code","Review round 2 (Codex, plus Greptile on PR #1873):\n- When the group refuses SIGTERM (for example EPERM) while its leader lives, the watch latches the group as ended. The escalation used to settle at that point and cancel the deadline, so a leader that ignored SIGTERM kept running. Now the escalation settles early only once the leader has exited too. Otherwise the deadline stops the leader through its own handle and never signals the group again. Regression: \"still stops a live leader at the deadline when its group refused SIGTERM\".\n- The positive-control spec treated an empty pid file as pid 0, so its cleanup could SIGKILL the test runner's own process group. It now signals only a positive pid.\n"
   "2026-12-19T22:08:19.134Z","harness:claude-code","Review round 3 (Codex, PR #1873): when the group refuses SIGKILL while its leader lives, killProcessTree now stops the leader's verified descendants individually (the same ps walk main used, with ancestry re-checked) before the leader. Before this fix it stopped only the leader, leaving a worker running past the deadline. A live leader's pid cannot have been reused, so walking its descendants is safe. Regression: tests/unit/core/shared/process-tree.spec.ts asserts the worker's individual SIGKILL.\n"
   "2026-12-19T22:19:33.425Z","harness:claude-code","Review round 4 (Codex, PR #1873) raised one teardown finding, which is filed as pm-rxor4l rather than fixed here. On a host whose policy refuses kill(-pgid) while individual signals still work, a SIGTERM-ignoring worker can outlive its exited leader past the deadline. On Linux this needs a policy that denies group signals specifically, because kill(-pgid) fails with EPERM only when no member can be signalled. Main had the same gap and worse. The remedy is a new capability: start-identity snapshots of the descendants, taken before termination. It is outside the PR's stopping rule, which covers fixes to covered steps.\n"
+files[1]{path,scope,note}:
+  tests/unit/commands/test/linked-test-group-termination.spec.ts,project,GH-1837 regression and real-process positive control
+close_reason: "A timed-out linked test no longer signals a process group whose id may have been reassigned, and a member that outlives its leader is stopped at the force deadline. watchProcessGroup treats the group as present while its leader is unreaped, probes it every 25 ms after the leader exits, and records it as finished on the first failed probe. A finished group is never signalled again, and killProcessTree signals only through the watch. The runner waits for the group to end, or for the deadline, before it reports, and the deadline timer stays referenced while it waits. If the group refuses a signal while its leader lives, the leader's verified descendants and then the leader are stopped individually. Windows taskkill /T /F is unchanged."
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1837
+  gate_id: linked-test-group-identity-termination
+  negative_control: "With main's src/sdk/test/execution.ts, the real-process positive control in tests/unit/commands/test/linked-test-group-termination.spec.ts fails: a group member that ignores SIGTERM survives its exited leader, because main cleared the force timer on the close event. The reassigned-identity double tests fail when killProcessTree signals the group id without the watch."
+  local_checks[4]: "tests/unit/commands/test/linked-test-group-termination.spec.ts (6 tests, including the real-process positive control) and tests/unit/core/shared/process-tree.spec.ts passed",full coverage suite 1051 files / 15799 tests passed; the one statement it left uncovered (lock.ts unlinkLockWithHook failure return) was restored by fixing an incomplete unlink mock,changed lines of process-tree.ts and execution.ts fully covered by targeted coverage,"seven Codex review rounds (gpt-6.3-astra, xhigh); every in-rule finding fixed, the out-of-rule group-signal-refusal case filed as pm-rxor4l"
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

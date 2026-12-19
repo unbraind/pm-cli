@@ -1171,12 +1171,15 @@ describe("core/lock/lock additional branch coverage", () => {
         "utf8",
       );
 
+      const realUnlink = fs.unlink.bind(fs);
       const unlinkSpy = vi
         .spyOn(fs, "unlink")
         .mockImplementation(async (targetPath) => {
           if (targetsLockPath(targetPath, lockPath)) {
             throw Object.assign(new Error("unlink denied"), { code: "EPERM" });
           }
+          // The cleanup gate is still removed, so the stale unlink is reached.
+          await realUnlink(targetPath);
         });
 
       try {

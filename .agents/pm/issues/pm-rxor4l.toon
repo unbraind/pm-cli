@@ -1,17 +1,19 @@
 id: pm-rxor4l
 title: "Linked-test teardown: on hosts that refuse process-group signals, a worker that outlives its leader is not stopped at the force deadline"
-description: ""
+description: "On hosts whose policy refuses process-group signals while allowing individual ones, a SIGTERM-ignoring worker that outlives its exited leader is not stopped at the linked-test force deadline."
 type: Issue
 status: open
 priority: 3
 tags[3]: process-tree,sdk,test-runner
 created_at: "2026-12-19T22:18:27.399Z"
-updated_at: "2026-12-19T22:19:11.884Z"
+updated_at: "2026-12-19T23:16:04.847Z"
 author: "harness:claude-code"
+estimated_minutes: 180
 acceptance_criteria: "A regression with a group-signal double that refuses (EPERM) while individual signals work shows a SIGTERM-ignoring worker stopped at the deadline after its leader exited, and no signal reaches a pid whose start identity changed"
 parent: pm-dj98
 risk: low
 confidence: medium
+expected_result: "Workers that outlive their leader are stopped at the deadline through recorded start identities, and no signal reaches a pid whose start identity changed or a group that may have been reused."
 actual_result: "with kill(-pgid) refused but individual signals allowed, a SIGTERM-ignoring worker survives its exited leader past PM_LINKED_TEST_TIMEOUT_FORCE_KILL_DELAY_MS"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1837,discovered_from,"2026-12-19T22:18:27.399Z","harness:claude-code","cli:create:dep",detected

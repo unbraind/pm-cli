@@ -1,17 +1,19 @@
 id: pm-rv1syq
 title: "Windows: a delete-pending lock read counts as an expired lock, so a bounded wait refuses with stale_lock_requires_override instead of waiting"
-description: ""
+description: "On Windows a delete-pending lock read is counted as an expired lock, so a bounded wait refuses with stale_lock_requires_override instead of waiting out the release."
 type: Issue
 status: open
 priority: 3
 tags[3]: locks,sdk,windows
 created_at: "2026-12-19T21:32:31.906Z"
-updated_at: "2026-12-19T21:32:31.906Z"
+updated_at: "2026-12-19T23:16:04.170Z"
 author: "harness:claude-code"
+estimated_minutes: 90
 acceptance_criteria: "On win32, an EPERM/EACCES/EBUSY lock read during contention keeps the bounded wait going with backoff instead of reclaiming or refusing; a regression spec reproduces the refusal on main and passes after the fix"
 parent: pm-doxj
 risk: low
 confidence: medium
+expected_result: "On win32 an EPERM/EACCES/EBUSY lock read during contention keeps the bounded wait going with backoff, and the next attempt creates the lock or sees the next owner."
 actual_result: lock_info_read_failed on a delete-pending entry routes to stale reclaim and refuses under the default stale policy
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-fqlocp,related,"2026-12-19T21:32:31.906Z","harness:claude-code","cli:create:dep",detected

@@ -72,7 +72,6 @@ export interface LockCreationResidue {
   readonly ino: bigint;
 }
 
-/** Build the typed refusal for a lock path that cannot be proven confined. */
 /**
  * Longest residue path, in UTF-8 bytes, reported in a refusal's details.
  * Rendered diagnostics are dropped whole when they exceed the output budget,
@@ -81,6 +80,7 @@ export interface LockCreationResidue {
  */
 export const LOCK_RESIDUE_PATH_MAX_BYTES = 1024;
 
+/** Build the typed refusal for a lock path that cannot be proven confined. */
 export function buildLockPathUnsafeError(params: {
   pmRoot: string;
   lockPath: string;
@@ -392,15 +392,6 @@ async function resolvesToIdentity(root: string, identity: LockEntryIdentity): Pr
 }
 
 /**
- * Verify the directory that holds `lockPath` and bind it for the entry
- * operations that follow (see {@link ConfinedLockDirectory}). The descriptor is
- * opened first and the confinement walk runs after it, so equal identities
- * prove that the held directory is the one the tracker path named through
- * real directories at the moment of the walk. A missing directory rethrows the
- * native error. On Linux, a descriptor whose procfs path does not resolve to
- * the same directory is released and the directory is used unbound.
- */
-/**
  * Whether Node's permission model, when enabled, lets this process read and
  * write through the descriptor path. A process allowed to write only below
  * the tracker cannot write through procfs, so it stays unbound.
@@ -410,6 +401,15 @@ function descriptorPathPermitted(descriptorPath: string): boolean {
   return permission === undefined || (permission.has("fs.read", descriptorPath) && permission.has("fs.write", descriptorPath));
 }
 
+/**
+ * Verify the directory that holds `lockPath` and bind it for the entry
+ * operations that follow (see {@link ConfinedLockDirectory}). The descriptor is
+ * opened first and the confinement walk runs after it, so equal identities
+ * prove that the held directory is the one the tracker path named through
+ * real directories at the moment of the walk. A missing directory rethrows the
+ * native error. On Linux, a descriptor whose procfs path does not resolve to
+ * the same directory is released and the directory is used unbound.
+ */
 export async function bindConfinedLockDirectory(
   pmRoot: string,
   lockPath: string,
@@ -510,9 +510,13 @@ async function locateCreationResidue(
 
 /** What a creation proof and its later confirmations need. */
 export interface ConfinedLockCreation {
+  /** Tracker root the lock path is confined to. */
   pmRoot: string;
+  /** Tracker path of the lock entry. */
   lockPath: string;
+  /** Lock id, named in a refusal. */
   id: string;
+  /** The verified lock directory the entry was created in. */
   directory: ConfinedLockDirectory;
 }
 
