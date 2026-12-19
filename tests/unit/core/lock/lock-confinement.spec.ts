@@ -1446,3 +1446,29 @@ describe("recovery directories and unlistable gates", () => {
     });
   });
 });
+
+describe("recovery directory inspection and raw gate entry names", () => {
+  it("checks the directory before inspecting an existing recoveries entry", async () => {
+    await withTempDir("pm-lock-raw-", async (tempDir) => {
+      const lockPath = path.join(tempDir, "probe.lock");
+      await fs.mkdir(path.join(tempDir, "recoveries"));
+      const lstat = vi.spyOn(fs, "lstat");
+      await expect(recordDeadLockRecovery(lockPath, "{}", guardRefusingAfter(1).guard)).rejects.toThrow("replaced");
+      expect(lstat).not.toHaveBeenCalled();
+      // An inspection that fails keeps its native error.
+      lstat.mockRejectedValueOnce(Object.assign(new Error("io failure"), { code: "EIO" }));
+      await expect(recordDeadLockRecovery(lockPath, "{}")).rejects.toMatchObject({ code: "EIO" });
+    });
+  });
+
+  it.skipIf(process.platform !== "linux")("removes a gate entry whose name is not valid UTF-8", async () => {
+    await withTempDir("pm-lock-raw-", async (tempDir) => {
+      const gate = path.join(tempDir, "probe.lock.stale-cleanup");
+      await fs.mkdir(gate);
+      // "caf\xe9": Latin-1, not UTF-8.
+      await fs.writeFile(Buffer.concat([Buffer.from(`${gate}/`), Buffer.from([0x63, 0x61, 0x66, 0xe9])]), "x");
+      await expect(lockInternals.removeStaleCleanupGateDirectory(gate)).resolves.toBe(true);
+      await expect(fs.readdir(tempDir)).resolves.toEqual([]);
+    });
+  });
+});

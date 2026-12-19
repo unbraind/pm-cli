@@ -123,7 +123,11 @@ describe.skipIf(process.platform === "win32")("linked-test group termination (GH
   it("still stops a live leader at the deadline when its group refused SIGTERM", async () => {
     vi.useFakeTimers();
     vi.stubEnv("PM_LINKED_TEST_TIMEOUT_FORCE_KILL_DELAY_MS", "500");
-    const child = new FakeLinkedTestChild(4545);
+    // The deadline walks the live leader's descendants with real ps: the pid
+    // is above the kernel's PID_MAX_LIMIT (2^22), so no host process has it,
+    // and individual signals are recorded instead of sent.
+    const individual = vi.spyOn(process, "kill").mockImplementation(() => true);
+    const child = new FakeLinkedTestChild(2 ** 22 + 2);
     const signals: Array<NodeJS.Signals | 0> = [];
     const group = watchProcessGroup(child.pid, {
       leaderAlive: () => child.exitCode === null && child.signalCode === null,
@@ -143,6 +147,7 @@ describe.skipIf(process.platform === "win32")("linked-test group termination (GH
     await timers.escalation;
     expect(signals).toEqual(["SIGTERM"]);
     expect(child.kill).toHaveBeenLastCalledWith("SIGKILL");
+    expect(individual).not.toHaveBeenCalled();
   });
 
   it("falls back to the child's own handle when no group is watched", async () => {

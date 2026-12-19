@@ -929,7 +929,7 @@ async function removeStaleCleanupGateDirectory(
  * descriptor number reused. Returns false when a filesystem step fails (an
  * entry already gone counts as removed); a guard refusal propagates.
  */
-async function removeTreeSequentially(target: string, guard: LockStepGuard): Promise<boolean> {
+async function removeTreeSequentially(target: string | Buffer, guard: LockStepGuard): Promise<boolean> {
   await guard?.();
   let stats: Awaited<ReturnType<typeof fs.lstat>>;
   try {
@@ -949,14 +949,16 @@ async function removeTreeSequentially(target: string, guard: LockStepGuard): Pro
     if (!isErrno(error, "ENOTEMPTY") && !isErrno(error, "EEXIST")) return false;
   }
   await guard?.();
-  let names: string[];
+  // Names are kept as bytes, so a name that is not valid UTF-8 is removed too.
+  let names: Buffer[];
   try {
-    names = await fs.readdir(target);
+    names = await fs.readdir(target, { encoding: "buffer" });
   } catch (error: unknown) {
     return isFileMissingError(error);
   }
   for (const name of names) {
-    if (!(await removeTreeSequentially(path.join(target, name), guard))) return false;
+    const child = Buffer.concat([Buffer.from(target), Buffer.from(path.sep), name]);
+    if (!(await removeTreeSequentially(child, guard))) return false;
   }
   await guard?.();
   return attemptRemoval(() => fs.rmdir(target));
@@ -1044,11 +1046,7 @@ async function retireCleanupGateGeneration(
   const recoveries = path.join(path.dirname(gatePath), "recoveries");
   const generation = createHash("sha256").update(token).digest("hex");
   await guard?.();
-  try {
-    await ensureRecoveryDirectory(recoveries);
-  } catch {
-    return false;
-  }
+  if (!(await ensureRecoveryDirectory(recoveries, guard)).ok) return false;
   await guard?.();
   // The observed owner may have released its gate before recovery. Re-read
   // after checking eligibility; only that same generation may be retired.
@@ -1132,16 +1130,26 @@ export async function acquireStaleCleanupGate(
 
 /**
  * Make the lock directory's `recoveries/` child. Never recursive: a lock
- * directory removed since its last check is not recreated. An existing
- * real directory is reused; anything else keeps the native EEXIST.
+ * directory removed since its last check is not recreated. An existing real
+ * directory is reused, inspected only after `guard` passes; anything else is
+ * a failure carrying the native error. A guard refusal propagates.
  */
-async function ensureRecoveryDirectory(directory: string): Promise<void> {
+async function ensureRecoveryDirectory(
+  directory: string,
+  guard: LockStepGuard,
+): Promise<{ ok: true } | { ok: false; error: unknown }> {
   try {
     await fs.mkdir(directory);
+    return { ok: true };
   } catch (error: unknown) {
-    if (!isErrno(error, "EEXIST")) throw error;
-    const existing = await fs.lstat(directory);
-    if (!existing.isDirectory()) throw error;
+    if (!isErrno(error, "EEXIST")) return { ok: false, error };
+    await guard?.();
+    try {
+      if ((await fs.lstat(directory)).isDirectory()) return { ok: true };
+    } catch (inspectionError: unknown) {
+      return { ok: false, error: inspectionError };
+    }
+    return { ok: false, error };
   }
 }
 
@@ -1157,7 +1165,8 @@ export async function recordDeadLockRecovery(
 ): Promise<void> {
   const directory = path.join(path.dirname(lockPath), "recoveries");
   await guard?.();
-  await ensureRecoveryDirectory(directory);
+  const made = await ensureRecoveryDirectory(directory, guard);
+  if (!made.ok) throw made.error;
   await guard?.();
   await fs.writeFile(
     path.join(directory, `${randomUUID()}.json`),
