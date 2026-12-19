@@ -1101,7 +1101,9 @@ describe("core/output/output", () => {
     const replaced = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
     expect(replaced.items).toEqual([{ id: "B", title: "B" }]);
     expect(replaced.next_cursor).toBeNull();
-    expect(replaced.applied_bound).toMatchObject({ kind: "output_limit", restore_with: "recovery" });
+    // A page extension code replaced names no reissue either: the host cannot vouch for its rerun (Codex review round 54).
+    expect(replaced.applied_bound).toMatchObject({ kind: "output_limit" });
+    expect(replaced.applied_bound).not.toHaveProperty("recovery");
   });
 
   it("withholds a producer cursor from a page a command-result override reordered (Codex review round 7 of PR #1869)", () => {
@@ -1125,7 +1127,9 @@ describe("core/output/output", () => {
     const replaced = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
     expect(replaced.items).toEqual([{ id: "B", title: "B" }]);
     expect(replaced.next_cursor).toBeNull();
-    expect(replaced.applied_bound).toMatchObject({ kind: "output_limit", restore_with: "recovery", recovery: { sdk: { outputLimit: 3 } } });
+    // A page extension code replaced names no reissue either: the host cannot vouch for its rerun (Codex review round 54).
+    expect(replaced.applied_bound).toMatchObject({ kind: "output_limit" });
+    expect(replaced.applied_bound).not.toHaveProperty("recovery");
   });
 
   it("withholds a producer cursor from a page a hook reordered in place or gave another cursor (Greptile review round 9 of PR #1869)", () => {
@@ -1136,10 +1140,12 @@ describe("core/output/output", () => {
       has_more: true,
       next_cursor: encodeQueryCursor("scope", "C", 2),
     });
-    const expectReissue = (delivered: { items: unknown; next_cursor?: unknown; applied_bound?: unknown }, first: string) => {
+    const expectNoCursor = (delivered: { items: unknown; next_cursor?: unknown; applied_bound?: unknown }, first: string) => {
       expect(delivered.items).toEqual([{ id: first, title: first }]);
       expect(delivered.next_cursor).toBeNull();
-      expect(delivered.applied_bound).toMatchObject({ kind: "output_limit", restore_with: "recovery" });
+      // Extension code reshaped the page, so the host vouches no reissue (Codex review round 54 of PR #1869).
+      expect(delivered.applied_bound).toMatchObject({ kind: "output_limit" });
+      expect(delivered.applied_bound).not.toHaveProperty("recovery");
     };
     const read = () => JSON.parse(formatOutput(page(), { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
     // A service that swaps the first two rows of the page it receives and returns that same object.
@@ -1157,7 +1163,7 @@ describe("core/output/output", () => {
         },
       ],
     });
-    expectReissue(read(), "B");
+    expectNoCursor(read(), "B");
     setActiveExtensionServices({ overrides: [] });
     // A command-result override that does the same to the result it receives.
     setActiveExtensionCommands({
@@ -1176,7 +1182,7 @@ describe("core/output/output", () => {
       handlers: [],
     });
     setActiveCommandContext({ command: "list", args: [], pm_root: "/tmp/project" });
-    expectReissue(read(), "B");
+    expectNoCursor(read(), "B");
     setActiveExtensionCommands({ overrides: [], handlers: [] });
     // A service that keeps the rows in order but substitutes a cursor from another query.
     setActiveExtensionServices({
@@ -1189,7 +1195,7 @@ describe("core/output/output", () => {
         },
       ],
     });
-    expectReissue(read(), "A");
+    expectNoCursor(read(), "A");
   });
 
   it("keeps an exact cursor when a hook returns the producer's rows in order (Codex review round 8 of PR #1869)", () => {
@@ -1391,7 +1397,9 @@ describe("core/output/output", () => {
     const replaced = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
     expect(replaced.items).toEqual([{ id: "B", title: "B" }]);
     expect(replaced.next_cursor).toBeNull();
-    expect(replaced.applied_bound).toMatchObject({ kind: "output_limit", restore_with: "recovery" });
+    // A page extension code replaced names no reissue either: the host cannot vouch for its rerun (Codex review round 54).
+    expect(replaced.applied_bound).toMatchObject({ kind: "output_limit" });
+    expect(replaced.applied_bound).not.toHaveProperty("recovery");
   });
 
   it("withholds a producer cursor where a hook returns rows a proxy reorders (Greptile review of PR #1869)", () => {
@@ -1421,7 +1429,9 @@ describe("core/output/output", () => {
     const replaced = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
     expect(replaced.items).toEqual([{ id: "B", title: "B" }]);
     expect(replaced.next_cursor).toBeNull();
-    expect(replaced.applied_bound).toMatchObject({ kind: "output_limit", restore_with: "recovery" });
+    // A page extension code replaced names no reissue either: the host cannot vouch for its rerun (Codex review round 54).
+    expect(replaced.applied_bound).toMatchObject({ kind: "output_limit" });
+    expect(replaced.applied_bound).not.toHaveProperty("recovery");
   });
 
   it("resolves command options once per print with a hook registered (Codex review round 34 of PR #1869)", () => {
@@ -1483,18 +1493,19 @@ describe("core/output/output", () => {
       ],
     });
     // A producer cursor rebuilt after D would skip A, which the service moved past it.
-    const replaced = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "8", outputBudget: "820", json: true }));
+    const replaced = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "8", outputBudget: "780", json: true }));
     expect(replaced.items.map((row: { id: string }) => row.id)).toEqual(["G", "B", "C", "D"]);
     expect(replaced.continuation_kind).toBe("output_cursor");
     // The cursor is the budget's own output cursor, resuming after the four rows this page delivered.
     expect(decodeReadOutputContinuationCursor(replaced.next_cursor)).toMatchObject({ offset: 4 });
     // Replayed through the same hook, limit and budget, it resumes at the fifth row the service delivered.
     const resumed = JSON.parse(
-      formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "8", outputBudget: "820", outputCursor: replaced.next_cursor, json: true }),
+      formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "8", outputBudget: "780", outputCursor: replaced.next_cursor, json: true }),
     );
     expect(resumed.items[0].id).toBe("E");
-    // The limit's reissue stays beside it: the cursor never resumes at a row the limit withheld (CodeRabbit review of PR #1869).
-    expect(replaced.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 18 } } });
+    // The limit names no reissue for a page a service replaced, whose rerun the host cannot vouch for (Codex
+    // review round 54 of PR #1869); its cut is disclosed in applied_bound alone.
+    expect(replaced.applied_bound).toEqual({ kind: "output_limit", source: "explicit", value: 8 });
   });
 
   it("uses non-string output service results as the rendered payload and falls back for non-string errors", () => {

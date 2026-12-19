@@ -397,7 +397,9 @@ export interface PmReadOutputAppliedBound {
    * Present when no cursor continues the cut page; the reissue is in
    * `recovery`. Absent too where no reissue is known to return the same rows:
    * `deps`, a bounded context-intent pass, a first `activity` page, whose
-   * window a fresh clock would move, or a read that writes as it reads.
+   * window a fresh clock would move, `health`, `graph`, `validate` and
+   * `assurance`, which can write as they read, and a page extension code
+   * produced or reshaped.
    */
   restore_with?: "recovery";
   /** The same read with an output limit no collection of the page exceeds; a budget still applies. */
@@ -3272,55 +3274,65 @@ function readInheritedBudgetReceipt(value: unknown): { continues: boolean; token
 }
 
 /**
- * Read surfaces whose producer measures its own token budget on the bounded
- * delivery, so its selection reads the output limit (Codex review round 48 of
- * PR #1869).
+ * The read surfaces a reissue with a larger output limit reruns as the same
+ * read: each neither writes as it reads nor selects by its own delivery.
+ * Hybrid surfaces count because admission refuses output controls beside
+ * their writes (`HYBRID_READ_MUTATION_KEYS`). Every other surface names no
+ * reissue:
+ * - `deps` measures its own token budget on the bounded delivery;
+ * - `health`, `graph`, `validate` and `assurance` can write as they read
+ *   (refreshed vectors and created history streams, a saved audit baseline,
+ *   auto-fixes, applied presets and recorded verdicts), so a rerun reports the
+ *   state the first run left;
+ * - a first `activity` page evaluates a fresh clock, and only its own cursor
+ *   pins one (see {@link readReissueIsVouched}).
+ * The default withholds, so a surface joins only once it is known to read:
+ * a writer this list misses costs a reissue, never a lost row (Codex review
+ * rounds 48 to 54 of PR #1869).
  */
-const DELIVERY_MEASURED_READ_SURFACES: ReadonlySet<PmReadOutputSurface> = new Set<PmReadOutputSurface>(["deps"]);
-
-/**
- * Read surfaces whose window is relative to an evaluation clock that only
- * their own producer cursor pins: a first page evaluates a fresh clock, so a
- * reissue moves the window (Codex review round 52 of PR #1869).
- */
-const CLOCK_WINDOWED_READ_SURFACES: ReadonlySet<PmReadOutputSurface> = new Set<PmReadOutputSurface>(["activity"]);
-
-/**
- * Options that make a read surface admitted under output controls write as it
- * reads: a reissue reruns the read, so it would repeat the write and report the
- * state the first run left, never the rows its cut withheld. A dry run writes
- * nothing. Hybrid surfaces whose writes admission refuses are declared in
- * `HYBRID_READ_MUTATION_KEYS` instead (Codex review round 53 of PR #1869).
- */
-const WRITING_READ_OPTIONS: Readonly<Partial<Record<PmReadOutputSurface, readonly string[]>>> = {
-  validate: ["autoFix", "pruneMissing"],
-  assurance: ["apply"],
-};
-
-/** Whether this read writes as it reads, per {@link WRITING_READ_OPTIONS}. */
-function readWrites(command: PmReadOutputSurface, options: Readonly<Record<string, unknown>>): boolean {
-  const keys = WRITING_READ_OPTIONS[command];
-  if (keys === undefined || options.dryRun === true) return false;
-  return keys.some((key) => requestsMutation(options[key]));
-}
+const REISSUE_REPRODUCIBLE_READ_SURFACES: ReadonlySet<PmReadOutputSurface> = new Set<PmReadOutputSurface>([
+  "list",
+  "context",
+  "search",
+  "get",
+  "next",
+  "history",
+  "events",
+  "contracts",
+  "comments",
+  "notes",
+  "learnings",
+  "files",
+  "docs",
+  "stats",
+  "aggregate",
+  "duplicates",
+  "package-catalog",
+  "package-manage",
+  "comments-audit",
+]);
 
 /**
  * Whether a reissue with a larger output limit is known to return the cut
- * page's rows again. It is not where the read's selection depends on what a
- * reissue changes:
- * - a producer that measures its own token budget on the bounded delivery;
- * - a bounded context-intent pass, which charges the delivered envelope before
- *   it settles its rows (the intent layer says so for the pass it ran);
- * - a clock-windowed first page, whose `after` is the only clock pin;
- * - a read that writes as it reads, which a rerun cannot repeat.
- * A relative filter a producer re-resolves on every call moves its own cursor's
- * window the same way; that producer defect is pm-983tyj.
- * Codex review rounds 48 to 53 and Greptile review of PR #1869.
+ * page's rows again. Only when all of these hold:
+ * - the native handler produced the page: an extension command, or a handler
+ *   that replaced a native one, may write as it reads, and the host cannot
+ *   tell;
+ * - the surface is a reproducible read, or an `activity` page read with
+ *   `--after`, which replays the cursor's clock;
+ * - no bounded context-intent pass charged the delivered envelope before it
+ *   settled its rows (the intent layer says so for the pass it ran).
+ * A relative filter a producer re-resolves on every call moves its own
+ * cursor's window the same way; that producer defect is pm-983tyj.
  */
-function readReissueIsVouched(command: PmReadOutputSurface, options: Readonly<Record<string, unknown>>): boolean {
-  if (DELIVERY_MEASURED_READ_SURFACES.has(command) || readWrites(command, options)) return false;
-  if (resolveReadOutputPassHooks(options)?.selectsByBoundedDelivery === true) return false;
-  return !CLOCK_WINDOWED_READ_SURFACES.has(command) || typeof options.after === "string";
+function readReissueIsVouched(
+  command: PmReadOutputSurface,
+  options: Readonly<Record<string, unknown>>,
+  nativeHandler: boolean,
+): boolean {
+  if (!nativeHandler) return false;
+  const reproducible = REISSUE_REPRODUCIBLE_READ_SURFACES.has(command) || (command === "activity" && typeof options.after === "string");
+  return reproducible && resolveReadOutputPassHooks(options)?.selectsByBoundedDelivery !== true;
 }
 
 /** Commands whose page reports an absent continuation as `next_cursor: null` rather than omitting it. */
@@ -3394,7 +3406,7 @@ function settleOutputLimitedProducerCursor(
   // here, once this pass cut rows (round 50). An inherited budget continuation
   // is retired all the same: its offsets count rows this cut no longer
   // delivers (Greptile and CodeRabbit reviews).
-  if (!readReissueIsVouched(command, options)) {
+  if (!readReissueIsVouched(command, options, state.nativeHandler)) {
     invalidateInheritedOutputContinuation(projected, "none", null);
     return undefined;
   }

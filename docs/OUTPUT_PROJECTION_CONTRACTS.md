@@ -410,12 +410,15 @@ which no collection of the page exceeds. Where that limit no longer matches the
 output cursor's binding, the reissue is refused as `read_output_cursor_stale`:
 restart the bounded read without `--output-cursor`, as the refusal says, and
 let the restarted pages replace the producer page and every page its cursors
-served. No reissue is named where the read's selection depends on what a
-reissue changes: `deps` and a context-intent read (`--for`) under a bounded
-budget select against a token budget measured on the bounded delivery, a
-first `activity` page's relative window would move on a fresh clock, and a read
-that writes as it reads (`validate --auto-fix`, `assurance --apply`) would
-repeat its write. Their cut page discloses the cut in `applied_bound` alone. A budget continuation the page inherited is
+served. A reissue is named only where its rerun is known to return the same
+rows: the native handler produced the page unchanged, on a surface that only
+reads. `deps` and a context-intent read (`--for`) under a bounded budget select
+against a token budget measured on the bounded delivery, a first `activity`
+page's relative window would move on a fresh clock, `health`, `graph`,
+`validate` and `assurance` can write as they read, and the host cannot vouch
+that extension code (an extension command, a replacing handler, a hook that
+replaced the rows) reads alone. Such a cut page discloses the cut in
+`applied_bound` alone. A budget continuation the page inherited is
 retired there too (`continuation_kind: "none"`). Where the budget on the same read cut rows
 and left no cursor, `output_budget_truncation.recovery` carries the combined
 retry (`outputLimit` with `outputBudget`, `--output-limit <n> --output-budget

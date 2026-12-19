@@ -311,7 +311,8 @@ export default { activate(api) { api.registerCommand({ name: "list-open", run: (
       const page = runCli(["list-open", "--output-limit", "1", "--json"], { expectJson: true }).json as CutPage;
       expect(pageRowKeys(page)).toEqual(["pm-b"]);
       expect(page.next_cursor).toBeNull();
-      expect(page.applied_bound?.recovery?.sdk.outputLimit).toBe(3);
+      // The extension's handler produced the page, so the host vouches no reissue (Codex review round 54 of PR #1869).
+      expect(page.applied_bound).not.toHaveProperty("recovery");
     });
   });
 

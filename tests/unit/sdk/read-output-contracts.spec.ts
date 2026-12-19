@@ -1235,7 +1235,8 @@ describe("read output contracts", () => {
       options: { [Symbol.for("pm.dispatchNativeHandlerRuns")]: false },
     });
     expect(replaced).not.toHaveProperty("next_cursor");
-    expect(replaced.applied_bound).toMatchObject(recovery);
+    // It names no reissue: the host cannot vouch that a replacing handler only reads (Codex review round 54).
+    expect(replaced.applied_bound).not.toHaveProperty("recovery");
     // A cut to another collection beside the paged rows has no cursor of its own on this path: a cursor
     // rebased onto the paged rows would lose the related row the limit withheld from a delivered item.
     const besideItems = page("list", rows("row", true), {
@@ -2603,21 +2604,36 @@ describe("read output contracts", () => {
     expect(pinned.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
   });
 
-  it("names no output-limit reissue for a read that writes as it reads (Codex review round 53 of PR #1869)", () => {
-    const checks = { checks: [{ name: "metadata" }, { name: "resolution" }], row_contract: { command: "validate", row_keys: ["checks"] } };
-    for (const options of [{ autoFix: true }, { autoFix: true, pruneMissing: true }]) {
-      const page = applyReadOutputDimensions("validate", { ...options, outputLimit: 1, outputBudget: "unbounded" }, checks) as Record<string, unknown>;
-      expect(page.applied_bound).toEqual({ kind: "output_limit", source: "explicit", value: 1 });
+  it("names an output-limit reissue only for a surface known to read (Codex review rounds 53 and 54 of PR #1869)", () => {
+    const cut = (command: Parameters<typeof applyReadOutputDimensions>[0], options: Record<string, unknown>, rowKey: string) =>
+      applyReadOutputDimensions(command, { ...options, outputLimit: 1, outputBudget: "unbounded" }, {
+        [rowKey]: [{ id: "a" }, { id: "b" }],
+        row_contract: { command, row_keys: [rowKey] },
+      }) as Record<string, unknown>;
+    // Surfaces that can write as they read name none, whatever the options: a rerun reports the state the
+    // first run left (auto-fixes, applied presets and verdicts, refreshed vectors, a saved audit baseline).
+    for (const [command, options, rowKey] of [
+      ["validate", { autoFix: true }, "checks"],
+      ["validate", { pruneMissing: true }, "checks"],
+      ["validate", { autoFix: true, dryRun: true }, "checks"],
+      ["assurance", { action: "apply" }, "assertions"],
+      ["assurance", { apply: true }, "assertions"],
+      ["health", { refreshVectors: true }, "checks"],
+      ["graph", { saveBaseline: true }, "findings"],
+      ["deps", {}, "items"],
+      ["activity", {}, "items"],
+    ] as const) {
+      const page = cut(command, options, rowKey);
+      expect(page.applied_bound, `${command} ${JSON.stringify(options)}`).toEqual({ kind: "output_limit", source: "explicit", value: 1 });
     }
-    const applied = applyReadOutputDimensions("assurance", { apply: true, outputLimit: 1, outputBudget: "unbounded" }, {
-      assertions: [{ id: "a" }, { id: "b" }],
-      row_contract: { command: "assurance", row_keys: ["assertions"] },
-    }) as Record<string, unknown>;
-    expect(applied.applied_bound).toEqual({ kind: "output_limit", source: "explicit", value: 1 });
-    // A dry run writes nothing, and a plain read neither: both name the reissue.
-    for (const options of [{ autoFix: true, dryRun: true }, {}]) {
-      const page = applyReadOutputDimensions("validate", { ...options, outputLimit: 1, outputBudget: "unbounded" }, checks) as Record<string, unknown>;
-      expect(page.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
+    // A reproducible read names it, and so does an activity page whose --after replays the cursor's clock.
+    for (const [command, options] of [
+      ["list", {}],
+      ["search", {}],
+      ["history", {}],
+      ["activity", { after: encodeQueryCursor("activity:2026-12-19T00:00:00.000Z", "a", 0) }],
+    ] as const) {
+      expect(cut(command, options, "items").applied_bound, command).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
     }
   });
 

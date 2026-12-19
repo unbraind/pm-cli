@@ -194,9 +194,17 @@ cursor, and two receipts can name a reissue:
   `--output-cursor`, as the refusal says. The restart reruns the producer
   page, so the restarted pages replace that page and every page served by its
   cursors, as step 2 describes; only a reissue that keeps the cursor replaces
-  its slice alone. No reissue is named where the read's selection depends on
-  what a reissue changes; such a cut page discloses the cut in
-  `applied_bound` alone:
+  its slice alone. A reissue is named only where the rerun is known to
+  return the same rows: the native handler produced the page unchanged, and
+  the surface only reads (`list`, `context`, `search`, `get`, `next`,
+  `history`, `events`, `contracts`, `stats`, `aggregate`, `duplicates`,
+  `comments-audit`, and the hybrid surfaces, whose writes admission refuses
+  beside output controls). A reissue is as exact as the producer's own
+  continuation, not a snapshot: like a cursor page, it reads the tracker and
+  the clock as they are when it runs, so a write between the two calls, or a
+  relative time filter (`--updated-after=-1h`) resolved again, can change its
+  rows. Every other cut page discloses the cut in `applied_bound` alone, where
+  a reissue would be less exact than that continuation:
   - `deps`, and a context-intent read (`--for`) under a bounded budget, each of
     which selects its rows against a token budget measured on the bounded
     delivery (an intent read with `--output-budget unbounded` compacts
@@ -204,9 +212,13 @@ cursor, and two receipts can name a reissue:
   - a first `activity` page, whose relative window (`--from 1h`) a reissue
     would evaluate on a fresh clock (a page read with `--after` replays the
     cursor's clock and names it);
-  - a read that writes as it reads (`validate --auto-fix` or
-    `--prune-missing`, `assurance --apply`, without `--dry-run`): a reissue
-    would repeat the write and report the state the first run left.
+  - `health`, `graph`, `validate` and `assurance`, which can write as they
+    read (refreshed vectors and created history streams, a saved audit
+    baseline, auto-fixes, applied presets and recorded verdicts), so a rerun
+    reports the state the first run left;
+  - a page an extension command produced, or a handler that replaced a native
+    command, or an extension hook that replaced its rows: the host cannot vouch
+    that extension code reads alone.
 - `output_budget_truncation.recovery` names the budget's own next step: a
   cursor, or a retry. Apply every control a retry carries. Where it carries
   `outputLimit` with `outputBudget` (the combined retry, offered where the
@@ -310,21 +322,20 @@ rendering drops an empty `continuations` array. A cursor is rebased only on a pa
 only when `items` is the one collection the limit cut, and only through the
 own `id` of the last row it keeps, the row the rebased cursor names; the
 producer cursor's last row must also carry the `id` that cursor names. Every
-other cut page names the reissue, unless the read's selection depends on what
-a reissue changes or that writes (`deps`, a bounded intent read, a first
-`activity` page, `validate --auto-fix`; see `applied_bound.recovery` above):
-rows without their own `id` (a full `search`
-hit, a `--fields` projection that leaves it out, `--fields item.id`), a cut to
-another collection beside `items`, a page from an extension, from a handler
-that replaced a native command or from an extension hook (a command-result
-override or an `output_format` service) that changed its rows' identities or
-order (a hook that returns the producer's rows in order, such as a structured
-copy that adds fields, keeps the cursor exact), and
-`context`,
-whose two focus collections share one producer order. The limit step keeps
-no producer cursor on a cut page that names the reissue, whatever the
-cursor's type (an extension's own offset token included); a budget pass on the
-same read may still add its own output cursor beside the reissue. The same
+other cut page withholds its producer cursor: rows without their own `id` (a
+full `search` hit, a `--fields` projection that leaves it out, `--fields
+item.id`), a cut to another collection beside `items`, a page from an
+extension, from a handler that replaced a native command or from an extension
+hook (a command-result override or an `output_format` service) that changed
+its rows' identities or order (a hook that returns the producer's rows in
+order, such as a structured copy that adds fields, keeps the cursor exact),
+and `context`, whose two focus collections share one producer order. Such a
+page names the reissue where its rerun is known to return the same rows (see
+`applied_bound.recovery` above), which a page extension code produced or
+reshaped never is. The limit step keeps no producer cursor on a cut page,
+whatever the cursor's type (an extension's own offset token included); a
+budget pass on the same read may still add its own output cursor beside the
+reissue. The same
 holds for the producer's last page, which has no cursor of its own: a position taken from the incoming
 `after` would be a guess once that row is deleted, while the reissue repeats it
 and the producer places it exactly. An output budget on the same read that
