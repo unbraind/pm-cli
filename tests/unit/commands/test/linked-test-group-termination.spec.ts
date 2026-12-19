@@ -110,6 +110,7 @@ describe.skipIf(process.platform === "win32")("linked-test group termination (GH
     // The runner awaits the escalation after the close event; this timer is
     // what keeps a standalone process alive until the force deadline.
     expect(timers.forceKillTimer?.hasRef()).toBe(true);
+    child.signalCode = "SIGTERM";
     group.stop();
     const settledEarly = await Promise.race([
       timers.escalation?.then(() => true),
@@ -117,6 +118,31 @@ describe.skipIf(process.platform === "win32")("linked-test group termination (GH
     ]);
     expect(settledEarly).toBe(true);
     expect(signals).toEqual(["SIGTERM"]);
+  });
+
+  it("still stops a live leader at the deadline when its group refused SIGTERM", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("PM_LINKED_TEST_TIMEOUT_FORCE_KILL_DELAY_MS", "500");
+    const child = new FakeLinkedTestChild(4545);
+    const signals: Array<NodeJS.Signals | 0> = [];
+    const group = watchProcessGroup(child.pid, {
+      leaderAlive: () => child.exitCode === null && child.signalCode === null,
+      signalGroup: (_pgid, signal) => {
+        signals.push(signal);
+        throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+      },
+    });
+    const timers = newTimers();
+    await testInternals.createLinkedTestTerminationRequester(child as never, timers, group)();
+    // The refusal latched the group ended, and the leader got SIGTERM through its handle.
+    expect(group.ended()).toBe(true);
+    expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+
+    // The leader ignores SIGTERM: the deadline still stops it, without signalling the group again.
+    await vi.advanceTimersByTimeAsync(500);
+    await timers.escalation;
+    expect(signals).toEqual(["SIGTERM"]);
+    expect(child.kill).toHaveBeenLastCalledWith("SIGKILL");
   });
 
   it("falls back to the child's own handle when no group is watched", async () => {
@@ -143,12 +169,15 @@ describe.skipIf(process.platform === "win32")("linked-test group termination (GH
         "off",
         workdir,
       );
-      memberPid = Number((await readFile(pidFile, "utf8")).trim());
+      const recorded = Number((await readFile(pidFile, "utf8")).trim());
       expect(result.timedOut).toBe(true);
-      expect(Number.isInteger(memberPid) && memberPid > 0).toBe(true);
+      // Only a positive pid names one process; 0 or a negative value would
+      // signal a whole process group, the test runner's included.
+      expect(Number.isInteger(recorded) && recorded > 0).toBe(true);
+      memberPid = recorded;
       expect(isStopped(memberPid)).toBe(true);
     } finally {
-      if (memberPid !== undefined && !isStopped(memberPid)) process.kill(memberPid, "SIGKILL");
+      if (memberPid !== undefined && memberPid > 0 && !isStopped(memberPid)) process.kill(memberPid, "SIGKILL");
       await rm(workdir, { recursive: true, force: true });
     }
   });

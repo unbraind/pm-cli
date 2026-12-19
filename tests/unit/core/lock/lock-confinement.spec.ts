@@ -4,7 +4,9 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   LOCK_PATH_UNSAFE_CODE,
+  LOCK_RESIDUE_PATH_MAX_BYTES,
   assertLockEntryNotSymlink,
+  buildLockPathUnsafeError,
   bindConfinedLockDirectory,
   inspectConfinedLockDirectory,
   lockDirectoryOpenFlags,
@@ -13,6 +15,7 @@ import {
 } from "../../../../src/core/lock/lock-confinement.js";
 import { runLockGc, scanLockHealth } from "../../../../src/core/lock/lock-gc.js";
 import { _testOnly as lockInternals, acquireLock, acquireLockLease, recordDeadLockRecovery } from "../../../../src/core/lock/lock.js";
+import { formatPmCliErrorForDisplay, formatPmCliErrorForJson } from "../../../../src/cli/error-guidance.js";
 import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
 import { getLockPath } from "../../../../src/core/store/paths.js";
@@ -536,7 +539,8 @@ describe("lock confinement primitives", () => {
         expect(error.context).toMatchObject({ reason: "lock_directory_replaced" });
         expect(lockResidue(error).path).toBe(path.join(await fs.realpath(path.join(pmRoot, "locks")), "x.lock"));
         await fs.unlink(path.join(outside, "x.lock"));
-        await expect(verifyConfinedLockCreation({ pmRoot, lockPath, id: "x", handle, directory })).resolves.toBeUndefined();
+        const created = await handle.stat({ bigint: true });
+        await expect(verifyConfinedLockCreation({ pmRoot, lockPath, id: "x", handle, directory })).resolves.toEqual({ dev: created.dev, ino: created.ino });
       } finally {
         await handle.close();
         await directory.close();
@@ -897,6 +901,10 @@ describe("unbound lock directories re-walk before each pathname step (pm-jd2zim)
       // The tracker path now names the peer's lock: it is not unlinked.
       expect(await fs.readFile(path.join(outside, "probe.lock"), "utf8")).toBe(peerLock);
       expect(await fs.readdir(path.join(pmRoot, "locks.orig"))).toContain("probe.lock");
+      // The refusal names the file this acquisition left, not the peer's lock.
+      const residue = await fs.lstat(path.join(pmRoot, "locks.orig", "probe.lock"), { bigint: true });
+      expect(lockResidue(error)).toMatchObject({ dev: residue.dev.toString(), ino: residue.ino.toString() });
+      expect(lockResidue(error).path).not.toBe(path.join(await fs.realpath(outside), "probe.lock"));
     });
   });
 
@@ -1074,5 +1082,180 @@ describe("lock creation proof and native error restating", () => {
       expect(String((caught as Error).message)).toContain(path.join(locksDir, "recoveries"));
       expect(String((caught as Error).message)).not.toContain("/proc/self/fd/");
     });
+  });
+});
+
+describe("lock confinement after publication and at its edges", () => {
+  for (const mode of ["bound", "unbound"] as const) {
+    it.skipIf(!symlinkSupported || (mode === "bound" && process.platform !== "linux"))(
+      `never returns a lease when the directory is moved away after the lock was published (${mode})`,
+      async () => {
+        await withTempDir("pm-lock-publish-", async (tempDir) => {
+          const { pmRoot, outside } = await makeTracker(tempDir);
+          const locksDir = path.join(pmRoot, "locks");
+          await fs.mkdir(locksDir);
+          if (mode === "unbound") withoutDescriptorBinding();
+          const realOpen = fs.open.bind(fs);
+          vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+            const handle = await realOpen(...args);
+            if (args[1] === "wx" && path.basename(String(args[0])) === "probe.lock") {
+              const realWrite = handle.writeFile.bind(handle);
+              handle.writeFile = (async (...writeArgs: Parameters<typeof handle.writeFile>) => {
+                await realWrite(...writeArgs);
+                await fs.rename(locksDir, path.join(pmRoot, "locks.orig"));
+                await fs.symlink(outside, locksDir, "dir");
+              }) as typeof handle.writeFile;
+            }
+            return handle;
+          });
+
+          const error = await captureRefusal(() => acquireLock(pmRoot, "probe", 30, "repro"));
+
+          expect(error.context).toMatchObject({ code: LOCK_PATH_UNSAFE_CODE, reason: "lock_directory_replaced" });
+          const published = path.join(pmRoot, "locks.orig", "probe.lock");
+          const residue = await fs.lstat(published, { bigint: true });
+          // Only the held descriptor can show where the moved directory went.
+          expect(lockResidue(error)).toEqual({
+            dev: residue.dev.toString(),
+            ino: residue.ino.toString(),
+            ...(mode === "bound" ? { path: path.join(await fs.realpath(path.join(pmRoot, "locks.orig")), "probe.lock") } : {}),
+          });
+          expect(JSON.parse(await fs.readFile(published, "utf8"))).toMatchObject({ owner: "repro" });
+          expect(await fs.readdir(outside)).toEqual([]);
+        });
+      },
+    );
+  }
+
+  it("leaves a failed gate in place when the directory was replaced while its owner write failed", async () => {
+    await withTempDir("pm-lock-publish-", async (tempDir) => {
+      const lockPath = path.join(tempDir, "probe.lock");
+      const gatePath = `${lockPath}.stale-cleanup`;
+      vi.spyOn(fs, "writeFile").mockRejectedValueOnce(Object.assign(new Error("no space left on device"), { code: "ENOSPC" }));
+      await expect(lockInternals.acquireStaleCleanupGate(lockPath, "probe", guardRefusingAfter(2).guard)).rejects.toThrow("replaced");
+      await expect(fs.readdir(gatePath)).resolves.toEqual([]);
+    });
+  });
+
+  it.skipIf(!symlinkSupported)("walks again between the contention classification and the symlink check", async () => {
+    await withTempDir("pm-lock-publish-", async (tempDir) => {
+      const { pmRoot, outside } = await makeTracker(tempDir);
+      const locksDir = path.join(pmRoot, "locks");
+      await fs.mkdir(locksDir);
+      await fs.writeFile(path.join(locksDir, "probe.lock"), freshPeerLock("first"));
+      // The replacement's entry is a symlink; inspecting it would refuse for the wrong directory.
+      await fs.symlink(path.join(outside, "elsewhere"), path.join(outside, "probe.lock"));
+      withoutDescriptorBinding();
+      let armed = false;
+      const realOpen = fs.open.bind(fs);
+      vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+        if (args[1] !== "wx" || path.basename(String(args[0])) !== "probe.lock") return realOpen(...args);
+        armed = true;
+        throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+      });
+      const realLstat = fs.lstat.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+      vi.spyOn(fs, "lstat").mockImplementation((async (...args: unknown[]) => {
+        const stats = await realLstat(...args);
+        if (armed && path.basename(String(args[0])) === "probe.lock") {
+          armed = false;
+          await fs.rename(locksDir, path.join(pmRoot, "locks.orig"));
+          await fs.symlink(outside, locksDir, "dir");
+        }
+        return stats;
+      }) as unknown as typeof fs.lstat);
+
+      const error = await captureRefusal(() => acquireLock(pmRoot, "probe", 30, "repro", false, true, 0));
+
+      expect(error.context).toMatchObject({ code: LOCK_PATH_UNSAFE_CODE, reason: "lock_directory_replaced" });
+    });
+  });
+
+  it.skipIf(!symlinkSupported || process.platform !== "linux")("walks again before listing an unbound locks directory", async () => {
+    await withTempDir("pm-lock-publish-", async (tempDir) => {
+      const { pmRoot, outside } = await makeTracker(tempDir);
+      const locksDir = path.join(pmRoot, "locks");
+      await fs.mkdir(locksDir);
+      await fs.writeFile(path.join(outside, "foreign.lock"), "{}");
+      // procfs cannot show the descriptor, and the directory is replaced while binding gives it up.
+      const realStat = fs.stat.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+      vi.spyOn(fs, "stat").mockImplementation((async (...args: unknown[]) => {
+        if (!String(args[0]).startsWith("/proc/self/fd/")) return realStat(...args);
+        await fs.rename(locksDir, path.join(pmRoot, "locks.orig"));
+        await fs.symlink(outside, locksDir, "dir");
+        throw Object.assign(new Error("procfs unavailable"), { code: "ENOENT" });
+      }) as unknown as typeof fs.stat);
+      const onRead = vi.fn(async () => [] as string[]);
+
+      const error = await captureRefusal(() => runLockGc(pmRoot, { dryRun: true, hooks: { onRead } }));
+
+      expect(error.context).toMatchObject({ reason: "lock_directory_replaced" });
+      expect(onRead).not.toHaveBeenCalled();
+    });
+  });
+
+  it.skipIf(process.platform !== "linux")("stays unbound when the permission model denies writes through the descriptor path", async () => {
+    await withTempDir("pm-lock-publish-", async (tempDir) => {
+      const { pmRoot } = await makeTracker(tempDir);
+      await fs.mkdir(path.join(pmRoot, "locks"));
+      const lockPath = getLockPath(pmRoot, "x");
+      const has = vi.fn((scope: string, reference?: string) => scope === "fs.read" || !String(reference).startsWith("/proc/self/fd/"));
+      Object.defineProperty(process, "permission", { value: { has }, configurable: true });
+      try {
+        const directory = await bindConfinedLockDirectory(pmRoot, lockPath, "x");
+        expect(directory.bound).toBe(false);
+        expect(has).toHaveBeenCalledWith("fs.write", expect.stringMatching(/^\/proc\/self\/fd\/\d+$/u));
+        await directory.close();
+        has.mockReturnValue(true);
+        const permitted = await bindConfinedLockDirectory(pmRoot, lockPath, "x");
+        expect(permitted.bound).toBe(true);
+        await permitted.close();
+      } finally {
+        Reflect.deleteProperty(process, "permission");
+      }
+    });
+  });
+
+  it.skipIf(!symlinkSupported || process.platform !== "linux")("binds a lock that lives directly in a symlinked tracker root", async () => {
+    await withTempDir("pm-lock-publish-", async (tempDir) => {
+      const realRoot = path.join(tempDir, "real-root");
+      await fs.mkdir(realRoot);
+      const pmRoot = path.join(tempDir, "linked-root");
+      await fs.symlink(realRoot, pmRoot, "dir");
+      const directory = await bindConfinedLockDirectory(pmRoot, path.join(pmRoot, "probe.lock"), "probe", "linux");
+      try {
+        expect(directory.bound).toBe(true);
+      } finally {
+        await directory.close();
+      }
+    });
+  });
+
+  it.skipIf(process.platform !== "linux")("keeps the caller's relative spelling of the tracker path in restated errors", async () => {
+    await withTempDir("pm-lock-publish-", async (tempDir) => {
+      const { pmRoot } = await makeTracker(tempDir);
+      await fs.mkdir(path.join(pmRoot, "locks"));
+      const relativeRoot = path.relative(process.cwd(), pmRoot);
+      const lockPath = getLockPath(relativeRoot, "x");
+      const directory = await bindConfinedLockDirectory(relativeRoot, lockPath, "x");
+      try {
+        expect(directory.path).toBe(path.dirname(lockPath));
+        expect(directory.describe(`EIO: i/o error, open '${directory.entryPath("x.lock")}'`)).toBe(`EIO: i/o error, open '${lockPath}'`);
+      } finally {
+        await directory.close();
+      }
+    });
+  });
+
+  it("reports the residue path only within the rendered diagnostics budget", () => {
+    const pmRoot = "/tracker";
+    const build = (residuePath: string) =>
+      buildLockPathUnsafeError({ pmRoot, lockPath: "/tracker/locks/probe.lock", id: "probe", reason: "lock_directory_replaced", residue: { path: residuePath, dev: 7n, ino: 123456789n } });
+    const fitting = build(`/${"p".repeat(LOCK_RESIDUE_PATH_MAX_BYTES - 1)}`);
+    expect(lockResidue(fitting).path).toHaveLength(LOCK_RESIDUE_PATH_MAX_BYTES);
+    // The rendered JSON and text keep the whole residue at the cap.
+    expect(formatPmCliErrorForJson(fitting.message, fitting.exitCode, fitting.context)).toMatchObject({ details: { lock_residue: { ino: "123456789" } } });
+    expect(formatPmCliErrorForDisplay(fitting.message, fitting.context)).toContain("123456789");
+    const oversized = build(`/${"p".repeat(LOCK_RESIDUE_PATH_MAX_BYTES)}`);
+    expect(lockResidue(oversized)).toEqual({ dev: "7", ino: "123456789" });
   });
 });

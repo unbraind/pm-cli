@@ -1332,6 +1332,9 @@ function createLinkedTestTerminationRequester(
       }, linkedTestTimeoutForceKillDelayMs());
       timers.forceKillTimer = forceKillTimer;
       void group.settled.then(() => {
+        // A group that refused the signal while its leader lives is latched
+        // ended too; the deadline still stops that leader through its handle.
+        if (childRoot.alive()) return;
         clearTimeout(forceKillTimer);
         resolve();
       });

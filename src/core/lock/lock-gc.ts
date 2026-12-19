@@ -330,6 +330,7 @@ async function withBoundLocksDirectory(
 
 /** List the lock entries of a bound directory, sorted; a directory gone since binding has none. */
 async function listLockEntries(directory: ConfinedLockDirectory): Promise<string[]> {
+  await directory.assertStepConfined();
   try {
     const raw = await fs.readdir(directory.root);
     return raw.filter((f) => f.endsWith(".lock")).sort();

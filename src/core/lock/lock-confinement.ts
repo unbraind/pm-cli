@@ -73,6 +73,14 @@ export interface LockCreationResidue {
 }
 
 /** Build the typed refusal for a lock path that cannot be proven confined. */
+/**
+ * Longest residue path, in UTF-8 bytes, reported in a refusal's details.
+ * Rendered diagnostics are dropped whole when they exceed the output budget,
+ * so a longer path is omitted and the device and inode, which identify the
+ * file on their own, are always reported.
+ */
+export const LOCK_RESIDUE_PATH_MAX_BYTES = 1024;
+
 export function buildLockPathUnsafeError(params: {
   pmRoot: string;
   lockPath: string;
@@ -104,7 +112,9 @@ export function buildLockPathUnsafeError(params: {
                 // Decimal strings: 64-bit identities exceed JSON number precision.
                 dev: residue.dev.toString(),
                 ino: residue.ino.toString(),
-                ...(residue.path === undefined ? {} : { path: residue.path }),
+                ...(residue.path === undefined || Buffer.byteLength(residue.path, "utf8") > LOCK_RESIDUE_PATH_MAX_BYTES
+                  ? {}
+                  : { path: residue.path }),
               },
             },
           }),
@@ -243,6 +253,23 @@ export interface ConfinedLockDirectory {
   close(): Promise<void>;
 }
 
+/**
+ * Replace every occurrence of `descriptorPath` in `message` with
+ * `trackerPath`, literally. The descriptor path is a prefix of longer
+ * descriptor numbers, so an occurrence followed by a digit is kept.
+ */
+function replaceDescriptorPath(message: string, descriptorPath: string, trackerPath: string): string {
+  let restated = "";
+  let from = 0;
+  for (let at = message.indexOf(descriptorPath); at !== -1; at = message.indexOf(descriptorPath, from)) {
+    const end = at + descriptorPath.length;
+    const next = message.charCodeAt(end);
+    restated += message.slice(from, at) + (next >= 48 && next <= 57 ? descriptorPath : trackerPath);
+    from = end;
+  }
+  return restated + message.slice(from);
+}
+
 function buildConfinedLockDirectory(params: {
   pmRoot: string;
   lockPath: string;
@@ -252,12 +279,10 @@ function buildConfinedLockDirectory(params: {
   handle: FileHandle | null;
 }): ConfinedLockDirectory {
   let handle = params.handle;
-  const root = handle === null ? params.directoryPath : `${PROC_SELF_FD}/${handle.fd}`;
-  // The descriptor path (only slashes, letters and digits) is a prefix of
-  // longer descriptor numbers, so it is replaced only where its number ends.
-  const descriptorPath = handle === null ? null : new RegExp(`${root}(?![0-9])`, "gu");
+  const descriptorPath = handle === null ? null : `${PROC_SELF_FD}/${handle.fd}`;
+  const root = descriptorPath ?? params.directoryPath;
   const describe = (message: string): string =>
-    descriptorPath === null ? message : message.replace(descriptorPath, () => params.directoryPath);
+    descriptorPath === null ? message : replaceDescriptorPath(message, descriptorPath, params.directoryPath);
   const assertStillConfined = async (): Promise<void> => {
     let current: LockEntryIdentity | null;
     try {
@@ -339,8 +364,11 @@ async function openLockDirectoryDescriptor(params: {
 }): Promise<FileHandle | null> {
   const flags = lockDirectoryOpenFlags(fsConstants);
   if (params.platform !== "linux" || flags === null) return null;
+  // Confinement is relative to the tracker root, which may itself be a
+  // symlink; only directories below it must not be followed.
+  const trackerRoot = path.resolve(params.directoryPath) === path.resolve(params.pmRoot);
   try {
-    return await fs.open(params.directoryPath, flags);
+    return await fs.open(params.directoryPath, trackerRoot ? flags & ~fsConstants.O_NOFOLLOW : flags);
   } catch (error: unknown) {
     if (isFileMissingError(error)) throw error;
     if (!hasErrorCode(error, ["ELOOP", "ENOTDIR"])) return null;
@@ -372,6 +400,16 @@ async function resolvesToIdentity(root: string, identity: LockEntryIdentity): Pr
  * native error. On Linux, a descriptor whose procfs path does not resolve to
  * the same directory is released and the directory is used unbound.
  */
+/**
+ * Whether Node's permission model, when enabled, lets this process read and
+ * write through the descriptor path. A process allowed to write only below
+ * the tracker cannot write through procfs, so it stays unbound.
+ */
+function descriptorPathPermitted(descriptorPath: string): boolean {
+  const permission = (process as { permission?: { has(scope: string, reference?: string): boolean } }).permission;
+  return permission === undefined || (permission.has("fs.read", descriptorPath) && permission.has("fs.write", descriptorPath));
+}
+
 export async function bindConfinedLockDirectory(
   pmRoot: string,
   lockPath: string,
@@ -386,13 +424,15 @@ export async function bindConfinedLockDirectory(
       if (!sameIdentity(identity, await handle.stat({ bigint: true }))) {
         throw buildLockPathUnsafeError({ pmRoot, lockPath, id, reason: "lock_directory_replaced" });
       }
-      if (!(await resolvesToIdentity(`${PROC_SELF_FD}/${handle.fd}`, identity))) {
+      const descriptorPath = `${PROC_SELF_FD}/${handle.fd}`;
+      if (!descriptorPathPermitted(descriptorPath) || !(await resolvesToIdentity(descriptorPath, identity))) {
         const unusable = handle;
         handle = null;
         await unusable.close();
       }
     }
-    return buildConfinedLockDirectory({ pmRoot, lockPath, id, directoryPath, identity, handle });
+    // Errors and hooks keep the caller's spelling of the tracker path.
+    return buildConfinedLockDirectory({ pmRoot, lockPath, id, directoryPath: path.dirname(lockPath), identity, handle });
   } catch (error: unknown) {
     await handle?.close();
     throw error;
@@ -460,26 +500,42 @@ async function locateCreationResidue(
   return undefined;
 }
 
-/**
- * Prove that the lock just created through `handle` is the only name of its
- * inode and is the entry at `lockPath` inside the directory bound before the
- * create. The entry is read through the bound directory where one is held,
- * the tracker path must still name that directory, and the inode must have
- * exactly one link, so a hard link placed at the tracker path while the
- * create landed elsewhere cannot pass. A failed proof refuses with
- * lock_path_unsafe instead of returning a lease that excludes no one. The
- * created entry is left in place and named in the refusal (GH-1652): Node has
- * no descriptor-relative conditional unlink, and a check followed by an
- * unlink, even through a bound directory, could remove a peer's lock that
- * replaced the entry in between.
- */
-export async function verifyConfinedLockCreation(params: {
+/** What a creation proof and its later confirmations need. */
+export interface ConfinedLockCreation {
   pmRoot: string;
   lockPath: string;
   id: string;
-  handle: FileHandle;
   directory: ConfinedLockDirectory;
-}): Promise<void> {
+}
+
+/** Refuse a creation, naming the file it left behind (GH-1652). */
+export async function refuseConfinedLockCreation(
+  params: ConfinedLockCreation & { created: LockEntryIdentity },
+): Promise<PmCliError> {
+  const residuePath = await locateCreationResidue(params.lockPath, params.directory, params.created);
+  return buildLockPathUnsafeError({
+    pmRoot: params.pmRoot,
+    lockPath: params.lockPath,
+    id: params.id,
+    reason: "lock_directory_replaced",
+    residue: { ...(residuePath === undefined ? {} : { path: residuePath }), dev: params.created.dev, ino: params.created.ino },
+  });
+}
+
+/**
+ * Prove that the file `handle` created is the confined lock entry: the entry
+ * holds the created inode, that inode has exactly one link, and the tracker
+ * path still names the verified directory (walked after the entry is read).
+ * Returns the created identity for later confirmations; otherwise refuses
+ * with lock_directory_replaced instead of returning a lease that excludes no
+ * one. The residue is left in place and named in the refusal (GH-1652): Node
+ * has no descriptor-relative conditional unlink, and a check followed by an
+ * unlink, even through a bound directory, could remove a peer's lock that
+ * replaced the entry in between.
+ */
+export async function verifyConfinedLockCreation(
+  params: ConfinedLockCreation & { handle: FileHandle },
+): Promise<LockEntryIdentity> {
   const createdStats = await params.handle.stat({ bigint: true });
   const created: LockEntryIdentity = {
     dev: createdStats.dev,
@@ -487,21 +543,31 @@ export async function verifyConfinedLockCreation(params: {
   };
   let confined: boolean;
   try {
-    await params.directory.assertStillConfined();
     const entry = await fs.lstat(params.directory.entryPath(path.basename(params.lockPath)), { bigint: true });
     // The link count is read from the same snapshot as the identity. A
     // filesystem that reports no link count (0) cannot show a second name.
     confined = !entry.isSymbolicLink() && sameIdentity(created, entry) && entry.nlink <= 1n;
+    if (confined) await params.directory.assertStillConfined();
   } catch {
     confined = false;
   }
-  if (confined) return;
-  const residuePath = await locateCreationResidue(params.lockPath, params.directory, created);
-  throw buildLockPathUnsafeError({
-    pmRoot: params.pmRoot,
-    lockPath: params.lockPath,
-    id: params.id,
-    reason: "lock_directory_replaced",
-    residue: { ...(residuePath === undefined ? {} : { path: residuePath }), ...created },
-  });
+  if (confined) return created;
+  throw await refuseConfinedLockCreation({ ...params, created });
+}
+
+/**
+ * Confirm, after the lock was published, that the tracker path still names
+ * the verified directory, so a lease is never returned for a lock in a
+ * directory that was moved away; otherwise refuse with the residue.
+ */
+export async function confirmConfinedLockCreation(
+  params: ConfinedLockCreation & { created: LockEntryIdentity },
+): Promise<void> {
+  try {
+    await params.directory.assertStillConfined();
+    return;
+  } catch {
+    // Refused below with the residue it leaves.
+  }
+  throw await refuseConfinedLockCreation(params);
 }

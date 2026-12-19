@@ -24,7 +24,9 @@ import {
   LOCK_PATH_UNSAFE_CODE,
   assertLockEntryNotSymlink,
   bindConfinedLockDirectory,
+  confirmConfinedLockCreation,
   inspectConfinedLockDirectory,
+  refuseConfinedLockCreation,
   verifyConfinedLockCreation,
   type ConfinedLockDirectory,
 } from "./lock-confinement.js";
@@ -293,14 +295,10 @@ async function createLockFile(
   try {
     await directory.assertStepConfined();
     const handle = await fs.open(entryPath, "wx");
+    const creation = { pmRoot, lockPath, id, directory };
+    let created: Awaited<ReturnType<typeof verifyConfinedLockCreation>>;
     try {
-      await verifyConfinedLockCreation({
-        pmRoot,
-        lockPath,
-        id,
-        handle,
-        directory,
-      });
+      created = await verifyConfinedLockCreation({ ...creation, handle });
     } catch (error) {
       // The created lock is not the confined entry; lockPath may name a
       // peer's lock, so it is never unlinked on this path.
@@ -317,11 +315,17 @@ async function createLockFile(
       }
     } catch (error) {
       // A directory replaced while the payload was written leaves its entry
-      // in place: the tracker path may now name a peer's lock.
-      await directory.assertStepConfined();
+      // in place, named as residue: the tracker path may now name a peer's lock.
+      try {
+        await directory.assertStepConfined();
+      } catch {
+        throw await refuseConfinedLockCreation({ ...creation, created });
+      }
       await unlinkLockWithHook(entryPath, "lock:release", lockPath);
       throw error;
     }
+    // Never return a lease for a lock in a directory that was moved away.
+    await confirmConfinedLockCreation({ ...creation, created });
   } finally {
     await releaseCleanupGate();
   }
@@ -943,6 +947,8 @@ async function tryCreateStaleCleanupGate(
       "utf8",
     );
   } catch {
+    // A refused guard leaves the failed gate where it was made.
+    await guard?.();
     await removeStaleCleanupGateDirectory(gatePath);
     return null;
   }
@@ -1193,6 +1199,8 @@ async function assertLockCreateContention(
   if (!(await isLockCreateContention(error, entryPath))) {
     throw acquisitionFailure(error);
   }
+  // The classification probed by path; walk again before the next probe.
+  await directory.assertStepConfined();
   try {
     await assertLockEntryNotSymlink(pmRoot, lockPath, id, entryPath);
   } catch (inspectionError: unknown) {

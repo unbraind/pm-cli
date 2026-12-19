@@ -408,18 +408,21 @@ gate remains.
 Later steps are bound to the directory that check verified
 ([pm-jd2zim](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-jd2zim.toon),
 a repository-only tracker record excluded from npm).
-On Linux each acquisition attempt, and each `pm gc --scope locks` sweep, holds
-a descriptor on the verified lock directory and reaches its entries through
-`/proc/self/fd`. A swap of the path after the check cannot redirect them. Where
-no descriptor can be bound (macOS, Windows, or Linux without procfs), the
-provider walks the tracker path again right before each step and refuses if it
-no longer names the verified directory. A swap in the moment between that walk
-and the step is a window that pathname access cannot close.
+On Linux each acquisition attempt, each `pm gc --scope locks` sweep and each
+`pm health` locks scan holds a descriptor on the verified lock directory and
+reaches its entries through `/proc/self/fd`. A swap of the path after the check
+cannot redirect them. Where no descriptor can be bound, the provider walks the
+tracker path again right before each step and refuses if it no longer names the
+verified directory. That covers macOS, Windows, Linux without procfs, and a
+process whose Node permission model does not allow reading and writing through
+`/proc/self/fd`. A swap in the moment between that walk and the step is a
+window that pathname access cannot close. When locks live directly in the
+tracker root, that root may itself be a symlink, as everywhere else.
 
 | Operation | Linux with procfs | Other hosts |
 | --- | --- | --- |
 | Create the lock and its cleanup gate | Created through the held descriptor, so a swap cannot move them outside the tracker. | Created by path. The path is walked again before each step of the cleanup gate, before the exclusive create, and before a failed initialization removes its file; the walk-to-step window remains. |
-| Prove the new lock is confined | The entry is read through the descriptor. The path must still name the directory, and the new file must have exactly one link. | The path must still name the directory, the entry must hold the new file, and that file must have exactly one link. |
+| Prove the new lock is confined | The entry is read through the descriptor. The path must still name the directory, and the new file must have exactly one link. The path is checked again after the lock is written, before the lease is returned. | The path must still name the directory, the entry must hold the new file, and that file must have exactly one link. The path is checked again after the lock is written, before the lease is returned. |
 | Inspect a peer's lock while waiting | Through the descriptor. | By path, after a walk before the probe and before the read. |
 | Read, gate and remove a stale lock while acquiring | Through the descriptor. The path is re-checked before the gate, the read and the unlink. | By path, after a walk before each gate step, the read, the recovery audit and the unlink. |
 | `pm gc --scope locks` reads and removals | Through the descriptor. The path is re-checked before each removal. | By path, after a walk before each read, each gate step, the recovery audit and each removal. |
@@ -444,7 +447,10 @@ refusal identifies it
 `details.lock_residue.dev` and `details.lock_residue.ino` give the created
 file's device and inode as decimal strings, and `details.lock_residue.path`
 gives an absolute path where that inode was found. The path is omitted when no
-checked location holds it, so a peer's lock is never named. The `details`
+checked location holds it, so a peer's lock is never named. Without a
+descriptor, a moved directory cannot be located, so the path is omitted then
+too. A path longer than 1024 bytes is also omitted, so the rendered diagnostics
+always fit their budget. The device and inode are always given. The `details`
 channel is rendered in `--json`, text and MCP error output, and it is never sent
 to telemetry or crash reporting. On Linux the bound create lands in the
 verified directory, wherever that directory was moved, so nothing is created in
