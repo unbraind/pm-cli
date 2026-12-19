@@ -395,8 +395,9 @@ export interface PmReadOutputAppliedBound {
   value: number;
   /**
    * Present when no cursor continues the cut page; the reissue is in
-   * `recovery`. Absent too on a page whose producer selects by its bounded
-   * delivery (`deps`), where no reissue is known to return the same rows.
+   * `recovery`. Absent too on a page that selects its rows by its bounded
+   * delivery (`deps`, a context intent), where no reissue is known to return
+   * the same rows.
    */
   restore_with?: "recovery";
   /** The same read with an output limit no collection of the page exceeds; a budget still applies. */
@@ -2261,6 +2262,7 @@ function projectReadOutputRows(
       beforeBound,
       continuationState,
       resolved.command,
+      readSelectsByBoundedDelivery(resolved.command, options),
     );
     if (reissueLimit !== undefined) {
       // A copy of the cut page as the limit left it: later stages attach receipts to `projected`.
@@ -3273,11 +3275,22 @@ function readInheritedBudgetReceipt(value: unknown): { continues: boolean; token
 
 /**
  * Read surfaces whose producer measures its own token budget on the bounded
- * delivery, so its selection reads the output limit: a larger limit may select
- * other rows, and no reissue is known to return the cut page's rows again
- * (Codex review round 48 of PR #1869).
+ * delivery, so its selection reads the output limit (Codex review round 48 of
+ * PR #1869).
  */
 const DELIVERY_MEASURED_READ_SURFACES: ReadonlySet<PmReadOutputSurface> = new Set<PmReadOutputSurface>(["deps"]);
+
+/**
+ * Whether a read selects its rows against a token budget measured on the
+ * bounded delivery, so a larger output limit may select other rows and no
+ * reissue is known to return the cut page's rows again: a producer that
+ * measures its own budget that way, or a context intent, whose pass charges
+ * the bounded envelope before it settles its rows (Codex review rounds 48 and
+ * 49 of PR #1869).
+ */
+function readSelectsByBoundedDelivery(command: PmReadOutputSurface, options: Readonly<Record<string, unknown>>): boolean {
+  return DELIVERY_MEASURED_READ_SURFACES.has(command) || typeof options.for === "string";
+}
 
 /** Commands whose page reports an absent continuation as `next_cursor: null` rather than omitting it. */
 const NULL_NEXT_CURSOR_READ_SURFACES = new Set<PmReadOutputSurface>(["list"]);
@@ -3318,6 +3331,7 @@ function settleOutputLimitedProducerCursor(
   beforeBound: Record<string, unknown>,
   state: ReadOutputContinuationState,
   command: PmReadOutputSurface,
+  selectsByBoundedDelivery: boolean,
 ): number | undefined {
   const bound = projected.applied_bound;
   // Only a receipt this pass wrote settles: a result projected again keeps the one it already carries.
@@ -3343,10 +3357,10 @@ function settleOutputLimitedProducerCursor(
   // extension's own offset token, `aggregate`'s group key), would skip the
   // rows this cut withheld.
   if (offersProducerCursor(projected, command)) withholdProducerCursor(projected, command);
-  // A producer that selects by its bounded delivery may select other rows at a
+  // A read that selects by its bounded delivery may select other rows at a
   // larger limit, so its cut page names no reissue the replacement rule would
-  // trust (Codex review round 48 of PR #1869).
-  if (DELIVERY_MEASURED_READ_SURFACES.has(command)) return undefined;
+  // trust (Codex review rounds 48 and 49 of PR #1869).
+  if (selectsByBoundedDelivery) return undefined;
   // The bound's own census of the uncut page: no collection exceeds this limit.
   // A fold, not a spread: a caller's contract may declare more collections
   // than an engine accepts as arguments.

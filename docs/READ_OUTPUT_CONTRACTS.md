@@ -194,9 +194,10 @@ cursor, and two receipts can name a reissue:
   `--output-cursor`, as the refusal says. The restart reruns the producer
   page, so the restarted pages replace that page and every page served by its
   cursors, as step 2 describes; only a reissue that keeps the cursor replaces
-  its slice alone. `deps` names no reissue: it measures its own token budget
-  on the bounded delivery, so a larger limit may select other nodes and edges,
-  and its cut page discloses the cut in `applied_bound` alone.
+  its slice alone. `deps` and a context-intent read (`--for`) name no
+  reissue: each selects its rows against a token budget measured on the
+  bounded delivery, so a larger limit may select other rows, and such a cut
+  page discloses the cut in `applied_bound` alone.
 - `output_budget_truncation.recovery` names the budget's own next step: a
   cursor, or a retry. Apply every control a retry carries. Where it carries
   `outputLimit` with `outputBudget` (the combined retry, offered where the

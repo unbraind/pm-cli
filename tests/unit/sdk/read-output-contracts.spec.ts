@@ -2528,7 +2528,7 @@ describe("read output contracts", () => {
     expect(projected.next_after).toBeNull();
   });
 
-  it("names no output-limit reissue for a producer that selects by its bounded delivery (Codex review round 48 of PR #1869)", () => {
+  it("names no output-limit reissue for a read that selects by its bounded delivery (Codex review rounds 48 and 49 of PR #1869)", () => {
     const graph = {
       id: "pm-root",
       format: "graph",
@@ -2545,6 +2545,12 @@ describe("read output contracts", () => {
     // Any other surface names the reissue.
     const list = applyReadOutputDimensions("list", { outputLimit: 1, outputBudget: "unbounded" }, { items: [{ id: "pm-a" }, { id: "pm-b" }] }) as Record<string, unknown>;
     expect(list.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
+    // A context intent charges the bounded envelope before it settles its rows, so it names none either (round 49).
+    const intent = applyReadOutputDimensions("next", { for: "execute", outputLimit: 1, outputBudget: "unbounded" }, {
+      containers: [{ id: "pm-0" }, { id: "pm-1" }],
+      row_contract: { command: "next", row_keys: ["containers"] },
+    }) as Record<string, unknown>;
+    expect(intent.applied_bound).toEqual({ kind: "output_limit", source: "explicit", value: 1 });
   });
 
   it("reads a declared collection once where an output limit cuts nothing (Codex review round 30 of PR #1869)", () => {
