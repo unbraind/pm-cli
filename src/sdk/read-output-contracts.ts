@@ -2997,25 +2997,18 @@ function settleBudgetPassProducerCursor(
   rowsCompacted: boolean,
   cutCensus: () => ReadOutputCutCensus,
 ): ProducerCursorRebase {
-  // An output limit's reissue stands unless this pass withheld rows of its own
-  // from a page whose only cut collection is `items`: a cursor rebuilt over a
-  // nested collection either pass cut would skip that collection's rows.
-  if (outputLimitNamedReissue(compacted) && !(rowsCompacted && cutCensus().paths.every((path) => path === "items"))) {
+  // This read's own output limit settled the cursor where it withheld one,
+  // with a reissue or without (a read that selects by its bounded delivery). A
+  // budget pass that only shortens strings leaves that decision as it is; one
+  // that withholds rows of its own owns the cursor again only on a page whose
+  // only cut collection is `items`: a cursor rebuilt over a nested collection
+  // either pass cut would skip that collection's rows (GH-1371). Read from this
+  // read's state, never from a page's `applied_bound`, which may be a
+  // producer's (CodeRabbit reviews of PR #1869).
+  if (state.outputLimitWithheldCursor === true && !(rowsCompacted && cutCensus().paths.every((path) => path === "items"))) {
     return "impossible";
   }
   return rebaseCompactedProducerCursor(compacted, state, state.cursorContinuesExistingPage, cutCensus().paths);
-}
-
-/**
- * Whether an output limit already settled this page by naming its reissue. A
- * budget pass that withholds no rows of its own (it only shortens strings)
- * leaves the cursor as the limit settled it; one that withholds rows owns the
- * cursor again (GH-1371).
- */
-function outputLimitNamedReissue(compacted: Record<string, unknown>): boolean {
-  // Read on the budget pass's copy, which holds plain data: a producer's
-  // accessor ran when the copy was taken, as on main.
-  return isRecord(compacted.applied_bound) && compacted.applied_bound.restore_with === "recovery";
 }
 
 /**
@@ -3361,7 +3354,8 @@ function settleOutputLimitedProducerCursor(
   }
   // Any cursor the page still offers, whatever its representation (an
   // extension's own offset token, `aggregate`'s group key), would skip the
-  // rows this cut withheld.
+  // rows this cut withheld. The budget pass reads this decision from the state.
+  state.outputLimitWithheldCursor = true;
   if (offersProducerCursor(projected, command)) withholdProducerCursor(projected, command);
   // A read that selects by its bounded delivery may select other rows at a
   // larger limit, so its cut page names no reissue the replacement rule would
@@ -3440,6 +3434,8 @@ interface ReadOutputContinuationState {
    * Never read from a receipt the producer supplied.
    */
   outputLimitReissue?: OutputLimitReissue;
+  /** Set where this read's own output limit cut rows and left no rebased producer cursor, with a reissue or without. */
+  outputLimitWithheldCursor?: true;
 }
 
 /** A reissue an output limit named on this read, and the pages that size its budget. */

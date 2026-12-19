@@ -1007,7 +1007,7 @@ export function attachContextIntentReceipt<
     result_omitted: false,
   };
   // Only a bounded pass compacts against its budget, so only it selects by its delivery.
-  if (canonicalBudget !== "unbounded") boundedIntentReceipts.add(receipt);
+  if (canonicalBudget !== "unbounded") boundedIntentReceipts.set(receipt, options);
   const resultWithDiagnostics: Record<string, unknown> = { ...result };
   const budgetDerivedLimit = resolveIntentRowBudget(
     builtInCommand,
@@ -1071,9 +1071,11 @@ export function attachContextIntentReceipt<
 
 /**
  * Receipts of the intent passes this module ran against a bounded budget,
- * keyed by identity, so a payload's own `context_intent` never counts as one.
+ * keyed by identity, each with the options object of the call that ran it: a
+ * payload's own `context_intent`, or a receipt an earlier call left on a page
+ * read again, never counts for this call (Greptile review of PR #1869).
  */
-const boundedIntentReceipts = new WeakSet<object>();
+const boundedIntentReceipts = new WeakMap<object, Record<string, unknown>>();
 
 /** Project an intent result with its receipt and settle the receipt's estimate over it. */
 function estimatedIntentProjection(
@@ -1658,16 +1660,17 @@ function settledIntentOverBudget(
  * keeps the intent pass's value while candidates are measured, because an
  * accepted candidate fits and the final reconcile only ever clears the flag;
  * mirroring it would let an oversized start settle a fitting page on "false".
- * A pass this module ran against a bounded budget also says it selects by its
+ * A pass this call ran against a bounded budget also says it selects by its
  * delivery, so its cut page names no output-limit reissue (Codex review round
  * 49 of PR #1869).
  */
 function intentPassHooks(
   intentReceipt: unknown,
+  options: Record<string, unknown>,
 ): Pick<ReadOutputPassHooks, "mirrorEstimate" | "selectsByBoundedDelivery"> {
   if (!isOutputRecord(intentReceipt) || intentReceipt.result_omitted === true) return {};
   return {
-    ...(boundedIntentReceipts.has(intentReceipt) ? { selectsByBoundedDelivery: true as const } : {}),
+    ...(boundedIntentReceipts.get(intentReceipt) === options ? { selectsByBoundedDelivery: true as const } : {}),
     mirrorEstimate: (result, estimate) => {
       if (isOutputRecord(result.context_intent)) result.context_intent.estimated_tokens = estimate;
     },
@@ -1690,7 +1693,7 @@ function finalizeReadOutputEnvelope(
     ...(continuationBinding === undefined
       ? {}
       : { continuationBinding: collapseContinuationMetadata(command, options, continuationBinding) }),
-    ...intentPassHooks(intentProjected.context_intent),
+    ...intentPassHooks(intentProjected.context_intent, options),
   });
   const projected = applyReadOutputDimensions(
     command,

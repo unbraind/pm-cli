@@ -239,7 +239,10 @@ it withheld):
 3. otherwise follows `next_cursor` while `has_more` is true: to
    `--output-cursor` where `continuation_kind` is `"output_cursor"`, else to
    `--after`, dropping any `--output-cursor` (`outputCursor`) the request
-   carried. A producer cursor continues after the full producer page, while
+   carried. `aggregate` spells its producer cursor `next_after`, the key of
+   the last group it delivered, and sets neither `next_cursor` nor
+   `has_more` for it: a non-null `next_after` goes to `--after` the same way,
+   also after a reissue. A producer cursor continues after the full producer page, while
    an output cursor kept beside it is checked against the slice it served
    and refused as `read_output_cursor_stale` once the rows differ. Only a
    reissue or retry of the same slice keeps the output cursor. A page whose budget shortened only values inside its rows (an
@@ -297,8 +300,9 @@ continues the producer query.
 
 `continuation_kind` names the cursor a page carries even where a lean
 rendering drops an empty `continuations` array. A cursor is rebased only on a page the native handler produced,
-only when `items` is the one collection the limit cut, and only through each
-row's own `id`, which must also name the producer cursor's last row. Every
+only when `items` is the one collection the limit cut, and only through the
+own `id` of the last row it keeps, the row the rebased cursor names; the
+producer cursor's last row must also carry the `id` that cursor names. Every
 other cut page names the reissue: rows without their own `id` (a full `search`
 hit, a `--fields` projection that leaves it out, `--fields item.id`), a cut to
 another collection beside `items`, a page from an extension, from a handler

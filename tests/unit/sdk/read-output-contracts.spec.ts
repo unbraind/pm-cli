@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { attachReadOutputContracts } from "../../../src/sdk/context-intent-contracts.js";
-import { updateReadOutputReceiptEstimate } from "../../../src/sdk/read-output-budget.js";
+import { attachContextIntentReceipt, attachReadOutputContracts } from "../../../src/sdk/context-intent-contracts.js";
+import { registerReadOutputPassHooks, updateReadOutputReceiptEstimate } from "../../../src/sdk/read-output-budget.js";
 import { prioritizeAssuranceAssertions } from "../../../src/sdk/read-output/continuation.js";
 import {
   PM_READ_OUTPUT_DIMENSIONS,
@@ -2560,6 +2560,10 @@ describe("read output contracts", () => {
       row_contract: { command: "next", row_keys: ["containers"] },
     }) as Record<string, unknown>;
     expect(direct.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
+    // A receipt an earlier bounded intent pass left on a page read again counts only for the call that ran it (Greptile).
+    const earlier = attachContextIntentReceipt("next", { for: "execute", outputBudget: 4000 }, intentResult);
+    const again = attachReadOutputContracts("next", { outputLimit: 1, outputBudget: "unbounded" }, earlier) as Record<string, unknown>;
+    expect(again.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
     // An inherited budget continuation is retired on such a cut, naming no cursor and no reissue (Greptile and
     // CodeRabbit reviews).
     const edges = Array.from({ length: 60 }, (_, index) => ({ from: "pm-root", to: `pm-${String(index).padStart(3, "0")}`, note: "n".repeat(80) }));
@@ -2577,6 +2581,24 @@ describe("read output contracts", () => {
       restore_with: expect.stringContaining("no reissue is known to restore the rows it withheld"),
       recovery: { sdk: { outputBudget: 600 } },
     });
+  });
+
+  it("keeps the output limit's no-cursor decision where a budget only shortens strings (CodeRabbit review of PR #1869)", () => {
+    const after = encodeQueryCursor("scope", "pm-b", 1);
+    const options: Record<string, unknown> = { after, outputLimit: 1, outputBudget: 450 };
+    // The hook a bounded intent pass registers: its limit names no reissue and withholds the cursor.
+    registerReadOutputPassHooks(options, { selectsByBoundedDelivery: true });
+    const page = applyReadOutputDimensions("list", options, {
+      items: [{ id: "pm-c", title: "C ".repeat(1500) }, { id: "pm-d", title: "D" }],
+      count: 2,
+      total: 4,
+      has_more: false,
+    }) as Record<string, unknown>;
+    const items = page.items as Array<{ title: string }>;
+    expect(items).toHaveLength(1);
+    expect(items[0]!.title.length).toBeLessThan(3000);
+    // The terminal page's incoming cursor never becomes a producer cursor the limit withheld.
+    expect(page.next_cursor).toBeUndefined();
   });
 
   it("asks whether a read selects by its bounded delivery only once its output limit cut rows (Codex review round 50 of PR #1869)", () => {

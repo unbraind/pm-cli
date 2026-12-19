@@ -364,7 +364,9 @@ with `truncated` and `applied_bound` naming that limit. On every page a loop
 continues with `next_cursor` while `has_more` is true: a producer cursor goes
 to `--after`, dropping any `--output-cursor` the request carried (a kept one is
 checked against its own slice and refused as `read_output_cursor_stale` once
-the rows differ; only a reissue or retry of the same slice keeps it), and an
+the rows differ; only a reissue or retry of the same slice keeps it), as does
+a non-null `next_after`, `aggregate`'s producer cursor, which it delivers
+without `next_cursor` or `has_more`; and an
 output cursor a budget left
 (`continuation_kind: "output_cursor"`) to `--output-cursor` with the same
 request and budget. A page whose budget shortened only values inside its rows
