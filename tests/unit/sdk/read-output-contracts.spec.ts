@@ -2516,6 +2516,37 @@ describe("read output contracts", () => {
     expect(whole.next_after).toBe('assignee:"c"');
   });
 
+  it("withholds aggregate's next_after where a budget's output cursor continues its groups (Codex review round 48 of PR #1869)", () => {
+    const groups = Array.from({ length: 20 }, (_, index) => ({ group: { assignee: `${String.fromCharCode(97 + index)}${"-".repeat(60)}` }, count: 1 }));
+    const page = applyReadOutputDimensions("aggregate", { outputLimit: 20, outputBudget: 500 }, { groups, returned_count: 20, truncated: true, next_after: 'assignee:"t"' });
+    if (isReadOutputBudgetExceeded(page)) throw new Error("Expected a compacted page.");
+    const projected = page as Record<string, unknown>;
+    expect((projected.groups as unknown[]).length).toBeLessThan(20);
+    // The output cursor replays the withheld groups; the producer's group key would skip them.
+    expect(projected.continuation_kind).toBe("output_cursor");
+    expect(typeof projected.next_cursor).toBe("string");
+    expect(projected.next_after).toBeNull();
+  });
+
+  it("names no output-limit reissue for a producer that selects by its bounded delivery (Codex review round 48 of PR #1869)", () => {
+    const graph = {
+      id: "pm-root",
+      format: "graph",
+      graph: {
+        nodes: [{ id: "pm-root" }, { id: "pm-000" }, { id: "pm-001" }],
+        edges: [{ from: "pm-root", to: "pm-000" }, { from: "pm-root", to: "pm-001" }],
+      },
+      row_contract: { command: "deps", row_keys: ["graph.nodes", "graph.edges", "context.nodes", "context.edges"] },
+    };
+    // deps measures its own token budget on the bounded delivery, so a larger limit may select other rows.
+    const cut = applyReadOutputDimensions("deps", { outputLimit: 1, outputBudget: "unbounded" }, graph) as Record<string, unknown>;
+    expect((cut.graph as { nodes: unknown[] }).nodes).toEqual([{ id: "pm-root" }]);
+    expect(cut.applied_bound).toEqual({ kind: "output_limit", source: "explicit", value: 1 });
+    // Any other surface names the reissue.
+    const list = applyReadOutputDimensions("list", { outputLimit: 1, outputBudget: "unbounded" }, { items: [{ id: "pm-a" }, { id: "pm-b" }] }) as Record<string, unknown>;
+    expect(list.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
+  });
+
   it("reads a declared collection once where an output limit cuts nothing (Codex review round 30 of PR #1869)", () => {
     let reads = 0;
     const section = { toJSON: () => ({ rows: [1, 2] }) } as Record<string, unknown>;

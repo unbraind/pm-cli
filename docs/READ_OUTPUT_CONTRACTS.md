@@ -190,11 +190,13 @@ cursor, and two receipts can name a reissue:
   collection of the page exceeds. On a page an output cursor served, the
   reissue keeps that cursor and replaces only that slice. Where the new limit
   no longer matches the cursor's binding, the reissue is refused as
-  `read_output_cursor_stale` (a `graph.edges` cursor from `deps --format
-  graph` is one); restart the bounded read without `--output-cursor`, as the
-  refusal says. The restart reruns the producer page, so the restarted pages
-  replace that page and every page served by its cursors, as step 2
-  describes; only a reissue that keeps the cursor replaces its slice alone.
+  `read_output_cursor_stale`; restart the bounded read without
+  `--output-cursor`, as the refusal says. The restart reruns the producer
+  page, so the restarted pages replace that page and every page served by its
+  cursors, as step 2 describes; only a reissue that keeps the cursor replaces
+  its slice alone. `deps` names no reissue: it measures its own token budget
+  on the bounded delivery, so a larger limit may select other nodes and edges,
+  and its cut page discloses the cut in `applied_bound` alone.
 - `output_budget_truncation.recovery` names the budget's own next step: a
   cursor, or a retry. Apply every control a retry carries. Where it carries
   `outputLimit` with `outputBudget` (the combined retry, offered where the

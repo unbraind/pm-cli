@@ -405,10 +405,12 @@ a budget left its own output cursor) and
 `applied_bound.recovery` names the reissue: the same request, `after` and any
 `--output-cursor` included, with the `--output-limit` (`outputLimit`) it gives,
 which no collection of the page exceeds. Where that limit no longer matches the
-output cursor's binding, the reissue is refused as `read_output_cursor_stale`
-(a `graph.edges` cursor from `deps --format graph` is one): restart the bounded
-read without `--output-cursor`, as the refusal says, and let the restarted
-pages replace that cursor's chain. Where the budget on the same read cut rows
+output cursor's binding, the reissue is refused as `read_output_cursor_stale`:
+restart the bounded read without `--output-cursor`, as the refusal says, and
+let the restarted pages replace the producer page and every page its cursors
+served. `deps` names no reissue: it measures its own token budget on the
+bounded delivery, so a larger limit may select other nodes and edges, and its
+cut page discloses the cut in `applied_bound` alone. Where the budget on the same read cut rows
 and left no cursor, `output_budget_truncation.recovery` carries the combined
 retry (`outputLimit` with `outputBudget`, `--output-limit <n> --output-budget
 <m>`): use it only where it carries both controls. A budget that shortened only

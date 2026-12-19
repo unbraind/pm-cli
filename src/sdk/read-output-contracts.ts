@@ -393,7 +393,11 @@ export interface PmReadOutputAppliedBound {
   source: "explicit";
   /** Rows kept from each declared collection. */
   value: number;
-  /** Present when no cursor continues the cut page; the reissue is in `recovery`. */
+  /**
+   * Present when no cursor continues the cut page; the reissue is in
+   * `recovery`. Absent too on a page whose producer selects by its bounded
+   * delivery (`deps`), where no reissue is known to return the same rows.
+   */
   restore_with?: "recovery";
   /** The same read with an output limit no collection of the page exceeds; a budget still applies. */
   recovery?: {
@@ -2613,6 +2617,7 @@ function settleBudgetNextCursor(
     if (continuationCursor === "impossible") withholdProducerCursor(projected, command);
     return;
   }
+  if (continuationCursor === "impossible") withholdGroupCursor(projected, command);
   if (outputCursorReplacesProducerCursor(projected, continuationCursor)) {
     projected.next_cursor = outputCursor;
   }
@@ -3266,21 +3271,34 @@ function readInheritedBudgetReceipt(value: unknown): { continues: boolean; token
   }
 }
 
+/**
+ * Read surfaces whose producer measures its own token budget on the bounded
+ * delivery, so its selection reads the output limit: a larger limit may select
+ * other rows, and no reissue is known to return the cut page's rows again
+ * (Codex review round 48 of PR #1869).
+ */
+const DELIVERY_MEASURED_READ_SURFACES: ReadonlySet<PmReadOutputSurface> = new Set<PmReadOutputSurface>(["deps"]);
+
 /** Commands whose page reports an absent continuation as `next_cursor: null` rather than omitting it. */
 const NULL_NEXT_CURSOR_READ_SURFACES = new Set<PmReadOutputSurface>(["list"]);
 
-/**
- * Remove a producer cursor that would continue past withheld rows, in the
- * command's own no-cursor spelling. `aggregate` names its producer cursor
- * `next_after`, the key of the last group it delivered (Codex review round 46
- * of PR #1869).
- */
+/** Remove a producer cursor that would continue past withheld rows, in the command's own no-cursor spelling. */
 function withholdProducerCursor(
   projected: Record<string, unknown>,
   command: PmReadOutputSurface,
 ): void {
   if (NULL_NEXT_CURSOR_READ_SURFACES.has(command)) projected.next_cursor = null;
   else delete projected.next_cursor;
+  withholdGroupCursor(projected, command);
+}
+
+/**
+ * `aggregate` names its producer cursor `next_after`, the key of the last
+ * group it delivered, which nothing rebases (Codex review round 46 of PR
+ * #1869). Wherever a cut leaves no producer cursor that continues the page,
+ * it goes too, whether or not an output cursor takes `next_cursor` (round 48).
+ */
+function withholdGroupCursor(projected: Record<string, unknown>, command: PmReadOutputSurface): void {
   if (command === "aggregate" && typeof projected.next_after === "string") projected.next_after = null;
 }
 
@@ -3325,6 +3343,10 @@ function settleOutputLimitedProducerCursor(
   // extension's own offset token, `aggregate`'s group key), would skip the
   // rows this cut withheld.
   if (offersProducerCursor(projected, command)) withholdProducerCursor(projected, command);
+  // A producer that selects by its bounded delivery may select other rows at a
+  // larger limit, so its cut page names no reissue the replacement rule would
+  // trust (Codex review round 48 of PR #1869).
+  if (DELIVERY_MEASURED_READ_SURFACES.has(command)) return undefined;
   // The bound's own census of the uncut page: no collection exceeds this limit.
   // A fold, not a spread: a caller's contract may declare more collections
   // than an engine accepts as arguments.
