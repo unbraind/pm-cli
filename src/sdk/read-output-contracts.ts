@@ -395,9 +395,9 @@ export interface PmReadOutputAppliedBound {
   value: number;
   /**
    * Present when no cursor continues the cut page; the reissue is in
-   * `recovery`. Absent too on a page that selects its rows by its bounded
-   * delivery (`deps`, a context intent), where no reissue is known to return
-   * the same rows.
+   * `recovery`. Absent too where no reissue is known to return the same rows:
+   * `deps`, a bounded context-intent pass, or a first `activity` page, whose
+   * window a fresh clock would move.
    */
   restore_with?: "recovery";
   /** The same read with an output limit no collection of the page exceeds; a budget still applies. */
@@ -3195,9 +3195,9 @@ function inheritedCompanionCut(
  * offsets count the rows that pass delivered, which this cut has reduced, so
  * replaying it would skip them. The page continues with the producer cursor
  * this cut rebased, or with the reissue `applied_bound.recovery` names; the
- * budget recovery keeps the earlier budget. `reissueLimit` null: the read
- * selects by its bounded delivery and named no reissue, so the retry repeats
- * the read and names neither. A page whose continuation_kind
+ * budget recovery keeps the earlier budget. `reissueLimit` null: the cut named
+ * no reissue, as none is vouched for, so the retry repeats the read and names
+ * neither. A page whose continuation_kind
  * names a cursor has one to retire even where a lean rendering dropped the
  * `continuations` array; only the receipt rewrite needs a usable budget.
  */
@@ -3230,7 +3230,7 @@ function invalidateInheritedOutputContinuation(
       tokens,
       // `null`: the cut named no reissue, so the retry names no cursor either and only repeats this read.
       reissueLimit === null
-        ? `A later output limit cut this page, and this read selects its rows by its bounded delivery: no reissue is known to restore the rows it withheld; --output-budget ${String(tokens)} repeats this read.`
+        ? `A later output limit cut this page, and no reissue is known to restore the rows it withheld; --output-budget ${String(tokens)} repeats this read.`
         : `A later output limit cut this page: continue with next_cursor, with --output-budget ${String(tokens)}.`,
       reissueLimit === undefined || reissueLimit === null ? undefined : { limit: reissueLimit, budget: tokens },
     ),
@@ -3279,16 +3279,26 @@ function readInheritedBudgetReceipt(value: unknown): { continues: boolean; token
 const DELIVERY_MEASURED_READ_SURFACES: ReadonlySet<PmReadOutputSurface> = new Set<PmReadOutputSurface>(["deps"]);
 
 /**
- * Whether a read selects its rows against a token budget measured on the
- * bounded delivery, so a larger output limit may select other rows and no
- * reissue is known to return the cut page's rows again: a producer that
- * measures its own budget that way, or a bounded context-intent pass, which
- * charges the delivered envelope before it settles its rows. The intent layer
- * says so for the pass it ran; no option is read (Codex review rounds 48 to 50
- * and Greptile review of PR #1869).
+ * Read surfaces whose window is relative to an evaluation clock that only
+ * their own producer cursor pins: a first page evaluates a fresh clock, so a
+ * reissue moves the window (Codex review round 52 of PR #1869).
  */
-function readSelectsByBoundedDelivery(command: PmReadOutputSurface, options: Readonly<Record<string, unknown>>): boolean {
-  return DELIVERY_MEASURED_READ_SURFACES.has(command) || resolveReadOutputPassHooks(options)?.selectsByBoundedDelivery === true;
+const CLOCK_WINDOWED_READ_SURFACES: ReadonlySet<PmReadOutputSurface> = new Set<PmReadOutputSurface>(["activity"]);
+
+/**
+ * Whether a reissue with a larger output limit is known to return the cut
+ * page's rows again. It is not where the read's selection depends on what a
+ * reissue changes:
+ * - a producer that measures its own token budget on the bounded delivery;
+ * - a bounded context-intent pass, which charges the delivered envelope before
+ *   it settles its rows (the intent layer says so for the pass it ran);
+ * - a clock-windowed first page, whose `after` is the only clock pin.
+ * Codex review rounds 48 to 52 and Greptile review of PR #1869.
+ */
+function readReissueIsVouched(command: PmReadOutputSurface, options: Readonly<Record<string, unknown>>): boolean {
+  if (DELIVERY_MEASURED_READ_SURFACES.has(command)) return false;
+  if (resolveReadOutputPassHooks(options)?.selectsByBoundedDelivery === true) return false;
+  return !CLOCK_WINDOWED_READ_SURFACES.has(command) || typeof options.after === "string";
 }
 
 /** Commands whose page reports an absent continuation as `next_cursor: null` rather than omitting it. */
@@ -3357,13 +3367,12 @@ function settleOutputLimitedProducerCursor(
   // rows this cut withheld. The budget pass reads this decision from the state.
   state.outputLimitWithheldCursor = true;
   if (offersProducerCursor(projected, command)) withholdProducerCursor(projected, command);
-  // A read that selects by its bounded delivery may select other rows at a
-  // larger limit, so its cut page names no reissue the replacement rule would
-  // trust (Codex review rounds 48 and 49 of PR #1869). Asked only here, once
-  // this pass cut rows (round 50). An inherited budget continuation is retired
-  // all the same: its offsets count rows this cut no longer delivers
-  // (Greptile and CodeRabbit reviews).
-  if (readSelectsByBoundedDelivery(command, options)) {
+  // A page the host cannot vouch a reissue for names none the replacement
+  // rule would trust (Codex review rounds 48 to 52 of PR #1869). Asked only
+  // here, once this pass cut rows (round 50). An inherited budget continuation
+  // is retired all the same: its offsets count rows this cut no longer
+  // delivers (Greptile and CodeRabbit reviews).
+  if (!readReissueIsVouched(command, options)) {
     invalidateInheritedOutputContinuation(projected, "none", null);
     return undefined;
   }

@@ -2564,6 +2564,13 @@ describe("read output contracts", () => {
     const earlier = attachContextIntentReceipt("next", { for: "execute", outputBudget: 4000 }, intentResult);
     const again = attachReadOutputContracts("next", { outputLimit: 1, outputBudget: "unbounded" }, earlier) as Record<string, unknown>;
     expect(again.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
+    // Not even through the options object that carried the earlier pass, reused without `for` (CodeRabbit).
+    const reused: Record<string, unknown> = { for: "execute", outputBudget: 4000 };
+    const before = attachContextIntentReceipt("next", reused, intentResult);
+    delete reused.for;
+    Object.assign(reused, { outputBudget: "unbounded", outputLimit: 1 });
+    const reread = attachReadOutputContracts("next", reused, before) as Record<string, unknown>;
+    expect(reread.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
     // An inherited budget continuation is retired on such a cut, naming no cursor and no reissue (Greptile and
     // CodeRabbit reviews).
     const edges = Array.from({ length: 60 }, (_, index) => ({ from: "pm-root", to: `pm-${String(index).padStart(3, "0")}`, note: "n".repeat(80) }));
@@ -2581,6 +2588,33 @@ describe("read output contracts", () => {
       restore_with: expect.stringContaining("no reissue is known to restore the rows it withheld"),
       recovery: { sdk: { outputBudget: 600 } },
     });
+  });
+
+  it("names no output-limit reissue for a first activity page, whose relative window a fresh clock would move (Codex review round 52 of PR #1869)", () => {
+    const page = {
+      activity: [{ ts: "2026-12-19T11:59:00.000Z" }, { ts: "2026-12-19T11:00:01.000Z" }],
+      row_contract: { command: "activity", row_keys: ["activity"] },
+    };
+    const first = applyReadOutputDimensions("activity", { outputLimit: 1, outputBudget: "unbounded" }, page) as Record<string, unknown>;
+    expect(first.activity).toEqual([{ ts: "2026-12-19T11:59:00.000Z" }]);
+    expect(first.applied_bound).toEqual({ kind: "output_limit", source: "explicit", value: 1 });
+    // A page read with `after` replays the clock its cursor pins, so its reissue returns the same window.
+    const pinned = applyReadOutputDimensions("activity", { after: encodeQueryCursor("activity-window", "0", 0, "activity:2026-12-19T12:00:00.000Z"), outputLimit: 1, outputBudget: "unbounded" }, page) as Record<string, unknown>;
+    expect(pinned.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
+  });
+
+  it("keeps aggregate's next_after exact where a budget shortens strings (Greptile review of PR #1869)", () => {
+    const key = JSON.stringify(Array.from({ length: 30 }, (_, index) => `tag-${String(index)}-${"x".repeat(6)}`));
+    const page = applyReadOutputDimensions("aggregate", { outputBudget: 400 }, {
+      groups: [{ group: { tags: key }, count: 3, note: "n".repeat(500) }],
+      count: 1,
+      returned_count: 1,
+      truncated: true,
+      next_after: key,
+    }) as Record<string, unknown>;
+    expect((page.groups as Array<{ note: string }>)[0]!.note.length).toBeLessThan(500);
+    // The group-key cursor is machine input for --after, so it is never shortened.
+    expect(page.next_after).toBe(key);
   });
 
   it("keeps the output limit's no-cursor decision where a budget only shortens strings (CodeRabbit review of PR #1869)", () => {

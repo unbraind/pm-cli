@@ -48,11 +48,12 @@ export function readCompactionMarker(text: string): number | undefined {
 
 /**
  * Whether an output key names a continuation token (`cursor`, `next_cursor`,
- * `output_cursor`, `source_cursor`, ...). A token is machine input for the
- * next call, so compaction never shortens it (GH-1710).
+ * `output_cursor`, `source_cursor`, ..., and `aggregate`'s group-key cursor
+ * `next_after`). A token is machine input for the next call, so compaction
+ * never shortens it (GH-1710; Greptile review of PR #1869).
  */
 export function isContinuationTokenKey(key: string): boolean {
-  return key === "cursor" || key.endsWith("_cursor");
+  return key === "cursor" || key.endsWith("_cursor") || key === "next_after";
 }
 
 /** Native read surfaces whose `item` and `items` hold tracker item documents. */

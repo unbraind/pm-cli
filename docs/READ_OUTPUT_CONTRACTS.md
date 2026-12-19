@@ -194,12 +194,16 @@ cursor, and two receipts can name a reissue:
   `--output-cursor`, as the refusal says. The restart reruns the producer
   page, so the restarted pages replace that page and every page served by its
   cursors, as step 2 describes; only a reissue that keeps the cursor replaces
-  its slice alone. `deps` and a context-intent read (`--for`) under a bounded
-  budget name no reissue: each selects its rows against a token budget
-  measured on the bounded delivery, so a larger limit may select other rows,
-  and such a cut page discloses the cut in `applied_bound` alone. An intent
-  read with `--output-budget unbounded` compacts nothing and names the
-  reissue.
+  its slice alone. No reissue is named where the read's selection depends on
+  what a reissue changes; such a cut page discloses the cut in
+  `applied_bound` alone:
+  - `deps`, and a context-intent read (`--for`) under a bounded budget, each of
+    which selects its rows against a token budget measured on the bounded
+    delivery (an intent read with `--output-budget unbounded` compacts
+    nothing and names the reissue);
+  - a first `activity` page, whose relative window (`--from 1h`) a reissue
+    would evaluate on a fresh clock (a page read with `--after` replays the
+    cursor's clock and names it).
 - `output_budget_truncation.recovery` names the budget's own next step: a
   cursor, or a retry. Apply every control a retry carries. Where it carries
   `outputLimit` with `outputBudget` (the combined retry, offered where the
@@ -303,7 +307,9 @@ rendering drops an empty `continuations` array. A cursor is rebased only on a pa
 only when `items` is the one collection the limit cut, and only through the
 own `id` of the last row it keeps, the row the rebased cursor names; the
 producer cursor's last row must also carry the `id` that cursor names. Every
-other cut page names the reissue: rows without their own `id` (a full `search`
+other cut page names the reissue, unless the read's selection depends on what
+a reissue changes (`deps`, a bounded intent read, a first `activity` page; see
+`applied_bound.recovery` above): rows without their own `id` (a full `search`
 hit, a `--fields` projection that leaves it out, `--fields item.id`), a cut to
 another collection beside `items`, a page from an extension, from a handler
 that replaced a native command or from an extension hook (a command-result
@@ -353,7 +359,7 @@ already carries a budget continuation retires that continuation, whose offsets
 count the rows the earlier pass delivered; the page continues with the cursor
 this cut rebased (`continuation_kind: "producer_cursor"`) or with the reissue,
 and a further cut rewrites that guidance again. On a read that names no
-reissue (`deps`, a bounded intent read) the page continues with neither:
+reissue (its `applied_bound` carries no `recovery`) the page continues with neither:
 `continuation_kind` is `"none"` and the retry only repeats the read. A reissue or retry restores
 withheld rows only when it reruns the producer read: applied to a page an
 earlier pass already shortened, it can deliver only the rows that page holds. Where the earlier receipt
