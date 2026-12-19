@@ -479,19 +479,27 @@ export async function assertLockEntryNotSymlink(
  * or else the resolved tracker path. A candidate is reported only when it
  * holds the created inode, so a peer's lock is never named as residue.
  */
+/**
+ * Find where the created file is now. A `proven` creation was made in the
+ * verified directory, so a candidate is inspected only when its directory is
+ * that one; an unproven creation may have landed anywhere the path led.
+ */
 async function locateCreationResidue(
   lockPath: string,
   directory: ConfinedLockDirectory,
   created: LockEntryIdentity,
+  proven: boolean,
 ): Promise<string | undefined> {
   const name = path.basename(lockPath);
   const candidates: Array<() => Promise<string>> = [
-    async () => path.join(await fs.readlink(directory.root), name),
-    async () => path.join(await fs.realpath(path.dirname(lockPath)), name),
+    async () => await fs.readlink(directory.root),
+    async () => await fs.realpath(path.dirname(lockPath)),
   ];
   for (const candidate of directory.bound ? candidates : candidates.slice(1)) {
     try {
-      const entry = await candidate();
+      const parent = await candidate();
+      if (proven && !sameIdentity(directory.identity, await fs.stat(parent, { bigint: true }))) continue;
+      const entry = path.join(parent, name);
       if (sameIdentity(created, await fs.lstat(entry, { bigint: true }))) return entry;
     } catch {
       // This candidate cannot show the residue; try the next one.
@@ -510,9 +518,9 @@ export interface ConfinedLockCreation {
 
 /** Refuse a creation, naming the file it left behind (GH-1652). */
 export async function refuseConfinedLockCreation(
-  params: ConfinedLockCreation & { created: LockEntryIdentity },
+  params: ConfinedLockCreation & { created: LockEntryIdentity; proven: boolean },
 ): Promise<PmCliError> {
-  const residuePath = await locateCreationResidue(params.lockPath, params.directory, params.created);
+  const residuePath = await locateCreationResidue(params.lockPath, params.directory, params.created, params.proven);
   return buildLockPathUnsafeError({
     pmRoot: params.pmRoot,
     lockPath: params.lockPath,
@@ -543,6 +551,7 @@ export async function verifyConfinedLockCreation(
   };
   let confined: boolean;
   try {
+    await params.directory.assertStepConfined();
     const entry = await fs.lstat(params.directory.entryPath(path.basename(params.lockPath)), { bigint: true });
     // The link count is read from the same snapshot as the identity. A
     // filesystem that reports no link count (0) cannot show a second name.
@@ -552,7 +561,7 @@ export async function verifyConfinedLockCreation(
     confined = false;
   }
   if (confined) return created;
-  throw await refuseConfinedLockCreation({ ...params, created });
+  throw await refuseConfinedLockCreation({ ...params, created, proven: false });
 }
 
 /**
@@ -569,5 +578,5 @@ export async function confirmConfinedLockCreation(
   } catch {
     // Refused below with the residue it leaves.
   }
-  throw await refuseConfinedLockCreation(params);
+  throw await refuseConfinedLockCreation({ ...params, proven: true });
 }

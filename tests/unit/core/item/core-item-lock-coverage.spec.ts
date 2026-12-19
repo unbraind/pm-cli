@@ -1830,14 +1830,14 @@ describe("core/lock/lock additional branch coverage", () => {
       await fs.mkdir(gatePath);
       const orphanedAt = new Date(Date.now() - 20_000);
       await fs.utimes(gatePath, orphanedAt, orphanedAt);
-      const realRm = fs.rm;
+      const realRmdir = fs.rmdir;
       const rmSpy = vi
-        .spyOn(fs, "rm")
+        .spyOn(fs, "rmdir")
         .mockImplementation(async (targetPath, options) => {
           if (targetsLockPath(targetPath, gatePath)) {
             throw Object.assign(new Error("remove denied"), { code: "EPERM" });
           }
-          await realRm(targetPath, options);
+          await realRmdir(targetPath, options);
         });
 
       try {

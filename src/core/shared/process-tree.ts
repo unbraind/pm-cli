@@ -387,9 +387,13 @@ export async function killProcessTree(
   if (options.group !== undefined) {
     // An ended group has no members left to stop, and its reaped leader is
     // not signalled either; a live leader keeps the group, so this signals.
-    // Should the group refuse the signal while its leader lives, the leader
-    // is still stopped through its own handle.
-    if (!options.group.signal("SIGKILL") && root.alive()) root.kill();
+    // Should the group refuse the signal while its leader lives, the
+    // leader's verified descendants and then the leader itself are stopped
+    // individually; a live leader's pid cannot have been reused.
+    if (!options.group.signal("SIGKILL") && root.alive()) {
+      await killPosixDescendants(pid, root);
+      root.kill();
+    }
     return;
   }
   try {

@@ -941,7 +941,8 @@ describe("unbound lock directories re-walk before each pathname step (pm-jd2zim)
       const created = guardRefusingAfter(2);
       const release = await lockInternals.acquireStaleCleanupGate(lockPath, "probe", created.guard);
       expect(release).toBeTypeOf("function");
-      await release?.();
+      // The refusal propagates, so the fenced operation cannot report success.
+      await expect(release?.()).rejects.toThrow("replaced");
       expect(created.calls()).toBe(3);
       await expect(fs.readdir(gatePath)).resolves.toEqual(["owner.json"]);
 
@@ -1257,5 +1258,95 @@ describe("lock confinement after publication and at its edges", () => {
     expect(formatPmCliErrorForDisplay(fitting.message, fitting.context)).toContain("123456789");
     const oversized = build(`/${"p".repeat(LOCK_RESIDUE_PATH_MAX_BYTES)}`);
     expect(lockResidue(oversized)).toEqual({ dev: "7", ino: "123456789" });
+  });
+});
+
+describe("lock creation ordering and sequential gate removal", () => {
+  it.skipIf(!symlinkSupported)("walks before reading the created entry, so a directory restored after that read cannot pass", async () => {
+    await withTempDir("pm-lock-order-", async (tempDir) => {
+      const { pmRoot, outside } = await makeTracker(tempDir);
+      const locksDir = path.join(pmRoot, "locks");
+      await fs.mkdir(locksDir);
+      withoutDescriptorBinding();
+      swapBeforeExclusiveOpen("probe.lock", async () => {
+        await fs.rename(locksDir, path.join(pmRoot, "locks.orig"));
+        await fs.symlink(outside, locksDir, "dir");
+      });
+      // Should the entry be read through the replacement, the original returns right after.
+      const realLstat = fs.lstat.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+      let restored = false;
+      vi.spyOn(fs, "lstat").mockImplementation((async (...args: unknown[]) => {
+        const stats = await realLstat(...args);
+        if (!restored && String(args[0]) === path.join(locksDir, "probe.lock")) {
+          restored = true;
+          await fs.unlink(locksDir);
+          await fs.rename(path.join(pmRoot, "locks.orig"), locksDir);
+        }
+        return stats;
+      }) as unknown as typeof fs.lstat);
+
+      const error = await captureRefusal(() => acquireLock(pmRoot, "probe", 30, "repro"));
+
+      expect(error.context).toMatchObject({ reason: "lock_directory_replaced" });
+      expect(restored).toBe(false);
+    });
+  });
+
+  it.skipIf(!symlinkSupported)("refuses the lease when releasing the gate finds the directory replaced after publication", async () => {
+    await withTempDir("pm-lock-order-", async (tempDir) => {
+      const { pmRoot, outside } = await makeTracker(tempDir);
+      const locksDir = path.join(pmRoot, "locks");
+      await fs.mkdir(locksDir);
+      withoutDescriptorBinding();
+      const realReadFile = fs.readFile.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+      let swapped = false;
+      vi.spyOn(fs, "readFile").mockImplementation((async (...args: unknown[]) => {
+        const content = await realReadFile(...args);
+        if (!swapped && String(args[0]).endsWith(path.join("probe.lock.stale-cleanup", "owner.json"))) {
+          swapped = true;
+          await fs.rename(locksDir, path.join(pmRoot, "locks.orig"));
+          await fs.symlink(outside, locksDir, "dir");
+        }
+        return content;
+      }) as unknown as typeof fs.readFile);
+
+      const error = await captureRefusal(() => acquireLock(pmRoot, "probe", 30, "repro"));
+
+      expect(swapped).toBe(true);
+      expect(error.context).toMatchObject({ reason: "lock_directory_replaced" });
+      const published = path.join(pmRoot, "locks.orig", "probe.lock");
+      const residue = await fs.lstat(published, { bigint: true });
+      // The replacement is not the verified directory, so no path is inspected there.
+      expect(lockResidue(error)).toEqual({ dev: residue.dev.toString(), ino: residue.ino.toString() });
+      expect(JSON.parse(await fs.readFile(published, "utf8"))).toMatchObject({ owner: "repro" });
+      expect(await fs.readdir(outside)).toEqual([]);
+    });
+  });
+
+  it("removes a gate tree one awaited step at a time and reports failures", async () => {
+    await withTempDir("pm-lock-order-", async (tempDir) => {
+      const gate = path.join(tempDir, "probe.lock.stale-cleanup");
+      await fs.mkdir(path.join(gate, "nested"), { recursive: true });
+      await fs.writeFile(path.join(gate, "owner.json"), "{}");
+      await fs.writeFile(path.join(gate, "nested", "extra"), "x");
+      await expect(lockInternals.removeStaleCleanupGateDirectory(gate)).resolves.toBe(true);
+      await expect(fs.readdir(tempDir)).resolves.toEqual([]);
+      // Already gone: nothing to remove.
+      await expect(lockInternals.removeStaleCleanupGateDirectory(gate)).resolves.toBe(true);
+
+      const fail = (code: string) => Object.assign(new Error(code), { code });
+      await fs.mkdir(gate);
+      await fs.writeFile(path.join(gate, "owner.json"), "{}");
+      vi.spyOn(fs, "lstat").mockRejectedValueOnce(fail("EIO"));
+      await expect(lockInternals.removeStaleCleanupGateDirectory(gate)).resolves.toBe(false);
+      vi.spyOn(fs, "unlink").mockRejectedValueOnce(fail("EPERM"));
+      await expect(lockInternals.removeStaleCleanupGateDirectory(gate)).resolves.toBe(false);
+      // A child or the directory removed concurrently counts as removed.
+      vi.spyOn(fs, "unlink").mockRejectedValueOnce(fail("ENOENT"));
+      vi.spyOn(fs, "rmdir").mockRejectedValueOnce(fail("ENOENT"));
+      await expect(lockInternals.removeStaleCleanupGateDirectory(gate)).resolves.toBe(true);
+      vi.restoreAllMocks();
+      await fs.rm(gate, { recursive: true, force: true });
+    });
   });
 });

@@ -270,6 +270,12 @@ async function openAcquisitionDirectory(
  * The gate and the lock are created through the bound directory. Failed
  * initialization closes and removes only the file this call created.
  */
+type CreatedLockIdentity = Awaited<ReturnType<typeof verifyConfinedLockCreation>>;
+
+function isLockPathUnsafeError(error: unknown): boolean {
+  return error instanceof PmCliError && error.code === LOCK_PATH_UNSAFE_CODE;
+}
+
 async function createLockFile(
   directory: ConfinedLockDirectory,
   pmRoot: string,
@@ -291,46 +297,74 @@ async function createLockFile(
       code: "EEXIST",
     });
   }
+  const creation = { pmRoot, lockPath, id, directory };
+  let published: { createdAt: string; created: CreatedLockIdentity } | undefined;
+  let failure: unknown;
+  try {
+    published = await publishLockFile(creation, entryPath, owner, ttlSeconds, token);
+  } catch (error: unknown) {
+    failure = error;
+  }
+  try {
+    await releaseCleanupGate();
+  } catch (releaseError: unknown) {
+    // A creation that already refused keeps its own refusal, which names its
+    // residue. Otherwise a replacement seen while releasing the gate refuses
+    // the lease too.
+    if (isLockPathUnsafeError(failure)) throw failure;
+    if (published !== undefined && isLockPathUnsafeError(releaseError)) {
+      throw await refuseConfinedLockCreation({ ...creation, created: published.created, proven: true });
+    }
+    throw releaseError;
+  }
+  if (published === undefined) throw failure;
+  await emitLockWriteHook(lockPath, "lock:create");
+  return published.createdAt;
+}
+
+/** Create, prove, write and confirm the lock entry while the cleanup gate is held. */
+async function publishLockFile(
+  creation: { pmRoot: string; lockPath: string; id: string; directory: ConfinedLockDirectory },
+  entryPath: string,
+  owner: string,
+  ttlSeconds: number,
+  token: string,
+): Promise<{ createdAt: string; created: CreatedLockIdentity }> {
+  const { directory, lockPath, id } = creation;
+  await directory.assertStepConfined();
+  const handle = await fs.open(entryPath, "wx");
+  let created: CreatedLockIdentity;
+  try {
+    created = await verifyConfinedLockCreation({ ...creation, handle });
+  } catch (error) {
+    // The created lock is not the confined entry; lockPath may name a
+    // peer's lock, so it is never unlinked on this path.
+    await handle.close();
+    throw error;
+  }
   let createdAt: string;
   try {
-    await directory.assertStepConfined();
-    const handle = await fs.open(entryPath, "wx");
-    const creation = { pmRoot, lockPath, id, directory };
-    let created: Awaited<ReturnType<typeof verifyConfinedLockCreation>>;
     try {
-      created = await verifyConfinedLockCreation({ ...creation, handle });
-    } catch (error) {
-      // The created lock is not the confined entry; lockPath may name a
-      // peer's lock, so it is never unlinked on this path.
+      const payload = await buildLockPayload(id, owner, ttlSeconds, token);
+      createdAt = payload.created_at;
+      await handle.writeFile(`${JSON.stringify(payload, null, 2)}\n`, "utf8");
+    } finally {
       await handle.close();
-      throw error;
     }
+  } catch (error) {
+    // A directory replaced while the payload was written leaves its entry
+    // in place, named as residue: the tracker path may now name a peer's lock.
     try {
-      try {
-        const payload = await buildLockPayload(id, owner, ttlSeconds, token);
-        createdAt = payload.created_at;
-        await handle.writeFile(`${JSON.stringify(payload, null, 2)}\n`, "utf8");
-      } finally {
-        await handle.close();
-      }
-    } catch (error) {
-      // A directory replaced while the payload was written leaves its entry
-      // in place, named as residue: the tracker path may now name a peer's lock.
-      try {
-        await directory.assertStepConfined();
-      } catch {
-        throw await refuseConfinedLockCreation({ ...creation, created });
-      }
-      await unlinkLockWithHook(entryPath, "lock:release", lockPath);
-      throw error;
+      await directory.assertStepConfined();
+    } catch {
+      throw await refuseConfinedLockCreation({ ...creation, created, proven: true });
     }
-    // Never return a lease for a lock in a directory that was moved away.
-    await confirmConfinedLockCreation({ ...creation, created });
-  } finally {
-    await releaseCleanupGate();
+    await unlinkLockWithHook(entryPath, "lock:release", lockPath);
+    throw error;
   }
-  await emitLockWriteHook(lockPath, "lock:create");
-  return createdAt;
+  // Never return a lease for a lock in a directory that was moved away.
+  await confirmConfinedLockCreation({ ...creation, created });
+  return { createdAt, created };
 }
 
 async function unlinkLockWithHook(
@@ -884,7 +918,7 @@ async function removeStaleCleanupGateDirectory(
   gatePath: string,
 ): Promise<boolean> {
   try {
-    await fs.rm(gatePath, { recursive: true, force: true });
+    await removeTreeSequentially(gatePath);
     return true;
   } catch {
     return false;
@@ -892,30 +926,62 @@ async function removeStaleCleanupGateDirectory(
 }
 
 /**
+ * Remove `target` and, for a directory, everything below it, one awaited
+ * operation at a time. Unlike a recursive `fs.rm`, a failure leaves no child
+ * operation pending, so none can resolve a descriptor path after the lock
+ * directory's binding is released and its descriptor number reused.
+ */
+async function removeTreeSequentially(target: string): Promise<void> {
+  let stats: Awaited<ReturnType<typeof fs.lstat>>;
+  try {
+    stats = await fs.lstat(target);
+  } catch (error: unknown) {
+    if (isFileMissingError(error)) return;
+    throw error;
+  }
+  if (!stats.isDirectory()) {
+    await unlinkIfPresent(target);
+    return;
+  }
+  for (const name of await fs.readdir(target)) await removeTreeSequentially(path.join(target, name));
+  try {
+    await fs.rmdir(target);
+  } catch (error: unknown) {
+    if (!isFileMissingError(error)) throw error;
+  }
+}
+
+async function unlinkIfPresent(target: string): Promise<void> {
+  try {
+    await fs.unlink(target);
+  } catch (error: unknown) {
+    if (!isFileMissingError(error)) throw error;
+  }
+}
+
+/**
  * Remove this owner's gate. A guard that finds the lock directory replaced
- * leaves the gate in place instead of reading or removing through the
- * replacement; dead-owner recovery retires an abandoned gate later.
+ * leaves the gate in place, never reading or removing through the
+ * replacement, and its refusal propagates: the operation the gate fenced
+ * must not report success over a replaced directory. Dead-owner recovery
+ * retires an abandoned gate later.
  */
 async function releaseStaleCleanupGate(
   gatePath: string,
   token: string,
   guard: LockStepGuard,
 ): Promise<void> {
-  try {
+  await guard?.();
+  let owner = await readStaleCleanupGateOwner(gatePath);
+  for (let attempt = 0; owner === undefined && attempt < 3; attempt += 1) {
+    await sleepWithJitter(LOCK_WAIT_INITIAL_DELAY_MS);
     await guard?.();
-    let owner = await readStaleCleanupGateOwner(gatePath);
-    for (let attempt = 0; owner === undefined && attempt < 3; attempt += 1) {
-      await sleepWithJitter(LOCK_WAIT_INITIAL_DELAY_MS);
-      await guard?.();
-      owner = await readStaleCleanupGateOwner(gatePath);
-    }
-    if (!owner || owner.token !== token) {
-      return;
-    }
-    await guard?.();
-  } catch {
+    owner = await readStaleCleanupGateOwner(gatePath);
+  }
+  if (!owner || owner.token !== token) {
     return;
   }
+  await guard?.();
   await removeStaleCleanupGateDirectory(gatePath);
 }
 
@@ -1225,6 +1291,7 @@ export const _testOnly = {
   readProcessStartIdentity,
   acquireStaleCleanupGate,
   removeConfirmedStaleLock,
+  removeStaleCleanupGateDirectory,
 };
 
 /** A held tracker lock whose commits can be fenced against a lost lease. */

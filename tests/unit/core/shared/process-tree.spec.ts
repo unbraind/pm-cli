@@ -755,7 +755,16 @@ describe("watchProcessGroup", () => {
       const refusing = vi.fn(() => {
         throw Object.assign(new Error("not permitted"), { code: "EPERM" });
       });
+      // The refused group's live leader keeps its descendants findable: each
+      // verified descendant is stopped individually, then the leader.
+      answer("4242 1\n4300 4242\n");
+      readFileSyncMock.mockImplementation((file: string) => {
+        if (file === "/proc/4300/stat") return "4300 (worker) S 4242 4242 4242 0";
+        return defaultProcRead(file);
+      });
+      const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
       await killProcessTree(4242, caller, { group: watchProcessGroup(4242, { leaderAlive: () => true, signalGroup: refusing }) });
+      expect(kill.mock.calls).toEqual([[4300, "SIGKILL"]]);
       expect(caller.kill).toHaveBeenCalledTimes(1);
       const gone = root();
       gone.alive.mockReturnValue(false);
