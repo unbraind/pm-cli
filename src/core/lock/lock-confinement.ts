@@ -53,7 +53,7 @@ function describeLockPathRecovery(
   if (reason === "lock_directory_replaced") {
     const restore = `Restore ${relativeComponent} as a real directory inside the tracker, then retry the same operation.`;
     if (!residue) return restore;
-    return `${restore} The lock file this acquisition created before it refused stays where it was created, because pm never deletes it: context.residue_dev and context.residue_ino identify it, and context.residue_path, when present, names where it was found. Remove it there, after checking that its device and inode match, if it is not wanted.`;
+    return `${restore} The lock file this acquisition created before it refused stays where it was created, because pm never deletes it: details.lock_residue gives its device and inode and, when found, the path that holds it. Remove it there, after checking that its device and inode match, if it is not wanted.`;
   }
   return "Replace the symlinked or replaced lock directory with a real directory inside the tracker (for example: remove the link, then let pm recreate locks/), then retry the same operation.";
 }
@@ -93,15 +93,21 @@ export function buildLockPathUnsafeError(params: {
       item_id: params.id,
       reason: params.reason,
       lock_component: relativeComponent,
+      required: describeLockPathRecovery(params.reason, relativeComponent, residue !== undefined),
+      // Structured diagnostics render whole in --json, text and MCP output
+      // and are never sent to telemetry, so the absolute path stays local.
       ...(residue === undefined
         ? {}
         : {
-            ...(residue.path === undefined ? {} : { residue_path: residue.path }),
-            // Decimal strings: 64-bit identities exceed JSON number precision.
-            residue_dev: residue.dev.toString(),
-            residue_ino: residue.ino.toString(),
+            details: {
+              lock_residue: {
+                // Decimal strings: 64-bit identities exceed JSON number precision.
+                dev: residue.dev.toString(),
+                ino: residue.ino.toString(),
+                ...(residue.path === undefined ? {} : { path: residue.path }),
+              },
+            },
           }),
-      required: describeLockPathRecovery(params.reason, relativeComponent, residue !== undefined),
     },
   );
 }
@@ -219,8 +225,20 @@ export interface ConfinedLockDirectory {
   entryPath(name: string): string;
   /** Re-walk the tracker path; refuse with lock_directory_replaced unless it still names this directory. */
   assertStillConfined(): Promise<void>;
+  /**
+   * Run right before a pathname step: re-walks an unbound directory like
+   * `assertStillConfined`, and does nothing for a bound one, whose entry
+   * paths cannot be redirected.
+   */
+  assertStepConfined(): Promise<void>;
   /** Restate a native error message with the tracker path in place of the descriptor path. */
   describe(message: string): string;
+  /**
+   * Restate a native error that names the descriptor path (message, `path`
+   * and `dest`) with the tracker path, keeping its code; other values are
+   * returned unchanged.
+   */
+  restate(error: unknown): unknown;
   /** Release the held descriptor, if any. */
   close(): Promise<void>;
 }
@@ -238,28 +256,42 @@ function buildConfinedLockDirectory(params: {
   // The descriptor path (only slashes, letters and digits) is a prefix of
   // longer descriptor numbers, so it is replaced only where its number ends.
   const descriptorPath = handle === null ? null : new RegExp(`${root}(?![0-9])`, "gu");
+  const describe = (message: string): string =>
+    descriptorPath === null ? message : message.replace(descriptorPath, () => params.directoryPath);
+  const assertStillConfined = async (): Promise<void> => {
+    let current: LockEntryIdentity | null;
+    try {
+      current = await inspectConfinedLockDirectory(params.pmRoot, params.lockPath, params.id, false);
+    } catch {
+      current = null;
+    }
+    if (current !== null && sameIdentity(params.identity, current)) return;
+    throw buildLockPathUnsafeError({
+      pmRoot: params.pmRoot,
+      lockPath: params.lockPath,
+      id: params.id,
+      reason: "lock_directory_replaced",
+    });
+  };
   return {
     path: params.directoryPath,
     identity: params.identity,
     bound: handle !== null,
     root,
     entryPath: (name) => path.join(root, name),
-    assertStillConfined: async () => {
-      let current: LockEntryIdentity | null;
-      try {
-        current = await inspectConfinedLockDirectory(params.pmRoot, params.lockPath, params.id, false);
-      } catch {
-        current = null;
-      }
-      if (current !== null && sameIdentity(params.identity, current)) return;
-      throw buildLockPathUnsafeError({
-        pmRoot: params.pmRoot,
-        lockPath: params.lockPath,
-        id: params.id,
-        reason: "lock_directory_replaced",
-      });
+    assertStillConfined,
+    assertStepConfined: async () => {
+      if (descriptorPath === null) await assertStillConfined();
     },
-    describe: (message) => (descriptorPath === null ? message : message.replace(descriptorPath, params.directoryPath)),
+    describe,
+    restate: (error) => {
+      if (descriptorPath === null || !(error instanceof Error) || error instanceof PmCliError) return error;
+      const native = error as Error & { path?: unknown; dest?: unknown };
+      native.message = describe(native.message);
+      if (typeof native.path === "string") native.path = describe(native.path);
+      if (typeof native.dest === "string") native.dest = describe(native.dest);
+      return native;
+    },
     close: async () => {
       const held = handle;
       handle = null;
@@ -457,8 +489,9 @@ export async function verifyConfinedLockCreation(params: {
   try {
     await params.directory.assertStillConfined();
     const entry = await fs.lstat(params.directory.entryPath(path.basename(params.lockPath)), { bigint: true });
-    // A filesystem that reports no link count (0) cannot show a second name.
-    confined = !entry.isSymbolicLink() && sameIdentity(created, entry) && createdStats.nlink <= 1n;
+    // The link count is read from the same snapshot as the identity. A
+    // filesystem that reports no link count (0) cannot show a second name.
+    confined = !entry.isSymbolicLink() && sameIdentity(created, entry) && entry.nlink <= 1n;
   } catch {
     confined = false;
   }

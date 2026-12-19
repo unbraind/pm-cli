@@ -280,7 +280,7 @@ async function createLockFile(
   const entryPath = directory.entryPath(path.basename(lockPath));
   // Publication of an empty file precedes its owner JSON. Fence both steps
   // against stale cleanup so no peer can reclaim a live initializing owner.
-  const releaseCleanupGate = await acquireStaleCleanupGate(entryPath, id);
+  const releaseCleanupGate = await acquireStaleCleanupGate(entryPath, id, directory.assertStepConfined);
   if (releaseCleanupGate === null) {
     // A removed parent is absence, not another owner's initializing lock.
     // Preserve its native error instead of spending the contention budget.
@@ -291,6 +291,7 @@ async function createLockFile(
   }
   let createdAt: string;
   try {
+    await directory.assertStepConfined();
     const handle = await fs.open(entryPath, "wx");
     try {
       await verifyConfinedLockCreation({
@@ -315,6 +316,9 @@ async function createLockFile(
         await handle.close();
       }
     } catch (error) {
+      // A directory replaced while the payload was written leaves its entry
+      // in place: the tracker path may now name a peer's lock.
+      await directory.assertStepConfined();
       await unlinkLockWithHook(entryPath, "lock:release", lockPath);
       throw error;
     }
@@ -440,6 +444,14 @@ const LOCK_CONFLICT_RETRY_HINT_MS = 250;
 const LOCK_PROGRESS_MAX_WAIT_MS = 120_000;
 const MAX_STALE_LOCK_REMOVALS = 3;
 const STALE_CLEANUP_GATE_SUFFIX = ".stale-cleanup";
+
+/**
+ * Runs right before each pathname step on a cleanup gate or recovery audit,
+ * refusing with lock_path_unsafe when an unbound lock directory was replaced
+ * (pm-jd2zim). Absent where the paths cannot be redirected: a bound
+ * directory, or a lease release and commit fence, which act by tracker path.
+ */
+type LockStepGuard = (() => Promise<void>) | undefined;
 const STALE_CLEANUP_GATE_OWNER_FILE = "owner.json";
 const STALE_CLEANUP_GATE_STALE_MS = 10_000;
 const LOCK_RELEASE_GATE_WAIT_MS =
@@ -875,16 +887,29 @@ async function removeStaleCleanupGateDirectory(
   }
 }
 
+/**
+ * Remove this owner's gate. A guard that finds the lock directory replaced
+ * leaves the gate in place instead of reading or removing through the
+ * replacement; dead-owner recovery retires an abandoned gate later.
+ */
 async function releaseStaleCleanupGate(
   gatePath: string,
   token: string,
+  guard: LockStepGuard,
 ): Promise<void> {
-  let owner = await readStaleCleanupGateOwner(gatePath);
-  for (let attempt = 0; owner === undefined && attempt < 3; attempt += 1) {
-    await sleepWithJitter(LOCK_WAIT_INITIAL_DELAY_MS);
-    owner = await readStaleCleanupGateOwner(gatePath);
-  }
-  if (!owner || owner.token !== token) {
+  try {
+    await guard?.();
+    let owner = await readStaleCleanupGateOwner(gatePath);
+    for (let attempt = 0; owner === undefined && attempt < 3; attempt += 1) {
+      await sleepWithJitter(LOCK_WAIT_INITIAL_DELAY_MS);
+      await guard?.();
+      owner = await readStaleCleanupGateOwner(gatePath);
+    }
+    if (!owner || owner.token !== token) {
+      return;
+    }
+    await guard?.();
+  } catch {
     return;
   }
   await removeStaleCleanupGateDirectory(gatePath);
@@ -892,7 +917,9 @@ async function releaseStaleCleanupGate(
 
 async function tryCreateStaleCleanupGate(
   gatePath: string,
+  guard: LockStepGuard,
 ): Promise<StaleCleanupGateOwner | null> {
+  await guard?.();
   try {
     await fs.mkdir(gatePath);
   } catch (error: unknown) {
@@ -906,6 +933,9 @@ async function tryCreateStaleCleanupGate(
     host_identity: (await captureLockOwnerIdentity()).host_identity,
     token: randomUUID(),
   };
+  // A directory replaced after the mkdir leaves the empty gate where it was
+  // made, and the refusal propagates before anything is written through it.
+  await guard?.();
   try {
     await fs.writeFile(
       path.join(gatePath, STALE_CLEANUP_GATE_OWNER_FILE),
@@ -927,15 +957,23 @@ async function tryCreateStaleCleanupGate(
 async function retireCleanupGateGeneration(
   gatePath: string,
   token: string,
+  guard: LockStepGuard,
 ): Promise<boolean> {
   const recoveries = path.join(path.dirname(gatePath), "recoveries");
   const generation = createHash("sha256").update(token).digest("hex");
+  await guard?.();
   try {
     await fs.mkdir(recoveries, { recursive: true });
-    // The observed owner may have released its gate before recovery. Re-read
-    // after checking eligibility; only that same generation may be retired.
-    if ((await readStaleCleanupGateOwner(gatePath))?.token !== token)
-      return false;
+  } catch {
+    return false;
+  }
+  await guard?.();
+  // The observed owner may have released its gate before recovery. Re-read
+  // after checking eligibility; only that same generation may be retired.
+  if ((await readStaleCleanupGateOwner(gatePath))?.token !== token)
+    return false;
+  await guard?.();
+  try {
     await fs.rename(gatePath, path.join(recoveries, `gate-${generation}`));
     return true;
   } catch {
@@ -946,19 +984,22 @@ async function retireCleanupGateGeneration(
 
 async function removeExpiredStaleCleanupGate(
   gatePath: string,
+  guard: LockStepGuard,
 ): Promise<boolean> {
   let gateAgeMs: number;
+  await guard?.();
   try {
     const stats = await fs.stat(gatePath);
     gateAgeMs = Date.now() - stats.mtimeMs;
   } catch (error: unknown) {
     return isFileMissingError(error);
   }
+  await guard?.();
   const owner = await readStaleCleanupGateOwner(gatePath);
   if (owner === undefined) return false;
   if (owner !== null) {
     if ((await inspectLockOwner(owner)) === "dead") {
-      return retireCleanupGateGeneration(gatePath, owner.token);
+      return retireCleanupGateGeneration(gatePath, owner.token, guard);
     }
     // A recorded host coordinate must be verified. Local PID probes cannot
     // establish abandonment on a foreign host or when that evidence is denied.
@@ -977,38 +1018,51 @@ async function removeExpiredStaleCleanupGate(
   ) {
     return false;
   }
-  return owner !== null
-    ? retireCleanupGateGeneration(gatePath, owner.token)
-    : removeStaleCleanupGateDirectory(gatePath);
+  if (owner !== null) return retireCleanupGateGeneration(gatePath, owner.token, guard);
+  await guard?.();
+  return removeStaleCleanupGateDirectory(gatePath);
 }
 
-/** Fence lock publication, release and garbage collection under one cleanup owner. */
+/**
+ * Fence lock publication, release and garbage collection under one cleanup
+ * owner. `guard` runs before each pathname step of the gate (see
+ * {@link LockStepGuard}); a refusal it raises while acquiring propagates,
+ * and while releasing leaves the gate in place.
+ */
 export async function acquireStaleCleanupGate(
   lockPath: string,
   _id: string,
+  guard?: () => Promise<void>,
 ): Promise<(() => Promise<void>) | null> {
   const gatePath = `${lockPath}${STALE_CLEANUP_GATE_SUFFIX}`;
-  const owner = await tryCreateStaleCleanupGate(gatePath);
+  const owner = await tryCreateStaleCleanupGate(gatePath, guard);
   if (owner !== null) {
-    return async () => releaseStaleCleanupGate(gatePath, owner.token);
+    return async () => releaseStaleCleanupGate(gatePath, owner.token, guard);
   }
-  if (!(await removeExpiredStaleCleanupGate(gatePath))) {
+  if (!(await removeExpiredStaleCleanupGate(gatePath, guard))) {
     return null;
   }
-  const recoveredOwner = await tryCreateStaleCleanupGate(gatePath);
+  const recoveredOwner = await tryCreateStaleCleanupGate(gatePath, guard);
   if (recoveredOwner === null) {
     return null;
   }
-  return async () => releaseStaleCleanupGate(gatePath, recoveredOwner.token);
+  return async () => releaseStaleCleanupGate(gatePath, recoveredOwner.token, guard);
 }
 
-/** Retain an immutable local audit of early-recovery intent before removing the observed owner. */
+/**
+ * Retain an immutable local audit of early-recovery intent before removing
+ * the observed owner. `guard` runs before the directory is made and before
+ * the audit is written.
+ */
 export async function recordDeadLockRecovery(
   lockPath: string,
   raw: string,
+  guard?: () => Promise<void>,
 ): Promise<void> {
   const directory = path.join(path.dirname(lockPath), "recoveries");
+  await guard?.();
   await fs.mkdir(directory, { recursive: true });
+  await guard?.();
   await fs.writeFile(
     path.join(directory, `${randomUUID()}.json`),
     `${JSON.stringify({
@@ -1045,6 +1099,7 @@ async function removeConfirmedStaleLock(params: {
   const releaseCleanupGate = await acquireStaleCleanupGate(
     entryPath,
     params.id,
+    directory.assertStepConfined,
   );
   if (releaseCleanupGate === null) {
     return {
@@ -1092,6 +1147,7 @@ async function removeConfirmedStaleLock(params: {
       await recordDeadLockRecovery(
         entryPath,
         JSON.stringify(currentLockInfo.info),
+        directory.assertStepConfined,
       );
     await directory.assertStillConfined();
     return {
@@ -1129,12 +1185,12 @@ async function assertLockCreateContention(
       `Failed to acquire lock for ${id}: ${directory === null ? toErrorMessage(cause) : directory.describe(toErrorMessage(cause))}`,
       EXIT_CODE.GENERIC_FAILURE,
     );
-  const entryPath = directory?.entryPath(path.basename(lockPath));
-  if (
-    directory === null ||
-    entryPath === undefined ||
-    !(await isLockCreateContention(error, entryPath))
-  ) {
+  if (directory === null) throw acquisitionFailure(error);
+  // An unbound directory replaced since the create is refused here, before
+  // anything inspects the replacement.
+  await directory.assertStepConfined();
+  const entryPath = directory.entryPath(path.basename(lockPath));
+  if (!(await isLockCreateContention(error, entryPath))) {
     throw acquisitionFailure(error);
   }
   try {
@@ -1323,8 +1379,10 @@ export async function acquireLockLease(
         id,
       );
       const entryPath = bound.entryPath(path.basename(lockPath));
+      await bound.assertStepConfined();
       let lockInfo = await readLockInfo(lockPath, true, entryPath);
       if (await isReclaimableLock(lockInfo.info, ttlSeconds)) {
+        // Native errors name the tracker path, not the descriptor path.
         const staleRemoval = await removeConfirmedStaleLock({
           directory: bound,
           lockPath,
@@ -1336,6 +1394,8 @@ export async function acquireLockLease(
           waitBudgetMs,
           startedAtMs,
           fallbackLockInfo: lockInfo,
+        }).catch((reclaimError: unknown) => {
+          throw bound.restate(reclaimError);
         });
         lockInfo = staleRemoval.lockInfo;
         if (staleRemoval.staleRemovalCounted) {

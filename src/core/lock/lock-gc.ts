@@ -233,11 +233,11 @@ async function removeObservedLock(
   ownerDead: boolean,
 ): Promise<boolean> {
   const entryPath = directory.entryPath(file);
-  if (!directory.bound) await directory.assertStillConfined();
-  const release = await acquireStaleCleanupGate(entryPath, "gc");
+  await directory.assertStepConfined();
+  const release = await acquireStaleCleanupGate(entryPath, "gc", directory.assertStepConfined);
   if (release === null) return false;
   try {
-    if (!directory.bound) await directory.assertStillConfined();
+    await directory.assertStepConfined();
     let current: string;
     try {
       current = await fs.readFile(entryPath, "utf8");
@@ -246,7 +246,7 @@ async function removeObservedLock(
       throw error;
     }
     if (current !== raw) return false;
-    if (ownerDead) await recordDeadLockRecovery(entryPath, raw);
+    if (ownerDead) await recordDeadLockRecovery(entryPath, raw, directory.assertStepConfined);
     await directory.assertStillConfined();
     try {
       await fs.unlink(entryPath);
@@ -320,6 +320,9 @@ async function withBoundLocksDirectory(
   }
   try {
     await visit(directory);
+  } catch (error: unknown) {
+    // Native errors name the tracker path, not the descriptor path.
+    throw directory.restate(error);
   } finally {
     await directory.close();
   }
@@ -352,7 +355,7 @@ export async function scanLockHealth(
 
   await withBoundLocksDirectory(pmRoot, "health", async (directory) => {
     for (const file of await listLockEntries(directory)) {
-      if (!directory.bound) await directory.assertStillConfined();
+      await directory.assertStepConfined();
       let raw: string;
       try {
         raw = await fs.readFile(directory.entryPath(file), "utf8");
@@ -454,7 +457,7 @@ async function sweepLockDirectory(
     }
 
     // --- read file, through the bound directory ---
-    if (!directory.bound) await directory.assertStillConfined();
+    await directory.assertStepConfined();
     let raw: string;
     try {
       raw = await fs.readFile(directory.entryPath(file), "utf8");

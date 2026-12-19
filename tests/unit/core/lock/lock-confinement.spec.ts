@@ -1,3 +1,4 @@
+import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,7 +12,7 @@ import {
   type ConfinedLockDirectory,
 } from "../../../../src/core/lock/lock-confinement.js";
 import { runLockGc, scanLockHealth } from "../../../../src/core/lock/lock-gc.js";
-import { acquireLock, acquireLockLease } from "../../../../src/core/lock/lock.js";
+import { _testOnly as lockInternals, acquireLock, acquireLockLease, recordDeadLockRecovery } from "../../../../src/core/lock/lock.js";
 import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
 import { getLockPath } from "../../../../src/core/store/paths.js";
@@ -22,6 +23,9 @@ afterEach(() => {
 });
 
 const symlinkSupported = process.platform !== "win32";
+// Descriptor-open cases force the Linux code path, which also needs the
+// runtime's O_DIRECTORY and O_NOFOLLOW (absent on Windows).
+const descriptorFlagsAvailable = lockDirectoryOpenFlags(fsConstants) !== null;
 
 async function makeTracker(tempDir: string): Promise<{ pmRoot: string; outside: string }> {
   const pmRoot = path.join(tempDir, "tracker");
@@ -39,6 +43,13 @@ async function captureRefusal(run: () => Promise<unknown>): Promise<PmCliError> 
     return error as PmCliError;
   }
   throw new Error("expected a lock_path_unsafe refusal");
+}
+
+/** The created-file residue a refusal reports in its structured diagnostics (GH-1652). */
+function lockResidue(error: PmCliError): { dev?: string; ino?: string; path?: string } {
+  const residue = error.context.details?.lock_residue;
+  expect(residue).toBeTypeOf("object");
+  return residue as { dev?: string; ino?: string; path?: string };
 }
 
 /** Run `swap` right before the exclusive create of `entry`, whatever path reaches it. */
@@ -153,7 +164,6 @@ describe.skipIf(!symlinkSupported)("tracker lock confinement (pm-gh1647)", () =>
           code: LOCK_PATH_UNSAFE_CODE,
           reason: "lock_directory_replaced",
           lock_component: "locks",
-          residue_path: path.join(await fs.realpath(displaced), "probe.lock"),
           required: expect.stringContaining("pm never deletes it") as unknown as string,
         });
         // The create resolved through the held descriptor: the swap target
@@ -161,7 +171,11 @@ describe.skipIf(!symlinkSupported)("tracker lock confinement (pm-gh1647)", () =>
         // directory by the identity it was created with.
         expect(await fs.readdir(outside)).toEqual([]);
         const residue = await fs.lstat(path.join(displaced, "probe.lock"), { bigint: true });
-        expect(error.context).toMatchObject({ residue_dev: residue.dev.toString(), residue_ino: residue.ino.toString() });
+        expect(lockResidue(error)).toEqual({
+          dev: residue.dev.toString(),
+          ino: residue.ino.toString(),
+          path: path.join(await fs.realpath(displaced), "probe.lock"),
+        });
       });
     },
   );
@@ -185,10 +199,8 @@ describe.skipIf(!symlinkSupported)("tracker lock confinement (pm-gh1647)", () =>
         code: LOCK_PATH_UNSAFE_CODE,
         reason: "lock_directory_replaced",
         lock_component: "locks",
-        residue_path: residuePath,
-        residue_dev: residue.dev.toString(),
-        residue_ino: residue.ino.toString(),
       });
+      expect(lockResidue(error)).toEqual({ dev: residue.dev.toString(), ino: residue.ino.toString(), path: residuePath });
       // pm never deletes the residue: Node has no conditional unlink.
       expect(await fs.readdir(outside)).toEqual(["probe.lock"]);
       const confinedEntries = await fs.readdir(path.join(pmRoot, "locks.orig"));
@@ -220,8 +232,8 @@ describe.skipIf(!symlinkSupported)("tracker lock confinement (pm-gh1647)", () =>
 
       expect(error.context).toMatchObject({ reason: "lock_directory_replaced" });
       // The confined entry is the peer's inode, so it is not reported as residue.
-      expect(error.context).not.toHaveProperty("residue_path");
-      expect(error.context).toHaveProperty("residue_ino");
+      expect(lockResidue(error)).not.toHaveProperty("path");
+      expect(lockResidue(error)).toHaveProperty("ino");
       expect(await fs.readFile(lockPath, "utf8")).toBe(peerLock);
       expect(await fs.readdir(outside)).toEqual(["probe.lock"]);
     });
@@ -497,10 +509,12 @@ describe("lock confinement primitives", () => {
         expect(error.context).toMatchObject({
           reason: "lock_directory_replaced",
           lock_component: "locks",
-          residue_path: path.join(await fs.realpath(path.join(pmRoot, "locks")), "x.lock"),
-          residue_dev: created.dev.toString(),
-          residue_ino: created.ino.toString(),
-          required: expect.stringContaining("context.residue_dev") as unknown as string,
+          required: expect.stringContaining("details.lock_residue") as unknown as string,
+        });
+        expect(lockResidue(error)).toEqual({
+          dev: created.dev.toString(),
+          ino: created.ino.toString(),
+          path: path.join(await fs.realpath(path.join(pmRoot, "locks")), "x.lock"),
         });
       } finally {
         await handle.close();
@@ -519,7 +533,8 @@ describe("lock confinement primitives", () => {
       try {
         await fs.link(lockPath, path.join(outside, "x.lock"));
         const error = await captureRefusal(() => verifyConfinedLockCreation({ pmRoot, lockPath, id: "x", handle, directory }));
-        expect(error.context).toMatchObject({ reason: "lock_directory_replaced", residue_path: path.join(await fs.realpath(path.join(pmRoot, "locks")), "x.lock") });
+        expect(error.context).toMatchObject({ reason: "lock_directory_replaced" });
+        expect(lockResidue(error).path).toBe(path.join(await fs.realpath(path.join(pmRoot, "locks")), "x.lock"));
         await fs.unlink(path.join(outside, "x.lock"));
         await expect(verifyConfinedLockCreation({ pmRoot, lockPath, id: "x", handle, directory })).resolves.toBeUndefined();
       } finally {
@@ -540,8 +555,8 @@ describe("lock confinement primitives", () => {
         await fs.unlink(lockPath);
         const error = await captureRefusal(() => verifyConfinedLockCreation({ pmRoot, lockPath, id: "x", handle, directory }));
         expect(error.context).toMatchObject({ reason: "lock_directory_replaced" });
-        expect(error.context).not.toHaveProperty("residue_path");
-        expect(error.context).toHaveProperty("residue_dev");
+        expect(lockResidue(error)).not.toHaveProperty("path");
+        expect(lockResidue(error)).toHaveProperty("dev");
       } finally {
         await handle.close();
         await directory.close();
@@ -643,7 +658,7 @@ describe("lock directory binding (pm-jd2zim)", () => {
     });
   });
 
-  it.skipIf(!symlinkSupported)("names a symlinked lock directory precisely when the descriptor open refuses to follow it", async () => {
+  it.skipIf(!symlinkSupported || !descriptorFlagsAvailable)("names a symlinked lock directory precisely when the descriptor open refuses to follow it", async () => {
     await withTempDir("pm-lock-bind-", async (tempDir) => {
       const { pmRoot, outside } = await makeTracker(tempDir);
       await fs.symlink(outside, path.join(pmRoot, "locks"), "dir");
@@ -652,7 +667,7 @@ describe("lock directory binding (pm-jd2zim)", () => {
     });
   });
 
-  it("refuses as replaced when the descriptor open saw a symlink the walk no longer finds", async () => {
+  it.skipIf(!descriptorFlagsAvailable)("refuses as replaced when the descriptor open saw a symlink the walk no longer finds", async () => {
     await withTempDir("pm-lock-bind-", async (tempDir) => {
       const { pmRoot } = await makeTracker(tempDir);
       await fs.mkdir(path.join(pmRoot, "locks"));
@@ -811,6 +826,253 @@ describe("lock entry inspection (pm-jd2zim)", () => {
       const error = await captureRefusal(() => acquireLock(pmRoot, "x", 30, "repro", false, true, 0));
       expect(error.exitCode).toBe(EXIT_CODE.GENERIC_FAILURE);
       expect(error.message).toContain("Failed to acquire lock for x: io failure");
+    });
+  });
+});
+
+/** A guard that passes its first `passes` calls and then refuses, counting every call. */
+function guardRefusingAfter(passes: number): { guard: () => Promise<void>; calls: () => number } {
+  let calls = 0;
+  return {
+    guard: async () => {
+      calls += 1;
+      if (calls > passes) throw new Error("replaced");
+    },
+    calls: () => calls,
+  };
+}
+
+const freshPeerLock = (owner: string): string =>
+  `${JSON.stringify({ id: "probe", owner, pid: 999_999_999, created_at: new Date().toISOString(), ttl_seconds: 3600, token: owner })}\n`;
+
+describe("unbound lock directories re-walk before each pathname step (pm-jd2zim)", () => {
+  it.skipIf(!symlinkSupported)("refuses before the exclusive create when the directory is replaced while the cleanup gate is taken", async () => {
+    await withTempDir("pm-lock-step-", async (tempDir) => {
+      const { pmRoot, outside } = await makeTracker(tempDir);
+      const locksDir = path.join(pmRoot, "locks");
+      await fs.mkdir(locksDir);
+      withoutDescriptorBinding();
+      const realWriteFile = fs.writeFile.bind(fs) as (...args: unknown[]) => Promise<void>;
+      vi.spyOn(fs, "writeFile").mockImplementation((async (...args: unknown[]) => {
+        await realWriteFile(...args);
+        if (String(args[0]).endsWith(path.join("probe.lock.stale-cleanup", "owner.json"))) {
+          await fs.rename(locksDir, path.join(pmRoot, "locks.orig"));
+          await fs.symlink(outside, locksDir, "dir");
+        }
+      }) as unknown as typeof fs.writeFile);
+
+      const error = await captureRefusal(() => acquireLock(pmRoot, "probe", 30, "repro"));
+
+      expect(error.context).toMatchObject({ code: LOCK_PATH_UNSAFE_CODE, reason: "lock_directory_replaced" });
+      // Nothing was created or removed through the replacement; the gate stays where it was made.
+      expect(await fs.readdir(outside)).toEqual([]);
+      expect(await fs.readdir(path.join(pmRoot, "locks.orig"))).toEqual(["probe.lock.stale-cleanup"]);
+    });
+  });
+
+  it.skipIf(!symlinkSupported)("leaves a failed initialization's entry in place when the directory was replaced while it wrote", async () => {
+    await withTempDir("pm-lock-step-", async (tempDir) => {
+      const { pmRoot, outside } = await makeTracker(tempDir);
+      const locksDir = path.join(pmRoot, "locks");
+      await fs.mkdir(locksDir);
+      const peerLock = freshPeerLock("peer");
+      await fs.writeFile(path.join(outside, "probe.lock"), peerLock);
+      withoutDescriptorBinding();
+      const realOpen = fs.open.bind(fs);
+      vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+        const handle = await realOpen(...args);
+        if (args[1] === "wx" && path.basename(String(args[0])) === "probe.lock") {
+          handle.writeFile = (async () => {
+            await fs.rename(locksDir, path.join(pmRoot, "locks.orig"));
+            await fs.symlink(outside, locksDir, "dir");
+            throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+          }) as typeof handle.writeFile;
+        }
+        return handle;
+      });
+
+      const error = await captureRefusal(() => acquireLock(pmRoot, "probe", 30, "repro"));
+
+      expect(error.context).toMatchObject({ reason: "lock_directory_replaced" });
+      // The tracker path now names the peer's lock: it is not unlinked.
+      expect(await fs.readFile(path.join(outside, "probe.lock"), "utf8")).toBe(peerLock);
+      expect(await fs.readdir(path.join(pmRoot, "locks.orig"))).toContain("probe.lock");
+    });
+  });
+
+  it.skipIf(!symlinkSupported)("refuses instead of inspecting a replacement directory after a contended create", async () => {
+    await withTempDir("pm-lock-step-", async (tempDir) => {
+      const { pmRoot, outside } = await makeTracker(tempDir);
+      const locksDir = path.join(pmRoot, "locks");
+      await fs.mkdir(locksDir);
+      await fs.writeFile(path.join(locksDir, "probe.lock"), freshPeerLock("first"));
+      await fs.writeFile(path.join(outside, "probe.lock"), freshPeerLock("replacement"));
+      withoutDescriptorBinding();
+      const realOpen = fs.open.bind(fs);
+      vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+        if (args[1] !== "wx" || path.basename(String(args[0])) !== "probe.lock") return realOpen(...args);
+        try {
+          return await realOpen(...args);
+        } finally {
+          await fs.rename(locksDir, path.join(pmRoot, "locks.orig"));
+          await fs.symlink(outside, locksDir, "dir");
+        }
+      });
+
+      const error = await captureRefusal(() => acquireLock(pmRoot, "probe", 30, "repro", false, true, 0));
+
+      // Not a lock_conflict naming the replacement's owner.
+      expect(error.context).toMatchObject({ code: LOCK_PATH_UNSAFE_CODE, reason: "lock_directory_replaced" });
+    });
+  });
+
+  it("guards every step of the cleanup gate and leaves the gate in place when its release is refused", async () => {
+    await withTempDir("pm-lock-step-", async (tempDir) => {
+      const lockPath = path.join(tempDir, "probe.lock");
+      const gatePath = `${lockPath}.stale-cleanup`;
+      const created = guardRefusingAfter(2);
+      const release = await lockInternals.acquireStaleCleanupGate(lockPath, "probe", created.guard);
+      expect(release).toBeTypeOf("function");
+      await release?.();
+      expect(created.calls()).toBe(3);
+      await expect(fs.readdir(gatePath)).resolves.toEqual(["owner.json"]);
+
+      // A refusal after the gate directory was made propagates and writes nothing through it.
+      await fs.rm(gatePath, { recursive: true });
+      await expect(lockInternals.acquireStaleCleanupGate(lockPath, "probe", guardRefusingAfter(1).guard)).rejects.toThrow("replaced");
+      await expect(fs.readdir(gatePath)).resolves.toEqual([]);
+    });
+  });
+
+  it("guards the expired-gate recovery steps", async () => {
+    await withTempDir("pm-lock-step-", async (tempDir) => {
+      const lockPath = path.join(tempDir, "probe.lock");
+      const gatePath = `${lockPath}.stale-cleanup`;
+      const expire = async () => {
+        const old = new Date(Date.now() - 24 * 3600 * 1000);
+        await fs.utimes(gatePath, old, old);
+      };
+      // An expired gate whose owner is gone is retired into recoveries/.
+      await fs.mkdir(gatePath);
+      await fs.writeFile(path.join(gatePath, "owner.json"), `${JSON.stringify({ token: "t", pid: 999_999_999, created_at: new Date(0).toISOString() })}\n`);
+      await expire();
+      for (const passes of [0, 1, 2, 3, 4]) {
+        await expect(lockInternals.acquireStaleCleanupGate(lockPath, "probe", guardRefusingAfter(passes + 1).guard)).rejects.toThrow("replaced");
+      }
+      await expect(fs.readdir(gatePath)).resolves.toEqual(["owner.json"]);
+      // An expired gate without owner metadata is removed only after the guard passes.
+      await fs.rm(path.join(gatePath, "owner.json"));
+      await expire();
+      await expect(lockInternals.acquireStaleCleanupGate(lockPath, "probe", guardRefusingAfter(3).guard)).rejects.toThrow("replaced");
+      await expect(fs.readdir(gatePath)).resolves.toEqual([]);
+    });
+  });
+
+  it("guards the recovery audit's directory and its write", async () => {
+    await withTempDir("pm-lock-step-", async (tempDir) => {
+      const lockPath = path.join(tempDir, "probe.lock");
+      await expect(recordDeadLockRecovery(lockPath, "{}", guardRefusingAfter(0).guard)).rejects.toThrow("replaced");
+      await expect(fs.readdir(tempDir)).resolves.toEqual([]);
+      await expect(recordDeadLockRecovery(lockPath, "{}", guardRefusingAfter(1).guard)).rejects.toThrow("replaced");
+      await expect(fs.readdir(path.join(tempDir, "recoveries"))).resolves.toEqual([]);
+    });
+  });
+});
+
+describe("lock creation proof and native error restating", () => {
+  it("reads the one-link rule from the same snapshot as the entry identity", async () => {
+    await withTempDir("pm-lock-proof-", async (tempDir) => {
+      const { pmRoot } = await makeTracker(tempDir);
+      await fs.mkdir(path.join(pmRoot, "locks"));
+      const lockPath = getLockPath(pmRoot, "x");
+      const directory = await bindConfinedLockDirectory(pmRoot, lockPath, "x");
+      const handle = await fs.open(directory.entryPath("x.lock"), "wx");
+      const realLstat = fs.lstat.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+      let linked = false;
+      vi.spyOn(fs, "lstat").mockImplementation((async (...args: unknown[]) => {
+        const stats = await realLstat(...args);
+        if (linked || path.basename(String(args[0])) !== "x.lock") return stats;
+        // A second name appears after the handle was sampled, before the entry is read.
+        linked = true;
+        return Object.assign(Object.create(Object.getPrototypeOf(stats) as object) as object, stats, { nlink: 2n });
+      }) as unknown as typeof fs.lstat);
+      try {
+        const error = await captureRefusal(() => verifyConfinedLockCreation({ pmRoot, lockPath, id: "x", handle, directory }));
+        expect(error.context).toMatchObject({ reason: "lock_directory_replaced" });
+      } finally {
+        await handle.close();
+        await directory.close();
+      }
+    });
+  });
+
+  it.skipIf(process.platform !== "linux")("restates descriptor paths in native errors, literally, and keeps their codes", async () => {
+    await withTempDir("pm-lock-proof-", async (tempDir) => {
+      // A tracker under a directory whose name is a replacement pattern.
+      const parent = path.join(tempDir, "$&");
+      await fs.mkdir(parent);
+      const { pmRoot } = await makeTracker(parent);
+      await fs.mkdir(path.join(pmRoot, "locks"));
+      const lockPath = getLockPath(pmRoot, "x");
+      const directory = await bindConfinedLockDirectory(pmRoot, lockPath, "x");
+      try {
+        expect(directory.bound).toBe(true);
+        const trackerDir = path.dirname(lockPath);
+        const native = Object.assign(new Error(`EEXIST: file already exists, mkdir '${directory.root}/recoveries'`), {
+          code: "EEXIST",
+          path: `${directory.root}/recoveries`,
+          dest: `${directory.root}/recoveries/x`,
+        });
+        expect(directory.restate(native)).toBe(native);
+        expect(native).toMatchObject({
+          code: "EEXIST",
+          message: `EEXIST: file already exists, mkdir '${trackerDir}/recoveries'`,
+          path: `${trackerDir}/recoveries`,
+          dest: `${trackerDir}/recoveries/x`,
+        });
+        const refusal = new PmCliError(`refused ${directory.root}`, EXIT_CODE.CONFLICT);
+        expect(directory.restate(refusal)).toBe(refusal);
+        expect(refusal.message).toBe(`refused ${directory.root}`);
+        expect(directory.restate("text")).toBe("text");
+        const pathless = new Error(`ENOENT '${directory.root}/x.lock'`);
+        expect((directory.restate(pathless) as Error).message).toBe(`ENOENT '${trackerDir}/x.lock'`);
+      } finally {
+        await directory.close();
+      }
+      const unbound = await bindConfinedLockDirectory(pmRoot, lockPath, "x", "darwin");
+      const untouched = new Error("unchanged");
+      expect(unbound.restate(untouched)).toBe(untouched);
+      await expect(unbound.assertStepConfined()).resolves.toBeUndefined();
+      await fs.rename(path.join(pmRoot, "locks"), path.join(pmRoot, "locks.orig"));
+      await fs.mkdir(path.join(pmRoot, "locks"));
+      await expect(unbound.assertStepConfined()).rejects.toMatchObject({ code: LOCK_PATH_UNSAFE_CODE });
+    });
+  });
+
+  it.skipIf(process.platform !== "linux")("names the tracker path when a dead-owner reclaim fails to record its audit", async () => {
+    await withTempDir("pm-lock-proof-", async (tempDir) => {
+      const { pmRoot } = await makeTracker(tempDir);
+      const locksDir = path.join(pmRoot, "locks");
+      await fs.mkdir(locksDir);
+      // A receipt from this host whose process identity no longer matches: a confirmed dead owner.
+      const release = await acquireLock(pmRoot, "probe", 3600, "old-owner");
+      const lockPath = path.join(locksDir, "probe.lock");
+      const receipt = JSON.parse(await fs.readFile(lockPath, "utf8")) as Record<string, unknown>;
+      await fs.writeFile(lockPath, JSON.stringify({ ...receipt, process_start_identity: "0" }));
+      // recoveries/ is occupied by a file, so the audit directory cannot be made.
+      await fs.writeFile(path.join(locksDir, "recoveries"), "occupied");
+
+      let caught: unknown;
+      try {
+        await acquireLock(pmRoot, "probe", 3600, "repro", false, true, 0);
+      } catch (error: unknown) {
+        caught = error;
+      }
+      await release();
+
+      expect(caught).toMatchObject({ code: "EEXIST" });
+      expect(String((caught as Error).message)).toContain(path.join(locksDir, "recoveries"));
+      expect(String((caught as Error).message)).not.toContain("/proc/self/fd/");
     });
   });
 });

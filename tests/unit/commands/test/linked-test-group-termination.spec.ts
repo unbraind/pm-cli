@@ -94,6 +94,31 @@ describe.skipIf(process.platform === "win32")("linked-test group termination (GH
     group.stop();
   });
 
+  it("keeps the force timer referenced while the escalation is pending and clears it once the group ends", async () => {
+    vi.stubEnv("PM_LINKED_TEST_TIMEOUT_FORCE_KILL_DELAY_MS", "60000");
+    const child = new FakeLinkedTestChild(4444);
+    const signals: Array<NodeJS.Signals | 0> = [];
+    const group = watchProcessGroup(child.pid, {
+      leaderAlive: () => child.exitCode === null && child.signalCode === null,
+      signalGroup: (_pgid, signal) => {
+        signals.push(signal);
+      },
+    });
+    const timers = newTimers();
+    await testInternals.createLinkedTestTerminationRequester(child as never, timers, group)();
+
+    // The runner awaits the escalation after the close event; this timer is
+    // what keeps a standalone process alive until the force deadline.
+    expect(timers.forceKillTimer?.hasRef()).toBe(true);
+    group.stop();
+    const settledEarly = await Promise.race([
+      timers.escalation?.then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1000).unref()),
+    ]);
+    expect(settledEarly).toBe(true);
+    expect(signals).toEqual(["SIGTERM"]);
+  });
+
   it("falls back to the child's own handle when no group is watched", async () => {
     const child = new FakeLinkedTestChild(0);
     const timers = newTimers();

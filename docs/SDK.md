@@ -418,18 +418,21 @@ and the step is a window that pathname access cannot close.
 
 | Operation | Linux with procfs | Other hosts |
 | --- | --- | --- |
-| Create the lock and its cleanup gate | Created through the held descriptor, so a swap cannot move them outside the tracker. | Created by path after the walk; the walk-to-create window remains. |
+| Create the lock and its cleanup gate | Created through the held descriptor, so a swap cannot move them outside the tracker. | Created by path. The path is walked again before each step of the cleanup gate, before the exclusive create, and before a failed initialization removes its file; the walk-to-step window remains. |
 | Prove the new lock is confined | The entry is read through the descriptor. The path must still name the directory, and the new file must have exactly one link. | The path must still name the directory, the entry must hold the new file, and that file must have exactly one link. |
-| Read, gate and remove a stale lock while acquiring | Through the descriptor. The path is re-checked before the gate, the read and the unlink. | By path, after a walk before the gate, the read and the unlink. |
-| `pm gc --scope locks` reads and removals | Through the descriptor. The path is re-checked before each removal. | By path, after a walk before each read and each removal. |
+| Inspect a peer's lock while waiting | Through the descriptor. | By path, after a walk before the probe and before the read. |
+| Read, gate and remove a stale lock while acquiring | Through the descriptor. The path is re-checked before the gate, the read and the unlink. | By path, after a walk before each gate step, the read, the recovery audit and the unlink. |
+| `pm gc --scope locks` reads and removals | Through the descriptor. The path is re-checked before each removal. | By path, after a walk before each read, each gate step, the recovery audit and each removal. |
 | `pm health` locks scan (read-only) | Reads through the descriptor. | Reads by path, after a walk before each read. |
 
 The one-link rule means a hard link placed at the tracker path, while the
 create landed elsewhere, cannot pass as the confined entry. While waiting on a
 peer's lock, only a missing entry (ENOENT) counts as absent. On Windows, EPERM,
-EACCES and EBUSY mean a released lock is still delete-pending, so the wait
-continues. Any other failure to inspect the entry ends the acquisition with a
-generic failure rather than waiting on a lock nobody can read. A step whose
+EACCES and EBUSY can mean a released lock is still delete-pending, so these
+codes do not end the acquisition at this check; the lock read that follows
+classifies the entry as before. Any other failure to inspect the entry ends the
+acquisition with a generic failure rather than waiting on a lock nobody can
+read. A step whose
 re-check fails refuses with the same `lock_path_unsafe` code and the fifth
 reason, `lock_directory_replaced`, with `context.lock_component` naming the
 replaced tracker-relative directory. The lease is never returned, and a gc
@@ -438,10 +441,12 @@ sweep stops there. The `pm health` locks check reports such a refusal as a
 `locks/` points at. When the acquisition had already created its lock file, the
 refusal identifies it
 ([GH-1652](https://github.com/unbraind/pm-cli/issues/1652)):
-`context.residue_dev` and `context.residue_ino` give the created file's device
-and inode as decimal strings, and `context.residue_path` gives an absolute path
-where that inode was found. That path is omitted when no checked location holds
-it, so a peer's lock is never named. On Linux the bound create lands in the
+`details.lock_residue.dev` and `details.lock_residue.ino` give the created
+file's device and inode as decimal strings, and `details.lock_residue.path`
+gives an absolute path where that inode was found. The path is omitted when no
+checked location holds it, so a peer's lock is never named. The `details`
+channel is rendered in `--json`, text and MCP error output, and it is never sent
+to telemetry or crash reporting. On Linux the bound create lands in the
 verified directory, wherever that directory was moved, so nothing is created in
 the swap target.
 

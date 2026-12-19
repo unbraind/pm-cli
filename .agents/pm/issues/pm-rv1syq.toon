@@ -1,0 +1,19 @@
+id: pm-rv1syq
+title: "Windows: a delete-pending lock read counts as an expired lock, so a bounded wait refuses with stale_lock_requires_override instead of waiting"
+description: ""
+type: Issue
+status: open
+priority: 3
+tags[3]: locks,sdk,windows
+created_at: "2026-12-19T21:32:31.906Z"
+updated_at: "2026-12-19T21:32:31.906Z"
+author: "harness:claude-code"
+acceptance_criteria: "On win32, an EPERM/EACCES/EBUSY lock read during contention keeps the bounded wait going with backoff instead of reclaiming or refusing; a regression spec reproduces the refusal on main and passes after the fix"
+parent: pm-doxj
+risk: low
+confidence: medium
+actual_result: lock_info_read_failed on a delete-pending entry routes to stale reclaim and refuses under the default stale policy
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-fqlocp,related,"2026-12-19T21:32:31.906Z","harness:claude-code","cli:create:dep",detected
+  pm-jd2zim,discovered_from,"2026-12-19T21:32:31.906Z","harness:claude-code","cli:create:dep",detected
+body: "## Observed\n\nOn Windows, a released lock can stay delete-pending for a short time. While it does, opening it fails with EPERM, EACCES or EBUSY. The exclusive create already treats those codes as contention when the parent stays writable (pm-fqlocp, GH-1183), and the entry inspection lets them through (pm-jd2zim). The lock read that follows (`readLockInfo`) reports the same failure as `lock_info_read_failed` with no owner. `isStaleLock(null)` then counts the missing timestamp as infinitely old, so the acquisition goes to the stale-reclaim path. With the default policy (`forceRequiredForStaleLock`), it refuses at once with `stale_lock_requires_override` instead of waiting out a release that is still finishing.\n\n## Expected\n\nA delete-pending read on Windows is contention, not a stale owner: the bounded wait goes on (with backoff), and the next attempt either creates the lock or sees the next owner.\n\n## Notes\n\n- This predates the pm-jd2zim change; that change only made the inspection step precise, and its docs now say the read classifies the entry as before.\n- A fix must not create a hot retry loop: an absent-looking read currently leads to an immediate re-create without backoff.\n- Reproduce with fs doubles that fail the exclusive create, the lstat and the read with EPERM while the parent stays writable, on platform `win32`."

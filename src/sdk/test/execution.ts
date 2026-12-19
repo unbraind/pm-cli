@@ -1323,12 +1323,18 @@ function createLinkedTestTerminationRequester(
     // A member that ignores SIGTERM keeps the group alive after its leader
     // exits. The runner waits for the group to end or for the force deadline,
     // whichever comes first, so such a member is stopped before the result.
+    // The force timer stays referenced: it is the only handle that keeps the
+    // process alive while the runner awaits the escalation, and it is cleared
+    // as soon as the group is observed ended.
     timers.escalation = new Promise<void>((resolve) => {
-      timers.forceKillTimer = setTimeout(() => {
+      const forceKillTimer = setTimeout(() => {
         void killProcessTree(pid, childRoot, { ...LINKED_TEST_TREE_KILL, group }).finally(resolve);
       }, linkedTestTimeoutForceKillDelayMs());
-      timers.forceKillTimer.unref?.();
-      void group.settled.then(resolve);
+      timers.forceKillTimer = forceKillTimer;
+      void group.settled.then(() => {
+        clearTimeout(forceKillTimer);
+        resolve();
+      });
     });
   };
 }
