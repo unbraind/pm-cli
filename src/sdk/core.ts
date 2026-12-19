@@ -147,6 +147,7 @@ export {
   isReadOutputSessionReference,
 } from "./read-output-session.js";
 export type {
+  PmReadOutputAppliedBound,
   PmReadOutputBudgetExceeded,
   PmReadOutputContinuation,
   PmReadOutputCursorEnvelope,

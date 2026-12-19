@@ -197,7 +197,7 @@ import {
 } from "./registration-helpers.js";
 import type { RuntimeExtensionActivationProbe } from "./runtime/activation.js";
 import { activationCommandMatchesProbe,buildBootstrapActivationProbe,buildRuntimeExtensionActivationScope,buildRuntimeExtensionFilterForProbe,collectActivationCommandCandidates,collectLeadingCommandArgs,collectParsedActivationCommandArgs,commandPathNeedsSearchExtensions,commandPathNeedsTemplateExtensions,discoveryNeedsActivationForProbe,extensionActivationCommands,extensionCapabilities,extensionNeedsActivationForProbe,extensionProvidesTemplatesRuntime,hasAnyCapability,hasGlobalExtensionContributions,matchesStaticExtensionCommand,probeUsesAnyFlag,resolveStaticExtensionActivationDecision } from "./runtime/activation.js";
-import { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,readCliHandlerOptions,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation } from "./runtime/invocation-options.js";
+import { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,readCliHandlerOptions,recordCliDispatchedHandler,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation } from "./runtime/invocation-options.js";
 import type { CoreCommandRegistrationSelection } from "./runtime/selection.js";
 import { LIST_QUERY_COMMAND_NAMES,enforceExplicitRetryForFlagTypos,invocationRequestsVersion,isStaticExtensionInventoryInvocation,resolveStructuredMutationPreviewInvocation,resolveCoreCommandRegistrationSelection,shouldAttachRichHelpTextForInvocation,shouldRegisterDynamicExtensionPaths,shouldRegisterRuntimeSchemaFlags } from "./runtime/selection.js";
 import { currentInvocationLegacyActionPath, recordInvocationLegacyAction, recordInvocationPromotions } from "./runtime/invocation-rewrites.js";
@@ -1315,6 +1315,9 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
         maybePrintExtensionProfileWarnings(globalOptions.profile, "command_handler_warnings", extensionCommandResult.warnings);
         if (extensionCommandResult.handled) {
           setActiveCommandResult(extensionCommandResult.result);
+          // The extension's handler produced this page: finalization reads that record rather than a registry
+          // lookup by the read surface's normalized name, which misses a handler for list-open.
+          recordCliDispatchedHandler(commandOptions, false);
           printResult(extensionCommandResult.result, {
             ...globalOptions,
             command: commandPath,
@@ -1524,6 +1527,9 @@ async function registerDynamicExtensionCommandPaths(rootProgram: Command, invoca
         const scopedOptions = extractCommandScopedOptions(command, command.args.map(String), extensionFlagDefinitions, resolveCommandRefusalListing(command, commandPath, extensionFlagDefinitions));
         const result = await runRequiredExtensionCommand(command, scopedOptions, globalOptions, extensionFlagDefinitions);
         await invalidateSearchCachesForMutation(globalOptions, result);
+        // An extension-only command's page always comes from its extension handler, including where a first
+        // handler call declined and the wrapper fell back to this action (CodeRabbit review of PR #1869).
+        recordCliDispatchedHandler(scopedOptions, false);
         printResult(result, {
           ...globalOptions,
           command: commandPath,

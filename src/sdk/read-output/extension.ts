@@ -8,7 +8,7 @@ import { PmCliError } from "../../core/shared/errors.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { isNativeExtensionOutputCommand } from "../../core/extensions/read-output-contract.js";
 import { PM_READ_ROW_JQ_SELECTOR } from "../output-projection.js";
-import { DISPATCH_NATIVE_HANDLER_RUNS } from "./provenance.js";
+import { DISPATCH_NATIVE_HANDLER_RUNS, READ_OUTPUT_PAGE_REPLACED_BY_EXTENSION } from "./provenance.js";
 
 /** Find the winning command declaration by CLI path, SDK action or receipt identity. */
 export function resolveExtensionOutputCommand(command: string): RegisteredExtensionCommandDefinition | undefined {
@@ -58,6 +58,20 @@ export function isActiveImportExportCommand(command: string): boolean {
 export function nativeHandlerRuns(command: string, options: Readonly<Record<string, unknown>>): boolean {
   const recorded: unknown = Reflect.get(options, DISPATCH_NATIVE_HANDLER_RUNS);
   return typeof recorded === "boolean" ? recorded : !hasActiveCommandHandler(command);
+}
+
+/**
+ * Whether the page reaching projection is the native handler's own, unchanged:
+ * no extension command produced it, no replacing handler ran, and no extension
+ * hook replaced its rows. Only such a page's producer cursor may be rebuilt
+ * from the rows delivered, on any pass (Codex review rounds 5-7 of PR #1869).
+ */
+export function readOutputPageIsNative(command: string, options: Readonly<Record<string, unknown>>): boolean {
+  return (
+    !command.startsWith("extension:") &&
+    nativeHandlerRuns(command, options) &&
+    Reflect.get(options, READ_OUTPUT_PAGE_REPLACED_BY_EXTENSION) !== true
+  );
 }
 
 /** Resolve read permission only from the winning command registration. */

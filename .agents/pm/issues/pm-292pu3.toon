@@ -1,0 +1,24 @@
+id: pm-292pu3
+title: Output-cursor replay never terminates on a context page cut by both --output-limit and --output-budget
+description: "Replaying the advertised output cursor on a context page that both ceilings cut advances one focus collection while resetting the other, so the continuation cycles instead of ending. Repro (SDK, built dist): applyReadOutputDimensions(\"context\", { outputLimit: 9, outputBudget: 750, outputFormat: \"json\", outputCursor }, page) where page has eight high_level and ten low_level rows (ids high0..high7 and low0..low9, titles of about 180 characters), has_more: true, a producer next_cursor at after_index 17 and row_contract row_keys [high_level, low_level]. Following next_cursor while continuation_kind is output_cursor never stops within 40 reads. On main (8eb7a2272) the JSON format sees 10 distinct rows and the default format all 18 while still cycling; on PR #1869 the default format sees 16. With outputBudget 1000 or 1500, or in TOON, it ends. Codex found it while reviewing PR #1869; it predates that PR."
+type: Issue
+status: open
+priority: 2
+tags[4]: context,defect,output-contract,pagination
+created_at: "2026-12-16T18:27:35.466Z"
+updated_at: "2026-12-17T17:32:44.123Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "An output cursor issued for a page with several declared collections keeps every collection's progress across replays, so following it while continuation_kind is output_cursor ends and delivers every row exactly once; A spec replays the repro (context, outputLimit 9, outputBudget 750, JSON and default format) and asserts termination, every row delivered once, and the producer cursor reached"
+parent: pm-mpbb
+risk: medium
+confidence: high
+expected_result: A composed --output-limit and --output-budget read of context ends after delivering every focus row once.
+actual_result: The output-cursor replay cycles between collection offsets and never ends; some rows are never delivered.
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1371,related,"2026-12-16T18:27:35.466Z","harness:claude-code","cli:create:dep",detected
+  pm-xrd38g,discovered_from,"2026-12-16T18:27:35.466Z","harness:claude-code","cli:create:dep",detected
+comments[2]{created_at,author,text}:
+  "2026-12-17T13:23:42.134Z","harness:claude-code","The same cycle reproduces on a list page with two replayable collections (Codex review round 16 of PR #1869, on 78ec1539b): row_keys [items, extras], ten rows each of about 220 characters, outputBudget 700. Following an output cursor for one collection re-cuts the other from its first row, so a continuation a replay page offers for the sibling restarts it (items:1, items:5, extras:1, items:1, and so on). PR #1869 keeps such a first page's producer cursor as next_cursor (as main does), so a single-path loop advances the producer. A replay page served for any collection but items keeps no producer cursor, and a page whose cut companion no continuation replays names its budget retry and no cursor. A multi-path consumer that follows a sibling continuation from a replay page still restarts that sibling; READ_OUTPUT_CONTRACTS tells it to follow each collection's chain from the page that first named it, and cites this item."
+  "2026-12-17T17:32:44.123Z","harness:claude-code","Variant from CodeRabbit review of PR #1869: on a list page whose items are intact and whose budget cut only a replayable companion (extras), the budget pass finds no items row to rebase onto and the companion's output cursor takes next_cursor in place of the still-exact producer cursor; following next_cursor then replays the companion, whose replays can alternate with the sibling's. Identical on main 8eb7a2272 (3 short items, 6 extras of 600 chars, budget 500: next_cursor is the extras output cursor on both). Keeping the producer cursor there needs the limit path's separate rule, since a limit cut of a companion has no continuation of its own."
+body: ""

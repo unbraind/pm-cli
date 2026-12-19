@@ -28,6 +28,26 @@ export const CLI_HANDLER_READ_OPTIONS = Symbol.for("pm.cliHandlerReadOptions");
  */
 export const DISPATCH_NATIVE_HANDLER_RUNS = Symbol.for("pm.dispatchNativeHandlerRuns");
 
+/**
+ * Private: an extension hook replaced the command's page before projection: a
+ * command-result override or an `output_format` service returned rows of its
+ * own. The handler that ran is still native, but the rows are the hook's, in
+ * its order, so no producer cursor is rebuilt from them (Codex review rounds 5
+ * and 7 of PR #1869).
+ */
+export const READ_OUTPUT_PAGE_REPLACED_BY_EXTENSION = Symbol.for("pm.readOutputPageReplacedByExtension");
+
+/**
+ * The producer cursor a budget pass may rebase onto the rows it keeps: the
+ * page's own `next_cursor`, else the `after` cursor the read continued from,
+ * which a terminal page still positions. Output finalization reads the same
+ * rule to know when a hook's rows must be compared (Codex review round 27 of
+ * PR #1869).
+ */
+export function readOutputProducerCursorSource(page: Record<string, unknown>, options: Record<string, unknown>): unknown {
+  return typeof page.next_cursor === "string" ? page.next_cursor : options.after;
+}
+
 /** Internal evidence that distinguishes caller aliases from forwarded command options. */
 export interface PmReadOutputInvocationProvenance {
   /** Canonical include modes forwarded through command-local option keys. */

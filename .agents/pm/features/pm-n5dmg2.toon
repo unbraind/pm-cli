@@ -1,0 +1,19 @@
+id: pm-n5dmg2
+title: Scope the output-limit reissue's active-hook gate to the hooks that run for this invocation
+description: "PR #1869 withholds the --output-limit reissue (applied_bound.recovery) while any result-replacing hook is active (hasActiveResultReplacingHooks: any command-result override or output_format service), because a stateful hook may return other rows on a rerun and an identity comparison can only judge the current run's rows. The gate is global and conservative. An SDK read that runs no result hook loses the reissue whenever such a hook is registered (an installed package like pm-guide-shell is enough). So does a CLI read whose command no active override matches. The cut is still disclosed in applied_bound, so no row is lost, but agents lose a working reissue in common setups."
+type: Feature
+status: open
+priority: 3
+tags[4]: agent-ux,"area:sdk",extensions,read-output
+created_at: "2026-12-19T09:09:39.905Z"
+updated_at: "2026-12-19T09:13:35.531Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "The print path records, per invocation, whether a result-replacing hook actually ran for this command (a matching command-result override, or an output_format service that handled the output), and only that record withholds the reissue; SDK reads name the reissue while hooks are registered, wherever SDK dispatch runs no result hook for that call; any SDK path that does run one records it the same way; Regression tests cover an SDK list with an active output_format service (names the reissue), a CLI list with an override for another command (names it), and a CLI list whose matching stateful service ran (withholds it)"
+parent: pm-doxj
+risk: low
+confidence: medium
+expected_result: A cut page names the --output-limit reissue unless a result-replacing hook actually ran for this invocation; SDK reads and CLI reads whose command no active hook handles keep the reissue while unrelated hooks are registered.
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-xrd38g,discovered_from,"2026-12-19T09:09:39.905Z","harness:claude-code","cli:create:dep",detected
+body: ""

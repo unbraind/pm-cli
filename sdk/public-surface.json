@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2218,
+    "covered_symbols": 2223,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2219
+    "required_symbols": 2224
   },
   "breaking_acknowledgements": [
     {
@@ -3795,6 +3795,33 @@
       ],
       "package_version": "2026.12.14",
       "reason": "pm-j5za12: verifyPmCliGrammar gains a first public overload that takes an explicit destination census (the checked-in census plus derivePackageOwnedCommandDestinations rows). The original two-argument overload is unchanged and declared last, so existing calls, Parameters<typeof verifyPmCliGrammar> and strict apply() calls keep their types (tests/types/grammar-census-overloads.test-d.ts)."
+    },
+    {
+      "changes": [
+        "signature ./sdk:ProvenanceHealthSample",
+        "signature ./sdk:scanProvenanceResolverHealth",
+        "signature ./sdk/governance:ProvenanceHealthSample",
+        "signature ./sdk/governance:scanProvenanceResolverHealth"
+      ],
+      "package_version": "2026.12.15",
+      "reason": "GH-1868: scanProvenanceResolverHealth gains an optional third options argument ({ byteLimit }), and its eventLimit, like byteLimit, accepts \"unbounded\". ProvenanceHealthSample.event_limit and byte_limit widen from number to number | \"unbounded\"; only an unbounded scan (pm health --full, or an explicit SDK call) reports the string, and other scans still report 10000 and 8388608. Existing calls compile and behave unchanged; a reader that does arithmetic on event_limit or byte_limit must now narrow the union."
+    },
+    {
+      "changes": [
+        "signature ./sdk:ReadOutputResultForSession",
+        "signature ./sdk/contracts:ReadOutputResultForSession",
+        "signature ./sdk/core:ReadOutputResultForSession"
+      ],
+      "package_version": "2026.12.15",
+      "reason": "pm-xrd38g: ReadOutputResultForSession, the return type of applyReadOutputDimensions, now admits what an output limit does to a caller's own result type: when the options may carry outputLimit, next_cursor becomes optional and nullable (a cut page whose cursor cannot continue with the first withheld row carries none: null on list, omitted elsewhere), and applied_bound is declared as PmReadOutputAppliedBound when the result type declares none. Because a budget compacts a page too, the same holds whenever a budget other than a literal \"unbounded\" may bind, the default budget included when none is given: next_cursor may be absent, null, or a substituted output cursor. Code that read next_cursor as a required string from the helper must now narrow it; applied_bound is declared only when the options may carry outputLimit."
+    },
+    {
+      "changes": [
+        "signature ./sdk:PmReadOutputTruncationDisclosure",
+        "signature ./sdk/contracts:PmReadOutputTruncationDisclosure"
+      ],
+      "package_version": "2026.12.15",
+      "reason": "pm-xrd38g: the budget recovery branch of PmReadOutputTruncationDisclosure.recovery declares an optional outputLimit beside outputBudget on sdk and mcp. It is present only when an output limit on the same read cut rows the page cannot continue, so replaying the budget alone would cut them again; the retry then carries both (--output-limit N --output-budget M on the CLI). Every other budget recovery keeps the single outputBudget field, so existing readers compile unchanged, and a caller that spreads the recovery into its next call replays the limit too (tests/types/read-output-contracts.test-d.ts)."
     }
   ],
   "entrypoints": {
@@ -7904,6 +7931,18 @@
           "kind": "value",
           "name": "DEFAULT_EVAL_QUERIES_RELATIVE_PATH",
           "signature": "string"
+        },
+        {
+          "classification": "supported",
+          "kind": "value",
+          "name": "DEFAULT_PROVENANCE_HISTORY_BYTE_LIMIT",
+          "signature": "8388608"
+        },
+        {
+          "classification": "supported",
+          "kind": "value",
+          "name": "DEFAULT_PROVENANCE_HISTORY_EVENT_LIMIT",
+          "signature": "10000"
         },
         {
           "classification": "supported",
@@ -17094,6 +17133,12 @@
         {
           "classification": "supported",
           "kind": "interface",
+          "name": "PmReadOutputAppliedBound",
+          "signature": "export interface PmReadOutputAppliedBound { kind: \"output_limit\"; source: \"explicit\"; value: number; restore_with?: \"recovery\"; recovery?: { cli: string; sdk: { outputLimit: number; }; mcp: { outputLimit: number; }; }; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
           "name": "PmReadOutputBudgetExceeded",
           "signature": "export interface PmReadOutputBudgetExceeded { output_budget_exceeded: { omitted_result: true; reason: \"requested_budget_infeasible\"; restore_with: string; recovery: { outputBudget: \"unbounded\"; }; }; read_output: PmReadOutputReceipt; }"
         },
@@ -17245,7 +17290,7 @@
           "classification": "contract_data",
           "kind": "interface",
           "name": "PmReadOutputTruncationDisclosure",
-          "signature": "export interface PmReadOutputTruncationDisclosure { reason: \"output_budget_reached\"; budget_source: PmReadOutputDimensionSource | \"session\"; budget_tokens: number; overridden_dimensions: PmReadOutputDimension[]; compacted_row_paths: string[]; continuation_cursor_rebased: boolean; continuation_available: boolean; recovery_budget_multiplier: number | null; continuations: PmReadOutputContinuation[]; restore_with: string; recovery: { cursor: string; cli: \"--output-cursor\"; sdk: \"outputCursor\"; mcp: \"outputCursor\"; } | { cli: string; sdk: { outputBudget: number | \"unbounded\"; }; mcp: { outputBudget: number | \"unbounded\"; }; }; }"
+          "signature": "export interface PmReadOutputTruncationDisclosure { reason: \"output_budget_reached\"; budget_source: PmReadOutputDimensionSource | \"session\"; budget_tokens: number; overridden_dimensions: PmReadOutputDimension[]; compacted_row_paths: string[]; continuation_cursor_rebased: boolean; continuation_available: boolean; recovery_budget_multiplier: number | null; continuations: PmReadOutputContinuation[]; restore_with: string; recovery: { cursor: string; cli: \"--output-cursor\"; sdk: \"outputCursor\"; mcp: \"outputCursor\"; } | { cli: string; sdk: { outputBudget: number | \"unbounded\"; outputLimit?: number; }; mcp: { outputBudget: number | \"unbounded\"; outputLimit?: number; }; }; }"
         },
         {
           "classification": "advanced_export",
@@ -18091,7 +18136,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "ProvenanceHealthSample",
-          "signature": "export interface ProvenanceHealthSample { scope: \"history_prefix\"; event_limit: number; byte_limit: number; bytes_read: number; events_read: number; truncated: boolean; unreadable_sources: number; malformed_events: number; earliest_event_at: string | null; latest_event_at: string | null; complete: boolean; }"
+          "signature": "export interface ProvenanceHealthSample { scope: \"history_prefix\"; event_limit: ProvenanceScanLimit; byte_limit: ProvenanceScanLimit; bytes_read: number; events_read: number; truncated: boolean; unreadable_sources: number; malformed_events: number; earliest_event_at: string | null; latest_event_at: string | null; complete: boolean; }"
         },
         {
           "classification": "supported",
@@ -18116,6 +18161,18 @@
           "kind": "interface",
           "name": "ProvenanceResolverHealthScan",
           "signature": "export interface ProvenanceResolverHealthScan { outcomes: ProvenanceResolverHealthOutcome[]; sample: ProvenanceHealthSample; invalid_values: ProvenanceValueHealthFinding[]; warnings: string[]; events_read: number; truncated: boolean; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ProvenanceResolverHealthScanOptions",
+          "signature": "export interface ProvenanceResolverHealthScanOptions { byteLimit?: ProvenanceScanLimit; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "ProvenanceScanLimit",
+          "signature": "export type ProvenanceScanLimit = number | \"unbounded\";"
         },
         {
           "classification": "supported",
@@ -18457,7 +18514,7 @@
           "classification": "supported",
           "kind": "type",
           "name": "ReadOutputResultForSession",
-          "signature": "export type ReadOutputResultForSession<Result, Options> = Options extends unknown ? PmReadOutputResultFor<Result, { outputSession: ReadOutputSessionOption<Options>; }> : never;"
+          "signature": "export type ReadOutputResultForSession<Result, Options> = Options extends unknown ? PmReadOutputResultFor<OutputLimitResultFor<OutputLimitedCursor<Result, Options>, Options>, { outputSession: ReadOutputSessionOption<Options>; }> : never;"
         },
         {
           "classification": "contract_data",
@@ -21877,7 +21934,7 @@
           "classification": "supported",
           "kind": "function",
           "name": "scanProvenanceResolverHealth",
-          "signature": "(pmRoot: string, eventLimit?: number) => Promise<ProvenanceResolverHealthScan> | calls: (pmRoot: string, eventLimit?: number) => Promise<ProvenanceResolverHealthScan>"
+          "signature": "(pmRoot: string, eventLimit?: ProvenanceScanLimit, options?: ProvenanceResolverHealthScanOptions) => Promise<ProvenanceResolverHealthScan> | calls: (pmRoot: string, eventLimit?: ProvenanceScanLimit, options?: ProvenanceResolverHealthScanOptions) => Promise<ProvenanceResolverHealthScan>"
         },
         {
           "classification": "supported",
@@ -28668,6 +28725,12 @@
         {
           "classification": "contract_data",
           "kind": "interface",
+          "name": "PmReadOutputAppliedBound",
+          "signature": "export interface PmReadOutputAppliedBound { kind: \"output_limit\"; source: \"explicit\"; value: number; restore_with?: \"recovery\"; recovery?: { cli: string; sdk: { outputLimit: number; }; mcp: { outputLimit: number; }; }; }"
+        },
+        {
+          "classification": "contract_data",
+          "kind": "interface",
           "name": "PmReadOutputBudgetExceeded",
           "signature": "export interface PmReadOutputBudgetExceeded { output_budget_exceeded: { omitted_result: true; reason: \"requested_budget_infeasible\"; restore_with: string; recovery: { outputBudget: \"unbounded\"; }; }; read_output: PmReadOutputReceipt; }"
         },
@@ -28813,7 +28876,7 @@
           "classification": "contract_data",
           "kind": "interface",
           "name": "PmReadOutputTruncationDisclosure",
-          "signature": "export interface PmReadOutputTruncationDisclosure { reason: \"output_budget_reached\"; budget_source: PmReadOutputDimensionSource | \"session\"; budget_tokens: number; overridden_dimensions: PmReadOutputDimension[]; compacted_row_paths: string[]; continuation_cursor_rebased: boolean; continuation_available: boolean; recovery_budget_multiplier: number | null; continuations: PmReadOutputContinuation[]; restore_with: string; recovery: { cursor: string; cli: \"--output-cursor\"; sdk: \"outputCursor\"; mcp: \"outputCursor\"; } | { cli: string; sdk: { outputBudget: number | \"unbounded\"; }; mcp: { outputBudget: number | \"unbounded\"; }; }; }"
+          "signature": "export interface PmReadOutputTruncationDisclosure { reason: \"output_budget_reached\"; budget_source: PmReadOutputDimensionSource | \"session\"; budget_tokens: number; overridden_dimensions: PmReadOutputDimension[]; compacted_row_paths: string[]; continuation_cursor_rebased: boolean; continuation_available: boolean; recovery_budget_multiplier: number | null; continuations: PmReadOutputContinuation[]; restore_with: string; recovery: { cursor: string; cli: \"--output-cursor\"; sdk: \"outputCursor\"; mcp: \"outputCursor\"; } | { cli: string; sdk: { outputBudget: number | \"unbounded\"; outputLimit?: number; }; mcp: { outputBudget: number | \"unbounded\"; outputLimit?: number; }; }; }"
         },
         {
           "classification": "contract_data",
@@ -29041,7 +29104,7 @@
           "classification": "contract_data",
           "kind": "type",
           "name": "ReadOutputResultForSession",
-          "signature": "export type ReadOutputResultForSession<Result, Options> = Options extends unknown ? PmReadOutputResultFor<Result, { outputSession: ReadOutputSessionOption<Options>; }> : never;"
+          "signature": "export type ReadOutputResultForSession<Result, Options> = Options extends unknown ? PmReadOutputResultFor<OutputLimitResultFor<OutputLimitedCursor<Result, Options>, Options>, { outputSession: ReadOutputSessionOption<Options>; }> : never;"
         },
         {
           "classification": "contract_data",
@@ -30594,6 +30657,12 @@
         {
           "classification": "supported",
           "kind": "interface",
+          "name": "PmReadOutputAppliedBound",
+          "signature": "export interface PmReadOutputAppliedBound { kind: \"output_limit\"; source: \"explicit\"; value: number; restore_with?: \"recovery\"; recovery?: { cli: string; sdk: { outputLimit: number; }; mcp: { outputLimit: number; }; }; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
           "name": "PmReadOutputBudgetExceeded",
           "signature": "export interface PmReadOutputBudgetExceeded { output_budget_exceeded: { omitted_result: true; reason: \"requested_budget_infeasible\"; restore_with: string; recovery: { outputBudget: \"unbounded\"; }; }; read_output: PmReadOutputReceipt; }"
         },
@@ -30739,7 +30808,7 @@
           "classification": "supported",
           "kind": "type",
           "name": "ReadOutputResultForSession",
-          "signature": "export type ReadOutputResultForSession<Result, Options> = Options extends unknown ? PmReadOutputResultFor<Result, { outputSession: ReadOutputSessionOption<Options>; }> : never;"
+          "signature": "export type ReadOutputResultForSession<Result, Options> = Options extends unknown ? PmReadOutputResultFor<OutputLimitResultFor<OutputLimitedCursor<Result, Options>, Options>, { outputSession: ReadOutputSessionOption<Options>; }> : never;"
         },
         {
           "classification": "supported",
@@ -31770,6 +31839,18 @@
         {
           "classification": "supported",
           "kind": "value",
+          "name": "DEFAULT_PROVENANCE_HISTORY_BYTE_LIMIT",
+          "signature": "8388608"
+        },
+        {
+          "classification": "supported",
+          "kind": "value",
+          "name": "DEFAULT_PROVENANCE_HISTORY_EVENT_LIMIT",
+          "signature": "10000"
+        },
+        {
+          "classification": "supported",
+          "kind": "value",
           "name": "DEFECT_ESCAPE_CLASSES",
           "signature": "readonly [\"production_defect\", \"nightly_regression\", \"scanner_finding\", \"review_caught_late\"]"
         },
@@ -32737,7 +32818,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "ProvenanceHealthSample",
-          "signature": "export interface ProvenanceHealthSample { scope: \"history_prefix\"; event_limit: number; byte_limit: number; bytes_read: number; events_read: number; truncated: boolean; unreadable_sources: number; malformed_events: number; earliest_event_at: string | null; latest_event_at: string | null; complete: boolean; }"
+          "signature": "export interface ProvenanceHealthSample { scope: \"history_prefix\"; event_limit: ProvenanceScanLimit; byte_limit: ProvenanceScanLimit; bytes_read: number; events_read: number; truncated: boolean; unreadable_sources: number; malformed_events: number; earliest_event_at: string | null; latest_event_at: string | null; complete: boolean; }"
         },
         {
           "classification": "supported",
@@ -32762,6 +32843,18 @@
           "kind": "interface",
           "name": "ProvenanceResolverHealthScan",
           "signature": "export interface ProvenanceResolverHealthScan { outcomes: ProvenanceResolverHealthOutcome[]; sample: ProvenanceHealthSample; invalid_values: ProvenanceValueHealthFinding[]; warnings: string[]; events_read: number; truncated: boolean; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ProvenanceResolverHealthScanOptions",
+          "signature": "export interface ProvenanceResolverHealthScanOptions { byteLimit?: ProvenanceScanLimit; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "ProvenanceScanLimit",
+          "signature": "export type ProvenanceScanLimit = number | \"unbounded\";"
         },
         {
           "classification": "supported",
@@ -33025,7 +33118,7 @@
           "classification": "supported",
           "kind": "function",
           "name": "scanProvenanceResolverHealth",
-          "signature": "(pmRoot: string, eventLimit?: number) => Promise<ProvenanceResolverHealthScan> | calls: (pmRoot: string, eventLimit?: number) => Promise<ProvenanceResolverHealthScan>"
+          "signature": "(pmRoot: string, eventLimit?: ProvenanceScanLimit, options?: ProvenanceResolverHealthScanOptions) => Promise<ProvenanceResolverHealthScan> | calls: (pmRoot: string, eventLimit?: ProvenanceScanLimit, options?: ProvenanceResolverHealthScanOptions) => Promise<ProvenanceResolverHealthScan>"
         },
         {
           "classification": "supported",
@@ -39546,6 +39639,12 @@
         {
           "classification": "supported",
           "kind": "interface",
+          "name": "PmReadOutputAppliedBound",
+          "signature": "export interface PmReadOutputAppliedBound { kind: \"output_limit\"; source: \"explicit\"; value: number; restore_with?: \"recovery\"; recovery?: { cli: string; sdk: { outputLimit: number; }; mcp: { outputLimit: number; }; }; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
           "name": "PmReadOutputBudgetExceeded",
           "signature": "export interface PmReadOutputBudgetExceeded { output_budget_exceeded: { omitted_result: true; reason: \"requested_budget_infeasible\"; restore_with: string; recovery: { outputBudget: \"unbounded\"; }; }; read_output: PmReadOutputReceipt; }"
         },
@@ -42314,6 +42413,7 @@
     "project_runtime_stale_read",
     "project_schema_field_requires_declared_flag",
     "projection_options_mutually_exclusive",
+    "provenance_scan_truncated",
     "provenance_value_domain_invalid",
     "read_output_cursor_command_mismatch",
     "read_output_cursor_invalid",
@@ -42514,9 +42614,9 @@
     },
     "./sdk": {
       "checked_functions": 1384,
-      "checked_values": 414,
+      "checked_values": 416,
       "exempt_test_seams": 15,
-      "referenced_types": 1079
+      "referenced_types": 1081
     },
     "./sdk/authoring": {
       "checked_functions": 54,
@@ -42538,9 +42638,9 @@
     },
     "./sdk/governance": {
       "checked_functions": 127,
-      "checked_values": 30,
+      "checked_values": 32,
       "exempt_test_seams": 4,
-      "referenced_types": 135
+      "referenced_types": 137
     },
     "./sdk/graph": {
       "checked_functions": 76,

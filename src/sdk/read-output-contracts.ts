@@ -10,9 +10,10 @@ import {
   PM_READ_OUTPUT_SURFACES,
 } from "./read-output/options.js";
 import { resolvePmHistoryOperation } from "./cli-contracts/command-aliases.js";
+import { hasActiveResultReplacingHooks } from "../core/extensions/index.js";
 import { isNativeExtensionOutputCommand } from "../core/extensions/read-output-contract.js";
 import { resolveFilesActionRoute } from "./runtime/files-route.js";
-import { isActiveImportExportCommand, nativeHandlerRuns, resolveExtensionCommandOwner, resolveExtensionOutputCommand } from "./read-output/extension.js";
+import { isActiveImportExportCommand, nativeHandlerRuns, readOutputPageIsNative, resolveExtensionCommandOwner, resolveExtensionOutputCommand } from "./read-output/extension.js";
 import {
   BEHAVIOR_PRESERVING_MIGRATION_HINTS,
   LEGACY_FLAGS_BY_COMMAND,
@@ -35,6 +36,7 @@ import {
   resolveReadOutputPassHooks,
   resolveReadOutputRecoveryBudget,
   updateReadOutputReceiptEstimate,
+  type PmReadOutputRecoveryBudget,
 } from "./read-output-budget.js";
 export { resolveReadOutputRecoveryBudget } from "./read-output-budget.js";
 export type {
@@ -49,6 +51,7 @@ import {
   readOutputBudgetCollections,
   type PmReadOutputRowCollection,
   readOutputContinuationRowCollections,
+  readOutputContinuationRowPaths,
   readOutputRowPaths,
   readOutputRowCollections,
   reconcileReadRowContract,
@@ -98,6 +101,7 @@ export type { PmReadOutputProducerContinuation } from "./context-intent-contract
 import {
   CLI_HANDLER_READ_OPTIONS,
   READ_OUTPUT_INVOCATION_PROVENANCE,
+  readOutputProducerCursorSource,
   type PmReadOutputInvocationProvenance,
 } from "./read-output/provenance.js";
 
@@ -291,8 +295,13 @@ export interface PmReadOutputTruncationDisclosure {
       }
     | {
         cli: string;
-        sdk: { outputBudget: number | "unbounded" };
-        mcp: { outputBudget: number | "unbounded" };
+        /**
+         * The budget to retry with. `outputLimit` is present when an output
+         * limit on the same read cut rows the page cannot continue: replaying
+         * the budget alone would cut them again, so the reissue carries both.
+         */
+        sdk: { outputBudget: number | "unbounded"; outputLimit?: number };
+        mcp: { outputBudget: number | "unbounded"; outputLimit?: number };
       };
 }
 
@@ -369,12 +378,159 @@ type ReadOutputEnvelope<Result> =
 /** Read result admitting session reference rows and a discriminated budget omission. */
 export type PmReadOutputResult<Result> = ReadOutputEnvelope<Result | PmReadOutputSessionResult<Result>>;
 
-/** Preserve first-page results while admitting sparse pages for a possible producer cursor. */
-type ProducerResultFor<Result, Options> = "after" extends keyof Options
-  ? [Options["after"]] extends [undefined]
-    ? Result
-    : Result | PmReadOutputProducerContinuation<Result>
+/**
+ * Row ceiling an explicit output limit applied to a page.
+ *
+ * When the cut page carries no cursor that continues with the first withheld
+ * row, `restore_with` is `"recovery"` and `recovery` names the reissue with an
+ * output limit no collection of the page exceeds. It lifts only this limit: an
+ * output budget on the same read still applies and discloses its own
+ * truncation (pm-xrd38g).
+ */
+export interface PmReadOutputAppliedBound {
+  /** The page was cut by an explicit output limit. */
+  kind: "output_limit";
+  /** Output limits apply only when a caller asks for them. */
+  source: "explicit";
+  /** Rows kept from each declared collection. */
+  value: number;
+  /**
+   * Present when no cursor continues the cut page; the reissue is in
+   * `recovery`. Absent too where no reissue is known to return the same rows:
+   * `deps`, a bounded context-intent pass, a first `activity` page, whose
+   * window a fresh clock would move, `context` and `next`, whose serving
+   * ranks their next run, `health`, `graph`, `validate`, `assurance` and
+   * `stats`, which can write as they read, and a page extension code
+   * produced or reshaped.
+   */
+  restore_with?: "recovery";
+  /** The same read with an output limit no collection of the page exceeds; a budget still applies. */
+  recovery?: {
+    cli: string;
+    sdk: { outputLimit: number };
+    mcp: { outputLimit: number };
+  };
+}
+
+/**
+ * Admit the output-limit receipt: a cut replaces the producer's own applied
+ * bound, so a declared one widens to the union and keeps its optionality.
+ */
+type WithOutputLimitBound<Result> = Result extends unknown
+  ? WithReplacedOutputLimitReceipts<Result> &
+      ("applied_bound" extends keyof Result ? unknown : { applied_bound?: PmReadOutputAppliedBound })
+  : never;
+
+/** The receipts a cut may rewrite on a result that declares them. */
+type OutputLimitRewrittenKey = "applied_bound" | "output_budget_truncation" | "continuation_kind";
+
+/**
+ * A cut replaces a producer's own applied bound and retires an inherited
+ * budget continuation, rewriting its recovery and continuation kind, so each
+ * declared receipt widens to what the cut writes. A string index signature
+ * declares them too (Codex review rounds 6 and 7 of PR #1869), including a
+ * receipt it alone supplies: a key widens by every receipt whose name it
+ * admits (CodeRabbit review of PR #1869).
+ */
+type WithReplacedOutputLimitReceipts<Result> = [Extract<OutputLimitRewrittenKey, keyof Result>] extends [never]
+  ? Result
+  : { [Key in keyof Result]: Result[Key] | OutputLimitReceiptRewrite<Result[Key], Key> };
+
+/** What a cut may write under a key, for each receipt whose name the key admits. */
+type OutputLimitReceiptRewrite<Value, Key> =
+  | ("applied_bound" extends Key ? PmReadOutputAppliedBound : never)
+  | BudgetReceiptRewrite<Value, Key>;
+
+/**
+ * What a budget, with or without an output limit, may write under a key: a
+ * continuation kind, and a truncation receipt whose recovery it re-derives
+ * (Codex review rounds 13 and 14 of PR #1869). It rewrites only a truncation
+ * receipt that is a record, so a declaration that cannot hold one (null)
+ * keeps its own type (pm-y31m3j).
+ */
+type BudgetReceiptRewrite<Value, Key> =
+  | ("output_budget_truncation" extends Key
+      ? [Extract<Value, object>] extends [never]
+        ? never
+        : PmReadOutputTruncationDisclosure
+      : never)
+  | ("continuation_kind" extends Key ? "producer_cursor" | "output_cursor" | "none" : never);
+
+/** The output limit a caller may pass, in either spelling the runtime reads (`outputLimit ?? output_limit`). */
+type OutputLimitOption<Options> =
+  | ("outputLimit" extends keyof Options ? Options["outputLimit"] : never)
+  | ("output_limit" extends keyof Options ? Options["output_limit"] : never);
+
+/** Whether a type is `any`, which every conditional would otherwise read as its narrowest case (CodeRabbit review of PR #1869). */
+type IsAny<Value> = 0 extends 1 & Value ? true : false;
+
+/** Whether options may carry an output limit that cuts rows: a literal `"unbounded"` one never does (CodeRabbit review of PR #1869). */
+type MayCarryOutputLimit<Options> =
+  IsAny<OutputLimitOption<Options>> extends true
+    ? true
+    : [OutputLimitOption<Options>] extends [never]
+      ? false
+      : [OutputLimitOption<Options>] extends ["unbounded" | undefined]
+        ? false
+        : true;
+
+/**
+ * A key's value where every options value carries it. One that may leave it
+ * out, being optional or admitted only by an index signature, adds `undefined`
+ * (Codex review round 30 of PR #1869).
+ */
+type CarriedOption<Options, Key extends string> = Key extends keyof Options
+  ? Options extends Readonly<Record<Key, unknown>>
+    ? Options[Key]
+    : Options[Key] | undefined
+  : never;
+
+/**
+ * The output budget or session a caller may pass, in either spelling the
+ * helper reads. A session key, like a budget key, binds only where every
+ * options value carries it (Codex review round 42 of PR #1869).
+ */
+type OutputBudgetOption<Options> =
+  | CarriedOption<Options, "outputBudget">
+  | CarriedOption<Options, "output_budget">
+  | CarriedOption<Options, "outputSession">
+  | CarriedOption<Options, "output_session">;
+
+/** Whether every budget the options can carry is `"unbounded"`; none given means the default budget binds. */
+type OutputBudgetAlwaysUnbounded<Options> =
+  IsAny<OutputBudgetOption<Options>> extends true
+    ? false
+    : [OutputBudgetOption<Options>] extends [never]
+      ? false
+      : [OutputBudgetOption<Options>] extends ["unbounded"]
+        ? true
+        : false;
+
+/**
+ * Whether a page may lose or replace its producer cursor: an output limit may
+ * cut it, and any budget but `"unbounded"` (the default included) may compact
+ * it (pm-xrd38g).
+ */
+type MayWithholdCursor<Options> = MayCarryOutputLimit<Options> extends true
+  ? true
+  : OutputBudgetAlwaysUnbounded<Options> extends true
+    ? false
+    : true;
+
+/** Expose the output-limit receipt only when a caller may have requested one. */
+type OutputLimitResultFor<Result, Options> = MayCarryOutputLimit<Options> extends true
+  ? WithOutputLimitBound<Result>
   : Result;
+
+/** Preserve first-page results while admitting sparse pages for a possible producer cursor. */
+type ProducerResultFor<Result, Options> = OutputLimitResultFor<
+  "after" extends keyof Options
+    ? [Options["after"]] extends [undefined]
+      ? Result
+      : Result | PmReadOutputProducerContinuation<Result>
+    : Result,
+  Options
+>;
 
 /** Distribute over option variants so every possible budget omission and sparse page remains visible. */
 export type PmReadOutputResultFor<Result, Options> = Options extends unknown
@@ -396,8 +552,45 @@ type ReadOutputSessionOption<Options> =
 
 /** Keep universal budget omissions while adding references only for possible sessions. */
 export type ReadOutputResultForSession<Result, Options> = Options extends unknown
-  ? PmReadOutputResultFor<Result, { outputSession: ReadOutputSessionOption<Options> }>
+  ? PmReadOutputResultFor<
+      OutputLimitResultFor<OutputLimitedCursor<Result, Options>, Options>,
+      { outputSession: ReadOutputSessionOption<Options> }
+    >
   : never;
+
+/**
+ * Admit a withheld or replaced cursor on a page an output limit may cut or a
+ * budget may compact: `list` reports a withheld cursor as `null` and other
+ * commands omit it, and a budget may substitute its own output cursor
+ * (pm-xrd38g). Typed client reads declare their commands' own spelling
+ * already; this covers a caller's own result type. An index signature that
+ * admits `next_cursor` widens the same way, so an indexed read sees the
+ * withheld cursor, null or omitted (Codex review rounds 12 and 13 of PR
+ * #1869). A declared `continuation_kind` or truncation receipt widens to
+ * what a budget may write, with or without an output limit (rounds 13-14).
+ * A declared `next_after`, `aggregate`'s producer cursor, admits the `null` a
+ * cut writes over it (round 47).
+ */
+type OutputLimitedCursor<Result, Options> = MayWithholdCursor<Options> extends true
+  ? Result extends unknown
+    ? [Extract<BudgetRewrittenKey, keyof Result>] extends [never]
+      ? Result
+      : WithBudgetRewrittenKeys<Result> &
+          ("next_cursor" extends keyof Result ? { next_cursor?: Result["next_cursor"] | string | null } : unknown)
+    : never
+  : Result;
+
+/** The keys a bounded read may rewrite on any page: its cursors and the receipts beside them. */
+type BudgetRewrittenKey = "next_cursor" | "next_after" | "continuation_kind" | "output_budget_truncation";
+
+/** Every key but the named cursor, each widened by what a bounded read may write under it. */
+type WithBudgetRewrittenKeys<Result> = {
+  [Key in keyof Result as Key extends "next_cursor" ? never : Key]:
+    | Result[Key]
+    | ("next_cursor" extends Key ? string | null | undefined : never)
+    | ("next_after" extends Key ? null : never)
+    | BudgetReceiptRewrite<Result[Key], Key>;
+};
 
 const READ_OUTPUT_PRECEDENCE = [
   "canonical",
@@ -2003,6 +2196,12 @@ function resolveReadOutputContinuationBindings(
   );
 }
 
+/**
+ * The collections a `history` replay serves: it delivers the one its cursor
+ * names and drops the others, so only these root collections can continue.
+ */
+const HISTORY_REPLAY_ROW_KEYS: ReadonlySet<string> = new Set(["compact_history", "provenance_history", "history", "diff"]);
+
 /** Capture continuation coordinates before amount bounds, then apply row and repeat projections. */
 function projectReadOutputRows(
   result: Record<string, unknown>,
@@ -2019,15 +2218,9 @@ function projectReadOutputRows(
   const bindings = resolveReadOutputContinuationBindings(resolved, options);
   projected = applyReadOutputContinuation(projected, resolved.command, cursor, bindings);
   if (resolved.command === "history" && cursor) {
-    const historyRowKeys = [
-      "compact_history",
-      "provenance_history",
-      "history",
-      "diff",
-    ];
     projected = Object.fromEntries(
       Object.entries(projected).filter(
-        ([key]) => !historyRowKeys.includes(key) || key === cursor.path,
+        ([key]) => !HISTORY_REPLAY_ROW_KEYS.has(key) || key === cursor.path,
       ),
     );
     if (isRecord(projected.projection)) {
@@ -2058,22 +2251,26 @@ function projectReadOutputRows(
     bindings,
   );
   if (resolved.amount?.source === "canonical") {
+    const beforeBound = projected;
     projected = applyAmountBound(
       projected,
       resolved.amount.value,
       resolved.command,
       continuationState.collectionsBeforeBudget,
     );
+    adoptOutputLimitCensus(continuationState, beforeBound, projected);
     // Explicit terminal caps remain deliberate partial reads. An advertised
     // producer cursor, however, must never jump past rows removed here.
-    if (continuationState.cursorContinuesExistingPage) {
-      rebaseCompactedProducerCursor(
-        projected,
-        continuationState.originalItems,
-        continuationState.cursorSource,
-        true,
-        continuationState.originalItemOffset,
-      );
+    const reissueLimit = settleOutputLimitedProducerCursor(
+      projected,
+      beforeBound,
+      continuationState,
+      resolved.command,
+      options,
+    );
+    if (reissueLimit !== undefined) {
+      // A copy of the cut page as the limit left it: later stages attach receipts to `projected`.
+      continuationState.outputLimitReissue = { limit: reissueLimit, before: beforeBound, after: { ...projected } };
     }
   }
   refreshReadOutputDeliveredCounts(projected, continuationSource);
@@ -2391,6 +2588,48 @@ function buildReadOutputContinuation(
 }
 
 /**
+ * Whether a budget-compacted page's `next_cursor` must become the output cursor.
+ *
+ * A producer cursor survives only where the rows it pages were all kept or it
+ * was rebased onto the first withheld row; one positioned after withheld rows
+ * would skip them, so the output cursor that replays them takes its place
+ * (pm-xrd38g). A page with no producer cursor, or one already carrying an
+ * output cursor from an earlier pass, takes the output cursor as well.
+ */
+function outputCursorReplacesProducerCursor(
+  projected: Record<string, unknown>,
+  continuationCursor: ProducerCursorRebase,
+): boolean {
+  if (continuationCursor === "rebased") return false;
+  return (
+    typeof projected.next_cursor !== "string" ||
+    projected.continuation_kind === "output_cursor" ||
+    continuationCursor === "impossible"
+  );
+}
+
+/**
+ * Give a budget-compacted page the cursor that continues it: the output cursor
+ * that replays withheld rows, or none where the producer cursor would skip
+ * them and nothing replays them, leaving the budget reissue as the recovery.
+ */
+function settleBudgetNextCursor(
+  projected: Record<string, unknown>,
+  command: PmReadOutputSurface,
+  outputCursor: string | undefined,
+  continuationCursor: ProducerCursorRebase,
+): void {
+  if (outputCursor === undefined) {
+    if (continuationCursor === "impossible") withholdProducerCursor(projected, command);
+    return;
+  }
+  if (continuationCursor === "impossible") withholdGroupCursor(projected, command);
+  if (outputCursorReplacesProducerCursor(projected, continuationCursor)) {
+    projected.next_cursor = outputCursor;
+  }
+}
+
+/**
  * Disclose a budget-driven row drop in the envelope that carries it.
  *
  * `has_more` and `truncated` say that rows were withheld but not why, by what,
@@ -2406,54 +2645,52 @@ function attachReadOutputTruncationDisclosure(
     source: PmReadOutputDimensionSource | "session";
     tokens: number;
   },
-  continuationCursorRebased: boolean,
+  continuationCursor: ProducerCursorRebase,
   measuredResultTokens: number,
   collectionsBeforeBudget: ReadonlyMap<
     string,
     ReadOutputCollectionBeforeBudget
   >,
+  cutCensus: () => ReadOutputCutCensus,
+  continuationState: Pick<ReadOutputContinuationState, "continuedPath" | "outputLimitReissue" | "declaredPaths" | "inheritedCompanionPaths">,
+  format: "json" | "toon" | undefined,
+  shortened: ReadonlySet<object>,
 ): void {
   if (!receipt.rows_compacted) return;
+  // Counted only once rows were cut: a strings-only pass reads no declaration (Codex review round 26 of PR #1869).
+  const cut = cutCensus();
   const overridden =
     resolved.amount?.value === "unbounded" ? (["amount"] as const) : [];
-  const afterByPath = new Map(
-    readOutputContinuationRowCollections(projected).map((collection) => [
-      collection.path,
-      Array.isArray(collection.value)
-        ? collection.value.length
-        : Object.keys(collection.value).length,
-    ]),
+  const { continuations, settledCursor } = settleBudgetContinuations(
+    buildBudgetContinuations(projected, resolved.command, collectionsBeforeBudget, cut.paths, continuationState),
+    cut,
+    continuationCursor,
+    continuationState.outputLimitReissue !== undefined,
+    [...collectionsBeforeBudget.keys(), ...continuationState.declaredPaths],
+    continuationState.continuedPath,
+    replayRowsHoldShortened(projected, continuationState.continuedPath, shortened),
   );
-  const continuations = [...collectionsBeforeBudget.entries()].flatMap(
-    ([path, before]) => {
-      // Budget compaction preserves every declared collection and shortens its
-      // contents, so each pre-budget path has a post-budget cardinality.
-      const retainedRows = afterByPath.get(path)!;
-      return retainedRows >= before.rows
-        ? []
-        : [buildReadOutputContinuation(resolved.command, path, before, retainedRows)];
-    },
-  );
+  const continuationCursorRebased = settledCursor === "rebased";
   const primary = continuations[0];
-  attachTailRetentionTotal(projected, resolved.command, continuations);
+  // A withheld tail reports its total whether or not a cursor may continue it (Greptile review of PR #1869).
+  attachTailRetentionTotal(projected, resolved.command, budgetShortenedCollections(projected, collectionsBeforeBudget));
   const continuationHint = primary ? "; page --output-cursor" : "";
   const budgetHint =
     bindingBudget.source === "session"
       ? `Truncated by the remaining ${bindingBudget.tokens}-token session budget; start a new output session with a larger token_budget${continuationHint}.`
       : `${bindingBudget.tokens}-token: raise --output-budget${continuationHint}`;
   receipt.migration_hints = [budgetHint, ...resolved.migration_hints];
-  const recoveryBudget = resolveReadOutputRecoveryBudget({
-    effective_budget_tokens: bindingBudget.tokens,
-    measured_result_tokens: measuredResultTokens,
-  });
-  if (
-    primary &&
-    !continuationCursorRebased &&
-    (typeof projected.next_cursor !== "string" ||
-      projected.continuation_kind === "output_cursor")
-  ) {
-    projected.next_cursor = primary.cursor;
-  }
+  const sizedReissue = primary
+    ? undefined
+    : sizeOutputLimitReissue(continuationState.outputLimitReissue, bindingBudget.tokens, measuredResultTokens, format);
+  // A combined retry reports the multiplier its own budget came from (Codex review round 10 of PR #1869).
+  const recoveryBudget =
+    sizedReissue?.recovery ??
+    resolveReadOutputRecoveryBudget({
+      effective_budget_tokens: bindingBudget.tokens,
+      measured_result_tokens: measuredResultTokens,
+    });
+  settleBudgetNextCursor(projected, resolved.command, primary?.cursor, settledCursor);
   projected.continuation_kind = continuationCursorRebased
     ? "producer_cursor"
     : primary
@@ -2471,66 +2708,738 @@ function attachReadOutputTruncationDisclosure(
       ? 1
       : recoveryBudget.recovery_budget_multiplier,
     continuations,
-    restore_with: primary
-      ? "recovery"
-      : `Retry with --output-budget ${recoveryBudget.output_budget} because no declared row collection can be continued.`,
-    recovery: primary
+    ...(primary
       ? {
-          cursor: primary.cursor,
-          cli: "--output-cursor",
-          sdk: "outputCursor",
-          mcp: "outputCursor",
+          restore_with: "recovery",
+          recovery: {
+            cursor: primary.cursor,
+            cli: "--output-cursor",
+            sdk: "outputCursor",
+            mcp: "outputCursor",
+          },
         }
-      : {
-          cli: `--output-budget ${recoveryBudget.output_budget}`,
-          sdk: { outputBudget: recoveryBudget.output_budget },
-          mcp: { outputBudget: recoveryBudget.output_budget },
-        },
+      : budgetReissue(
+          recoveryBudget.output_budget,
+          `Retry with --output-budget ${recoveryBudget.output_budget} because no declared row collection can be continued.`,
+          sizedReissue && { limit: sizedReissue.limit, budget: sizedReissue.recovery.output_budget },
+        )),
   };
 }
 
-/** Rebase from unprojected row identities so field projection cannot discard the continuation boundary. */
+/**
+ * The continuations and producer cursor a budget page keeps. A cursor
+ * continues one collection: where a cut withheld rows of a collection that
+ * nothing resumes, only the budget retry restores them, so the page keeps no
+ * cursor of either kind (CodeRabbit review of PR #1869). `items` is resumed by
+ * its own continuation, by a rebased producer cursor, or by the output limit's
+ * reissue, which a loop takes first; a nested continuation never resumes it
+ * (Codex review round 18). A nested collection that left the page with its
+ * row, which a declared owner withheld, returns whole when that owner's chain
+ * delivers the row; one the page
+ * still holds, shortened, is resumed only by its own continuation (Codex
+ * review round 22 of PR #1869). A collection under a plain object
+ * (`details.extras`) has no owner row (Greptile review of PR #1869). On a page
+ * an output cursor served, only the sliced collection is read, with the
+ * collections its kept rows hold, and only its own continuation is offered,
+ * so `next_cursor` and the recovery continue it.
+ */
+function settleBudgetContinuations(
+  offered: PmReadOutputContinuation[],
+  cut: ReadOutputCutCensus,
+  continuationCursor: ProducerCursorRebase,
+  limitReissued: boolean,
+  collectionPaths: readonly string[],
+  continuedPath: string | undefined,
+  keptRowsShortened: boolean,
+): { continuations: PmReadOutputContinuation[]; settledCursor: ProducerCursorRebase } {
+  // Paths are looked up in sets, owners by a path's own prefixes, so a page
+  // with thousands of collections settles in linear time (CodeRabbit review
+  // of PR #1869).
+  const offeredPaths = new Set(offered.map((entry) => entry.path));
+  const owners = new Set(collectionPaths);
+  const resumed = (path: string): boolean =>
+    offeredPaths.has(path) || (path === "items" && (continuationCursor === "rebased" || limitReissued));
+  // Only a declared owner that lost the row returns it: an undeclared
+  // collection a cut shortened under a kept row has no chain of its own
+  // (Codex review round 24 of PR #1869).
+  const leftWithItsRow = (path: string): boolean =>
+    !cut.retained.has(path) && pathOwners(path).some(([owner, row]) => owners.has(owner) && !collectionHoldsRow(cut.kept.get(owner), row));
+  // A page an output cursor served is read for its sliced collection alone,
+  // nested or not: its siblings repeat rows their own chains deliver (Greptile
+  // review of PR #1869, Codex review round 21).
+  const mustResume = (path: string): boolean => (continuedPath === undefined ? !leftWithItsRow(path) : path === continuedPath);
+  // What its kept rows hold counts too: a collection the budget shortened
+  // under a row the page delivers, declared or not, has no continuation on a
+  // replay page, whatever position its declaration names (Codex review rounds
+  // 23 and 25 of PR #1869). One whose row the budget then dropped left with
+  // that row, which the sliced collection's continuation delivers whole
+  // (Greptile review). A cut an output limit made there is restored by the
+  // reissue its receipt names.
+  const stranded = keptRowsShortened || cut.paths.some((path) => mustResume(path) && !resumed(path));
+  if (stranded) return { continuations: [], settledCursor: "impossible" };
+  // A replay page continues its sliced collection alone. A sibling's cursor
+  // would restart the sliced rows, and the sibling's own page offers this
+  // collection's cursor again, so following next_cursor could cycle; the
+  // sibling's rows arrive through its own chain (CodeRabbit review of PR #1869).
+  const continuations = continuedPath === undefined ? offered : offered.filter((entry) => entry.path === continuedPath);
+  return { continuations, settledCursor: continuationCursor };
+}
+
+/**
+ * The budget retry a page without a continuation offers. Where an output
+ * limit's reissue stands, the retry carries that limit too: the budget alone
+ * would cut the same rows again (Greptile review round 9 of PR #1869).
+ */
+function budgetReissue(
+  budget: number | "unbounded",
+  budgetOnly: string,
+  reissue: { limit: number; budget: number | "unbounded" } | undefined,
+): Pick<PmReadOutputTruncationDisclosure, "restore_with" | "recovery"> {
+  if (reissue === undefined) {
+    return {
+      restore_with: budgetOnly,
+      recovery: { cli: `--output-budget ${budget}`, sdk: { outputBudget: budget }, mcp: { outputBudget: budget } },
+    };
+  }
+  const { limit: outputLimit, budget: outputBudget } = reissue;
+  return {
+    restore_with: `Reissue with --output-limit ${outputLimit} and --output-budget ${outputBudget}: the output limit cut rows this page cannot continue.`,
+    recovery: {
+      cli: `--output-limit ${outputLimit} --output-budget ${outputBudget}`,
+      sdk: { outputLimit, outputBudget },
+      mcp: { outputLimit, outputBudget },
+    },
+  };
+}
+
+/**
+ * The reissue this read's own output limit named, with a budget estimated for
+ * the page it restores: the measured page plus the rows the limit withheld
+ * (Codex review round 9 of PR #1869). It is an estimate: a replay it does not
+ * fit carries its own receipt, so it costs another step, never a row. A
+ * receipt a producer supplied names no reissue here (Greptile review round 10).
+ */
+function sizeOutputLimitReissue(
+  reissue: OutputLimitReissue | undefined,
+  budgetTokens: number,
+  measuredResultTokens: number,
+  format: "json" | "toon" | undefined,
+): { limit: number; recovery: PmReadOutputRecoveryBudget } | undefined {
+  if (reissue === undefined) return undefined;
+  let restored = 0;
+  try {
+    restored = Math.max(0, estimateReadOutputTokens(reissue.before, format) - estimateReadOutputTokens(reissue.after, format));
+  } catch {
+    // Rows the page withheld may not render at all (a structure nested past the
+    // stack); the estimate then counts only the page, and the replay's own
+    // receipt names any further step (Codex review round 11 of PR #1869).
+  }
+  return {
+    limit: reissue.limit,
+    recovery: resolveReadOutputRecoveryBudget({
+      effective_budget_tokens: budgetTokens,
+      measured_result_tokens: measuredResultTokens + restored,
+    }),
+  };
+}
+
+/**
+ * The output-cursor continuations a budget pass can offer: one per declared
+ * collection it shortened, unless a row the page keeps there lost nested rows
+ * to either cut. A cursor resuming after the kept rows would skip those, so
+ * the page names the reissue instead (CodeRabbit review round 8 of PR #1869).
+ * An output limit may already have removed a nested collection with its row:
+ * that cut's own reissue covers it, and no cursor can replay a missing path.
+ */
+function buildBudgetContinuations(
+  projected: Record<string, unknown>,
+  command: PmReadOutputSurface,
+  collectionsBeforeBudget: ReadonlyMap<string, ReadOutputCollectionBeforeBudget>,
+  cutPaths: readonly string[],
+  state: Pick<ReadOutputContinuationState, "continuedPath" | "declaredPaths" | "inheritedCompanionPaths">,
+): PmReadOutputContinuation[] {
+  // A replay of this page never holds the rows its input already withheld.
+  if (inheritedCompanionCut(projected, state)) return [];
+  const kept = new Map(readOutputContinuationRowCollections(projected).map((collection) => [collection.path, collection.value]));
+  const cutRowKeys = indexCutRowKeys(cutPaths);
+  return [...collectionsBeforeBudget.entries()].flatMap(([path, before]) => {
+    const rows = kept.get(path);
+    const retainedRows = rows === undefined ? before.rows : rowCount(rows);
+    return retainedRows >= before.rows ||
+      keptRowLostNestedRows(path, rows, cutRowKeys) ||
+      positionalNestingUnverifiable(path, command, state) ||
+      overlapsContinuedPath(path, state.continuedPath) ||
+      // A history replay serves its root collections only (Greptile review of PR #1869).
+      (command === "history" && !HISTORY_REPLAY_ROW_KEYS.has(path))
+      ? []
+      : decodableContinuation(buildReadOutputContinuation(command, path, before, retainedRows));
+  });
+}
+
+/**
+ * A continuation whose cursor the replay decoder accepts, else none. A long
+ * declared path can encode past the decoder's ceiling; the cut is then left
+ * unresumed, so the page names its budget retry (CodeRabbit review of PR #1869).
+ */
+function decodableContinuation(continuation: PmReadOutputContinuation): PmReadOutputContinuation[] {
+  try {
+    decodeReadOutputContinuationCursor(continuation.cursor);
+    return [continuation];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Whether a nested declaration may name a different row than the one the page
+ * holds there. A nested declaration names its row by position. A collection
+ * that keeps its newest tail moves every kept row, and so does the slice an
+ * output cursor served, so neither census can say which kept row lost nested
+ * rows. Such a collection, and every collection below a tail-keeping one,
+ * offers no continuation: the page names its budget retry (Codex review rounds
+ * 10 and 11 of PR #1869).
+ */
+function positionalNestingUnverifiable(
+  path: string,
+  command: PmReadOutputSurface,
+  state: Pick<ReadOutputContinuationState, "continuedPath" | "declaredPaths">,
+): boolean {
+  const segments = path.split(".");
+  for (let end = 1; end < segments.length; end += 1) {
+    if (readOutputRetainsTail(command, segments.slice(0, end).join("."))) return true;
+  }
+  const moved = readOutputRetainsTail(command, path) || path === state.continuedPath;
+  return moved && state.declaredPaths.some((declared) => declared.startsWith(`${path}.`));
+}
+
+/** The collections a budget pass shortened, each with the complete row count it was captured with. */
+function budgetShortenedCollections(
+  projected: Record<string, unknown>,
+  collectionsBeforeBudget: ReadonlyMap<string, ReadOutputCollectionBeforeBudget>,
+): { path: string; total_rows: number }[] {
+  const kept = new Map(readOutputContinuationRowCollections(projected).map((collection) => [collection.path, rowCount(collection.value)]));
+  return [...collectionsBeforeBudget.entries()].flatMap(([path, before]) =>
+    (kept.get(path) ?? before.rows) < before.rows ? [{ path, total_rows: before.totalRows }] : [],
+  );
+}
+
+/**
+ * Whether a collection contains, or lies inside, the one the output cursor
+ * that served this page sliced. Its rows on this page are not the rows a
+ * replay of the original request holds at that path, so a cursor fingerprinted
+ * here would be refused as stale, or resume at the wrong rows (Codex review
+ * round 9 of PR #1869). The sliced collection itself continues by offset.
+ */
+function overlapsContinuedPath(path: string, continuedPath: string | undefined): boolean {
+  return continuedPath !== undefined && (continuedPath.startsWith(`${path}.`) || path.startsWith(`${continuedPath}.`));
+}
+
+/** Each proper prefix of a dotted path, with the segment that follows it: `a.0.b` gives `a` with `0` and `a.0` with `b`. */
+function pathOwners(path: string): [owner: string, row: string][] {
+  const segments = path.split(".");
+  const owners: [string, string][] = [];
+  for (let end = 1; end < segments.length; end += 1) owners.push([segments.slice(0, end).join("."), segments[end]!]);
+  return owners;
+}
+
+/** The row keys under which each owner path holds a cut collection, indexed once per settlement (CodeRabbit review of PR #1869). */
+function indexCutRowKeys(cutPaths: readonly string[]): ReadonlyMap<string, readonly string[]> {
+  const index = new Map<string, string[]>();
+  for (const cut of cutPaths) {
+    for (const [owner, row] of pathOwners(cut)) {
+      const rows = index.get(owner);
+      if (rows === undefined) index.set(owner, [row]);
+      else rows.push(row);
+    }
+  }
+  return index;
+}
+
+/** Whether a cut path lies under a row the page keeps in the collection at `path`. */
+function keptRowLostNestedRows(path: string, rows: unknown, cutRowKeys: ReadonlyMap<string, readonly string[]>): boolean {
+  return (cutRowKeys.get(path) ?? []).some((row) => collectionHoldsRow(rows, row));
+}
+
+/** Whether a collection on the page still holds the row a nested path names by position or key. */
+function collectionHoldsRow(rows: unknown, row: string): boolean {
+  return Array.isArray(rows) ? Number(row) < rows.length : isRecord(rows) && Object.hasOwn(rows, row);
+}
+
+/**
+ * Whether a row a replay page delivers from its sliced collection holds a
+ * collection this budget pass shortened, compared by identity: the pass cuts
+ * rows in place, so one whose row it later dropped is no longer reachable
+ * from the rows it delivers.
+ */
+function replayRowsHoldShortened(
+  projected: Record<string, unknown>,
+  continuedPath: string | undefined,
+  shortened: ReadonlySet<object>,
+): boolean {
+  if (continuedPath === undefined) return false;
+  const collection = readOutputDeclaredRowCollections(projected).find((entry) => entry.path === continuedPath)?.value;
+  // A pass that shortened only the sliced collection shortened nothing under its rows.
+  if ([...shortened].every((value) => value === collection)) return false;
+  const pending: unknown[] = [collection];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (typeof value !== "object" || value === null) continue;
+    if (value !== collection && shortened.has(value)) return true;
+    // Queued one at a time: a wide collection would overflow an argument list (Codex review round 27 of PR #1869).
+    for (const entry of Array.isArray(value) ? value : Object.values(value)) pending.push(entry);
+  }
+  return false;
+}
+
+/**
+ * The producer cursor a budget pass leaves: rebased onto its delivered rows
+ * where it withheld rows of its own, else as an output limit settled it.
+ */
+function settleBudgetPassProducerCursor(
+  compacted: Record<string, unknown>,
+  state: ReadOutputContinuationState,
+  rowsCompacted: boolean,
+  cutCensus: () => ReadOutputCutCensus,
+): ProducerCursorRebase {
+  // This read's own output limit settled the cursor where it withheld one,
+  // with a reissue or without (a read that selects by its bounded delivery). A
+  // budget pass that only shortens strings leaves that decision as it is; one
+  // that withholds rows of its own owns the cursor again only on a page whose
+  // only cut collection is `items`: a cursor rebuilt over a nested collection
+  // either pass cut would skip that collection's rows (GH-1371). Read from this
+  // read's state, never from a page's `applied_bound`, which may be a
+  // producer's (CodeRabbit reviews of PR #1869).
+  if (state.outputLimitWithheldCursor === true && !(rowsCompacted && cutCensus().paths.every((path) => path === "items"))) {
+    return "impossible";
+  }
+  return rebaseCompactedProducerCursor(compacted, state, state.cursorContinuesExistingPage, cutCensus().paths);
+}
+
+/**
+ * A row's own `id`, the identity a native list or search cursor is keyed by
+ * whenever its rows carry one. A rebase reads no other field: a full search
+ * hit, a `--fields item.id` row, or a custom field that happens to be called
+ * `item` may carry an id-shaped value that is not that identity, so those
+ * pages name the reissue instead (PR #1869 review round 4). A row whose
+ * element or `id` getter throws has no identity a cursor can be keyed by, so
+ * its page names the reissue rather than failing the read (Codex review round
+ * 15 of PR #1869).
+ */
+function readOutputOwnRowId(rows: readonly unknown[], index: number): unknown {
+  try {
+    // An indexed read: a payload array may carry its own `at` (Codex review round 10 of PR #1869).
+    // Only the row's own field names it: an inherited one does not serialize
+    // (CodeRabbit review of PR #1869).
+    const row = rows[index];
+    return isRecord(row) && Object.hasOwn(row, "id") ? row.id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether a producer cursor after the kept `items` would skip or repeat rows.
+ * It could skip nested rows withheld from the kept rows, as an output cursor
+ * would (Codex review round 9 of PR #1869), including where no census can tell
+ * which rows those are because the kept rows moved (round 11). On a page an
+ * output cursor served for any collection but `items` itself, `items` holds
+ * the producer's rows cut again from the first, not the rows after those an
+ * earlier page delivered, so a cursor after them would repeat rows (Codex
+ * review rounds 14 and 16).
+ */
+function producerCursorWouldStrandRows(
+  projected: Record<string, unknown>,
+  state: ReadOutputContinuationState,
+  cutPaths: readonly string[],
+): boolean {
+  return (
+    keptRowLostNestedRows("items", projected.items, indexCutRowKeys(cutPaths)) ||
+    positionalNestingUnverifiable("items", state.command, state) ||
+    (state.continuedPath !== undefined && state.continuedPath !== "items") ||
+    inheritedCompanionCut(projected, state)
+  );
+}
+
 function rebaseCompactedProducerCursor(
   projected: Record<string, unknown>,
-  originalItems: readonly unknown[],
-  cursorSource: unknown,
+  state: ReadOutputContinuationState,
   cursorContinuesExistingPage: boolean,
-  originalItemOffset: number,
-): boolean {
-  if (typeof cursorSource !== "string" || !Array.isArray(projected.items)) {
-    return false;
-  }
-  const retainedCount = projected.items.length;
+  cutPaths: readonly string[],
+): ProducerCursorRebase {
+  if (cutPaths.length === 0) return "not_needed";
+  if (producerCursorWouldStrandRows(projected, state, cutPaths)) return "impossible";
+  // Native producers page `items`. An extension may page another collection
+  // and return `items` beside it, a replacing handler pages its own rows, and
+  // an output_format service may reorder the producer's: none of their
+  // cursors is rebased from the rows delivered, on either pass (Codex review
+  // round 6 of PR #1869).
+  if (!state.nativeHandler) return "impossible";
+  const { originalItems, cursorSource, originalItemOffset } = state;
+  const kept = projected.items;
   const originalItemCount = originalItems.length;
-  if (retainedCount === 0 || retainedCount >= originalItemCount) {
-    return false;
+  // A cut keeps at least one row and drops at least one, else no rebase applies.
+  if (typeof cursorSource !== "string" || !Array.isArray(kept) || kept.length === 0 || kept.length >= originalItemCount) {
+    return "impossible";
   }
+  const retainedCount = kept.length;
   let cursor;
   try {
     cursor = decodeQueryCursorEnvelope(cursorSource);
   } catch {
-    return false;
+    return "impossible";
   }
   const sourceIndex = cursor.after_index;
-  if (sourceIndex === undefined) return false;
-  const last = originalItems[retainedCount - 1];
-  if (Object.prototype.toString.call(last) !== "[object Object]") {
-    return false;
+  if (sourceIndex === undefined) return "impossible";
+  // A producer cursor names its page's last row; a row that does not read as
+  // that id is not the row the cursor was keyed by. A budget-compacted last
+  // page has only the incoming cursor, whose row is not on the page (pm-2lx2fs).
+  if (cursorContinuesExistingPage && readOutputOwnRowId(originalItems, originalItems.length - 1) !== cursor.after_id) {
+    return "impossible";
   }
-  const lastId = Reflect.get(last as object, "id") as unknown;
-  if (typeof lastId !== "string" || lastId.length === 0) return false;
+  const lastId = readOutputOwnRowId(originalItems, retainedCount - 1);
+  if (typeof lastId !== "string" || lastId.length === 0) return "impossible";
   const afterIndex = cursorContinuesExistingPage
     ? sourceIndex - (originalItemCount - retainedCount)
     : sourceIndex + originalItemOffset + retainedCount;
-  if (afterIndex < 0) return false;
-  projected.next_cursor = encodeQueryCursor(
-    cursor.fingerprint,
-    lastId,
-    afterIndex,
-    cursor.snapshot,
-  );
-  return true;
+  const rebased = decodableQueryCursor(cursor.fingerprint, lastId, afterIndex, cursor.snapshot);
+  if (rebased === undefined) return "impossible";
+  projected.next_cursor = rebased;
+  return "rebased";
 }
+
+/**
+ * The query cursor at a position, where the decoder every replay runs accepts
+ * it. One it refuses, such as one a longer row id pushed past its length
+ * ceiling, is no route, so the page names its reissue instead (Codex review
+ * round 35 of PR #1869).
+ */
+function decodableQueryCursor(fingerprint: string, afterId: string, afterIndex: number, snapshot: string | undefined): string | undefined {
+  if (afterIndex < 0) return undefined;
+  const encoded = encodeQueryCursor(fingerprint, afterId, afterIndex, snapshot);
+  try {
+    decodeQueryCursorEnvelope(encoded);
+    return encoded;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The declared collections a row ceiling cut, as producer rows or for
+ * output-cursor replay: a producer cursor positioned after the whole producer
+ * page would skip their withheld rows.
+ */
+function readOutputCutPaths(
+  projected: Record<string, unknown>,
+  rowsBefore: ReadonlyMap<string, number>,
+): readonly string[] {
+  return readOutputCutCensus(projected, rowsBefore).paths;
+}
+
+/** The collections a cut shortened, the row counts of every collection the page still holds, and which rows each holds. */
+interface ReadOutputCutCensus {
+  readonly paths: readonly string[];
+  readonly retained: ReadonlyMap<string, number>;
+  /** Each collection the page still holds, by path. */
+  readonly kept: ReadonlyMap<string, unknown>;
+}
+
+function readOutputCutCensus(
+  projected: Record<string, unknown>,
+  rowsBefore: ReadonlyMap<string, number>,
+): ReadOutputCutCensus {
+  // Nothing counted before is nothing cut: a budget pass that has not cut rows
+  // yet reads no declaration (Codex review round 26 of PR #1869). Retained
+  // and kept collections are only ever consulted for a cut path.
+  if (rowsBefore.size === 0) return { paths: [], retained: new Map(), kept: new Map() };
+  // A nested collection under a row the cut removed leaves the page: absent
+  // from the census, it counts as cut.
+  const kept = new Map<string, unknown>(readOutputDeclaredRowCollections(projected).map((collection) => [collection.path, collection.value]));
+  if (!kept.has("items") && Array.isArray(projected.items)) kept.set("items", projected.items);
+  const retained = new Map([...kept].map(([path, value]) => [path, rowCount(value as unknown[] | Record<string, unknown>)]));
+  return {
+    paths: [...rowsBefore].flatMap(([path, before]) => ((retained.get(path) ?? 0) < before ? [path] : [])),
+    retained,
+    kept,
+  };
+}
+
+/** Every collection a page declares: its producer rows and its replayable collections. */
+function readOutputDeclaredRowCollections(
+  result: Record<string, unknown>,
+): PmReadOutputRowCollection[] {
+  return [
+    ...readOutputRowCollections(result),
+    ...readOutputContinuationRowCollections(result),
+  ];
+}
+
+/**
+ * Whether the page still delivers a collection beside `items` that an earlier
+ * budget pass shortened. A cut on this read retires that collection's
+ * continuation, a producer cursor continues `items` alone, and a replay of
+ * this page never holds the rows its input withheld, so neither pass rebases
+ * the cursor or offers a budget continuation here: only the reissue or the
+ * retry still restores those rows (Codex review rounds 17 to 19 of PR #1869).
+ * A collection under a top-level field an include selection dropped is not
+ * delivered at all. One under a field the page keeps counts whatever the
+ * selection removed below it: a nested path names its row by position, which
+ * the earlier cut may have moved, so only the owner field is judged (Greptile
+ * review of PR #1869).
+ */
+function inheritedCompanionCut(
+  projected: Record<string, unknown>,
+  state: Pick<ReadOutputContinuationState, "inheritedCompanionPaths">,
+): boolean {
+  return state.inheritedCompanionPaths().some((path) => Object.hasOwn(projected, path.split(".", 1)[0]!));
+}
+
+/**
+ * Retire an output-cursor continuation an earlier budget pass attached: its
+ * offsets count the rows that pass delivered, which this cut has reduced, so
+ * replaying it would skip them. The page continues with the producer cursor
+ * this cut rebased, or with the reissue `applied_bound.recovery` names; the
+ * budget recovery keeps the earlier budget. `reissueLimit` null: the cut named
+ * no reissue, as none is vouched for, so the retry repeats the read and names
+ * neither. A page whose continuation_kind
+ * names a cursor has one to retire even where a lean rendering dropped the
+ * `continuations` array; only the receipt rewrite needs a usable budget.
+ */
+function invalidateInheritedOutputContinuation(
+  projected: Record<string, unknown>,
+  continuation: "producer_cursor" | "none",
+  reissueLimit?: number | null,
+): void {
+  const receipt = readInheritedBudgetReceipt(projected.output_budget_truncation);
+  // The guidance to retire: an output continuation, or a cursor an earlier cut
+  // named, which this cut may have rebased again or withheld. A projection that
+  // dropped the receipt can still carry its continuation_kind.
+  const continues =
+    receipt.continues || projected.continuation_kind === "producer_cursor" || projected.continuation_kind === "output_cursor";
+  if (!continues) return;
+  projected.continuation_kind = continuation;
+  // A receipt without a positive whole budget names no recovery that could run.
+  const tokens = receipt.tokens;
+  if (tokens === undefined) return;
+  projected.output_budget_truncation = {
+    ...receipt.fields,
+    // The budget the retry below carries, as read once (CodeRabbit review of PR #1869).
+    budget_tokens: tokens,
+    continuation_available: false,
+    continuation_cursor_rebased: continuation === "producer_cursor",
+    continuations: [],
+    // The retry keeps the earlier budget, so its multiplier is 1 (Codex review round 17 of PR #1869).
+    recovery_budget_multiplier: 1,
+    ...budgetReissue(
+      tokens,
+      // `null`: the cut named no reissue, so the retry names no cursor either and only repeats this read.
+      reissueLimit === null
+        ? `A later output limit cut this page, and no reissue is known to restore the rows it withheld; --output-budget ${String(tokens)} repeats this read.`
+        : `A later output limit cut this page: continue with next_cursor, with --output-budget ${String(tokens)}.`,
+      reissueLimit === undefined || reissueLimit === null ? undefined : { limit: reissueLimit, budget: tokens },
+    ),
+  };
+}
+
+/**
+ * The inherited budget receipt's fields a later cut reads, each read once. The
+ * receipt is payload: one whose fields throw when read offers no continuation
+ * and no usable budget, and is left as it was (Codex review round 20 of PR #1869).
+ */
+function readInheritedBudgetReceipt(value: unknown): { continues: boolean; tokens?: number; fields: Record<string, unknown> } {
+  try {
+    if (!isRecord(value)) return { continues: false, fields: {} };
+    const continuations: unknown = value.continuations;
+    const tokens: unknown = value.budget_tokens;
+    // Every own enumerable field, symbols included, is copied in its place as
+    // a data property, as a spread copies it, with one read: these two from
+    // the values just read, so no getter is read twice (CodeRabbit and
+    // Greptile reviews of PR #1869).
+    const captured = new Map<PropertyKey, unknown>([
+      ["continuations", continuations],
+      ["budget_tokens", tokens],
+    ]);
+    const source = value as Record<PropertyKey, unknown>;
+    const fields: Record<string, unknown> = Object.fromEntries(
+      Reflect.ownKeys(value)
+        .filter((key) => Object.prototype.propertyIsEnumerable.call(value, key))
+        .map((key) => [key, captured.has(key) ? captured.get(key) : source[key]]),
+    );
+    return {
+      continues: Array.isArray(continuations) && continuations.length > 0,
+      ...(typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0 ? { tokens } : {}),
+      fields,
+    };
+  } catch {
+    return { continues: false, fields: {} };
+  }
+}
+
+/**
+ * The read surfaces a reissue with a larger output limit reruns as the same
+ * read: each selects its rows from tracker state its own run leaves as it
+ * found it. `list`, `search` and `events` write only caches that never change
+ * a result, and `get` records a usage event for the item it serves, which it
+ * selects by id. Hybrid surfaces count because admission refuses output
+ * controls beside their writes (`HYBRID_READ_MUTATION_KEYS`). Every other
+ * surface names no reissue:
+ * - `context` and `next` record what they serve as usage feedback, which
+ *   ranks their next run;
+ * - `deps` measures its own token budget on the bounded delivery;
+ * - `health`, `graph`, `validate`, `assurance` and `stats` can write as they
+ *   read (refreshed vectors and created history streams, a saved audit
+ *   baseline, auto-fixes, applied presets and recorded verdicts, recorded
+ *   observations), so a rerun reports the state the first run left;
+ * - `comments-audit` is served by a package's handler;
+ * - a first `activity` page evaluates a fresh clock, and only its own cursor
+ *   pins one (see {@link readReissueIsVouched}).
+ * The default withholds, so a surface joins only once it is known to read:
+ * a writer this list misses costs a reissue, never a lost row (Codex review
+ * rounds 48 to 55 of PR #1869).
+ */
+const REISSUE_REPRODUCIBLE_READ_SURFACES: ReadonlySet<PmReadOutputSurface> = new Set<PmReadOutputSurface>([
+  "list",
+  "search",
+  "get",
+  "history",
+  "events",
+  "contracts",
+  "comments",
+  "notes",
+  "learnings",
+  "files",
+  "docs",
+  "aggregate",
+  "duplicates",
+  "package-catalog",
+  "package-manage",
+]);
+
+/**
+ * Whether a reissue with a larger output limit is known to return the cut
+ * page's rows again. Only when all of these hold:
+ * - the native handler produced the page: an extension command, or a handler
+ *   that replaced a native one, may write as it reads, and the host cannot
+ *   tell;
+ * - no result-replacing hook (a command-result override or an `output_format`
+ *   service) is active: a hook may return other rows on the rerun, and
+ *   comparing identities can only judge the rows of this run (CodeRabbit
+ *   review of PR #1869);
+ * - the surface is a reproducible read, or an `activity` page read with
+ *   `--after`, which replays the cursor's clock;
+ * - no bounded context-intent pass charged the delivered envelope before it
+ *   settled its rows (the intent layer says so for the pass it ran).
+ * A relative filter a producer re-resolves on every call moves its own
+ * cursor's window the same way; that producer defect is pm-983tyj.
+ */
+function readReissueIsVouched(
+  command: PmReadOutputSurface,
+  options: Readonly<Record<string, unknown>>,
+  nativeHandler: boolean,
+): boolean {
+  if (!nativeHandler || hasActiveResultReplacingHooks()) return false;
+  const reproducible = REISSUE_REPRODUCIBLE_READ_SURFACES.has(command) || (command === "activity" && typeof options.after === "string");
+  return reproducible && resolveReadOutputPassHooks(options)?.selectsByBoundedDelivery !== true;
+}
+
+/** Commands whose page reports an absent continuation as `next_cursor: null` rather than omitting it. */
+const NULL_NEXT_CURSOR_READ_SURFACES = new Set<PmReadOutputSurface>(["list"]);
+
+/** Remove a producer cursor that would continue past withheld rows, in the command's own no-cursor spelling. */
+function withholdProducerCursor(
+  projected: Record<string, unknown>,
+  command: PmReadOutputSurface,
+): void {
+  if (NULL_NEXT_CURSOR_READ_SURFACES.has(command)) projected.next_cursor = null;
+  else delete projected.next_cursor;
+  withholdGroupCursor(projected, command);
+}
+
+/**
+ * `aggregate` names its producer cursor `next_after`, the key of the last
+ * group it delivered, which nothing rebases (Codex review round 46 of PR
+ * #1869). Wherever a cut leaves no producer cursor that continues the page,
+ * it goes too, whether or not an output cursor takes `next_cursor` (round 48).
+ */
+function withholdGroupCursor(projected: Record<string, unknown>, command: PmReadOutputSurface): void {
+  if (command === "aggregate" && typeof projected.next_after === "string") projected.next_after = null;
+}
+
+/** Whether the page offers a producer cursor: `next_cursor`, or `aggregate`'s `next_after`. */
+function offersProducerCursor(projected: Record<string, unknown>, command: PmReadOutputSurface): boolean {
+  return (projected.next_cursor !== undefined && projected.next_cursor !== null) || (command === "aggregate" && typeof projected.next_after === "string");
+}
+
+/**
+ * An --output-limit that cut a page keeps its cursor only when the cursor
+ * continues with the first withheld row. Otherwise the page carries no cursor
+ * and names the reissue that delivers those rows: the same request with an
+ * output limit no collection of this page exceeds (pm-xrd38g).
+ */
+function settleOutputLimitedProducerCursor(
+  projected: Record<string, unknown>,
+  beforeBound: Record<string, unknown>,
+  state: ReadOutputContinuationState,
+  command: PmReadOutputSurface,
+  options: Readonly<Record<string, unknown>>,
+): number | undefined {
+  const bound = projected.applied_bound;
+  // Only a receipt this pass wrote settles: a result projected again keeps the one it already carries.
+  // Identity first: a receipt the producer supplied is payload, which this pass never inspects, not even its
+  // type (Codex review rounds 20 and 41).
+  if (bound === beforeBound.applied_bound || !isRecord(bound) || bound.kind !== "output_limit") return undefined;
+  // Only a page whose own producer cursor fixes the rows' positions is rebased.
+  // On a last page they would be a guess from the incoming cursor: the producer
+  // starts after its row, or at its index once that row is deleted. The reissue
+  // repeats that cursor and lets the producer place it, so it stays exact.
+  // This pass cut a declared collection, so a cursor that is not rebased
+  // would skip the rows it withheld. Only a native page whose single cut
+  // collection is the `items` its cursor pages can be rebased: a cut to any
+  // other collection has no cursor of its own on this path.
+  if (state.cursorContinuesExistingPage && state.nativeHandler) {
+    const cutPaths = readOutputCutPaths(projected, state.rowsBefore);
+    if (cutPaths.every((path) => path === "items") && rebaseCompactedProducerCursor(projected, state, true, cutPaths) === "rebased") {
+      invalidateInheritedOutputContinuation(projected, "producer_cursor");
+      return undefined;
+    }
+  }
+  // Any cursor the page still offers, whatever its representation (an
+  // extension's own offset token, `aggregate`'s group key), would skip the
+  // rows this cut withheld. The budget pass reads this decision from the state.
+  state.outputLimitWithheldCursor = true;
+  if (offersProducerCursor(projected, command)) withholdProducerCursor(projected, command);
+  // A page the host cannot vouch a reissue for names none the replacement
+  // rule would trust (Codex review rounds 48 to 52 of PR #1869). Asked only
+  // here, once this pass cut rows (round 50). An inherited budget continuation
+  // is retired all the same: its offsets count rows this cut no longer
+  // delivers (Greptile and CodeRabbit reviews).
+  if (!readReissueIsVouched(command, options, state.nativeHandler)) {
+    invalidateInheritedOutputContinuation(projected, "none", null);
+    return undefined;
+  }
+  // The bound's own census of the uncut page: no collection exceeds this limit.
+  // A fold, not a spread: a caller's contract may declare more collections
+  // than an engine accepts as arguments.
+  const reissueLimit = readOutputRowCollections(beforeBound).reduce(
+    (largest, collection) => Math.max(largest, rowCount(collection.value)),
+    0,
+  );
+  projected.applied_bound = {
+    ...bound,
+    restore_with: "recovery",
+    recovery: {
+      cli: `--output-limit ${String(reissueLimit)}`,
+      sdk: { outputLimit: reissueLimit },
+      mcp: { outputLimit: reissueLimit },
+    },
+  };
+  // After the reissue is named, so a retired budget continuation's retry carries it.
+  invalidateInheritedOutputContinuation(projected, "none", reissueLimit);
+  return reissueLimit;
+}
+
+/** How a row ceiling left the producer cursor: still exact, rebased onto the withheld rows, or unable to continue there. */
+type ProducerCursorRebase = "not_needed" | "rebased" | "impossible";
 
 /** Producer coordinates and complete selected snapshots, captured before row ceilings. */
 interface ReadOutputContinuationState {
@@ -2549,6 +3458,41 @@ interface ReadOutputContinuationState {
   cursorSource: unknown;
   /** The unprojected producer result, whose rows keep fields a projection drops. */
   producer: Record<string, unknown>;
+  /** Read surface the page belongs to; only native producers page `items`. */
+  command: PmReadOutputSurface;
+  /** Rows in every declared collection, and in the `items` a producer cursor pages, before row ceilings, by path. */
+  rowsBefore: ReadonlyMap<string, number>;
+  /** Whether the census still waits for the copy a budget's row compaction cuts, because no output limit cut the page. */
+  censusFromBudgetCopy: boolean;
+  /** Whether the native handler produced the page and no service replaced it, so its cursor pages these `items`. */
+  nativeHandler: boolean;
+  /** The collection the output cursor that served this page sliced, if one did. */
+  continuedPath: string | undefined;
+  /** Every collection path the row contract declared before any ceiling, resolved or not. */
+  declaredPaths: readonly string[];
+  /**
+   * Collections beside `items` that an earlier budget pass shortened, read
+   * from the receipt the unprojected producer page carried, so no projection
+   * can drop it (Codex review round 18 of PR #1869). Read once, and only when
+   * a cut needs the answer: a page nothing cuts never reads the receipt
+   * (Codex review round 32).
+   */
+  inheritedCompanionPaths: () => readonly string[];
+  /**
+   * The reissue this read's own output limit named, with the page before and
+   * after its cut: a budget retry carries it, sized for the rows it restores.
+   * Never read from a receipt the producer supplied.
+   */
+  outputLimitReissue?: OutputLimitReissue;
+  /** Set where this read's own output limit cut rows and left no rebased producer cursor, with a reissue or without. */
+  outputLimitWithheldCursor?: true;
+}
+
+/** A reissue an output limit named on this read, and the pages that size its budget. */
+interface OutputLimitReissue {
+  readonly limit: number;
+  readonly before: Record<string, unknown>;
+  readonly after: Record<string, unknown>;
 }
 
 /** Count array entries or object-map values in one row collection. */
@@ -2563,8 +3507,15 @@ function captureReadOutputContinuationState(
   command: PmReadOutputSurface,
   cursor: PmReadOutputCursorEnvelope | undefined,
   options: Record<string, unknown>,
-  bindings?: ReadonlyMap<string, PmReadOutputRowCollection>,
+  bindings: ReadonlyMap<string, PmReadOutputRowCollection> | undefined,
 ): ReadOutputContinuationState {
+  // The census and declared paths are taken only once a row ceiling cuts:
+  // after an output limit cut the page (adoptOutputLimitCensus), else from
+  // the copy a budget's compaction is about to cut rows from, with the reader
+  // that counts what it kept. A page nothing cuts, one that fits after string
+  // compaction, or a collection or declaration the copy does not hold, is
+  // never read for them (Codex review rounds 21 to 26, 30 and 31 of PR #1869).
+  let companionPaths: string[] | undefined;
   const collectionsBeforeBudget = new Map(
     readOutputContinuationRowCollections(projected).map((collection) => {
       const rows = rowCount(collection.value);
@@ -2603,11 +3554,81 @@ function captureReadOutputContinuationState(
       : [],
     originalItemOffset,
     cursorContinuesExistingPage,
-    cursorSource: cursorContinuesExistingPage
-      ? projected.next_cursor
-      : options.after,
+    cursorSource: readOutputProducerCursorSource(projected, options),
     producer: source,
+    command,
+    rowsBefore: new Map(),
+    censusFromBudgetCopy: true,
+    nativeHandler: readOutputPageIsNative(command, options),
+    continuedPath: cursor?.path,
+    declaredPaths: [],
+    inheritedCompanionPaths: () => (companionPaths ??= inheritedCompanionPaths(source)),
   };
+}
+
+/**
+ * The collections beside `items` an incoming budget receipt names as
+ * shortened. Indexed reads into a host-owned array: the receipt is payload,
+ * and its array may carry its own `some` (Codex review round 18 of PR #1869).
+ * A receipt that throws when read names none, as the read did before it was
+ * consulted here (Codex review round 19).
+ */
+function inheritedCompanionPaths(source: Record<string, unknown>): string[] {
+  const paths: string[] = [];
+  try {
+    const truncation = source.output_budget_truncation;
+    const listed: unknown = isRecord(truncation) ? truncation.compacted_row_paths : undefined;
+    if (!Array.isArray(listed)) return paths;
+    for (let index = 0; index < listed.length; index += 1) {
+      const path: unknown = listed[index];
+      if (typeof path === "string" && path !== "items" && !path.startsWith("items.")) paths.push(path);
+    }
+    return paths;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Rows in every collection a ceiling may cut, by path: each declared
+ * collection, and the `items` a producer cursor pages whether or not the
+ * contract declares them, since budget compaction cuts undeclared arrays too
+ * (Codex review round 9 of PR #1869).
+ */
+function readOutputRowCensus(projected: Record<string, unknown>): Map<string, number> {
+  const census = new Map(readOutputDeclaredRowCollections(projected).map((collection) => [collection.path, rowCount(collection.value)]));
+  if (!census.has("items") && Array.isArray(projected.items)) census.set("items", projected.items.length);
+  return census;
+}
+
+/** Every collection path a page's row contract declares, resolved or not. */
+function readOutputDeclaredRowPaths(page: Record<string, unknown>): string[] {
+  return [...new Set([...readOutputRowPaths(page), ...readOutputContinuationRowPaths(page)])];
+}
+
+/** Count the copy a budget's row compaction is about to cut, once, before its first cut, where no output limit counted the page already. */
+/**
+ * Take the census and declared paths where an output limit cut the page. A
+ * page it left whole is the page the budget pass copies, so that copy's census
+ * stands for it, and no collection or declaration is read again for a cut that
+ * never happened (Codex review rounds 30 and 31 of PR #1869).
+ */
+function adoptOutputLimitCensus(
+  state: ReadOutputContinuationState,
+  beforeBound: Record<string, unknown>,
+  bounded: Record<string, unknown>,
+): void {
+  if (bounded === beforeBound) return;
+  state.rowsBefore = readOutputRowCensus(beforeBound);
+  state.declaredPaths = readOutputDeclaredRowPaths(beforeBound);
+  state.censusFromBudgetCopy = false;
+}
+
+function adoptBudgetCopyCensus(state: ReadOutputContinuationState, copy: Record<string, unknown>): void {
+  if (!state.censusFromBudgetCopy) return;
+  state.censusFromBudgetCopy = false;
+  state.rowsBefore = readOutputRowCensus(copy);
+  state.declaredPaths = readOutputDeclaredRowPaths(copy);
 }
 
 /** Recompact the rendered envelope after attaching disclosure, cursor, and session metadata while retaining nonpassing assurance rows. */
@@ -2653,24 +3674,31 @@ function compactReadOutputProjection(
     bindingBudget.tokens,
     minimumRowsByPath,
     format,
-    (compacted) => {
+    (compacted, shortened) => {
       refreshReadOutputDeliveredCounts(compacted, deliveredSource);
       refreshTailRetentionRowCounters(compacted, resolved.command, continuationState);
-      const continuationCursorRebased = rebaseCompactedProducerCursor(
+      // One census per trial: the cursor settles and the disclosure read the
+      // same rows, which neither rewrites (CodeRabbit review of PR #1869).
+      let census: ReadOutputCutCensus | undefined;
+      const cutCensus = (): ReadOutputCutCensus => (census ??= readOutputCutCensus(compacted, continuationState.rowsBefore));
+      const continuationCursor = settleBudgetPassProducerCursor(
         compacted,
-        continuationState.originalItems,
-        continuationState.cursorSource,
-        continuationState.cursorContinuesExistingPage,
-        continuationState.originalItemOffset,
+        continuationState,
+        receipt.rows_compacted,
+        cutCensus,
       );
       attachReadOutputTruncationDisclosure(
         compacted,
         resolved,
         receipt,
         bindingBudget,
-        continuationCursorRebased,
+        continuationCursor,
         measuredResultTokens,
         continuationState.collectionsBeforeBudget,
+        cutCensus,
+        continuationState,
+        format,
+        shortened,
       );
       if (resolved.command === "history" && isRecord(compacted.projection)) {
         compacted.has_more =
@@ -2693,6 +3721,7 @@ function compactReadOutputProjection(
     (path) => readOutputRetainsTail(resolved.command, path),
     resolved.command,
     deferredPath,
+    (copy) => adoptBudgetCopyCensus(continuationState, copy),
   );
 }
 

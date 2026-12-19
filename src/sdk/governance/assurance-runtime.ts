@@ -19,7 +19,7 @@ import type {
   AssuranceValue,
 } from "./assurance.js";
 import { runGraph, type GraphCommandOptions } from "../graph/run.js";
-import { runHealth } from "./health.js";
+import { runHealth, type RunHealthOptions } from "./health.js";
 import { runValidate } from "./validate.js";
 import { runList } from "../query/list.js";
 import { AssuranceSourceResolutionError } from "./assurance-mutation-error.js";
@@ -41,6 +41,7 @@ import {
   resolveItemTypeRegistry,
   resolveRuntimeStatusRegistry,
 } from "../runtime-primitives.js";
+import { withBoundedProvenanceScan } from "./health-scan-scope.js";
 
 /** Resolver contributed by an embedding host or extension package. */
 export type AssuranceProviderResolver = (
@@ -205,6 +206,11 @@ function valueAtPath(
     `assurance field ${field} must resolve to a finite number or string array`,
     { source_kind: sourceKind, field, ...(check ? { check } : {}) },
   );
+}
+
+/** Health options that run every check while provenance keeps its bounded scan. */
+function boundedProvenanceHealthOptions(): RunHealthOptions {
+  return withBoundedProvenanceScan<RunHealthOptions>({ checkOnly: true, full: true });
 }
 
 function checkValue(
@@ -393,7 +399,8 @@ export async function createAssuranceWorkspaceContext(
         return checkValue(result, source.check, source.field, source.kind);
       }
       if (source.kind === "health") {
-        healthRun ??= runHealth(global, { checkOnly: true, full: true });
+        // Every check runs, but provenance keeps its bounded scan: a measured field never needs the complete history.
+        healthRun ??= runHealth(global, boundedProvenanceHealthOptions());
         const result = await healthRun;
         return checkValue(result, source.check, source.field, source.kind);
       }

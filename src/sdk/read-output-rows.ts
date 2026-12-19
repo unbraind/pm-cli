@@ -135,27 +135,68 @@ function reconciledRowContractEntry(
   }
 }
 
-/** Clone the owners along one row path and replace only its terminal value. */
+/**
+ * Each owner a batch of row-path replacements cloned, mapped to the payload
+ * object it copied. A clone holds only the owner's own enumerable fields, so a
+ * segment it lacks, an inherited one or a class accessor included, is read
+ * from that object, on which its accessor runs (CodeRabbit review, Codex
+ * review round 21 of PR #1869). The map lives only as long as its batch, so a
+ * returned page never keeps the rows it dropped alive (CodeRabbit and Greptile
+ * reviews of PR #1869), and holds its clones weakly, so the envelopes a batch
+ * supersedes are released as it goes (Codex review round 26).
+ */
+type RowPathCloneSources = WeakMap<object, Record<string, unknown>>;
+
+/** A record's field as the page held it before any cut: a host copy lacking it reads it from the object it copied. */
+function readOwnerField(record: Record<string, unknown>, segment: string, rowPathCloneSources: RowPathCloneSources): unknown {
+  const source = rowPathCloneSources.get(record) ?? record;
+  return record !== source && !Object.hasOwn(record, segment) ? source[segment] : record[segment];
+}
+
+/**
+ * Clone the owners along one row path and replace only its terminal value.
+ * `copiedOwners` collects every owner object the walk replaced with a copy.
+ */
 function replaceValueAtPath(
   result: Record<string, unknown>,
   rowPath: string,
   replacement: unknown,
+  rowPathCloneSources: RowPathCloneSources = new WeakMap(),
+  copiedOwners?: WeakSet<object>,
 ): Record<string, unknown> {
   const segments = rowPath.split(".");
   const replace = (value: unknown, offset: number): unknown => {
     if (offset === segments.length) return replacement;
     const segment = segments[offset]!;
+    // A collection declared under a row that is no longer there has nothing to
+    // replace. A cut never removes one first, since cuts run deepest first, but
+    // a row transform may shorten an owner's array (PR #1869 review round 8).
     if (Array.isArray(value)) {
       const index = Number(segment);
+      if (!Number.isInteger(index) || index < 0 || index >= value.length) return value;
       const cloned = [...value];
+      copiedOwners?.add(value);
       cloned[index] = replace(value[index], offset + 1);
       return cloned;
     }
+    // A transform may have made an owner row a primitive: nothing is below it.
+    if (typeof value !== "object" || value === null) return value;
     const record = value as Record<string, unknown>;
-    return {
-      ...record,
-      [segment]: replace(record[segment], offset + 1),
-    };
+    let next = replacement;
+    // The terminal is written unread, as main writes it, even where a parent
+    // projection removed it (Codex review round 23 of PR #1869). An owner is
+    // read as the collection lookup reads, so a proxy's own `get` answers
+    // (round 22); one that reads as nothing, which a row transform may leave,
+    // has nothing below it.
+    if (offset + 1 < segments.length) {
+      const owner = readOwnerField(record, segment, rowPathCloneSources);
+      if (owner === undefined) return value;
+      next = replace(owner, offset + 1);
+    }
+    const clone = { ...record, [segment]: next };
+    copiedOwners?.add(record);
+    rowPathCloneSources.set(clone, rowPathCloneSources.get(record) ?? record);
+    return clone;
   };
   return replace(result, 0) as Record<string, unknown>;
 }
@@ -293,6 +334,7 @@ export function mapReadOutputRows(
   transform: (row: unknown, path: string, index: number) => unknown,
 ): Record<string, unknown> {
   let projected = result;
+  const sources: RowPathCloneSources = new WeakMap();
   for (const collection of readOutputRowCollections(projected)) {
     const replacement = Array.isArray(collection.value)
       ? collection.value.map((row, index) =>
@@ -304,7 +346,7 @@ export function mapReadOutputRows(
             transform(row, collection.path, index),
           ]),
         );
-    projected = replaceValueAtPath(projected, collection.path, replacement);
+    projected = replaceValueAtPath(projected, collection.path, replacement, sources);
   }
   return projected;
 }
@@ -313,6 +355,17 @@ export function mapReadOutputRows(
  * Bound every declared row collection independently and report truncation.
  * A path named by `retainsTail` keeps its newest (last) rows instead of its
  * first rows, matching the producer's own latest-N `--limit`.
+ *
+ * Collections are cut deepest first. A nested declaration names its owner by
+ * position, so its cut writes through that owner before any cut of the owner's
+ * collection moves or drops it, and the owner's cut then keeps the nested cut
+ * rather than the declared rows (CodeRabbit review of PR #1869). Whether a
+ * deeper cut touched a collection is decided by identity: the cut copied the
+ * collection's declared object. Such a collection is read from the page as cut
+ * so far, its owners resolved as the cut resolves them (an array owner by
+ * numeric index), so a nested cut is kept whichever spelling (`0` or `00`) a
+ * declaration gives its owner's index (Codex review round 44). Any other
+ * collection is its declared value, read once (round 30).
  */
 export function boundReadOutputRows(
   result: Record<string, unknown>,
@@ -321,20 +374,30 @@ export function boundReadOutputRows(
 ): { result: Record<string, unknown>; truncated: boolean } {
   let projected = result;
   let truncated = false;
-  for (const collection of readOutputRowCollections(projected)) {
-    const entries = Array.isArray(collection.value)
-      ? collection.value
-      : Object.entries(collection.value);
+  const sources: RowPathCloneSources = new WeakMap();
+  const copiedOwners = new WeakSet<object>();
+  const depth = (path: string): number => path.split(".").length;
+  const collections = readOutputRowCollections(projected).sort((left, right) => depth(right.path) - depth(left.path));
+  for (const collection of collections) {
+    const value = copiedOwners.has(collection.value) ? readCutCollection(projected, collection.path, sources) : collection.value;
+    const entries = Array.isArray(value) ? value : Object.entries(value);
     if (entries.length <= amount) continue;
     truncated = true;
     const start = retainsTail(collection.path) ? entries.length - amount : 0;
     const kept = entries.slice(start, start + amount);
-    const replacement = Array.isArray(collection.value)
-      ? kept
-      : Object.fromEntries(kept as [string, unknown][]);
-    projected = replaceValueAtPath(projected, collection.path, replacement);
+    const replacement = Array.isArray(value) ? kept : Object.fromEntries(kept as [string, unknown][]);
+    projected = replaceValueAtPath(projected, collection.path, replacement, sources, copiedOwners);
   }
   return { result: projected, truncated };
+}
+
+/** A collection a deeper cut copied, as the page cut so far holds it, read along its owners as `replaceValueAtPath` reads them. */
+function readCutCollection(page: Record<string, unknown>, path: string, sources: RowPathCloneSources): unknown[] | Record<string, unknown> {
+  let value: unknown = page;
+  for (const segment of path.split(".")) {
+    value = Array.isArray(value) ? value[Number(segment)] : readOwnerField(value as Record<string, unknown>, segment, sources);
+  }
+  return value as unknown[] | Record<string, unknown>;
 }
 
 const FOCUS_KEYS = ["high_level", "low_level", "blocked_fallback"];

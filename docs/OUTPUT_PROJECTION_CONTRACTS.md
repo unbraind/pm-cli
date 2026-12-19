@@ -360,12 +360,95 @@ query fingerprint and a compact restore instruction. Continuations retain only
 the rows, next cursor and page state needed to advance the chain: `has_more`
 on every resumed page, true when `next_cursor` is present and false on the
 last page. An `--output-limit` that cuts a page's rows also sets `has_more`,
-with `truncated` and `applied_bound` naming that limit. Before following
-`next_cursor` from such a page, reissue the same `after` request with a higher
-limit, or none, to read the rows it withheld: a cut page may carry no usable
-cursor (`search` and `context` omit `next_cursor`, while `list --json` reports
-it as null), and a cursor it does carry may continue past those rows. On any
-other page, continue with `next_cursor` while `has_more` is true. A first
+with `truncated` and `applied_bound` naming that limit. On every page a loop
+continues with `next_cursor` while `has_more` is true: a producer cursor goes
+to `--after`, dropping any `--output-cursor` the request carried (a kept one is
+checked against its own slice and refused as `read_output_cursor_stale` once
+the rows differ; only a reissue or retry of the same slice keeps it), as does
+a non-null `next_after`, `aggregate`'s producer cursor, which it delivers
+without `next_cursor` or `has_more`; and an
+output cursor a budget left
+(`continuation_kind: "output_cursor"`) to `--output-cursor` with the same
+request and budget. A page whose budget shortened only values inside its rows
+(an undeclared nested list) keeps the producer's own cursor with
+`continuation_kind: "none"` beside a budget retry: every row is present, so the
+cursor still goes to `--after`, but a caller that needs the shortened values
+takes `output_budget_truncation.recovery` first, replacing the page, and
+continues from the replacement's cursor. The two cursors resume at different
+rows. A producer cursor kept
+after an output limit cut was rebased onto the first row the limit withheld;
+a budget output cursor resumes at the first row of its own collection the
+page did not deliver. On a page the read itself started, where a budget cut a
+collection that nothing on the page resumes, the page keeps no cursor of
+either kind and names its budget retry: a collection beside `items` that no
+continuation replays (one under a plain object such as `details.extras`
+included), or `items` itself where a row it keeps lost nested rows. A list
+inside a row that the contract does not declare is not such a collection:
+where the budget cut `items` rows and also shortened such a list inside a row
+the page keeps, the page keeps its `items` cursor and names no retry for those
+values, so a caller that needs them reruns the producer page with a larger
+`--output-budget` before following the cursor ([pm-ek50sp](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-ek50sp.toon); tracker record excluded from npm). A page an
+output cursor served is read for its sliced collection alone: a cut beside
+that collection withholds nothing, the sliced collection's own continuation
+stays, and the cut siblings' rows arrive through their own chains. A producer `next_cursor` and an `items` entry in
+`continuations` are alternative routes for `items`: follow one. Neither recovers a row withheld from another collection:
+that collection's own entry in `continuations` does, where the page offers
+one, and otherwise the reissue `applied_bound.recovery` names or the budget
+retry. Where the output limit
+step cannot keep a producer cursor (rows without their own `id`, such as full `search` hits, a
+cut to a collection beside `items`, a page from an extension, a replacing
+handler or an extension hook (a command-result override or an `output_format`
+service) that changed its rows' identities or order, `context`'s two
+focus collections, or
+the producer's last page, whose position the incoming `after` could only
+guess), the page carries no producer cursor (`search` and
+`context` omit `next_cursor`, while `list --json` reports it as null, unless
+a budget left its own output cursor) and
+`applied_bound.recovery` names the reissue: the same request, `after` and any
+`--output-cursor` included, with the `--output-limit` (`outputLimit`) it gives,
+which no collection of the page exceeds. Where that limit no longer matches the
+output cursor's binding, the reissue is refused as `read_output_cursor_stale`:
+restart the bounded read without `--output-cursor`, as the refusal says, and
+let the restarted pages replace the producer page and every page its cursors
+served. A reissue is named only where its rerun is known to return the same
+rows: the native handler produced the page unchanged, on a surface that only
+reads. `deps` and a context-intent read (`--for`) under a bounded budget select
+against a token budget measured on the bounded delivery, a first `activity`
+page's relative window would move on a fresh clock, `context` and `next`
+record what they serve as usage feedback that ranks their next run, `health`,
+`graph`, `validate`, `assurance` and `stats` can write as they read, and the
+host cannot vouch
+that extension code (an extension command, a replacing handler, a hook that
+replaced the rows) reads alone. Such a cut page discloses the cut in
+`applied_bound` alone. A budget continuation the page inherited is
+retired there too (`continuation_kind: "none"`). Where the budget on the same read cut rows
+and left no cursor, `output_budget_truncation.recovery` carries the combined
+retry (`outputLimit` with `outputBudget`, `--output-limit <n> --output-budget
+<m>`): use it only where it carries both controls. A budget that shortened only
+strings writes no `output_budget_truncation`, so `applied_bound.recovery` is
+the retry there, and stays the amount-only fallback everywhere. A page whose
+`applied_bound` names the reissue takes it first, even beside a cursor of
+either kind: a budget cursor never makes it optional. The reissued page
+replaces the cut one, whose rows it returns again, rather than being appended
+to it, and the loop continues from the replacement's own cursor and receipts,
+never from the cut page's cursor, whose rows the replacement would repeat. A
+retry without the output cursor restarts the producer page and so replaces
+that page and every page its cursors served. A page that names neither a
+cursor nor the reissue takes the retry `output_budget_truncation.recovery`
+names, where it names one, which replaces it the same way; a page that names
+none of them ends the loop. A retry that keeps an output cursor
+replaces only the slice that cursor served. Where the larger budget no longer
+matches the cursor's binding (an intent read's cursor is bound to its token
+budget), the retry is refused as `read_output_cursor_stale`: restart without
+`--output-cursor`, and let the restarted pages replace the producer page and
+every page its cursors served. Under an output session, a reissue or retry
+that keeps the output cursor replays the input state of the slice it
+replaces, and a restart without it replays the input state of the producer
+page it restarts, so the discarded slices' rows are neither returned as
+`context_ref` rows nor charged again; the loop carries the replacement's
+`read_session.next_state` forward. Where `budget_source` is
+`"session"`, a larger `outputBudget` cannot lift the session ceiling, so start
+a new output session with a larger `token_budget` ([pm-rgb8zc](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-rgb8zc.toon); tracker record excluded from npm) ([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon); tracker record excluded from npm). A first
 `search` or `context` page
 carries `has_more` only when more rows follow, so its absence ends the loop.
 `list` reports it in JSON and in `--full` TOON; its other TOON projections (the

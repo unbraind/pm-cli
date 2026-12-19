@@ -5,11 +5,13 @@
  */
 import {
   getActiveCommandContext,
+  hasActiveResultReplacingHooks,
   runActiveCommandOverride,
   runActiveRendererOverride,
   runActiveServiceOverrideSync,
   setActiveCommandResult,
 } from "../extensions/index.js";
+import { types } from "node:util";
 import { EXIT_CODE } from "../shared/constants.js";
 import { isHostOutputSuppressed } from "./output-control.js";
 import { projectMutationResult } from "./mutation-projection.js";
@@ -26,6 +28,7 @@ import {
 } from "../../sdk/read-output-contracts.js";
 import { readOutputPositionalRowPaths } from "../../sdk/read-output/positional-rows.js";
 import { resolveFinalizedRowPaths } from "../../sdk/read-output/row-command.js";
+import { READ_OUTPUT_PAGE_REPLACED_BY_EXTENSION, readOutputProducerCursorSource } from "../../sdk/read-output/provenance.js";
 import { resolvePmHistoryOperation } from "../../sdk/cli-contracts/command-aliases.js";
 import { GET_FACET_ROOTS } from "../../sdk/query/get-facet-roots.js";
 import { withDeliveredOutputRenderer } from "../../sdk/read-output-budget.js";
@@ -974,8 +977,14 @@ function formatEffectiveOutput(
   nativeOutput: boolean,
   options: OutputOptions,
   defaultFormat: "json" | "toon",
+  commandOverrideChangedPagedRows: (commandOptions: Record<string, unknown>) => boolean,
 ): string {
+  // Resolved once per print, as on main, and shared with the command
+  // override's comparison (Codex review round 34 of PR #1869).
   const { command, cliInvocation, commandOptions, format } = resolveOutputEncoding(options, defaultFormat);
+  const overrideChangedPagedRows = commandOverrideChangedPagedRows(commandOptions);
+  // Taken before the service runs: a service may reorder the page in place and return it.
+  const producerRows = hasActiveResultReplacingHooks() ? snapshotPagedRows(effectiveResult) : undefined;
   const resolvedCommandOptions = {
     ...commandOptions,
     resolvedOutputFormat: format,
@@ -991,6 +1000,12 @@ function formatEffectiveOutput(
     effectiveOptions,
     format,
   );
+  // A page whose paged rows an extension hook changed (a command-result
+  // override, or a service's structured result) carries the hook's rows, not
+  // the producer's: mark it so the read layer never rebuilds the producer's
+  // cursor from them.
+  const contractOptions = (pageReplaced: boolean): Record<string, unknown> =>
+    pageReplaced ? { ...resolvedCommandOptions, [READ_OUTPUT_PAGE_REPLACED_BY_EXTENSION]: true } : resolvedCommandOptions;
   // Only the CLI's own lifecycle-root read declares its fields unsupported; an SDK caller's result keeps its own
   // declaration (Codex review round 28 of PR #1815).
   const lifecycleFields = <T>(result: T): T => (cliInvocation === null ? result : withCliLifecycleRootFields(cliInvocation.command, result));
@@ -1004,12 +1019,13 @@ function formatEffectiveOutput(
     return deliverServiceRendering(service.rendered, {
       format,
       renderNative,
-      contract: () => attachReadOutputContracts(command, resolvedCommandOptions, lifecycleFields(effectiveResult)),
+      contract: () => attachReadOutputContracts(command, contractOptions(overrideChangedPagedRows), lifecycleFields(effectiveResult)),
       effectiveResult,
       quiet: options.quiet === true,
     });
   }
   const outputResult = service.result;
+  const pageReplaced = overrideChangedPagedRows || hookChangedPagedRows(producerRows, outputResult, commandOptions);
   propagateContextUsageServingReceipt(effectiveResult, outputResult);
   const projectedOutputResult = projectLinkedTestReply(command, outputResult, {
     lean: options.lean === true,
@@ -1043,7 +1059,7 @@ function formatEffectiveOutput(
   };
   return deliverContractedRead({
     format,
-    contract: () => attachReadOutputContracts(command, resolvedCommandOptions, lifecycleFields(projectedOutputResult)),
+    contract: () => attachReadOutputContracts(command, contractOptions(pageReplaced), lifecycleFields(projectedOutputResult)),
     renderDelivered,
     renderNative,
     useNativeRendering: () => {
@@ -1178,6 +1194,10 @@ function receiptsUnderstateDelivery(value: unknown, text: string): boolean {
 
 /** Resolve command ownership and suppression before projecting and rendering the result. */
 export function formatOutput(result: unknown, options: OutputOptions): string {
+  // Taken before the override runs: an override may reorder the page in place
+  // and return it. With no hook registered nothing can, and the page renders
+  // without its row identities being read (CodeRabbit review of PR #1869).
+  const producerRows = hasActiveResultReplacingHooks() ? snapshotPagedRows(result) : undefined;
   const commandOverride = runActiveCommandOverride(result);
   const suppressedOutput = isHostOutputSuppressed(commandOverride.result)
     ? commandOverride.result
@@ -1198,6 +1218,101 @@ export function formatOutput(result: unknown, options: OutputOptions): string {
     nativeOutput,
     options,
     resolveDefaultOutputFormat(options),
+    (commandOptions) => hookChangedPagedRows(producerRows, commandOverride.result, commandOptions),
+  );
+}
+
+/** What a producer cursor positions on a page: its `items` row identities in order, and the cursor itself. */
+interface PagedRowSnapshot {
+  readonly rows: readonly unknown[];
+  readonly cursor: unknown;
+  /** The page, its cursor or its rows are behind an accessor or a proxy, so nothing can show the page unchanged. */
+  readonly unreadable?: true;
+}
+
+/**
+ * Copy the identities out, so a hook that later mutates the page in place
+ * cannot change the snapshot. It needs no command options: whether a producer
+ * cursor positions the rows is decided where they are compared (Codex review
+ * round 34 of PR #1869).
+ */
+function snapshotPagedRows(page: unknown): PagedRowSnapshot {
+  // A proxy answers through traps that may disagree with its descriptors, so
+  // nothing read from it says what serialization delivers: it is
+  // unverifiable, and none of its traps runs (Greptile review of PR #1869).
+  if (types.isProxy(page)) return { rows: [], cursor: undefined, unreadable: true };
+  const record = isPlainObject(page) ? page : {};
+  // Only own data properties are read, so no accessor or trap runs before
+  // serialization runs it, as on main, and no read can throw. A slot behind
+  // an accessor or a proxy cannot be compared without running it: it is
+  // unverifiable, and the page counts as changed (Codex review rounds 14 and
+  // 33 of PR #1869).
+  const cursorSlot = snapshotDataSlot(record, "next_cursor");
+  const itemsSlot = snapshotDataSlot(record, "items");
+  if (cursorSlot.accessor === true || itemsSlot.accessor === true) return { rows: [], cursor: undefined, unreadable: true };
+  const items = itemsSlot.value;
+  const rows: unknown[] = [];
+  // Indexed reads into a host-owned array: a payload array may carry its own `map` (CodeRabbit review of PR #1869).
+  if (Array.isArray(items)) for (let index = 0; index < items.length; index += 1) rows.push(snapshotRowId(items, index));
+  return { rows, cursor: cursorSlot.value };
+}
+
+/**
+ * A slot's value where an own data property holds a value other than a proxy.
+ * One behind an accessor, or holding a proxy, is unverifiable. A missing own
+ * property reads as absent: serialization leaves an inherited object property
+ * out, though not an inherited array index, which the caller handles.
+ */
+function snapshotDataSlot(owner: unknown, key: string): { value?: unknown; accessor?: true } {
+  if (owner === null || typeof owner !== "object") return {};
+  const descriptor = Object.getOwnPropertyDescriptor(owner, key);
+  if (descriptor === undefined) return {};
+  return "value" in descriptor && !types.isProxy(descriptor.value) ? { value: descriptor.value } : { accessor: true };
+}
+
+/**
+ * A row's identity as the read layer names it (its own `id`, else its
+ * `item.id`), read from data properties only. One that is unverifiable reads
+ * as a value no other snapshot holds, so a comparison that needs it counts the
+ * page as changed; one that does not leaves it unread.
+ */
+function snapshotRowId(items: readonly unknown[], index: number): unknown {
+  const row = snapshotDataSlot(items, String(index));
+  // A hole is unverifiable too: serialization, the cut and the rebase read an
+  // array index through its prototype, which this snapshot never reads
+  // (Greptile review of PR #1869).
+  if (!("value" in row)) return Symbol("unverifiable row");
+  const own = snapshotDataSlot(row.value, "id");
+  if (own.accessor === true) return Symbol("unverifiable row id");
+  if (typeof own.value === "string") return own.value;
+  const item = snapshotDataSlot(row.value, "item");
+  if (item.accessor === true) return Symbol("unverifiable row item");
+  const nested = snapshotDataSlot(item.value, "id");
+  if (nested.accessor === true) return Symbol("unverifiable row item id");
+  return typeof nested.value === "string" ? nested.value : undefined;
+}
+
+/**
+ * Whether a hook changed what a producer cursor positions: the delivered
+ * `items` no longer carry the producer's row identities in the producer's
+ * order, or the page carries another cursor. A hook that returns a structured
+ * copy, or only adds fields, leaves the cursor exact; one that reorders the
+ * page in place is caught, because the producer's side was copied before it
+ * ran (Codex review rounds 5-8, Greptile review round 9 of PR #1869).
+ */
+function hookChangedPagedRows(producer: PagedRowSnapshot | undefined, delivered: unknown, commandOptions: Record<string, unknown>): boolean {
+  if (producer === undefined) return false;
+  const after = snapshotPagedRows(delivered);
+  if (producer.unreadable === true || after.unreadable === true) return true;
+  if (after.cursor !== producer.cursor) return true;
+  // Row identities count only where the read layer may rebase a producer
+  // cursor onto them, the page's own or the one a terminal page continued
+  // from; a hook that adds a cursor still differs from the page (CodeRabbit
+  // review, Codex review round 27 of PR #1869).
+  if (typeof readOutputProducerCursorSource({ next_cursor: producer.cursor }, commandOptions) !== "string") return false;
+  return (
+    after.rows.length !== producer.rows.length ||
+    producer.rows.some((id, index) => id !== after.rows[index])
   );
 }
 

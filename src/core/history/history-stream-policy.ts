@@ -107,6 +107,18 @@ async function probeMissingStreams(pmRoot: string, ids: readonly string[], stopA
   return missing;
 }
 
+/**
+ * Whether enforcing the policy over these items would act: some item's stream
+ * is missing, or its id names no stream file. Enforcement then creates or
+ * refuses that stream, and whether it can is decided only when it runs (a
+ * filesystem may reject a name it would create). With every stream present it
+ * does nothing. It only reads, so a run that skipped the policy can tell
+ * whether a run that enforces it depends on anything but reads.
+ */
+export async function historyStreamPolicyActs(params: { pmRoot: string; itemIds: string[] }): Promise<boolean> {
+  return (await probeMissingStreams(params.pmRoot, toSortedUniqueItemIds(params.itemIds), true)).length > 0;
+}
+
 /** Implements enforce history stream policy for item for the public runtime surface of this module. */
 export async function enforceHistoryStreamPolicyForItem(
   params: HistoryStreamPolicyParams,

@@ -1,5 +1,6 @@
 import {
   access,
+  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -23,6 +24,10 @@ import {
   setActiveExtensionHooks,
 } from "../../../../src/core/extensions/index.js";
 import { writeWorkspaceJsonWithHistory } from "../../../../src/core/history/workspace-history.js";
+import { renderPmCommand } from "../../../../src/sdk/command-line.js";
+import { resolvePmRoot } from "../../../../src/core/store/paths.js";
+import { runHealth as runSdkHealth } from "../../../../src/sdk/governance/health.js";
+import { PmClient } from "../../../../src/sdk/runtime.js";
 import { writeVectorizationStatusLedger } from "../../../../src/core/search/cache.js";
 import {
   EXIT_CODE,
@@ -617,8 +622,9 @@ describe("runHealth", () => {
         history_streams: 1,
         provenance_sample: {
           scope: "history_prefix",
-          event_limit: 10_000,
-          byte_limit: 8_388_608,
+          // A full run judges provenance over the complete history (GH-1868).
+          event_limit: "unbounded",
+          byte_limit: "unbounded",
           bytes_read: expect.any(Number),
           events_read: 1,
           truncated: false,
@@ -1173,6 +1179,169 @@ describe("runHealth", () => {
             "pm history-compact --all-streams",
         },
       });
+    });
+  });
+
+  it("sweeps only the compaction finding in bulk, so a truncated provenance scan keeps its read-only remedy", async () => {
+    await withTempPmPath(async (context) => {
+      const first = createSeedItem(context);
+      const second = createSeedItem(context);
+      for (const itemId of [first, second]) {
+        for (let index = 0; index < 5; index += 1) {
+          expect(
+            context.runCli(["update", itemId, "--priority", String(index % 5)])
+              .code,
+          ).toBe(0);
+        }
+      }
+      const settings = await readSettings(context.pmPath);
+      settings.history.compact_policy = {
+        enabled: true,
+        max_entries: 3,
+        trigger: "auto",
+      };
+      await writeSettings(context.pmPath, settings, "test:compact-policy");
+      // Push the provenance scan past its 8 MiB default with lines that carry no stream entries.
+      const padding = `${JSON.stringify({ pad: "x".repeat(1_000) })}\n`.repeat(8_600);
+      await writeFile(path.join(context.pmPath, "history", "_padding.jsonl"), padding);
+      // An actionable unknown-author event keeps its own remedy beside the sweep (Codex review round 31 of PR #1869).
+      await writeFile(
+        path.join(context.pmPath, "history", "pm-actionable.jsonl"),
+        `${JSON.stringify({ ts: "2026-07-15T07:00:00.000Z", author: "unknown" })}\n`,
+      );
+
+      const health = await runHealth({ path: context.pmPath }, { skipDrift: true, skipVectors: true });
+      const storageCheck = health.checks.find(
+        (check) => check.name === "storage",
+      );
+      // The tracker was selected explicitly, so the complete scan names it: run from
+      // any other directory, the command still reads this tracker.
+      const fullScan = renderPmCommand(["health", "--full", "--json", "--pm-path", context.pmPath]);
+      // The disposition applies only a plan its own preview fingerprinted, so its remedy is that preview.
+      const authorPreview = renderPmCommand([
+        "history-author-acknowledge",
+        "--all-actionable",
+        "--dry-run",
+        "--pm-path",
+        context.pmPath,
+      ]);
+      expect(storageCheck?.details).toMatchObject({
+        remediation_map: {
+          history_stream_over_compact_threshold:
+            "pm history-compact --all-streams",
+          provenance_scan_truncated: fullScan,
+          history_unknown_author_events: authorPreview,
+        },
+      });
+      expect(
+        health.findings.find((finding) => finding.code === "provenance_scan_truncated")?.remediation,
+      ).toBe(fullScan);
+      expect(
+        health.findings.find((finding) => finding.code === "history_unknown_author_events")?.remediation,
+      ).toBe(authorPreview);
+    });
+  });
+
+  it("names an explicitly selected tracker's resolved root in provenance remedies", async () => {
+    await withTempPmPath(async (context) => {
+      const invalid = JSON.stringify({
+        agent_harness: "claude-code",
+        agent_provenance: { role: { source: "legacy", value: "7" } },
+      });
+      // An invalid value, then padding past the 8 MiB default: the truncation names the complete scan,
+      // and that scan names the provenance repair.
+      const padding = `${JSON.stringify({ pad: "x".repeat(1_000) })}\n`.repeat(8_600);
+      await writeFile(path.join(context.pmPath, "history", "_padding.jsonl"), `${invalid}\n${padding}`);
+      const selectedPath = process.env.PM_PATH;
+      delete process.env.PM_PATH;
+      try {
+        // A path relative to the client's cwd is named by the root it resolved to, so a copied
+        // remedy reads the diagnosed tracker from any directory.
+        const explicit = await new PmClient({ cwd: context.tempRoot, pmRoot: path.join(".agents", "pm") }).health({ skipDrift: true });
+        const remedy = (code: string) => explicit.findings.find((finding) => finding.code === code)?.remediation;
+        expect(remedy("provenance_scan_truncated")).toBe(
+          renderPmCommand(["health", "--full", "--json", "--pm-path", context.pmPath]),
+        );
+        // A lower-bound finding keeps no repair: the scan did not read the streams it would select.
+        expect(explicit.findings.find((finding) => finding.code === "provenance_value_domain_invalid")).toBeDefined();
+        expect(remedy("provenance_value_domain_invalid")).toBeUndefined();
+        const complete = await new PmClient({ cwd: context.tempRoot, pmRoot: path.join(".agents", "pm") }).health({ skipDrift: true, full: true });
+        expect(complete.findings.find((finding) => finding.code === "provenance_value_domain_invalid")?.remediation).toBe(
+          renderPmCommand(["history-repair", "--all", "--normalize-provenance", "--pm-path", context.pmPath]),
+        );
+        // The tracker a client's cwd selects by itself stays unscoped, as all guidance relative to that cwd is.
+        const implicit = await new PmClient({ cwd: context.tempRoot }).health({ skipDrift: true });
+        expect(implicit.findings.find((finding) => finding.code === "provenance_scan_truncated")?.remediation).toBe(
+          "pm health --full --json",
+        );
+      } finally {
+        process.env.PM_PATH = selectedPath;
+      }
+    });
+  });
+
+  it("offers a complete scan only where the history stream policy it enforces does nothing (Codex review rounds 44 to 46 of PR #1869)", async () => {
+    await withTempPmPath(async (context) => {
+      const itemId = createSeedItem(context);
+      // Padding past the 8 MiB default truncates the provenance scan, which names the complete one.
+      const padding = `${JSON.stringify({ pad: "x".repeat(1_000) })}\n`.repeat(8_600);
+      await writeFile(path.join(context.pmPath, "history", "_padding.jsonl"), padding);
+      const streamPath = path.join(context.pmPath, "history", `${itemId}.jsonl`);
+      const stream = await readFile(streamPath, "utf8");
+      const fullScan = renderPmCommand(["health", "--full", "--json", "--pm-path", context.pmPath]);
+      const scanRemedy = async () => {
+        const result = await runHealth({ path: context.pmPath }, { checkOnly: true, summary: true });
+        expect(result.warnings.some((warning) => warning.startsWith("provenance_scan_truncated:"))).toBe(true);
+        return result.findings.find((finding) => finding.code === "provenance_scan_truncated")?.remediation;
+      };
+      // Every stream exists, so the policy the complete scan enforces does nothing.
+      expect(await scanRemedy()).toBe(fullScan);
+      // A missing stream is one the default policy would create, which only the run itself can vouch for.
+      await rm(streamPath);
+      expect(await scanRemedy()).toBeUndefined();
+      // Under strict_error the complete scan refuses at the missing stream.
+      const settings = await readSettings(context.pmPath);
+      settings.history.missing_stream = "strict_error";
+      await writeSettings(context.pmPath, settings, "test:strict-missing-stream");
+      expect(await scanRemedy()).toBeUndefined();
+      await expect(runHealth({ path: context.pmPath }, { full: true })).rejects.toThrow(`Missing history stream for ${itemId}`);
+      // With the stream back the policy does nothing again, and the scan is offered again.
+      await writeFile(streamPath, stream);
+      expect(await scanRemedy()).toBe(fullScan);
+      // An id that names no single stream file is refused under every policy (Codex review round 45).
+      settings.history.missing_stream = "auto_create";
+      await writeSettings(context.pmPath, settings, "test:default-missing-stream");
+      const itemPath = path.join(context.pmPath, "tasks", `${itemId}.toon`);
+      const item = await readFile(itemPath, "utf8");
+      await writeFile(itemPath, item.replace(`id: ${itemId}`, "id: \"pm:bad\""));
+      expect(await scanRemedy()).toBeUndefined();
+      await expect(runHealth({ path: context.pmPath }, { full: true })).rejects.toThrow("Invalid history item id");
+    });
+  });
+
+  it.skipIf(process.platform === "win32")("names a selected root ending in whitespace so replay selects it again (Codex review of PR #1869)", async () => {
+    await withTempPmPath(async (context) => {
+      // A tracker whose directory name ends in a space, beside the one the temp workspace selects.
+      const spaced = path.join(context.tempRoot, "tracker ");
+      await cp(context.pmPath, spaced, { recursive: true });
+      const invalid = JSON.stringify({
+        agent_harness: "claude-code",
+        agent_provenance: { role: { source: "legacy", value: "7" } },
+      });
+      await writeFile(path.join(spaced, "history", "_workspace.jsonl"), `${invalid}\n`);
+      const selectedPath = process.env.PM_PATH;
+      delete process.env.PM_PATH;
+      try {
+        const replayed = `${spaced}${path.sep}.`;
+        const result = await runSdkHealth({ path: replayed }, { skipDrift: true, skipVectors: true });
+        const remedy = result.findings.find((finding) => finding.code === "provenance_value_domain_invalid")?.remediation;
+        expect(remedy).toBe(renderPmCommand(["history-repair", "--all", "--normalize-provenance", "--pm-path", replayed]));
+        // The resolver trims the copied argument, and still selects the diagnosed tracker.
+        expect(resolvePmRoot(context.tempRoot, replayed)).toBe(spaced);
+        expect(resolvePmRoot(context.tempRoot, spaced)).not.toBe(spaced);
+      } finally {
+        process.env.PM_PATH = selectedPath;
+      }
     });
   });
 
@@ -2185,6 +2354,8 @@ describe("runHealth", () => {
         "missing_directory:history",
         "settings:id_prefix_empty",
         "settings:locks_ttl_non_positive",
+        // Without a history directory the provenance sample says it read nothing (GH-1868).
+        "provenance_scan_incomplete:unreadable_sources:1:malformed_events:0",
       ]);
 
       const directoriesCheck = health.checks.find(
@@ -2230,8 +2401,9 @@ describe("runHealth", () => {
         history_streams: 0,
         provenance_sample: {
           scope: "history_prefix",
-          event_limit: 10_000,
-          byte_limit: 8_388_608,
+          // A full run judges provenance over the complete history (GH-1868).
+          event_limit: "unbounded",
+          byte_limit: "unbounded",
           bytes_read: 0,
           events_read: 0,
           truncated: false,

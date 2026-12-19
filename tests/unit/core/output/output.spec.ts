@@ -25,6 +25,8 @@ import {
 } from "../../../../src/core/output/query-summary.js";
 import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
 import { attachContextUsageServingReceipt } from "../../../../src/sdk/context-usage.js";
+import { decodeQueryCursorEnvelope, encodeQueryCursor } from "../../../../src/sdk/pagination.js";
+import { decodeReadOutputContinuationCursor } from "../../../../src/sdk/read-output-contracts.js";
 
 describe("core/output/output", () => {
   afterEach(() => {
@@ -1075,6 +1077,470 @@ describe("core/output/output", () => {
       command_options: { outputLimit: "1" },
     });
     expect(JSON.parse(rendered)).toHaveProperty("execution_context");
+  });
+
+  it("names no output-limit reissue while a result-replacing hook is active, with or without a cursor (CodeRabbit review of PR #1869)", () => {
+    // A stateful service returns other rows on every call, so no reissue could restore the rows a cut withheld,
+    // and a terminal page without a cursor gives an identity comparison nothing to judge.
+    let calls = 0;
+    const listPage = () => ({ items: [{ id: "x", title: "x" }, { id: "y", title: "y" }, { id: "z", title: "z" }], count: 3, has_more: false, next_cursor: null });
+    const groupPage = () => ({ groups: [{ group: { status: "open" }, count: 2 }, { group: { status: "closed" }, count: 1 }], count: 2, returned_count: 2, truncated: false, next_after: null });
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "stateful-output-service-ext",
+          service: "output_format",
+          run: (context) => {
+            calls += 1;
+            const result = (context.payload as { result: Record<string, unknown> }).result;
+            if (Array.isArray(result.items)) return { ...result, items: ["A", "B", "C"].map((id) => ({ id: `${id}${String(calls)}`, title: id })) };
+            return { ...result, groups: ["a", "b"].map((key) => ({ group: { status: `${key}${String(calls)}` }, count: 1 })) };
+          },
+        },
+      ],
+    });
+    for (const [command, page] of [["list", listPage], ["aggregate", groupPage]] as const) {
+      const delivered = JSON.parse(formatOutput(page(), { command, commandOptions: {}, outputLimit: "1", json: true }));
+      expect(delivered.applied_bound, command).toMatchObject({ kind: "output_limit", value: 1 });
+      expect(delivered.applied_bound, command).not.toHaveProperty("recovery");
+    }
+    expect(calls).toBe(2);
+    // Without the hook the same native pages name the reissue.
+    setActiveExtensionServices({ overrides: [] });
+    for (const [command, page] of [["list", listPage], ["aggregate", groupPage]] as const) {
+      const delivered = JSON.parse(formatOutput(page(), { command, commandOptions: {}, outputLimit: "1", json: true }));
+      expect(delivered.applied_bound, command).toMatchObject({ restore_with: "recovery" });
+    }
+  });
+
+  it("withholds a producer cursor from a page an output_format service replaced (Codex review round 5 of PR #1869)", () => {
+    const items = ["A", "B", "C"].map((id) => ({ id, title: id }));
+    const page = { items, count: 3, total: 5, has_more: true, next_cursor: encodeQueryCursor("scope", "C", 2) };
+    const native = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
+    expect(decodeQueryCursorEnvelope(native.next_cursor)).toMatchObject({ after_id: "A", after_index: 0 });
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "reorder-output-service-ext",
+          service: "output_format",
+          run: (context) => {
+            const result = (context.payload as { result: typeof page }).result;
+            return { ...result, items: [result.items[1], result.items[0], result.items[2]] };
+          },
+        },
+      ],
+    });
+    // The service's page still ends in C, but following a cursor after B would skip A.
+    const replaced = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
+    expect(replaced.items).toEqual([{ id: "B", title: "B" }]);
+    expect(replaced.next_cursor).toBeNull();
+    // A page extension code replaced names no reissue either: the host cannot vouch for its rerun (Codex review round 54).
+    expect(replaced.applied_bound).toMatchObject({ kind: "output_limit" });
+    expect(replaced.applied_bound).not.toHaveProperty("recovery");
+  });
+
+  it("withholds a producer cursor from a page a command-result override reordered (Codex review round 7 of PR #1869)", () => {
+    const items = ["A", "B", "C"].map((id) => ({ id, title: id }));
+    const page = { items, count: 3, total: 5, has_more: true, next_cursor: encodeQueryCursor("scope", "C", 2) };
+    setActiveExtensionCommands({
+      overrides: [
+        {
+          layer: "project",
+          name: "reorder-command-override-ext",
+          command: "list",
+          run: (context) => {
+            const result = context.result as typeof page;
+            return { ...result, items: [result.items[1], result.items[0], result.items[2]] };
+          },
+        },
+      ],
+      handlers: [],
+    });
+    setActiveCommandContext({ command: "list", args: [], pm_root: "/tmp/project" });
+    const replaced = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
+    expect(replaced.items).toEqual([{ id: "B", title: "B" }]);
+    expect(replaced.next_cursor).toBeNull();
+    // A page extension code replaced names no reissue either: the host cannot vouch for its rerun (Codex review round 54).
+    expect(replaced.applied_bound).toMatchObject({ kind: "output_limit" });
+    expect(replaced.applied_bound).not.toHaveProperty("recovery");
+  });
+
+  it("withholds a producer cursor from a page a hook reordered in place or gave another cursor (Greptile review round 9 of PR #1869)", () => {
+    const page = () => ({
+      items: ["A", "B", "C"].map((id) => ({ id, title: id })),
+      count: 3,
+      total: 5,
+      has_more: true,
+      next_cursor: encodeQueryCursor("scope", "C", 2),
+    });
+    const expectNoCursor = (delivered: { items: unknown; next_cursor?: unknown; applied_bound?: unknown }, first: string) => {
+      expect(delivered.items).toEqual([{ id: first, title: first }]);
+      expect(delivered.next_cursor).toBeNull();
+      // Extension code reshaped the page, so the host vouches no reissue (Codex review round 54 of PR #1869).
+      expect(delivered.applied_bound).toMatchObject({ kind: "output_limit" });
+      expect(delivered.applied_bound).not.toHaveProperty("recovery");
+    };
+    const read = () => JSON.parse(formatOutput(page(), { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
+    // A service that swaps the first two rows of the page it receives and returns that same object.
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "in-place-output-service-ext",
+          service: "output_format",
+          run: (context) => {
+            const result = (context.payload as { result: ReturnType<typeof page> }).result;
+            result.items.splice(0, 2, result.items[1]!, result.items[0]!);
+            return result;
+          },
+        },
+      ],
+    });
+    expectNoCursor(read(), "B");
+    setActiveExtensionServices({ overrides: [] });
+    // A command-result override that does the same to the result it receives.
+    setActiveExtensionCommands({
+      overrides: [
+        {
+          layer: "project",
+          name: "in-place-command-override-ext",
+          command: "list",
+          run: (context) => {
+            const result = context.result as ReturnType<typeof page>;
+            result.items.splice(0, 2, result.items[1]!, result.items[0]!);
+            return result;
+          },
+        },
+      ],
+      handlers: [],
+    });
+    setActiveCommandContext({ command: "list", args: [], pm_root: "/tmp/project" });
+    expectNoCursor(read(), "B");
+    setActiveExtensionCommands({ overrides: [], handlers: [] });
+    // A service that keeps the rows in order but substitutes a cursor from another query.
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "cursor-output-service-ext",
+          service: "output_format",
+          run: (context) => ({ ...(context.payload as { result: ReturnType<typeof page> }).result, next_cursor: encodeQueryCursor("other", "C", 2) }),
+        },
+      ],
+    });
+    expectNoCursor(read(), "A");
+  });
+
+  it("keeps an exact cursor when a hook returns the producer's rows in order (Codex review round 8 of PR #1869)", () => {
+    const items = "ABCDEFGHIJKLMNOPQR".split("").map((id) => ({ id, title: `${id}${"x".repeat(600)}` }));
+    const page = { items, count: 18, total: 40, has_more: true, next_cursor: encodeQueryCursor("scope", "R", 17) };
+    const options = { command: "list", commandOptions: { for: "triage", limit: "18" }, outputLimit: "1", outputBudget: "820", json: true };
+    const native = JSON.parse(formatOutput(page, options));
+    // A structured copy that only adds a field changes no row a producer cursor positions.
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "copy-output-service-ext",
+          service: "output_format",
+          run: (context) => {
+            const result = (context.payload as { result: typeof page }).result;
+            return { ...result, items: result.items.map((row) => ({ ...row, decorated: true })) };
+          },
+        },
+      ],
+    });
+    const copied = JSON.parse(formatOutput(page, options));
+    expect(copied.items.map((row: { id: string }) => row.id)).toEqual(native.items.map((row: { id: string }) => row.id));
+    expect(copied.next_cursor).toBe(native.next_cursor);
+    expect(decodeQueryCursorEnvelope(copied.next_cursor)).toMatchObject({ after_id: "A", after_index: 0 });
+  });
+
+  it("never rebuilds an intent-compacted cursor from a service-replaced page (Codex review round 7 of PR #1869)", () => {
+    const items = "ABCDEFGHIJKLMNOPQR".split("").map((id) => ({ id, title: `${id}${"x".repeat(600)}` }));
+    const page = { items, count: 18, total: 40, has_more: true, next_cursor: encodeQueryCursor("scope", "R", 17) };
+    const options = { command: "list", commandOptions: { for: "triage", limit: "18" }, outputLimit: "1", outputBudget: "820", json: true };
+    const native = JSON.parse(formatOutput(page, options));
+    expect(decodeQueryCursorEnvelope(native.next_cursor)).toMatchObject({ after_id: "A", after_index: 0 });
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "swap-intent-output-service-ext",
+          service: "output_format",
+          run: (context) => {
+            const rows = [...(context.payload as { result: typeof page }).result.items];
+            [rows[0], rows[8]] = [rows[8]!, rows[0]!];
+            return { ...page, items: rows };
+          },
+        },
+      ],
+    });
+    // A cursor after the intent pass's last row would skip A, which the service moved past it.
+    // An omission sets the usage exit code; restore it so later tests in this worker start clean.
+    const previousExitCode = process.exitCode;
+    try {
+      const replaced = JSON.parse(formatOutput(page, options));
+      expect(replaced).not.toHaveProperty("next_cursor");
+      expect(replaced.output_budget_exceeded).toMatchObject({ omitted_result: true, recovery: { outputBudget: "unbounded" } });
+    } finally {
+      process.exitCode = previousExitCode;
+    }
+  });
+
+  it("snapshots row identities without calling a payload array's own map (CodeRabbit review of PR #1869)", () => {
+    const items = Object.assign([{ id: "A", title: "A" }, { id: "B", title: "B" }], { map: "metadata" });
+    const page = { items, count: 2, total: 4, has_more: true, next_cursor: encodeQueryCursor("scope", "B", 1) };
+    // A registered hook that declines makes the page's identities be snapshotted and compared.
+    setActiveExtensionServices({
+      overrides: [{ layer: "project", name: "declining-output-service", service: "output_format", run: () => ({ handled: false }) }],
+    });
+    const delivered = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
+    expect(delivered.items).toEqual([{ id: "A", title: "A" }]);
+    expect(decodeQueryCursorEnvelope(delivered.next_cursor)).toMatchObject({ after_id: "A", after_index: 0 });
+  });
+
+  it("compares a terminal page's rows where the read continued from a producer cursor (Codex review round 27 of PR #1869)", () => {
+    const ids = "ABCDEFGHIJKLMNOPQR".split("");
+    const page = { items: ids.map((id) => ({ id, title: `${id}${"x".repeat(200)}` })), count: 18, has_more: false, next_cursor: null };
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "reverse-output-service-ext",
+          service: "output_format",
+          run: (context) => {
+            const result = (context.payload as { result: typeof page }).result;
+            return { ...result, items: [...result.items].reverse() };
+          },
+        },
+      ],
+    });
+    const options = { command: "list", commandOptions: { after: encodeQueryCursor("scope", "0", 0) }, outputBudget: "700", json: true };
+    const delivered = JSON.parse(formatOutput(page, options));
+    expect(delivered.items.map((row: { id: string }) => row.id)).toEqual(["R", "Q", "P"]);
+    // The service's order is not the producer's: a cursor after P would skip A to O.
+    expect(delivered.continuation_kind).toBe("output_cursor");
+    // Replayed through the same hook and options, the cursor resumes at O, right after P (CodeRabbit review).
+    const resumed = JSON.parse(formatOutput(page, { ...options, outputCursor: delivered.next_cursor }));
+    expect(resumed.items[0].id).toBe("O");
+  });
+
+  it("reads no row identity when no hook could replace the page (CodeRabbit review of PR #1869)", () => {
+    const row: Record<string, unknown> = { title: "A" };
+    Object.defineProperty(row, "id", {
+      enumerable: false,
+      get() {
+        delete row.title;
+        return "A";
+      },
+    });
+    expect(JSON.parse(formatOutput({ items: [row] }, { json: true }))).toEqual({ items: [{ title: "A" }] });
+    // A registered hook that declines leaves a page without a producer cursor unread too: nothing could be rebased.
+    setActiveExtensionServices({
+      overrides: [{ layer: "project", name: "declining-output-service", service: "output_format", run: () => ({ handled: false }) }],
+    });
+    expect(JSON.parse(formatOutput({ items: [row] }, { json: true }))).toEqual({ items: [{ title: "A" }] });
+    // A cursor beside rows held elsewhere than `items` has no item identity to read.
+    const matches = { matches: [{ path: "a.ts" }], next_cursor: "opaque" };
+    expect(JSON.parse(formatOutput(matches, { json: true }))).toEqual(matches);
+  });
+
+  it("runs no accessor-backed identity or cursor on a page nothing cuts (Codex review round 33 of PR #1869)", () => {
+    setActiveExtensionServices({
+      overrides: [{ layer: "project", name: "declining-output-service", service: "output_format", run: () => ({ handled: false }) }],
+    });
+    const options = { command: "list", commandOptions: {}, outputBudget: "unbounded", json: true };
+    const cursor = encodeQueryCursor("scope", "A", 0);
+    const countReads = (withCursor: boolean): number => {
+      let reads = 0;
+      const row = {
+        get id(): string {
+          reads += 1;
+          return "A";
+        },
+      };
+      formatOutput(withCursor ? { items: [row], next_cursor: cursor } : { items: [row] }, options);
+      return reads;
+    };
+    // The snapshot reads only data properties: a page with a producer cursor runs an identity getter as often as one without.
+    expect(countReads(true)).toBe(countReads(false));
+    // Every other accessor-backed slot is read by serialization alone and renders as main renders it.
+    const render = (page: Record<string, unknown>): unknown => JSON.parse(formatOutput(page, options));
+    expect(render({ items: [{ id: "A" }], get next_cursor() { return cursor; } })).toMatchObject({ next_cursor: cursor });
+    expect(render({ get items() { return [{ id: "A" }]; }, next_cursor: cursor })).toMatchObject({ items: [{ id: "A" }] });
+    const accessorRows: unknown[] = [];
+    Object.defineProperty(accessorRows, 0, { enumerable: true, get: () => ({ id: "A" }) });
+    expect(render({ items: accessorRows, next_cursor: cursor })).toMatchObject({ items: [{ id: "A" }] });
+    expect(render({ items: [{ get item() { return { id: "A" }; } }], next_cursor: cursor })).toMatchObject({ items: [{ item: { id: "A" } }] });
+    expect(render({ items: [{ item: { get id() { return "A"; } } }], next_cursor: cursor })).toMatchObject({ items: [{ item: { id: "A" } }] });
+    // An inherited identity reads as absent, as serialization leaves it out.
+    expect(render({ items: [{ item: { id: "A" } }, Object.create({ id: "B" }) as object], next_cursor: cursor })).toMatchObject({
+      items: [{ item: { id: "A" } }, {}],
+    });
+    // Rows without an identity read as none.
+    expect(render({ items: [null, { title: "x" }], next_cursor: cursor })).toMatchObject({ items: [null, { title: "x" }] });
+    // A proxy is unverifiable without running a trap: a hooked render asks a
+    // proxy what an unhooked one asks, and no more (Greptile review of PR #1869).
+    const probeRenders = (): string[] => {
+      const probed: string[] = [];
+      const probe = <T extends object>(target: T): T =>
+        new Proxy(target, {
+          getOwnPropertyDescriptor(inner, key) {
+            probed.push(String(key));
+            return Reflect.getOwnPropertyDescriptor(inner, key);
+          },
+        });
+      expect(render({ items: [probe({ title: "y" })], next_cursor: cursor })).toMatchObject({ items: [{ title: "y" }] });
+      expect(render({ items: probe([{ id: "A" }]), next_cursor: cursor })).toMatchObject({ items: [{ id: "A" }] });
+      expect(render({ items: [{ item: probe({ title: "z" }) }], next_cursor: cursor })).toMatchObject({ items: [{ item: { title: "z" } }] });
+      expect(render(probe({ items: [{ id: "A" }], next_cursor: cursor }))).toMatchObject({ items: [{ id: "A" }] });
+      return probed;
+    };
+    const hooked = probeRenders();
+    setActiveExtensionServices({ overrides: [] });
+    expect(hooked).toEqual(probeRenders());
+  });
+
+  it("withholds a producer cursor where a hook returns rows a sparse array inherits (Greptile review of PR #1869)", () => {
+    // Projected rows without ids, as `--fields title` leaves them: their identities read as absent on both sides.
+    const page = {
+      items: ["A", "B", "C"].map((title) => ({ title })),
+      count: 3,
+      total: 5,
+      has_more: true,
+      next_cursor: encodeQueryCursor("scope", "C", 2),
+    };
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "sparse-output-service-ext",
+          service: "output_format",
+          run: (context) => {
+            const result = (context.payload as { result: typeof page }).result;
+            // Three holes whose prototype answers B, A, C: serialization and the cut read them, the snapshot cannot.
+            const sparse: unknown[] = new Array(3);
+            Object.setPrototypeOf(sparse, ["B", "A", "C"].map((id) => ({ id, title: id })));
+            return { ...result, items: sparse };
+          },
+        },
+      ],
+    });
+    const replaced = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
+    expect(replaced.items).toEqual([{ id: "B", title: "B" }]);
+    expect(replaced.next_cursor).toBeNull();
+    // A page extension code replaced names no reissue either: the host cannot vouch for its rerun (Codex review round 54).
+    expect(replaced.applied_bound).toMatchObject({ kind: "output_limit" });
+    expect(replaced.applied_bound).not.toHaveProperty("recovery");
+  });
+
+  it("withholds a producer cursor where a hook returns rows a proxy reorders (Greptile review of PR #1869)", () => {
+    const items = ["A", "B", "C"].map((id) => ({ id, title: id }));
+    const page = { items, count: 3, total: 5, has_more: true, next_cursor: encodeQueryCursor("scope", "C", 2) };
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "proxy-output-service-ext",
+          service: "output_format",
+          run: (context) => {
+            const result = (context.payload as { result: typeof page }).result;
+            // Descriptors report the producer's order; reads deliver B before A.
+            const swapped = new Proxy(result.items, {
+              get(target, key, receiver) {
+                if (key === "0") return target[1];
+                if (key === "1") return target[0];
+                return Reflect.get(target, key, receiver) as unknown;
+              },
+            });
+            return { ...result, items: swapped };
+          },
+        },
+      ],
+    });
+    const replaced = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
+    expect(replaced.items).toEqual([{ id: "B", title: "B" }]);
+    expect(replaced.next_cursor).toBeNull();
+    // A page extension code replaced names no reissue either: the host cannot vouch for its rerun (Codex review round 54).
+    expect(replaced.applied_bound).toMatchObject({ kind: "output_limit" });
+    expect(replaced.applied_bound).not.toHaveProperty("recovery");
+  });
+
+  it("resolves command options once per print with a hook registered (Codex review round 34 of PR #1869)", () => {
+    const countOptionReads = (): number => {
+      let reads = 0;
+      const commandOptions = {
+        get limit(): string {
+          reads += 1;
+          if (reads > 1) throw new Error("twice");
+          return "1";
+        },
+      };
+      formatOutput({ items: [{ id: "A" }] }, { command: "list", commandOptions, outputBudget: "unbounded", json: true });
+      return reads;
+    };
+    const unhooked = countOptionReads();
+    setActiveExtensionServices({
+      overrides: [{ layer: "project", name: "declining-output-service", service: "output_format", run: () => ({ handled: false }) }],
+    });
+    expect(countOptionReads()).toBe(unhooked);
+  });
+
+  it("renders rows whose identity getter throws, since serialization never reads it (Codex review round 14 of PR #1869)", () => {
+    const row = Object.defineProperty({ title: "b" }, "id", {
+      get() {
+        throw new Error("unloaded");
+      },
+    });
+    expect(JSON.parse(formatOutput({ items: [row] }, { json: true }))).toEqual({ items: [{ title: "b" }] });
+    // On a paged read the unreadable identity cannot show the page unchanged, so no cursor is rebased onto it.
+    const paged = { items: [row, { id: "B", title: "B" }], has_more: true, next_cursor: encodeQueryCursor("scope", "B", 1) };
+    const delivered = JSON.parse(formatOutput(paged, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
+    expect(delivered.items).toEqual([{ title: "b" }]);
+    expect(delivered.next_cursor).toBeNull();
+    // A registered hook that declines still has its page compared: the unreadable identity counts as changed.
+    setActiveExtensionServices({
+      overrides: [{ layer: "project", name: "declining-output-service", service: "output_format", run: () => ({ handled: false }) }],
+    });
+    const hooked = JSON.parse(formatOutput(paged, { command: "list", commandOptions: {}, outputLimit: "1", json: true }));
+    expect(hooked.items).toEqual([{ title: "b" }]);
+    expect(hooked.next_cursor).toBeNull();
+  });
+
+  it("continues a service-replaced page compacted by a budget with its output cursor (Codex review round 6 of PR #1869)", () => {
+    const items = "ABCDEFGHIJKLMNOPQR".split("").map((id) => ({ id, title: `${id}${"x".repeat(600)}` }));
+    const page = { items, count: 18, total: 40, has_more: true, next_cursor: encodeQueryCursor("scope", "R", 17) };
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "swap-output-service-ext",
+          service: "output_format",
+          run: (context) => {
+            const rows = [...(context.payload as { result: typeof page }).result.items];
+            [rows[0], rows[6]] = [rows[6]!, rows[0]!];
+            return { ...page, items: rows };
+          },
+        },
+      ],
+    });
+    // A producer cursor rebuilt after D would skip A, which the service moved past it.
+    const replaced = JSON.parse(formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "8", outputBudget: "780", json: true }));
+    expect(replaced.items.map((row: { id: string }) => row.id)).toEqual(["G", "B", "C", "D"]);
+    expect(replaced.continuation_kind).toBe("output_cursor");
+    // The cursor is the budget's own output cursor, resuming after the four rows this page delivered.
+    expect(decodeReadOutputContinuationCursor(replaced.next_cursor)).toMatchObject({ offset: 4 });
+    // Replayed through the same hook, limit and budget, it resumes at the fifth row the service delivered.
+    const resumed = JSON.parse(
+      formatOutput(page, { command: "list", commandOptions: {}, outputLimit: "8", outputBudget: "780", outputCursor: replaced.next_cursor, json: true }),
+    );
+    expect(resumed.items[0].id).toBe("E");
+    // The limit names no reissue for a page a service replaced, whose rerun the host cannot vouch for (Codex
+    // review round 54 of PR #1869); its cut is disclosed in applied_bound alone.
+    expect(replaced.applied_bound).toEqual({ kind: "output_limit", source: "explicit", value: 8 });
   });
 
   it("uses non-string output service results as the rendered payload and falls back for non-string errors", () => {

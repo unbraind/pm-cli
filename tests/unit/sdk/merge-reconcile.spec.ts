@@ -44,6 +44,7 @@ vi.mock("../../../src/sdk/merge/receipts.js", async (importOriginal) => ({
 }));
 
 import { runMergeReconcile } from "../../../src/sdk/merge/reconcile.js";
+import { HEALTH_BOUNDED_PROVENANCE_SCAN } from "../../../src/sdk/governance/health-scan-scope.js";
 
 const globalOptions = { author: "global-author" } as GlobalOptions;
 
@@ -110,6 +111,10 @@ describe("merge reconciliation SDK", () => {
       { checkHistoryDrift: true, checkStorageIntegrity: true },
       globalOptions,
     );
+    // Reconciliation reads integrity counts only, so its full health run keeps the bounded provenance scan.
+    const healthOptions = mocks.runHealth.mock.calls[0]?.[1] as Record<PropertyKey, unknown>;
+    expect(healthOptions).toMatchObject({ checkOnly: true, full: true, skipVectors: true, skipDrift: true });
+    expect(healthOptions[HEALTH_BOUNDED_PROVENANCE_SCAN]).toBe(true);
     expect(result).toMatchObject({
       ok: false,
       dry_run: true,

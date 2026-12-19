@@ -1,0 +1,26 @@
+id: pm-u7fv8i
+title: "A budget retry on a page an intent output cursor served replays a cursor bound to the old budget, so it is refused as read_output_cursor_stale"
+description: "An intent read (for: triage) binds its output cursor to the rows its first pass keeps, and that pass depends on the output budget (GH-1753). Replaying the cursor with any other --output-budget is refused as read_output_cursor_stale on unchanged data. That holds on main: a triage list whose first page offers an output cursor refuses the same request with outputBudget 1500 instead of 1000, while changing only the output limit replays it. A page that cursor served still offers a budget retry (Retry with --output-budget N, or the combined --output-limit N --output-budget M) whenever it cannot offer a continuation, and that retry replays the same cursor, so the offered route fails. The refusal says to restart the bounded read, so no row is skipped, but the receipt names a route that cannot work. Found by Codex review round 12 of PR #1869, where a positional nested declaration under the sliced items made such a page name a retry."
+type: Issue
+status: open
+priority: 2
+tags[3]: context-intent,read-output,recovery
+created_at: "2026-12-17T09:16:02.671Z"
+updated_at: "2026-12-18T10:05:54.683Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "On a page an intent output cursor served, every offered retry either keeps the cursor's binding (it replays without a refusal on unchanged data) or names a restart without the cursor and says the restarted pages replace the chain; A regression test replays each retry such a page offers on unchanged data and reaches every row without read_output_cursor_stale; READ_OUTPUT_CONTRACTS states which budget changes an intent output cursor survives; deps --format graph under --token-budget: every retry or reissue a page its output cursor served names either replays without read_output_cursor_stale on unchanged data or restarts without the cursor"
+parent: pm-5t33or
+risk: medium
+confidence: high
+repro_steps: "Read a triage list (for triage, limit 30, output limit 100, output budget 1000) whose first page offers an output cursor; replay it with output budget 1500: read_output_cursor_stale."
+expected_result: "Every retry a page an intent output cursor served offers replays on unchanged data without read_output_cursor_stale, or names a restart without the cursor."
+actual_result: "A budget retry replays the cursor with a different outputBudget, and the intent binding refuses it as read_output_cursor_stale."
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1753,related,"2026-12-17T09:16:02.671Z","harness:claude-code","cli:create:dep",detected
+  pm-xrd38g,discovered_from,"2026-12-17T09:16:02.671Z","harness:claude-code","cli:create:dep",detected
+comments[3]{created_at,author,text}:
+  "2026-12-17T17:32:42.595Z","harness:claude-code","Variant from Codex review round 20 of PR #1869: deps --format graph under --token-budget sizes its graph against the projected rendering, so an output cursor it issued for graph.edges is refused as read_output_cursor_stale under ANY other output limit or budget, not only another budget. Scratch tracker: root issue blocked by 20 issues; deps <root> --format graph --json --token-budget 840 --output-budget 860 --output-limit unbounded yields a graph.edges continuation; replaying it with --output-limit 18 or with --output-limit unbounded --output-budget 4000 is refused on unchanged data, identically on main 8eb7a2272. On PR #1869 the page cut by --output-limit 1 names the reissue --output-limit 18 with the same cursor, which inherits the refusal; the refusal says to restart, so no row is skipped."
+  "2026-12-18T04:57:34.461Z","harness:claude-code","Scope note from the PR #1869 review (CodeRabbit): the combined retry pm-xrd38g added (outputLimit with a raised outputBudget, offered on a cursor replay when no collection can continue) is one of the retries this item's acceptance criteria cover. Like main's budget-only retry, it keeps --output-cursor while raising the budget the intent pass derives its row ceiling from, so the cursor's bound prefix changes and the replay is refused as read_output_cursor_stale on unchanged rows."
+  "2026-12-18T10:05:54.682Z","harness:claude-code","CodeRabbit raised the output-limit half of this class on PR #1869 (graph output cursor: the applied_bound.recovery reissue keeps the cursor, and a changed --output-limit makes a graph.edges cursor stale). Deferred here: this item's AC already covers every retry or reissue a page its output cursor served names, and the keep-or-restart policy is decided once here for budgets and limits together."
+body: ""

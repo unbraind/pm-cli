@@ -1,0 +1,25 @@
+id: pm-mvdxul
+title: "A re-projection that cuts nothing keeps its input's producer cursor beside companion rows that input withheld, and an include selection drops the receipt that disclosed them"
+description: "applyReadOutputDimensions applied to a page an earlier budget pass already compacted leaves that page's producer cursor and receipt untouched when this read cuts no rows. An include selection that keeps the shortened companion collection but not output_budget_truncation then delivers the companion's kept rows with a producer cursor that continues items alone and no receipt naming the withheld rows, so nothing on the page reaches them. Main behaves the same; PR #1869 closed the cut cases (a limit or budget cut on such a page withholds the cursor and names the reissue or retry) by construction, and left the uncut case as main has it."
+type: Issue
+status: open
+priority: 3
+tags[3]: budget,output-cursor,read-output
+created_at: "2026-12-17T16:25:23.362Z"
+updated_at: "2026-12-18T15:39:51.088Z"
+author: "harness:claude-code"
+estimated_minutes: 150
+acceptance_criteria: "A re-projection that delivers a companion its input's receipt names as shortened never offers a producer cursor without a disclosure that names how the withheld rows are restored; An include selection that keeps a shortened companion keeps the receipt fields that disclose it, or the page names its own route; Regression tests cover the uncut re-projection with and without an include selection"
+parent: pm-5t33or
+risk: medium
+confidence: high
+severity: medium
+repro_steps: "1. Build page = {items: 6 rows i0-i5, extras: 6 rows e0-e5, each {id, t: 'x'.repeat(220)}, has_more: true, next_cursor: encodeQueryCursor('s','i5',5), row_contract: {command:'list', row_keys:['items','extras']}}. 2. budgeted = applyReadOutputDimensions('list', {outputBudget: 700}, page). 3. applyReadOutputDimensions('list', {outputInclude: 'items,extras'}, budgeted). 4. Observe extras [e0], a producer next_cursor after i3, and no output_budget_truncation."
+expected_result: "A re-projected page that delivers a companion collection its input's receipt names as shortened either keeps that receipt (or an equivalent disclosure naming the original read's recovery) or withholds the producer cursor and names a route that restores the withheld rows, whether or not the read cuts anything."
+actual_result: "budgeted = applyReadOutputDimensions('list', {outputBudget: 700}, page with 6 items and 6 extras of 220-char rows, row_keys items+extras, producer cursor after i5) keeps i0-i3 and e0 with a receipt naming extras. applyReadOutputDimensions('list', {outputInclude: 'items,extras'}, budgeted) and the same with outputLimit 4 return i0-i3, e0, next_cursor after i3 (continuation_kind producer_cursor) and no output_budget_truncation: e1-e5 have no route and no disclosure. Identical on main 8eb7a2272."
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-w00mm7,related,"2026-12-17T16:25:23.362Z","harness:claude-code","cli:create:dep",detected
+  pm-xrd38g,discovered_from,"2026-12-17T16:25:23.362Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-18T15:39:51.087Z","harness:claude-code","Another re-projection receipt case, from a CodeRabbit review of PR #1869. A budget pass that shortens only an undeclared list keeps the producer's next_cursor with continuation_kind none and no continuations. When a later output limit on the re-projected page cuts items and rebases that cursor, the budget receipt keeps describing its own pass: continuation_kind stays none and continuation_cursor_rebased false beside the rebased cursor. The cursor itself is correct and continues with after, so no row is lost. Only the receipt's label lags the later pass. The fix belongs with this item's receipt rules for re-projected pages: a later pass that settles the cursor re-labels the inherited receipt."
+body: ""

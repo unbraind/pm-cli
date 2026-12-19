@@ -1,0 +1,22 @@
+id: pm-xvti2d
+title: A row contract's positional nested declaration names another row once an output limit keeps its owner collection's tail
+description: "When an output limit keeps the tail of a collection whose rows own declared nested collections (row_keys notes and notes.0.tags), the reconciled row contract (outputRowContract: true) keeps the positional path notes.0.tags. After the cut, index 0 is a different owner row: the newest note, not the one the producer declared. The declaration then names a collection the producer never declared, and the dropped owner's declaration survives. No continuation depends on it: a collection below a tail-keeping one offers none. This predates PR #1869: main cuts in declaration order, so its notes.0.tags names, and cuts, the newest note's tags."
+type: Issue
+status: open
+priority: 3
+tags[4]: agent-ux,"area:sdk",read-output,row-contract
+created_at: "2026-12-19T07:02:19.135Z"
+updated_at: "2026-12-19T07:02:19.135Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "Reconciliation maps every positional nested declaration through the kept-row index mapping of each tail- or head-cut owner collection, and removes declarations whose owner row was dropped; row_keys and continuation_row_keys receive the same mapping; A regression test covers notes.0.tags (dropped owner) and notes.2.tags (moved owner) under a tail-keeping output limit"
+parent: pm-doxj
+risk: low
+confidence: high
+severity: low
+repro_steps: "Declare row_keys notes and notes.0.tags on a page with three notes, where the tail is kept (newest last), and apply outputLimit 1 with outputRowContract true. The page keeps the newest note with its own tags, and the reconciled row_contract still declares notes.0.tags, which now resolves to the newest note's uncut tags."
+expected_result: "Declarations under a dropped owner row are removed, and a surviving owner's positional declaration moves with it (notes.2.tags becomes notes.0.tags and keeps its cut), in row_keys and continuation_row_keys alike."
+actual_result: The positional declaration keeps its original index and names whichever row now sits there; the dropped owner's declaration is not removed.
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-xrd38g,discovered_from,"2026-12-19T07:02:19.135Z","harness:claude-code","cli:create:dep",detected
+body: ""

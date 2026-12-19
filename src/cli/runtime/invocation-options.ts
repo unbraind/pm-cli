@@ -127,6 +127,16 @@ function recordCliHandlerReadOptions(commandOptions: Record<string, unknown>, ha
   if (nativeHandler !== undefined) Reflect.set(commandOptions, DISPATCH_NATIVE_HANDLER_RUNS, nativeHandler);
 }
 
+/**
+ * Record which handler dispatch settled on, leaving the option view as it was
+ * recorded: an extension handler that took a native command path (list-open)
+ * produced the page, which a registry lookup by the read surface's normalized
+ * name (list) would miss (CodeRabbit review of PR #1869).
+ */
+function recordCliDispatchedHandler(commandOptions: Record<string, unknown>, nativeHandler: boolean): void {
+  Reflect.set(commandOptions, DISPATCH_NATIVE_HANDLER_RUNS, nativeHandler);
+}
+
 /** Record the exact compatibility flags present in the raw CLI invocation. */
 function recordCliReadOutputInvocationProvenance(actionCommand: Command, commandPath: string, commandOptions: Record<string, unknown>): void {
   const surface = resolveReadOutputSurface(commandPath, commandOptions);
@@ -563,4 +573,4 @@ function validateDynamicExtensionCommandInvocation(
   validateDynamicExtensionCommandOptions(descriptor, options, extensionFlagDefinitions);
 }
 
-export { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,declareCliHandlerOptionView,declareCliHandlerOptionViewTree,readCliHandlerOptions,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation };
+export { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,declareCliHandlerOptionView,declareCliHandlerOptionViewTree,readCliHandlerOptions,recordCliDispatchedHandler,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation };

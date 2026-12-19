@@ -1,0 +1,21 @@
+id: pm-chroey
+title: "The error-code catalog lists health diagnostic codes as refusals with guessed exit codes, though health only reports them as warnings and findings"
+description: "scripts/generate-error-code-catalog.mjs catalogs every code in the remediation registry (src/core/diagnostics/remediation.ts) as an error code with an exit code inferred from its name: missing_directory and history_stream_over_compact_threshold are generic_failure / exit 1, provenance_value_domain_invalid is usage / exit 2, all with emitting_commands [\"*\"]. pm health and pm validate report these codes only as warnings and findings; a blocking health verdict exits with health_findings, so no command ever exits with these codes. A caller that looks up a finding's code in the catalog gets a refusal contract the CLI never emits. Greptile raised it on PR #1869 for the new provenance_scan_truncated advisory, which follows the same rule."
+type: Issue
+status: open
+priority: 3
+tags[4]: contracts,error-codes,health,sdk
+created_at: "2026-12-16T18:13:57.103Z"
+updated_at: "2026-12-16T18:13:57.103Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "The catalog distinguishes diagnostic codes, which health and validate report as warnings or findings, from refusal codes a command exits with: a diagnostic entry carries no exit code and a diagnostic class, or diagnostic codes move to their own published catalog; A spec proves missing_directory, history_stream_over_compact_threshold, provenance_value_domain_invalid and provenance_scan_truncated are cataloged as diagnostics and never as refusals with an exit code; SDK error-code lookup and the contracts snapshot report the same distinction, with the public-surface change acknowledged"
+parent: pm-n7rr
+risk: low
+confidence: high
+expected_result: "Looking up a health finding's code tells the caller it is a diagnostic with a remediation, not a refusal with an exit code."
+actual_result: "Every remediation-registry code is cataloged as a refusal with an exit code guessed from its name and emitting_commands [\"*\"]."
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1868,discovered_from,"2026-12-16T18:13:57.103Z","harness:claude-code","cli:create:dep",detected
+  pm-x4nn3z,related,"2026-12-16T18:13:57.103Z","harness:claude-code","cli:create:dep",detected
+body: ""

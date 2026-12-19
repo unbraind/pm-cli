@@ -47,6 +47,14 @@ export interface ReadOutputPassHooks {
    * that receipt will finally carry instead of a stale earlier estimate.
    */
   mirrorEstimate?: (result: Record<string, unknown>, estimate: number) => void;
+  /**
+   * Set when this pass delivers a context intent's bounded pass, which selects
+   * its rows against a token budget that charges the delivered envelope, so a
+   * larger output limit may select other rows (Codex review round 49 and
+   * Greptile review of PR #1869). An unbounded intent read and an extension's
+   * own `--for` filter never set it.
+   */
+  selectsByBoundedDelivery?: true;
 }
 
 /** Pass hooks keyed by the exact options object the intent layer hands to that pass. */
@@ -419,20 +427,28 @@ function compactRowsToBudget(
   budget: number,
   minimumRowsByPath: ReadonlyMap<string, number>,
   format: "json" | "toon" | undefined,
-  finalize: ((result: Record<string, unknown>) => void) | undefined,
+  finalize: ((result: Record<string, unknown>, shortened: ReadonlySet<object>) => void) | undefined,
   retainsTail: (path: string) => boolean,
   deferredPath: (path: string) => boolean,
+  beforeRows: (copy: Record<string, unknown>) => void,
 ): void {
+  // Each collection this pass shortened, by identity: rows are cut in place,
+  // so one whose owner row a later cut drops leaves the page with that row.
+  const shortened = new Set<object>();
   for (
     let iteration = 0;
     iteration < MAX_COMPACTION_ITERATIONS;
     iteration += 1
   ) {
-    finalize?.(result);
+    finalize?.(result, shortened);
     settleCandidateEstimate(result, receipt, budget, format);
     if (receipt.estimated_tokens <= budget) return;
     const candidate = selectCompactionCollection(result, minimumRowsByPath, deferredPath);
     if (!candidate) return;
+    // The copy rows are about to be cut from, for a caller that counts them
+    // once, before the first cut. A pass that finds nothing to cut counts
+    // nothing (CodeRabbit review of PR #1869).
+    beforeRows(result);
     const minimumRows = Math.max(1, minimumRowsByPath.get(candidate.path) ?? 0);
     const values = Array.isArray(candidate.value)
       ? [...candidate.value]
@@ -453,10 +469,11 @@ function compactRowsToBudget(
       if (typeof result.count === "number") result.count = countReadOutputRows(result);
       if (typeof result.returned_count === "number") result.returned_count = countReadOutputRows(result);
       if (candidate.path === "items") result.applied_limit = length;
-      finalize?.(result);
+      finalize?.(result, shortened);
       settleCandidateEstimate(result, receipt, budget, format);
     };
     receipt.rows_compacted = true;
+    shortened.add(candidate.value);
     receipt.compacted_row_paths = [
       ...new Set([...(receipt.compacted_row_paths ?? []), candidate.path]),
     ].sort((left, right) => left.localeCompare(right));
@@ -488,11 +505,12 @@ export function compactReadOutputToBudget(
   budget: number,
   minimumRowsByPath: ReadonlyMap<string, number> = new Map(),
   format?: "json" | "toon",
-  finalize?: (result: Record<string, unknown>) => void,
+  finalize?: (result: Record<string, unknown>, shortened: ReadonlySet<object>) => void,
   preserveStrings = false,
   retainsTail: (path: string) => boolean = () => false,
   surface?: string,
   deferredPath: (path: string) => boolean = () => false,
+  beforeRows: (copy: Record<string, unknown>) => void = () => {},
 ): Record<string, unknown> {
   const stringCompactionState: StringCompactionState = { compacted: false };
   const compacted = Object.fromEntries(
@@ -501,7 +519,10 @@ export function compactReadOutputToBudget(
       compactStrings(
         value,
         stringCompactionState,
-        (preserveStrings && key === "diff") || (typeof value === "string" && isContinuationTokenKey(key)),
+        // A row contract's strings are paths, which the census and every
+        // replay match exactly: the string pass never shortens a declaration
+        // (Codex review round 42 of PR #1869).
+        (preserveStrings && key === "diff") || key === "row_contract" || (typeof value === "string" && isContinuationTokenKey(key)),
         !isTrackerItemDocumentKey(surface, key),
       ),
     ]),
@@ -509,7 +530,7 @@ export function compactReadOutputToBudget(
   preserveReadOutputRowContract(result, compacted);
   receipt.strings_compacted = stringCompactionState.compacted;
   compacted.read_output = receipt;
-  compactRowsToBudget(compacted, receipt, budget, minimumRowsByPath, format, finalize, retainsTail, deferredPath);
+  compactRowsToBudget(compacted, receipt, budget, minimumRowsByPath, format, finalize, retainsTail, deferredPath, beforeRows);
   updateReadOutputReceiptEstimate(compacted, receipt, format);
   return compacted;
 }

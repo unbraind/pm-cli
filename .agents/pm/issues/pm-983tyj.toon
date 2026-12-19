@@ -1,0 +1,24 @@
+id: pm-983tyj
+title: "list and search relative time filters move their window between pages, so a cursor or reissue skips rows that cross it"
+description: "pm list and pm search resolve relative time filters (--updated-after=-1h, --updated-before, --created-after) against a fresh clock (new Date()) on every call, and their cursor fingerprint holds the raw relative value, not the resolved instant. A later page, or an output-limit reissue, therefore evaluates a moved window and silently skips rows that crossed its bound in between, though the tracker did not change. activity already pins its window clock in its producer cursor (resolveWindowQueryClock)."
+type: Issue
+status: open
+priority: 3
+tags[4]: agent-ux,"area:sdk",pagination,read-output
+created_at: "2026-12-19T05:09:18.073Z"
+updated_at: "2026-12-19T05:21:58.797Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "list and search pin the evaluation clock of relative time filters in their producer cursor, as activity does, and every later page evaluates the same window; A first page's output-limit reissue either reproduces the same window or is not offered; A regression test pages a relative-window list and search query across a clock advance and loses no row that matched the first page's window"
+parent: pm-doxj
+risk: low
+confidence: high
+severity: medium
+repro_steps: "At 12:00:00Z, with two same-priority open items updated at 11:59:00Z and 11:00:01Z, run pm list --updated-after=-1h --limit 1 --json, then two seconds later follow next_cursor with --after. The second page omits the 11:00:01Z item. An output-limit reissue (--output-limit 1, then --output-limit 2) loses it the same way."
+expected_result: "Every page of one relative-window query, and any reissue of its first page, evaluates the same window: the clock is pinned in the cursor and in the reissue, or the query refuses a moved window as a stale cursor."
+actual_result: Each page re-resolves the relative window against the current clock; rows that cross the bound between calls are skipped without disclosure.
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-xrd38g,discovered_from,"2026-12-19T05:09:18.073Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-19T05:21:58.797Z","harness:claude-code","PR #1869 Greptile review: a first activity page with both --from and --to absolute also names no reissue there, which is conservative. The window does not move, but telling clock-free bounds from defaulted ones (an absent --to is now, an absent --from is a relative default) is the producer's knowledge. Pinning the evaluation clock in what a reissue or cursor replays would let that exception be dropped rather than refined."
+body: ""

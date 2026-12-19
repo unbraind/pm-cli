@@ -74,9 +74,8 @@ describe("shared remediation registry", () => {
       ).toBe("pm telemetry flush");
     });
 
-    it("routes health and validate unknown-author findings directly to the disposition command", () => {
-      const command =
-        'pm history-author-acknowledge --all-actionable --attributed-author "<principal>" --reviewer "<reviewer>" --reason "<evidence>"';
+    it("routes health and validate unknown-author findings to the disposition's fingerprinted preview", () => {
+      const command = "pm history-author-acknowledge --all-actionable --dry-run";
       expect(
         resolveRemediation("history_unknown_author_events:2")?.command,
       ).toBe(command);

@@ -1,0 +1,25 @@
+id: pm-rgb8zc
+title: "A budget retry bound by an output session's remaining tokens names a larger --output-budget, which cannot lift the session ceiling"
+description: "When budget_source is session, the binding ceiling is the output session's remaining tokens. resolveBindingReadOutputBudget takes the minimum of that and --output-budget, so replaying the same request with the larger outputBudget a receipt's structured recovery names (Retry with --output-budget N) binds the same or a smaller ceiling and cannot recover the withheld rows. The migration hint already says to start a new output session with a larger token_budget, but recovery.sdk and recovery.mcp do not, so a client that executes the structured recovery loops. That holds on main for every budget retry under a binding session; PR #1869 makes such retries more common by naming one wherever positional nesting or a tail move rules out a cursor. Found by Greptile review of PR #1869."
+type: Issue
+status: open
+priority: 2
+tags[3]: output-session,read-output,recovery
+created_at: "2026-12-17T09:20:59.254Z"
+updated_at: "2026-12-19T02:47:55.550Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "Where budget_source is session, the structured recovery names an output session with a token_budget large enough for the retry (or names that a new session is required), never an outputBudget the session ceiling overrides; A regression test replays the structured recovery of a session-bound truncated page with the same session state and reaches the withheld rows without looping; READ_OUTPUT_CONTRACTS states the session case in the recovery rules; Where the explicit budget equals the session's remaining tokens, the page reports budget_source session and names the session recovery.; PmReadOutputTruncationDisclosure can state that no retry restores the withheld rows (a typed no-retry recovery variant) where none is known, and the session case and a budget continuation retired on a deps or bounded intent read that names no reissue use it instead of a retry that only repeats the read"
+parent: pm-5t33or
+risk: medium
+confidence: high
+repro_steps: "Read with an output session whose remaining tokens bind below the page size; replay recovery.sdk with the same session state: the page is cut again."
+expected_result: "A session-bound truncated page's structured recovery names an output session large enough for the retry, so replaying it reaches the withheld rows."
+actual_result: "The structured recovery names a larger outputBudget, which the session's remaining tokens override, so replaying it returns the same cut page."
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-hid9g1,related,"2026-12-17T09:20:59.254Z","harness:claude-code","cli:create:dep",detected
+  pm-xrd38g,discovered_from,"2026-12-17T09:20:59.254Z","harness:claude-code","cli:create:dep",detected
+comments[2]{created_at,author,text}:
+  "2026-12-18T20:48:17.667Z","harness:claude-code","Tie case, CodeRabbit review of PR #1869: where the explicit --output-budget equals the output session's remaining tokens, the binding budget is resolved by a stable sort that lists the explicit budget first, so the page reports budget_source canonical. Its retry raises --output-budget (on that PR's branch also the combined --output-limit/--output-budget reissue), which cannot lift the session ceiling at the same value, and the page omits the session hint. Main resolves the tie identically. In a tie the session binds, so a fix lists it first, or labels the tie as session."
+  "2026-12-19T02:47:55.549Z","harness:claude-code","PR #1869 Greptile review: a budget continuation that a later output limit retires on a read that names no reissue (deps, or a bounded context intent pass) keeps a retry that only repeats the read. No reissue restores rows such a limit withheld, and PmReadOutputTruncationDisclosure requires a recovery, so the retired receipt's restore_with says so and its recovery repeats the read: one step, no row lost. This is the same class as the session-ceiling retry here, a named retry that cannot restore. The new acceptance criterion asks for one typed no-retry variant to cover both. That is a public type change, so it is out of scope for that PR."
+body: ""

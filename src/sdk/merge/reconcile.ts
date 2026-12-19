@@ -14,7 +14,8 @@ import { PmCliError } from "../../core/shared/errors.js";
 import { compareTimestampStrings } from "../../core/shared/time.js";
 import { resolvePmRoot } from "../../core/store/paths.js";
 import { mapWithFixedConcurrency } from "../extension/concurrency.js";
-import { runHealth, type HealthResult } from "../governance/health.js";
+import { runHealth, type HealthResult, type RunHealthOptions } from "../governance/health.js";
+import { withBoundedProvenanceScan } from "../governance/health-scan-scope.js";
 import {
   DURABLE_MERGE_RECEIPT_INTRODUCED_AT,
   extractHistoryMergeReceiptReferences,
@@ -386,16 +387,20 @@ export async function runMergeReconcile(
   return reconcileMergeHistory(options, global);
 }
 
+/**
+ * The health run reconciliation reads: every check, for the integrity counts of
+ * missing receipt history, with provenance on its bounded prefix, since nothing
+ * here reads the provenance verdict (CodeRabbit review of PR #1869).
+ */
+function reconcileHealthOptions(): RunHealthOptions {
+  return withBoundedProvenanceScan<RunHealthOptions>({ checkOnly: true, full: true, skipVectors: true, skipDrift: true });
+}
+
 /** Apply the explicit receipt and history workflow independently of optional index staging. */
 async function reconcileMergeHistory(options: MergeReconcileOptions, global: GlobalOptions): Promise<MergeReconcileResult> {
   const dryRun = options.dryRun === true;
   const pmRoot = resolvePmRoot(process.cwd(), global.path);
-  const preflightHealth = await runHealth(global, {
-    checkOnly: true,
-    full: true,
-    skipVectors: true,
-    skipDrift: true,
-  });
+  const preflightHealth = await runHealth(global, reconcileHealthOptions());
   const missingBefore = missingReceiptCoordinates(preflightHealth);
   const legacyDispositionCandidates = await identifyLegacyDispositionCandidates(
     pmRoot,
@@ -507,12 +512,7 @@ async function reconcileMergeHistory(options: MergeReconcileOptions, global: Glo
   const postflightHealth =
     recordedLegacyDispositionCount === 0
       ? preflightHealth
-      : await runHealth(global, {
-          checkOnly: true,
-          full: true,
-          skipVectors: true,
-          skipDrift: true,
-        });
+      : await runHealth(global, reconcileHealthOptions());
   const missingAfter = missingReceiptCoordinates(postflightHealth);
   const mergeChecksGreen = validation.checks.every(
     (check) => check.status === "ok",

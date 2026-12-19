@@ -27639,6 +27639,23 @@
     },
     {
       "aliases": [],
+      "canonical_code": "provenance_scan_truncated",
+      "class": "generic_failure",
+      "code": "provenance_scan_truncated",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 1,
+      "meaning": "Provenance scan truncated condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "core/diagnostics/remediation.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
       "canonical_code": "provenance_value_domain_invalid",
       "class": "usage",
       "code": "provenance_value_domain_invalid",

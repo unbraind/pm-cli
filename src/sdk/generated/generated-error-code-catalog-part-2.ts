@@ -364,6 +364,11 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
     emitting_commands: ["get", "list", "search"],
   },
   {
+    code: "provenance_scan_truncated",
+    exit_code: 1,
+    sources: ["core/diagnostics/remediation.ts"],
+  },
+  {
     code: "provenance_value_domain_invalid",
     exit_code: 2,
     sources: ["core/diagnostics/remediation.ts"],

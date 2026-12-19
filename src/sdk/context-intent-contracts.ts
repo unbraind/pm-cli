@@ -5,7 +5,7 @@
  * workspace configuration, and packages.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { attachExtensionReadOutputRows, nativeHandlerRuns, resolveExtensionOutputCommand } from "./read-output/extension.js";
+import { attachExtensionReadOutputRows, nativeHandlerRuns, readOutputPageIsNative, resolveExtensionOutputCommand } from "./read-output/extension.js";
 import { quoteCommandArg, renderPmCommand } from "./command-line.js";
 import { attachOutputOmissionReceipt } from "./output-projection.js";
 import { resolvePmHistoryOperation } from "./cli-contracts/command-aliases.js";
@@ -626,7 +626,8 @@ function compactContextIntentValue(value: unknown, surface: string | undefined, 
     return Object.fromEntries(
       Object.entries(value).map(([key, entry]) => [
         key,
-        exemptTokens && typeof entry === "string" && isContinuationTokenKey(key)
+        // A row contract names paths exactly, as the budget pass keeps it (Codex review round 42 of PR #1869).
+        (exemptTokens && typeof entry === "string" && isContinuationTokenKey(key)) || (root && key === "row_contract")
           ? entry
           : compactContextIntentValue(entry, surface, exemptTokens && !(root && isTrackerItemDocumentKey(surface, key)), false),
       ]),
@@ -923,6 +924,9 @@ function compactContextIntentRows(
   options: Record<string, unknown>,
 ): boolean {
   if (command === "list" || command === "search") {
+    // A cursor is rebuilt only from the native handler's own page: rows an
+    // extension hook reordered would place it past rows never delivered.
+    if (!readOutputPageIsNative(command, options)) return false;
     return compactPaginatedContextIntentRows(projected, receipt, options);
   }
   if (command !== "next" || typeof projected.next_cursor === "string") {
@@ -1002,6 +1006,8 @@ export function attachContextIntentReceipt<
     declaration_feasible: true,
     result_omitted: false,
   };
+  // Only a bounded pass compacts against its budget, so only it selects by its delivery.
+  if (canonicalBudget !== "unbounded") boundedIntentReceipts.add(receipt);
   const resultWithDiagnostics: Record<string, unknown> = { ...result };
   const budgetDerivedLimit = resolveIntentRowBudget(
     builtInCommand,
@@ -1062,6 +1068,16 @@ export function attachContextIntentReceipt<
   receipt.token_budget = reportedBudget;
   return outcome as Result & { context_intent: PmContextIntentReceipt };
 }
+
+/**
+ * Receipts of the intent passes this module ran against a bounded budget,
+ * keyed by identity, so a payload's own `context_intent` never counts as one.
+ * A receipt counts only for the call whose pass built it: the finalizing call
+ * says whether it ran that pass, so a receipt an earlier call left on a page
+ * read again never counts, whatever options object carries the read (Greptile
+ * and CodeRabbit reviews of PR #1869).
+ */
+const boundedIntentReceipts = new WeakSet<object>();
 
 /** Project an intent result with its receipt and settle the receipt's estimate over it. */
 function estimatedIntentProjection(
@@ -1471,7 +1487,8 @@ export function attachReadOutputContracts(
   const intentProjected = attachContextIntentReceipt(surface, options, source);
   const intentEstimate = receiptEstimate(intentProjected.context_intent, "estimated_tokens");
   const binding = intentContinuationBinding(source, intentProjected);
-  const finalized = finalizeReadOutputEnvelope(surface, options, result, intentProjected, binding);
+  // This call ran an intent pass exactly when it returned a new projection.
+  const finalized = finalizeReadOutputEnvelope(surface, options, result, intentProjected, binding, intentProjected !== source);
   // The intent decision saw the projection before the read-output receipt and any
   // requested row contract joined it. A settled envelope over the intent budget is
   // decided again with that measured overhead charged, so both budget spellings
@@ -1488,7 +1505,7 @@ export function attachReadOutputContracts(
   // The charged pass keeps a shorter prefix; its output cursors stay bound to
   // the first pass's prefix, which is what a replay reproduces. A charged page
   // that delivers no row is decided like a page that still does not fit.
-  const recharged = finalizeChargedIntentPage(surface, options, charged, result, rechargedIntent, binding);
+  const recharged = finalizeChargedIntentPage(surface, options, charged, result, rechargedIntent, binding, rechargedIntent !== source);
   // Reserving the measured overhead does not guarantee that the re-settled
   // envelope fits; a read still over its intent budget is omitted.
   const residual = recharged === undefined ? settled : settledIntentOverBudget(options, recharged, rechargedIntent.context_intent);
@@ -1570,7 +1587,7 @@ function chargedIntentPassOrRefusal(
   const charged = { ...options };
   intentEnvelopeOverheads.set(charged, estimateReadOutputTokens(measured, readOutputMeasurementFormat(options)) - intentEstimate);
   const rechargedIntent = attachContextIntentReceipt(surface, charged, source);
-  const recharged = finalizeChargedIntentPage(surface, options, charged, result, rechargedIntent, binding);
+  const recharged = finalizeChargedIntentPage(surface, options, charged, result, rechargedIntent, binding, rechargedIntent !== source);
   return recharged === undefined ||
     Object.hasOwn(recharged, "output_budget_exceeded") ||
     settledIntentOverBudget(options, recharged, rechargedIntent.context_intent) !== undefined
@@ -1592,10 +1609,11 @@ function finalizeChargedIntentPage(
   result: unknown,
   rechargedIntent: Record<string, unknown>,
   binding: Record<string, unknown> | undefined,
+  intentPassRan: boolean,
 ): Record<string, unknown> | undefined {
   return isReadResultOmittedForBudget(rechargedIntent) || chargedPrefixEndsBeforeCursor(options, rechargedIntent)
     ? undefined
-    : finalizeReadOutputEnvelope(surface, charged, result, rechargedIntent, binding);
+    : finalizeReadOutputEnvelope(surface, charged, result, rechargedIntent, binding, intentPassRan);
 }
 
 /**
@@ -1646,12 +1664,17 @@ function settledIntentOverBudget(
  * keeps the intent pass's value while candidates are measured, because an
  * accepted candidate fits and the final reconcile only ever clears the flag;
  * mirroring it would let an oversized start settle a fitting page on "false".
+ * A pass this call ran against a bounded budget also says it selects by its
+ * delivery, so its cut page names no output-limit reissue (Codex review round
+ * 49 of PR #1869).
  */
-function intentEstimateMirror(
+function intentPassHooks(
   intentReceipt: unknown,
-): Pick<ReadOutputPassHooks, "mirrorEstimate"> {
+  intentPassRan: boolean,
+): Pick<ReadOutputPassHooks, "mirrorEstimate" | "selectsByBoundedDelivery"> {
   if (!isOutputRecord(intentReceipt) || intentReceipt.result_omitted === true) return {};
   return {
+    ...(intentPassRan && boundedIntentReceipts.has(intentReceipt) ? { selectsByBoundedDelivery: true as const } : {}),
     mirrorEstimate: (result, estimate) => {
       if (isOutputRecord(result.context_intent)) result.context_intent.estimated_tokens = estimate;
     },
@@ -1665,6 +1688,7 @@ function finalizeReadOutputEnvelope(
   result: unknown,
   intentProjected: Record<string, unknown>,
   continuationBinding?: Record<string, unknown>,
+  intentPassRan = false,
 ): Record<string, unknown> {
   const dimensionOptions = {
     ...options,
@@ -1674,7 +1698,7 @@ function finalizeReadOutputEnvelope(
     ...(continuationBinding === undefined
       ? {}
       : { continuationBinding: collapseContinuationMetadata(command, options, continuationBinding) }),
-    ...intentEstimateMirror(intentProjected.context_intent),
+    ...intentPassHooks(intentProjected.context_intent, intentPassRan),
   });
   const projected = applyReadOutputDimensions(
     command,

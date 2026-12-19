@@ -37,7 +37,7 @@ import {
   KNOWN_EXTENSION_CAPABILITIES,
   type LoadedExtension,
 } from "../../core/extensions/loader.js";
-import { enforceHistoryStreamPolicyForItems } from "../../core/history/history-stream-policy.js";
+import { enforceHistoryStreamPolicyForItems, historyStreamPolicyActs } from "../../core/history/history-stream-policy.js";
 import { scanHistoryDrift } from "../../core/history/drift-scan.js";
 import { scanLockHealth } from "../../core/lock/lock-gc.js";
 import {
@@ -125,7 +125,8 @@ import {
   buildInProgressWorkHealthSummary,
   type InProgressWorkHealthDetails,
 } from "./in-progress-work-health.js";
-import { resolvePmCommandScopeArgs } from "../command-line.js";
+import { HEALTH_BOUNDED_PROVENANCE_SCAN } from "./health-scan-scope.js";
+import { renderPmCommand, resolvePmCommandScopeArgs } from "../command-line.js";
 import { scanTrackedRuntimeCache } from "./tracked-runtime-cache.js";
 import {
   buildMergeReceiptEvidenceWarnings,
@@ -276,7 +277,7 @@ export interface RunHealthOptions {
   skipIntegrity?: boolean;
   /** Value that configures or reports skip drift for this contract. */
   skipDrift?: boolean;
-  /** Run every check, overriding skip flags and check-only fast paths; returns complete details unless `summary` or `brief` selects a compact projection. */
+  /** Run every check, overriding skip flags and check-only fast paths, and judge provenance over the complete history instead of the bounded prefix; returns complete details unless `summary` or `brief` selects a compact projection. */
   full?: boolean;
   /** Render compact per-check details; takes precedence over the complete details `full` would return. */
   brief?: boolean;
@@ -370,6 +371,8 @@ function isAdvisoryHealthWarning(
     warning.startsWith("in_progress_idle:") ||
     warning.startsWith("provenance_resolver_zero_success:") ||
     warning.startsWith("provenance_value_domain_invalid:") ||
+    warning.startsWith("provenance_scan_truncated:") ||
+    warning.startsWith("provenance_scan_incomplete:") ||
     (!requireMergeDrivers &&
       warning.startsWith("merge_driver_configuration_missing:"))
   );
@@ -2397,6 +2400,21 @@ function resolveVectorRefreshPolicy(
   };
 }
 
+/**
+ * A full run judges provenance over the complete history, as its drift check
+ * already reads every stream; other runs keep the bounded prefix and name any
+ * ceiling that stopped it (GH-1868). An assurance measurement runs every check
+ * but keeps the prefix, since no field it measures needs the complete history.
+ */
+function scanHealthProvenance(
+  pmRoot: string,
+  options: RunHealthOptions,
+): Promise<ProvenanceResolverHealthScan> {
+  return options.full === true && Reflect.get(options, HEALTH_BOUNDED_PROVENANCE_SCAN) !== true
+    ? scanProvenanceResolverHealth(pmRoot, "unbounded", { byteLimit: "unbounded" })
+    : scanProvenanceResolverHealth(pmRoot);
+}
+
 type HealthCheckResult = { check: HealthCheck; warnings: string[] };
 type HealthTypeRegistry = ReturnType<typeof resolveItemTypeRegistry>;
 
@@ -2850,6 +2868,30 @@ function buildHealthFindings(params: {
   return findings;
 }
 
+/**
+ * Scope arguments for health's remedies. An explicitly selected tracker is
+ * named by its resolved root, which no working directory re-resolves; an
+ * implicit one stays unscoped, relative to the directory that selected it, as
+ * every other guidance command is (pm-gh1611).
+ */
+function resolveHealthCommandScopeArgs(global: GlobalOptions, pmRoot: string): string[] {
+  const scope = resolvePmCommandScopeArgs(global);
+  return scope[0] === "--pm-path" ? ["--pm-path", replayablePmRoot(pmRoot), ...scope.slice(2)] : scope;
+}
+
+/**
+ * A resolved root as a `--pm-path` value that selects the same directory on
+ * replay. The resolver trims its argument, so a root ending in whitespace
+ * keeps a trailing `/.`, which trimming leaves alone and resolution folds
+ * away (Codex review of PR #1869).
+ */
+function replayablePmRoot(pmRoot: string): string {
+  return pmRoot === pmRoot.trimEnd() ? pmRoot : `${pmRoot}${path.sep}.`;
+}
+
+/** Storage finding whose remedy becomes the bulk sweep when several streams exceed the compaction threshold. */
+const HISTORY_COMPACTION_REMEDIATION_CODE = "history_stream_over_compact_threshold";
+
 function rewriteBulkHealthRemediation(params: {
   check: HealthCheck;
   remediationMap: Record<string, string>;
@@ -2859,10 +2901,12 @@ function rewriteBulkHealthRemediation(params: {
   if (params.check.name === "history_drift" && params.historyDriftedCount > 1) {
     rewriteBulkHistoryDriftRemediation(params.remediationMap);
   }
+  // Only the compaction finding is swept in bulk: the other storage findings
+  // (provenance scans, missing directories) keep their own remedies. Every
+  // over-threshold stream emits that finding, so the code is always present.
   if (params.check.name === "storage" && params.overThresholdCount > 1) {
-    for (const code of Object.keys(params.remediationMap)) {
-      params.remediationMap[code] = "pm history-compact --all-streams";
-    }
+    params.remediationMap[HISTORY_COMPACTION_REMEDIATION_CODE] =
+      "pm history-compact --all-streams";
   }
 }
 
@@ -2871,8 +2915,8 @@ function attachHealthRemediationMaps(params: {
   remediationSources: Record<HealthCheck["name"], string[]>;
   historyDriftedCount: number;
   overThresholdCount: number;
-  /** Workspace-specific storage remedies that replace registry defaults for codes present. */
-  storageRemediation: Record<string, string>;
+  /** Workspace-specific storage remedies that replace registry defaults for codes present; `null` withholds the default. */
+  storageRemediation: Record<string, string | null>;
 }): void {
   for (const check of params.checks) {
     const remediationMap = buildRemediationMap(
@@ -2885,12 +2929,66 @@ function attachHealthRemediationMaps(params: {
       overThresholdCount: params.overThresholdCount,
     });
     for (const [code, command] of Object.entries(check.name === "storage" ? params.storageRemediation : {})) {
-      if (Object.hasOwn(remediationMap, code)) remediationMap[code] = command;
+      if (!Object.hasOwn(remediationMap, code)) continue;
+      if (command === null) delete remediationMap[code];
+      else remediationMap[code] = command;
     }
     if (Object.keys(remediationMap).length > 0) {
       check.details = { ...check.details, remediation_map: remediationMap };
     }
   }
+}
+
+/**
+ * Whether this run cannot vouch for the complete scan a truncated provenance
+ * sample would name. A run that skipped the drift check skipped the history
+ * stream policy too, and the complete scan enforces it. Where every live
+ * item's stream exists, that policy does nothing. Where one is missing, or an
+ * id names no stream file, it creates or refuses that stream, and whether it
+ * can is decided only when it runs, so the scan is not offered. A run that
+ * enforced the policy already passed it.
+ */
+async function resolveCompleteScanUnvouched(params: {
+  pmRoot: string;
+  items: ReadonlyArray<{ id: string }>;
+  skipDrift: boolean;
+  sampleComplete: boolean;
+}): Promise<boolean> {
+  if (!params.skipDrift || params.sampleComplete) return false;
+  return historyStreamPolicyActs({ pmRoot: params.pmRoot, itemIds: params.items.map((item) => item.id) });
+}
+
+/** The storage remedies this diagnosis scopes to the tracker it read, in place of the registry's defaults. */
+function buildHealthStorageRemediation(params: {
+  inProgressRemediation: Record<string, string>;
+  commandScopeArgs: readonly string[];
+  normalizable: boolean;
+  completeScanUnvouched: boolean;
+}): Record<string, string | null> {
+  const { commandScopeArgs } = params;
+  return {
+    ...params.inProgressRemediation,
+    // The complete scan and the provenance repair act on the tracker this
+    // diagnosis read, even when the caller selected it explicitly. The scan is
+    // offered only where the history stream policy it enforces does nothing
+    // (Codex review rounds 44 to 46 of PR #1869).
+    provenance_scan_truncated: params.completeScanUnvouched
+      ? null
+      : renderPmCommand(["health", "--full", "--json", ...commandScopeArgs]),
+    // The disposition applies only a plan its own preview fingerprinted, so
+    // the remedy is that preview, on the tracker this diagnosis read (Codex
+    // review round 31 of PR #1869).
+    history_unknown_author_events: renderPmCommand(["history-author-acknowledge", "--all-actionable", "--dry-run", ...commandScopeArgs]),
+    // Offered for a complete sample only, as main offers it. A lower-bound
+    // finding on an incomplete one keeps no repair: health has not read the
+    // streams the repair would select, so it names none it cannot vouch for,
+    // and the sibling finding names the next step (`health --full` for a
+    // ceiling, the integrity repair for unreadable input) (Codex review
+    // rounds 37 and 38 of PR #1869).
+    provenance_value_domain_invalid: params.normalizable
+      ? renderPmCommand(["history-repair", "--all", "--normalize-provenance", ...commandScopeArgs])
+      : null,
+  };
 }
 
 /** Attribute drift to merge receipts only when read-only history repair proves their exact current snapshot. */
@@ -3058,13 +3156,20 @@ export async function runHealth(
     threshold_hours: settings.mutation_guard.stale_in_progress_hours,
   });
   const staleInProgress = buildStaleInProgressHealthSummary(inProgressWork.stale);
+  const commandScopeArgs = resolveHealthCommandScopeArgs(global, pmRoot);
   const inProgressWorkHealth = buildInProgressWorkHealthSummary(inProgressWork, {
     in_progress: workStatuses.in_progress_status,
     open: workStatuses.open_status,
-  }, resolvePmCommandScopeArgs(global));
+  }, commandScopeArgs);
   const staleWorkWarnings = [...staleInProgress.warnings, ...inProgressWorkHealth.warnings];
-  const provenanceResolverHealth = await scanProvenanceResolverHealth(pmRoot);
+  const provenanceResolverHealth = await scanHealthProvenance(
+    pmRoot,
+    options,
+  );
   const provenanceWarnings = provenanceResolverHealth.warnings;
+  const completeScanUnvouched = await resolveCompleteScanUnvouched({
+    pmRoot, items, skipDrift: skipPolicy.skipDrift, sampleComplete: provenanceResolverHealth.sample.complete,
+  });
   const locksCheck = await buildLocksCheck(pmRoot);
   const integrityCheck = skipPolicy.skipIntegrity && !requireMergeDrivers
     ? {
@@ -3179,7 +3284,12 @@ export async function runHealth(
     remediationSources,
     historyDriftedCount: extractHistoryDriftedCount(historyDriftCheck),
     overThresholdCount: historySummary.over_threshold.length,
-    storageRemediation: inProgressWorkHealth.remediation,
+    storageRemediation: buildHealthStorageRemediation({
+      inProgressRemediation: inProgressWorkHealth.remediation,
+      commandScopeArgs,
+      normalizable: provenanceResolverHealth.sample.complete,
+      completeScanUnvouched,
+    }),
   });
   // Telemetry is an opt-out, non-critical observability feature. Its operational
   // state (queue backlog, unreachable endpoint, corrupt local state) is advisory:

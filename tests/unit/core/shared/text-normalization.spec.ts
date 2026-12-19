@@ -50,10 +50,10 @@ describe("read-output compaction marker and continuation tokens (pm-n98pir, GH-1
   });
 
   it("names continuation-token keys and detects a cursor argument a compacted read shortened", () => {
-    for (const key of ["cursor", "next_cursor", "output_cursor", "source_cursor", "base_source_cursor"]) {
+    for (const key of ["cursor", "next_cursor", "output_cursor", "source_cursor", "base_source_cursor", "next_after"]) {
       expect(isContinuationTokenKey(key)).toBe(true);
     }
-    for (const key of ["cursor_semantics", "cursors", "title", "precursor"]) expect(isContinuationTokenKey(key)).toBe(false);
+    for (const key of ["cursor_semantics", "cursors", "title", "precursor", "after", "next_after_key"]) expect(isContinuationTokenKey(key)).toBe(false);
     expect(isCompactedCursorArgument("eyJ2…")).toBe(true);
     expect(isCompactedCursorArgument("eyJ2ZXJzaW9uIjox")).toBe(false);
   });
