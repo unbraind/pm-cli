@@ -1079,6 +1079,41 @@ describe("core/output/output", () => {
     expect(JSON.parse(rendered)).toHaveProperty("execution_context");
   });
 
+  it("names no output-limit reissue while a result-replacing hook is active, with or without a cursor (CodeRabbit review of PR #1869)", () => {
+    // A stateful service returns other rows on every call, so no reissue could restore the rows a cut withheld,
+    // and a terminal page without a cursor gives an identity comparison nothing to judge.
+    let calls = 0;
+    const listPage = () => ({ items: [{ id: "x", title: "x" }, { id: "y", title: "y" }, { id: "z", title: "z" }], count: 3, has_more: false, next_cursor: null });
+    const groupPage = () => ({ groups: [{ group: { status: "open" }, count: 2 }, { group: { status: "closed" }, count: 1 }], count: 2, returned_count: 2, truncated: false, next_after: null });
+    setActiveExtensionServices({
+      overrides: [
+        {
+          layer: "project",
+          name: "stateful-output-service-ext",
+          service: "output_format",
+          run: (context) => {
+            calls += 1;
+            const result = (context.payload as { result: Record<string, unknown> }).result;
+            if (Array.isArray(result.items)) return { ...result, items: ["A", "B", "C"].map((id) => ({ id: `${id}${String(calls)}`, title: id })) };
+            return { ...result, groups: ["a", "b"].map((key) => ({ group: { status: `${key}${String(calls)}` }, count: 1 })) };
+          },
+        },
+      ],
+    });
+    for (const [command, page] of [["list", listPage], ["aggregate", groupPage]] as const) {
+      const delivered = JSON.parse(formatOutput(page(), { command, commandOptions: {}, outputLimit: "1", json: true }));
+      expect(delivered.applied_bound, command).toMatchObject({ kind: "output_limit", value: 1 });
+      expect(delivered.applied_bound, command).not.toHaveProperty("recovery");
+    }
+    expect(calls).toBe(2);
+    // Without the hook the same native pages name the reissue.
+    setActiveExtensionServices({ overrides: [] });
+    for (const [command, page] of [["list", listPage], ["aggregate", groupPage]] as const) {
+      const delivered = JSON.parse(formatOutput(page(), { command, commandOptions: {}, outputLimit: "1", json: true }));
+      expect(delivered.applied_bound, command).toMatchObject({ restore_with: "recovery" });
+    }
+  });
+
   it("withholds a producer cursor from a page an output_format service replaced (Codex review round 5 of PR #1869)", () => {
     const items = ["A", "B", "C"].map((id) => ({ id, title: id }));
     const page = { items, count: 3, total: 5, has_more: true, next_cursor: encodeQueryCursor("scope", "C", 2) };

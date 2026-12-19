@@ -10,6 +10,7 @@ import {
   PM_READ_OUTPUT_SURFACES,
 } from "./read-output/options.js";
 import { resolvePmHistoryOperation } from "./cli-contracts/command-aliases.js";
+import { hasActiveResultReplacingHooks } from "../core/extensions/index.js";
 import { isNativeExtensionOutputCommand } from "../core/extensions/read-output-contract.js";
 import { resolveFilesActionRoute } from "./runtime/files-route.js";
 import { isActiveImportExportCommand, nativeHandlerRuns, readOutputPageIsNative, resolveExtensionCommandOwner, resolveExtensionOutputCommand } from "./read-output/extension.js";
@@ -397,8 +398,9 @@ export interface PmReadOutputAppliedBound {
    * Present when no cursor continues the cut page; the reissue is in
    * `recovery`. Absent too where no reissue is known to return the same rows:
    * `deps`, a bounded context-intent pass, a first `activity` page, whose
-   * window a fresh clock would move, `health`, `graph`, `validate` and
-   * `assurance`, which can write as they read, and a page extension code
+   * window a fresh clock would move, `context` and `next`, whose serving
+   * ranks their next run, `health`, `graph`, `validate`, `assurance` and
+   * `stats`, which can write as they read, and a page extension code
    * produced or reshaped.
    */
   restore_with?: "recovery";
@@ -3275,27 +3277,30 @@ function readInheritedBudgetReceipt(value: unknown): { continues: boolean; token
 
 /**
  * The read surfaces a reissue with a larger output limit reruns as the same
- * read: each neither writes as it reads nor selects by its own delivery.
- * Hybrid surfaces count because admission refuses output controls beside
- * their writes (`HYBRID_READ_MUTATION_KEYS`). Every other surface names no
- * reissue:
+ * read: each selects its rows from tracker state its own run leaves as it
+ * found it. `list`, `search` and `events` write only caches that never change
+ * a result, and `get` records a usage event for the item it serves, which it
+ * selects by id. Hybrid surfaces count because admission refuses output
+ * controls beside their writes (`HYBRID_READ_MUTATION_KEYS`). Every other
+ * surface names no reissue:
+ * - `context` and `next` record what they serve as usage feedback, which
+ *   ranks their next run;
  * - `deps` measures its own token budget on the bounded delivery;
- * - `health`, `graph`, `validate` and `assurance` can write as they read
- *   (refreshed vectors and created history streams, a saved audit baseline,
- *   auto-fixes, applied presets and recorded verdicts), so a rerun reports the
- *   state the first run left;
+ * - `health`, `graph`, `validate`, `assurance` and `stats` can write as they
+ *   read (refreshed vectors and created history streams, a saved audit
+ *   baseline, auto-fixes, applied presets and recorded verdicts, recorded
+ *   observations), so a rerun reports the state the first run left;
+ * - `comments-audit` is served by a package's handler;
  * - a first `activity` page evaluates a fresh clock, and only its own cursor
  *   pins one (see {@link readReissueIsVouched}).
  * The default withholds, so a surface joins only once it is known to read:
  * a writer this list misses costs a reissue, never a lost row (Codex review
- * rounds 48 to 54 of PR #1869).
+ * rounds 48 to 55 of PR #1869).
  */
 const REISSUE_REPRODUCIBLE_READ_SURFACES: ReadonlySet<PmReadOutputSurface> = new Set<PmReadOutputSurface>([
   "list",
-  "context",
   "search",
   "get",
-  "next",
   "history",
   "events",
   "contracts",
@@ -3304,12 +3309,10 @@ const REISSUE_REPRODUCIBLE_READ_SURFACES: ReadonlySet<PmReadOutputSurface> = new
   "learnings",
   "files",
   "docs",
-  "stats",
   "aggregate",
   "duplicates",
   "package-catalog",
   "package-manage",
-  "comments-audit",
 ]);
 
 /**
@@ -3318,6 +3321,10 @@ const REISSUE_REPRODUCIBLE_READ_SURFACES: ReadonlySet<PmReadOutputSurface> = new
  * - the native handler produced the page: an extension command, or a handler
  *   that replaced a native one, may write as it reads, and the host cannot
  *   tell;
+ * - no result-replacing hook (a command-result override or an `output_format`
+ *   service) is active: a hook may return other rows on the rerun, and
+ *   comparing identities can only judge the rows of this run (CodeRabbit
+ *   review of PR #1869);
  * - the surface is a reproducible read, or an `activity` page read with
  *   `--after`, which replays the cursor's clock;
  * - no bounded context-intent pass charged the delivered envelope before it
@@ -3330,7 +3337,7 @@ function readReissueIsVouched(
   options: Readonly<Record<string, unknown>>,
   nativeHandler: boolean,
 ): boolean {
-  if (!nativeHandler) return false;
+  if (!nativeHandler || hasActiveResultReplacingHooks()) return false;
   const reproducible = REISSUE_REPRODUCIBLE_READ_SURFACES.has(command) || (command === "activity" && typeof options.after === "string");
   return reproducible && resolveReadOutputPassHooks(options)?.selectsByBoundedDelivery !== true;
 }

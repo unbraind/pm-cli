@@ -196,10 +196,10 @@ cursor, and two receipts can name a reissue:
   cursors, as step 2 describes; only a reissue that keeps the cursor replaces
   its slice alone. A reissue is named only where the rerun is known to
   return the same rows: the native handler produced the page unchanged, and
-  the surface only reads (`list`, `context`, `search`, `get`, `next`,
-  `history`, `events`, `contracts`, `stats`, `aggregate`, `duplicates`,
-  `comments-audit`, and the hybrid surfaces, whose writes admission refuses
-  beside output controls). A reissue is as exact as the producer's own
+  the surface only reads (`list`, `search`, `get`, `history`, `events`,
+  `contracts`, `aggregate`, `duplicates`, and the hybrid surfaces, whose
+  writes admission refuses beside output controls; `list`, `search` and
+  `events` write only caches that never change a result). A reissue is as exact as the producer's own
   continuation, not a snapshot: like a cursor page, it reads the tracker and
   the clock as they are when it runs, so a write between the two calls, or a
   relative time filter (`--updated-after=-1h`) resolved again, can change its
@@ -212,10 +212,13 @@ cursor, and two receipts can name a reissue:
   - a first `activity` page, whose relative window (`--from 1h`) a reissue
     would evaluate on a fresh clock (a page read with `--after` replays the
     cursor's clock and names it);
-  - `health`, `graph`, `validate` and `assurance`, which can write as they
-    read (refreshed vectors and created history streams, a saved audit
-    baseline, auto-fixes, applied presets and recorded verdicts), so a rerun
-    reports the state the first run left;
+  - `context` and `next`, which record what they serve as usage feedback that
+    ranks their next run;
+  - `health`, `graph`, `validate`, `assurance` and `stats`, which can write as
+    they read (refreshed vectors and created history streams, a saved audit
+    baseline, auto-fixes, applied presets and recorded verdicts, recorded
+    observations), so a rerun reports the state the first run left;
+  - `comments-audit`, which a package's handler serves;
   - a page an extension command produced, or a handler that replaced a native
     command, or an extension hook that replaced its rows: the host cannot vouch
     that extension code reads alone.
@@ -261,7 +264,9 @@ it withheld):
    carried. `aggregate` spells its producer cursor `next_after`, the key of
    the last group it delivered, and sets neither `next_cursor` nor
    `has_more` for it: a non-null `next_after` goes to `--after` the same way,
-   also after a reissue. A producer cursor continues after the full producer page, while
+   also after a reissue. A producer cursor the page kept unchanged continues
+   after the full producer page, and one an output limit rebased continues
+   after the last row the page delivered; both go to `--after`, while
    an output cursor kept beside it is checked against the slice it served
    and refused as `read_output_cursor_stale` once the rows differ. Only a
    reissue or retry of the same slice keeps the output cursor. A page whose budget shortened only values inside its rows (an
@@ -274,7 +279,11 @@ it withheld):
    `--output-budget` before following the cursor ([pm-ek50sp](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-ek50sp.toon); tracker record excluded from npm);
 4. where a page names neither a cursor nor the reissue but
    `output_budget_truncation.recovery` names a retry, takes that retry before
-   it ends, replacing the page as in step 2.
+   it ends, replacing the page as in step 2. The retry restores what the
+   budget withheld. Where the page's own output limit cut rows and named no
+   reissue (its `applied_bound` carries no `recovery`), the retry keeps that
+   limit, so those rows stay withheld; the cut is disclosed in
+   `applied_bound` alone.
 
 `next_cursor` carries one continuation. A page whose budget compacted several
 collections lists a continuation for each one a cursor can replay in

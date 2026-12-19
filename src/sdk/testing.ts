@@ -330,11 +330,12 @@ async function admitRegisteredReadOutputResult(
     setActiveCommandContext({ command: context.command, args: context.args, options: context.options, global: context.global, pm_root: context.pm_root });
     const global = context.global;
     process.exitCode = 0;
-    // The extension's handler produced this page, as CLI dispatch records before it prints, so admission never
-    // judges it by a registry lookup of the read surface's normalized name (CodeRabbit review of PR #1869).
-    const commandOptions = { ...context.options };
-    Reflect.set(commandOptions, DISPATCH_NATIVE_HANDLER_RUNS, false);
     try {
+      // The extension's handler produced this page, as CLI dispatch records before it prints, so admission never
+      // judges it by a registry lookup of the read surface's normalized name (CodeRabbit review of PR #1869).
+      // Copied inside the try: a getter a handler left on its options cannot skip the exit-code restore.
+      const commandOptions = { ...context.options };
+      Reflect.set(commandOptions, DISPATCH_NATIVE_HANDLER_RUNS, false);
       formatOutput(projectPrintedResult(outcome.result, global), {
         ...global,
         command: context.command,

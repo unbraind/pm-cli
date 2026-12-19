@@ -253,7 +253,10 @@ describe("query cursor pagination", () => {
         expect(last, base[0]).not.toHaveProperty("next_cursor");
         expect(last.has_more, base[0]).toBe(true);
         expect(last.truncated, base[0]).toBe(true);
-        expect(last.applied_bound, base[0]).toMatchObject({ kind: "output_limit", source: "explicit", value: 1, restore_with: "recovery" });
+        expect(last.applied_bound, base[0]).toMatchObject({ kind: "output_limit", source: "explicit", value: 1 });
+        // context discloses the cut alone: its serving records usage feedback that ranks a rerun (Codex review round 55).
+        if (base[0] === "context") expect(last.applied_bound, base[0]).not.toHaveProperty("recovery");
+        else expect(last.applied_bound, base[0]).toMatchObject({ restore_with: "recovery" });
         const uncut = runCli([...base, "--limit", "3", "--after", String(first.next_cursor), "--json"], { expectJson: true }).json as PageResult;
         expect([...(uncut.items ?? []).map((item) => item.id), ...focusIds(uncut)], base[0]).toHaveLength(3);
         expect(uncut.has_more, base[0]).toBe(false);
@@ -271,22 +274,25 @@ describe("query cursor pagination", () => {
         ["search", "Pagination", "--full"],
         ["search", "Pagination", "--fields", "item.id"],
         ["list", "--status", "open"],
-        ["context"],
       ]) {
         const all = pageRowKeys(runCli([...base, "--limit", "50", "--json"], { expectJson: true }).json as CutPage);
         expect(all, base.join(" ")).toHaveLength(6);
         const { seen, reissues } = readCutPages(runCli, base);
-        // Every row is read exactly once, whichever continuation the pages offered: in producer order
-        // for one collection, while context splits each page across its two focus collections.
+        // Every row is read exactly once, in producer order, whichever continuation the pages offered.
         expect(new Set(seen).size, base.join(" ")).toBe(seen.length);
-        if (base[0] === "context") expect([...seen].sort(), base.join(" ")).toEqual([...all].sort());
-        else expect(seen, base.join(" ")).toEqual(all);
+        expect(seen, base.join(" ")).toEqual(all);
         // Rows that carry their own id keep an exact cursor, so only the producer's last page names a
-        // reissue; full hits, field projections and multi-collection reads name one on every cut page.
-        const exactCursor = base[0] !== "context" && !base.includes("--fields") && !base.includes("--full");
+        // reissue; full hits and field projections name one on every cut page.
+        const exactCursor = !base.includes("--fields") && !base.includes("--full");
         if (exactCursor) expect(reissues, base.join(" ")).toBe(1);
         else expect(reissues, base.join(" ")).toBeGreaterThan(1);
       }
+      // A cut context page offers neither: no cursor past its withheld rows, and no reissue, since what it
+      // serves is recorded as usage feedback that ranks its next run (Codex review round 55 of PR #1869).
+      const context = runCli(["context", "--limit", "3", "--output-limit", "1", "--json"], { expectJson: true }).json as CutPage;
+      expect(context.next_cursor ?? undefined).toBeUndefined();
+      expect(context.applied_bound).toMatchObject({ kind: "output_limit", value: 1 });
+      expect(context.applied_bound).not.toHaveProperty("recovery");
     });
   });
 

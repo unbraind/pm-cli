@@ -414,8 +414,10 @@ served. A reissue is named only where its rerun is known to return the same
 rows: the native handler produced the page unchanged, on a surface that only
 reads. `deps` and a context-intent read (`--for`) under a bounded budget select
 against a token budget measured on the bounded delivery, a first `activity`
-page's relative window would move on a fresh clock, `health`, `graph`,
-`validate` and `assurance` can write as they read, and the host cannot vouch
+page's relative window would move on a fresh clock, `context` and `next`
+record what they serve as usage feedback that ranks their next run, `health`,
+`graph`, `validate`, `assurance` and `stats` can write as they read, and the
+host cannot vouch
 that extension code (an extension command, a replacing handler, a hook that
 replaced the rows) reads alone. Such a cut page discloses the cut in
 `applied_bound` alone. A budget continuation the page inherited is

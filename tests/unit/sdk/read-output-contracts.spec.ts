@@ -1443,7 +1443,9 @@ describe("read output contracts", () => {
       },
     ) as Record<string, unknown>;
     expect(context).not.toHaveProperty("next_cursor");
-    expect(context.applied_bound).toMatchObject(recovery);
+    // context names no reissue: what it serves is recorded as usage feedback that ranks its next run (Codex
+    // review round 55 of PR #1869).
+    expect(context.applied_bound).not.toHaveProperty("recovery");
 
     // A cut to any collection the page declares withholds a cursor the layer cannot rebase: which
     // collections a producer's cursor pages is not declared, so the reissue names them all.
@@ -1467,7 +1469,9 @@ describe("read output contracts", () => {
       },
     ) as Record<string, unknown>;
     expect(focusOnly).not.toHaveProperty("next_cursor");
-    expect(focusOnly.applied_bound).toMatchObject(recovery);
+    // The cut is disclosed alone: context's serving ranks its next run, so it names no reissue (Codex review round 55).
+    expect(focusOnly.applied_bound).toMatchObject({ kind: "output_limit", value: 1 });
+    expect(focusOnly.applied_bound).not.toHaveProperty("recovery");
 
     // A nested path the cut removes with its owning row counts as withheld, so the cursor is withheld too.
     const nested = page("list", [{ title: "kept" }, { title: "cut", details: { rows: rows("nested", true) } }], {
@@ -2548,29 +2552,29 @@ describe("read output contracts", () => {
     expect(list.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
     // A bounded context-intent pass charges the delivered envelope before it settles its rows, so it names none
     // either (round 49); the intent layer says so for the pass it ran.
-    const intentResult = { containers: [{ id: "pm-0" }, { id: "pm-1" }] };
-    const intent = attachReadOutputContracts("next", { for: "execute", outputLimit: 1, outputBudget: 4000 }, intentResult) as Record<string, unknown>;
-    expect(intent.containers).toEqual([{ id: "pm-0" }]);
+    const intentResult = { items: [{ id: "pm-0" }, { id: "pm-1" }] };
+    const intent = attachReadOutputContracts("search", { for: "discover", outputLimit: 1, outputBudget: 4000 }, intentResult) as Record<string, unknown>;
+    expect(intent.items).toEqual([{ id: "pm-0" }]);
     expect(intent.applied_bound).toEqual({ kind: "output_limit", source: "explicit", value: 1 });
     // An unbounded intent read compacts nothing, and an option spelled `for` on a direct pass ran no intent pass:
     // both name the reissue (Greptile review).
-    const unbounded = attachReadOutputContracts("next", { for: "execute", outputLimit: 1, outputBudget: "unbounded" }, intentResult) as Record<string, unknown>;
+    const unbounded = attachReadOutputContracts("search", { for: "discover", outputLimit: 1, outputBudget: "unbounded" }, intentResult) as Record<string, unknown>;
     expect(unbounded.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
-    const direct = applyReadOutputDimensions("next", { for: "execute", outputLimit: 1, outputBudget: "unbounded" }, {
+    const direct = applyReadOutputDimensions("search", { for: "discover", outputLimit: 1, outputBudget: "unbounded" }, {
       ...intentResult,
-      row_contract: { command: "next", row_keys: ["containers"] },
+      row_contract: { command: "search", row_keys: ["items"] },
     }) as Record<string, unknown>;
     expect(direct.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
     // A receipt an earlier bounded intent pass left on a page read again counts only for the call that ran it (Greptile).
-    const earlier = attachContextIntentReceipt("next", { for: "execute", outputBudget: 4000 }, intentResult);
-    const again = attachReadOutputContracts("next", { outputLimit: 1, outputBudget: "unbounded" }, earlier) as Record<string, unknown>;
+    const earlier = attachContextIntentReceipt("search", { for: "discover", outputBudget: 4000 }, intentResult);
+    const again = attachReadOutputContracts("search", { outputLimit: 1, outputBudget: "unbounded" }, earlier) as Record<string, unknown>;
     expect(again.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
     // Not even through the options object that carried the earlier pass, reused without `for` (CodeRabbit).
-    const reused: Record<string, unknown> = { for: "execute", outputBudget: 4000 };
-    const before = attachContextIntentReceipt("next", reused, intentResult);
+    const reused: Record<string, unknown> = { for: "discover", outputBudget: 4000 };
+    const before = attachContextIntentReceipt("search", reused, intentResult);
     delete reused.for;
     Object.assign(reused, { outputBudget: "unbounded", outputLimit: 1 });
-    const reread = attachReadOutputContracts("next", reused, before) as Record<string, unknown>;
+    const reread = attachReadOutputContracts("search", reused, before) as Record<string, unknown>;
     expect(reread.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
     // An inherited budget continuation is retired on such a cut, naming no cursor and no reissue (Greptile and
     // CodeRabbit reviews).
@@ -2604,7 +2608,7 @@ describe("read output contracts", () => {
     expect(pinned.applied_bound).toMatchObject({ restore_with: "recovery", recovery: { sdk: { outputLimit: 2 } } });
   });
 
-  it("names an output-limit reissue only for a surface known to read (Codex review rounds 53 and 54 of PR #1869)", () => {
+  it("names an output-limit reissue only for a surface known to read (Codex review rounds 53 to 55 of PR #1869)", () => {
     const cut = (command: Parameters<typeof applyReadOutputDimensions>[0], options: Record<string, unknown>, rowKey: string) =>
       applyReadOutputDimensions(command, { ...options, outputLimit: 1, outputBudget: "unbounded" }, {
         [rowKey]: [{ id: "a" }, { id: "b" }],
@@ -2620,6 +2624,11 @@ describe("read output contracts", () => {
       ["assurance", { apply: true }, "assertions"],
       ["health", { refreshVectors: true }, "checks"],
       ["graph", { saveBaseline: true }, "findings"],
+      ["stats", { analytics: '{"observe":["latency=1"]}' }, "buckets"],
+      // Their serving is recorded as usage feedback, which ranks the next run.
+      ["context", {}, "low_level"],
+      ["next", {}, "items"],
+      ["comments-audit", {}, "items"],
       ["deps", {}, "items"],
       ["activity", {}, "items"],
     ] as const) {
@@ -2630,6 +2639,8 @@ describe("read output contracts", () => {
     for (const [command, options] of [
       ["list", {}],
       ["search", {}],
+      ["get", {}],
+      ["events", {}],
       ["history", {}],
       ["activity", { after: encodeQueryCursor("activity:2026-12-19T00:00:00.000Z", "a", 0) }],
     ] as const) {
