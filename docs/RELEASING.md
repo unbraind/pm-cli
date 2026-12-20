@@ -790,6 +790,11 @@ A waiver applies only when all of these hold:
 
 - The analyzer is DeepScan. CodeFactor is never waivable, because it is the
   corroborating evidence.
+- The evidence comes from a reviewed pull-request head: the identical-tree
+  merge parent or squash head that the gate already resolves from the merged
+  pull request. Exact-commit evidence is never waived, so a commit that
+  reached `main` without a reviewed pull request still needs both analyzers,
+  as the direct-push rule above requires.
 - DeepScan provably posted no status for the analyzed commit: the combined
   status list is an array that GitHub reports as complete (`total_count`
   equals its length, so no later page exists), and no context names DeepScan
@@ -834,6 +839,9 @@ provenance refusal names the parent and its cause in `release_parent_sha` and
 `release_parent_refusal`. When the vendor recovers,
 set `outage_ended_at` or remove the waiver in the next reviewed pull request.
 An expired waiver has no effect but is reported until it is removed.
+Admission is not recorded beyond the waiver's lifetime. Re-running the gate on
+a release cut after its parent's waiver expired refuses again and names the
+parent's expired waiver; publishing the existing tag does not run the gate.
 
 ### Reviewed Delivery Closeout
 

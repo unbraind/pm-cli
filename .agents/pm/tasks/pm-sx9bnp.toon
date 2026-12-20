@@ -6,7 +6,7 @@ status: in_progress
 priority: 1
 tags[5]: analyzer-outage,"area:release",ci,provenance,release
 created_at: "2026-12-20T11:46:22.706Z"
-updated_at: "2026-12-20T12:56:37.825Z"
+updated_at: "2026-12-20T13:00:48.853Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#cd07b8a4e2224554ec37c753"
 author: "harness:claude-code"
@@ -21,9 +21,10 @@ dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-3mdmtd,related,"2026-12-20T11:46:22.706Z","harness:claude-code","cli:create:dep",detected
   pm-xcndcu,related,"2026-12-20T11:46:22.706Z","harness:claude-code","cli:create:dep",detected
   pm-7zs0,related,"2026-12-20T11:58:23.130Z","harness:claude-code","cli:update:dep",detected
-notes[2]{created_at,author,text}:
+notes[3]{created_at,author,text}:
   "2026-12-20T12:41:49.675Z","harness:claude-code","Review round 1 (Codex gpt-6.3-astra xhigh plus Greptile, PR #1875 head 8e50bafbe): eleven findings, all fixed in one invariant set. (1) Absence must be PROVEN before a waiver may apply: the combined-status list is an array, total_count equals its length (no later page), and no context names DeepScan in any letter case; anything else keeps the plain refusal and never reads the registry. (2) The clock is sampled when the registry is read, after evidence resolution. (3) JSON members repeated in any object refuse (duplicate_member), since JSON.parse keeps the last silently; a literal null registry is invalid, and only an absent file means no waivers. (4) Complete-evidence receipts are byte-identical to main: CodeFactor completed_at stays internal and release_precondition.analyzer_outage_policy appears only when a waiver applied. (5) The registry summary is reported exactly when it was read (inherited release-parent waivers too), and a refused validated release transform names its parent and cause (release_parent_sha, release_parent_refusal). (6) Refusal text says 'outside every live window' and lists declared waivers not in effect; the invalid-waiver detail names the 2000-character reason maximum. (7) RELEASING.md now describes pm-changelog's descendant-tag exception and its bounded object fetch."
   "2026-12-20T12:56:37.825Z","harness:claude-code","Review round 2 (Codex plus CodeRabbit, head 054cd2d1f): (1) one invariant for evidence fallback: an inherited DeepScan result keeps its proven-absent mark only if the commit it was inherited for (merge candidate, squash candidate, or release cut commit) also proved absence, so a case-variant context or truncated list on the candidate is never bypassed by falling back (carryAbsenceProof). (2) The registry blob is read as raw bytes and decoded as strict UTF-8; lossy decoding refuses. (3) Numbers must be written canonically (1.00000000000000001 refuses). (4) The registry summary appears on every exit path once read, an empty registry included (present flag); an absent file adds nothing. (5) A validated release transform whose parent evidence cannot be read names the parent and the read failure. (6) The checked-in registry spec fails on any parse refusal. (7) RELEASING.md describes pm-changelog's ancestry fetch and that a failed ancestry fetch still refuses."
+  "2026-12-20T13:00:48.853Z","harness:claude-code","CodeRabbit architecture findings on 054cd2d1f: (1) The waiver now applies only to evidence inherited from a reviewed pull-request head (identical_tree_merge_parent, identical_tree_squash_pr_head; a release transform inherits its parent's source). Exact-commit evidence is never waived, so a direct push to main still needs both analyzers. Main squash commits carry only codecov/patch (checked on 735f75513 and 11b9b7767), and the 2026-12-20 refused cut resolved through identical_tree_squash_pr_head, so the real release path is still covered. (2) Admission is not recorded beyond the waiver's lifetime: re-running the gate on a cut after expiry refuses and names the parent's expired waiver. Only auto-release.yml and ci.yml run the gate, so publishing an existing tag does not. Documented in RELEASING.md."
 files[5]{path,scope}:
   config/hosted-analyzer-outage-waivers.json,project
   scripts/release/analyzer-outage-waivers.mjs,project

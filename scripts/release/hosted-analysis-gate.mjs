@@ -321,9 +321,27 @@ function outageWaiverReader(sha) {
   };
 }
 
-/** Apply a declared DeepScan outage waiver to resolved evidence when DeepScan is missing. */
+/**
+ * Analysis sources a waiver may stand in for: evidence inherited from the
+ * reviewed pull-request head of an identical tree. Exact-commit evidence is
+ * excluded, because the documented direct-main rule requires both analyzers
+ * on the exact commit and a waiver must never replace reviewed arrival.
+ */
+const WAIVABLE_ANALYSIS_SOURCES = new Set([
+  "identical_tree_merge_parent",
+  "identical_tree_squash_pr_head",
+]);
+
+/**
+ * Apply a declared DeepScan outage waiver to resolved evidence when DeepScan
+ * is proven missing on a reviewed pull-request head (pm-sx9bnp).
+ */
 function waiveMissingDeepScan(evidence, outageReader) {
-  if (evidence.deepScan.ok || evidence.deepScan.missing !== true) {
+  if (
+    evidence.deepScan.ok ||
+    evidence.deepScan.missing !== true ||
+    !WAIVABLE_ANALYSIS_SOURCES.has(evidence.analysisSource)
+  ) {
     return evidence;
   }
   return {
