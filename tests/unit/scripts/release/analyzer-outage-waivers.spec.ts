@@ -190,6 +190,15 @@ describe("scripts/release/analyzer-outage-waivers", () => {
     expect(outage.live[0]?.endedMs).toBe(Date.parse("2026-12-21T00:00:00Z"));
   });
 
+  it("counts a reason's length in code points at both bounds", () => {
+    const at = (reason: string) =>
+      evaluateOutageWaivers({ version: 1, waivers: [{ ...WAIVER, reason }] }, NOW)
+        .live.length;
+    expect(at(`DeepScan API down \u{1F6AB}!`)).toBe(1);
+    expect(at("\u{1F6AB}".repeat(2000))).toBe(1);
+    expect(at("\u{1F6AB}".repeat(2001))).toBe(0);
+  });
+
   it.each([
     ["a non-object waiver", null],
     ["a missing key", { reason: undefined }],
@@ -201,6 +210,8 @@ describe("scripts/release/analyzer-outage-waivers", () => {
     ["a non-string reason", { reason: 7 }],
     ["a short reason", { reason: "  DeepScan is down.  " }],
     ["an over-long reason", { reason: "x".repeat(2001) }],
+    // 19 code points but 20 UTF-16 units: the bound counts characters.
+    ["a short reason with an emoji", { reason: "DeepScan API down \u{1F6AB}" }],
     ["a malformed outage start", { outage_started_at: "yesterday" }],
     ["a malformed declaration", { declared_at: "2026-12-20" }],
     ["a malformed expiry", { expires_at: "2026-12-27T11:00:00+01:00" }],

@@ -78,8 +78,10 @@ function hasValidFields(waiver) {
     typeof waiver.owner === "string" &&
     OWNER.test(waiver.owner) &&
     typeof waiver.reason === "string" &&
-    waiver.reason.trim().length >= 20 &&
-    waiver.reason.length <= 2000
+    // Count Unicode code points, not UTF-16 units, so an astral character
+    // such as an emoji counts once toward the 20 to 2000 character bound.
+    [...waiver.reason.trim()].length >= 20 &&
+    [...waiver.reason].length <= 2000
   );
 }
 
