@@ -3257,8 +3257,25 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
     {
       label: "a clean list after an earlier disproof",
       response: json(NO_DEEPSCAN),
-      first: CASE_VARIANT_FAILURE,
-      gap: "did not prove DeepScan absent when read earlier in this run",
+      first: json(CASE_VARIANT_FAILURE) as unknown,
+      gap: CASE_VARIANT_GAP,
+    },
+    {
+      label: "a clean list after an earlier ambiguous read",
+      response: json(NO_DEEPSCAN),
+      first: json('{"total_count":0.0,"statuses":[]}'),
+      gap: "is ambiguous JSON",
+    },
+    {
+      label: "a clean list after an earlier interrupted read",
+      response: json(NO_DEEPSCAN),
+      first: {
+        status: 0,
+        stdout: JSON.stringify(NO_DEEPSCAN),
+        stderr: "",
+        error: Object.assign(new Error("spawnSync gh ENOBUFS"), { code: "ENOBUFS" }),
+      },
+      gap: "could not be read",
     },
   ])("never waives when the analyzed head's proof read yields $label", async ({ label, response, first, gap }) => {
     const spawnSync = mockReviewedFallback();
@@ -3268,7 +3285,7 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
       if (String(args[1] ?? "") === `repos/unbraind/pm-cli/commits/${PR_HEAD_SHA}/status`) {
         headStatusReads += 1;
         if (headStatusReads > 1) return response;
-        if (first !== undefined) return json(first);
+        if (first !== undefined) return first;
       }
       return route(command, args);
     });
@@ -3333,5 +3350,59 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
         },
       ],
     });
+  });
+  it("records an earlier disproof even when that evidence read fails afterwards", async () => {
+    const spawnSync = mockReviewedFallback();
+    const route = spawnSync.getMockImplementation()!;
+    let headStatusReads = 0;
+    let headCheckReads = 0;
+    spawnSync.mockImplementation((command: string, args: string[]) => {
+      const target = String(args[1] ?? "");
+      if (target === `repos/unbraind/pm-cli/commits/${PR_HEAD_SHA}/status`) {
+        headStatusReads += 1;
+        return json(headStatusReads === 1 ? CASE_VARIANT_FAILURE : NO_DEEPSCAN);
+      }
+      if (
+        target ===
+        `repos/unbraind/pm-cli/commits/${PR_HEAD_SHA}/check-runs?per_page=100`
+      ) {
+        headCheckReads += 1;
+        return headCheckReads === 1
+          ? { status: 1, stdout: "", stderr: "HTTP 502" }
+          : json(codeFactorAt(IN_WINDOW));
+      }
+      if (
+        target === `repos/unbraind/pm-cli/git/commits/${SHA}` ||
+        target === `repos/unbraind/pm-cli/git/commits/${PR_HEAD_SHA}`
+      ) {
+        return json({ tree: { sha: TREE_SHA } });
+      }
+      return route(command, args);
+    });
+    const payload = await runJson([], "hostedAnalysisOutageFailedEvidenceRead");
+    expect(headCheckReads).toBe(2);
+    expect(payload).toMatchObject({
+      ok: false,
+      reason: unproven(PR_HEAD_SHA, CASE_VARIANT_GAP),
+      analysis_source: "identical_tree_squash_pr_head",
+    });
+    expect(readsRegistry(spawnSync)).toBe(false);
+  });
+  it("decodes raw status bytes on the evidence path as main did", async () => {
+    const spawnSync = mockCommands({ checks: codeFactorAt(IN_WINDOW) });
+    const route = spawnSync.getMockImplementation()!;
+    spawnSync.mockImplementation((command: string, args: string[]) => {
+      const response = route(command, args) as { stdout: unknown };
+      return String(args[1] ?? "").endsWith("/status")
+        ? { ...response, stdout: Buffer.from(String(response.stdout)) }
+        : response;
+    });
+    const payload = await runJson([], "hostedAnalysisOutageRawStatusBytes");
+    expect(payload).toMatchObject({
+      ok: true,
+      analysis_source: "exact_commit",
+      analyzers: { deepscan: { new_issues: 0 } },
+    });
+    expect(readsRegistry(spawnSync)).toBe(false);
   });
 });

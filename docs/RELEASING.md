@@ -234,7 +234,9 @@ publication. Tracked by [pm-gh1694](https://github.com/unbraind/pm-cli/blob/main
 - release preparation must pass all quality and compatibility gates before commit+tag push
 - before dependency installation or build, auto-release verifies that the
   candidate has exact-commit analyzer results or an immutable tree-identical
-  reviewed PR head with successful DeepScan and CodeFactor results. A head that
+  reviewed PR head with successful DeepScan and CodeFactor results (during a
+  declared DeepScan outage, a waived DeepScan result on reviewed evidence; see
+  [Analyzer outage waivers](#analyzer-outage-waivers)). A head that
   is exactly the newest release tag, with no later commit, skips that check:
   there is nothing to release, and the pipeline reports
   `no_changes_since_last_tag` through the same last-tag reader. That reader
@@ -639,8 +641,10 @@ return a receipt or failure status. Module imports expose the collector without
 starting verification.
 
 Push the final implementation commit through a reviewed pull request first,
-wait for DeepScan and CodeFactor to finish on that reviewed SHA, then run the
-canonical registry-owned preflight:
+wait for DeepScan and CodeFactor to finish on that reviewed SHA (during a
+declared DeepScan outage, wait for CodeFactor; see
+[Analyzer outage waivers](#analyzer-outage-waivers)), then run the canonical
+registry-owned preflight:
 
 ```bash
 pnpm verify:preflight
@@ -660,7 +664,9 @@ pnpm quality:hosted-analysis
 ```
 
 The gate accepts only DeepScan's explicit zero-new-issue status and
-CodeFactor's explicit no-issues result. Both contexts are required by `main`
+CodeFactor's explicit no-issues result, except that a declared DeepScan outage
+waiver can stand in for a missing DeepScan status on reviewed pull-request
+evidence ([Analyzer outage waivers](#analyzer-outage-waivers)). Both contexts are required by `main`
 branch protection, and the release pipeline reruns the same immutable-tree
 proof. The gate reads branch protection through REST first; if that transport
 is unavailable or its core API quota is exhausted, it queries the equivalent
@@ -809,10 +815,11 @@ A waiver applies only when all of these hold:
   and its JSON must not repeat a member name or write a number
   non-canonically. The status list must be one GitHub reports as complete
   (`total_count` equals its length, so no later page exists), and no context
-  may name DeepScan in any letter case. Commit statuses are append-only, so
-  any earlier read in the same run that did not prove absence also
-  disqualifies the commit. If any commit fails, the refusal names it and what
-  was seen (for example `names "DeepScan" (failure: 5 new issues)` or
+  may name DeepScan in any letter case. Every status read in the run is judged
+  this way as it happens, and commit statuses are append-only, so an earlier
+  read that did not prove absence disqualifies the commit even if the fresh
+  read is clean. If any commit fails, the refusal names it and the first thing
+  seen (for example `names "DeepScan" (failure: 5 new issues)` or
   `is incomplete`), and the registry is not read. A
   posted DeepScan status (pending, failing, or not proving 0 new issues)
   refuses as before. These conditions only stop a waiver from applying:

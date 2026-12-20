@@ -335,11 +335,11 @@ function outageWaiverReader(sha) {
 }
 
 /**
- * Commits whose status list, read at any point in this run, did not prove
- * DeepScan absent (pm-sx9bnp). Commit statuses are append-only, so a later
- * clean read never outweighs an earlier observation of a DeepScan context.
+ * The first reason each commit's status list, read at any point in this run,
+ * did not prove DeepScan absent (pm-sx9bnp). Commit statuses are append-only,
+ * so a later clean read never outweighs an earlier observation.
  */
-const DEEPSCAN_ABSENCE_DISPROVED = new Set();
+const DEEPSCAN_ABSENCE_GAPS = new Map();
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true });
 
 /** Name a status entry's DeepScan context, state and bounded description. */
@@ -353,19 +353,13 @@ function describeDeepScanEntry(entry) {
 }
 
 /**
- * Prove from a fresh, strict read that DeepScan posted nothing for one commit
- * (pm-sx9bnp), and that no earlier read in this run saw otherwise. The read
- * must finish without a capture error; its bytes must be strict UTF-8 and
- * unambiguous JSON (no repeated member name, no non-canonical number); the
- * list must be complete; and no context may name DeepScan in any letter
- * case. Return null when proven, or the cause that names what was seen.
+ * Judge one raw combined-status capture by the strict absence rules: it must
+ * finish without a capture error, its bytes must be strict UTF-8 and
+ * unambiguous JSON (no repeated member name, no non-canonical number), the
+ * list must be complete, and no context may name DeepScan in any letter case.
+ * Return null when it proves absence, or the cause that names what was seen.
  */
-function deepScanAbsenceGap(repository, sha) {
-  const result = spawnSync(
-    GH,
-    ["api", `repos/${repository}/commits/${sha}/status`],
-    { stdio: ["ignore", "pipe", "pipe"] },
-  );
+function statusAbsenceGap(result) {
   if (result.error || result.status !== 0) {
     return "could not be read";
   }
@@ -400,12 +394,36 @@ function deepScanAbsenceGap(repository, sha) {
   if (posted !== undefined) {
     return describeDeepScanEntry(posted);
   }
-  if (!deepScanProvenAbsent(payload)) {
-    return "is incomplete";
+  return deepScanProvenAbsent(payload) ? null : "is incomplete";
+}
+
+/**
+ * Read one commit's combined status: the only reader of that API. Every
+ * capture is judged by the strict absence rules and its first gap recorded
+ * before the caller sees the result, so no read in the run escapes the
+ * ledger. The raw result is returned for the caller's ordinary handling.
+ */
+function readCommitStatus(repository, sha) {
+  const result = spawnSync(
+    GH,
+    ["api", `repos/${repository}/commits/${sha}/status`],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  const gap = statusAbsenceGap(result);
+  if (gap !== null && !DEEPSCAN_ABSENCE_GAPS.has(sha)) {
+    DEEPSCAN_ABSENCE_GAPS.set(sha, gap);
   }
-  return DEEPSCAN_ABSENCE_DISPROVED.has(sha)
-    ? "did not prove DeepScan absent when read earlier in this run"
-    : null;
+  return result;
+}
+
+/**
+ * Prove that DeepScan posted nothing for one commit (pm-sx9bnp): a fresh read,
+ * judged with every earlier read in this run. Return null when proven, or the
+ * first cause seen.
+ */
+function deepScanAbsenceGap(repository, sha) {
+  readCommitStatus(repository, sha);
+  return DEEPSCAN_ABSENCE_GAPS.get(sha) ?? null;
 }
 
 /**
@@ -464,10 +482,7 @@ function waiveMissingDeepScan(evidence, decision, outageReader) {
 
 /** Read and parse both hosted analyzer payloads for one immutable commit. */
 function readAnalyzerEvidence(repository, sha) {
-  const statusResult = runCaptured(GH, [
-    "api",
-    `repos/${repository}/commits/${sha}/status`,
-  ]);
+  const statusResult = readCommitStatus(repository, sha);
   if (statusResult.status !== 0) {
     return { ok: false, reason: "unable to read commit statuses with gh api" };
   }
@@ -479,7 +494,9 @@ function readAnalyzerEvidence(repository, sha) {
     return { ok: false, reason: "unable to read check runs with gh api" };
   }
   const statusPayload = parseObject(
-    statusResult.stdout,
+    typeof statusResult.stdout === "string"
+      ? statusResult.stdout
+      : statusResult.stdout.toString("utf8"),
     "GitHub commit status API",
   );
   if (!statusPayload.ok) {
@@ -491,9 +508,6 @@ function readAnalyzerEvidence(repository, sha) {
   );
   if (!checksPayload.ok) {
     return checksPayload;
-  }
-  if (!deepScanProvenAbsent(statusPayload.value)) {
-    DEEPSCAN_ABSENCE_DISPROVED.add(sha);
   }
   return {
     ok: true,
