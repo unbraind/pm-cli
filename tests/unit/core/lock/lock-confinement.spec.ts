@@ -1186,13 +1186,20 @@ describe("lock confinement after publication and at its edges", () => {
     await withTempDir("pm-lock-report-", async (tempDir) => {
       const { pmRoot } = await makeTracker(tempDir);
       const locksDir = path.join(pmRoot, "locks");
+      await fs.mkdir(locksDir);
+      const probe = await bindConfinedLockDirectory(pmRoot, path.join(locksDir, "probe.lock"), "probe");
+      const bound = probe.bound;
+      await probe.close();
+      await fs.rmdir(locksDir);
       const stale = JSON.stringify({ id: "a", owner: "x", created_at: "2000-01-01T00:00:00.000Z", ttl_seconds: 1 });
+      let replacements = 0;
       const replaceDuringScan = async (content = stale) => {
         await fs.mkdir(locksDir);
         await fs.writeFile(path.join(locksDir, "a.lock"), content);
         // Once the scan has listed the directory, a real directory takes its place.
         return async () => {
-          await fs.rename(locksDir, `${locksDir}.orig-${Date.now()}`);
+          replacements += 1;
+          await fs.rename(locksDir, `${locksDir}.orig-${replacements}`);
           await fs.mkdir(locksDir);
           return [] as string[];
         };
@@ -1200,9 +1207,11 @@ describe("lock confinement after publication and at its edges", () => {
 
       const health = await replaceDuringScan();
       const realReadFile = fs.readFile.bind(fs) as (...args: unknown[]) => Promise<unknown>;
-      const readSpy = vi.spyOn(fs, "readFile").mockImplementation((async (...args: unknown[]) => {
+      const readSpy = vi.spyOn(fs, "readFile").mockImplementationOnce((async (...args: unknown[]) => {
         const content = await realReadFile(...args);
-        if (String(args[0]).startsWith("/proc/self/fd/") && String(args[0]).endsWith("a.lock")) await health();
+        // The scan's only read is the lock entry, bound or by pathname.
+        expect(String(args[0])).toMatch(/a\.lock$/u);
+        await health();
         return content;
       }) as never);
       const scanError = await captureRefusal(() => scanLockHealth(pmRoot));
@@ -1214,13 +1223,17 @@ describe("lock confinement after publication and at its edges", () => {
       const previewError = await captureRefusal(() => runLockGc(pmRoot, { dryRun: true, hooks: { onRead } }));
       expect(previewError.context).toMatchObject({ reason: "lock_directory_replaced" });
 
-      // A live sweep checks right before each removal instead: with only an active lock, it removes
-      // nothing and returns its result.
+      // A live sweep checks right before each removal instead. Bound, with only an active lock, it
+      // removes nothing and returns its result; unbound, the walk before the read already refuses.
       await fs.rm(locksDir, { recursive: true });
       const active = JSON.stringify({ id: "a", owner: "x", pid: process.pid, created_at: new Date().toISOString(), ttl_seconds: 3600 });
       const onLiveRead = await replaceDuringScan(active);
-      const live = await runLockGc(pmRoot, { dryRun: false, hooks: { onRead: onLiveRead } });
-      expect(live).toMatchObject({ removed: [], retained: ["locks/a.lock"] });
+      const live = runLockGc(pmRoot, { dryRun: false, hooks: { onRead: onLiveRead } });
+      if (bound) {
+        await expect(live).resolves.toMatchObject({ removed: [], retained: ["locks/a.lock"] });
+      } else {
+        expect((await captureRefusal(() => live)).context).toMatchObject({ reason: "lock_directory_replaced" });
+      }
     });
   });
 

@@ -82,10 +82,12 @@ POSIX the runner sends `SIGTERM` to the group, waits up to
 `PM_LINKED_TEST_TIMEOUT_FORCE_KILL_DELAY_MS` (3000 ms by default) for every
 member to exit, and then sends `SIGKILL` to whatever remains, including a
 member that ignored `SIGTERM` after its leader exited. If the host refuses
-the group `SIGKILL` while the leader lives, the runner stops the leader's
-verified descendants one by one and then the leader; that process lookup is
-bounded at 2000 ms and runs to its end even if the leader exits meanwhile, so
-no descendant is left running. The result is reported only after that ([GH-1837](https://github.com/unbraind/pm-cli/issues/1837)).
+the group `SIGKILL` while the leader lives, the runner looks up the leader's
+descendants (bounded at 2000 ms) and stops them one by one, then the leader.
+This fallback is best effort: if the leader exits during the lookup, its
+descendants can no longer be verified and are not signalled
+([pm-rxor4l](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-rxor4l.toon)
+tracks hosts that refuse every group signal). The result is reported only after that ([GH-1837](https://github.com/unbraind/pm-cli/issues/1837)).
 While the leader is unreaped the group's id cannot be reassigned. After the
 leader exits, the runner probes the group every 25 ms and never signals it
 again once the kernel has reported it empty (`ESRCH`). A refused signal or
