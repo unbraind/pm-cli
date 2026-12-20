@@ -44,9 +44,10 @@ const PROCESS_GROUP_POLL_MS = 25;
  * never signalled again, even if its id later names a new group. Any other
  * refusal (a policy that refuses one signal but allows another, or a member
  * that changed credentials) proves nothing about the group's end, so it stays
- * as it was and a later probe or signal can still act on it. The residual window is one poll
- * interval: the group would have to end and its id be reassigned, which takes
- * a full cycle of the PID space, between two probes.
+ * as it was and a later probe or signal can still act on it. The residual
+ * window is the time between two probes (`pollMs`, or longer while the event
+ * loop is busy): the group would have to end and its id be reassigned, which
+ * takes a full cycle of the PID space, within it.
  */
 export interface ProcessGroupWatch {
   /** Start probing: call when the leader's exit is observed. */

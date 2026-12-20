@@ -92,9 +92,10 @@ While the leader is unreaped the group's id cannot be reassigned. After the
 leader exits, the runner probes the group every 25 ms and never signals it
 again once the kernel has reported it empty (`ESRCH`). A refused signal or
 probe proves nothing about the group's end, so the deadline still sends
-`SIGKILL` when the host permits it. The remaining window is one probe
-interval: the last member would have to exit and the kernel reassign the id
-to an unrelated group between two probes. On
+`SIGKILL` when the host permits it. The remaining window is the time between
+two probes (25 ms apart, or longer while the event loop is busy): the last
+member would have to exit and the kernel reassign the id to an unrelated
+group within it. On
 Windows the runner stops the tree with the system `taskkill /T /F`, unchanged.
 
 For broader sweeps:

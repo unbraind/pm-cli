@@ -1237,6 +1237,39 @@ describe("lock confinement after publication and at its edges", () => {
     });
   });
 
+  it.skipIf(process.platform !== "linux")("never reports a removal for a lock a peer cleared while the directory was replaced", async () => {
+    await withTempDir("pm-lock-report-", async (tempDir) => {
+      const { pmRoot } = await makeTracker(tempDir);
+      const locksDir = path.join(pmRoot, "locks");
+      await fs.mkdir(locksDir);
+      const stale = JSON.stringify({ id: "a", owner: "x", created_at: "2000-01-01T00:00:00.000Z", ttl_seconds: 1 });
+      const successor = JSON.stringify({ id: "a", owner: "peer", created_at: new Date().toISOString(), ttl_seconds: 3600 });
+      await fs.writeFile(path.join(locksDir, "a.lock"), stale);
+      const realReadFile = fs.readFile.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+      let entryReads = 0;
+      vi.spyOn(fs, "readFile").mockImplementation((async (...args: unknown[]) => {
+        if (String(args[0]).endsWith(`${path.sep}a.lock`) && ++entryReads === 2) {
+          // Before gc rereads the entry under its gate, a peer clears it, and a replacement
+          // directory holding a successor lock of the same name takes the tracker path.
+          await fs.unlink(path.join(locksDir, "a.lock"));
+          await fs.rename(locksDir, `${locksDir}.orig`);
+          await fs.mkdir(locksDir);
+          await fs.writeFile(path.join(locksDir, "a.lock"), successor);
+        }
+        return realReadFile(...args);
+      }) as never);
+      const onWrite = vi.fn(async () => [] as string[]);
+
+      // Bound, the reread finds the entry gone in the old directory, which is no longer the
+      // tracker's; unbound, the gate's release walks and finds the directory replaced.
+      const error = await captureRefusal(() => runLockGc(pmRoot, { dryRun: false, hooks: { onWrite } }));
+      expect(error.context).toMatchObject({ reason: "lock_directory_replaced" });
+      expect(entryReads).toBeGreaterThanOrEqual(2);
+      expect(onWrite).not.toHaveBeenCalled();
+      expect(await fs.readFile(path.join(locksDir, "a.lock"), "utf8")).toBe(successor);
+    });
+  });
+
   it.skipIf(!symlinkSupported || process.platform !== "linux")("walks again before listing an unbound locks directory", async () => {
     await withTempDir("pm-lock-publish-", async (tempDir) => {
       const { pmRoot, outside } = await makeTracker(tempDir);

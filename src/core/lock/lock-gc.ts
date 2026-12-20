@@ -243,8 +243,12 @@ async function removeObservedLock(
     try {
       current = await fs.readFile(entryPath, lockEntryReadOptions());
     } catch (error: unknown) {
-      if (isFileMissingError(error)) return true;
-      throw error;
+      if (!isFileMissingError(error)) throw error;
+      // Already gone. It counts as removed only while the tracker still names
+      // this directory, so no removal is reported for the path of a successor
+      // lock in a replacement directory (pm-jd2zim).
+      await directory.assertStillConfined();
+      return true;
     }
     if (current !== raw) return false;
     if (ownerDead) await recordDeadLockRecovery(entryPath, raw, directory.assertStepConfined);
