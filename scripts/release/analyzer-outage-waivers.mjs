@@ -138,10 +138,11 @@ export class RegistryParseRefusal {
  */
 export function evaluateOutageWaivers(registry, nowMs) {
   if (registry === undefined) {
-    return { declared: 0, live: [], findings: [] };
+    return { present: false, declared: 0, live: [], findings: [] };
   }
   if (registry instanceof RegistryParseRefusal) {
     return {
+      present: true,
       declared: 0,
       live: [],
       findings: [{ kind: registry.kind, detail: registry.detail }],
@@ -155,6 +156,7 @@ export function evaluateOutageWaivers(registry, nowMs) {
     registry.waivers.length > MAX_OUTAGE_WAIVERS
   ) {
     return {
+      present: true,
       declared: 0,
       live: [],
       findings: [
@@ -191,21 +193,29 @@ export function evaluateOutageWaivers(registry, nowMs) {
       live.push({ waiver, ...parsed });
     }
   });
-  return { declared: registry.waivers.length, live, findings };
+  return { present: true, declared: registry.waivers.length, live, findings };
 }
 
 const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|[{}[\]:,]|[^\s{}[\]:,"]+/gu;
 
 /**
- * Return the first member name an object in already-valid JSON text repeats,
- * or null. JSON.parse keeps the last duplicate silently, so a record such as
- * two `expires_at` members would otherwise be decided by member order. Names
+ * Return the first ambiguity in already-valid JSON text, or null: a member
+ * name an object repeats (JSON.parse keeps the last duplicate silently, so
+ * two `expires_at` members would be decided by member order), or a number
+ * that is not written canonically (JSON.parse rounds `1.00000000000000001`
+ * to 1, so the declared value would differ from the written one). Names
  * compare after JSON unescaping, so `"a"` and `"\u0061"` are the same name.
  */
-export function findDuplicateMemberName(text) {
+export function findJsonAmbiguity(text) {
   const scopes = [];
   let previous = null;
   for (const [token] of text.matchAll(JSON_TOKEN)) {
+    if (/^-?\d/u.test(token) && String(JSON.parse(token)) !== token) {
+      return {
+        kind: "non_canonical_number",
+        detail: `${OUTAGE_WAIVERS_PATH} writes the number ${token} non-canonically.`,
+      };
+    }
     if (token === "{") {
       scopes.push(new Set());
     } else if (token === "[") {
@@ -216,7 +226,10 @@ export function findDuplicateMemberName(text) {
       const names = scopes.at(-1);
       const name = JSON.parse(previous);
       if (names.has(name)) {
-        return name;
+        return {
+          kind: "duplicate_member",
+          detail: `${OUTAGE_WAIVERS_PATH} repeats the member name ${JSON.stringify(name)} in one object.`,
+        };
       }
       names.add(name);
     }
@@ -225,14 +238,29 @@ export function findDuplicateMemberName(text) {
   return null;
 }
 
+const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true });
+
 /**
- * Parse registry text read from the candidate commit. Null text (no file)
- * returns undefined; text that is not JSON, or that repeats a member name in
- * any object, returns a RegistryParseRefusal.
+ * Parse registry bytes or text read from the candidate commit. Null (no file)
+ * returns undefined. Bytes that are not strict UTF-8, text that is not JSON,
+ * and JSON with a repeated member name or a non-canonical number return a
+ * RegistryParseRefusal, so a lossy decode or an ambiguous record never
+ * reaches validation.
  */
-export function parseOutageWaiverRegistry(text) {
-  if (text === null) {
+export function parseOutageWaiverRegistry(content) {
+  if (content === null) {
     return undefined;
+  }
+  let text = content;
+  if (typeof content !== "string") {
+    try {
+      text = STRICT_UTF8.decode(content);
+    } catch {
+      return new RegistryParseRefusal(
+        "invalid_registry",
+        `${OUTAGE_WAIVERS_PATH} is not valid UTF-8.`,
+      );
+    }
   }
   let value;
   try {
@@ -243,13 +271,10 @@ export function parseOutageWaiverRegistry(text) {
       `${OUTAGE_WAIVERS_PATH} is not valid JSON.`,
     );
   }
-  const duplicate = findDuplicateMemberName(text);
-  return duplicate === null
+  const ambiguity = findJsonAmbiguity(text);
+  return ambiguity === null
     ? value
-    : new RegistryParseRefusal(
-        "duplicate_member",
-        `${OUTAGE_WAIVERS_PATH} repeats the member name ${JSON.stringify(duplicate)} in one object.`,
-      );
+    : new RegistryParseRefusal(ambiguity.kind, ambiguity.detail);
 }
 
 /** Return the receipt projection of one applied waiver. */
@@ -332,9 +357,9 @@ export function waiveMissingAnalyzer(analyzer, result, corroboration, outage) {
     : { ...result, reason: `${result.reason}; ${cause}` };
 }
 
-/** Summarize the registry for receipts; undefined when nothing is declared or found. */
+/** Summarize a read registry for receipts; undefined only when the file is absent. */
 export function outageWaiverSummary(outage) {
-  if (outage.declared === 0 && outage.findings.length === 0) {
+  if (!outage.present) {
     return undefined;
   }
   return {

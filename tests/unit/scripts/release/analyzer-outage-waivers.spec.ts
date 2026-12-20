@@ -7,7 +7,7 @@ import {
   OUTAGE_WAIVERS_PATH,
   RegistryParseRefusal,
   evaluateOutageWaivers,
-  findDuplicateMemberName,
+  findJsonAmbiguity,
   outageWaiverSummary,
   parseOutageWaiverRegistry,
   parseUtcInstant,
@@ -82,24 +82,51 @@ describe("scripts/release/analyzer-outage-waivers", () => {
     });
   });
 
-  it("finds the first member name an object repeats, after unescaping", () => {
+  it("finds repeated member names after unescaping and non-canonical numbers", () => {
+    const duplicate = (name: string) => ({
+      kind: "duplicate_member",
+      detail: `${OUTAGE_WAIVERS_PATH} repeats the member name "${name}" in one object.`,
+    });
     expect(
-      findDuplicateMemberName('{"a":1,"b":{"a":2},"c":[{"x":1},{"x":2}]}'),
+      findJsonAmbiguity('{"a":1,"b":{"a":2},"c":[{"x":1},{"x":-2.5}]}'),
     ).toBeNull();
-    expect(findDuplicateMemberName('{"a":1,"\\u0061":2}')).toBe("a");
+    expect(findJsonAmbiguity('{"a":1,"\\u0061":2}')).toEqual(duplicate("a"));
+    expect(findJsonAmbiguity('{"a":"x:y","b":"q\\":r","a":3}')).toEqual(
+      duplicate("a"),
+    );
     expect(
-      findDuplicateMemberName('{"a":"x:y","b":"q\\":r","a":3}'),
-    ).toBe("a");
-    expect(
-      findDuplicateMemberName(
+      findJsonAmbiguity(
         '{"waivers":[{"expires_at":"2026-12-20T12:01:00Z","expires_at":"2026-12-27T12:00:00Z"}]}',
       ),
-    ).toBe("expires_at");
-    expect(findDuplicateMemberName('[1, true, null, {"k": [ ]}]')).toBeNull();
+    ).toEqual(duplicate("expires_at"));
+    expect(findJsonAmbiguity('[1, true, null, {"k": [ ]}]')).toBeNull();
+    for (const token of ["1.00000000000000001", "1.0", "1e0", "-0"]) {
+      expect(findJsonAmbiguity(`{"version":${token}}`)).toEqual({
+        kind: "non_canonical_number",
+        detail: `${OUTAGE_WAIVERS_PATH} writes the number ${token} non-canonically.`,
+      });
+    }
+  });
+
+  it("decodes registry bytes strictly as UTF-8", () => {
+    expect(
+      parseOutageWaiverRegistry(Buffer.from('{"version":1,"waivers":[]}')),
+    ).toEqual({ version: 1, waivers: [] });
+    expect(
+      parseOutageWaiverRegistry(
+        Buffer.concat([Buffer.from('{"version":1,"x":"caf'), Buffer.from([0xe9]), Buffer.from('"}')]),
+      ),
+    ).toEqual(
+      new RegistryParseRefusal(
+        "invalid_registry",
+        `${OUTAGE_WAIVERS_PATH} is not valid UTF-8.`,
+      ),
+    );
   });
 
   it("declares nothing when the registry file is absent", () => {
     expect(evaluateOutageWaivers(undefined, NOW)).toEqual({
+      present: false,
       declared: 0,
       live: [],
       findings: [],
@@ -113,6 +140,7 @@ describe("scripts/release/analyzer-outage-waivers", () => {
         NOW,
       ),
     ).toEqual({
+      present: true,
       declared: 0,
       live: [],
       findings: [{ kind: "duplicate_member", detail: "repeats a name" }],
@@ -373,10 +401,13 @@ describe("scripts/release/analyzer-outage-waivers", () => {
     );
   });
 
-  it("summarizes the registry only when something is declared or found", () => {
+  it("summarizes every read registry and nothing for an absent file", () => {
+    expect(
+      outageWaiverSummary(evaluateOutageWaivers(undefined, NOW)),
+    ).toBeUndefined();
     expect(
       outageWaiverSummary(evaluateOutageWaivers({ version: 1, waivers: [] }, NOW)),
-    ).toBeUndefined();
+    ).toEqual({ path: OUTAGE_WAIVERS_PATH, declared: 0, live: [], findings: [] });
     expect(outageWaiverSummary(judgeOne({}))).toEqual({
       path: OUTAGE_WAIVERS_PATH,
       declared: 1,
@@ -395,17 +426,23 @@ describe("scripts/release/analyzer-outage-waivers", () => {
 
   it("keeps the checked-in registry well formed at every declaration", () => {
     const registry = parseOutageWaiverRegistry(
-      readFileSync(path.resolve(OUTAGE_WAIVERS_PATH), "utf8"),
-    ) as { waivers?: Array<{ declared_at: string }> };
-    const atDeclarations = [
-      NOW,
-      ...(registry.waivers ?? []).map((waiver) => Date.parse(waiver.declared_at)),
-    ];
-    for (const nowMs of atDeclarations) {
+      readFileSync(path.resolve(OUTAGE_WAIVERS_PATH)),
+    );
+    // Any parse refusal (not UTF-8, not JSON, a repeated member or a
+    // non-canonical number) fails here, before any waiver is inspected.
+    expect(registry).not.toBeInstanceOf(RegistryParseRefusal);
+    const waivers =
+      (registry as { waivers?: Array<{ declared_at: string }> }).waivers ?? [];
+    for (const nowMs of [NOW, ...waivers.map((waiver) => Date.parse(waiver.declared_at))]) {
+      // Only the clock may keep a checked-in waiver out of effect.
       const kinds = evaluateOutageWaivers(registry, nowMs).findings.map(
         (finding) => finding.kind,
       );
-      expect(kinds.filter((kind) => kind.startsWith("invalid"))).toEqual([]);
+      expect(
+        kinds.filter(
+          (kind) => kind !== "expired_waiver" && kind !== "future_declaration",
+        ),
+      ).toEqual([]);
     }
   });
 });

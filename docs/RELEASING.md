@@ -385,10 +385,12 @@ order:
    `release_tags_stale` and the recovery `git fetch --tags --force origin` when
    a local release tag points elsewhere, or when a remote release tag is
    missing locally and its target is not a descendant of `HEAD`. To classify a
-   missing target, they fetch only that commit object, without writing refs.
-   A remote tag published after this checkout (its target descends from
-   `HEAD`) is ignored with a warning, and without a reachable remote they warn
-   and use local history. Release tags are immutable: if git rejects a tag update,
+   missing target, they fetch that target with its missing ancestry, without
+   writing refs; if that fetch fails, ancestry is unknown and they still
+   refuse. A remote tag published after this checkout (its target descends
+   from `HEAD`) is ignored with a warning. Only when the remote listing itself
+   cannot be read (no remote configured, unreachable, or past the deadline) do
+   they warn and use local history. Release tags are immutable: if git rejects a tag update,
    investigate the disagreement instead of forcing it.
 2. Start from `main`'s `CHANGELOG.md` (`git checkout origin/main --
    CHANGELOG.md`) instead of resolving the file by hand. A plain merge can move
@@ -793,7 +795,10 @@ A waiver applies only when all of these hold:
   equals its length, so no later page exists), and no context names DeepScan
   in any letter case. A pending, failing or unproven DeepScan status, an
   incomplete or malformed list, or a case variant of the context still
-  refuses without consulting the registry.
+  refuses without consulting the registry. When the evidence is inherited (an
+  identical-tree merge parent or squash head, or a release transform's
+  parent), the candidate itself must prove absence the same way, so a
+  disqualifier on the candidate cannot be bypassed by falling back.
 - CodeFactor passed with its usual zero-annotation proof, and its
   GitHub-recorded `completed_at` falls inside
   `[outage_started_at, outage_ended_at or expires_at)`. A commit analyzed before
@@ -805,9 +810,11 @@ A waiver applies only when all of these hold:
 Everything else is unchanged. When both analyzers are missing, the gate still
 refuses on provenance, branch protection must still require DeepScan, and a
 pull request merged during the outage still needs disclosed admin evidence for
-the missing required check. A malformed registry, a repeated member name in any
-object (JSON parsing would otherwise keep the last duplicate silently), or a
-malformed, expired or future-declared waiver never loosens the gate. Each is
+the missing required check. A registry that is not strict UTF-8 or not JSON,
+a repeated member name in any object (JSON parsing would otherwise keep the
+last duplicate silently), a non-canonical number such as
+`1.00000000000000001`, or a malformed, expired or future-declared waiver never
+loosens the gate. Each is
 reported under `outage_waivers.findings` and the gate stays strict. The
 registry is read only when DeepScan is missing, after evidence resolution, and
 the clock is sampled at that read. A candidate with complete evidence makes the
@@ -815,14 +822,16 @@ same calls and returns the same receipt as before. A passing waived receipt
 reports `analyzers.deepscan.waived: true`, the applied waiver and CodeFactor's
 corroborating `completed_at`, and
 `release_precondition.analyzer_outage_policy`. The text output says DeepScan
-was waived, and `outage_waivers` summarizes the registry whenever it was read.
+was waived. `outage_waivers` summarizes the registry on every exit path once it
+was read, an empty registry included; an absent file adds nothing.
 A refusal while a waiver is declared appends the cause, for example a
 CodeFactor completion outside every live window, followed by any declared
 waivers that are not in effect. The deterministic release transform accepts a
 parent whose DeepScan was waived, so the cut commit's
 `Release analyzer readiness (main)` stays green. When it refuses a validated
-release transform, the provenance refusal names the parent and its cause in
-`release_parent_sha` and `release_parent_refusal`. When the vendor recovers,
+release transform, including when the parent's evidence cannot be read, the
+provenance refusal names the parent and its cause in `release_parent_sha` and
+`release_parent_refusal`. When the vendor recovers,
 set `outage_ended_at` or remove the waiver in the next reviewed pull request.
 An expired waiver has no effect but is reported until it is removed.
 

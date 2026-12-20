@@ -302,11 +302,12 @@ function codeFactorCorroboration(codeFactor) {
 function outageWaiverReader(sha) {
   let outage;
   const read = () => {
-    const blob = runCaptured(GIT, [
-      "cat-file",
-      "blob",
-      `${sha}:${OUTAGE_WAIVERS_PATH}`,
-    ]);
+    // Read raw bytes: a lossy UTF-8 decode must never reach validation.
+    const blob = spawnSync(
+      GIT,
+      ["cat-file", "blob", `${sha}:${OUTAGE_WAIVERS_PATH}`],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
     outage = evaluateOutageWaivers(
       parseOutageWaiverRegistry(blob.status === 0 ? blob.stdout : null),
       Date.now(),
@@ -728,6 +729,24 @@ function readReviewedPullRequestHead(repository, sha) {
     : null;
 }
 
+/**
+ * Keep inherited evidence waivable only when the commit it was inherited for
+ * also proved DeepScan absent (pm-sx9bnp). A fallback starts from a commit
+ * whose DeepScan reads as missing, but a case-variant context or an
+ * incomplete status list there means absence was never proven for the
+ * decision, so the inherited result loses its `missing` mark and stays a
+ * plain refusal. Complete evidence is returned unchanged.
+ */
+function carryAbsenceProof(source, inherited) {
+  return source.deepScan.missing === true ||
+    inherited.deepScan.missing !== true
+    ? inherited
+    : {
+        ...inherited,
+        deepScan: { ok: false, reason: inherited.deepScan.reason },
+      };
+}
+
 /** Resolve analyzer evidence from an exact commit or identical reviewed tree. */
 function resolveReviewedAnalyzerEvidence(repository, sha, initialEvidence) {
   const exact = {
@@ -754,11 +773,11 @@ function resolveReviewedAnalyzerEvidence(repository, sha, initialEvidence) {
     ) {
       const parentEvidence = readAnalyzerEvidence(repository, parentSha);
       if (parentEvidence.ok) {
-        return {
+        return carryAbsenceProof(initialEvidence, {
           ...parentEvidence,
           analyzedSha: parentSha,
           analysisSource: "identical_tree_merge_parent",
-        };
+        });
       }
     }
   }
@@ -776,11 +795,11 @@ function resolveReviewedAnalyzerEvidence(repository, sha, initialEvidence) {
   }
   const reviewedHeadEvidence = readAnalyzerEvidence(repository, reviewedHead);
   return reviewedHeadEvidence.ok
-    ? {
+    ? carryAbsenceProof(initialEvidence, {
         ...reviewedHeadEvidence,
         analyzedSha: reviewedHead,
         analysisSource: "identical_tree_squash_pr_head",
-      }
+      })
     : exact;
 }
 
@@ -795,7 +814,12 @@ function bothAnalyzersMissing(evidence) {
 }
 
 /** Resolve evidence through a fully validated deterministic release transform. */
-function resolveGeneratedReleaseEvidence(repository, sha, outageReader) {
+function resolveGeneratedReleaseEvidence(
+  repository,
+  sha,
+  candidateEvidence,
+  outageReader,
+) {
   const release = validateGeneratedReleaseCommit(sha);
   if (release === null) {
     return null;
@@ -805,15 +829,23 @@ function resolveGeneratedReleaseEvidence(repository, sha, outageReader) {
     release.parentSha,
   );
   if (!parentInitialEvidence.ok) {
-    return null;
+    return {
+      refusedParent: {
+        sha: release.parentSha,
+        reason: parentInitialEvidence.reason,
+      },
+    };
   }
   // pm-sx9bnp: the cut commit inherits its parent's evidence, so a parent
   // released under an outage waiver keeps the cut's readiness green.
   const parentEvidence = waiveMissingDeepScan(
-    resolveReviewedAnalyzerEvidence(
-      repository,
-      release.parentSha,
-      parentInitialEvidence,
+    carryAbsenceProof(
+      candidateEvidence,
+      resolveReviewedAnalyzerEvidence(
+        repository,
+        release.parentSha,
+        parentInitialEvidence,
+      ),
     ),
     outageReader,
   );
@@ -852,6 +884,7 @@ function resolveAnalyzerEvidence(repository, sha, initialEvidence, outageReader)
   const generated = resolveGeneratedReleaseEvidence(
     repository,
     sha,
+    initialEvidence,
     outageReader,
   );
   if (generated === null) {
@@ -1230,6 +1263,7 @@ function main() {
         sha: sha.value,
         analyzed_sha: resolvedEvidence.analyzedSha,
         analysis_source: resolvedEvidence.analysisSource,
+        outage_waivers: outageWaivers,
       },
       1,
     );
@@ -1243,7 +1277,12 @@ function main() {
   if (!branchProtection.ok) {
     report(
       outputJson,
-      { ...branchProtection, repository: repository.value, sha: sha.value },
+      {
+        ...branchProtection,
+        repository: repository.value,
+        sha: sha.value,
+        outage_waivers: outageWaivers,
+      },
       1,
     );
     return;
