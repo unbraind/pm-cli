@@ -49,12 +49,13 @@ const RELEASE_PRECONDITION = {
   generated_release_changelog_policy:
     "accept_one_target_heading_projection_outside_package_files",
   required_analyzers: ["CodeFactor", "DeepScan"],
-  // pm-sx9bnp: a declared, time-bounded waiver covers only a DeepScan result
-  // that is missing during a vendor outage, corroborated by a CodeFactor pass
-  // completed inside the declared window.
-  analyzer_outage_policy:
-    "accept_declared_time_bounded_missing_deepscan_waiver_corroborated_by_codefactor",
 };
+// pm-sx9bnp: a declared, time-bounded waiver covers only a DeepScan result
+// that is provably absent during a vendor outage, corroborated by a CodeFactor
+// pass completed inside the declared window. Receipts name this policy only
+// when a waiver was applied, so complete-evidence receipts match earlier ones.
+const ANALYZER_OUTAGE_POLICY =
+  "accept_declared_time_bounded_missing_deepscan_waiver_corroborated_by_codefactor";
 
 /** Run a command without a shell and retain bounded text output for validation. */
 function runCaptured(command, args) {
@@ -153,6 +154,27 @@ function resolveSha(explicitSha) {
   return { ok: true, value: value.toLowerCase() };
 }
 
+/**
+ * Return whether the combined-status payload proves DeepScan posted nothing:
+ * the status list is an array GitHub reports as complete (total_count equals
+ * its length, so no later page exists) and no entry's context names DeepScan
+ * in any letter case. Only a proven absence may be waived (pm-sx9bnp); an
+ * incomplete or malformed list keeps the plain refusal.
+ */
+function deepScanProvenAbsent(statusPayload) {
+  const { statuses, total_count: totalCount } = statusPayload;
+  return (
+    Array.isArray(statuses) &&
+    Number.isSafeInteger(totalCount) &&
+    totalCount === statuses.length &&
+    statuses.every(
+      (entry) =>
+        typeof entry?.context === "string" &&
+        !entry.context.toLowerCase().includes("deepscan"),
+    )
+  );
+}
+
 /** Validate the newest DeepScan commit status and return its bounded summary. */
 function inspectDeepScan(statusPayload) {
   const statuses = Array.isArray(statusPayload.statuses)
@@ -162,7 +184,7 @@ function inspectDeepScan(statusPayload) {
   if (deepScan === undefined) {
     return {
       ok: false,
-      missing: true,
+      ...(deepScanProvenAbsent(statusPayload) ? { missing: true } : {}),
       reason: "DeepScan status is missing for the exact commit",
     };
   }
@@ -241,17 +263,19 @@ function inspectCodeFactor(checksPayload) {
 
   return {
     ok: true,
+    // pm-sx9bnp: GitHub records this instant; an outage waiver uses it to
+    // place the analysis inside the declared window. It stays out of the
+    // analyzer receipt, which complete-evidence runs report unchanged.
+    completedAt:
+      typeof codeFactor.completed_at === "string"
+        ? codeFactor.completed_at
+        : null,
     analyzer: {
       status: codeFactorStatus,
       conclusion: codeFactorConclusion,
       title: codeFactorTitle,
       outstanding_annotations: codeFactorAnnotationCount,
       new_issues: 0,
-      // pm-sx9bnp: GitHub records this instant; an outage waiver uses it to
-      // place the analysis inside the declared window.
-      ...(typeof codeFactor.completed_at === "string"
-        ? { completed_at: codeFactor.completed_at }
-        : {}),
     },
   };
 }
@@ -262,36 +286,42 @@ function codeFactorCorroboration(codeFactor) {
     name: "CodeFactor",
     ok: codeFactor.ok,
     reason: codeFactor.ok ? null : codeFactor.reason,
-    completedAt: codeFactor.ok ? (codeFactor.analyzer.completed_at ?? null) : null,
+    completedAt: codeFactor.ok ? codeFactor.completedAt : null,
   };
 }
 
 /**
- * Return a memoized reader of the outage waivers declared in the candidate
- * commit. The registry is read only when an analyzer result is missing, so a
- * candidate with complete evidence never depends on it. A blob that cannot be
- * read declares no waivers, which keeps the gate strict.
+ * Return a reader of the outage waivers declared in the candidate commit.
+ * The registry is read only when a DeepScan result is missing (at most once
+ * per run: the candidate's own result, or a release parent's), so a candidate
+ * with complete evidence never depends on it. Each read samples the clock
+ * after evidence resolution, so a waiver that expired meanwhile cannot apply.
+ * A blob that cannot be read declares no waivers, which keeps the gate
+ * strict. `summary` reports the registry exactly when it was read.
  */
-function outageWaiverReader(sha, nowMs) {
+function outageWaiverReader(sha) {
   let outage;
-  return () => {
-    if (outage === undefined) {
-      const blob = runCaptured(GIT, [
-        "cat-file",
-        "blob",
-        `${sha}:${OUTAGE_WAIVERS_PATH}`,
-      ]);
-      outage = evaluateOutageWaivers(
-        parseOutageWaiverRegistry(blob.status === 0 ? blob.stdout : null),
-        nowMs,
-      );
-    }
+  const read = () => {
+    const blob = runCaptured(GIT, [
+      "cat-file",
+      "blob",
+      `${sha}:${OUTAGE_WAIVERS_PATH}`,
+    ]);
+    outage = evaluateOutageWaivers(
+      parseOutageWaiverRegistry(blob.status === 0 ? blob.stdout : null),
+      Date.now(),
+    );
     return outage;
+  };
+  return {
+    read,
+    summary: () =>
+      outage === undefined ? undefined : outageWaiverSummary(outage),
   };
 }
 
 /** Apply a declared DeepScan outage waiver to resolved evidence when DeepScan is missing. */
-function waiveMissingDeepScan(evidence, readOutage) {
+function waiveMissingDeepScan(evidence, outageReader) {
   if (evidence.deepScan.ok || evidence.deepScan.missing !== true) {
     return evidence;
   }
@@ -301,7 +331,7 @@ function waiveMissingDeepScan(evidence, readOutage) {
       "DeepScan",
       evidence.deepScan,
       codeFactorCorroboration(evidence.codeFactor),
-      readOutage(),
+      outageReader.read(),
     ),
   };
 }
@@ -765,7 +795,7 @@ function bothAnalyzersMissing(evidence) {
 }
 
 /** Resolve evidence through a fully validated deterministic release transform. */
-function resolveGeneratedReleaseEvidence(repository, sha, readOutage) {
+function resolveGeneratedReleaseEvidence(repository, sha, outageReader) {
   const release = validateGeneratedReleaseCommit(sha);
   if (release === null) {
     return null;
@@ -785,10 +815,19 @@ function resolveGeneratedReleaseEvidence(repository, sha, readOutage) {
       release.parentSha,
       parentInitialEvidence,
     ),
-    readOutage,
+    outageReader,
   );
   if (!parentEvidence.deepScan.ok || !parentEvidence.codeFactor.ok) {
-    return null;
+    // A validated release transform whose parent is refused keeps the
+    // provenance refusal, naming the parent's cause (an unapplied waiver too).
+    return {
+      refusedParent: {
+        sha: release.parentSha,
+        reason: parentEvidence.deepScan.ok
+          ? parentEvidence.codeFactor.reason
+          : parentEvidence.deepScan.reason,
+      },
+    };
   }
   return {
     ...parentEvidence,
@@ -801,7 +840,7 @@ function resolveGeneratedReleaseEvidence(repository, sha, readOutage) {
 }
 
 /** Resolve analyzer evidence from an immutable candidate under every trusted path. */
-function resolveAnalyzerEvidence(repository, sha, initialEvidence, readOutage) {
+function resolveAnalyzerEvidence(repository, sha, initialEvidence, outageReader) {
   const reviewedEvidence = resolveReviewedAnalyzerEvidence(
     repository,
     sha,
@@ -810,10 +849,17 @@ function resolveAnalyzerEvidence(repository, sha, initialEvidence, readOutage) {
   if (!bothAnalyzersMissing(reviewedEvidence)) {
     return reviewedEvidence;
   }
-  return (
-    resolveGeneratedReleaseEvidence(repository, sha, readOutage) ??
-    reviewedEvidence
+  const generated = resolveGeneratedReleaseEvidence(
+    repository,
+    sha,
+    outageReader,
   );
+  if (generated === null) {
+    return reviewedEvidence;
+  }
+  return generated.refusedParent === undefined
+    ? generated
+    : { ...reviewedEvidence, releaseParentRefusal: generated.refusedParent };
 }
 
 /** Explain the immutable analyzer provenance contract when both results are absent. */
@@ -821,14 +867,24 @@ function explainMissingAnalyzerProvenance(resolvedEvidence) {
   if (!bothAnalyzersMissing(resolvedEvidence)) {
     return null;
   }
+  const parentRefusal = resolvedEvidence.releaseParentRefusal;
   return {
     ok: false,
     releasable: false,
-    reason:
-      "Release analyzer provenance precondition failed: no exact-commit, identical-tree reviewed-PR, or validated deterministic-release evidence was found. Release candidates must reach main through a reviewed pull request whose head passed required DeepScan and CodeFactor checks; direct-main commits without exact analyzer evidence are not releasable unless their complete diff is the exact tagged release transformation of an analyzed parent.",
+    reason: `Release analyzer provenance precondition failed: no exact-commit, identical-tree reviewed-PR, or validated deterministic-release evidence was found. Release candidates must reach main through a reviewed pull request whose head passed required DeepScan and CodeFactor checks; direct-main commits without exact analyzer evidence are not releasable unless their complete diff is the exact tagged release transformation of an analyzed parent.${
+      parentRefusal === undefined
+        ? ""
+        : ` The candidate is a validated release transform, but its parent ${parentRefusal.sha.slice(0, 12)} was refused: ${parentRefusal.reason}`
+    }`,
     analyzed_sha: resolvedEvidence.analyzedSha,
     analysis_source: resolvedEvidence.analysisSource,
     release_precondition: RELEASE_PRECONDITION,
+    ...(parentRefusal === undefined
+      ? {}
+      : {
+          release_parent_sha: parentRefusal.sha,
+          release_parent_refusal: parentRefusal.reason,
+        }),
   };
 }
 
@@ -1121,32 +1177,34 @@ function main() {
     return;
   }
 
-  const readOutage = outageWaiverReader(sha.value, Date.now());
+  const outageReader = outageWaiverReader(sha.value);
   const resolvedEvidence = resolveAnalyzerEvidence(
     repository.value,
     sha.value,
     analyzerEvidence,
-    readOutage,
+    outageReader,
   );
   const provenanceFailure = explainMissingAnalyzerProvenance(resolvedEvidence);
   if (provenanceFailure !== null) {
     report(
       outputJson,
-      { ...provenanceFailure, repository: repository.value, sha: sha.value },
+      {
+        ...provenanceFailure,
+        repository: repository.value,
+        sha: sha.value,
+        outage_waivers: outageReader.summary(),
+      },
       1,
     );
     return;
   }
   const { deepScan, codeFactor } = waiveMissingDeepScan(
     resolvedEvidence,
-    readOutage,
+    outageReader,
   );
-  // Only a missing DeepScan result consults the registry, so the summary is
-  // reported exactly when a waiver could have applied.
-  const outageWaivers =
-    resolvedEvidence.deepScan.missing === true
-      ? outageWaiverSummary(readOutage())
-      : undefined;
+  // The registry is read only for a missing DeepScan result (the candidate's
+  // or a release parent's), and its summary is reported exactly when read.
+  const outageWaivers = outageReader.summary();
   if (!deepScan.ok) {
     report(
       outputJson,
@@ -1199,7 +1257,10 @@ function main() {
       analyzed_sha: resolvedEvidence.analyzedSha,
       analysis_source: resolvedEvidence.analysisSource,
       releasable: true,
-      release_precondition: RELEASE_PRECONDITION,
+      release_precondition:
+        deepScan.analyzer.waived === true
+          ? { ...RELEASE_PRECONDITION, analyzer_outage_policy: ANALYZER_OUTAGE_POLICY }
+          : RELEASE_PRECONDITION,
       analyzers: {
         deepscan: deepScan.analyzer,
         codefactor: codeFactor.analyzer,

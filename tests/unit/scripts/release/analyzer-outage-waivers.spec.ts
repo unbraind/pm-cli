@@ -5,7 +5,9 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_OUTAGE_WAIVERS,
   OUTAGE_WAIVERS_PATH,
+  RegistryParseRefusal,
   evaluateOutageWaivers,
+  findDuplicateMemberName,
   outageWaiverSummary,
   parseOutageWaiverRegistry,
   parseUtcInstant,
@@ -57,26 +59,68 @@ describe("scripts/release/analyzer-outage-waivers", () => {
     expect(parseUtcInstant("2026-12-20T25:00:00Z")).toBeNull();
   });
 
-  it("reads absent, malformed and well-formed registry text", () => {
-    expect(parseOutageWaiverRegistry(null)).toBeNull();
-    expect(parseOutageWaiverRegistry("{not json")).toEqual({
-      invalid_json: true,
-    });
+  it("reads absent, malformed, ambiguous and well-formed registry text", () => {
+    expect(parseOutageWaiverRegistry(null)).toBeUndefined();
+    expect(parseOutageWaiverRegistry("{not json")).toEqual(
+      new RegistryParseRefusal(
+        "invalid_registry",
+        `${OUTAGE_WAIVERS_PATH} is not valid JSON.`,
+      ),
+    );
+    expect(
+      parseOutageWaiverRegistry('{"version":1,"waivers":[],"version":1}'),
+    ).toEqual(
+      new RegistryParseRefusal(
+        "duplicate_member",
+        `${OUTAGE_WAIVERS_PATH} repeats the member name "version" in one object.`,
+      ),
+    );
+    expect(parseOutageWaiverRegistry("null")).toBeNull();
     expect(parseOutageWaiverRegistry('{"version":1,"waivers":[]}')).toEqual({
       version: 1,
       waivers: [],
     });
   });
 
+  it("finds the first member name an object repeats, after unescaping", () => {
+    expect(
+      findDuplicateMemberName('{"a":1,"b":{"a":2},"c":[{"x":1},{"x":2}]}'),
+    ).toBeNull();
+    expect(findDuplicateMemberName('{"a":1,"\\u0061":2}')).toBe("a");
+    expect(
+      findDuplicateMemberName('{"a":"x:y","b":"q\\":r","a":3}'),
+    ).toBe("a");
+    expect(
+      findDuplicateMemberName(
+        '{"waivers":[{"expires_at":"2026-12-20T12:01:00Z","expires_at":"2026-12-27T12:00:00Z"}]}',
+      ),
+    ).toBe("expires_at");
+    expect(findDuplicateMemberName('[1, true, null, {"k": [ ]}]')).toBeNull();
+  });
+
   it("declares nothing when the registry file is absent", () => {
-    expect(evaluateOutageWaivers(null, NOW)).toEqual({
+    expect(evaluateOutageWaivers(undefined, NOW)).toEqual({
       declared: 0,
       live: [],
       findings: [],
     });
   });
 
+  it("reports a parse refusal as its own finding", () => {
+    expect(
+      evaluateOutageWaivers(
+        new RegistryParseRefusal("duplicate_member", "repeats a name"),
+        NOW,
+      ),
+    ).toEqual({
+      declared: 0,
+      live: [],
+      findings: [{ kind: "duplicate_member", detail: "repeats a name" }],
+    });
+  });
+
   it.each([
+    ["a literal null", null],
     ["an array", []],
     ["a primitive", "registry"],
     ["unparsable text", { invalid_json: true }],
@@ -232,7 +276,7 @@ describe("scripts/release/analyzer-outage-waivers", () => {
     const atEnd = waiveMissingAnalyzer("DeepScan", MISSING, CORROBORATED, outage);
     expect(atEnd).toEqual({
       ...MISSING,
-      reason: `${MISSING.reason}; CodeFactor completed at ${CORROBORATED.completedAt}, outside every declared DeepScan outage window`,
+      reason: `${MISSING.reason}; CodeFactor completed at ${CORROBORATED.completedAt}, outside every live DeepScan outage window`,
     });
   });
 
@@ -265,7 +309,47 @@ describe("scripts/release/analyzer-outage-waivers", () => {
         { ...CORROBORATED, completedAt: "2026-12-17T00:00:00Z" },
         outage,
       ).reason,
-    ).toContain("outside every declared DeepScan outage window");
+    ).toContain("outside every live DeepScan outage window");
+  });
+
+  it("names declared waivers that are not in effect beside a live one", () => {
+    const outage = evaluateOutageWaivers(
+      {
+        version: 1,
+        waivers: [
+          WAIVER,
+          {
+            ...WAIVER,
+            outage_started_at: "2026-12-11T00:00:00Z",
+            declared_at: "2026-12-12T00:00:00Z",
+            expires_at: "2026-12-19T00:00:00Z",
+          },
+        ],
+      },
+      NOW,
+    );
+    const at = { ...CORROBORATED, completedAt: "2026-12-17T00:00:00Z" };
+    expect(waiveMissingAnalyzer("DeepScan", MISSING, at, outage).reason).toBe(
+      `${MISSING.reason}; CodeFactor completed at 2026-12-17T00:00:00Z, outside every live DeepScan outage window; declared waivers not in effect: expired_waiver`,
+    );
+    expect(
+      waiveMissingAnalyzer(
+        "DeepScan",
+        MISSING,
+        { name: "CodeFactor", ok: false, reason: "CodeFactor is missing", completedAt: null },
+        outage,
+      ).reason,
+    ).toBe(
+      `${MISSING.reason}; the DeepScan outage waiver needs a passing CodeFactor result (CodeFactor is missing); declared waivers not in effect: expired_waiver`,
+    );
+    expect(
+      waiveMissingAnalyzer(
+        "DeepScan",
+        MISSING,
+        { ...CORROBORATED, completedAt: null },
+        outage,
+      ).reason,
+    ).toContain("outage window; declared waivers not in effect: expired_waiver");
   });
 
   it("names declared waivers that are not in effect, and stays silent without any", () => {

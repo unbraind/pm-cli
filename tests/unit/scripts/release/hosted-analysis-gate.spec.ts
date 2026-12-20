@@ -2574,7 +2574,11 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
     expires_at: "2026-12-27T11:00:00Z",
   };
   const OUTAGE_REGISTRY = { version: 1, waivers: [OUTAGE_WAIVER] };
-  const NO_DEEPSCAN = { statuses: [] };
+  /** A complete combined-status list with no DeepScan context. */
+  const NO_DEEPSCAN = {
+    statuses: [{ context: "Hound", state: "success", description: "ok" }],
+    total_count: 1,
+  };
   /** CodeFactor passed, completed at the given GitHub-recorded instant. */
   const codeFactorAt = (completedAt?: string) => ({
     check_runs: [
@@ -2622,7 +2626,7 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
             completed_at: "2026-12-20T07:49:19Z",
           },
         },
-        codefactor: { new_issues: 0, completed_at: "2026-12-20T07:49:19Z" },
+        codefactor: { new_issues: 0 },
       },
       outage_waivers: {
         path: "config/hosted-analyzer-outage-waivers.json",
@@ -2631,6 +2635,7 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
         findings: [],
       },
     });
+    expect(payload.analyzers?.codefactor).not.toHaveProperty("completed_at");
     expect(process.exitCode).toBe(0);
     expect(spawnSync).toHaveBeenCalledWith(
       expect.any(String),
@@ -2639,18 +2644,80 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
     );
   });
 
-  it("never reads the registry when DeepScan evidence is complete", async () => {
-    const spawnSync = mockCommands({ outageRegistry: OUTAGE_REGISTRY });
+  it("samples the clock when the registry is read, not before evidence resolution", async () => {
+    const nowSpy = vi.spyOn(Date, "now");
+    const spawnSync = mockCommands({
+      statuses: NO_DEEPSCAN,
+      checks: codeFactorAt("2026-12-20T07:49:19Z"),
+      outageRegistry: OUTAGE_REGISTRY,
+    });
+    await runJson([], "hostedAnalysisOutageClock");
+    const readOrder = spawnSync.mock.invocationCallOrder[
+      spawnSync.mock.calls.findIndex(([, args]) => args[0] === "cat-file")
+    ];
+    expect(nowSpy.mock.invocationCallOrder.at(-1)).toBeGreaterThan(
+      Number(readOrder),
+    );
+  });
+
+  it("keeps complete-evidence receipts and calls unchanged", async () => {
+    const spawnSync = mockCommands({
+      checks: codeFactorAt("2026-12-20T07:49:19Z"),
+      outageRegistry: OUTAGE_REGISTRY,
+    });
     const payload = await runJson(
       ["--repo", "unbraind/pm-cli", "--sha", SHA],
       "hostedAnalysisOutageUnread",
     );
     expect(payload.ok).toBe(true);
-    expect(payload.outage_waivers).toBeUndefined();
-    expect(payload.analyzers?.deepscan.waived).toBeUndefined();
+    expect(payload).not.toHaveProperty("outage_waivers");
+    expect(payload.release_precondition).not.toHaveProperty(
+      "analyzer_outage_policy",
+    );
+    expect(payload.analyzers?.deepscan).not.toHaveProperty("waived");
+    expect(payload.analyzers?.codefactor).not.toHaveProperty("completed_at");
     expect(
       spawnSync.mock.calls.some(([, args]) => args[0] === "cat-file"),
     ).toBe(false);
+  });
+
+  it.each([
+    {
+      label: "a later status page",
+      statuses: {
+        statuses: [{ context: "Hound", state: "success" }],
+        total_count: 31,
+      },
+    },
+    { label: "no total count", statuses: { statuses: [] } },
+    { label: "a non-array status list", statuses: { statuses: null, total_count: 0 } },
+    {
+      label: "a case-variant DeepScan context",
+      statuses: {
+        statuses: [
+          { context: "deepscan", state: "failure", description: "1 new issue" },
+        ],
+        total_count: 1,
+      },
+    },
+    {
+      label: "an entry without a context",
+      statuses: { statuses: [{ state: "failure" }], total_count: 1 },
+    },
+  ])("never waives DeepScan when absence is unproven: $label", async ({ label, statuses }) => {
+    const spawnSync = mockCommands({
+      statuses,
+      checks: codeFactorAt("2026-12-20T07:49:19Z"),
+      outageRegistry: OUTAGE_REGISTRY,
+    });
+    const payload = await runJson([], `hostedAnalysisOutageUnproven${label}`);
+    expect(payload.ok).toBe(false);
+    expect(payload.reason).toBe("DeepScan status is missing for the exact commit");
+    expect(payload).not.toHaveProperty("outage_waivers");
+    expect(
+      spawnSync.mock.calls.some(([, args]) => args[0] === "cat-file"),
+    ).toBe(false);
+    expect(process.exitCode).toBe(1);
   });
 
   it("prints the waiver in the human success line", async () => {
@@ -2695,7 +2762,7 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
       checks: codeFactorAt("2026-12-17T23:00:00Z"),
       registry: OUTAGE_REGISTRY,
       expected:
-        "CodeFactor completed at 2026-12-17T23:00:00Z, outside every declared DeepScan outage window",
+        "CodeFactor completed at 2026-12-17T23:00:00Z, outside every live DeepScan outage window",
     },
     {
       label: "without a completion time",
@@ -2731,6 +2798,21 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
       label: "with an unparsable registry",
       checks: codeFactorAt("2026-12-20T07:49:19Z"),
       registry: "{not json",
+      expected: "no DeepScan outage waiver is in effect (invalid_registry)",
+    },
+    {
+      label: "with a repeated member name",
+      checks: codeFactorAt("2026-12-20T07:49:19Z"),
+      registry: JSON.stringify(OUTAGE_REGISTRY).replace(
+        '"expires_at"',
+        '"expires_at":"2026-12-20T12:01:00Z","expires_at"',
+      ),
+      expected: "no DeepScan outage waiver is in effect (duplicate_member)",
+    },
+    {
+      label: "with a literal null registry",
+      checks: codeFactorAt("2026-12-20T07:49:19Z"),
+      registry: "null",
       expected: "no DeepScan outage waiver is in effect (invalid_registry)",
     },
   ])("refuses a missing DeepScan result $label", async ({ label, checks, registry, expected }) => {
@@ -2770,32 +2852,79 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
     );
   });
 
-  it("accepts a release transform whose analyzed parent was waived", async () => {
+  it("accepts a release transform whose analyzed parent was waived and reports sibling findings", async () => {
     mockGeneratedReleaseCandidate({
       parentStatuses: NO_DEEPSCAN,
       parentChecks: codeFactorAt("2026-12-20T07:49:19Z"),
-      outageRegistry: OUTAGE_REGISTRY,
+      outageRegistry: {
+        version: 1,
+        waivers: [
+          OUTAGE_WAIVER,
+          {
+            ...OUTAGE_WAIVER,
+            outage_started_at: "2026-12-11T00:00:00Z",
+            declared_at: "2026-12-12T00:00:00Z",
+            expires_at: "2026-12-19T00:00:00Z",
+          },
+        ],
+      },
     });
     const payload = await runJson([], "hostedAnalysisOutageReleaseTransform");
     expect(payload).toMatchObject({
       ok: true,
       analyzed_sha: PARENT_SHA,
       analysis_source: "deterministic_release_transform",
+      release_precondition: {
+        analyzer_outage_policy:
+          "accept_declared_time_bounded_missing_deepscan_waiver_corroborated_by_codefactor",
+      },
       analyzers: { deepscan: { waived: true } },
+      outage_waivers: {
+        declared: 2,
+        live: [{ owner: "pm-sx9bnp" }],
+        findings: [{ kind: "expired_waiver" }],
+      },
     });
     expect(process.exitCode).toBe(0);
   });
 
-  it("refuses a release transform whose parent the waiver does not cover", async () => {
+  it("names the parent's unapplied waiver when a release transform is refused", async () => {
     mockGeneratedReleaseCandidate({
       parentStatuses: NO_DEEPSCAN,
       parentChecks: codeFactorAt("2026-12-17T23:00:00Z"),
       outageRegistry: OUTAGE_REGISTRY,
     });
-    const payload = await runJson([], "hostedAnalysisOutageReleaseUncovered");
+    const payload = (await runJson(
+      [],
+      "hostedAnalysisOutageReleaseUncovered",
+    )) as GatePayload & Record<string, unknown>;
     expect(payload.ok).toBe(false);
     expect(payload.reason).toContain(
       "Release analyzer provenance precondition failed",
     );
+    expect(payload.reason).toContain(
+      `The candidate is a validated release transform, but its parent ${PARENT_SHA.slice(0, 12)} was refused: DeepScan status is missing for the exact commit; CodeFactor completed at 2026-12-17T23:00:00Z, outside every live DeepScan outage window`,
+    );
+    expect(payload.release_parent_sha).toBe(PARENT_SHA);
+    expect(payload.outage_waivers).toMatchObject({ declared: 1 });
+  });
+
+  it("names a release parent's CodeFactor refusal without reading the registry", async () => {
+    const spawnSync = mockGeneratedReleaseCandidate({
+      parentChecks: FAILED_CODEFACTOR,
+      outageRegistry: OUTAGE_REGISTRY,
+    });
+    const payload = (await runJson(
+      [],
+      "hostedAnalysisOutageReleaseCodeFactor",
+    )) as GatePayload & Record<string, unknown>;
+    expect(payload.ok).toBe(false);
+    expect(payload.release_parent_refusal).toBe(
+      "CodeFactor did not succeed (failure)",
+    );
+    expect(payload).not.toHaveProperty("outage_waivers");
+    expect(
+      spawnSync.mock.calls.some(([, args]) => args[0] === "cat-file"),
+    ).toBe(false);
   });
 });

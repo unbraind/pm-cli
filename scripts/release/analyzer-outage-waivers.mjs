@@ -120,15 +120,32 @@ function describeWaiver(waiver) {
   return `${waiver.analyzer} outage waiver owned by ${waiver.owner}`;
 }
 
+/** A registry file that is present but cannot be read as one unambiguous JSON value. */
+export class RegistryParseRefusal {
+  /** Record the refusal kind and its operator-facing detail. */
+  constructor(kind, detail) {
+    this.kind = kind;
+    this.detail = detail;
+  }
+}
+
 /**
- * Judge every declared waiver at `nowMs`. Malformed registries and waivers,
- * expired waivers and waivers declared after `nowMs` never apply; each one is
- * a finding the receipt reports, so a broken record is visible but can only
- * make the gate stricter, never looser.
+ * Judge every declared waiver at `nowMs`. `undefined` means the file is
+ * absent. Unreadable, malformed registries and waivers, expired waivers and
+ * waivers declared after `nowMs` never apply; each one is a finding the
+ * receipt reports, so a broken record is visible but can only make the gate
+ * stricter, never looser.
  */
 export function evaluateOutageWaivers(registry, nowMs) {
-  if (registry === null) {
+  if (registry === undefined) {
     return { declared: 0, live: [], findings: [] };
+  }
+  if (registry instanceof RegistryParseRefusal) {
+    return {
+      declared: 0,
+      live: [],
+      findings: [{ kind: registry.kind, detail: registry.detail }],
+    };
   }
   if (
     !isPlainObject(registry) ||
@@ -156,7 +173,7 @@ export function evaluateOutageWaivers(registry, nowMs) {
       findings.push({
         kind: "invalid_waiver",
         index,
-        detail: `Waiver ${index} in ${OUTAGE_WAIVERS_PATH} needs exactly analyzer (${WAIVABLE_ANALYZERS.join(", ")}), covers "${OUTAGE_WAIVER_COVERAGE}", a pm item owner, a reason of at least 20 characters, and UTC instants with outage_started_at <= declared_at < expires_at, an optional outage_ended_at inside that window, and at most ${MAX_OUTAGE_WAIVER_DAYS} days on either side of declared_at.`,
+        detail: `Waiver ${index} in ${OUTAGE_WAIVERS_PATH} needs exactly analyzer (${WAIVABLE_ANALYZERS.join(", ")}), covers "${OUTAGE_WAIVER_COVERAGE}", a pm item owner, a reason of 20 to 2000 characters, and UTC instants with outage_started_at <= declared_at < expires_at, an optional outage_ended_at inside that window, and at most ${MAX_OUTAGE_WAIVER_DAYS} days on either side of declared_at.`,
       });
     } else if (parsed.expiresMs <= nowMs) {
       findings.push({
@@ -177,16 +194,62 @@ export function evaluateOutageWaivers(registry, nowMs) {
   return { declared: registry.waivers.length, live, findings };
 }
 
-/** Parse registry text read from the candidate commit; null text declares no waivers. */
+const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|[{}[\]:,]|[^\s{}[\]:,"]+/gu;
+
+/**
+ * Return the first member name an object in already-valid JSON text repeats,
+ * or null. JSON.parse keeps the last duplicate silently, so a record such as
+ * two `expires_at` members would otherwise be decided by member order. Names
+ * compare after JSON unescaping, so `"a"` and `"\u0061"` are the same name.
+ */
+export function findDuplicateMemberName(text) {
+  const scopes = [];
+  let previous = null;
+  for (const [token] of text.matchAll(JSON_TOKEN)) {
+    if (token === "{") {
+      scopes.push(new Set());
+    } else if (token === "[") {
+      scopes.push(null);
+    } else if (token === "}" || token === "]") {
+      scopes.pop();
+    } else if (token === ":") {
+      const names = scopes.at(-1);
+      const name = JSON.parse(previous);
+      if (names.has(name)) {
+        return name;
+      }
+      names.add(name);
+    }
+    previous = token;
+  }
+  return null;
+}
+
+/**
+ * Parse registry text read from the candidate commit. Null text (no file)
+ * returns undefined; text that is not JSON, or that repeats a member name in
+ * any object, returns a RegistryParseRefusal.
+ */
 export function parseOutageWaiverRegistry(text) {
   if (text === null) {
-    return null;
+    return undefined;
   }
+  let value;
   try {
-    return JSON.parse(text);
+    value = JSON.parse(text);
   } catch {
-    return { invalid_json: true };
+    return new RegistryParseRefusal(
+      "invalid_registry",
+      `${OUTAGE_WAIVERS_PATH} is not valid JSON.`,
+    );
   }
+  const duplicate = findDuplicateMemberName(text);
+  return duplicate === null
+    ? value
+    : new RegistryParseRefusal(
+        "duplicate_member",
+        `${OUTAGE_WAIVERS_PATH} repeats the member name ${JSON.stringify(duplicate)} in one object.`,
+      );
 }
 
 /** Return the receipt projection of one applied waiver. */
@@ -204,19 +267,22 @@ function receiptWaiver(waiver) {
 
 /** Explain why no live waiver applied, for the refusal text. */
 function explainUnapplied(analyzer, live, corroboration, findings) {
+  const kinds = findings.map((finding) => finding.kind).join(", ");
   const named = live.filter((entry) => entry.waiver.analyzer === analyzer);
   if (named.length === 0) {
     return findings.length === 0
       ? null
-      : `no ${analyzer} outage waiver is in effect (${findings.map((finding) => finding.kind).join(", ")})`;
+      : `no ${analyzer} outage waiver is in effect (${kinds})`;
   }
+  const notInEffect =
+    findings.length === 0 ? "" : `; declared waivers not in effect: ${kinds}`;
   if (!corroboration.ok) {
-    return `the ${analyzer} outage waiver needs a passing ${corroboration.name} result (${corroboration.reason})`;
+    return `the ${analyzer} outage waiver needs a passing ${corroboration.name} result (${corroboration.reason})${notInEffect}`;
   }
   if (corroboration.completedMs === null) {
-    return `the ${analyzer} outage waiver needs ${corroboration.name}'s completion time to place the analysis inside the outage window`;
+    return `the ${analyzer} outage waiver needs ${corroboration.name}'s completion time to place the analysis inside the outage window${notInEffect}`;
   }
-  return `${corroboration.name} completed at ${corroboration.completedAt}, outside every declared ${analyzer} outage window`;
+  return `${corroboration.name} completed at ${corroboration.completedAt}, outside every live ${analyzer} outage window${notInEffect}`;
 }
 
 /**

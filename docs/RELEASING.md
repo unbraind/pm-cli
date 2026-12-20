@@ -380,11 +380,15 @@ order:
    `pnpm changelog:pm:check` compute every release window from the local tag
    set. A clone without the new `v<version>` tag would list the released items
    under both `Unreleased` and the new version. Since pm-changelog#452, both
-   commands first compare the local release tags with `origin` (one
-   `git ls-remote --tags`, never a fetch) and refuse with `release_tags_stale`
-   and the recovery `git fetch --tags --force origin` when a release tag is
-   missing or moved locally. Without a reachable remote they warn and use local
-   history. Release tags are immutable: if git rejects a tag update,
+   commands first compare the local release tags with `origin`
+   (`git ls-remote --tags`, bounded by a deadline). They refuse with
+   `release_tags_stale` and the recovery `git fetch --tags --force origin` when
+   a local release tag points elsewhere, or when a remote release tag is
+   missing locally and its target is not a descendant of `HEAD`. To classify a
+   missing target, they fetch only that commit object, without writing refs.
+   A remote tag published after this checkout (its target descends from
+   `HEAD`) is ignored with a warning, and without a reachable remote they warn
+   and use local history. Release tags are immutable: if git rejects a tag update,
    investigate the disagreement instead of forcing it.
 2. Start from `main`'s `CHANGELOG.md` (`git checkout origin/main --
    CHANGELOG.md`) instead of resolving the file by hand. A plain merge can move
@@ -784,8 +788,12 @@ A waiver applies only when all of these hold:
 
 - The analyzer is DeepScan. CodeFactor is never waivable, because it is the
   corroborating evidence.
-- DeepScan posted no status at all for the analyzed commit. A pending,
-  failing or unproven DeepScan status still refuses.
+- DeepScan provably posted no status for the analyzed commit: the combined
+  status list is an array that GitHub reports as complete (`total_count`
+  equals its length, so no later page exists), and no context names DeepScan
+  in any letter case. A pending, failing or unproven DeepScan status, an
+  incomplete or malformed list, or a case variant of the context still
+  refuses without consulting the registry.
 - CodeFactor passed with its usual zero-annotation proof, and its
   GitHub-recorded `completed_at` falls inside
   `[outage_started_at, outage_ended_at or expires_at)`. A commit analyzed before
@@ -797,15 +805,24 @@ A waiver applies only when all of these hold:
 Everything else is unchanged. When both analyzers are missing, the gate still
 refuses on provenance, branch protection must still require DeepScan, and a
 pull request merged during the outage still needs disclosed admin evidence for
-the missing required check. A malformed registry or waiver never loosens the
-gate. It is reported under `outage_waivers.findings` and the gate stays
-strict. The registry is read only when DeepScan is missing. A passing receipt
-then reports `analyzers.deepscan.waived: true`, the applied waiver and
-CodeFactor's corroborating `completed_at`, and the text output says DeepScan
-was waived. A refusal while a waiver is declared appends the cause, for
-example a CodeFactor completion outside the window. The deterministic release
-transform accepts a parent whose DeepScan was waived, so the cut commit's
-`Release analyzer readiness (main)` stays green. When the vendor recovers,
+the missing required check. A malformed registry, a repeated member name in any
+object (JSON parsing would otherwise keep the last duplicate silently), or a
+malformed, expired or future-declared waiver never loosens the gate. Each is
+reported under `outage_waivers.findings` and the gate stays strict. The
+registry is read only when DeepScan is missing, after evidence resolution, and
+the clock is sampled at that read. A candidate with complete evidence makes the
+same calls and returns the same receipt as before. A passing waived receipt
+reports `analyzers.deepscan.waived: true`, the applied waiver and CodeFactor's
+corroborating `completed_at`, and
+`release_precondition.analyzer_outage_policy`. The text output says DeepScan
+was waived, and `outage_waivers` summarizes the registry whenever it was read.
+A refusal while a waiver is declared appends the cause, for example a
+CodeFactor completion outside every live window, followed by any declared
+waivers that are not in effect. The deterministic release transform accepts a
+parent whose DeepScan was waived, so the cut commit's
+`Release analyzer readiness (main)` stays green. When it refuses a validated
+release transform, the provenance refusal names the parent and its cause in
+`release_parent_sha` and `release_parent_refusal`. When the vendor recovers,
 set `outage_ended_at` or remove the waiver in the next reviewed pull request.
 An expired waiver has no effect but is reported until it is removed.
 
