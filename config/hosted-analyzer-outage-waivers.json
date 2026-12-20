@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "waivers": [
+    {
+      "analyzer": "DeepScan",
+      "covers": "missing_status",
+      "owner": "pm-sx9bnp",
+      "reason": "DeepScan stopped posting commit statuses after 2026-12-18 02:15Z: GitHub records an EOF failure on every delivery to the DeepScan webhook while status.deepscan.io still reports Operational. Maintainer decision 2026-12-20: waive only the missing status, corroborated by a passing CodeFactor analysis inside this window.",
+      "outage_started_at": "2026-12-18T02:15:00Z",
+      "declared_at": "2026-12-20T12:00:00Z",
+      "expires_at": "2026-12-27T12:00:00Z"
+    }
+  ]
+}

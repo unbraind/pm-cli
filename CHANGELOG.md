@@ -13,6 +13,14 @@
 - Lock GC sweep, stale-lock reclaim and the post-create entry check act by pathname after a one-time confinement check, so a mid-operation lock-directory swap can reach outside the tracker ([pm-jd2zim](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-jd2zim.toon))
 - Adopt vite 7.3.8 for GHSA-p4f5-76q4-ffq7 before it blocks the next cut ([pm-shczn1](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-shczn1.toon))
 
+### Other
+
+- Clean up the residual repository webhook of the retired Scrutinizer analyzer ([pm-legacy-scrutinizer-hook](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-legacy-scrutinizer-hook.toon))
+
+### Closed
+
+- Closed: pnpm changelog:pm and its check silently trust local release tags, so a clone missing the newest release tag regenerates wrong section membership that only CI rejects ([pm-dyl398](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-dyl398.toon))
+
 ## 2026.12.15 - 2026-12-15
 
 ### Changed
