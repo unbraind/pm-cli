@@ -20,6 +20,7 @@
 import {
   LOCK_PATH_UNSAFE_CODE,
   bindConfinedLockDirectory,
+  lockEntryReadOptions,
   inspectConfinedLockDirectory,
   type ConfinedLockDirectory,
 } from "./lock-confinement.js";
@@ -240,7 +241,7 @@ async function removeObservedLock(
     await directory.assertStepConfined();
     let current: string;
     try {
-      current = await fs.readFile(entryPath, "utf8");
+      current = await fs.readFile(entryPath, lockEntryReadOptions());
     } catch (error: unknown) {
       if (isFileMissingError(error)) return true;
       throw error;
@@ -359,7 +360,7 @@ export async function scanLockHealth(
       await directory.assertStepConfined();
       let raw: string;
       try {
-        raw = await fs.readFile(directory.entryPath(file), "utf8");
+        raw = await fs.readFile(directory.entryPath(file), lockEntryReadOptions());
       } catch (readError: unknown) {
         if (isFileMissingError(readError)) {
           // Disappeared between readdir and readFile — treat as a ghost; skip quietly.
@@ -461,7 +462,7 @@ async function sweepLockDirectory(
     await directory.assertStepConfined();
     let raw: string;
     try {
-      raw = await fs.readFile(directory.entryPath(file), "utf8");
+      raw = await fs.readFile(directory.entryPath(file), lockEntryReadOptions());
     } catch (readError: unknown) {
       if (isFileMissingError(readError)) {
         // Disappeared between readdir and readFile — treat as a ghost; skip quietly.

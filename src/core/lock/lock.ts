@@ -24,6 +24,7 @@ import {
   LOCK_PATH_UNSAFE_CODE,
   assertLockEntryNotSymlink,
   bindConfinedLockDirectory,
+  lockEntryReadOptions,
   confirmConfinedLockCreation,
   inspectConfinedLockDirectory,
   refuseConfinedLockCreation,
@@ -137,7 +138,7 @@ async function readLockInfo(
   entryPath: string = lockPath,
 ): Promise<LockReadResult> {
   try {
-    const raw = await fs.readFile(entryPath, "utf8");
+    const raw = await fs.readFile(entryPath, lockEntryReadOptions());
     if (emitReadHook) {
       await runActiveOnReadHooks({
         path: lockPath,

@@ -10,6 +10,7 @@ import {
   bindConfinedLockDirectory,
   inspectConfinedLockDirectory,
   lockDirectoryOpenFlags,
+  lockEntryReadFlags,
   verifyConfinedLockCreation,
   type ConfinedLockDirectory,
 } from "../../../../src/core/lock/lock-confinement.js";
@@ -1047,6 +1048,11 @@ describe("lock creation proof and native error restating", () => {
         expect(directory.restate("text")).toBe("text");
         const pathless = new Error(`ENOENT '${directory.root}/x.lock'`);
         expect((directory.restate(pathless) as Error).message).toBe(`ENOENT '${trackerDir}/x.lock'`);
+        // A getter-only message is left as reported, even when it names the
+        // descriptor path, and the error keeps its identity.
+        const aborted = new DOMException(`aborted at '${directory.root}/x.lock'`, "AbortError");
+        expect(directory.restate(aborted)).toBe(aborted);
+        expect(aborted).toMatchObject({ name: "AbortError", code: 20, message: `aborted at '${directory.root}/x.lock'` });
       } finally {
         await directory.close();
       }
@@ -1476,6 +1482,56 @@ describe("recovery directory inspection and raw gate entry names", () => {
       await fs.writeFile(Buffer.concat([Buffer.from(`${gate}/`), Buffer.from([0x63, 0x61, 0x66, 0xe9])]), "x");
       await expect(lockInternals.removeStaleCleanupGateDirectory(gate)).resolves.toBe(true);
       await expect(fs.readdir(tempDir)).resolves.toEqual([]);
+    });
+  });
+});
+
+describe("symlinked lock entries are never followed", () => {
+  it("reads entries with O_NOFOLLOW where the runtime defines it", () => {
+    expect(lockEntryReadFlags({ O_RDONLY: 0, O_NOFOLLOW: 4 })).toBe(4);
+    expect(lockEntryReadFlags({ O_RDONLY: 0 })).toBe(0);
+  });
+
+  it.skipIf(!symlinkSupported)("keeps a symlinked entry as unreadable in the sweep, the health scan and a lock read", async () => {
+    await withTempDir("pm-lock-nofollow-", async (tempDir) => {
+      const { pmRoot, outside } = await makeTracker(tempDir);
+      const locksDir = path.join(pmRoot, "locks");
+      await fs.mkdir(locksDir);
+      // The target lies outside the tracker; following the link would read it.
+      const target = path.join(outside, "target.lock");
+      await fs.writeFile(target, "not a lock record\n", "utf8");
+      const alias = path.join(locksDir, "alias.lock");
+      await fs.symlink(target, alias);
+
+      const result = await runLockGc(pmRoot, { dryRun: false });
+      expect(result.warnings).toContain("lock_unreadable:alias.lock");
+      expect(result.warnings.filter((warning) => warning.includes("unparseable"))).toEqual([]);
+      expect((await fs.lstat(alias)).isSymbolicLink()).toBe(true);
+      expect(await fs.readFile(target, "utf8")).toBe("not a lock record\n");
+
+      expect(await scanLockHealth(pmRoot)).toMatchObject({ scanned: 1, unreadable_lock_count: 1, unparseable_lock_count: 0 });
+      expect(await lockInternals.readLockInfo(alias, false)).toEqual({ info: null, warnings: ["lock_info_read_failed"] });
+    });
+  });
+
+  it.skipIf(!descriptorFlagsAvailable)("propagates a read hook's AbortError unchanged through the bound sweep", async () => {
+    await withTempDir("pm-lock-nofollow-", async (tempDir) => {
+      const { pmRoot } = await makeTracker(tempDir);
+      await fs.mkdir(path.join(pmRoot, "locks"));
+      await fs.writeFile(path.join(pmRoot, "locks", "x.lock"), "{}\n", "utf8");
+      const controller = new AbortController();
+      controller.abort();
+      const error = await runLockGc(pmRoot, {
+        dryRun: false,
+        hooks: {
+          onRead: async () => {
+            controller.signal.throwIfAborted();
+            return [];
+          },
+        },
+      }).catch((caught: unknown) => caught);
+      expect(error).toBe(controller.signal.reason);
+      expect(error).toMatchObject({ name: "AbortError", code: 20 });
     });
   });
 });

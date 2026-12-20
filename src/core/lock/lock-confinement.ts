@@ -316,11 +316,21 @@ function buildConfinedLockDirectory(params: {
     describe,
     restate: (error) => {
       if (descriptorPath === null || !(error instanceof Error) || error instanceof PmCliError) return error;
-      const native = error as Error & { path?: unknown; dest?: unknown };
-      native.message = describe(native.message);
-      if (typeof native.path === "string") native.path = describe(native.path);
-      if (typeof native.dest === "string") native.dest = describe(native.dest);
-      return native;
+      // Only a property that names the descriptor path is rewritten, so any
+      // other error (a hook's AbortError, say) keeps its identity, and a
+      // read-only property keeps its native value.
+      const native = error as unknown as Record<"message" | "path" | "dest", unknown>;
+      for (const key of ["message", "path", "dest"] as const) {
+        const value = native[key];
+        const restated = typeof value === "string" ? describe(value) : value;
+        if (restated === value) continue;
+        try {
+          native[key] = restated;
+        } catch {
+          // A getter-only property (DOMException#message) stays as reported.
+        }
+      }
+      return error;
     },
     close: async () => {
       const held = handle;
@@ -337,6 +347,24 @@ function hasErrorCode(error: unknown, codes: readonly string[]): boolean {
     "code" in error &&
     codes.includes(String((error as { code?: unknown }).code))
   );
+}
+
+/**
+ * Open flags for reading a lock entry without following a final symlink. A
+ * symlinked entry fails (ELOOP, or EMLINK on some BSDs) instead of reading
+ * whatever its target names, which may lie outside the verified directory;
+ * pm never creates one. A runtime without O_NOFOLLOW (Windows) reads as before.
+ */
+export function lockEntryReadFlags(constants: { readonly O_RDONLY: number; readonly O_NOFOLLOW?: number }): number {
+  return constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+}
+
+/**
+ * Read options for a lock entry; see {@link lockEntryReadFlags}. Built per
+ * read, so importing this module never reads `node:fs` constants.
+ */
+export function lockEntryReadOptions(): { encoding: "utf8"; flag: number } {
+  return { encoding: "utf8", flag: lockEntryReadFlags(fsConstants) };
 }
 
 /**

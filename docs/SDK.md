@@ -428,8 +428,14 @@ tracker root, that root may itself be a symlink, as everywhere else.
 | `pm gc --scope locks` reads and removals | Through the descriptor. The path is re-checked before each removal. | By path, after a walk before each read, each gate step, the recovery audit and each removal. |
 | `pm health` locks scan (read-only) | Reads through the descriptor. | Reads by path, after a walk before each read. |
 
-The one-link rule means a hard link placed at the tracker path, while the
-create landed elsewhere, cannot pass as the confined entry. While waiting on a
+Every lock entry read (acquisition, release, the commit fence, the sweep and
+the health scan) refuses a final symlink (`O_NOFOLLOW`; Windows defines no such
+flag), so a symlinked entry, which pm never creates, is never followed to its
+target. It reads as unreadable: `pm gc --scope locks` retains it with a
+`lock_unreadable:<file>` warning, `pm health` counts it in
+`unreadable_lock_count`, and release treats it as not owned. The one-link rule
+means a hard link placed at the tracker path, while the create landed
+elsewhere, cannot pass as the confined entry. While waiting on a
 peer's lock, only a missing entry (ENOENT) counts as absent. On Windows, EPERM,
 EACCES and EBUSY can mean a released lock is still delete-pending, so these
 codes do not end the acquisition at this check; the lock read that follows
