@@ -184,7 +184,7 @@ function inspectDeepScan(statusPayload) {
   const deepScan = statuses.find((entry) => entry?.context === "DeepScan");
   if (deepScan === undefined) {
     // `missing` only marks that no DeepScan context was posted under its
-    // exact name; a waiver still needs proveDeepScanAbsent for every commit.
+    // exact name; a waiver still needs deepScanAbsenceGap for every commit.
     return {
       ok: false,
       missing: true,
@@ -312,8 +312,13 @@ function outageWaiverReader(sha) {
       { stdio: ["ignore", "pipe", "pipe"] },
     );
     // A capture error (such as ENOBUFS) can arrive with status 0 and a
-    // truncated prefix: refuse it rather than parse part of the registry.
-    const registry = blob.error
+    // truncated prefix, and a read can stop partway after writing bytes:
+    // refuse both rather than parse, or ignore, part of the registry.
+    const interrupted =
+      Boolean(blob.error) ||
+      blob.status === null ||
+      (blob.status !== 0 && blob.stdout.length > 0);
+    const registry = interrupted
       ? new RegistryParseRefusal(
           "invalid_registry",
           `${OUTAGE_WAIVERS_PATH} could not be read completely.`,
@@ -330,34 +335,77 @@ function outageWaiverReader(sha) {
 }
 
 /**
- * Prove from a fresh, strict read that DeepScan posted nothing for one commit
- * (pm-sx9bnp). The read must finish without a capture error, its JSON must be
- * unambiguous (no repeated member name, no non-canonical number) and the list
- * must prove absence. Every commit a waiver decision rests on is proved this
- * way when the waiver is considered, so an earlier read, an evidence
- * fallback or a lossy parse never stands in for the proof.
+ * Commits whose status list, read at any point in this run, did not prove
+ * DeepScan absent (pm-sx9bnp). Commit statuses are append-only, so a later
+ * clean read never outweighs an earlier observation of a DeepScan context.
  */
-function proveDeepScanAbsent(repository, sha) {
+const DEEPSCAN_ABSENCE_DISPROVED = new Set();
+const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true });
+
+/** Name a status entry's DeepScan context, state and bounded description. */
+function describeDeepScanEntry(entry) {
+  const state = typeof entry.state === "string" ? entry.state : "unknown";
+  const description =
+    typeof entry.description === "string" && entry.description !== ""
+      ? `: ${entry.description.slice(0, 120)}`
+      : "";
+  return `names ${JSON.stringify(entry.context)} (${state}${description})`;
+}
+
+/**
+ * Prove from a fresh, strict read that DeepScan posted nothing for one commit
+ * (pm-sx9bnp), and that no earlier read in this run saw otherwise. The read
+ * must finish without a capture error; its bytes must be strict UTF-8 and
+ * unambiguous JSON (no repeated member name, no non-canonical number); the
+ * list must be complete; and no context may name DeepScan in any letter
+ * case. Return null when proven, or the cause that names what was seen.
+ */
+function deepScanAbsenceGap(repository, sha) {
   const result = spawnSync(
     GH,
     ["api", `repos/${repository}/commits/${sha}/status`],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    { stdio: ["ignore", "pipe", "pipe"] },
   );
   if (result.error || result.status !== 0) {
-    return false;
+    return "could not be read";
+  }
+  let text;
+  try {
+    text =
+      typeof result.stdout === "string"
+        ? result.stdout
+        : STRICT_UTF8.decode(result.stdout);
+  } catch {
+    return "is not strict UTF-8";
   }
   let payload;
   try {
-    payload = JSON.parse(result.stdout);
+    payload = JSON.parse(text);
   } catch {
-    return false;
+    return "is not valid JSON";
   }
-  return (
-    typeof payload === "object" &&
-    payload !== null &&
-    findJsonAmbiguity(result.stdout) === null &&
-    deepScanProvenAbsent(payload)
-  );
+  if (typeof payload !== "object" || payload === null) {
+    return "is not a status object";
+  }
+  if (findJsonAmbiguity(text) !== null) {
+    return "is ambiguous JSON";
+  }
+  const posted = Array.isArray(payload.statuses)
+    ? payload.statuses.find(
+        (entry) =>
+          typeof entry?.context === "string" &&
+          entry.context.toLowerCase().includes("deepscan"),
+      )
+    : undefined;
+  if (posted !== undefined) {
+    return describeDeepScanEntry(posted);
+  }
+  if (!deepScanProvenAbsent(payload)) {
+    return "is incomplete";
+  }
+  return DEEPSCAN_ABSENCE_DISPROVED.has(sha)
+    ? "did not prove DeepScan absent when read earlier in this run"
+    : null;
 }
 
 /**
@@ -391,17 +439,17 @@ function waiveMissingDeepScan(evidence, decision, outageReader) {
   ) {
     return evidence;
   }
-  const unproven = [...decision.chain, evidence.analyzedSha].find(
-    (commit) => !proveDeepScanAbsent(decision.repository, commit),
-  );
-  if (unproven !== undefined) {
-    return {
-      ...evidence,
-      deepScan: {
-        ok: false,
-        reason: `${evidence.deepScan.reason}; no DeepScan outage waiver can apply because the status list of ${unproven.slice(0, 12)} does not prove DeepScan absent`,
-      },
-    };
+  for (const commit of [...decision.chain, evidence.analyzedSha]) {
+    const gap = deepScanAbsenceGap(decision.repository, commit);
+    if (gap !== null) {
+      return {
+        ...evidence,
+        deepScan: {
+          ok: false,
+          reason: `${evidence.deepScan.reason}; no DeepScan outage waiver can apply because the status list of ${commit.slice(0, 12)} ${gap}`,
+        },
+      };
+    }
   }
   return {
     ...evidence,
@@ -443,6 +491,9 @@ function readAnalyzerEvidence(repository, sha) {
   );
   if (!checksPayload.ok) {
     return checksPayload;
+  }
+  if (!deepScanProvenAbsent(statusPayload.value)) {
+    DEEPSCAN_ABSENCE_DISPROVED.add(sha);
   }
   return {
     ok: true,

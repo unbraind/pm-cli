@@ -805,11 +805,15 @@ A waiver applies only when all of these hold:
 - DeepScan provably posted no status for every commit the decision rests on:
   the candidate, a release transform's parent, and the analyzed reviewed
   head. Each is proved from a fresh read when the waiver is considered. The
-  read must succeed without a capture error. Its JSON must not repeat a
-  member name or write a number non-canonically. The status list must be
-  one GitHub reports as complete (`total_count` equals its length, so no
-  later page exists), and no context may name DeepScan in any letter case.
-  If any commit fails, the refusal names it and the registry is not read. A
+  read must succeed without a capture error. Its bytes must be strict UTF-8,
+  and its JSON must not repeat a member name or write a number
+  non-canonically. The status list must be one GitHub reports as complete
+  (`total_count` equals its length, so no later page exists), and no context
+  may name DeepScan in any letter case. Commit statuses are append-only, so
+  any earlier read in the same run that did not prove absence also
+  disqualifies the commit. If any commit fails, the refusal names it and what
+  was seen (for example `names "DeepScan" (failure: 5 new issues)` or
+  `is incomplete`), and the registry is not read. A
   posted DeepScan status (pending, failing, or not proving 0 new issues)
   refuses as before. These conditions only stop a waiver from applying:
   inherited evidence on which both analyzers passed is accepted as before,
@@ -822,11 +826,17 @@ A waiver applies only when all of these hold:
   not passed. A waiver reaches at most 7 days back from `declared_at` and at
   most 7 days forward. Renewing it is another reviewed change.
 
+The gate trusts GitHub's API to describe the commit it was asked about in
+well-formed JSON, as its complete-evidence path always has (it does not
+re-check a check run's `head_sha`, for example). Only the absence proof, the
+waiver's sole evidence that DeepScan posted nothing, is read with the stricter
+rules above.
+
 Everything else is unchanged. When both analyzers are missing, the gate still
 refuses on provenance, branch protection must still require DeepScan, and a
 pull request merged during the outage still needs disclosed admin evidence for
-the missing required check. A registry read that fails partway (a capture error), a registry that is not
-strict UTF-8 or not JSON,
+the missing required check. A registry read that stops partway (a capture error, a signal, or a failure
+after writing bytes), a registry that is not strict UTF-8 or not JSON,
 a repeated member name in any object (JSON parsing would otherwise keep the
 last duplicate silently), a non-canonical number such as
 `1.00000000000000001`, or a malformed, expired or future-declared waiver never
