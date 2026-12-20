@@ -374,6 +374,9 @@ export async function scanLockHealth(
       const { detail, entry } = await classifyObservedLock(file, raw, nowMs);
       addHealthObservation(scan, detail, entry);
     }
+    // A bound read never needs a walk, so confirm once that the report still
+    // describes the tracker's directory before returning it.
+    await directory.assertStillConfined();
   });
   return scan;
 }
@@ -433,9 +436,13 @@ export async function runLockGc(
   // Never sweep through a symlinked locks directory: removals would land
   // outside the tracker (pm-gh1647). The verified directory is bound for the
   // whole sweep (pm-jd2zim).
-  await withBoundLocksDirectory(pmRoot, "gc", (directory) =>
-    sweepLockDirectory(result, options, directory, nowMs),
-  );
+  await withBoundLocksDirectory(pmRoot, "gc", async (directory) => {
+    await sweepLockDirectory(result, options, directory, nowMs);
+    // A preview, like the health scan, is confirmed to describe the tracker's
+    // directory before it is returned. A live sweep checks right before each
+    // removal and keeps its receipts.
+    if (options.dryRun) await directory.assertStillConfined();
+  });
   return result;
 }
 

@@ -1182,6 +1182,48 @@ describe("lock confinement after publication and at its edges", () => {
     });
   });
 
+  it.skipIf(process.platform !== "linux")("the health scan and a gc preview refuse to report on a bound directory replaced during the scan", async () => {
+    await withTempDir("pm-lock-report-", async (tempDir) => {
+      const { pmRoot } = await makeTracker(tempDir);
+      const locksDir = path.join(pmRoot, "locks");
+      const stale = JSON.stringify({ id: "a", owner: "x", created_at: "2000-01-01T00:00:00.000Z", ttl_seconds: 1 });
+      const replaceDuringScan = async (content = stale) => {
+        await fs.mkdir(locksDir);
+        await fs.writeFile(path.join(locksDir, "a.lock"), content);
+        // Once the scan has listed the directory, a real directory takes its place.
+        return async () => {
+          await fs.rename(locksDir, `${locksDir}.orig-${Date.now()}`);
+          await fs.mkdir(locksDir);
+          return [] as string[];
+        };
+      };
+
+      const health = await replaceDuringScan();
+      const realReadFile = fs.readFile.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+      const readSpy = vi.spyOn(fs, "readFile").mockImplementation((async (...args: unknown[]) => {
+        const content = await realReadFile(...args);
+        if (String(args[0]).startsWith("/proc/self/fd/") && String(args[0]).endsWith("a.lock")) await health();
+        return content;
+      }) as never);
+      const scanError = await captureRefusal(() => scanLockHealth(pmRoot));
+      expect(scanError.context).toMatchObject({ reason: "lock_directory_replaced" });
+      readSpy.mockRestore();
+
+      await fs.rm(locksDir, { recursive: true });
+      const onRead = await replaceDuringScan();
+      const previewError = await captureRefusal(() => runLockGc(pmRoot, { dryRun: true, hooks: { onRead } }));
+      expect(previewError.context).toMatchObject({ reason: "lock_directory_replaced" });
+
+      // A live sweep checks right before each removal instead: with only an active lock, it removes
+      // nothing and returns its result.
+      await fs.rm(locksDir, { recursive: true });
+      const active = JSON.stringify({ id: "a", owner: "x", pid: process.pid, created_at: new Date().toISOString(), ttl_seconds: 3600 });
+      const onLiveRead = await replaceDuringScan(active);
+      const live = await runLockGc(pmRoot, { dryRun: false, hooks: { onRead: onLiveRead } });
+      expect(live).toMatchObject({ removed: [], retained: ["locks/a.lock"] });
+    });
+  });
+
   it.skipIf(!symlinkSupported || process.platform !== "linux")("walks again before listing an unbound locks directory", async () => {
     await withTempDir("pm-lock-publish-", async (tempDir) => {
       const { pmRoot, outside } = await makeTracker(tempDir);

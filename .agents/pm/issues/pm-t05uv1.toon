@@ -1,0 +1,22 @@
+id: pm-t05uv1
+title: "pm gc: a refusal in the locks scope discards the outcome of scopes that already ran"
+description: "When the locks scope of pm gc refuses (symlinked or replaced locks directory), the whole command fails and the removals, index hook and rebuild-search guidance of the scopes that already ran are lost."
+type: Issue
+status: open
+priority: 3
+tags[4]: gc,governance,locks,ux
+created_at: "2026-12-20T05:30:40.112Z"
+updated_at: "2026-12-20T05:30:40.112Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: Default scopes with search artifacts and a symlinked locks directory report the search removals and rebuild guidance alongside the lock refusal; The command still exits nonzero and names the refused scope and its refusal code
+parent: pm-doxj
+risk: low
+confidence: high
+severity: low
+expected_result: "A refusal in one gc scope ends that scope only: completed scopes are still reported with their hook and guidance, and the refused scope is reported with its code and a nonzero exit."
+component: sdk/governance/gc
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1647,related,"2026-12-20T05:30:40.112Z","harness:claude-code","cli:create:dep",detected
+  pm-jd2zim,discovered_from,"2026-12-20T05:30:40.112Z","harness:claude-code","cli:create:dep",detected
+body: "## Observed\n\n`pm gc` runs its path-based scopes (search artifacts and the other `GC_TARGETS`) first and the locks scope after them. If the locks scope refuses, the whole command fails, and the outcome of the scopes that already ran is lost: their removals are not reported, the command-level index hook does not run, and the guidance to rebuild search after its artifacts are removed is not printed. Rerunning after the lock directory is restored does not bring that guidance back, because the search files are already gone.\n\nThe locks scope refuses with `lock_path_unsafe` when the tracker's locks directory is a symlink (pm-gh1647, on main) and, since PR #1873, also when the directory is replaced during the sweep. Both are rare, but the loss of the earlier scopes' outcome is the same in each case.\n\nFound by CodeRabbit on PR #1873; out of that PR's scope because main already behaves this way for the start-of-sweep refusal.\n\n## Expected\n\nA refusal in one scope ends that scope only. The command still reports what the scopes that already ran removed or retained, runs the index hook for them, prints their guidance, and reports the refused scope with its refusal code (and a nonzero exit, so automation still sees the failure).\n\n## Possible approach\n\nCollect each scope's result or refusal into the `GcResult` (a per-scope `refused` entry with the refusal's code and details), run the post-scope hooks and guidance from the collected results, then exit nonzero when any scope refused. Regression: default scopes with search artifacts present and a symlinked locks directory report the search removals and the rebuild guidance alongside the lock refusal."
