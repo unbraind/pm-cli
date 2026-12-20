@@ -1260,6 +1260,13 @@ describe("lock confinement after publication and at its edges", () => {
     expect(formatPmCliErrorForDisplay(fitting.message, fitting.context)).toContain("123456789");
     const oversized = build(`/${"p".repeat(LOCK_RESIDUE_PATH_MAX_BYTES)}`);
     expect(lockResidue(oversized)).toEqual({ dev: "7", ino: "123456789" });
+    // Control characters encode as six JSON bytes each: a path short in raw
+    // bytes but over the cap once encoded is omitted, and the identity survives
+    // the rendered diagnostics.
+    const escaped = build(`/${"\u0001".repeat(300)}`);
+    expect(Buffer.byteLength(`/${"\u0001".repeat(300)}`, "utf8")).toBeLessThan(LOCK_RESIDUE_PATH_MAX_BYTES);
+    expect(lockResidue(escaped)).toEqual({ dev: "7", ino: "123456789" });
+    expect(formatPmCliErrorForJson(escaped.message, escaped.exitCode, escaped.context)).toMatchObject({ details: { lock_residue: { dev: "7", ino: "123456789" } } });
   });
 });
 

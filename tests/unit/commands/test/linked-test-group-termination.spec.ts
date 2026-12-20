@@ -101,6 +101,8 @@ describe.skipIf(process.platform === "win32")("linked-test group termination (GH
     const group = watchProcessGroup(child.pid, {
       leaderAlive: () => child.exitCode === null && child.signalCode === null,
       signalGroup: (_pgid, signal) => {
+        // Once the leader is gone the group is empty, so a probe fails.
+        if (signal === 0 && child.signalCode !== null) throw Object.assign(new Error("no such process"), { code: "ESRCH" });
         signals.push(signal);
       },
     });
@@ -111,7 +113,7 @@ describe.skipIf(process.platform === "win32")("linked-test group termination (GH
     // what keeps a standalone process alive until the force deadline.
     expect(timers.forceKillTimer?.hasRef()).toBe(true);
     child.signalCode = "SIGTERM";
-    group.stop();
+    group.leaderExited();
     const settledEarly = await Promise.race([
       timers.escalation?.then(() => true),
       new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1000).unref()),
@@ -150,6 +152,38 @@ describe.skipIf(process.platform === "win32")("linked-test group termination (GH
     expect(individual).not.toHaveBeenCalled();
   });
 
+  it("ends the wait as soon as a leader whose group refused SIGTERM exits on its handle", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("PM_LINKED_TEST_TIMEOUT_FORCE_KILL_DELAY_MS", "500");
+    const individual = vi.spyOn(process, "kill").mockImplementation(() => true);
+    const child = new FakeLinkedTestChild(2 ** 22 + 2);
+    const group = watchProcessGroup(child.pid, {
+      leaderAlive: () => child.exitCode === null && child.signalCode === null,
+      signalGroup: () => {
+        throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+      },
+    });
+    const timers = newTimers();
+    await testInternals.createLinkedTestTerminationRequester(child as never, timers, group)();
+    let finished = false;
+    void timers.escalation?.then(() => {
+      finished = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    // The group is latched ended, but its leader still runs: the wait goes on.
+    expect(group.ended()).toBe(true);
+    expect(finished).toBe(false);
+
+    // The leader exits on the SIGTERM its handle received, long before the deadline.
+    child.signalCode = "SIGTERM";
+    child.emit("exit", null, "SIGTERM");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(finished).toBe(true);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(child.kill).not.toHaveBeenCalledWith("SIGKILL");
+    expect(individual).not.toHaveBeenCalled();
+  });
+
   it("falls back to the child's own handle when no group is watched", async () => {
     const child = new FakeLinkedTestChild(0);
     const timers = newTimers();
@@ -180,13 +214,25 @@ describe.skipIf(process.platform === "win32")("linked-test group termination (GH
       // signal a whole process group, the test runner's included.
       expect(Number.isInteger(recorded) && recorded > 0).toBe(true);
       memberPid = recorded;
-      expect(isStopped(memberPid)).toBe(true);
+      // SIGKILL is sent before the runner returns; the kernel may still be
+      // tearing the member down, so its stop is awaited within a bound.
+      expect(await waitUntilStopped(memberPid)).toBe(true);
     } finally {
       if (memberPid !== undefined && memberPid > 0 && !isStopped(memberPid)) process.kill(memberPid, "SIGKILL");
       await rm(workdir, { recursive: true, force: true });
     }
   });
 });
+
+/** Poll {@link isStopped} until it holds or `timeoutMs` passes. */
+async function waitUntilStopped(pid: number, timeoutMs = 5_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (!isStopped(pid)) {
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return true;
+}
 
 /** Whether `pid` is gone or a zombie awaiting its reaper (killed, not running). */
 function isStopped(pid: number): boolean {

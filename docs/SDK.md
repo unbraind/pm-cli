@@ -450,8 +450,9 @@ file's device and inode as decimal strings, and are always present.
 directory, wherever that directory is now. The path is omitted when the file
 was created somewhere else (an unbound create that a swap redirected), when the
 verified directory cannot be located (without a descriptor, a moved directory
-cannot be found), or when the path is longer than 1024 bytes, so the rendered
-diagnostics always fit their budget. pm never reads an entry outside the
+cannot be found), or when the path's JSON encoding is longer than 1024 bytes
+(a control character encodes as six), so the rendered diagnostics always fit
+their budget. pm never reads an entry outside the
 verified directory to find the file, and never names a peer's lock. The
 `details` channel is rendered in `--json`, text and MCP error output, and it is
 never sent to telemetry or crash reporting. On Linux the bound create lands in

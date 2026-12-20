@@ -73,12 +73,19 @@ export interface LockCreationResidue {
 }
 
 /**
- * Longest residue path, in UTF-8 bytes, reported in a refusal's details.
- * Rendered diagnostics are dropped whole when they exceed the output budget,
- * so a longer path is omitted and the device and inode, which identify the
- * file on their own, are always reported.
+ * Longest residue path reported in a refusal's details, measured as the UTF-8
+ * bytes of its JSON string encoding (a control character encodes as six
+ * bytes). Rendered diagnostics are dropped whole when their compact JSON
+ * exceeds the output budget, so a longer path is omitted and the device and
+ * inode, which identify the file on their own, are always reported.
  */
 export const LOCK_RESIDUE_PATH_MAX_BYTES = 1024;
+
+/** Whether a residue path's JSON encoding fits {@link LOCK_RESIDUE_PATH_MAX_BYTES}. */
+function residuePathFits(residuePath: string): boolean {
+  // JSON.stringify adds the two enclosing quotes, which are not the path's.
+  return Buffer.byteLength(JSON.stringify(residuePath), "utf8") - 2 <= LOCK_RESIDUE_PATH_MAX_BYTES;
+}
 
 /** Build the typed refusal for a lock path that cannot be proven confined. */
 export function buildLockPathUnsafeError(params: {
@@ -112,9 +119,7 @@ export function buildLockPathUnsafeError(params: {
                 // Decimal strings: 64-bit identities exceed JSON number precision.
                 dev: residue.dev.toString(),
                 ino: residue.ino.toString(),
-                ...(residue.path === undefined || Buffer.byteLength(residue.path, "utf8") > LOCK_RESIDUE_PATH_MAX_BYTES
-                  ? {}
-                  : { path: residue.path }),
+                ...(residue.path === undefined || !residuePathFits(residue.path) ? {} : { path: residue.path }),
               },
             },
           }),
