@@ -3005,8 +3005,22 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
   });
 
   it("keeps the plain refusal and no summary when no registry exists", async () => {
-    mockReviewedFallback({ registry: null });
+    const spawnSync = mockReviewedFallback({ registry: null });
     const payload = await runJson([], "hostedAnalysisOutageAbsent");
+    // Absence is confirmed from the repository root, like the blob read.
+    expect(spawnSync).toHaveBeenCalledWith(
+      expect.any(String),
+      [
+        "--no-replace-objects",
+        "ls-tree",
+        "--full-tree",
+        "--name-only",
+        SHA,
+        "--",
+        "config/hosted-analyzer-outage-waivers.json",
+      ],
+      expect.any(Object),
+    );
     expect(payload.reason).toBe("DeepScan status is missing for the exact commit");
     expect(payload).not.toHaveProperty("outage_waivers");
     expect(payload).not.toHaveProperty("missing");

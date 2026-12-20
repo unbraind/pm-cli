@@ -15,6 +15,7 @@
 
 ### Other
 
+- Hosted analysis gate: accept a declared, time-bounded DeepScan outage waiver when DeepScan posts nothing and CodeFactor passed inside the outage window ([pm-sx9bnp](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-sx9bnp.toon))
 - Clean up the residual repository webhook of the retired Scrutinizer analyzer ([pm-legacy-scrutinizer-hook](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-legacy-scrutinizer-hook.toon))
 
 ### Closed

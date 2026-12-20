@@ -316,7 +316,17 @@ function registryPathAbsent(sha, blob) {
   }
   const listing = spawnSync(
     GIT,
-    ["--no-replace-objects", "ls-tree", "--name-only", sha, "--", OUTAGE_WAIVERS_PATH],
+    // --full-tree resolves the path from the repository root, as cat-file
+    // does, whatever directory the gate runs from.
+    [
+      "--no-replace-objects",
+      "ls-tree",
+      "--full-tree",
+      "--name-only",
+      sha,
+      "--",
+      OUTAGE_WAIVERS_PATH,
+    ],
     { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: GIT_ENV },
   );
   return !listing.error && listing.status === 0 && listing.stdout.trim() === "";
