@@ -945,13 +945,40 @@ async function removeStaleCleanupGateDirectory(
   try {
     return await removeTreeSequentially(gatePath, guard, expected);
   } catch (error: unknown) {
-    if (error instanceof GateSubtreeReplaced) return false;
-    throw error;
+    if (!(error instanceof GateSubtreeReplaced)) throw error;
+  }
+  // The removal stopped. If the gate itself is gone (a peer removed it), it
+  // still counts as removed, as main's recursive removal reported.
+  await guard?.();
+  try {
+    await fs.lstat(gatePath);
+    return false;
+  } catch (error: unknown) {
+    return isFileMissingError(error);
   }
 }
 
-/** A directory being removed was replaced; the removal stops and reports failure. */
+/** A directory being removed was replaced; the removal stops. */
 class GateSubtreeReplaced extends Error {}
+
+/** A directory a removal is inside, with the identity first seen there. */
+interface GateAncestor {
+  readonly path: string | Buffer;
+  readonly stats: BigIntStats;
+}
+
+/**
+ * Prove that each directory in `within` is still the directory first seen,
+ * walking before each lookup, then walk once more for the step that follows.
+ * Each ancestor is looked up once per step, so a deep tree costs a quadratic,
+ * not exponential, number of lookups.
+ */
+async function proveWithin(within: readonly GateAncestor[], walk: LockStepGuard): Promise<void> {
+  for (const ancestor of within) {
+    if (!(await isRealSubdirectory(ancestor.path, walk, ancestor.stats))) throw new GateSubtreeReplaced();
+  }
+  await walk?.();
+}
 
 /**
  * Whether `dirPath`, below the verified lock directory, is a real directory
@@ -973,7 +1000,7 @@ async function isRealSubdirectory(dirPath: string | Buffer, guard: LockStepGuard
 
 /**
  * Remove `target` and, for a directory, everything below it, one awaited
- * operation at a time, running `guard` before each. Unlike a recursive
+ * operation at a time, running `walk` before each. Unlike a recursive
  * `fs.rm`, a failure leaves no child operation pending, so none can resolve a
  * descriptor path after the lock directory's binding is released and its
  * descriptor number reused. Every step inside a directory first proves it is
@@ -982,8 +1009,13 @@ async function isRealSubdirectory(dirPath: string | Buffer, guard: LockStepGuard
  * false when a filesystem step fails (an entry already gone counts as
  * removed); a guard refusal propagates.
  */
-async function removeTreeSequentially(target: string | Buffer, guard: LockStepGuard, expected?: BigIntStats): Promise<boolean> {
-  await guard?.();
+async function removeTreeSequentially(
+  target: string | Buffer,
+  walk: LockStepGuard,
+  expected?: BigIntStats,
+  ancestors: readonly GateAncestor[] = [],
+): Promise<boolean> {
+  await proveWithin(ancestors, walk);
   let stats: BigIntStats;
   try {
     stats = await fs.lstat(target, { bigint: true });
@@ -992,7 +1024,7 @@ async function removeTreeSequentially(target: string | Buffer, guard: LockStepGu
   }
   // Given the identity of the directory meant, anything else there is kept.
   if (expected !== undefined && (stats.dev !== expected.dev || stats.ino !== expected.ino)) return false;
-  await guard?.();
+  await proveWithin(ancestors, walk);
   if (!stats.isDirectory()) return attemptRemoval(() => fs.unlink(target));
   // An empty gate is removed without reading it, so one this process may
   // search but not list still goes; only a non-empty one is walked.
@@ -1003,11 +1035,8 @@ async function removeTreeSequentially(target: string | Buffer, guard: LockStepGu
     if (isFileMissingError(error)) return true;
     if (!isErrno(error, "ENOTEMPTY") && !isErrno(error, "EEXIST")) return false;
   }
-  const inside: LockStepGuard = async () => {
-    if (!(await isRealSubdirectory(target, guard, stats))) throw new GateSubtreeReplaced();
-    await guard?.();
-  };
-  await inside();
+  const within = [...ancestors, { path: target, stats }];
+  await proveWithin(within, walk);
   // Names are kept as bytes, so a name that is not valid UTF-8 is removed too.
   let names: Buffer[];
   try {
@@ -1017,9 +1046,9 @@ async function removeTreeSequentially(target: string | Buffer, guard: LockStepGu
   }
   for (const name of names) {
     const child = Buffer.concat([Buffer.from(target), Buffer.from(path.sep), name]);
-    if (!(await removeTreeSequentially(child, inside))) return false;
+    if (!(await removeTreeSequentially(child, walk, undefined, within))) return false;
   }
-  await guard?.();
+  await proveWithin(ancestors, walk);
   return attemptRemoval(() => fs.rmdir(target));
 }
 

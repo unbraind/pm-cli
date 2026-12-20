@@ -81,8 +81,11 @@ A linked test that exceeds its timeout is stopped as a process group. On
 POSIX the runner sends `SIGTERM` to the group, waits up to
 `PM_LINKED_TEST_TIMEOUT_FORCE_KILL_DELAY_MS` (3000 ms by default) for every
 member to exit, and then sends `SIGKILL` to whatever remains, including a
-member that ignored `SIGTERM` after its leader exited. The result is reported
-only after that ([GH-1837](https://github.com/unbraind/pm-cli/issues/1837)).
+member that ignored `SIGTERM` after its leader exited. If the host refuses
+the group `SIGKILL` while the leader lives, the runner stops the leader's
+verified descendants one by one and then the leader; that process lookup is
+bounded at 2000 ms and runs to its end even if the leader exits meanwhile, so
+no descendant is left running. The result is reported only after that ([GH-1837](https://github.com/unbraind/pm-cli/issues/1837)).
 While the leader is unreaped the group's id cannot be reassigned. After the
 leader exits, the runner probes the group every 25 ms and never signals it
 again once the kernel has reported it empty (`ESRCH`). A refused signal or

@@ -1701,22 +1701,29 @@ describe("core/lock/lock additional branch coverage", () => {
       if (release === null) {
         throw new Error("expected stale cleanup gate release");
       }
-      const realRm = fs.rm;
-      const rmSpy = vi
-        .spyOn(fs, "rm")
-        .mockImplementation(async (targetPath, options) => {
-          if (targetsLockPath(targetPath, gatePath)) {
+      // Gate cleanup removes the owner file, then the gate directory: refuse the first step.
+      const ownerPath = path.join(gatePath, "owner.json");
+      const realUnlink = fs.unlink.bind(fs);
+      const unlinkSpy = vi
+        .spyOn(fs, "unlink")
+        .mockImplementation(async (targetPath) => {
+          if (targetsLockPath(targetPath, ownerPath)) {
             throw Object.assign(new Error("release denied"), {
               code: "EACCES",
             });
           }
-          await realRm(targetPath, options);
+          await realUnlink(targetPath);
         });
 
       try {
         await expect(release()).resolves.toBeUndefined();
+        expect(
+          unlinkSpy.mock.calls.some(([targetPath]) => targetsLockPath(targetPath, ownerPath)),
+        ).toBe(true);
+        // The refused removal leaves the gate in place for expiry.
+        await expect(fs.readdir(gatePath)).resolves.toEqual(["owner.json"]);
       } finally {
-        rmSpy.mockRestore();
+        unlinkSpy.mockRestore();
         await fs.rm(gatePath, { recursive: true, force: true });
       }
     });

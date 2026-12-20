@@ -1692,9 +1692,28 @@ describe("nothing below the verified lock directory is followed through a symlin
         return names;
       }) as never);
 
-      // The gate can no longer be shown to be the directory first seen, so removal stops.
-      expect(await lockInternals.removeStaleCleanupGateDirectory(gate)).toBe(false);
+      // Removal stops at the missing directory, and a gate that is gone counts as removed.
+      expect(await lockInternals.removeStaleCleanupGateDirectory(gate)).toBe(true);
       await expect(fs.lstat(gate)).rejects.toMatchObject({ code: "ENOENT" });
+    });
+  });
+
+  it("looks each enclosing directory up once per step when removing a deep gate tree", async () => {
+    await withTempDir("pm-gate-remove-", async (tempDir) => {
+      const gate = path.join(tempDir, "a.lock.stale-cleanup");
+      const depth = 12;
+      const deepest = path.join(gate, ...Array.from({ length: depth }, (_, index) => `d${index}`));
+      await fs.mkdir(deepest, { recursive: true });
+      await fs.writeFile(path.join(deepest, "leaf"), "x");
+      let walks = 0;
+      const walk = async () => {
+        walks += 1;
+      };
+
+      expect(await lockInternals.removeStaleCleanupGateDirectory(gate, walk)).toBe(true);
+      await expect(fs.lstat(gate)).rejects.toMatchObject({ code: "ENOENT" });
+      // A handful of steps per level, each re-proving the levels above it once.
+      expect(walks).toBeLessThanOrEqual(4 * (depth + 2) ** 2);
     });
   });
 
