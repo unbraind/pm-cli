@@ -22,6 +22,7 @@ import { renderPmCommand } from "../../../../src/core/shared/command-line.js";
 import type { PmCliError } from "../../../../src/core/shared/errors.js";
 import { getLockPath } from "../../../../src/core/store/paths.js";
 import type { ItemMetadata } from "../../../../src/types/index.js";
+import { targetsLockPath, unboundLockDirectory } from "../../../helpers/lockPaths.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 const FIXED_TS = "2026-02-21T00:00:00.000Z";
@@ -664,7 +665,7 @@ describe("core/lock/lock additional branch coverage", () => {
       const unlinkSpy = vi
         .spyOn(fs, "unlink")
         .mockImplementation(async (targetPath) => {
-          if (String(targetPath) === lockPath && firstLockUnlink) {
+          if (targetsLockPath(targetPath, lockPath) && firstLockUnlink) {
             firstLockUnlink = false;
             signalOriginalUnlink();
             await originalUnlinkMayContinue;
@@ -864,7 +865,7 @@ describe("core/lock/lock additional branch coverage", () => {
       const readSpy = vi
         .spyOn(fs, "readFile")
         .mockImplementation(async (targetPath, options) => {
-          if (String(targetPath) === lockPath) {
+          if (targetsLockPath(targetPath, lockPath)) {
             throw Object.assign(new Error("permission denied"), {
               code: "EACCES",
             });
@@ -1133,9 +1134,18 @@ describe("core/lock/lock additional branch coverage", () => {
 
   it("falls back to stringified error text when acquire lock failure lacks a message", async () => {
     await withTempPmPath(async ({ pmPath }) => {
+      // Only the exclusive create fails; the lock directory still binds.
+      const realOpen = fs.open.bind(fs);
+      let failed = false;
       const openSpy = vi
         .spyOn(fs, "open")
-        .mockRejectedValueOnce(new Error("   "));
+        .mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+          if (args[1] === "wx" && !failed) {
+            failed = true;
+            throw new Error("   ");
+          }
+          return realOpen(...args);
+        });
       try {
         await expect(
           acquireLock(pmPath, "pm-lock-empty-error", 60, "owner-a", false),
@@ -1161,12 +1171,15 @@ describe("core/lock/lock additional branch coverage", () => {
         "utf8",
       );
 
+      const realUnlink = fs.unlink.bind(fs);
       const unlinkSpy = vi
         .spyOn(fs, "unlink")
         .mockImplementation(async (targetPath) => {
-          if (String(targetPath) === lockPath) {
+          if (targetsLockPath(targetPath, lockPath)) {
             throw Object.assign(new Error("unlink denied"), { code: "EPERM" });
           }
+          // The cleanup gate is still removed, so the stale unlink is reached.
+          await realUnlink(targetPath);
         });
 
       try {
@@ -1207,6 +1220,7 @@ describe("core/lock/lock additional branch coverage", () => {
       try {
         await expect(
           lockInternals.removeConfirmedStaleLock({
+            directory: await unboundLockDirectory(lockPath, id),
             lockPath,
             id,
             ttlSeconds: 60,
@@ -1687,22 +1701,29 @@ describe("core/lock/lock additional branch coverage", () => {
       if (release === null) {
         throw new Error("expected stale cleanup gate release");
       }
-      const realRm = fs.rm;
-      const rmSpy = vi
-        .spyOn(fs, "rm")
-        .mockImplementation(async (targetPath, options) => {
-          if (String(targetPath) === gatePath) {
+      // Gate cleanup removes the owner file, then the gate directory: refuse the first step.
+      const ownerPath = path.join(gatePath, "owner.json");
+      const realUnlink = fs.unlink.bind(fs);
+      const unlinkSpy = vi
+        .spyOn(fs, "unlink")
+        .mockImplementation(async (targetPath) => {
+          if (targetsLockPath(targetPath, ownerPath)) {
             throw Object.assign(new Error("release denied"), {
               code: "EACCES",
             });
           }
-          await realRm(targetPath, options);
+          await realUnlink(targetPath);
         });
 
       try {
         await expect(release()).resolves.toBeUndefined();
+        expect(
+          unlinkSpy.mock.calls.some(([targetPath]) => targetsLockPath(targetPath, ownerPath)),
+        ).toBe(true);
+        // The refused removal leaves the gate in place for expiry.
+        await expect(fs.readdir(gatePath)).resolves.toEqual(["owner.json"]);
       } finally {
-        rmSpy.mockRestore();
+        unlinkSpy.mockRestore();
         await fs.rm(gatePath, { recursive: true, force: true });
       }
     });
@@ -1747,7 +1768,7 @@ describe("core/lock/lock additional branch coverage", () => {
       const mkdirSpy = vi
         .spyOn(fs, "mkdir")
         .mockImplementation(async (targetPath, options) => {
-          if (String(targetPath) === gatePath) {
+          if (targetsLockPath(targetPath, gatePath)) {
             gateMkdirAttempts += 1;
             if (gateMkdirAttempts === 1) {
               throw Object.assign(new Error("cleanup raced"), {
@@ -1757,11 +1778,17 @@ describe("core/lock/lock additional branch coverage", () => {
           }
           await realMkdir(targetPath, options);
         });
-      const statSpy = vi
-        .spyOn(fs, "stat")
-        .mockRejectedValueOnce(
-          Object.assign(new Error("cleanup gone"), { code: "ENOENT" }),
-        );
+      // The expired-gate check inspects the gate with lstat; only its first
+      // inspection fails, so the new gate's identity capture still runs.
+      const realLstat = fs.lstat.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+      let gateInspected = false;
+      const statSpy = vi.spyOn(fs, "lstat").mockImplementation((async (...args: unknown[]) => {
+        if (!gateInspected && targetsLockPath(args[0] as string, gatePath)) {
+          gateInspected = true;
+          throw Object.assign(new Error("cleanup gone"), { code: "ENOENT" });
+        }
+        return realLstat(...args);
+      }) as never);
 
       try {
         const release = await lockInternals.acquireStaleCleanupGate(
@@ -1789,16 +1816,18 @@ describe("core/lock/lock additional branch coverage", () => {
       const mkdirSpy = vi
         .spyOn(fs, "mkdir")
         .mockImplementation(async (targetPath, options) => {
-          if (String(targetPath) === gatePath) {
+          if (targetsLockPath(targetPath, gatePath)) {
             throw Object.assign(new Error("cleanup busy"), { code: "EEXIST" });
           }
           await realMkdir(targetPath, options);
         });
-      const statSpy = vi
-        .spyOn(fs, "stat")
-        .mockRejectedValueOnce(
-          Object.assign(new Error("stat denied"), { code: "EACCES" }),
-        );
+      const realLstat = fs.lstat.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+      const statSpy = vi.spyOn(fs, "lstat").mockImplementation((async (...args: unknown[]) => {
+        if (targetsLockPath(args[0] as string, gatePath)) {
+          throw Object.assign(new Error("stat denied"), { code: "EACCES" });
+        }
+        return realLstat(...args);
+      }) as never);
 
       try {
         await expect(
@@ -1819,14 +1848,14 @@ describe("core/lock/lock additional branch coverage", () => {
       await fs.mkdir(gatePath);
       const orphanedAt = new Date(Date.now() - 20_000);
       await fs.utimes(gatePath, orphanedAt, orphanedAt);
-      const realRm = fs.rm;
+      const realRmdir = fs.rmdir;
       const rmSpy = vi
-        .spyOn(fs, "rm")
+        .spyOn(fs, "rmdir")
         .mockImplementation(async (targetPath, options) => {
-          if (String(targetPath) === gatePath) {
+          if (targetsLockPath(targetPath, gatePath)) {
             throw Object.assign(new Error("remove denied"), { code: "EPERM" });
           }
-          await realRm(targetPath, options);
+          await realRmdir(targetPath, options);
         });
 
       try {
@@ -1853,7 +1882,7 @@ describe("core/lock/lock additional branch coverage", () => {
       const mkdirSpy = vi
         .spyOn(fs, "mkdir")
         .mockImplementation(async (targetPath, options) => {
-          if (String(targetPath) === gatePath) {
+          if (targetsLockPath(targetPath, gatePath)) {
             gateMkdirAttempts += 1;
             throw Object.assign(new Error("cleanup busy"), { code: "EEXIST" });
           }
@@ -1892,7 +1921,7 @@ describe("core/lock/lock additional branch coverage", () => {
       const mkdirSpy = vi
         .spyOn(fs, "mkdir")
         .mockImplementation(async (targetPath, options) => {
-          if (String(targetPath) === `${lockPath}.stale-cleanup`) {
+          if (targetsLockPath(targetPath, `${lockPath}.stale-cleanup`)) {
             throw Object.assign(new Error("permission denied"), {
               code: "EACCES",
             });
@@ -1903,6 +1932,7 @@ describe("core/lock/lock additional branch coverage", () => {
       try {
         await expect(
           lockInternals.removeConfirmedStaleLock({
+            directory: await unboundLockDirectory(lockPath, id),
             lockPath,
             id,
             ttlSeconds: 60,
@@ -1941,6 +1971,7 @@ describe("core/lock/lock additional branch coverage", () => {
 
       await expect(
         lockInternals.removeConfirmedStaleLock({
+          directory: await unboundLockDirectory(lockPath, id),
           lockPath,
           id,
           ttlSeconds: 60,
@@ -1977,6 +2008,7 @@ describe("core/lock/lock additional branch coverage", () => {
       );
 
       const result = await lockInternals.removeConfirmedStaleLock({
+        directory: await unboundLockDirectory(lockPath, id),
         lockPath,
         id,
         ttlSeconds: 60,
@@ -2027,6 +2059,7 @@ describe("core/lock/lock additional branch coverage", () => {
 
       await expect(
         lockInternals.removeConfirmedStaleLock({
+          directory: await unboundLockDirectory(lockPath, id),
           lockPath,
           id,
           ttlSeconds: 60,
@@ -2068,7 +2101,7 @@ describe("core/lock/lock additional branch coverage", () => {
         const unlinkSpy = vi
           .spyOn(fs, "unlink")
           .mockImplementation(async (targetPath) => {
-            if (String(targetPath) === lockPath) {
+            if (targetsLockPath(targetPath, lockPath)) {
               unlinkSpy.mockRestore();
               resolve();
               await allowFirstUnlink;

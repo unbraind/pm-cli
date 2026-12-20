@@ -3937,7 +3937,8 @@ describe("runHealth", () => {
         pm_root: context.pmPath,
       });
       const lockDetails = locksCheck?.details as { error?: string } | undefined;
-      expect(lockDetails?.error).toContain("not a directory");
+      // The scan verifies the directory before reading it (pm-jd2zim).
+      expect(lockDetails?.error).toContain("lock_directory_not_directory");
     });
   });
 

@@ -403,19 +403,85 @@ entry is a peer's lock, not a refusal. The refusal carries `context.reason`
 `lock_entry_symlink` or `lock_path_outside_tracker`), the tracker-relative
 `context.lock_component`, and `context.required` recovery text for that reason.
 For these four reasons nothing is created outside the tracker and no cleanup
-gate remains. After creating the lock file, the provider checks that the new
-file is the confined entry in the directory it inspected. A directory swapped
-during acquisition refuses with the same `lock_path_unsafe` code and the
-fifth reason, `lock_directory_replaced`, with `context.lock_component` naming
-the replaced tracker-relative directory, and the lease is never returned.
-The lock file created through the swapped directory stays where the swap
-pointed, which can be outside the tracker, and a cleanup gate
-created before the swap can stay in the displaced directory. pm never deletes
-outside the tracker: Node has no descriptor-relative unlink, so a path-based
-delete could remove a same-name replacement. `pm gc --scope locks`
-applies the same check and refuses to sweep through a symlinked `locks/`
-directory. The tracker root itself may be a symlink: confinement is relative to
-the root you pass.
+gate remains.
+
+Later steps are bound to the directory that check verified
+([pm-jd2zim](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-jd2zim.toon),
+a repository-only tracker record excluded from npm).
+On Linux each acquisition attempt, each `pm gc --scope locks` sweep and each
+`pm health` locks scan holds a descriptor on the verified lock directory and
+reaches its entries through `/proc/self/fd`. A swap of the path after the check
+cannot redirect them. Where no descriptor can be bound, the provider walks the
+tracker path again right before each step and refuses if it no longer names the
+verified directory. That covers macOS, Windows, Linux without procfs, and a
+process whose Node permission model does not allow reading and writing through
+`/proc/self/fd`. A swap in the moment between that walk and the step is a
+window that pathname access cannot close. When locks live directly in the
+tracker root, that root may itself be a symlink, as everywhere else.
+
+| Operation | Linux with procfs | Other hosts |
+| --- | --- | --- |
+| Create the lock and its cleanup gate | Created through the held descriptor, so a swap cannot move them outside the tracker. | Created by path. The path is walked again before each step of the cleanup gate, before the exclusive create, and before a failed initialization removes its file; the walk-to-step window remains. |
+| Prove the new lock is confined | The entry is read through the descriptor. The path must still name the directory, and the new file must have no second link. The path is checked again after the lock is written, and after the `lock:create` hook, before the lease is returned. | The path must still name the directory, the entry must hold the new file, and that file must have no second link. The path is checked again after the lock is written, and after the `lock:create` hook, before the lease is returned. |
+| Inspect a peer's lock while waiting | Through the descriptor. | By path, after a walk before the probe and before the read. |
+| Read, gate and remove a stale lock while acquiring | Through the descriptor. The path is re-checked before the gate, the read and the unlink. | By path, after a walk before each gate step, the read, the recovery audit and the unlink. |
+| `pm gc --scope locks` reads and removals | Through the descriptor. The path is re-checked before each removal. | By path, after a walk before each read, each gate step, the recovery audit and each removal. |
+| `pm health` locks scan (read-only) | Reads through the descriptor. | Reads by path, after a walk before each read. |
+
+Below the verified lock directory, pm never follows a symlink. Every lock
+entry read (acquisition, release, the commit fence, the sweep and the health
+scan) and every cleanup-gate owner read refuses a final symlink with
+`O_NOFOLLOW`, and the gate owner is created exclusively. A runtime without
+`O_NOFOLLOW` (Windows) reads a symlinked entry's target as before; creating a
+symlink there needs a privilege that pm does not use. Each
+subdirectory pm works inside, a cleanup gate or `recoveries/`, must be a real
+directory right before each step inside it, and a gate being removed must
+still be the directory first seen; otherwise that step does not happen. A
+symlinked lock entry, which pm never creates, reads as unreadable:
+`pm gc --scope locks` retains it with a `lock_unreadable:<file>` warning,
+`pm health` counts it in `unreadable_lock_count`, and release treats it as not
+owned. A symlinked gate or owner file makes the gate's owner unknown, so it is
+never retired, and a symlinked `recoveries/` makes the recovery step fail. The link rule
+means a hard link placed at the tracker path, while the create landed
+elsewhere, cannot pass as the confined entry. An entry found by name always
+has at least one link; a reported count of zero comes only from a filesystem
+that does not count links, so it passes rather than ending locking there. While waiting on a
+peer's lock, only a missing entry (ENOENT) counts as absent. On Windows, EPERM,
+EACCES and EBUSY can mean a released lock is still delete-pending, so these
+codes do not end the acquisition at this check; the lock read that follows
+classifies the entry as before. Any other failure to inspect the entry ends the
+acquisition with a generic failure rather than waiting on a lock nobody can
+read. A step whose
+re-check fails refuses with the same `lock_path_unsafe` code and the fifth
+reason, `lock_directory_replaced`, with `context.lock_component` naming the
+replaced tracker-relative directory. The lease is never returned, and a gc
+sweep stops there. The `pm health` locks check reports such a refusal as a
+`warn` with `details.scan_failed: true`, and never classifies what a symlinked
+`locks/` points at. When the acquisition had already created its lock file, the
+refusal identifies it
+([GH-1652](https://github.com/unbraind/pm-cli/issues/1652)):
+`details.lock_residue.dev` and `details.lock_residue.ino` give the created
+file's device and inode as decimal strings, and are always present.
+`details.lock_residue.path` gives the file's absolute path in the verified
+directory, wherever that directory is now. The path is omitted when the file
+was created somewhere else (an unbound create that a swap redirected), when the
+verified directory cannot be located (without a descriptor, a moved directory
+cannot be found), or when the path's JSON encoding is longer than 1024 bytes
+(a control character encodes as six), so the rendered diagnostics always fit
+their budget. pm never reads an entry outside the
+verified directory to find the file, and never names a peer's lock. The
+`details` channel is rendered in `--json`, text and MCP error output, and it is
+never sent to telemetry or crash reporting. On Linux the bound create lands in
+the verified directory, wherever that directory was moved, so nothing is
+created in the swap target.
+
+pm never deletes the residue. Node has no descriptor-relative conditional
+unlink, and any check followed by an unlink, even through a bound directory,
+could remove a peer's lock that replaced the entry in between. Remove the
+residue yourself after checking its device and inode. A cleanup gate created
+before a swap can also remain in the displaced directory. `pm gc --scope locks`
+refuses to sweep through a symlinked `locks/` directory. The tracker root itself
+may be a symlink: confinement is relative to the root you pass.
 
 See
 [Configuration](CONFIGURATION.md#common-settings) for host identity, local

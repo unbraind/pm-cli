@@ -99,11 +99,6 @@
       "count": 1
     }
   },
-  "src/core/lock/lock-gc.ts": {
-    "sonarjs/cognitive-complexity": {
-      "count": 1
-    }
-  },
   "src/core/lock/lock.ts": {
     "sonarjs/cognitive-complexity": {
       "count": 1

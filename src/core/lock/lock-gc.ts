@@ -6,14 +6,28 @@
  * determined from the embedded lease or positive same-host owner-death evidence.
  * Deletion is revalidated under the writer cleanup gate.
  *
+ * Confinement (pm-jd2zim): the sweep binds the verified locks directory once
+ * and reads, gates and removes every entry through that binding, so a swap of
+ * locks/ mid-sweep cannot redirect it. Where no binding can be held, the
+ * tracker path is re-verified before each read and each removal. Either way
+ * the tracker path must still name the bound directory before a removal; a
+ * replaced directory ends the sweep with lock_path_unsafe.
+ *
  * Staleness formula: (now_ms - Date.parse(created_at)) > ttl_seconds * 1000
  * Zero ttl means any lock older than 0 ms is stale. Negative ttl means always stale.
  */
 
-import { inspectConfinedLockDirectory } from "./lock-confinement.js";
+import {
+  LOCK_PATH_UNSAFE_CODE,
+  bindConfinedLockDirectory,
+  lockEntryReadOptions,
+  inspectConfinedLockDirectory,
+  type ConfinedLockDirectory,
+} from "./lock-confinement.js";
 import { inspectLockOwner, type LockOwnerIdentity } from "./lock-owner.js";
 import { acquireStaleCleanupGate, recordDeadLockRecovery } from "./lock.js";
 import { isFileMissingError } from "../fs/fs-utils.js";
+import { PmCliError } from "../shared/errors.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -208,26 +222,39 @@ async function classifyObservedLock(
   };
 }
 
-/** Compare the observed receipt under the same gate that fences writers and initialization. */
+/**
+ * Compare the observed receipt under the same gate that fences writers and
+ * initialization, through the bound directory. The tracker path must still
+ * name that directory before the removal.
+ */
 async function removeObservedLock(
-  lockPath: string,
+  directory: ConfinedLockDirectory,
+  file: string,
   raw: string,
   ownerDead: boolean,
 ): Promise<boolean> {
-  const release = await acquireStaleCleanupGate(lockPath, "gc");
+  const entryPath = directory.entryPath(file);
+  await directory.assertStepConfined();
+  const release = await acquireStaleCleanupGate(entryPath, "gc", directory.assertStepConfined);
   if (release === null) return false;
   try {
+    await directory.assertStepConfined();
     let current: string;
     try {
-      current = await fs.readFile(lockPath, "utf8");
+      current = await fs.readFile(entryPath, lockEntryReadOptions());
     } catch (error: unknown) {
-      if (isFileMissingError(error)) return true;
-      throw error;
+      if (!isFileMissingError(error)) throw error;
+      // Already gone. It counts as removed only while the tracker still names
+      // this directory, so no removal is reported for the path of a successor
+      // lock in a replacement directory (pm-jd2zim).
+      await directory.assertStillConfined();
+      return true;
     }
     if (current !== raw) return false;
-    if (ownerDead) await recordDeadLockRecovery(lockPath, raw);
+    if (ownerDead) await recordDeadLockRecovery(entryPath, raw, directory.assertStepConfined);
+    await directory.assertStillConfined();
     try {
-      await fs.unlink(lockPath);
+      await fs.unlink(entryPath);
     } catch (error: unknown) {
       if (!isFileMissingError(error)) throw error;
     }
@@ -235,6 +262,10 @@ async function removeObservedLock(
   } finally {
     await release();
   }
+}
+
+function isLockPathUnsafe(error: unknown): boolean {
+  return error instanceof PmCliError && error.code === LOCK_PATH_UNSAFE_CODE;
 }
 
 /** Documents the lock health scan payload exchanged by command, SDK, and package integrations. */
@@ -272,13 +303,54 @@ function addHealthObservation(
   }
 }
 
-/** Read-only locks scan for `pm health`: classifies every lock file with the same policy `pm gc --scope locks` uses but never removes anything. */
+/**
+ * Run `visit` with the tracker's locks directory verified and bound, as the
+ * sweep and the health scan both need (pm-jd2zim). A symlinked or replaced
+ * directory refuses with lock_path_unsafe; a missing one returns without
+ * calling `visit`.
+ */
+async function withBoundLocksDirectory(
+  pmRoot: string,
+  id: string,
+  visit: (directory: ConfinedLockDirectory) => Promise<void>,
+): Promise<void> {
+  const probePath = path.join(pmRoot, "locks", `${id}.lock`);
+  if ((await inspectConfinedLockDirectory(pmRoot, probePath, id)) === null) return;
+  let directory: ConfinedLockDirectory;
+  try {
+    directory = await bindConfinedLockDirectory(pmRoot, probePath, id);
+  } catch (error: unknown) {
+    if (isFileMissingError(error)) return;
+    throw error;
+  }
+  try {
+    await visit(directory);
+  } catch (error: unknown) {
+    // Native errors name the tracker path, not the descriptor path.
+    throw directory.restate(error);
+  } finally {
+    await directory.close();
+  }
+}
+
+/** List the lock entries of a bound directory, sorted; a directory gone since binding has none. */
+async function listLockEntries(directory: ConfinedLockDirectory): Promise<string[]> {
+  await directory.assertStepConfined();
+  try {
+    const raw = await fs.readdir(directory.root);
+    return raw.filter((f) => f.endsWith(".lock")).sort();
+  } catch (error: unknown) {
+    if (isFileMissingError(error)) return [];
+    throw error;
+  }
+}
+
+/** Read-only locks scan for `pm health`: classifies every lock file with the same policy `pm gc --scope locks` uses but never removes anything. The scan reads through the same bound directory as the sweep, so it never reads outside the tracker. */
 export async function scanLockHealth(
   pmRoot: string,
   now?: number,
 ): Promise<LockHealthScan> {
   const nowMs = now ?? Date.now();
-  const locksDir = path.join(pmRoot, "locks");
   const scan: LockHealthScan = {
     scanned: 0,
     active_lock_count: 0,
@@ -287,41 +359,36 @@ export async function scanLockHealth(
     unparseable_lock_count: 0,
   };
 
-  let dirEntries: string[];
-  try {
-    const rawDir = await fs.readdir(locksDir);
-    dirEntries = rawDir.filter((f) => f.endsWith(".lock")).sort();
-  } catch (error: unknown) {
-    if (isFileMissingError(error)) {
-      return scan;
-    }
-    throw error;
-  }
-
-  for (const file of dirEntries) {
-    let raw: string;
-    try {
-      raw = await fs.readFile(path.join(locksDir, file), "utf8");
-    } catch (readError: unknown) {
-      if (isFileMissingError(readError)) {
-        // Disappeared between readdir and readFile — treat as a ghost; skip quietly.
+  await withBoundLocksDirectory(pmRoot, "health", async (directory) => {
+    for (const file of await listLockEntries(directory)) {
+      await directory.assertStepConfined();
+      let raw: string;
+      try {
+        raw = await fs.readFile(directory.entryPath(file), lockEntryReadOptions());
+      } catch (readError: unknown) {
+        if (isFileMissingError(readError)) {
+          // Disappeared between readdir and readFile — treat as a ghost; skip quietly.
+          continue;
+        }
+        scan.scanned += 1;
+        scan.unreadable_lock_count += 1;
         continue;
       }
       scan.scanned += 1;
-      scan.unreadable_lock_count += 1;
-      continue;
+      const { detail, entry } = await classifyObservedLock(file, raw, nowMs);
+      addHealthObservation(scan, detail, entry);
     }
-    scan.scanned += 1;
-    const { detail, entry } = await classifyObservedLock(file, raw, nowMs);
-    addHealthObservation(scan, detail, entry);
-  }
-
+    // A bound read never needs a walk, so confirm once that the report still
+    // describes the tracker's directory before returning it.
+    await directory.assertStillConfined();
+  });
   return scan;
 }
 
 async function removeOrPreviewLock(
   result: LockGcResult,
   options: LockGcOptions,
+  directory: ConfinedLockDirectory,
   absPath: string,
   relPath: string,
   file: string,
@@ -330,13 +397,15 @@ async function removeOrPreviewLock(
 ): Promise<void> {
   if (!options.dryRun) {
     try {
-      if (!(await removeObservedLock(absPath, raw, entry.reason === "owner_dead"))) {
+      if (!(await removeObservedLock(directory, file, raw, entry.reason === "owner_dead"))) {
         result.warnings.push(`lock_changed_or_busy:${file}`);
         result.retained.push(relPath);
         result.entries.push(entry);
         return;
       }
-    } catch {
+    } catch (error: unknown) {
+      // A replaced locks directory ends the sweep; other failures retain the lock.
+      if (isLockPathUnsafe(error)) throw error;
       result.warnings.push(`lock_remove_failed:${file}`);
       result.retained.push(relPath);
       result.entries.push(entry);
@@ -358,9 +427,7 @@ export async function runLockGc(
   pmRoot: string,
   options: LockGcOptions,
 ): Promise<LockGcResult> {
-  const { hooks } = options;
   const nowMs = options.now ?? Date.now();
-  const locksDir = path.join(pmRoot, "locks");
 
   const result: LockGcResult = {
     scanned: 0,
@@ -371,26 +438,29 @@ export async function runLockGc(
   };
 
   // Never sweep through a symlinked locks directory: removals would land
-  // outside the tracker (pm-gh1647).
-  await inspectConfinedLockDirectory(
-    pmRoot,
-    path.join(locksDir, "gc.lock"),
-    "gc",
-  );
-  let dirEntries: string[];
-  try {
-    const raw = await fs.readdir(locksDir);
-    dirEntries = raw.filter((f) => f.endsWith(".lock")).sort();
-  } catch (error: unknown) {
-    if (isFileMissingError(error)) {
-      return result;
-    }
-    throw error;
-  }
+  // outside the tracker (pm-gh1647). The verified directory is bound for the
+  // whole sweep (pm-jd2zim).
+  await withBoundLocksDirectory(pmRoot, "gc", async (directory) => {
+    await sweepLockDirectory(result, options, directory, nowMs);
+    // A preview, like the health scan, is confirmed to describe the tracker's
+    // directory before it is returned. A live sweep checks right before each
+    // removal and keeps its receipts.
+    if (options.dryRun) await directory.assertStillConfined();
+  });
+  return result;
+}
 
-  for (const file of dirEntries) {
+/** Classify and remove or retain every lock entry of the bound directory. */
+async function sweepLockDirectory(
+  result: LockGcResult,
+  options: LockGcOptions,
+  directory: ConfinedLockDirectory,
+  nowMs: number,
+): Promise<void> {
+  const { hooks } = options;
+  for (const file of await listLockEntries(directory)) {
     result.scanned += 1;
-    const absPath = path.join(locksDir, file);
+    const absPath = path.join(directory.path, file);
     const relPath = `locks/${file}`;
 
     // --- onRead hook ---
@@ -399,10 +469,11 @@ export async function runLockGc(
       result.warnings.push(...hookWarnings);
     }
 
-    // --- read file ---
+    // --- read file, through the bound directory ---
+    await directory.assertStepConfined();
     let raw: string;
     try {
-      raw = await fs.readFile(absPath, "utf8");
+      raw = await fs.readFile(directory.entryPath(file), lockEntryReadOptions());
     } catch (readError: unknown) {
       if (isFileMissingError(readError)) {
         // Disappeared between readdir and readFile — treat as a ghost; skip quietly.
@@ -447,6 +518,7 @@ export async function runLockGc(
     await removeOrPreviewLock(
       result,
       options,
+      directory,
       absPath,
       relPath,
       file,
@@ -454,6 +526,4 @@ export async function runLockGc(
       classified.entry,
     );
   }
-
-  return result;
 }

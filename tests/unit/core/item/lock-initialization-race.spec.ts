@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import { acquireLock } from "../../../../src/core/lock/lock.js";
 import { getLockPath } from "../../../../src/core/store/paths.js";
+import { targetsLockPath } from "../../../helpers/lockPaths.js";
 import { withTempDir } from "../../../helpers/temp.js";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
@@ -18,7 +19,7 @@ it("does not reclaim a live lock while its first owner write is paused", async (
     let intercept = true;
     vi.spyOn(fs, "open").mockImplementation(async (...args) => {
       const handle = await originalOpen(...args);
-      if (args[0] === lockPath && args[1] === "wx" && intercept) {
+      if (targetsLockPath(args[0], lockPath) && args[1] === "wx" && intercept) {
         intercept = false;
         const originalWrite = handle.writeFile.bind(handle);
         vi.spyOn(handle, "writeFile").mockImplementation(async (...writeArgs) => {
@@ -51,7 +52,7 @@ it("removes its own failed initialization and permits an ordinary retry", async 
     const originalOpen = fs.open.bind(fs);
     const openSpy = vi.spyOn(fs, "open").mockImplementation(async (...args) => {
       const handle = await originalOpen(...args);
-      if (args[0] === lockPath && args[1] === "wx") {
+      if (targetsLockPath(args[0], lockPath) && args[1] === "wx") {
         vi.spyOn(handle, "writeFile").mockRejectedValueOnce(new Error("Owner write failed"));
       }
       return handle;

@@ -1,0 +1,23 @@
+id: pm-uiaozm
+title: "Windows scripts cohort 1/2 exceeds its 12-minute cap again: one mutation-control spec takes 166 s of a ~500 s shard"
+description: The Windows scripts regression cohort's shard 1/2 now takes about 500 s and was cancelled at its 12-minute cap on a slower runner; agent-evidence-consistency-control.spec.ts alone takes 166 s. Recurrence of the pm-vqwery class.
+type: Issue
+status: open
+priority: 2
+tags[4]: ci,reliability,tests,windows
+created_at: "2026-12-20T06:20:22.884Z"
+updated_at: "2026-12-20T06:28:16.575Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "Scripts shards stay disjoint and cover every script file, with the 12-minute cap, worker limit and required aggregate unchanged; Each scripts shard's hosted duration stays below a stated margin of the cap"
+parent: pm-bj7rq0
+risk: low
+confidence: high
+severity: medium
+expected_result: "Each Windows cohort finishes with clear margin under the unchanged 12-minute cap on a slow hosted runner, with every script file admitted and no non-success result accepted."
+component: ci/windows-regression
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-vqwery,related,"2026-12-20T06:20:22.884Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-20T06:28:16.575Z","harness:claude-code","The re-run of the cancelled job (run 50588709978, attempt 2) passed in 7.3 minutes on another runner, so the cap is hit only on slower runners; the margin on a normal runner is about 4 to 5 minutes."
+body: "## Observed\n\nPR #1873 CI run 50588709978 (head 4684c4c15) cancelled `Windows regression cohort (scripts 1/2, Node 24)` at its 12-minute job cap, and the required Windows aggregate failed closed. The same job passed in 8.3 minutes on the previous head (run 50584452004). The cancelled attempt finished every test file except `tests/unit/scripts/agent-evidence-consistency-control.spec.ts`, which takes 166 s on the hosted Windows runner even when the job passes (188 s locally under full-suite load). That spec runs a 15-case mutation control in disposable copies, so it alone uses about a third of the shard's normal duration.\n\npm-vqwery split the scripts directory into two deterministic shards (then 383 s and 294 s) and kept the 12-minute cap. Shard 1/2 has since grown to about 500 s, so a slower runner pushes it past the cap again. This change did not touch any file in the shard.\n\n## Expected\n\nEach Windows cohort finishes with clear margin under the unchanged 12-minute cap on a slow hosted runner, every script file stays admitted, and no cancelled, failed or skipped result is accepted.\n\n## Possible approach\n\nPartition the scripts shards by measured duration instead of by file count (place the long mutation controls apart), or add a third scripts shard under the same aggregate. A workflow contract check can then assert that each shard's recorded duration stays below a margin of the cap."

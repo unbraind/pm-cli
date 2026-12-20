@@ -4,11 +4,13 @@
 
 ### Fixed
 
+- GH-1837: the linked-test force-kill timer can SIGKILL a reassigned process group after the test's own group has exited ([pm-gh1837](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1837.toon))
 - A next_cursor on an output-limited page whose rows carry no id continues past the rows the limit withheld, so a loop that follows it skips them silently ([pm-xrd38g](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-xrd38g.toon))
 - GH-1868: pm health drops provenance warnings silently when the history scan hits its fixed 8 MiB cap ([pm-gh1868](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1868.toon))
 
 ### Security
 
+- Lock GC sweep, stale-lock reclaim and the post-create entry check act by pathname after a one-time confinement check, so a mid-operation lock-directory swap can reach outside the tracker ([pm-jd2zim](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-jd2zim.toon))
 - Adopt vite 7.3.8 for GHSA-p4f5-76q4-ffq7 before it blocks the next cut ([pm-shczn1](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-shczn1.toon))
 
 ## 2026.12.15 - 2026-12-15
