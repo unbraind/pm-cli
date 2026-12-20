@@ -17,6 +17,7 @@ import {
 import { runLockGc, scanLockHealth } from "../../../../src/core/lock/lock-gc.js";
 import { _testOnly as lockInternals, acquireLock, acquireLockLease, recordDeadLockRecovery } from "../../../../src/core/lock/lock.js";
 import { formatPmCliErrorForDisplay, formatPmCliErrorForJson } from "../../../../src/cli/error-guidance.js";
+import { clearActiveExtensionHooks, setActiveExtensionHooks } from "../../../../src/core/extensions/index.js";
 import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
 import { getLockPath } from "../../../../src/core/store/paths.js";
@@ -24,6 +25,7 @@ import { withTempDir } from "../../../helpers/temp.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
+  clearActiveExtensionHooks();
 });
 
 const symlinkSupported = process.platform !== "win32";
@@ -1532,6 +1534,67 @@ describe("symlinked lock entries are never followed", () => {
       }).catch((caught: unknown) => caught);
       expect(error).toBe(controller.signal.reason);
       expect(error).toMatchObject({ name: "AbortError", code: 20 });
+    });
+  });
+});
+
+describe("creation checks that a bound directory cannot skip", () => {
+  it.skipIf(!descriptorFlagsAvailable)("reports a bound failed initialization in a moved directory instead of removing it", async () => {
+    await withTempDir("pm-lock-bound-init-", async (tempDir) => {
+      const { pmRoot, outside } = await makeTracker(tempDir);
+      const locksDir = path.join(pmRoot, "locks");
+      await fs.mkdir(locksDir);
+      const realOpen = fs.open.bind(fs);
+      vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+        const handle = await realOpen(...args);
+        if (args[1] === "wx" && path.basename(String(args[0])) === "probe.lock") {
+          handle.writeFile = (async () => {
+            await fs.rename(locksDir, path.join(pmRoot, "locks.orig"));
+            await fs.symlink(outside, locksDir, "dir");
+            throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+          }) as typeof handle.writeFile;
+        }
+        return handle;
+      });
+
+      const error = await captureRefusal(() => acquireLock(pmRoot, "probe", 30, "repro"));
+
+      expect(error.context).toMatchObject({ reason: "lock_directory_replaced" });
+      // The binding still reached the moved directory, but the entry is left and named.
+      const residue = await fs.lstat(path.join(pmRoot, "locks.orig", "probe.lock"), { bigint: true });
+      expect(lockResidue(error)).toMatchObject({ dev: residue.dev.toString(), ino: residue.ino.toString() });
+      expect(await fs.readdir(outside)).toEqual([]);
+    });
+  });
+
+  it.skipIf(!symlinkSupported)("confirms the directory again after the creation hook", async () => {
+    await withTempDir("pm-lock-hook-", async (tempDir) => {
+      const { pmRoot, outside } = await makeTracker(tempDir);
+      const locksDir = path.join(pmRoot, "locks");
+      await fs.mkdir(locksDir);
+      setActiveExtensionHooks({
+        beforeCommand: [],
+        afterCommand: [],
+        onRead: [],
+        onIndex: [],
+        onWrite: [
+          {
+            layer: "project",
+            name: "move-locks-during-create",
+            run: async (context) => {
+              if (context.op !== "lock:create") return;
+              await fs.rename(locksDir, path.join(pmRoot, "locks.orig"));
+              await fs.symlink(outside, locksDir, "dir");
+            },
+          },
+        ],
+      });
+
+      const error = await captureRefusal(() => acquireLock(pmRoot, "probe", 30, "repro"));
+
+      expect(error.context).toMatchObject({ reason: "lock_directory_replaced" });
+      expect(await fs.readdir(path.join(pmRoot, "locks.orig"))).toContain("probe.lock");
+      expect(await fs.readdir(outside)).toEqual([]);
     });
   });
 });

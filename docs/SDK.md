@@ -422,7 +422,7 @@ tracker root, that root may itself be a symlink, as everywhere else.
 | Operation | Linux with procfs | Other hosts |
 | --- | --- | --- |
 | Create the lock and its cleanup gate | Created through the held descriptor, so a swap cannot move them outside the tracker. | Created by path. The path is walked again before each step of the cleanup gate, before the exclusive create, and before a failed initialization removes its file; the walk-to-step window remains. |
-| Prove the new lock is confined | The entry is read through the descriptor. The path must still name the directory, and the new file must have exactly one link. The path is checked again after the lock is written, before the lease is returned. | The path must still name the directory, the entry must hold the new file, and that file must have exactly one link. The path is checked again after the lock is written, before the lease is returned. |
+| Prove the new lock is confined | The entry is read through the descriptor. The path must still name the directory, and the new file must have no second link. The path is checked again after the lock is written, and after the `lock:create` hook, before the lease is returned. | The path must still name the directory, the entry must hold the new file, and that file must have no second link. The path is checked again after the lock is written, and after the `lock:create` hook, before the lease is returned. |
 | Inspect a peer's lock while waiting | Through the descriptor. | By path, after a walk before the probe and before the read. |
 | Read, gate and remove a stale lock while acquiring | Through the descriptor. The path is re-checked before the gate, the read and the unlink. | By path, after a walk before each gate step, the read, the recovery audit and the unlink. |
 | `pm gc --scope locks` reads and removals | Through the descriptor. The path is re-checked before each removal. | By path, after a walk before each read, each gate step, the recovery audit and each removal. |
@@ -433,9 +433,11 @@ the health scan) refuses a final symlink (`O_NOFOLLOW`; Windows defines no such
 flag), so a symlinked entry, which pm never creates, is never followed to its
 target. It reads as unreadable: `pm gc --scope locks` retains it with a
 `lock_unreadable:<file>` warning, `pm health` counts it in
-`unreadable_lock_count`, and release treats it as not owned. The one-link rule
+`unreadable_lock_count`, and release treats it as not owned. The link rule
 means a hard link placed at the tracker path, while the create landed
-elsewhere, cannot pass as the confined entry. While waiting on a
+elsewhere, cannot pass as the confined entry. An entry found by name always
+has at least one link; a reported count of zero comes only from a filesystem
+that does not count links, so it passes rather than ending locking there. While waiting on a
 peer's lock, only a missing entry (ENOENT) counts as absent. On Windows, EPERM,
 EACCES and EBUSY can mean a released lock is still delete-pending, so these
 codes do not end the acquisition at this check; the lock read that follows

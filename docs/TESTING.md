@@ -82,10 +82,14 @@ POSIX the runner sends `SIGTERM` to the group, waits up to
 `PM_LINKED_TEST_TIMEOUT_FORCE_KILL_DELAY_MS` (3000 ms by default) for every
 member to exit, and then sends `SIGKILL` to whatever remains, including a
 member that ignored `SIGTERM` after its leader exited. The result is reported
-only after that. The group is signalled only while its id still belongs to it
-([GH-1837](https://github.com/unbraind/pm-cli/issues/1837)): the runner probes
-the group after its leader exits and never signals an id it has seen empty, so
-an unrelated process group that later receives the id is never signalled. On
+only after that ([GH-1837](https://github.com/unbraind/pm-cli/issues/1837)).
+While the leader is unreaped the group's id cannot be reassigned. After the
+leader exits, the runner probes the group every 25 ms and never signals it
+again once the kernel has reported it empty (`ESRCH`). A refused signal or
+probe proves nothing about the group's end, so the deadline still sends
+`SIGKILL` when the host permits it. The remaining window is one probe
+interval: the last member would have to exit and the kernel reassign the id
+to an unrelated group between two probes. On
 Windows the runner stops the tree with the system `taskkill /T /F`, unchanged.
 
 For broader sweeps:

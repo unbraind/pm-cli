@@ -721,14 +721,34 @@ describe("watchProcessGroup", () => {
     group.stop();
   });
 
-  it("treats a signal the group refuses as its end", () => {
-    let refuse = false;
+  it("keeps a group that refuses a signal or a probe, and ends it only when the kernel reports it empty", () => {
+    let probe: "allowed" | "refused" | "empty" = "allowed";
     const signalGroup = vi.fn((_pgid: number, signal: NodeJS.Signals | 0) => {
-      if (refuse && signal !== 0) throw Object.assign(new Error("not permitted"), { code: "EPERM" });
+      if (signal === "SIGTERM") throw Object.assign(new Error("not permitted"), { code: "EPERM" });
+      if (signal === 0 && probe === "refused") throw Object.assign(new Error("not permitted"), { code: "EPERM" });
+      if (signal === 0 && probe === "empty") throw Object.assign(new Error("no such process"), { code: "ESRCH" });
     });
     const group = watchProcessGroup(4242, { leaderAlive: () => false, signalGroup });
-    refuse = true;
+    // A refused SIGTERM proves nothing about the group: a permitted SIGKILL still goes out.
+    expect(group.signal("SIGTERM")).toBe(false);
+    expect(group.ended()).toBe(false);
+    expect(group.signal("SIGKILL")).toBe(true);
+    probe = "refused";
+    expect(group.ended()).toBe(false);
+    probe = "empty";
+    expect(group.ended()).toBe(true);
     expect(group.signal("SIGKILL")).toBe(false);
+    expect(signalGroup.mock.calls.filter(([, signal]) => signal === "SIGKILL")).toHaveLength(1);
+  });
+
+  it("ends the group when a signal itself finds it empty", () => {
+    const group = watchProcessGroup(4242, {
+      leaderAlive: () => true,
+      signalGroup: () => {
+        throw Object.assign(new Error("no such process"), { code: "ESRCH" });
+      },
+    });
+    expect(group.signal("SIGTERM")).toBe(false);
     expect(group.ended()).toBe(true);
   });
 

@@ -1326,20 +1326,23 @@ function createLinkedTestTerminationRequester(
  * comes first, so such a member is stopped before the result. The force timer
  * stays referenced: it is the only handle that keeps the process alive while
  * the runner awaits the escalation, and it is cleared as soon as the group is
- * observed ended and the leader has exited, in either order. A group that
- * refused the signal while its leader lives is latched ended at once: the
- * leader may still exit on its handle's SIGTERM, and otherwise the deadline
- * stops it.
+ * observed ended and the leader has exited, in either order, unless the
+ * deadline's kill has already started. When the group refused SIGTERM, the
+ * leader got it through its handle; the deadline signals the group again and
+ * stops a leader that is still running through its handle.
  */
 function awaitLinkedTestGroupEnd(child: ChildProcess, childRoot: ProcessTreeRoot, group: ProcessGroupWatch, timers: LinkedTestTimerState): Promise<void> {
   return new Promise<void>((resolve) => {
+    let forcing = false;
     const forceKillTimer = setTimeout(() => {
+      // Once the deadline's kill starts, the wait follows it to its end.
+      forcing = true;
       // The requester admits only a positive pid before it watches a group.
       void killProcessTree(child.pid as number, childRoot, { ...LINKED_TEST_TREE_KILL, group }).finally(resolve);
     }, linkedTestTimeoutForceKillDelayMs());
     timers.forceKillTimer = forceKillTimer;
     const finishWhenDone = (): void => {
-      if (!group.ended() || childRoot.alive()) return;
+      if (forcing || !group.ended() || childRoot.alive()) return;
       clearTimeout(forceKillTimer);
       resolve();
     };

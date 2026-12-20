@@ -39,9 +39,12 @@ const PROCESS_GROUP_POLL_MS = 25;
  * cannot have been reassigned. Once the leader was reaped, the id stays the
  * group's only while some member remains, and the kernel can reassign it once
  * the last member exits. The watch probes the group after the leader exits and
- * then every `pollMs`; the first probe that finds no member it may signal
- * latches the group as ended, and an ended group is never signalled again,
- * even if its id later names a new group. The residual window is one poll
+ * then every `pollMs`; the first probe or signal that the kernel answers with
+ * ESRCH (no member left) latches the group as ended, and an ended group is
+ * never signalled again, even if its id later names a new group. Any other
+ * refusal (a policy that refuses one signal but allows another, or a member
+ * that changed credentials) proves nothing about the group's end, so it stays
+ * as it was and a later probe or signal can still act on it. The residual window is one poll
  * interval: the group would have to end and its id be reassigned, which takes
  * a full cycle of the PID space, between two probes.
  */
@@ -68,6 +71,11 @@ export interface ProcessGroupWatchOptions {
   readonly signalGroup?: ProcessGroupSignaller;
 }
 
+/** Only ESRCH proves that a process group has no member left. */
+function isGroupGone(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ESRCH";
+}
+
 function signalRealProcessGroup(pgid: number, signal: NodeJS.Signals | 0): void {
   process.kill(-pgid, signal);
 }
@@ -89,13 +97,11 @@ export function watchProcessGroup(pgid: number, options: ProcessGroupWatchOption
     groupEnded = true;
     stop();
   };
-  // A member that changed credentials (EPERM) can no longer be signalled by
-  // this caller either, so any failure ends the group for this watch.
   const probe = (): void => {
     try {
       signalGroup(pgid, 0);
-    } catch {
-      markEnded();
+    } catch (error: unknown) {
+      if (isGroupGone(error)) markEnded();
     }
   };
   const ended = (): boolean => {
@@ -114,8 +120,8 @@ export function watchProcessGroup(pgid: number, options: ProcessGroupWatchOption
       try {
         signalGroup(pgid, signal);
         return true;
-      } catch {
-        markEnded();
+      } catch (error: unknown) {
+        if (isGroupGone(error)) markEnded();
         return false;
       }
     },

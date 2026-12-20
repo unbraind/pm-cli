@@ -320,6 +320,8 @@ async function createLockFile(
   }
   if (published === undefined) throw failure;
   await emitLockWriteHook(lockPath, "lock:create");
+  // The hook may await extension code: confirm again before the lease.
+  await confirmConfinedLockCreation({ ...creation, created: published.created });
   return published.createdAt;
 }
 
@@ -355,8 +357,10 @@ async function publishLockFile(
   } catch (error) {
     // A directory replaced while the payload was written leaves its entry
     // in place, named as residue: the tracker path may now name a peer's lock.
+    // The tracker path is walked even when the directory is bound, so a
+    // moved directory is reported rather than cleaned up through the binding.
     try {
-      await directory.assertStepConfined();
+      await directory.assertStillConfined();
     } catch {
       throw await refuseConfinedLockCreation({ ...creation, created });
     }

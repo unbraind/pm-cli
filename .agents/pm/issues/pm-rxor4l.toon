@@ -6,7 +6,7 @@ status: open
 priority: 3
 tags[3]: process-tree,sdk,test-runner
 created_at: "2026-12-19T22:18:27.399Z"
-updated_at: "2026-12-19T23:16:04.847Z"
+updated_at: "2026-12-20T01:10:55.129Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: "A regression with a group-signal double that refuses (EPERM) while individual signals work shows a SIGTERM-ignoring worker stopped at the deadline after its leader exited, and no signal reaches a pid whose start identity changed"
@@ -17,4 +17,6 @@ expected_result: "Workers that outlive their leader are stopped at the deadline 
 actual_result: "with kill(-pgid) refused but individual signals allowed, a SIGTERM-ignoring worker survives its exited leader past PM_LINKED_TEST_TIMEOUT_FORCE_KILL_DELAY_MS"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1837,discovered_from,"2026-12-19T22:18:27.399Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-20T01:10:55.129Z","harness:claude-code","Narrowed by PR #1873: the group watch now latches the group ended only on ESRCH, so a host that refuses SIGTERM but permits SIGKILL to the group gets the group SIGKILL at the deadline. This item remains for hosts that refuse every group signal while allowing individual ones."
 body: "## Observed\n\npm-gh1837 made linked-test teardown signal a process group only while its id cannot have been reused. On a POSIX host whose policy refuses signals to the runner's own process group (kill(-pgid) fails with EPERM) while individual signals still work, the watch records the group as ended at the first refusal. The leader then gets SIGTERM through its own handle. If the leader exits but a worker in its group ignores SIGTERM, the worker keeps running past the force deadline: the group cannot be signalled, and once the leader is reaped, its descendants can no longer be found by parent pid, because they are reparented.\n\nOn Linux, kill(-pgid) fails with EPERM only when no member of the group can be signalled, so this needs an LSM or sandbox policy that denies group signals specifically. Main had the same gap and worse: its force timer was cleared on the close event, so no surviving member was ever stopped.\n\n## Expected\n\nOn such hosts, workers that outlive their leader are still stopped at the deadline, without signalling a group that may have been reused.\n\n## Possible approach\n\nSnapshot the leader's descendants, each with its process start identity, before terminating the leader. At the deadline, stop each survivor whose pid still has the recorded start identity; the ancestry check cannot be used once the leader is reaped. Treat an EPERM probe as \"group present\", not \"ended\".\n\nFound by review round 4 on PR #1873. It was left out of that PR under its written stopping rule, because the remedy is a new capability (start-identity snapshots), not a fix to a covered step."
