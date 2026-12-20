@@ -2,11 +2,13 @@ id: pm-dyl398
 title: "pnpm changelog:pm and its check silently trust local release tags, so a clone missing the newest release tag regenerates wrong section membership that only CI rejects"
 description: "Merging main after the 2026.12.10 release cut into a branch whose clone had not fetched the v2026.12.10 tag: pnpm changelog:pm listed the three released items under both Unreleased and 2026.12.10, and pnpm changelog:pm:check passed locally on that output, because both compute release windows from the same local tag set. CI fetches tags, computes different membership and fails the static gate with changelog drift. Separately, a plain git merge of CHANGELOG.md moved the cut's renamed heading over the branch's Unreleased rows, so branch items appeared under the released version until regenerated from main's file. Found while merging PR #1844; resolved there by fetching the tag and regenerating from main's CHANGELOG.md."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[6]: changelog,ci,dx,pm-changelog,release,upstream
 created_at: "2026-12-10T04:53:17.953Z"
-updated_at: "2026-12-11T07:29:01.715Z"
+updated_at: "2026-12-20T12:03:30.555Z"
+closed_at: "2026-12-20T11:57:08.302Z"
+completed_at: "2026-12-20T11:57:08.302Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "pnpm changelog:pm and changelog:pm:check refuse, with a recovery naming git fetch --tags, when origin carries a release tag newer than any local one (or fetch the release tags themselves); the merge-after-cut path is documented in RELEASING.md; a spec simulates a clone missing the newest tag. Any generator change belongs in the pm-changelog repository."
@@ -14,13 +16,24 @@ parent: pm-mpbb
 risk: low
 confidence: medium
 severity: medium
-expected_result: A local changelog regeneration either matches CI's tag set or refuses with a fetch recovery.
-actual_result: "Without the newest release tag locally, regeneration and its check both pass on output CI rejects as drift."
+resolution: pm-changelog#452 (consumed since 2026.12.12) makes generation and --check refuse with release_tags_stale and 'git fetch --tags --force origin' when origin carries a release tag missing or moved locally; executed against this repo's command line in a clone missing v2026.12.15; RELEASING.md updated to describe the refusal
+expected_result: A local changelog regeneration either matches CI's tag set or refuses with a fetch recovery
+actual_result: "In a clone missing v2026.12.15, pnpm changelog:pm:check's command exited 1 with release_tags_stale and the fetch recovery; after fetching tags it proceeded"
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-ejdwy6,related,"2026-12-10T04:53:17.953Z","harness:claude-code","cli:create:dep",detected
   pm-t4m959,discovered_from,"2026-12-10T04:53:17.953Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-11T07:29:00.905Z","harness:claude-code","Split by owner on 2026-12-11. The generator half (refusing, or reporting, a local release-tag set that is missing a remote release tag, with a recovery naming git fetch --tags) belongs in pm-changelog and is filed upstream as unbraind/pm-changelog#449, with both a refusal and an opt-in-flag design and the offline/sandbox requirement. The documentation half ships on branch fix/release-gate-regenerated-changelog: docs/RELEASING.md 'Merging a release cut into a branch' gives the three-step order: fetch tags, start from main's CHANGELOG.md, then regenerate and check. Remaining before close: consume a pm-changelog release that meets #449, and add the spec that simulates a clone missing the newest tag against the consumed generator."
+  "2026-12-20T11:57:06.097Z","harness:claude-code","Executed proof 2026-12-20 against the consumed generator (pm-changelog 2026.12.19, the project install). In a scratch clone of this repository with origin set to the GitHub remote, after deleting only the local v2026.12.15 tag, the exact pnpm changelog:pm:check command line (changelog generate --all-release-tags ... --check --fail-on-omitted) exited 1 before building any window with: Local release tags are stale against the configured remote: v2026.12.15 (missing). Run git fetch --tags --force origin and retry. That is pm-changelog#452 (fixes unbraind/pm-changelog#449, merged 2026-12-11), which compares local release tags against one git ls-remote --tags with a five-second deadline, never fetches, and covers missing and moved tags with ten bare-remote and clone regressions in the pm-changelog repository, where the AC places generator changes. After git fetch --tags the same command no longer refused and proceeded to the full check. docs/RELEASING.md 'Merging a release cut into a branch' now states the refusal and its recovery instead of the old 'local check passes on that output' text."
 docs[1]{path,scope}:
   docs/RELEASING.md,project
+close_reason: The consumed pm-changelog refuses a stale local release-tag set with a fetch recovery; the merge-after-cut path is documented
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-dyl398
+  gate_id: changelog-pm-check
+  negative_control: "On 2026-12-20, in a scratch clone of this repository whose origin is the GitHub remote, deleting only the local v2026.12.15 tag and running the exact changelog:pm:check command line with the consumed pm-changelog 2026.12.19 exits 1 before building any release window with release_tags_stale: Local release tags are stale against the configured remote: v2026.12.15 (missing). Run git fetch --tags --force origin and retry. Before pm-changelog#452 the same clone regenerated duplicate Unreleased and release rows and the local check passed on them."
+  local_checks[1]: "pnpm changelog:pm:check"
+  hosted_checks[1]: Gates (static)
 body: ""

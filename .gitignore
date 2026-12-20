@@ -4,6 +4,7 @@ dist/
 coverage/
 .cache/
 .vitest-reports/
+.vitest/
 .gemini/
 .codex/
 .env

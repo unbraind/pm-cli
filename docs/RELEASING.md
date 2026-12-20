@@ -25,7 +25,9 @@ Tracked documentation work: [pm-u9d0](../.agents/pm/epics/pm-u9d0.toon),
 classification [pm-dqtzva](../.agents/pm/issues/pm-dqtzva.toon).
 The local/hosted gate selection contract is tracked by
 [pm-ei6x66](../.agents/pm/tasks/pm-ei6x66.toon). Release-candidate analyzer
-provenance is tracked by [pm-u1baah](../.agents/pm/issues/pm-u1baah.toon), and
+provenance is tracked by [pm-u1baah](../.agents/pm/issues/pm-u1baah.toon),
+declared analyzer outage waivers by
+[pm-sx9bnp](../.agents/pm/tasks/pm-sx9bnp.toon), and
 authoritative blocker-recovery run selection by
 [pm-db8onn](../.agents/pm/issues/pm-db8onn.toon), and queued automatic
 same-day recovery by [pm-dm2vfz](../.agents/pm/issues/pm-dm2vfz.toon).
@@ -232,7 +234,9 @@ publication. Tracked by [pm-gh1694](https://github.com/unbraind/pm-cli/blob/main
 - release preparation must pass all quality and compatibility gates before commit+tag push
 - before dependency installation or build, auto-release verifies that the
   candidate has exact-commit analyzer results or an immutable tree-identical
-  reviewed PR head with successful DeepScan and CodeFactor results. A head that
+  reviewed PR head with successful DeepScan and CodeFactor results (during a
+  declared DeepScan outage, a waived DeepScan result on reviewed evidence; see
+  [Analyzer outage waivers](#analyzer-outage-waivers)). A head that
   is exactly the newest release tag, with no later commit, skips that check:
   there is nothing to release, and the pipeline reports
   `no_changes_since_last_tag` through the same last-tag reader. That reader
@@ -376,11 +380,26 @@ order:
 
 1. Run `git fetch --tags origin`. `pnpm changelog:pm` and
    `pnpm changelog:pm:check` compute every release window from the local tag
-   set. A clone without the new `v<version>` tag lists the released items under
-   both `Unreleased` and the new version, and the local check passes on that
-   output because it reads the same tags. CI fetches all tags and fails the
-   static gate with changelog drift. Release tags are immutable: if git
-   rejects a tag update, investigate the disagreement instead of forcing it.
+   set. A clone without the new `v<version>` tag would list the released items
+   under both `Unreleased` and the new version. Both commands first require
+   complete tag history: a shallow clone, or a clone made with `--no-tags`
+   (which records `remote.origin.tagOpt=--no-tags`, and `git fetch --tags`
+   does not clear it), refuses with `E_MISSING_TAG_HISTORY` and prints its
+   recovery, for example
+   `git config --unset remote.origin.tagOpt && git fetch --tags`. Since
+   pm-changelog#452, they then compare the local release tags with `origin`
+   (`git ls-remote --tags`, bounded by a deadline). They refuse with
+   `release_tags_stale` and the recovery `git fetch --tags --force origin` when
+   a local release tag points elsewhere, or when a remote release tag is
+   missing locally and its target is not a descendant of `HEAD`. To classify a
+   missing target, they fetch that target with its missing ancestry, without
+   writing refs; if that fetch fails, ancestry is unknown and they still
+   refuse. A remote tag published after this checkout (its target descends
+   from `HEAD`) is ignored with a warning. When the remote listing cannot be
+   read (no remote configured, unreachable, or past the deadline), or Git
+   cannot read the local tags, they warn and use local history without
+   comparing tags. Release tags are immutable: if git rejects a tag update,
+   investigate the disagreement instead of forcing it.
 2. Start from `main`'s `CHANGELOG.md` (`git checkout origin/main --
    CHANGELOG.md`) instead of resolving the file by hand. A plain merge can move
    the cut's renamed heading above the branch's `Unreleased` rows, so branch
@@ -391,8 +410,9 @@ order:
    `git add CHANGELOG.md`. The checkout in step 2 also staged `main`'s copy,
    so a commit without this step records that copy instead.
 
-The generator does not yet refuse a stale local tag set by itself; that check
-belongs in the `pm-changelog` repository.
+The stale-tag refusal lives in the `pm-changelog` repository, which owns its
+bare-remote regressions. On 2026-12-20 the consumed generator refused a clone
+missing `v2026.12.15` with exactly that recovery.
 
 ### Declaring an SDK or CLI contract change
 
@@ -622,7 +642,12 @@ starting verification.
 
 Push the final implementation commit through a reviewed pull request first,
 wait for DeepScan and CodeFactor to finish on that reviewed SHA, then run the
-canonical registry-owned preflight:
+canonical registry-owned preflight. During a declared DeepScan outage
+([Analyzer outage waivers](#analyzer-outage-waivers)) the waiver never applies
+to the reviewed head itself, because that is exact-commit evidence: wait for
+CodeFactor on the reviewed SHA, land the pull request, and run the preflight
+on the merged `main` commit, whose evidence resolves through the reviewed
+head:
 
 ```bash
 pnpm verify:preflight
@@ -642,7 +667,9 @@ pnpm quality:hosted-analysis
 ```
 
 The gate accepts only DeepScan's explicit zero-new-issue status and
-CodeFactor's explicit no-issues result. Both contexts are required by `main`
+CodeFactor's explicit no-issues result, except that a declared DeepScan outage
+waiver can stand in for a missing DeepScan status on reviewed pull-request
+evidence ([Analyzer outage waivers](#analyzer-outage-waivers)). Both contexts are required by `main`
 branch protection, and the release pipeline reruns the same immutable-tree
 proof. The gate reads branch protection through REST first; if that transport
 is unavailable or its core API quota is exhausted, it queries the equivalent
@@ -745,6 +772,114 @@ standard merge message and accepts it only after the immutable PR resource
 confirms that exact merge SHA, `main` base, and reviewed head. Remediate a
 refused direct-main candidate by landing the next tree-changing fix through a
 reviewed PR; never copy, synthesize, or bypass analyzer evidence.
+
+#### Analyzer outage waivers
+
+A sustained vendor outage looks exactly like a skipped analysis: the analyzer
+posts nothing, so every cut refuses until it recovers. DeepScan was down that
+way from 2026-12-18 (GitHub's webhook log records an EOF failure on every
+delivery while its status page reported Operational). For that case the gate
+reads a declared, time-bounded waiver from
+`config/hosted-analyzer-outage-waivers.json` in the candidate commit
+([pm-sx9bnp](../.agents/pm/tasks/pm-sx9bnp.toon)). The registry follows the
+dependency advisory waiver conventions:
+
+```json
+{
+  "version": 1,
+  "waivers": [
+    {
+      "analyzer": "DeepScan",
+      "covers": "missing_status",
+      "owner": "pm-<item>",
+      "reason": "What failed, how it was observed, and who decided.",
+      "outage_started_at": "2026-12-18T02:15:00Z",
+      "declared_at": "2026-12-20T12:00:00Z",
+      "expires_at": "2026-12-27T12:00:00Z"
+    }
+  ]
+}
+```
+
+A waiver applies only when all of these hold:
+
+- The analyzer is DeepScan. CodeFactor is never waivable, because it is the
+  corroborating evidence.
+- The evidence comes from a reviewed pull-request head: the identical-tree
+  merge parent or squash head that the gate already resolves from the merged
+  pull request, and a different commit from the candidate. Exact-commit
+  evidence is never waived, including a pull request whose head is the merge
+  commit itself, so a commit that reached `main` without a reviewed pull
+  request still needs both analyzers, as the direct-push rule above requires.
+- DeepScan provably posted no status for every commit the decision rests on:
+  the candidate, a release transform's parent, and the analyzed reviewed
+  head. Each is proved from a fresh read when the waiver is considered. The
+  read must succeed without a capture error. Its bytes must be strict UTF-8,
+  and its JSON must not repeat a member name or write a number
+  non-canonically. The status list must be one GitHub reports as complete
+  (`total_count` equals its length, so no later page exists), and no context
+  may name DeepScan in any letter case. Every status read in the run is judged
+  this way as it happens, and commit statuses are append-only, so an earlier
+  read that did not prove absence disqualifies the commit even if the fresh
+  read is clean. If any commit fails, the refusal names it and the first thing
+  seen (for example `names "DeepScan" (failure: 5 new issues)` or
+  `is incomplete`), and the registry is not read. A
+  posted DeepScan status (pending, failing, or not proving 0 new issues)
+  refuses as before. These conditions only stop a waiver from applying:
+  inherited evidence on which both analyzers passed is accepted as before,
+  whatever the candidate's own status list holds.
+- CodeFactor passed with its usual zero-annotation proof, and its
+  GitHub-recorded `completed_at` falls inside
+  `[outage_started_at, outage_ended_at or expires_at)`. A commit analyzed before
+  the outage, or after a declared `outage_ended_at`, is never covered.
+- The waiver is live: `declared_at` is not in the future and `expires_at` has
+  not passed. A waiver reaches at most 7 days back from `declared_at` and at
+  most 7 days forward. Renewing it is another reviewed change.
+
+The gate reads every Git object with replacement refs disabled
+(`GIT_NO_REPLACE_OBJECTS`, and `--no-replace-objects` for the registry), so a
+local `refs/replace` entry cannot change the trees that provenance compares or
+the registry bytes. It trusts GitHub's API to describe the commit it was asked
+about in well-formed JSON, as its complete-evidence path always has (it does not
+re-check a check run's `head_sha`, for example). Only the absence proof, the
+waiver's sole evidence that DeepScan posted nothing, is read with the stricter
+rules above.
+
+Everything else is unchanged. When both analyzers are missing, the gate still
+refuses on provenance, branch protection must still require DeepScan, and a
+pull request merged during the outage still needs disclosed admin evidence for
+the missing required check. A registry read that fails while the candidate's tree lists the file (a
+capture error, a signal, a failure after writing bytes, or a blob Git cannot
+retrieve, such as in a partial clone without its promisor remote), a registry
+that is not strict UTF-8 or not JSON,
+a repeated member name in any object (JSON parsing would otherwise keep the
+last duplicate silently), a non-canonical number such as
+`1.00000000000000001`, or a malformed, expired or future-declared waiver never
+loosens the gate. Each is
+reported under `outage_waivers.findings` and the gate stays strict. The
+registry is read only when DeepScan is missing, after evidence resolution, and
+the clock is sampled at that read. A candidate with complete evidence makes the
+same calls and returns the same receipt as before. A passing waived receipt
+reports `analyzers.deepscan.waived: true`, the applied waiver and CodeFactor's
+corroborating `completed_at`, and
+`release_precondition.analyzer_outage_policy`. The text output says DeepScan
+was waived. `outage_waivers` summarizes the registry on every exit path once it
+was read, an empty registry included; an absent file adds nothing.
+A refusal while a waiver is declared appends the cause, for example a
+CodeFactor completion outside every live window, followed by any declared
+waivers that are not in effect. The deterministic release transform accepts a
+parent whose DeepScan was waived, so the cut commit's
+`Release analyzer readiness (main)` stays green. When it refuses a validated
+release transform, including when the parent's evidence cannot be read, the
+provenance refusal names the parent and its cause in `release_parent_sha` and
+`release_parent_refusal`. When the vendor recovers,
+set `outage_ended_at` or remove the waiver in the next reviewed pull request.
+An expired waiver has no effect but is reported until it is removed.
+Admission is not recorded beyond the waiver's lifetime. Re-running the gate on
+a release cut whose parent still lacks a DeepScan status after the waiver
+expired refuses again and names the expired waiver; if DeepScan has since
+posted a passing status for the reviewed head, the re-run passes without the
+registry. Publishing the existing tag does not run the gate.
 
 ### Reviewed Delivery Closeout
 
