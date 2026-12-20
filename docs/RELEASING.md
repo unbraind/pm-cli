@@ -379,8 +379,13 @@ order:
 1. Run `git fetch --tags origin`. `pnpm changelog:pm` and
    `pnpm changelog:pm:check` compute every release window from the local tag
    set. A clone without the new `v<version>` tag would list the released items
-   under both `Unreleased` and the new version. Since pm-changelog#452, both
-   commands first compare the local release tags with `origin`
+   under both `Unreleased` and the new version. Both commands first require
+   complete tag history: a shallow clone, or a clone made with `--no-tags`
+   (which records `remote.origin.tagOpt=--no-tags`, and `git fetch --tags`
+   does not clear it), refuses with `E_MISSING_TAG_HISTORY` and prints its
+   recovery, for example
+   `git config --unset remote.origin.tagOpt && git fetch --tags`. Since
+   pm-changelog#452, they then compare the local release tags with `origin`
    (`git ls-remote --tags`, bounded by a deadline). They refuse with
    `release_tags_stale` and the recovery `git fetch --tags --force origin` when
    a local release tag points elsewhere, or when a remote release tag is
@@ -797,15 +802,18 @@ A waiver applies only when all of these hold:
   evidence is never waived, including a pull request whose head is the merge
   commit itself, so a commit that reached `main` without a reviewed pull
   request still needs both analyzers, as the direct-push rule above requires.
-- DeepScan provably posted no status for the analyzed commit: the combined
-  status list is an array that GitHub reports as complete (`total_count`
-  equals its length, so no later page exists), and no context names DeepScan
-  in any letter case. A pending, failing or unproven DeepScan status, an
-  incomplete or malformed list, or a case variant of the context still
-  refuses without consulting the registry. When the evidence is inherited (an
-  identical-tree merge parent or squash head, or a release transform's
-  parent), the candidate itself must prove absence the same way, so a
-  disqualifier on the candidate cannot be bypassed by falling back.
+- DeepScan provably posted no status for every commit the decision rests on:
+  the candidate, a release transform's parent, and the analyzed reviewed
+  head. Each is proved from a fresh read when the waiver is considered. The
+  read must succeed without a capture error. Its JSON must not repeat a
+  member name or write a number non-canonically. The status list must be
+  one GitHub reports as complete (`total_count` equals its length, so no
+  later page exists), and no context may name DeepScan in any letter case.
+  If any commit fails, the refusal names it and the registry is not read. A
+  posted DeepScan status (pending, failing, or not proving 0 new issues)
+  refuses as before. These conditions only stop a waiver from applying:
+  inherited evidence on which both analyzers passed is accepted as before,
+  whatever the candidate's own status list holds.
 - CodeFactor passed with its usual zero-annotation proof, and its
   GitHub-recorded `completed_at` falls inside
   `[outage_started_at, outage_ended_at or expires_at)`. A commit analyzed before
@@ -817,7 +825,8 @@ A waiver applies only when all of these hold:
 Everything else is unchanged. When both analyzers are missing, the gate still
 refuses on provenance, branch protection must still require DeepScan, and a
 pull request merged during the outage still needs disclosed admin evidence for
-the missing required check. A registry that is not strict UTF-8 or not JSON,
+the missing required check. A registry read that fails partway (a capture error), a registry that is not
+strict UTF-8 or not JSON,
 a repeated member name in any object (JSON parsing would otherwise keep the
 last duplicate silently), a non-canonical number such as
 `1.00000000000000001`, or a malformed, expired or future-declared waiver never

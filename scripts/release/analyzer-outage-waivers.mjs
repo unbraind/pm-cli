@@ -312,7 +312,8 @@ function explainUnapplied(analyzer, live, corroboration, findings) {
 
 /**
  * Apply a live waiver to one analyzer's result. Only a result the inspector
- * marked `missing` can be waived, and only when the corroborating analyzer
+ * marked `missing` can be waived (the gate proves the analyzer's absence from
+ * fresh reads before calling this), and only when the corroborating analyzer
  * passed with a completion time inside the waiver's outage window. A result
  * that stays refused keeps its reason prefix, with the cause appended, so
  * provenance checks that match on the prefix read it unchanged.

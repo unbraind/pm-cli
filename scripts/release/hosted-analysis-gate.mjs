@@ -12,10 +12,12 @@
 import { spawnSync } from "node:child_process";
 
 import {
-  OUTAGE_WAIVERS_PATH,
   evaluateOutageWaivers,
+  findJsonAmbiguity,
+  OUTAGE_WAIVERS_PATH,
   outageWaiverSummary,
   parseOutageWaiverRegistry,
+  RegistryParseRefusal,
   waiveMissingAnalyzer,
 } from "./analyzer-outage-waivers.mjs";
 import { packageExcludesRootChangelog } from "./package-changelog-exclusion.mjs";
@@ -158,8 +160,7 @@ function resolveSha(explicitSha) {
  * Return whether the combined-status payload proves DeepScan posted nothing:
  * the status list is an array GitHub reports as complete (total_count equals
  * its length, so no later page exists) and no entry's context names DeepScan
- * in any letter case. Only a proven absence may be waived (pm-sx9bnp); an
- * incomplete or malformed list keeps the plain refusal.
+ * in any letter case. Only a proven absence may be waived (pm-sx9bnp).
  */
 function deepScanProvenAbsent(statusPayload) {
   const { statuses, total_count: totalCount } = statusPayload;
@@ -182,9 +183,11 @@ function inspectDeepScan(statusPayload) {
     : [];
   const deepScan = statuses.find((entry) => entry?.context === "DeepScan");
   if (deepScan === undefined) {
+    // `missing` only marks that no DeepScan context was posted under its
+    // exact name; a waiver still needs proveDeepScanAbsent for every commit.
     return {
       ok: false,
-      ...(deepScanProvenAbsent(statusPayload) ? { missing: true } : {}),
+      missing: true,
       reason: "DeepScan status is missing for the exact commit",
     };
   }
@@ -308,10 +311,15 @@ function outageWaiverReader(sha) {
       ["cat-file", "blob", `${sha}:${OUTAGE_WAIVERS_PATH}`],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
-    outage = evaluateOutageWaivers(
-      parseOutageWaiverRegistry(blob.status === 0 ? blob.stdout : null),
-      Date.now(),
-    );
+    // A capture error (such as ENOBUFS) can arrive with status 0 and a
+    // truncated prefix: refuse it rather than parse part of the registry.
+    const registry = blob.error
+      ? new RegistryParseRefusal(
+          "invalid_registry",
+          `${OUTAGE_WAIVERS_PATH} could not be read completely.`,
+        )
+      : parseOutageWaiverRegistry(blob.status === 0 ? blob.stdout : null);
+    outage = evaluateOutageWaivers(registry, Date.now());
     return outage;
   };
   return {
@@ -319,6 +327,37 @@ function outageWaiverReader(sha) {
     summary: () =>
       outage === undefined ? undefined : outageWaiverSummary(outage),
   };
+}
+
+/**
+ * Prove from a fresh, strict read that DeepScan posted nothing for one commit
+ * (pm-sx9bnp). The read must finish without a capture error, its JSON must be
+ * unambiguous (no repeated member name, no non-canonical number) and the list
+ * must prove absence. Every commit a waiver decision rests on is proved this
+ * way when the waiver is considered, so an earlier read, an evidence
+ * fallback or a lossy parse never stands in for the proof.
+ */
+function proveDeepScanAbsent(repository, sha) {
+  const result = spawnSync(
+    GH,
+    ["api", `repos/${repository}/commits/${sha}/status`],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+  );
+  if (result.error || result.status !== 0) {
+    return false;
+  }
+  let payload;
+  try {
+    payload = JSON.parse(result.stdout);
+  } catch {
+    return false;
+  }
+  return (
+    typeof payload === "object" &&
+    payload !== null &&
+    findJsonAmbiguity(result.stdout) === null &&
+    deepScanProvenAbsent(payload)
+  );
 }
 
 /**
@@ -337,16 +376,32 @@ const WAIVABLE_ANALYSIS_SOURCES = new Set([
 
 /**
  * Apply a declared DeepScan outage waiver to resolved evidence when DeepScan
- * is proven missing on a reviewed pull-request head (pm-sx9bnp).
+ * is missing on a reviewed pull-request head (pm-sx9bnp). `decision.chain`
+ * lists the commits the evidence was resolved through (the candidate, and a
+ * release transform's parent); together with the analyzed head, each must
+ * prove DeepScan absent before the registry is read. A commit that does not
+ * is named in the refusal.
  */
-function waiveMissingDeepScan(evidence, resolvedFor, outageReader) {
+function waiveMissingDeepScan(evidence, decision, outageReader) {
   if (
     evidence.deepScan.ok ||
     evidence.deepScan.missing !== true ||
     !WAIVABLE_ANALYSIS_SOURCES.has(evidence.analysisSource) ||
-    evidence.analyzedSha === resolvedFor
+    evidence.analyzedSha === decision.resolvedFor
   ) {
     return evidence;
+  }
+  const unproven = [...decision.chain, evidence.analyzedSha].find(
+    (commit) => !proveDeepScanAbsent(decision.repository, commit),
+  );
+  if (unproven !== undefined) {
+    return {
+      ...evidence,
+      deepScan: {
+        ok: false,
+        reason: `${evidence.deepScan.reason}; no DeepScan outage waiver can apply because the status list of ${unproven.slice(0, 12)} does not prove DeepScan absent`,
+      },
+    };
   }
   return {
     ...evidence,
@@ -751,28 +806,6 @@ function readReviewedPullRequestHead(repository, sha) {
     : null;
 }
 
-/**
- * Keep inherited evidence waivable only when the commit it was inherited for
- * also proved DeepScan absent (pm-sx9bnp). A fallback starts from a commit
- * whose DeepScan reads as missing, but a case-variant context or an
- * incomplete status list there means absence was never proven for the
- * decision, so the inherited result loses its `missing` mark and stays a
- * refusal that names the commit which disproved it. Complete evidence is
- * returned unchanged.
- */
-function carryAbsenceProof(source, sourceSha, inherited) {
-  return source.deepScan.missing === true ||
-    inherited.deepScan.missing !== true
-    ? inherited
-    : {
-        ...inherited,
-        deepScan: {
-          ok: false,
-          reason: `${inherited.deepScan.reason}; no DeepScan outage waiver can apply because the status list of ${sourceSha.slice(0, 12)} is incomplete or names DeepScan under another context`,
-        },
-      };
-}
-
 /** Resolve analyzer evidence from an exact commit or identical reviewed tree. */
 function resolveReviewedAnalyzerEvidence(repository, sha, initialEvidence) {
   const exact = {
@@ -799,11 +832,11 @@ function resolveReviewedAnalyzerEvidence(repository, sha, initialEvidence) {
     ) {
       const parentEvidence = readAnalyzerEvidence(repository, parentSha);
       if (parentEvidence.ok) {
-        return carryAbsenceProof(initialEvidence, sha, {
+        return {
           ...parentEvidence,
           analyzedSha: parentSha,
           analysisSource: "identical_tree_merge_parent",
-        });
+        };
       }
     }
   }
@@ -821,11 +854,11 @@ function resolveReviewedAnalyzerEvidence(repository, sha, initialEvidence) {
   }
   const reviewedHeadEvidence = readAnalyzerEvidence(repository, reviewedHead);
   return reviewedHeadEvidence.ok
-    ? carryAbsenceProof(initialEvidence, sha, {
+    ? {
         ...reviewedHeadEvidence,
         analyzedSha: reviewedHead,
         analysisSource: "identical_tree_squash_pr_head",
-      })
+      }
     : exact;
 }
 
@@ -840,12 +873,7 @@ function bothAnalyzersMissing(evidence) {
 }
 
 /** Resolve evidence through a fully validated deterministic release transform. */
-function resolveGeneratedReleaseEvidence(
-  repository,
-  sha,
-  candidateEvidence,
-  outageReader,
-) {
+function resolveGeneratedReleaseEvidence(repository, sha, outageReader) {
   const release = validateGeneratedReleaseCommit(sha);
   if (release === null) {
     return null;
@@ -865,16 +893,16 @@ function resolveGeneratedReleaseEvidence(
   // pm-sx9bnp: the cut commit inherits its parent's evidence, so a parent
   // released under an outage waiver keeps the cut's readiness green.
   const parentEvidence = waiveMissingDeepScan(
-    carryAbsenceProof(
-      candidateEvidence,
-      sha,
-      resolveReviewedAnalyzerEvidence(
-        repository,
-        release.parentSha,
-        parentInitialEvidence,
-      ),
+    resolveReviewedAnalyzerEvidence(
+      repository,
+      release.parentSha,
+      parentInitialEvidence,
     ),
-    release.parentSha,
+    {
+      repository,
+      resolvedFor: release.parentSha,
+      chain: [sha, release.parentSha],
+    },
     outageReader,
   );
   if (!parentEvidence.deepScan.ok || !parentEvidence.codeFactor.ok) {
@@ -900,7 +928,12 @@ function resolveGeneratedReleaseEvidence(
 }
 
 /** Resolve analyzer evidence from an immutable candidate under every trusted path. */
-function resolveAnalyzerEvidence(repository, sha, initialEvidence, outageReader) {
+function resolveAnalyzerEvidence(
+  repository,
+  sha,
+  initialEvidence,
+  outageReader,
+) {
   const reviewedEvidence = resolveReviewedAnalyzerEvidence(
     repository,
     sha,
@@ -912,7 +945,6 @@ function resolveAnalyzerEvidence(repository, sha, initialEvidence, outageReader)
   const generated = resolveGeneratedReleaseEvidence(
     repository,
     sha,
-    initialEvidence,
     outageReader,
   );
   if (generated === null) {
@@ -1261,7 +1293,11 @@ function main() {
   }
   const { deepScan, codeFactor } = waiveMissingDeepScan(
     resolvedEvidence,
-    sha.value,
+    {
+      repository: repository.value,
+      resolvedFor: sha.value,
+      chain: [sha.value],
+    },
     outageReader,
   );
   // The registry is read only for a missing DeepScan result (the candidate's
