@@ -836,8 +836,11 @@ A waiver applies only when all of these hold:
   not passed. A waiver reaches at most 7 days back from `declared_at` and at
   most 7 days forward. Renewing it is another reviewed change.
 
-The gate trusts GitHub's API to describe the commit it was asked about in
-well-formed JSON, as its complete-evidence path always has (it does not
+The gate reads every Git object with replacement refs disabled
+(`GIT_NO_REPLACE_OBJECTS`, and `--no-replace-objects` for the registry), so a
+local `refs/replace` entry cannot change the trees that provenance compares or
+the registry bytes. It trusts GitHub's API to describe the commit it was asked
+about in well-formed JSON, as its complete-evidence path always has (it does not
 re-check a check run's `head_sha`, for example). Only the absence proof, the
 waiver's sole evidence that DeepScan posted nothing, is read with the stricter
 rules above.
@@ -845,8 +848,10 @@ rules above.
 Everything else is unchanged. When both analyzers are missing, the gate still
 refuses on provenance, branch protection must still require DeepScan, and a
 pull request merged during the outage still needs disclosed admin evidence for
-the missing required check. A registry read that stops partway (a capture error, a signal, or a failure
-after writing bytes), a registry that is not strict UTF-8 or not JSON,
+the missing required check. A registry read that fails while the candidate's tree lists the file (a
+capture error, a signal, a failure after writing bytes, or a blob Git cannot
+retrieve, such as in a partial clone without its promisor remote), a registry
+that is not strict UTF-8 or not JSON,
 a repeated member name in any object (JSON parsing would otherwise keep the
 last duplicate silently), a non-canonical number such as
 `1.00000000000000001`, or a malformed, expired or future-declared waiver never

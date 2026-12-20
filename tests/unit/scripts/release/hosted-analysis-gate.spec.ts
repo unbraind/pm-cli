@@ -320,6 +320,15 @@ function outageRegistryResponse(registry: unknown) {
   };
 }
 
+/** List the registry path in the candidate tree exactly when the registry exists. */
+function registryTreeResponse(registry: unknown) {
+  return {
+    status: 0,
+    stdout: registry === null ? "" : "config/hosted-analyzer-outage-waivers.json\n",
+    stderr: "",
+  };
+}
+
 /** Install deterministic command responses for one hosted-analysis gate run. */
 function mockCommands({
   repository = "unbraind/pm-cli",
@@ -387,6 +396,9 @@ function mockCommands({
   const spawnSync = vi.fn((_command: string, args: string[]) => {
     if (args[1] === "cat-file") {
       return outageRegistryResponse(outageRegistry);
+    }
+    if (args[1] === "ls-tree") {
+      return registryTreeResponse(outageRegistry);
     }
     if (args[0] === "repo") {
       return {
@@ -636,6 +648,9 @@ function mockGeneratedReleaseCandidate(
     }
     if (args[1] === "cat-file") {
       return outageRegistryResponse(controls.outageRegistry ?? null);
+    }
+    if (args[1] === "ls-tree") {
+      return registryTreeResponse(controls.outageRegistry ?? null);
     }
     return (
       releaseGitResponse(args, fixture, controls) ??
@@ -2650,6 +2665,7 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
     const spawnSync = vi.fn((_command: string, args: string[]) => {
       const target = String(args[1] ?? "");
       if (args[1] === "cat-file") return outageRegistryResponse(registry);
+      if (args[1] === "ls-tree") return registryTreeResponse(registry);
       if (args[0] === "repo") return json("unbraind/pm-cli\n");
       if (args[0] === "rev-parse") {
         if (target.endsWith("^2")) return json(`${PR_HEAD_SHA}\n`);
@@ -2783,6 +2799,15 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
       ],
       expect.any(Object),
     );
+    // The tree comparison behind the reviewed label ignores replace refs too.
+    const treeReads = spawnSync.mock.calls.filter(
+      ([, args]) => args[0] === "rev-parse" && String(args[1]).endsWith("^{tree}"),
+    );
+    expect(treeReads.length).toBeGreaterThan(0);
+    for (const call of treeReads) {
+      const options = (call as unknown[])[2] as { env: Record<string, string> };
+      expect(options.env.GIT_NO_REPLACE_OBJECTS).toBe("1");
+    }
   });
 
   it("samples the clock when the registry is read, not before evidence resolution", async () => {
@@ -3349,12 +3374,23 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
       label: "a signal",
       blob: { status: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) },
     },
-  ])("refuses a registry read that ends in $label", async ({ label, blob }) => {
+    {
+      label: "a listed blob Git cannot retrieve",
+      blob: { status: 128, stdout: Buffer.alloc(0), stderr: Buffer.from("fatal: unable to read") },
+    },
+    {
+      label: "a failure whose tree listing also fails",
+      blob: { status: 128, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) },
+      listing: { status: 128, stdout: "", stderr: "fatal: not a tree object" },
+    },
+  ])("refuses a registry read that ends in $label", async ({ label, blob, listing }) => {
     const spawnSync = mockReviewedFallback();
     const route = spawnSync.getMockImplementation()!;
-    spawnSync.mockImplementation((command: string, args: string[]) =>
-      args[1] === "cat-file" ? blob : route(command, args),
-    );
+    spawnSync.mockImplementation((command: string, args: string[]) => {
+      if (args[1] === "cat-file") return blob;
+      if (args[1] === "ls-tree" && listing !== undefined) return listing;
+      return route(command, args);
+    });
     const payload = await runJson([], `hostedAnalysisOutageTruncatedRegistry${label}`);
     expect(payload.reason).toBe(
       "DeepScan status is missing for the exact commit; no DeepScan outage waiver is in effect (invalid_registry)",
@@ -3364,7 +3400,7 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
       findings: [
         {
           kind: "invalid_registry",
-          detail: "config/hosted-analyzer-outage-waivers.json could not be read completely.",
+          detail: "config/hosted-analyzer-outage-waivers.json could not be read.",
         },
       ],
     });

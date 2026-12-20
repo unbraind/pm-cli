@@ -26,6 +26,9 @@ import { FIXED_DISTRIBUTION_MANIFESTS } from "./version-manifests.mjs";
 
 const GH = commandFor("gh");
 const GIT = commandFor("git");
+// Read Git objects as committed: a local refs/replace entry must never change
+// the trees or blobs that analyzer provenance and the waiver registry rest on.
+const GIT_ENV = { ...process.env, GIT_NO_REPLACE_OBJECTS: "1" };
 const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SHA_PATTERN = /^[0-9a-f]{40}$/i;
 const STABLE_RELEASE_PATTERN = /^([1-9]\d{3})\.([1-9]\d*)\.([1-9]\d*)$/u;
@@ -64,6 +67,7 @@ function runCaptured(command, args) {
   const result = spawnSync(command, args, {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
+    env: command === GIT ? GIT_ENV : process.env,
   });
   return {
     status: result.status,
@@ -302,39 +306,56 @@ function codeFactorCorroboration(codeFactor) {
 }
 
 /**
+ * Whether a failed registry read means the candidate holds no registry: Git
+ * failed cleanly without writing anything, and the candidate's tree lists no
+ * entry at the registry path.
+ */
+function registryPathAbsent(sha, blob) {
+  if (blob.error || blob.status === null || blob.stdout.length > 0) {
+    return false;
+  }
+  const listing = spawnSync(
+    GIT,
+    ["--no-replace-objects", "ls-tree", "--name-only", sha, "--", OUTAGE_WAIVERS_PATH],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: GIT_ENV },
+  );
+  return !listing.error && listing.status === 0 && listing.stdout.trim() === "";
+}
+
+/**
  * Return a reader of the outage waivers declared in the candidate commit.
  * The registry is read only when a DeepScan result is missing (at most once
  * per run: the candidate's own result, or a release parent's), so a candidate
  * with complete evidence never depends on it. Each read samples the clock
  * after evidence resolution, so a waiver that expired meanwhile cannot apply.
- * A blob that cannot be read declares no waivers, which keeps the gate
- * strict. `summary` reports the registry exactly when it was read.
+ * Only a path the candidate's tree does not list counts as absent; any other
+ * failed read is an unreadable registry, reported as `invalid_registry`.
+ * `summary` reports the registry exactly when it was read.
  */
 function outageWaiverReader(sha) {
   let outage;
   const read = () => {
-    // Read raw bytes: a lossy UTF-8 decode must never reach validation.
     // Bind the registry to the candidate's committed bytes: a local
     // refs/replace entry must never substitute another blob, as in
-    // release-tag-provenance.mjs.
+    // release-tag-provenance.mjs. Read raw bytes, so a lossy UTF-8 decode
+    // never reaches validation.
     const blob = spawnSync(
       GIT,
       ["--no-replace-objects", "cat-file", "blob", `${sha}:${OUTAGE_WAIVERS_PATH}`],
-      { stdio: ["ignore", "pipe", "pipe"] },
+      { stdio: ["ignore", "pipe", "pipe"], env: GIT_ENV },
     );
-    // A capture error (such as ENOBUFS) can arrive with status 0 and a
-    // truncated prefix, and a read can stop partway after writing bytes:
-    // refuse both rather than parse, or ignore, part of the registry.
-    const interrupted =
-      Boolean(blob.error) ||
-      blob.status === null ||
-      (blob.status !== 0 && blob.stdout.length > 0);
-    const registry = interrupted
-      ? new RegistryParseRefusal(
-          "invalid_registry",
-          `${OUTAGE_WAIVERS_PATH} could not be read completely.`,
-        )
-      : parseOutageWaiverRegistry(blob.status === 0 ? blob.stdout : null);
+    let registry;
+    if (!blob.error && blob.status === 0) {
+      registry = parseOutageWaiverRegistry(blob.stdout);
+    } else if (!registryPathAbsent(sha, blob)) {
+      // A capture error, a signal, bytes before a failure, or a blob Git
+      // cannot retrieve (such as a partial clone without its promisor) is an
+      // unreadable registry, never an absent one.
+      registry = new RegistryParseRefusal(
+        "invalid_registry",
+        `${OUTAGE_WAIVERS_PATH} could not be read.`,
+      );
+    }
     outage = evaluateOutageWaivers(registry, Date.now());
     return outage;
   };
