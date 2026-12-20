@@ -1598,3 +1598,117 @@ describe("creation checks that a bound directory cannot skip", () => {
     });
   });
 });
+
+describe("nothing below the verified lock directory is followed through a symlink", () => {
+  const ownerRecord = (token: string) => `${JSON.stringify({ pid: 2 ** 22 + 3, token })}\n`;
+
+  it.skipIf(!symlinkSupported)("treats a symlinked gate, or a symlinked owner file, as an unknown owner", async () => {
+    await withTempDir("pm-gate-owner-", async (tempDir) => {
+      const { pmRoot, outside } = await makeTracker(tempDir);
+      const locksDir = path.join(pmRoot, "locks");
+      await fs.mkdir(locksDir);
+      await fs.writeFile(path.join(outside, "owner.json"), ownerRecord("outside"));
+      const linkedOwnerGate = path.join(locksDir, "a.lock.stale-cleanup");
+      await fs.mkdir(linkedOwnerGate);
+      await fs.symlink(path.join(outside, "owner.json"), path.join(linkedOwnerGate, "owner.json"));
+      expect(await lockInternals.readStaleCleanupGateOwner(linkedOwnerGate)).toBeUndefined();
+      const linkedGate = path.join(locksDir, "b.lock.stale-cleanup");
+      await fs.symlink(outside, linkedGate, "dir");
+      expect(await lockInternals.readStaleCleanupGateOwner(linkedGate)).toBeUndefined();
+      // A missing gate is still absence, and a real one is read.
+      expect(await lockInternals.readStaleCleanupGateOwner(path.join(locksDir, "c.lock.stale-cleanup"))).toBeNull();
+    });
+  });
+
+  it.skipIf(!symlinkSupported)("stops removing a gate that was replaced by a symlink after it was listed", async () => {
+    await withTempDir("pm-gate-remove-", async (tempDir) => {
+      const { pmRoot, outside } = await makeTracker(tempDir);
+      const locksDir = path.join(pmRoot, "locks");
+      await fs.mkdir(locksDir);
+      const gate = path.join(locksDir, "a.lock.stale-cleanup");
+      await fs.mkdir(gate);
+      await fs.writeFile(path.join(gate, "owner.json"), ownerRecord("ours"));
+      await fs.writeFile(path.join(outside, "owner.json"), ownerRecord("peer"));
+      const realReaddir = fs.readdir.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+      vi.spyOn(fs, "readdir").mockImplementation((async (...args: unknown[]) => {
+        const names = await realReaddir(...args);
+        if (String(args[0]) === gate) {
+          await fs.rename(gate, `${gate}.orig`);
+          await fs.symlink(outside, gate, "dir");
+        }
+        return names;
+      }) as never);
+
+      expect(await lockInternals.removeStaleCleanupGateDirectory(gate)).toBe(false);
+      expect(await fs.readFile(path.join(outside, "owner.json"), "utf8")).toBe(ownerRecord("peer"));
+    });
+  });
+
+  it.skipIf(!symlinkSupported)("never writes a gate owner through a symlink put in place of the new gate", async () => {
+    await withTempDir("pm-gate-create-", async (tempDir) => {
+      const { pmRoot, outside } = await makeTracker(tempDir);
+      const locksDir = path.join(pmRoot, "locks");
+      await fs.mkdir(locksDir);
+      const lockPath = path.join(locksDir, "a.lock");
+      const gate = `${lockPath}.stale-cleanup`;
+      let calls = 0;
+      const guard = async () => {
+        calls += 1;
+        // The second step of the first attempt is the owner write.
+        if (calls === 2) {
+          await fs.rename(gate, `${gate}.orig`);
+          await fs.symlink(outside, gate, "dir");
+        }
+      };
+      const release = await lockInternals.acquireStaleCleanupGate(lockPath, "a", guard);
+      expect(await fs.readdir(outside)).toEqual([]);
+      await release?.();
+    });
+  });
+
+  it.skipIf(!symlinkSupported)("never retires a gate into a recoveries directory replaced by a symlink", async () => {
+    await withTempDir("pm-gate-retire-", async (tempDir) => {
+      const { pmRoot, outside } = await makeTracker(tempDir);
+      const locksDir = path.join(pmRoot, "locks");
+      const recoveries = path.join(locksDir, "recoveries");
+      await fs.mkdir(recoveries, { recursive: true });
+      const gate = path.join(locksDir, "a.lock.stale-cleanup");
+      await fs.mkdir(gate);
+      await fs.writeFile(path.join(gate, "owner.json"), ownerRecord("dead"));
+      const realReadFile = fs.readFile.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+      vi.spyOn(fs, "readFile").mockImplementation((async (...args: unknown[]) => {
+        const content = await realReadFile(...args);
+        // The owner reread is when retirement checks the generation.
+        if (String(args[0]) === path.join(gate, "owner.json")) {
+          await fs.rename(recoveries, `${recoveries}.orig`);
+          await fs.symlink(outside, recoveries, "dir");
+        }
+        return content;
+      }) as never);
+
+      expect(await lockInternals.retireCleanupGateGeneration(gate, "dead", undefined)).toBe(false);
+      expect(await fs.readdir(outside)).toEqual([]);
+      expect((await fs.lstat(gate)).isDirectory()).toBe(true);
+    });
+  });
+
+  it.skipIf(!symlinkSupported)("never writes a recovery audit through a recoveries directory replaced by a symlink", async () => {
+    await withTempDir("pm-recovery-audit-", async (tempDir) => {
+      const { pmRoot, outside } = await makeTracker(tempDir);
+      const locksDir = path.join(pmRoot, "locks");
+      const recoveries = path.join(locksDir, "recoveries");
+      await fs.mkdir(recoveries, { recursive: true });
+      let calls = 0;
+      const guard = async () => {
+        calls += 1;
+        // Steps: before making the directory, inspecting the existing one, then the audit write.
+        if (calls === 3) {
+          await fs.rename(recoveries, `${recoveries}.orig`);
+          await fs.symlink(outside, recoveries, "dir");
+        }
+      };
+      await expect(recordDeadLockRecovery(path.join(locksDir, "a.lock"), "{}", guard)).rejects.toMatchObject({ code: "ENOTDIR" });
+      expect(await fs.readdir(outside)).toEqual([]);
+    });
+  });
+});

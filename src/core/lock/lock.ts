@@ -4,7 +4,7 @@
  * Coordinates tracker lock ownership and cleanup for Lock.
  */
 import { isFileMissingError } from "../fs/fs-utils.js";
-import { constants as fsConstants } from "node:fs";
+import { constants as fsConstants, type BigIntStats } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -906,11 +906,12 @@ async function readStaleCleanupGateOwner(
   gatePath: string,
 ): Promise<StaleCleanupGateOwner | null | undefined> {
   try {
+    // Nothing below the lock directory is followed through a symlink: a gate
+    // that is not a real directory has an unknown owner, and the owner file
+    // itself is opened without following a final symlink (pm-jd2zim).
+    if (!(await fs.lstat(gatePath)).isDirectory()) return undefined;
     return parseStaleCleanupGateOwner(
-      await fs.readFile(
-        path.join(gatePath, STALE_CLEANUP_GATE_OWNER_FILE),
-        "utf8",
-      ),
+      await fs.readFile(path.join(gatePath, STALE_CLEANUP_GATE_OWNER_FILE), lockEntryReadOptions()),
     );
   } catch (error) {
     // Missing metadata may be abandoned initialization. An unreadable owner
@@ -923,7 +924,31 @@ async function removeStaleCleanupGateDirectory(
   gatePath: string,
   guard?: LockStepGuard,
 ): Promise<boolean> {
-  return removeTreeSequentially(gatePath, guard);
+  try {
+    return await removeTreeSequentially(gatePath, guard);
+  } catch (error: unknown) {
+    if (error instanceof GateSubtreeReplaced) return false;
+    throw error;
+  }
+}
+
+/** A directory being removed was replaced; the removal stops and reports failure. */
+class GateSubtreeReplaced extends Error {}
+
+/**
+ * Whether `dirPath`, below the verified lock directory, is a real directory
+ * right now (never a symlink, which would lead outside it), and, given
+ * `expected`, the same directory. Steps inside a gate or `recoveries/` run
+ * only after this holds (pm-jd2zim).
+ */
+async function isRealSubdirectory(dirPath: string | Buffer, expected?: BigIntStats): Promise<boolean> {
+  let stats: BigIntStats;
+  try {
+    stats = await fs.lstat(dirPath, { bigint: true });
+  } catch {
+    return false;
+  }
+  return stats.isDirectory() && (expected === undefined || (stats.dev === expected.dev && stats.ino === expected.ino));
 }
 
 /**
@@ -931,14 +956,16 @@ async function removeStaleCleanupGateDirectory(
  * operation at a time, running `guard` before each. Unlike a recursive
  * `fs.rm`, a failure leaves no child operation pending, so none can resolve a
  * descriptor path after the lock directory's binding is released and its
- * descriptor number reused. Returns false when a filesystem step fails (an
- * entry already gone counts as removed); a guard refusal propagates.
+ * descriptor number reused. Every step inside a directory first proves it is
+ * still the directory first seen, never a symlink put in its place. Returns
+ * false when a filesystem step fails (an entry already gone counts as
+ * removed); a guard refusal propagates.
  */
 async function removeTreeSequentially(target: string | Buffer, guard: LockStepGuard): Promise<boolean> {
   await guard?.();
-  let stats: Awaited<ReturnType<typeof fs.lstat>>;
+  let stats: BigIntStats;
   try {
-    stats = await fs.lstat(target);
+    stats = await fs.lstat(target, { bigint: true });
   } catch (error: unknown) {
     return isFileMissingError(error);
   }
@@ -953,7 +980,11 @@ async function removeTreeSequentially(target: string | Buffer, guard: LockStepGu
     if (isFileMissingError(error)) return true;
     if (!isErrno(error, "ENOTEMPTY") && !isErrno(error, "EEXIST")) return false;
   }
-  await guard?.();
+  const inside: LockStepGuard = async () => {
+    await guard?.();
+    if (!(await isRealSubdirectory(target, stats))) throw new GateSubtreeReplaced();
+  };
+  await inside();
   // Names are kept as bytes, so a name that is not valid UTF-8 is removed too.
   let names: Buffer[];
   try {
@@ -963,7 +994,7 @@ async function removeTreeSequentially(target: string | Buffer, guard: LockStepGu
   }
   for (const name of names) {
     const child = Buffer.concat([Buffer.from(target), Buffer.from(path.sep), name]);
-    if (!(await removeTreeSequentially(child, guard))) return false;
+    if (!(await removeTreeSequentially(child, inside))) return false;
   }
   await guard?.();
   return attemptRemoval(() => fs.rmdir(target));
@@ -1025,10 +1056,13 @@ async function tryCreateStaleCleanupGate(
   // made, and the refusal propagates before anything is written through it.
   await guard?.();
   try {
+    // The owner is written only into the real directory just made, and never
+    // through a planted file or symlink (exclusive create).
+    if (!(await isRealSubdirectory(gatePath))) throw new GateSubtreeReplaced();
     await fs.writeFile(
       path.join(gatePath, STALE_CLEANUP_GATE_OWNER_FILE),
       `${JSON.stringify(owner)}\n`,
-      "utf8",
+      { encoding: "utf8", flag: "wx" },
     );
   } catch {
     // A refused guard leaves the failed gate where it was made.
@@ -1058,6 +1092,7 @@ async function retireCleanupGateGeneration(
   if ((await readStaleCleanupGateOwner(gatePath))?.token !== token)
     return false;
   await guard?.();
+  if (!(await isRealSubdirectory(recoveries))) return false;
   try {
     await fs.rename(gatePath, path.join(recoveries, `gate-${generation}`));
     return true;
@@ -1074,7 +1109,7 @@ async function removeExpiredStaleCleanupGate(
   let gateAgeMs: number;
   await guard?.();
   try {
-    const stats = await fs.stat(gatePath);
+    const stats = await fs.lstat(gatePath);
     gateAgeMs = Date.now() - stats.mtimeMs;
   } catch (error: unknown) {
     return isFileMissingError(error);
@@ -1173,6 +1208,9 @@ export async function recordDeadLockRecovery(
   const made = await ensureRecoveryDirectory(directory, guard);
   if (!made.ok) throw made.error;
   await guard?.();
+  if (!(await isRealSubdirectory(directory))) {
+    throw Object.assign(new Error(`Recovery directory is not a directory: ${directory}`), { code: "ENOTDIR" });
+  }
   await fs.writeFile(
     path.join(directory, `${randomUUID()}.json`),
     `${JSON.stringify({
@@ -1330,6 +1368,8 @@ export const _testOnly = {
   acquireStaleCleanupGate,
   removeConfirmedStaleLock,
   removeStaleCleanupGateDirectory,
+  readStaleCleanupGateOwner,
+  retireCleanupGateGeneration,
 };
 
 /** A held tracker lock whose commits can be fenced against a lost lease. */

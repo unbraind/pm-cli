@@ -428,12 +428,18 @@ tracker root, that root may itself be a symlink, as everywhere else.
 | `pm gc --scope locks` reads and removals | Through the descriptor. The path is re-checked before each removal. | By path, after a walk before each read, each gate step, the recovery audit and each removal. |
 | `pm health` locks scan (read-only) | Reads through the descriptor. | Reads by path, after a walk before each read. |
 
-Every lock entry read (acquisition, release, the commit fence, the sweep and
-the health scan) refuses a final symlink (`O_NOFOLLOW`; Windows defines no such
-flag), so a symlinked entry, which pm never creates, is never followed to its
-target. It reads as unreadable: `pm gc --scope locks` retains it with a
-`lock_unreadable:<file>` warning, `pm health` counts it in
-`unreadable_lock_count`, and release treats it as not owned. The link rule
+Below the verified lock directory, pm never follows a symlink. Every lock
+entry read (acquisition, release, the commit fence, the sweep and the health
+scan) and every cleanup-gate owner read refuses a final symlink (`O_NOFOLLOW`;
+Windows defines no such flag), and the gate owner is created exclusively. Each
+subdirectory pm works inside, a cleanup gate or `recoveries/`, must be a real
+directory right before each step inside it, and a gate being removed must
+still be the directory first seen; otherwise that step does not happen. A
+symlinked lock entry, which pm never creates, reads as unreadable:
+`pm gc --scope locks` retains it with a `lock_unreadable:<file>` warning,
+`pm health` counts it in `unreadable_lock_count`, and release treats it as not
+owned. A symlinked gate or owner file makes the gate's owner unknown, so it is
+never retired, and a symlinked `recoveries/` makes the recovery step fail. The link rule
 means a hard link placed at the tracker path, while the create landed
 elsewhere, cannot pass as the confined entry. An entry found by name always
 has at least one link; a reported count of zero comes only from a filesystem
