@@ -6,7 +6,7 @@ status: open
 priority: 3
 tags[3]: locks,sdk,windows
 created_at: "2026-12-19T21:32:31.906Z"
-updated_at: "2026-12-19T23:16:04.170Z"
+updated_at: "2026-12-20T01:52:41.832Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "On win32, an EPERM/EACCES/EBUSY lock read during contention keeps the bounded wait going with backoff instead of reclaiming or refusing; a regression spec reproduces the refusal on main and passes after the fix"
@@ -18,4 +18,6 @@ actual_result: lock_info_read_failed on a delete-pending entry routes to stale r
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-fqlocp,related,"2026-12-19T21:32:31.906Z","harness:claude-code","cli:create:dep",detected
   pm-jd2zim,discovered_from,"2026-12-19T21:32:31.906Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-20T01:52:41.831Z","harness:claude-code","Broader class, raised on PR #1873 (CodeRabbit): the root cause is not Windows-specific. readLockInfo returns info null with lock_info_read_failed for any read failure other than ENOENT, and isStaleLock treats a null record as infinitely old, so an unreadable receipt (EACCES, a delete-pending read on Windows, or the new O_NOFOLLOW refusal for a symlink that appears after the contention inspection) takes the stale branch and is reclaimable with --force. The fix here should separate an unreadable receipt from a stale one at both the first read and the gated reread: wait or refuse instead of reclaiming, keeping the ENOENT retry and the policy for receipts that were read and found stale."
 body: "## Observed\n\nOn Windows, a released lock can stay delete-pending for a short time. While it does, opening it fails with EPERM, EACCES or EBUSY. The exclusive create already treats those codes as contention when the parent stays writable (pm-fqlocp, GH-1183), and the entry inspection lets them through (pm-jd2zim). The lock read that follows (`readLockInfo`) reports the same failure as `lock_info_read_failed` with no owner. `isStaleLock(null)` then counts the missing timestamp as infinitely old, so the acquisition goes to the stale-reclaim path. With the default policy (`forceRequiredForStaleLock`), it refuses at once with `stale_lock_requires_override` instead of waiting out a release that is still finishing.\n\n## Expected\n\nA delete-pending read on Windows is contention, not a stale owner: the bounded wait goes on (with backoff), and the next attempt either creates the lock or sees the next owner.\n\n## Notes\n\n- This predates the pm-jd2zim change; that change only made the inspection step precise, and its docs now say the read classifies the entry as before.\n- A fix must not create a hot retry loop: an absent-looking read currently leads to an immediate re-create without backoff.\n- Reproduce with fs doubles that fail the exclusive create, the lstat and the read with EPERM while the parent stays writable, on platform `win32`."

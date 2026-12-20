@@ -430,8 +430,10 @@ tracker root, that root may itself be a symlink, as everywhere else.
 
 Below the verified lock directory, pm never follows a symlink. Every lock
 entry read (acquisition, release, the commit fence, the sweep and the health
-scan) and every cleanup-gate owner read refuses a final symlink (`O_NOFOLLOW`;
-Windows defines no such flag), and the gate owner is created exclusively. Each
+scan) and every cleanup-gate owner read refuses a final symlink with
+`O_NOFOLLOW`, and the gate owner is created exclusively. A runtime without
+`O_NOFOLLOW` (Windows) reads a symlinked entry's target as before; creating a
+symlink there needs a privilege that pm does not use. Each
 subdirectory pm works inside, a cleanup gate or `recoveries/`, must be a real
 directory right before each step inside it, and a gate being removed must
 still be the directory first seen; otherwise that step does not happen. A
