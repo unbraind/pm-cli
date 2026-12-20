@@ -943,12 +943,13 @@ describe("unbound lock directories re-walk before each pathname step (pm-jd2zim)
     await withTempDir("pm-lock-step-", async (tempDir) => {
       const lockPath = path.join(tempDir, "probe.lock");
       const gatePath = `${lockPath}.stale-cleanup`;
-      const created = guardRefusingAfter(2);
+      // Creation walks before the mkdir, the identity lookup, the gate check and the owner write.
+      const created = guardRefusingAfter(4);
       const release = await lockInternals.acquireStaleCleanupGate(lockPath, "probe", created.guard);
       expect(release).toBeTypeOf("function");
       // The refusal propagates, so the fenced operation cannot report success.
       await expect(release?.()).rejects.toThrow("replaced");
-      expect(created.calls()).toBe(3);
+      expect(created.calls()).toBe(5);
       await expect(fs.readdir(gatePath)).resolves.toEqual(["owner.json"]);
 
       // A refusal after the gate directory was made propagates and writes nothing through it.
@@ -1821,6 +1822,70 @@ describe("a cleanup gate's initialization acts only on the directory it made", (
         return realLstat(...args);
       }) as never);
       expect(await lockInternals.tryCreateStaleCleanupGate(gate, undefined)).toBeNull();
+    });
+  });
+});
+
+describe("every filesystem call below the lock directory follows a walk", () => {
+  type TraceEntry = { kind: "guard" } | { kind: "fs"; call: string; target: string };
+
+  /** Record each guard run and each filesystem call on a path below `locksDir`, in order. */
+  function traceBelow(locksDir: string): { trace: TraceEntry[]; guard: () => Promise<void> } {
+    const trace: TraceEntry[] = [];
+    for (const call of ["lstat", "stat", "readFile", "writeFile", "mkdir", "rename", "readdir", "rmdir", "unlink", "open"] as const) {
+      const real = (fs[call] as (...args: unknown[]) => Promise<unknown>).bind(fs);
+      vi.spyOn(fs, call).mockImplementation((async (...args: unknown[]) => {
+        const target = String(args[0]);
+        if (target.startsWith(`${locksDir}${path.sep}`)) trace.push({ kind: "fs", call, target });
+        return real(...args);
+      }) as never);
+    }
+    return {
+      trace,
+      guard: async () => {
+        trace.push({ kind: "guard" });
+      },
+    };
+  }
+
+  function unguardedCalls(trace: TraceEntry[]): string[] {
+    return trace.flatMap((entry, index) =>
+      entry.kind === "fs" && trace[index - 1]?.kind !== "guard" ? [`${entry.call} ${path.basename(entry.target)}`] : [],
+    );
+  }
+
+  it("walks right before each call of gate creation, release, expiry, retirement, removal and the recovery audit", async () => {
+    await withTempDir("pm-lock-trace-", async (tempDir) => {
+      const locksDir = path.join(tempDir, "locks");
+      await fs.mkdir(locksDir);
+      const lockPath = path.join(locksDir, "probe.lock");
+      const gatePath = `${lockPath}.stale-cleanup`;
+      const { trace, guard } = traceBelow(locksDir);
+
+      // Only the calls of the operations under test are checked, not the fixture's own.
+      const checked: TraceEntry[] = [];
+      const phase = async (run: () => Promise<unknown>) => {
+        trace.length = 0;
+        await run();
+        checked.push(...trace);
+      };
+      // Creation and release.
+      await phase(async () => (await lockInternals.acquireStaleCleanupGate(lockPath, "probe", guard))?.());
+      // An expired gate of a dead owner is retired into recoveries/, and a new gate is taken.
+      await fs.mkdir(gatePath);
+      await fs.writeFile(path.join(gatePath, "owner.json"), `${JSON.stringify({ token: "t", pid: 2 ** 22 + 3 })}\n`);
+      const old = new Date(Date.now() - 24 * 3600 * 1000);
+      await fs.utimes(gatePath, old, old);
+      await phase(async () => (await lockInternals.acquireStaleCleanupGate(lockPath, "probe", guard))?.());
+      // A gate tree is removed step by step, and a recovery audit is written.
+      await fs.mkdir(path.join(gatePath, "nested"), { recursive: true });
+      await fs.writeFile(path.join(gatePath, "nested", "extra"), "x");
+      await phase(async () => expect(await lockInternals.removeStaleCleanupGateDirectory(gatePath, guard)).toBe(true));
+      await phase(() => recordDeadLockRecovery(lockPath, "{}", guard));
+
+      expect(checked.some((entry) => entry.kind === "fs" && entry.call === "rename")).toBe(true);
+      expect(checked.filter((entry) => entry.kind === "fs").length).toBeGreaterThan(20);
+      expect(unguardedCalls(checked)).toEqual([]);
     });
   });
 });

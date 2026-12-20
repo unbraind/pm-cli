@@ -910,6 +910,7 @@ async function readStaleCleanupGateOwner(
   // that is not a real directory has an unknown owner, and the owner file
   // itself is opened without following a final symlink. The step guard runs
   // right before the read, and its refusal propagates (pm-jd2zim).
+  await guard?.();
   let gate: Awaited<ReturnType<typeof fs.lstat>>;
   try {
     gate = await fs.lstat(gatePath);
@@ -956,9 +957,11 @@ class GateSubtreeReplaced extends Error {}
  * Whether `dirPath`, below the verified lock directory, is a real directory
  * right now (never a symlink, which would lead outside it), and, given
  * `expected`, the same directory. Steps inside a gate or `recoveries/` run
- * only after this holds (pm-jd2zim).
+ * only after this holds. `guard` runs right before the lookup, as before
+ * every filesystem call below the lock directory (pm-jd2zim).
  */
-async function isRealSubdirectory(dirPath: string | Buffer, expected?: BigIntStats): Promise<boolean> {
+async function isRealSubdirectory(dirPath: string | Buffer, guard: LockStepGuard, expected?: BigIntStats): Promise<boolean> {
+  await guard?.();
   let stats: BigIntStats;
   try {
     stats = await fs.lstat(dirPath, { bigint: true });
@@ -1001,7 +1004,7 @@ async function removeTreeSequentially(target: string | Buffer, guard: LockStepGu
     if (!isErrno(error, "ENOTEMPTY") && !isErrno(error, "EEXIST")) return false;
   }
   const inside: LockStepGuard = async () => {
-    if (!(await isRealSubdirectory(target, stats))) throw new GateSubtreeReplaced();
+    if (!(await isRealSubdirectory(target, guard, stats))) throw new GateSubtreeReplaced();
     await guard?.();
   };
   await inside();
@@ -1041,8 +1044,6 @@ async function releaseStaleCleanupGate(
   token: string,
   guard: LockStepGuard,
 ): Promise<void> {
-  // A replaced directory refuses before anything is looked up through it.
-  await guard?.();
   let owner = await readStaleCleanupGateOwner(gatePath, guard);
   for (let attempt = 0; owner === undefined && attempt < 3; attempt += 1) {
     await sleepWithJitter(LOCK_WAIT_INITIAL_DELAY_MS);
@@ -1070,6 +1071,7 @@ async function tryCreateStaleCleanupGate(
   // The gate's identity, taken while it is too young for any peer to reclaim,
   // so the owner write and a failed initialization's cleanup act only on the
   // directory this attempt made.
+  await guard?.();
   let made: BigIntStats;
   try {
     made = await fs.lstat(gatePath, { bigint: true });
@@ -1083,7 +1085,7 @@ async function tryCreateStaleCleanupGate(
   };
   // A gate reclaimed and replaced while this attempt initialized belongs to
   // its new owner: contention, and nothing of it is touched.
-  if (!(await isRealSubdirectory(gatePath, made))) return null;
+  if (!(await isRealSubdirectory(gatePath, guard, made))) return null;
   // A lock directory replaced after the mkdir leaves the empty gate where it
   // was made, and the refusal propagates before anything is written through it.
   await guard?.();
@@ -1122,7 +1124,7 @@ async function retireCleanupGateGeneration(
   // after checking eligibility; only that same generation may be retired.
   if ((await readStaleCleanupGateOwner(gatePath, guard))?.token !== token)
     return false;
-  if (!(await isRealSubdirectory(recoveries))) return false;
+  if (!(await isRealSubdirectory(recoveries, guard))) return false;
   await guard?.();
   try {
     await fs.rename(gatePath, path.join(recoveries, `gate-${generation}`));
@@ -1237,7 +1239,7 @@ export async function recordDeadLockRecovery(
   await guard?.();
   const made = await ensureRecoveryDirectory(directory, guard);
   if (!made.ok) throw made.error;
-  if (!(await isRealSubdirectory(directory))) {
+  if (!(await isRealSubdirectory(directory, guard))) {
     throw Object.assign(new Error(`Recovery directory is not a directory: ${directory}`), { code: "ENOTDIR" });
   }
   await guard?.();
