@@ -923,9 +923,10 @@ async function readStaleCleanupGateOwner(
 async function removeStaleCleanupGateDirectory(
   gatePath: string,
   guard?: LockStepGuard,
+  expected?: BigIntStats,
 ): Promise<boolean> {
   try {
-    return await removeTreeSequentially(gatePath, guard);
+    return await removeTreeSequentially(gatePath, guard, expected);
   } catch (error: unknown) {
     if (error instanceof GateSubtreeReplaced) return false;
     throw error;
@@ -957,11 +958,12 @@ async function isRealSubdirectory(dirPath: string | Buffer, expected?: BigIntSta
  * `fs.rm`, a failure leaves no child operation pending, so none can resolve a
  * descriptor path after the lock directory's binding is released and its
  * descriptor number reused. Every step inside a directory first proves it is
- * still the directory first seen, never a symlink put in its place. Returns
+ * still the directory first seen, never a symlink put in its place, and an
+ * `expected` identity restricts the removal to that directory. Returns
  * false when a filesystem step fails (an entry already gone counts as
  * removed); a guard refusal propagates.
  */
-async function removeTreeSequentially(target: string | Buffer, guard: LockStepGuard): Promise<boolean> {
+async function removeTreeSequentially(target: string | Buffer, guard: LockStepGuard, expected?: BigIntStats): Promise<boolean> {
   await guard?.();
   let stats: BigIntStats;
   try {
@@ -969,6 +971,8 @@ async function removeTreeSequentially(target: string | Buffer, guard: LockStepGu
   } catch (error: unknown) {
     return isFileMissingError(error);
   }
+  // Given the identity of the directory meant, anything else there is kept.
+  if (expected !== undefined && (stats.dev !== expected.dev || stats.ino !== expected.ino)) return false;
   await guard?.();
   if (!stats.isDirectory()) return attemptRemoval(() => fs.unlink(target));
   // An empty gate is removed without reading it, so one this process may
@@ -1047,6 +1051,15 @@ async function tryCreateStaleCleanupGate(
     }
     return null;
   }
+  // The gate's identity, taken while it is too young for any peer to reclaim,
+  // so the owner write and a failed initialization's cleanup act only on the
+  // directory this attempt made.
+  let made: BigIntStats;
+  try {
+    made = await fs.lstat(gatePath, { bigint: true });
+  } catch {
+    return null;
+  }
   const owner: StaleCleanupGateOwner = {
     ...(await captureProcessIdentity()),
     host_identity: (await captureLockOwnerIdentity()).host_identity,
@@ -1055,18 +1068,21 @@ async function tryCreateStaleCleanupGate(
   // A directory replaced after the mkdir leaves the empty gate where it was
   // made, and the refusal propagates before anything is written through it.
   await guard?.();
+  // A gate reclaimed and replaced while this attempt initialized belongs to
+  // its new owner: contention, and nothing of it is touched.
+  if (!(await isRealSubdirectory(gatePath, made))) return null;
   try {
-    // The owner is written only into the real directory just made, and never
-    // through a planted file or symlink (exclusive create).
-    if (!(await isRealSubdirectory(gatePath))) throw new GateSubtreeReplaced();
+    // Exclusive create: never through a planted file or symlink.
     await fs.writeFile(
       path.join(gatePath, STALE_CLEANUP_GATE_OWNER_FILE),
       `${JSON.stringify(owner)}\n`,
       { encoding: "utf8", flag: "wx" },
     );
-  } catch {
+  } catch (error: unknown) {
+    // An owner already recorded there is someone else's: contention.
+    if (isErrno(error, "EEXIST")) return null;
     // A refused guard leaves the failed gate where it was made.
-    await removeStaleCleanupGateDirectory(gatePath, guard);
+    await removeStaleCleanupGateDirectory(gatePath, guard, made);
     return null;
   }
   return owner;
@@ -1370,6 +1386,7 @@ export const _testOnly = {
   removeStaleCleanupGateDirectory,
   readStaleCleanupGateOwner,
   retireCleanupGateGeneration,
+  tryCreateStaleCleanupGate,
 };
 
 /** A held tracker lock whose commits can be fenced against a lost lease. */

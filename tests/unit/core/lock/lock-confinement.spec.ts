@@ -1712,3 +1712,89 @@ describe("nothing below the verified lock directory is followed through a symlin
     });
   });
 });
+
+describe("a cleanup gate's initialization acts only on the directory it made", () => {
+  const peerOwner = `${JSON.stringify({ pid: process.pid, token: "peer" })}\n`;
+
+  async function gateFixture(tempDir: string) {
+    const { pmRoot } = await makeTracker(tempDir);
+    const locksDir = path.join(pmRoot, "locks");
+    await fs.mkdir(locksDir);
+    return path.join(locksDir, "a.lock.stale-cleanup");
+  }
+
+  /** What a peer does after reclaiming this attempt's expired, still-empty gate. */
+  async function replaceWithPeerGate(gate: string): Promise<void> {
+    await fs.rename(gate, `${gate}.reclaimed`);
+    await fs.mkdir(gate);
+    await fs.writeFile(path.join(gate, "owner.json"), peerOwner);
+  }
+
+  it("leaves a gate that a peer reclaimed and replaced while this attempt initialized", async () => {
+    await withTempDir("pm-gate-init-", async (tempDir) => {
+      const gate = await gateFixture(tempDir);
+      let calls = 0;
+      const guard = async () => {
+        calls += 1;
+        if (calls === 2) await replaceWithPeerGate(gate);
+      };
+      expect(await lockInternals.tryCreateStaleCleanupGate(gate, guard)).toBeNull();
+      expect(await fs.readFile(path.join(gate, "owner.json"), "utf8")).toBe(peerOwner);
+    });
+  });
+
+  it("treats an owner already recorded in the gate as contention and removes nothing", async () => {
+    await withTempDir("pm-gate-init-", async (tempDir) => {
+      const gate = await gateFixture(tempDir);
+      let calls = 0;
+      const guard = async () => {
+        calls += 1;
+        if (calls === 2) await fs.writeFile(path.join(gate, "owner.json"), peerOwner);
+      };
+      expect(await lockInternals.tryCreateStaleCleanupGate(gate, guard)).toBeNull();
+      expect(await fs.readFile(path.join(gate, "owner.json"), "utf8")).toBe(peerOwner);
+    });
+  });
+
+  it("cleans up a failed owner write only in the gate this attempt made", async () => {
+    await withTempDir("pm-gate-init-", async (tempDir) => {
+      const gate = await gateFixture(tempDir);
+      const realWriteFile = fs.writeFile.bind(fs) as (...args: unknown[]) => Promise<void>;
+      let replace = true;
+      vi.spyOn(fs, "writeFile").mockImplementation((async (...args: unknown[]) => {
+        if (String(args[0]) === path.join(gate, "owner.json") && replace) {
+          replace = false;
+          await replaceWithPeerGate(gate);
+          throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+        }
+        return realWriteFile(...args);
+      }) as never);
+      expect(await lockInternals.tryCreateStaleCleanupGate(gate, undefined)).toBeNull();
+      expect(await fs.readFile(path.join(gate, "owner.json"), "utf8")).toBe(peerOwner);
+
+      // Without a replacement, the failed initialization removes its own gate.
+      await fs.rm(gate, { recursive: true });
+      vi.mocked(fs.writeFile).mockImplementationOnce(async () => {
+        throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+      });
+      expect(await lockInternals.tryCreateStaleCleanupGate(gate, undefined)).toBeNull();
+      await expect(fs.lstat(gate)).rejects.toMatchObject({ code: "ENOENT" });
+    });
+  });
+
+  it("gives up when the new gate cannot be inspected", async () => {
+    await withTempDir("pm-gate-init-", async (tempDir) => {
+      const gate = await gateFixture(tempDir);
+      const realLstat = fs.lstat.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+      let failed = false;
+      vi.spyOn(fs, "lstat").mockImplementation((async (...args: unknown[]) => {
+        if (String(args[0]) === gate && !failed) {
+          failed = true;
+          throw Object.assign(new Error("i/o error"), { code: "EIO" });
+        }
+        return realLstat(...args);
+      }) as never);
+      expect(await lockInternals.tryCreateStaleCleanupGate(gate, undefined)).toBeNull();
+    });
+  });
+});
