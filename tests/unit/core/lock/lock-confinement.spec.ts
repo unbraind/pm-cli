@@ -1822,6 +1822,9 @@ describe("a cleanup gate's initialization acts only on the directory it made", (
         return realLstat(...args);
       }) as never);
       expect(await lockInternals.tryCreateStaleCleanupGate(gate, undefined)).toBeNull();
+      // The attempt's own empty gate is removed, so a retry is not held off.
+      await expect(fs.lstat(gate)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await lockInternals.tryCreateStaleCleanupGate(gate, undefined)).not.toBeNull();
     });
   });
 });

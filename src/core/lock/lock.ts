@@ -1076,6 +1076,9 @@ async function tryCreateStaleCleanupGate(
   try {
     made = await fs.lstat(gatePath, { bigint: true });
   } catch {
+    // Too young for any peer to have reclaimed, the gate is this attempt's:
+    // remove it so a one-off lookup failure does not hold off retries.
+    await removeStaleCleanupGateDirectory(gatePath, guard);
     return null;
   }
   const owner: StaleCleanupGateOwner = {
