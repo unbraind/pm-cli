@@ -157,6 +157,14 @@ function resolveSha(explicitSha) {
 }
 
 /**
+ * Whether a status context names DeepScan under Unicode case folding, so a
+ * variant such as `Deepſcan` (U+017F folds to s) is recognized too.
+ */
+function namesDeepScan(context) {
+  return /deepscan/iu.test(context);
+}
+
+/**
  * Return whether the combined-status payload proves DeepScan posted nothing:
  * the status list is an array GitHub reports as complete (total_count equals
  * its length, so no later page exists) and no entry's context names DeepScan
@@ -171,7 +179,7 @@ function deepScanProvenAbsent(statusPayload) {
     statuses.every(
       (entry) =>
         typeof entry?.context === "string" &&
-        !entry.context.toLowerCase().includes("deepscan"),
+        !namesDeepScan(entry.context),
     )
   );
 }
@@ -306,9 +314,12 @@ function outageWaiverReader(sha) {
   let outage;
   const read = () => {
     // Read raw bytes: a lossy UTF-8 decode must never reach validation.
+    // Bind the registry to the candidate's committed bytes: a local
+    // refs/replace entry must never substitute another blob, as in
+    // release-tag-provenance.mjs.
     const blob = spawnSync(
       GIT,
-      ["cat-file", "blob", `${sha}:${OUTAGE_WAIVERS_PATH}`],
+      ["--no-replace-objects", "cat-file", "blob", `${sha}:${OUTAGE_WAIVERS_PATH}`],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
     // A capture error (such as ENOBUFS) can arrive with status 0 and a
@@ -388,7 +399,7 @@ function statusAbsenceGap(result) {
     ? payload.statuses.find(
         (entry) =>
           typeof entry?.context === "string" &&
-          entry.context.toLowerCase().includes("deepscan"),
+          namesDeepScan(entry.context),
       )
     : undefined;
   if (posted !== undefined) {
@@ -417,13 +428,19 @@ function readCommitStatus(repository, sha) {
 }
 
 /**
- * Prove that DeepScan posted nothing for one commit (pm-sx9bnp): a fresh read,
- * judged with every earlier read in this run. Return null when proven, or the
- * first cause seen.
+ * Prove that DeepScan posted nothing for every commit a waiver decision rests
+ * on (pm-sx9bnp): a fresh read of each, judged with every earlier read in this
+ * run. Return null when all are proven, or the earliest gap observed among
+ * them, so a later transport failure never hides an earlier posted result.
  */
-function deepScanAbsenceGap(repository, sha) {
-  readCommitStatus(repository, sha);
-  return DEEPSCAN_ABSENCE_GAPS.get(sha) ?? null;
+function deepScanAbsenceGap(repository, commits) {
+  for (const commit of commits) {
+    readCommitStatus(repository, commit);
+  }
+  const first = [...DEEPSCAN_ABSENCE_GAPS].find(([commit]) =>
+    commits.includes(commit),
+  );
+  return first === undefined ? null : { commit: first[0], gap: first[1] };
 }
 
 /**
@@ -457,17 +474,18 @@ function waiveMissingDeepScan(evidence, decision, outageReader) {
   ) {
     return evidence;
   }
-  for (const commit of [...decision.chain, evidence.analyzedSha]) {
-    const gap = deepScanAbsenceGap(decision.repository, commit);
-    if (gap !== null) {
-      return {
-        ...evidence,
-        deepScan: {
-          ok: false,
-          reason: `${evidence.deepScan.reason}; no DeepScan outage waiver can apply because the status list of ${commit.slice(0, 12)} ${gap}`,
-        },
-      };
-    }
+  const unproven = deepScanAbsenceGap(decision.repository, [
+    ...decision.chain,
+    evidence.analyzedSha,
+  ]);
+  if (unproven !== null) {
+    return {
+      ...evidence,
+      deepScan: {
+        ok: false,
+        reason: `${evidence.deepScan.reason}; no DeepScan outage waiver can apply because the status list of ${unproven.commit.slice(0, 12)} ${unproven.gap}`,
+      },
+    };
   }
   return {
     ...evidence,

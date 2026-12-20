@@ -310,7 +310,12 @@ function outageRegistryResponse(registry: unknown) {
   }
   return {
     status: 0,
-    stdout: typeof registry === "string" ? registry : JSON.stringify(registry),
+    // Strings and raw bytes pass through unchanged, so byte-level cases reach
+    // the gate's strict decoder.
+    stdout:
+      typeof registry === "string" || Buffer.isBuffer(registry)
+        ? registry
+        : JSON.stringify(registry),
     stderr: "",
   };
 }
@@ -380,7 +385,7 @@ function mockCommands({
   outageRegistry?: unknown;
 } = {}) {
   const spawnSync = vi.fn((_command: string, args: string[]) => {
-    if (args[0] === "cat-file") {
+    if (args[1] === "cat-file") {
       return outageRegistryResponse(outageRegistry);
     }
     if (args[0] === "repo") {
@@ -629,7 +634,7 @@ function mockGeneratedReleaseCandidate(
     if (args[0] === "repo") {
       return { status: 0, stdout: "unbraind/pm-cli\n", stderr: "" };
     }
-    if (args[0] === "cat-file") {
+    if (args[1] === "cat-file") {
       return outageRegistryResponse(controls.outageRegistry ?? null);
     }
     return (
@@ -2621,7 +2626,7 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
     `DeepScan status is missing for the exact commit; no DeepScan outage waiver can apply because the status list of ${sha.slice(0, 12)} ${gap}`;
   const CASE_VARIANT_GAP = 'names "deepscan" (failure: 1 new issue)';
   const readsRegistry = (spawnSync: ReturnType<typeof vi.fn>) =>
-    spawnSync.mock.calls.some(([, args]) => (args as string[])[0] === "cat-file");
+    spawnSync.mock.calls.some(([, args]) => (args as string[])[1] === "cat-file");
 
   interface ReviewedFallback {
     candidateStatuses?: unknown;
@@ -2644,7 +2649,7 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
   }: ReviewedFallback = {}) {
     const spawnSync = vi.fn((_command: string, args: string[]) => {
       const target = String(args[1] ?? "");
-      if (args[0] === "cat-file") return outageRegistryResponse(registry);
+      if (args[1] === "cat-file") return outageRegistryResponse(registry);
       if (args[0] === "repo") return json("unbraind/pm-cli\n");
       if (args[0] === "rev-parse") {
         if (target.endsWith("^2")) return json(`${PR_HEAD_SHA}\n`);
@@ -2770,7 +2775,12 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
     expect(process.exitCode).toBe(0);
     expect(spawnSync).toHaveBeenCalledWith(
       expect.any(String),
-      ["cat-file", "blob", `${SHA}:config/hosted-analyzer-outage-waivers.json`],
+      [
+        "--no-replace-objects",
+        "cat-file",
+        "blob",
+        `${SHA}:config/hosted-analyzer-outage-waivers.json`,
+      ],
       expect.any(Object),
     );
   });
@@ -2781,7 +2791,7 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
     await runJson([], "hostedAnalysisOutageClock");
     const readOrder =
       spawnSync.mock.invocationCallOrder[
-        spawnSync.mock.calls.findIndex(([, args]) => args[0] === "cat-file")
+        spawnSync.mock.calls.findIndex(([, args]) => args[1] === "cat-file")
       ];
     expect(nowSpy.mock.invocationCallOrder.at(-1)).toBeGreaterThan(
       Number(readOrder),
@@ -2941,14 +2951,17 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
     {
       label: "with registry bytes that are not UTF-8",
       headChecks: codeFactorAt(IN_WINDOW),
+      // The invalid byte sits inside the reason string, so a lossy decode
+      // would still parse; only the strict decoder refuses it.
       registry: Buffer.concat([
-        Buffer.from(JSON.stringify(OUTAGE_REGISTRY).slice(0, -3)),
+        Buffer.from(JSON.stringify(OUTAGE_REGISTRY).split("EOF")[0]),
         Buffer.from([0xe9]),
-        Buffer.from("]}"),
+        Buffer.from(`EOF${JSON.stringify(OUTAGE_REGISTRY).split("EOF")[1]}`),
       ]),
       expected: "no DeepScan outage waiver is in effect (invalid_registry)",
+      detail: "config/hosted-analyzer-outage-waivers.json is not valid UTF-8.",
     },
-  ])("refuses a missing DeepScan result $label", async ({ label, headChecks, registry, expected }) => {
+  ])("refuses a missing DeepScan result $label", async ({ label, headChecks, registry, expected, detail }) => {
     mockReviewedFallback({ headChecks, registry });
     const payload = await runJson([], `hostedAnalysisOutageRefused${label}`);
     expect(payload.ok).toBe(false);
@@ -2958,6 +2971,11 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
     expect(payload.outage_waivers?.path).toBe(
       "config/hosted-analyzer-outage-waivers.json",
     );
+    if (detail !== undefined) {
+      expect(payload.outage_waivers?.findings).toEqual([
+        { kind: "invalid_registry", detail },
+      ]);
+    }
     expect(process.exitCode).toBe(1);
   });
 
@@ -3098,7 +3116,7 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
     let candidateCheckReads = 0;
     const spawnSync = vi.fn((_command: string, args: string[]) => {
       const target = String(args[1] ?? "");
-      if (args[0] === "cat-file") return outageRegistryResponse(OUTAGE_REGISTRY);
+      if (args[1] === "cat-file") return outageRegistryResponse(OUTAGE_REGISTRY);
       if (args[0] === "repo") return json("unbraind/pm-cli\n");
       if (args[0] === "rev-parse") {
         if (target.endsWith("^2")) return { status: 128, stdout: "", stderr: "" };
@@ -3335,7 +3353,7 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
     const spawnSync = mockReviewedFallback();
     const route = spawnSync.getMockImplementation()!;
     spawnSync.mockImplementation((command: string, args: string[]) =>
-      args[0] === "cat-file" ? blob : route(command, args),
+      args[1] === "cat-file" ? blob : route(command, args),
     );
     const payload = await runJson([], `hostedAnalysisOutageTruncatedRegistry${label}`);
     expect(payload.reason).toBe(
@@ -3404,5 +3422,34 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
       analyzers: { deepscan: { new_issues: 0 } },
     });
     expect(readsRegistry(spawnSync)).toBe(false);
+  });
+  it("recognizes a Unicode case variant of the DeepScan context", async () => {
+    const spawnSync = mockReviewedFallback({
+      headStatuses: {
+        statuses: [{ context: "Deep\u017fcan", state: "failure" }],
+        total_count: 1,
+      },
+    });
+    const payload = await runJson([], "hostedAnalysisOutageLongS");
+    expect(payload.reason).toBe(
+      unproven(PR_HEAD_SHA, 'names "Deep\u017fcan" (failure)'),
+    );
+    expect(readsRegistry(spawnSync)).toBe(false);
+  });
+
+  it("reports the earliest gap across commits, not the first in chain order", async () => {
+    const spawnSync = mockReviewedFallback({ headStatuses: CASE_VARIANT_FAILURE });
+    const route = spawnSync.getMockImplementation()!;
+    let candidateStatusReads = 0;
+    spawnSync.mockImplementation((command: string, args: string[]) => {
+      if (String(args[1] ?? "") === `repos/unbraind/pm-cli/commits/${SHA}/status`) {
+        candidateStatusReads += 1;
+        if (candidateStatusReads > 1) return { status: 1, stdout: "", stderr: "HTTP 502" };
+      }
+      return route(command, args);
+    });
+    const payload = await runJson([], "hostedAnalysisOutageEarliestGap");
+    expect(candidateStatusReads).toBe(2);
+    expect(payload.reason).toBe(unproven(PR_HEAD_SHA, CASE_VARIANT_GAP));
   });
 });

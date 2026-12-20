@@ -641,10 +641,13 @@ return a receipt or failure status. Module imports expose the collector without
 starting verification.
 
 Push the final implementation commit through a reviewed pull request first,
-wait for DeepScan and CodeFactor to finish on that reviewed SHA (during a
-declared DeepScan outage, wait for CodeFactor; see
-[Analyzer outage waivers](#analyzer-outage-waivers)), then run the canonical
-registry-owned preflight:
+wait for DeepScan and CodeFactor to finish on that reviewed SHA, then run the
+canonical registry-owned preflight. During a declared DeepScan outage
+([Analyzer outage waivers](#analyzer-outage-waivers)) the waiver never applies
+to the reviewed head itself, because that is exact-commit evidence: wait for
+CodeFactor on the reviewed SHA, land the pull request, and run the preflight
+on the merged `main` commit, whose evidence resolves through the reviewed
+head:
 
 ```bash
 pnpm verify:preflight
