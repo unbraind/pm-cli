@@ -388,9 +388,10 @@ order:
    missing target, they fetch that target with its missing ancestry, without
    writing refs; if that fetch fails, ancestry is unknown and they still
    refuse. A remote tag published after this checkout (its target descends
-   from `HEAD`) is ignored with a warning. Only when the remote listing itself
-   cannot be read (no remote configured, unreachable, or past the deadline) do
-   they warn and use local history. Release tags are immutable: if git rejects a tag update,
+   from `HEAD`) is ignored with a warning. When the remote listing cannot be
+   read (no remote configured, unreachable, or past the deadline), or Git
+   cannot read the local tags, they warn and use local history without
+   comparing tags. Release tags are immutable: if git rejects a tag update,
    investigate the disagreement instead of forcing it.
 2. Start from `main`'s `CHANGELOG.md` (`git checkout origin/main --
    CHANGELOG.md`) instead of resolving the file by hand. A plain merge can move
@@ -792,9 +793,10 @@ A waiver applies only when all of these hold:
   corroborating evidence.
 - The evidence comes from a reviewed pull-request head: the identical-tree
   merge parent or squash head that the gate already resolves from the merged
-  pull request. Exact-commit evidence is never waived, so a commit that
-  reached `main` without a reviewed pull request still needs both analyzers,
-  as the direct-push rule above requires.
+  pull request, and a different commit from the candidate. Exact-commit
+  evidence is never waived, including a pull request whose head is the merge
+  commit itself, so a commit that reached `main` without a reviewed pull
+  request still needs both analyzers, as the direct-push rule above requires.
 - DeepScan provably posted no status for the analyzed commit: the combined
   status list is an array that GitHub reports as complete (`total_count`
   equals its length, so no later page exists), and no context names DeepScan
@@ -840,8 +842,10 @@ provenance refusal names the parent and its cause in `release_parent_sha` and
 set `outage_ended_at` or remove the waiver in the next reviewed pull request.
 An expired waiver has no effect but is reported until it is removed.
 Admission is not recorded beyond the waiver's lifetime. Re-running the gate on
-a release cut after its parent's waiver expired refuses again and names the
-parent's expired waiver; publishing the existing tag does not run the gate.
+a release cut whose parent still lacks a DeepScan status after the waiver
+expired refuses again and names the expired waiver; if DeepScan has since
+posted a passing status for the reviewed head, the re-run passes without the
+registry. Publishing the existing tag does not run the gate.
 
 ### Reviewed Delivery Closeout
 

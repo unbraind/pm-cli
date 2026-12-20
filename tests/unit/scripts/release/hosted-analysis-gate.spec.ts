@@ -3009,7 +3009,7 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
     const payload = await runJson([], `hostedAnalysisOutageMergeParent${label}`);
     expect(payload).toMatchObject({
       ok: false,
-      reason: "DeepScan status is missing for the exact commit",
+      reason: `DeepScan status is missing for the exact commit; no DeepScan outage waiver can apply because the status list of ${SHA.slice(0, 12)} is incomplete or names DeepScan under another context`,
       analysis_source: "identical_tree_merge_parent",
     });
     expect(payload).not.toHaveProperty("outage_waivers");
@@ -3074,8 +3074,49 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
     )) as GatePayload & Record<string, unknown>;
     expect(payload.ok).toBe(false);
     expect(payload.release_parent_refusal).toBe(
-      "DeepScan status is missing for the exact commit",
+      `DeepScan status is missing for the exact commit; no DeepScan outage waiver can apply because the status list of ${SHA.slice(0, 12)} is incomplete or names DeepScan under another context`,
     );
+    expect(payload).not.toHaveProperty("outage_waivers");
+    expect(readsRegistry(spawnSync)).toBe(false);
+  });
+
+  it("never waives a reviewed head that is the candidate commit itself", async () => {
+    let candidateCheckReads = 0;
+    const spawnSync = vi.fn((_command: string, args: string[]) => {
+      const target = String(args[1] ?? "");
+      if (args[0] === "cat-file") return outageRegistryResponse(OUTAGE_REGISTRY);
+      if (args[0] === "repo") return json("unbraind/pm-cli\n");
+      if (args[0] === "rev-parse") {
+        if (target.endsWith("^2")) return { status: 128, stdout: "", stderr: "" };
+        if (target.endsWith("^{tree}")) return json(`${TREE_SHA}\n`);
+        return json(`${SHA}\n`);
+      }
+      if (target.endsWith("/protection")) return json(STRICT_PROTECTION);
+      if (target === `repos/unbraind/pm-cli/commits/${SHA}/pulls?per_page=100`) {
+        return reviewedPullRequestResponse(SHA);
+      }
+      if (target === `repos/unbraind/pm-cli/git/commits/${SHA}`) {
+        return json({ tree: { sha: TREE_SHA } });
+      }
+      if (target === `repos/unbraind/pm-cli/commits/${SHA}/status`) {
+        return json(NO_DEEPSCAN);
+      }
+      if (target === `repos/unbraind/pm-cli/commits/${SHA}/check-runs?per_page=100`) {
+        candidateCheckReads += 1;
+        // CodeFactor becomes visible between the exact read and the re-read.
+        return json(candidateCheckReads === 1 ? { check_runs: [] } : codeFactorAt(IN_WINDOW));
+      }
+      return { status: 1, stdout: "", stderr: "unexpected command" };
+    });
+    vi.doMock("node:child_process", () => ({ spawnSync }));
+    const payload = await runJson([], "hostedAnalysisOutageSelfHead");
+    expect(candidateCheckReads).toBe(2);
+    expect(payload).toMatchObject({
+      ok: false,
+      reason: "DeepScan status is missing for the exact commit",
+      analyzed_sha: SHA,
+      analysis_source: "identical_tree_squash_pr_head",
+    });
     expect(payload).not.toHaveProperty("outage_waivers");
     expect(readsRegistry(spawnSync)).toBe(false);
   });
