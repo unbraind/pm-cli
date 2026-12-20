@@ -1076,9 +1076,9 @@ async function tryCreateStaleCleanupGate(
   try {
     made = await fs.lstat(gatePath, { bigint: true });
   } catch {
-    // Too young for any peer to have reclaimed, the gate is this attempt's:
-    // remove it so a one-off lookup failure does not hold off retries.
-    await removeStaleCleanupGateDirectory(gatePath, guard);
+    // Whose directory this is cannot be told, so nothing is removed: an
+    // attempt can stall long enough for a peer to reclaim and replace it. An
+    // ownerless gate expires and is reclaimed after the stale age.
     return null;
   }
   const owner: StaleCleanupGateOwner = {

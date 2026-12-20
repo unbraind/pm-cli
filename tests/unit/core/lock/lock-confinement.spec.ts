@@ -1679,6 +1679,25 @@ describe("nothing below the verified lock directory is followed through a symlin
     });
   });
 
+  it("stops removing a gate that disappears after it was listed", async () => {
+    await withTempDir("pm-gate-remove-", async (tempDir) => {
+      const gate = path.join(tempDir, "a.lock.stale-cleanup");
+      await fs.mkdir(gate);
+      await fs.writeFile(path.join(gate, "owner.json"), ownerRecord("ours"));
+      const realReaddir = fs.readdir.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+      vi.spyOn(fs, "readdir").mockImplementation((async (...args: unknown[]) => {
+        const names = await realReaddir(...args);
+        // A peer removes the gate between the listing and the first step inside it.
+        if (String(args[0]) === gate) await fs.rm(gate, { recursive: true });
+        return names;
+      }) as never);
+
+      // The gate can no longer be shown to be the directory first seen, so removal stops.
+      expect(await lockInternals.removeStaleCleanupGateDirectory(gate)).toBe(false);
+      await expect(fs.lstat(gate)).rejects.toMatchObject({ code: "ENOENT" });
+    });
+  });
+
   it.skipIf(!symlinkSupported)("never writes a gate owner through a symlink put in place of the new gate", async () => {
     await withTempDir("pm-gate-create-", async (tempDir) => {
       const { pmRoot, outside } = await makeTracker(tempDir);
@@ -1822,9 +1841,9 @@ describe("a cleanup gate's initialization acts only on the directory it made", (
         return realLstat(...args);
       }) as never);
       expect(await lockInternals.tryCreateStaleCleanupGate(gate, undefined)).toBeNull();
-      // The attempt's own empty gate is removed, so a retry is not held off.
-      await expect(fs.lstat(gate)).rejects.toMatchObject({ code: "ENOENT" });
-      expect(await lockInternals.tryCreateStaleCleanupGate(gate, undefined)).not.toBeNull();
+      // The directory cannot be identified as this attempt's, so it is left for expiry.
+      expect((await fs.lstat(gate)).isDirectory()).toBe(true);
+      expect(await fs.readdir(gate)).toEqual([]);
     });
   });
 });
