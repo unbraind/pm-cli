@@ -1771,11 +1771,17 @@ describe("core/lock/lock additional branch coverage", () => {
           }
           await realMkdir(targetPath, options);
         });
-      const statSpy = vi
-        .spyOn(fs, "stat")
-        .mockRejectedValueOnce(
-          Object.assign(new Error("cleanup gone"), { code: "ENOENT" }),
-        );
+      // The expired-gate check inspects the gate with lstat; only its first
+      // inspection fails, so the new gate's identity capture still runs.
+      const realLstat = fs.lstat.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+      let gateInspected = false;
+      const statSpy = vi.spyOn(fs, "lstat").mockImplementation((async (...args: unknown[]) => {
+        if (!gateInspected && targetsLockPath(args[0] as string, gatePath)) {
+          gateInspected = true;
+          throw Object.assign(new Error("cleanup gone"), { code: "ENOENT" });
+        }
+        return realLstat(...args);
+      }) as never);
 
       try {
         const release = await lockInternals.acquireStaleCleanupGate(
@@ -1808,11 +1814,13 @@ describe("core/lock/lock additional branch coverage", () => {
           }
           await realMkdir(targetPath, options);
         });
-      const statSpy = vi
-        .spyOn(fs, "stat")
-        .mockRejectedValueOnce(
-          Object.assign(new Error("stat denied"), { code: "EACCES" }),
-        );
+      const realLstat = fs.lstat.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+      const statSpy = vi.spyOn(fs, "lstat").mockImplementation((async (...args: unknown[]) => {
+        if (targetsLockPath(args[0] as string, gatePath)) {
+          throw Object.assign(new Error("stat denied"), { code: "EACCES" });
+        }
+        return realLstat(...args);
+      }) as never);
 
       try {
         await expect(

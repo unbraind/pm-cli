@@ -904,20 +904,36 @@ function parseStaleCleanupGateOwner(raw: string): StaleCleanupGateOwner | null {
 
 async function readStaleCleanupGateOwner(
   gatePath: string,
+  guard?: LockStepGuard,
 ): Promise<StaleCleanupGateOwner | null | undefined> {
+  // Nothing below the lock directory is followed through a symlink: a gate
+  // that is not a real directory has an unknown owner, and the owner file
+  // itself is opened without following a final symlink. The step guard runs
+  // right before the read, and its refusal propagates (pm-jd2zim).
+  let gate: Awaited<ReturnType<typeof fs.lstat>>;
   try {
-    // Nothing below the lock directory is followed through a symlink: a gate
-    // that is not a real directory has an unknown owner, and the owner file
-    // itself is opened without following a final symlink (pm-jd2zim).
-    if (!(await fs.lstat(gatePath)).isDirectory()) return undefined;
+    gate = await fs.lstat(gatePath);
+  } catch (error: unknown) {
+    return gateOwnerReadFailure(error);
+  }
+  if (!gate.isDirectory()) return undefined;
+  await guard?.();
+  try {
     return parseStaleCleanupGateOwner(
       await fs.readFile(path.join(gatePath, STALE_CLEANUP_GATE_OWNER_FILE), lockEntryReadOptions()),
     );
-  } catch (error) {
-    // Missing metadata may be abandoned initialization. An unreadable owner
-    // is unknown, so recovery must not vacate a potentially live gate.
-    return isFileMissingError(error) ? null : undefined;
+  } catch (error: unknown) {
+    return gateOwnerReadFailure(error);
   }
+}
+
+/**
+ * Missing metadata may be abandoned initialization (null). An unreadable
+ * owner is unknown (undefined), so recovery must not vacate a potentially
+ * live gate.
+ */
+function gateOwnerReadFailure(error: unknown): null | undefined {
+  return isFileMissingError(error) ? null : undefined;
 }
 
 async function removeStaleCleanupGateDirectory(
@@ -985,8 +1001,8 @@ async function removeTreeSequentially(target: string | Buffer, guard: LockStepGu
     if (!isErrno(error, "ENOTEMPTY") && !isErrno(error, "EEXIST")) return false;
   }
   const inside: LockStepGuard = async () => {
-    await guard?.();
     if (!(await isRealSubdirectory(target, stats))) throw new GateSubtreeReplaced();
+    await guard?.();
   };
   await inside();
   // Names are kept as bytes, so a name that is not valid UTF-8 is removed too.
@@ -1025,12 +1041,12 @@ async function releaseStaleCleanupGate(
   token: string,
   guard: LockStepGuard,
 ): Promise<void> {
+  // A replaced directory refuses before anything is looked up through it.
   await guard?.();
-  let owner = await readStaleCleanupGateOwner(gatePath);
+  let owner = await readStaleCleanupGateOwner(gatePath, guard);
   for (let attempt = 0; owner === undefined && attempt < 3; attempt += 1) {
     await sleepWithJitter(LOCK_WAIT_INITIAL_DELAY_MS);
-    await guard?.();
-    owner = await readStaleCleanupGateOwner(gatePath);
+    owner = await readStaleCleanupGateOwner(gatePath, guard);
   }
   if (!owner || owner.token !== token) {
     return;
@@ -1065,12 +1081,12 @@ async function tryCreateStaleCleanupGate(
     host_identity: (await captureLockOwnerIdentity()).host_identity,
     token: randomUUID(),
   };
-  // A directory replaced after the mkdir leaves the empty gate where it was
-  // made, and the refusal propagates before anything is written through it.
-  await guard?.();
   // A gate reclaimed and replaced while this attempt initialized belongs to
   // its new owner: contention, and nothing of it is touched.
   if (!(await isRealSubdirectory(gatePath, made))) return null;
+  // A lock directory replaced after the mkdir leaves the empty gate where it
+  // was made, and the refusal propagates before anything is written through it.
+  await guard?.();
   try {
     // Exclusive create: never through a planted file or symlink.
     await fs.writeFile(
@@ -1102,13 +1118,12 @@ async function retireCleanupGateGeneration(
   const generation = createHash("sha256").update(token).digest("hex");
   await guard?.();
   if (!(await ensureRecoveryDirectory(recoveries, guard)).ok) return false;
-  await guard?.();
   // The observed owner may have released its gate before recovery. Re-read
   // after checking eligibility; only that same generation may be retired.
-  if ((await readStaleCleanupGateOwner(gatePath))?.token !== token)
+  if ((await readStaleCleanupGateOwner(gatePath, guard))?.token !== token)
     return false;
-  await guard?.();
   if (!(await isRealSubdirectory(recoveries))) return false;
+  await guard?.();
   try {
     await fs.rename(gatePath, path.join(recoveries, `gate-${generation}`));
     return true;
@@ -1130,8 +1145,7 @@ async function removeExpiredStaleCleanupGate(
   } catch (error: unknown) {
     return isFileMissingError(error);
   }
-  await guard?.();
-  const owner = await readStaleCleanupGateOwner(gatePath);
+  const owner = await readStaleCleanupGateOwner(gatePath, guard);
   if (owner === undefined) return false;
   if (owner !== null) {
     if ((await inspectLockOwner(owner)) === "dead") {
@@ -1223,10 +1237,10 @@ export async function recordDeadLockRecovery(
   await guard?.();
   const made = await ensureRecoveryDirectory(directory, guard);
   if (!made.ok) throw made.error;
-  await guard?.();
   if (!(await isRealSubdirectory(directory))) {
     throw Object.assign(new Error(`Recovery directory is not a directory: ${directory}`), { code: "ENOTDIR" });
   }
+  await guard?.();
   await fs.writeFile(
     path.join(directory, `${randomUUID()}.json`),
     `${JSON.stringify({

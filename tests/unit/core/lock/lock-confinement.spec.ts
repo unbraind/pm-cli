@@ -1599,6 +1599,19 @@ describe("creation checks that a bound directory cannot skip", () => {
   });
 });
 
+/** Run `swap` right before the `nth` identity lstat of `target`, the check that precedes a step inside it. */
+function swapBeforeSubdirectoryCheck(target: string, nth: number, swap: () => Promise<void>): void {
+  const realLstat = fs.lstat.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+  let seen = 0;
+  vi.spyOn(fs, "lstat").mockImplementation((async (...args: unknown[]) => {
+    if (String(args[0]) === target && (args[1] as { bigint?: boolean } | undefined)?.bigint === true) {
+      seen += 1;
+      if (seen === nth) await swap();
+    }
+    return realLstat(...args);
+  }) as never);
+}
+
 describe("nothing below the verified lock directory is followed through a symlink", () => {
   const ownerRecord = (token: string) => `${JSON.stringify({ pid: 2 ** 22 + 3, token })}\n`;
 
@@ -1617,6 +1630,27 @@ describe("nothing below the verified lock directory is followed through a symlin
       expect(await lockInternals.readStaleCleanupGateOwner(linkedGate)).toBeUndefined();
       // A missing gate is still absence, and a real one is read.
       expect(await lockInternals.readStaleCleanupGateOwner(path.join(locksDir, "c.lock.stale-cleanup"))).toBeNull();
+    });
+  });
+
+  it("walks right before reading a gate owner, and a refusal there propagates", async () => {
+    await withTempDir("pm-gate-owner-", async (tempDir) => {
+      const { pmRoot } = await makeTracker(tempDir);
+      const gate = path.join(pmRoot, "locks", "a.lock.stale-cleanup");
+      await fs.mkdir(gate, { recursive: true });
+      await fs.writeFile(path.join(gate, "owner.json"), ownerRecord("ours"));
+      const readFileSpy = vi.spyOn(fs, "readFile");
+      const refusal = new PmCliError("lock directory replaced", EXIT_CODE.CONFLICT);
+      await expect(
+        lockInternals.readStaleCleanupGateOwner(gate, async () => {
+          throw refusal;
+        }),
+      ).rejects.toBe(refusal);
+      expect(readFileSpy).not.toHaveBeenCalled();
+      readFileSpy.mockRestore();
+      // A gate that cannot be inspected has an unknown owner.
+      vi.spyOn(fs, "lstat").mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EACCES" }));
+      expect(await lockInternals.readStaleCleanupGateOwner(gate)).toBeUndefined();
     });
   });
 
@@ -1651,16 +1685,12 @@ describe("nothing below the verified lock directory is followed through a symlin
       await fs.mkdir(locksDir);
       const lockPath = path.join(locksDir, "a.lock");
       const gate = `${lockPath}.stale-cleanup`;
-      let calls = 0;
-      const guard = async () => {
-        calls += 1;
-        // The second step of the first attempt is the owner write.
-        if (calls === 2) {
-          await fs.rename(gate, `${gate}.orig`);
-          await fs.symlink(outside, gate, "dir");
-        }
-      };
-      const release = await lockInternals.acquireStaleCleanupGate(lockPath, "a", guard);
+      // The first identity lstat records the new gate; the second checks it before the owner write.
+      swapBeforeSubdirectoryCheck(gate, 2, async () => {
+        await fs.rename(gate, `${gate}.orig`);
+        await fs.symlink(outside, gate, "dir");
+      });
+      const release = await lockInternals.acquireStaleCleanupGate(lockPath, "a", undefined);
       expect(await fs.readdir(outside)).toEqual([]);
       await release?.();
     });
@@ -1698,16 +1728,11 @@ describe("nothing below the verified lock directory is followed through a symlin
       const locksDir = path.join(pmRoot, "locks");
       const recoveries = path.join(locksDir, "recoveries");
       await fs.mkdir(recoveries, { recursive: true });
-      let calls = 0;
-      const guard = async () => {
-        calls += 1;
-        // Steps: before making the directory, inspecting the existing one, then the audit write.
-        if (calls === 3) {
-          await fs.rename(recoveries, `${recoveries}.orig`);
-          await fs.symlink(outside, recoveries, "dir");
-        }
-      };
-      await expect(recordDeadLockRecovery(path.join(locksDir, "a.lock"), "{}", guard)).rejects.toMatchObject({ code: "ENOTDIR" });
+      swapBeforeSubdirectoryCheck(recoveries, 1, async () => {
+        await fs.rename(recoveries, `${recoveries}.orig`);
+        await fs.symlink(outside, recoveries, "dir");
+      });
+      await expect(recordDeadLockRecovery(path.join(locksDir, "a.lock"), "{}", undefined)).rejects.toMatchObject({ code: "ENOTDIR" });
       expect(await fs.readdir(outside)).toEqual([]);
     });
   });
@@ -1733,13 +1758,14 @@ describe("a cleanup gate's initialization acts only on the directory it made", (
   it("leaves a gate that a peer reclaimed and replaced while this attempt initialized", async () => {
     await withTempDir("pm-gate-init-", async (tempDir) => {
       const gate = await gateFixture(tempDir);
-      let calls = 0;
-      const guard = async () => {
-        calls += 1;
-        if (calls === 2) await replaceWithPeerGate(gate);
-      };
-      expect(await lockInternals.tryCreateStaleCleanupGate(gate, guard)).toBeNull();
-      expect(await fs.readFile(path.join(gate, "owner.json"), "utf8")).toBe(peerOwner);
+      // The peer's replacement is still initializing: it has no owner yet,
+      // so only the identity check keeps this attempt out of it.
+      swapBeforeSubdirectoryCheck(gate, 2, async () => {
+        await fs.rename(gate, `${gate}.reclaimed`);
+        await fs.mkdir(gate);
+      });
+      expect(await lockInternals.tryCreateStaleCleanupGate(gate, undefined)).toBeNull();
+      expect(await fs.readdir(gate)).toEqual([]);
     });
   });
 
