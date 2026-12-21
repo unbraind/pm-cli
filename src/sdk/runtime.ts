@@ -714,6 +714,16 @@ interface PmClientDefaults {
   [ACTIVE_EXTENSION_HOST_CONTEXT]?: true;
 }
 
+/**
+ * Whether a request object states an author, read from its own property descriptor so no getter runs a second time:
+ * a defined data value, or an accessor (never invoked here, so counted as stated). An `author: undefined` data value
+ * states nothing; the dispatcher fills it with the client's default, which only attributes the write (pm-u3f7di).
+ */
+function writesAuthor(record: object): boolean {
+  const descriptor = Object.getOwnPropertyDescriptor(record, "author");
+  return descriptor !== undefined && (descriptor.get !== undefined || descriptor.set !== undefined || descriptor.value !== undefined);
+}
+
 /** Command options of a read method combined with the universal read-output controls. */
 export type ReadOptions<Options> = Options & PmReadOutputOptions;
 
@@ -905,10 +915,8 @@ export class PmClient {
   run(action: PmActionName, args: PmClientRunArgs = {}): Promise<unknown> {
     const input: PmActionInput = { ...this.defaults, ...args, action };
     // The client's author attributes history; only an author the request states is a value for the item (pm-u3f7di).
-    // Provenance comes from the keys the caller wrote, at either level, never from reading a value again: a getter
-    // could answer differently on a second read than the spread above captured.
     const nested = input.options;
-    const requestStatesAuthor = Object.hasOwn(args, "author") || (isRuntimeRecord(nested) && Object.hasOwn(nested, "author"));
+    const requestStatesAuthor = writesAuthor(args) || (isRuntimeRecord(nested) && writesAuthor(nested));
     if (this.defaults.author !== undefined && !requestStatesAuthor) Reflect.set(input, CLIENT_DEFAULT_AUTHOR, true);
     return runAction(input);
   }

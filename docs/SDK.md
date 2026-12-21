@@ -736,6 +736,13 @@ command action. The direct functions accept the typed command options plus a
 `GlobalOptions` tracker path, while `PmClient` remains the ergonomic façade for
 applications that want shared workspace/author defaults:
 
+A client's default `author` attributes every write in history. On a create it also
+becomes the item's `author` unless a selected template clears the author: that clear
+stands, because the default was never stated by the request. An `author` the request
+does state, at the top level or in its options, is a value for the item, so a
+template's clear of the author still refuses it. An `author: undefined` the request
+carries states nothing ([pm-u3f7di](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-u3f7di.toon); repository tracker record, excluded from npm).
+
 The example assumes the host application already provides `id`, `pmRoot`,
 `items`, and its schema-aware `terminalStatuses` set.
 

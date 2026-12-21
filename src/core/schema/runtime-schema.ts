@@ -579,6 +579,14 @@ export const PM_OWNED_METADATA_KEYS: ReadonlySet<string> = new Set([
   "deferred_fields",
 ]);
 
+/** The command options pm-owned metadata is set through; a field key routing to one is dropped like the key itself. */
+const PM_OWNED_OPTION_TARGETS: ReadonlySet<string> = new Set([...PM_OWNED_METADATA_KEYS].map((key) => toCamelCase(key)));
+
+/** Whether a field's key routes the values create or update read from an item document to a pm-owned option. */
+function routesToPmOwnedOption(definition: RuntimeFieldDefinition, key: string): boolean {
+  return PM_OWNED_OPTION_TARGETS.has(toCamelCase(key)) && resolveRuntimeFieldCommands(definition).some((command) => command === "create" || command === "update");
+}
+
 /**
  * What the field registry discards from one stored definition (pm-x9r2h3):
  * the whole definition, or members it ignores or replaces while keeping it.
@@ -753,9 +761,10 @@ export function inspectRuntimeFieldDefinition(definition: unknown): {
   if (metadataFallbackHitsBuiltinKey(definition, key)) {
     return drop("metadata_key_empty");
   }
-  // Both the key the field's values are stored under and the field key itself, which names the option a document's
-  // value is routed to: a field keyed `id` but stored as `external_id` would still set the created item's id.
-  if (PM_OWNED_METADATA_KEYS.has(key) || PM_OWNED_METADATA_KEYS.has(resolveRuntimeFieldMetadataKey(definition, key))) {
+  // Both the key the field's values are stored under and, for a field on create or update, the option its key routes
+  // a document's value to (its camel-cased key, so `_id` and `id_` target `id`): such a field keyed `id` but stored as
+  // `external_id` would set the created item's id. A field on neither command routes nothing, so it keeps its storage.
+  if (routesToPmOwnedOption(definition, key) || PM_OWNED_METADATA_KEYS.has(resolveRuntimeFieldMetadataKey(definition, key))) {
     return drop("metadata_key_pm_owned");
   }
   const cliFlag = normalizeCliToken(
@@ -1256,13 +1265,15 @@ function preferredStatusForRole(
   role: RuntimeStatusRole,
   fallbackValues: string[],
   fallbackFirst = false,
+  /** Tried only after the role: registered ids to use when no status carries it. */
+  afterRoleFallbacks: string[] = [],
 ): string | undefined {
-  const normalizedFallbacks = fallbackValues
-    .map((value) => normalizeStatusId(value))
-    .filter((value): value is string => typeof value === "string");
-  const fallbackMatch = normalizedFallbacks.find((normalized) =>
-    definitions.some((definition) => definition.id === normalized),
-  );
+  const registered = (values: string[]): string | undefined =>
+    values
+      .map((value) => normalizeStatusId(value))
+      .filter((value): value is string => typeof value === "string")
+      .find((normalized) => definitions.some((definition) => definition.id === normalized));
+  const fallbackMatch = registered(fallbackValues);
   if (fallbackFirst && fallbackMatch !== undefined) {
     return fallbackMatch;
   }
@@ -1272,7 +1283,7 @@ function preferredStatusForRole(
   if (withRole !== undefined) {
     return withRole.id;
   }
-  return fallbackMatch ?? definitions[0]?.id;
+  return fallbackMatch ?? registered(afterRoleFallbacks) ?? definitions[0]?.id;
 }
 
 interface RuntimeStatusIndexes {
@@ -1280,34 +1291,24 @@ interface RuntimeStatusIndexes {
   byId: Map<string, RuntimeStatusDefinitionResolved>;
 }
 
-/** The spellings a status name is written in: as declared, and with underscores as hyphens or spaces. */
-function statusSpellings(name: string): string[] {
-  return [name, name.replaceAll("_", "-"), name.replaceAll("_", " ")];
-}
-
 /** Build normalized identifier and alias indexes for runtime status lookup. */
 function buildRuntimeStatusIndexes(
   definitions: RuntimeStatusDefinitionResolved[],
 ): RuntimeStatusIndexes {
+  // Each spelling names the status that declares it last, as an id or an alias, so a project status can take over a
+  // seeded status's name (`building` with alias `in_progress`). Workflow roles resolve through this same index as
+  // status inputs do, so a role and an input written alike always name one status (pm-bivcrl).
   const aliasToId = new Map<string, string>();
   const byId = new Map<string, RuntimeStatusDefinitionResolved>();
-  // A status id, in each spelling it is written (`in_progress`, `in-progress`, `in progress`), always names that status:
-  // another definition's alias never takes one over, whatever the definition order, so a workflow role or status
-  // input naming an id resolves to that id.
-  const idSpellings = new Map<string, string>();
-  for (const definition of definitions) {
-    for (const spelling of statusSpellings(definition.id)) {
-      if (!idSpellings.has(spelling)) idSpellings.set(spelling, definition.id);
-    }
-  }
-  const name = (spelling: string, id: string): void => {
-    const owner = idSpellings.get(spelling);
-    if (owner === undefined || owner === id) aliasToId.set(spelling, id);
-  };
   for (const definition of definitions) {
     byId.set(definition.id, definition);
-    for (const spelling of [definition.id, ...definition.aliases].flatMap(statusSpellings)) {
-      name(spelling, definition.id);
+    aliasToId.set(definition.id, definition.id);
+    aliasToId.set(definition.id.replaceAll("_", "-"), definition.id);
+    aliasToId.set(definition.id.replaceAll("_", " "), definition.id);
+    for (const alias of definition.aliases) {
+      aliasToId.set(alias, definition.id);
+      aliasToId.set(alias.replaceAll("_", "-"), definition.id);
+      aliasToId.set(alias.replaceAll("_", " "), definition.id);
     }
   }
   return { aliasToId, byId };
@@ -1391,13 +1392,16 @@ export function resolveRuntimeStatusRegistry(
       "in_progress",
       STATUS_VALUES[0],
     ])) as string;
+  // The registered `in_progress` id first, then a status with the active role, and only then the open status, so a
+  // workflow whose open role resolves to a registered id still starts work in its active status (pm-bivcrl).
   const inProgressStatus =
     roleStatus(workflow.in_progress_status) ??
     preferredStatusForRole(
       definitions,
       "active",
-      ["in_progress", "in-progress", openStatus],
+      ["in_progress", "in-progress"],
       true,
+      [openStatus],
     );
   const blockedStatus =
     roleStatus(workflow.blocked_status) ??

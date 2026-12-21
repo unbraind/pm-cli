@@ -286,11 +286,10 @@ async function warnForUnclaimedInProgressUpdate(
     return;
   }
   // The request resolves exactly as update resolves it, and the registry's in-progress role is already canonical, so
-  // any spelling of the status, its id or an alias, names the same status (pm-bivcrl). A workflow without a distinct
-  // in-progress status has no in-progress work to warn about.
+  // any spelling of the status, its id or an alias, names the same status (pm-bivcrl). A status the workflow names
+  // for both its open and in-progress roles is in-progress work too, as pm health reads it.
   const statusRegistry = resolveRuntimeStatusRegistry(settings.schema);
-  const requested = normalizeStatusInputWithRegistry(options.status, statusRegistry);
-  if (requested !== statusRegistry.in_progress_status || requested === statusRegistry.open_status) {
+  if (normalizeStatusInputWithRegistry(options.status, statusRegistry) !== statusRegistry.in_progress_status) {
     return;
   }
   const rawId = commandArgs[0];

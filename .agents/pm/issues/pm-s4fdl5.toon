@@ -6,12 +6,15 @@ status: open
 priority: 2
 tags[4]: history,replay,schema,statuses
 created_at: "2026-12-21T10:32:19.466Z"
-updated_at: "2026-12-21T10:32:19.466Z"
+updated_at: "2026-12-21T11:58:38.770Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "With a project-declared cancelled status, create and update store cancelled and the history patch records cancelled; replay, history diff and pm restore of that version yield cancelled; existing history (epoch 3) still verifies unchanged; pm health reports no drift for items whose stored status is cancelled under the old epoch"
 parent: pm-doxj
+risk: medium
+confidence: high
 severity: medium
+expected_result: "History records the status the item stores. A workspace that declares its own cancelled status keeps cancelled in the create and update patches, so pm history replay, pm restore and the history hash chain agree with the stored item; canonicalization reads the workspace status registry under a new hash epoch, so the existing chains still verify."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-bivcrl,discovered_from,"2026-12-21T10:32:19.466Z","harness:claude-code","cli:create:dep",asserted
 body: "Reproduced on the released 2026.12.20: with statuses.json declaring both canceled and cancelled, pm update <id> --status cancelled stores status: cancelled in the item file but appends a history patch {op: replace, path: /metadata/status, value: canceled}. Since PR 1881, create also keeps a project's own cancelled (it used to store canceled too), so create history disagrees in the same way. Codex review round 2 on that PR verified replayHistoryToTarget([entry], 0) reconstructs canceled. Fixing this changes the hash canonical form for every document whose status is a built-in alias spelling, so it needs a new item hash epoch (hashDocumentForVersion / CURRENT_HISTORY_ITEM_HASH_VERSION): existing entries keep verifying under their recorded epoch, new entries canonicalize status through the project registry, or keep the stored status as written."

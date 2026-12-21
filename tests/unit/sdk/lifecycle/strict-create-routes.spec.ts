@@ -477,22 +477,32 @@ describe("template unset precedence (pm-t4m959)", () => {
     expect(strictRequiredScalarClearRefusal({ optionKeys: ["author"], audience: "sdk", routes: { progressiveRelaxes: true, deferFields: [] }, template: author }).context?.nextSteps).toEqual([
       'Template "anonymous" clears author through its unset list. The author identifies who runs the command, so no value overrides the template\'s clear of it: a value given in this request, or progressive mode, still meets that conflict. Correct the template, or create without it.',
     ]);
-    // An uncontested clear of the author (no author value reached the request) withholds only the value route for it:
-    // progressive mode creates the item without an author, and a value still overrides the template's other clears.
-    const uncontested = { name: "anonymous", clearedOptionKeys: new Set(["author", "goal"]), contestedOptionKeys: new Set<string>() };
+    // An uncontested clear of the required author (no author value reached the request): no value overrides it, so no
+    // strict route completes with the template, a value or deferral for another cleared option included; progressive mode
+    // creates the item without an author.
+    const uncontested = { name: "anonymous", clearedOptionKeys: new Set(["author", "goal", "deadline"]), contestedOptionKeys: new Set<string>() };
+    const authorStep = 'Template "anonymous" clears --author through its --unset list. The author identifies who runs the command, so no value overrides the template\'s clear of it, and strict mode cannot create the item with this template. Correct the template, or create without it.';
     const authorOnly = strictRequiredScalarClearRefusal({ optionKeys: ["author"], audience: "cli", routes: { progressiveRelaxes: true, deferFields: [] }, template: uncontested });
-    expect(authorOnly.context?.nextSteps).toEqual([
-      'Template "anonymous" clears --author through its --unset list. The author identifies who runs the command, so no value overrides the template\'s clear of it.',
-      expect.stringContaining("--create-mode progressive"),
-    ]);
+    expect(authorOnly.context?.nextSteps).toEqual([authorStep, 'For staged onboarding, retry with "--create-mode progressive".']);
     expect(authorOnly.context?.recovery).toMatchObject({ missing: ["--author"], suggested_flags: ["--create-mode progressive"] });
-    const authorAndGoal = strictRequiredScalarClearRefusal({ optionKeys: ["author", "goal"], audience: "sdk", routes: { progressiveRelaxes: false, deferFields: [] }, template: uncontested });
-    expect(authorAndGoal.context?.nextSteps).toEqual([
-      'Template "anonymous" clears author, goal through its unset list. A value given in this request overrides the template\'s clear of goal. The author identifies who runs the command, so no value overrides the template\'s clear of it.',
-      'Replace the cleared value with a concrete one: goal: "<value>".',
+    const withOthers = strictRequiredScalarClearRefusal({ optionKeys: ["author", "goal", "deadline"], audience: "sdk", routes: { progressiveRelaxes: false, deferFields: ["deadline"] }, template: uncontested });
+    expect(withOthers.context?.nextSteps).toEqual([
+      'Template "anonymous" clears author, deadline, goal through its unset list. The author identifies who runs the command, so no value overrides the template\'s clear of it, and strict mode cannot create the item with this template. Correct the template, or create without it.',
     ]);
-    // Without progressive relief and no value route, the CLI suggests no flag.
+    // Without progressive relief no flag gets past the clear.
     expect(strictRequiredScalarClearRefusal({ optionKeys: ["author"], audience: "cli", routes: { progressiveRelaxes: false, deferFields: [] }, template: uncontested }).context?.recovery).not.toHaveProperty("suggested_flags");
+    // A contested clear the refusal does not name still meets every mode: the template sets goal through another option.
+    const elsewhere = { name: "anonymous", clearedOptionKeys: new Set(["author", "goal"]), contestedOptionKeys: new Set(["goal"]) };
+    const blocked = strictRequiredScalarClearRefusal({ optionKeys: ["author"], audience: "cli", routes: { progressiveRelaxes: true, deferFields: [] }, template: elsewhere });
+    expect(blocked.context?.nextSteps).toEqual([
+      'Template "anonymous" clears --author, --goal through its --unset list. It also sets --goal through another of its options, so the template conflicts with itself: a value given on this command, or progressive mode, still meets that conflict. Correct the template, or create without it.',
+    ]);
+    expect(blocked.context?.recovery).not.toHaveProperty("suggested_flags");
+    // The same holds beside a deferrable cleared option: the unnamed contested clear is no deferral this refusal offers.
+    const deadlineElsewhere = { name: "self-conflict", clearedOptionKeys: new Set(["deadline", "goal"]), contestedOptionKeys: new Set(["goal"]) };
+    expect(strictRequiredScalarClearRefusal({ optionKeys: ["deadline"], audience: "sdk", routes: { progressiveRelaxes: true, deferFields: ["deadline"] }, template: deadlineElsewhere }).context?.nextSteps).toEqual([
+      'Template "self-conflict" clears deadline, goal through its unset list. It also sets goal through another of its options, so the template conflicts with itself: a value given in this request, or progressive mode, still meets that conflict. Correct the template, or create without it.',
+    ]);
     const both = { ...author, contestedOptionKeys: new Set(["author", "goal"]) };
     expect(strictRequiredScalarClearRefusal({ optionKeys: ["author", "goal"], audience: "sdk", routes: { progressiveRelaxes: true, deferFields: [] }, template: both }).context?.nextSteps?.[0]).toBe(
       'Template "anonymous" clears author, goal through its unset list. It also sets goal through another of its options, so the template conflicts with itself, and the author identifies who runs the command, so no value overrides the template\'s clear of it: a value given in this request, or progressive mode, still meets that conflict. Correct the template, or create without it.',

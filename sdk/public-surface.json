@@ -42439,6 +42439,7 @@
     "reserved_item_field",
     "retry_failed",
     "schema_field_flag_invalid",
+    "schema_field_metadata_key_pm_owned",
     "schema_field_option_collision",
     "schema_field_unchecked_items",
     "schema_field_unreadable_items",

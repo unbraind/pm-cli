@@ -317,13 +317,14 @@ function renamedFieldDefinition(source: RuntimeFieldDefinition, to: string): Run
  * judged again; a same-named definition elsewhere (inline settings beside
  * the fields file) does not make a new rename a resume.
  */
-function assertRenameTargetOptionsAvailable(settings: PmSettings, request: SchemaEvolutionMigrationRequest, resumed: boolean): void {
+function assertRenameTargetOptionsAvailable(schemaRaw: string, request: SchemaEvolutionMigrationRequest, resumed: boolean): void {
   if (request.kind !== "rename-field" || resumed) return;
   // Items move by field key, whether or not the registry kept the source definition.
   assertFieldRenameKeysMovable(request.from, request.to);
-  // The target is judged even when the registry dropped the source, so a preview refuses what execution would refuse.
-  const source = settings.schema.fields.find((definition) => normalizeStatusToken(definition.key) === request.from);
-  assertFieldDefinitionOptionsAvailable(renamedFieldDefinition(source ?? ({ key: request.from } as RuntimeFieldDefinition), request.to));
+  // The stored entry staging copies, read the way staging reads it, so a preview refuses exactly what execution would,
+  // a definition the registry dropped included. Without one, staging refuses the unknown source instead.
+  const source = parseFieldsFile(schemaRaw).fields.find((definition) => definition.key === request.from);
+  if (source !== undefined) assertFieldDefinitionOptionsAvailable(renamedFieldDefinition(source, request.to));
 }
 
 function mutateFieldDefinition(
@@ -1205,7 +1206,9 @@ export async function runSchemaEvolutionMigration(
     migrationId,
     request,
   });
-  assertRenameTargetOptionsAvailable(settings, request, resolvedPlan.stored);
+  const schemaPath = schemaPathFor(pmRoot, settings, request);
+  const schemaBefore = (await readFileIfExists(schemaPath)) ?? "";
+  assertRenameTargetOptionsAvailable(schemaBefore, request, resolvedPlan.stored);
   const plan = resolvedPlan.plan;
   if (options.dryRun === true) {
     return {
@@ -1216,8 +1219,6 @@ export async function runSchemaEvolutionMigration(
       migrated_item_count: 0,
     };
   }
-  const schemaPath = schemaPathFor(pmRoot, settings, request);
-  const schemaBefore = (await readFileIfExists(schemaPath)) ?? "";
   if (!resolvedPlan.stored) {
     await validateAndStoreMigrationPlan({
       pmRoot,

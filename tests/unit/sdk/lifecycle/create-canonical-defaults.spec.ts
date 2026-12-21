@@ -9,10 +9,11 @@ import { describe, expect, it, vi } from "vitest";
 import { enforceMutationGuardPreflight } from "../../../../src/cli/migration-gates.js";
 import { PmClient, resolveRuntimeStatusRegistry, withCliMutationInput } from "../../../../src/sdk/runtime.js";
 import { normalizeItemMetadata, normalizeItemMetadataWithStatusRegistry } from "../../../../src/core/item/item-format.js";
-import { inspectRuntimeFieldDefinition, PM_OWNED_METADATA_KEYS, resolveRuntimeFieldRegistry } from "../../../../src/core/schema/runtime-schema.js";
+import { inspectRuntimeFieldDefinition, normalizeStatusInputWithRegistry, PM_OWNED_METADATA_KEYS, resolveRuntimeFieldRegistry } from "../../../../src/core/schema/runtime-schema.js";
 import { CLIENT_DEFAULT_AUTHOR, hasClientDefaultAuthor } from "../../../../src/sdk/invocation-author.js";
 import { runTemplatesSave } from "../../../../src/sdk/templates.js";
 import { commitItemMutations } from "../../../../src/sdk/item-transaction.js";
+import { resolveStartTaskInProgressStatus } from "../../../../src/sdk/start-task-status.js";
 import { runSchemaAddField, runSchemaAddStatus, runSchemaRemoveStatus } from "../../../../src/sdk/schema.js";
 import { planSchemaEvolutionMigration, runSchemaEvolutionMigration } from "../../../../src/sdk/schema-migration.js";
 import { runProfileApply } from "../../../../src/sdk/profile.js";
@@ -59,23 +60,41 @@ describe("create canonical defaults", () => {
     expect(resolveRuntimeStatusRegistry({ statuses: STATUSES, workflow: { open_status: "triage" } } as never).open_status).toBe("triage");
   });
 
-  it("resolves an exact status id to that status even when another status declares it as an alias, in either order (pm-bivcrl)", () => {
+  it("resolves a workflow role exactly as a status input written the same way, whichever status declares the name last (pm-bivcrl)", () => {
     const open = { id: "open", roles: ["default_open"] };
     const queued = { id: "queued", aliases: ["open", "waiting"], roles: ["active"] };
-    for (const statuses of [[open, queued], [queued, open]]) {
+    // The status that declares a name last owns it, as an id or an alias; the role follows the same index as an input.
+    for (const [statuses, owner] of [[[open, queued], "queued"], [[queued, open], "open"]] as const) {
       const registry = resolveRuntimeStatusRegistry({ statuses, workflow: { open_status: "open" } } as never);
-      expect(registry.open_status).toBe("open");
-      expect(registry.alias_to_id.get("open")).toBe("open");
-      // The alias that names no other status's id still resolves to its own status.
+      expect(registry.open_status).toBe(owner);
+      expect(normalizeStatusInputWithRegistry("open", registry)).toBe(owner);
       expect(registry.alias_to_id.get("waiting")).toBe("queued");
     }
-    // Every spelling of an id stays with it: a later alias written `in progress` does not take `in-progress` or `in progress`.
-    const inProgress = { id: "in_progress", roles: ["active"] };
-    const review = { id: "review", aliases: ["in progress"], roles: ["active"] };
-    for (const statuses of [[inProgress, review], [review, inProgress]]) {
-      const index = resolveRuntimeStatusRegistry({ statuses } as never).alias_to_id;
-      expect([index.get("in_progress"), index.get("in-progress"), index.get("in progress")]).toEqual(["in_progress", "in_progress", "in_progress"]);
+    // A project status can take over a seeded status's name: `building` declared after the built-in `in_progress`.
+    const seeded = { id: "in_progress", roles: ["active"] };
+    const building = { id: "building", aliases: ["in_progress"], roles: ["active"] };
+    const registry = resolveRuntimeStatusRegistry({ statuses: [seeded, building], workflow: { in_progress_status: "in-progress" } } as never);
+    expect(registry.in_progress_status).toBe("building");
+    expect(resolveStartTaskInProgressStatus(registry)).toBe("building");
+    for (const spelling of ["in_progress", "in-progress", "In  Progress"]) {
+      expect(normalizeStatusInputWithRegistry(spelling, registry)).toBe("building");
     }
+  });
+
+  it("starts work in a status with the active role before falling back to the open status, however the open role is spelled (pm-bivcrl)", () => {
+    const statuses = [
+      { id: "queued", aliases: ["todo"], roles: ["default_open"] },
+      { id: "working", roles: ["active"] },
+      { id: "closed", roles: ["terminal_done", "default_close"] },
+    ];
+    for (const open_status of ["todo", "queued", undefined]) {
+      const registry = resolveRuntimeStatusRegistry({ statuses, workflow: { open_status } } as never);
+      expect(registry.in_progress_status).toBe("working");
+      expect(resolveStartTaskInProgressStatus(registry)).toBe("working");
+    }
+    // Without an active status the in-progress role still falls back to the open status.
+    const fallback = resolveRuntimeStatusRegistry({ statuses: [statuses[0], statuses[2]], workflow: { open_status: "todo" } } as never);
+    expect(fallback.in_progress_status).toBe("queued");
   });
 
   it("warns when a removed status is still named by a workflow role through one of its aliases (pm-bivcrl)", async () => {
@@ -109,8 +128,17 @@ describe("create canonical defaults", () => {
         expect(stderr).toHaveBeenCalledWith(expect.stringContaining("warning:in_progress_item_unclaimed:"));
         stderr.mockClear();
         await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "never_declared" }, { author: "agent" }, context.pmPath);
+        // An update that sets no status, and another mutation command, are no in-progress transition.
+        await enforceMutationGuardPreflight("update", [created.json.id as string], { priority: "1" }, { author: "agent" }, context.pmPath);
+        await enforceMutationGuardPreflight("close", [created.json.id as string], { status: "doing" }, { author: "agent" }, context.pmPath);
         expect(stderr).not.toHaveBeenCalledWith(expect.stringContaining("in_progress_item_unclaimed"));
-        // A workflow whose in-progress role falls back to the open status has no in-progress work to warn about.
+        // A workflow that names one status for both roles does have in-progress work, as pm health reads it.
+        await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({ open_status: "queued", in_progress_status: "todo", close_status: "done" }));
+        await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "queued" }, { author: "agent" }, context.pmPath);
+        expect(stderr).toHaveBeenCalledWith(expect.stringContaining("warning:in_progress_item_unclaimed:"));
+        stderr.mockClear();
+        // A workflow whose statuses do not register its in-progress role keeps that role as written, so updating to the
+        // open status is no in-progress work to warn about.
         await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [{ id: "queued", roles: ["default_open"] }, { id: "closed", roles: ["terminal_done", "default_close"] }] }));
         await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({}));
         await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "queued" }, { author: "agent" }, context.pmPath);
@@ -185,6 +213,17 @@ describe("create canonical defaults", () => {
       const once = { get author() { reads += 1; return reads === 1 ? "alice" : undefined; }, options: { title: "Getter", type: "Task", template: "anonymous", createMode: "progressive" } };
       await expect(client.run("create", once as never)).rejects.toThrow(/Cannot combine --unset author with/u);
 
+      // An `author: undefined` the request carries states nothing (normalized option bags routinely carry one), so the
+      // client default still only attributes the write, even beside a typed clear of the author.
+      const undefinedAuthor = await client.create({ title: "Undefined author", type: "Task", createMode: "progressive", author: undefined, unset: ["author"] } as never);
+      expect(undefinedAuthor.item).not.toHaveProperty("author");
+      expect(await historyAuthors(context.pmPath, undefinedAuthor.item.id)).toEqual(["importer"]);
+      const undefinedTopLevel = (await client.run("create", { author: undefined, options: { title: "Undefined top-level", type: "Task", template: "anonymous", createMode: "progressive" } })) as Record<string, unknown>;
+      // At the top level the request's undefined replaces the client default in the spread, as it always has: the write
+      // is attributed to the resolved identity, and nothing contests the template's clear.
+      expect(await storedItem(context.pmPath, "tasks", undefinedTopLevel.id as string)).not.toMatch(/^author:/mu);
+      expect(await historyAuthors(context.pmPath, undefinedTopLevel.id as string)).not.toEqual(["importer"]);
+
       // A client without a default author resolves the configured or detected identity, as before.
       const unattributed = await new PmClient({ pmRoot: context.pmPath }).create({ title: "Detected", type: "Task", template: "anonymous", createMode: "progressive" });
       expect(unattributed.item).not.toHaveProperty("author");
@@ -205,9 +244,11 @@ describe("create canonical defaults", () => {
       const followed = await client.create({ ...strict, createMode: "progressive" } as never);
       expect(followed.item).not.toHaveProperty("author");
       expect(await historyAuthors(context.pmPath, followed.item.id)).toEqual(["importer"]);
-      // A stated author meets the template's clear in every mode, so the refusal withholds progressive mode.
-      const stated = await client.create({ ...strict, author: "someone", createMode: "strict" } as never).catch((error: unknown) => error as { context?: { nextSteps?: string[] } });
-      expect(stated.context?.nextSteps?.join(" ") ?? "").not.toContain("progressive");
+      // A stated author meets the template's clear in every mode, so the strict refusal withholds progressive mode.
+      const stated: unknown = await client.create({ ...strict, author: "someone", createMode: "strict" } as never).then(() => undefined, (error: unknown) => error);
+      expect(stated).toBeInstanceOf(Error);
+      expect((stated as Error).message).toMatch(/Cannot combine --unset author with/u);
+      expect(JSON.stringify((stated as { context?: unknown }).context ?? {})).not.toContain("progressive");
 
       const argv = ["create", "Signed CLI", "--type", "Signed", "--template", "anonymous", "--description", "d", "--priority", "2", "--status", "open", "--tags", "t", "--body", "", "--ac", "a", "--estimated-minutes", "5"];
       const refused = context.runCli([...argv, "--create-mode", "strict", "--json"], { expectJson: true });
@@ -305,6 +346,14 @@ describe("create canonical defaults", () => {
       // A rename's target is judged even when the registry dropped its source, so a preview refuses what execution would.
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "stamp", metadata_key: "created_at", type: "string" }] }));
       await expect(runSchemaEvolutionMigration({ kind: "rename-field", from: "stamp", to: "title" }, { dryRun: true }, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_option_collision" } });
+      // The preview judges the stored entry staging copies, commands included: a list-only field renamed to `limit` would
+      // shadow `pm list --limit`, while one renamed to `create_mode` shadows nothing on list.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "legacy", metadata_key: "created_at", commands: ["list"], type: "string" }] }));
+      await expect(runSchemaEvolutionMigration({ kind: "rename-field", from: "legacy", to: "limit" }, { dryRun: true }, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_option_collision" } });
+      await expect(runSchemaEvolutionMigration({ kind: "rename-field", from: "legacy", to: "create_mode" }, { dryRun: true }, { path: context.pmPath })).resolves.toBeDefined();
+      // An update-only field may take a name create owns: `--defer-reason` is free on update.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "stamp", metadata_key: "created_at", commands: ["update"], type: "string" }] }));
+      await expect(runSchemaEvolutionMigration({ kind: "rename-field", from: "stamp", to: "defer_reason" }, { dryRun: true }, { path: context.pmPath })).resolves.toBeDefined();
       // A rename from pm-owned metadata refuses too, though the registry dropped the source definition: items move by field key.
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "deferred_fields", type: "string_array" }] }));
       await expect(runSchemaEvolutionMigration({ kind: "rename-field", from: "deferred_fields", to: "custom_deferrals" }, {}, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_metadata_key_pm_owned" } });
@@ -329,5 +378,13 @@ describe("create canonical defaults", () => {
     // A field keyed as pm-owned metadata is dropped even when it stores its values elsewhere: its key names the option
     // a document's value is routed to, so a field keyed `id` would set the created item's id.
     expect(inspectRuntimeFieldDefinition({ key: "id", metadata_key: "external_id", cli_flag: "external-id", type: "string" }).loss.dropped).toBe("metadata_key_pm_owned");
+    // Any spelling whose option target is pm-owned is dropped too: `_id` and `id_` both route to the `id` option.
+    for (const key of ["_id", "id_", "created__at"]) {
+      expect(inspectRuntimeFieldDefinition({ key, metadata_key: "external_id", cli_flag: "external-id", type: "string" }).loss.dropped).toBe("metadata_key_pm_owned");
+    }
+    expect(inspectRuntimeFieldDefinition({ key: "identity", metadata_key: "external_id", type: "string" }).resolved).not.toBeNull();
+    // A field on neither create nor update routes no document value, so a list-only field keyed `id` keeps its storage.
+    expect(inspectRuntimeFieldDefinition({ key: "id", metadata_key: "external_id", cli_flag: "external-id", commands: ["list"], type: "string" }).resolved).not.toBeNull();
+    expect(inspectRuntimeFieldDefinition({ key: "_id", metadata_key: "external_id", commands: ["update"], type: "string" }).loss.dropped).toBe("metadata_key_pm_owned");
   });
 });

@@ -50,14 +50,19 @@ interface ClearedOption {
   deferField: string | undefined;
 }
 
+/** Name one create option for the caller: the create flag label and its first spelling on the CLI, the option key for SDK and MCP callers. */
+function describeOption(optionKey: string, audience: MutationInputAudience, deferField: string | undefined): ClearedOption {
+  const label = audience === "cli" ? commandOptionFlagLabel("create", optionKey) : optionKey;
+  return { optionKey, label, name: label.split("/", 1)[0]!, deferField };
+}
+
 /** Name each cleared option for the caller (the create flag label and its first spelling on the CLI, the option key for SDK and MCP callers), with its deferral field when a deferral can satisfy it. */
 function describeClearedOptions(input: StrictRequiredScalarClearInput): ClearedOption[] {
   const deferrable = new Set(input.routes.deferFields);
   return [...new Set(input.optionKeys)]
     .map((optionKey) => {
-      const label = input.audience === "cli" ? commandOptionFlagLabel("create", optionKey) : optionKey;
       const field = DEFERRABLE_ITEM_FIELDS.find((entry) => entry.option === optionKey)?.field;
-      return { optionKey, label, name: label.split("/", 1)[0]!, deferField: field !== undefined && deferrable.has(field) ? field : undefined };
+      return describeOption(optionKey, input.audience, field !== undefined && deferrable.has(field) ? field : undefined);
     })
     .sort((left, right) => left.label.localeCompare(right.label));
 }
@@ -73,20 +78,25 @@ interface InheritedClears {
 function inheritedClears(cleared: readonly ClearedOption[], input: StrictRequiredScalarClearInput): InheritedClears | undefined {
   const template = input.template;
   const options = template === undefined ? [] : cleared.filter((option) => template.clearedOptionKeys.has(option.optionKey));
-  return options.length === 0 ? undefined : { name: template!.name, options, contested: options.filter((option) => template!.contestedOptionKeys.has(option.optionKey)) };
+  if (options.length === 0) return undefined;
+  // A contested clear meets every mode whether or not this refusal names its option: the template's own value conflicts
+  // with it. One it does not name is no deferral this refusal offers, so it carries no deferral field.
+  const contested = [...template!.contestedOptionKeys]
+    .map((optionKey) => cleared.find((option) => option.optionKey === optionKey) ?? describeOption(optionKey, input.audience, undefined))
+    .sort((left, right) => left.label.localeCompare(right.label));
+  return { name: template!.name, options, contested };
 }
 
 const optionNames = (options: readonly ClearedOption[]): string => options.map((option) => option.name).join(", ");
 
-/** A template's clear of the author is kept against every value, so a value is a route only for the other cleared options. */
-function valueRouteOptions(cleared: readonly ClearedOption[], inherited: InheritedClears | undefined): ClearedOption[] {
-  return cleared.filter((option) => !(option.optionKey === "author" && inherited?.options.includes(option)));
-}
+/** Whether the template clears the author this refusal requires: no value overrides that clear, so no strict route completes. */
+const clearsRequiredAuthor = (inherited: InheritedClears | undefined): boolean => inherited?.options.some((option) => option.optionKey === "author") ?? false;
 
 /** Name the template whose unset cleared options the caller did not type, and how the command overrides it, or why it cannot. */
 function templateClearStep(inherited: InheritedClears, audience: MutationInputAudience): string {
   const where = audience === "cli" ? "on this command" : "in this request";
-  const clears = `Template "${inherited.name}" clears ${optionNames(inherited.options)} through its ${mutationOptionLabel(audience, "unset")} list.`;
+  const named = [...inherited.options, ...inherited.contested.filter((option) => !inherited.options.includes(option))];
+  const clears = `Template "${inherited.name}" clears ${optionNames(named)} through its ${mutationOptionLabel(audience, "unset")} list.`;
   if (inherited.contested.length > 0) {
     const own = inherited.contested.filter((option) => option.optionKey !== "author");
     const reasons = [
@@ -96,37 +106,50 @@ function templateClearStep(inherited: InheritedClears, audience: MutationInputAu
     ];
     return `${clears} ${reasons.join(", ")}: a value given ${where}, or progressive mode, still meets that conflict. Correct the template, or create without it.`;
   }
-  const others = inherited.options.filter((option) => option.optionKey !== "author");
-  const override = others.some((option) => option.deferField !== undefined) ? "A value or deferral" : "A value";
-  const author = others.length < inherited.options.length;
-  return [
-    clears,
-    ...(others.length > 0 ? [`${override} given ${where} overrides the template's clear${author ? ` of ${optionNames(others)}` : ""}.`] : []),
+  if (clearsRequiredAuthor(inherited)) {
     // No author value reaches the request, so the clear is uncontested: progressive mode creates the item without an author.
-    ...(author ? ["The author identifies who runs the command, so no value overrides the template's clear of it."] : []),
-  ].join(" ");
+    return `${clears} The author identifies who runs the command, so no value overrides the template's clear of it, and strict mode cannot create the item with this template. Correct the template, or create without it.`;
+  }
+  const override = inherited.options.some((option) => option.deferField !== undefined) ? "A value or deferral" : "A value";
+  return `${clears} ${override} given ${where} overrides the template's clear.`;
+}
+
+/** The routes that get past these clears, each offered only when following it can create the item. */
+interface ClearRoutes {
+  value: boolean;
+  deferral: boolean;
+  progressive: boolean;
+}
+
+function clearRefusalRoutes(cleared: readonly ClearedOption[], input: StrictRequiredScalarClearInput, inherited: InheritedClears | undefined): ClearRoutes {
+  const contested = inherited?.contested ?? [];
+  const authorBlocksStrict = clearsRequiredAuthor(inherited);
+  return {
+    value: contested.length === 0 && !authorBlocksStrict,
+    // A deferral overrides every option that writes the field, the template's own included, so it still settles a contested clear it covers.
+    deferral: cleared.some((option) => option.deferField !== undefined) && !authorBlocksStrict && contested.every((option) => option.deferField !== undefined),
+    // Progressive mode relaxes the requirement but meets every contested clear of the template.
+    progressive: input.routes.progressiveRelaxes && contested.length === 0,
+  };
 }
 
 /** The next steps: a concrete value, a deferral for deferrable fields, and the progressive route when it relaxes the requirement. */
 function clearRefusalNextSteps(cleared: readonly ClearedOption[], input: StrictRequiredScalarClearInput, inherited: InheritedClears | undefined): string[] {
   const cli = input.audience === "cli";
   const deferFields = cleared.flatMap((option) => (option.deferField === undefined ? [] : [option.deferField]));
-  const valued = valueRouteOptions(cleared, inherited);
-  const values = valued.map((option) => (cli ? `${option.name} "<value>"` : `${option.name}: "<value>"`)).join(cli ? " " : ", ");
-  const contested = inherited?.contested ?? [];
-  // A deferral overrides every option that writes the field, the template's own included, so it still settles a contested clear it covers.
-  const deferralSettles = contested.every((option) => option.deferField !== undefined);
+  const values = cleared.map((option) => (cli ? `${option.name} "<value>"` : `${option.name}: "<value>"`)).join(cli ? " " : ", ");
+  const routes = clearRefusalRoutes(cleared, input, inherited);
   return [
     ...(inherited === undefined ? [] : [templateClearStep(inherited, input.audience)]),
-    ...(contested.length === 0 && valued.length > 0 ? [`Replace the cleared value with a concrete one: ${values}.`] : []),
-    ...(deferFields.length > 0 && deferralSettles ? [strictCreateDeferralStep({ ...input.routes, deferFields }, input.audience, "clearing it")] : []),
-    ...(input.routes.progressiveRelaxes && contested.length === 0 ? [strictCreateProgressiveStep(input.audience)] : []),
+    ...(routes.value ? [`Replace the cleared value with a concrete one: ${values}.`] : []),
+    ...(routes.deferral ? [strictCreateDeferralStep({ ...input.routes, deferFields }, input.audience, "clearing it")] : []),
+    ...(routes.progressive ? [strictCreateProgressiveStep(input.audience)] : []),
   ];
 }
 
-/** The flags that get past an uncontested clear: a value for each option a value overrides, and progressive mode when it relaxes the requirement. */
-function suggestedClearFlags(cleared: readonly ClearedOption[], inherited: InheritedClears | undefined, progressiveRelaxes: boolean): { suggested_flags?: string[] } {
-  const flags = [...valueRouteOptions(cleared, inherited).map((option) => option.name), ...(progressiveRelaxes ? ["--create-mode progressive"] : [])];
+/** The flags that get past the clears: a value for each cleared option, and progressive mode, each when its route is offered. */
+function suggestedClearFlags(cleared: readonly ClearedOption[], routes: ClearRoutes): { suggested_flags?: string[] } {
+  const flags = [...(routes.value ? cleared.map((option) => option.name) : []), ...(routes.progressive ? ["--create-mode progressive"] : [])];
   return flags.length === 0 ? {} : { suggested_flags: flags };
 }
 
@@ -152,8 +175,8 @@ export function strictRequiredScalarClearRefusal(input: StrictRequiredScalarClea
       recovery: {
         recovery_mode: "compact",
         missing: names,
-        // A contested template clear leaves no flag to suggest: neither a value nor progressive mode gets past the template's own conflict.
-        ...(input.audience === "cli" && (inherited?.contested.length ?? 0) === 0 ? suggestedClearFlags(cleared, inherited, input.routes.progressiveRelaxes) : {}),
+        // A contested template clear, or a cleared required author, leaves no value flag to suggest; progressive mode only when it completes.
+        ...(input.audience === "cli" ? suggestedClearFlags(cleared, clearRefusalRoutes(cleared, input, inherited)) : {}),
       },
     },
   );
