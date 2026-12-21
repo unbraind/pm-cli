@@ -1152,7 +1152,7 @@ describe("GitHub workflow contract", () => {
       'node scripts/release/verify-published-release.mjs --tag "${RELEASE_TAG}" --skip-github-release --npm-attempts 360 --json',
       'node scripts/release/verify-installed-agent-session.mjs --version "${RELEASE_TAG#v}" --manager both --json',
       'node scripts/release/verify-published-release.mjs --tag "${RELEASE_TAG}" --skip-package --json',
-      "uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60",
+      "uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5",
       "tag_name: ${{ env.RELEASE_TAG }}",
       PINNED_ACTIONS.uploadArtifact,
       "path: coverage",

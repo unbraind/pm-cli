@@ -1727,9 +1727,25 @@ export function normalizeItemMetadata(
     "schema" | "extensionFieldNames" | "onWarning"
   > = {},
 ): ItemMetadata {
+  return normalizeItemMetadataWithStatusRegistry(itemMetadata, options, undefined);
+}
+
+/**
+ * Normalize item metadata whose status the caller already resolved through a status registry. Without a schema,
+ * status still resolves through that registry, so a project that declares `cancelled` as its own status keeps it
+ * instead of meeting the built-in alias map (pm-bivcrl). Internal: create's pre-write pass.
+ */
+export function normalizeItemMetadataWithStatusRegistry(
+  itemMetadata: ItemMetadata,
+  options: Pick<
+    ItemDocumentFormatOptions,
+    "schema" | "extensionFieldNames" | "onWarning"
+  >,
+  statusRegistry: RuntimeStatusRegistry | undefined,
+): ItemMetadata {
   const runtimeContext = resolveRuntimeSchemaValidationContext(options);
   const normalizedStatus =
-    normalizeStatusInput(itemMetadata.status, runtimeContext?.statusRegistry) ??
+    normalizeStatusInput(itemMetadata.status, runtimeContext?.statusRegistry ?? statusRegistry) ??
     itemMetadata.status;
   const tags = Array.from(
     new Set(

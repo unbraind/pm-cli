@@ -17,6 +17,10 @@ updates:
       # bindings into the runtime closure pm stages; hold the major until pm-jy61mz.
       - dependency-name: "@sentry/node"
         update-types: ["version-update:semver-major"]
+      # @sentry/cli 4 is the rewritten `sentry` package (bin `sentry`, no SentryCli class); the
+      # release workflow's Sentry steps need a proven migration first: hold the major until pm-1stjxf.
+      - dependency-name: "@sentry/cli"
+        update-types: ["version-update:semver-major"]
     groups:
       dev-dependencies:
         dependency-type: development

@@ -22,7 +22,6 @@ import {
   generateItemId,
   normalizeItemId,
   canonicalDocument,
-  normalizeItemMetadata,
   serializeItemDocument,
   assertParentReferenceIsNotSelf,
   isPlaceholderReferenceToken,
@@ -142,6 +141,8 @@ import {
 import { attachLinkedTestMutationProvenance } from "../test/trust.js";
 import { parseLinkedTestPhase } from "../test/run-phases.js";
 import { stampRequiredItemFormat } from "../environment/project-runtime-compatibility.js";
+import { hasClientDefaultAuthor } from "../invocation-author.js";
+import { normalizeItemMetadataWithStatusRegistry } from "../../core/item/item-format.js";
 import {
   CREATE_UNSET_FIELD_DEFINITIONS,
   literalSentinelAdvisories,
@@ -400,6 +401,24 @@ function normalizeLegacyNoneCreateOptions(
       CREATE_LEGACY_NONE_COLLECTION_NORMALIZERS,
     ),
   );
+}
+
+/**
+ * Split an SDK client's default author off the create input. That default names who runs the create: it attributes
+ * history, but states no value for the item's author, so a template that clears author still applies (pm-u3f7di).
+ */
+function splitClientDefaultAuthor(
+  input: CreateOperationOptions,
+  global: GlobalOptions,
+): { input: CreateOperationOptions; clientDefaultAuthor: string | undefined } {
+  if (!hasClientDefaultAuthor(global) || input.author === undefined) return { input, clientDefaultAuthor: undefined };
+  const { author: clientDefaultAuthor, ...rest } = input;
+  return { input: rest, clientDefaultAuthor };
+}
+
+/** The author a create is attributed to before configured defaults: a stated author wins, then the SDK client's default. */
+function attributionAuthorCandidate(stated: string | undefined, clientDefault: string | undefined): string | undefined {
+  return stated ?? clientDefault;
 }
 
 function parseOptionalString(value: string | undefined): string | undefined {
@@ -2678,8 +2697,9 @@ export async function runCreate(
   input: CreateOperationOptions,
   global: GlobalOptions,
 ): Promise<CreateResult> {
+  const { input: statedInput, clientDefaultAuthor } = splitClientDefaultAuthor(input, global);
   // Typed nulls on clearable fields fold into unset here, and value validation refuses any other null (GH-1655).
-  const options = prepareNativeMutationOptions("create", input) as CreateCommandOptions;
+  const options = prepareNativeMutationOptions("create", statedInput) as CreateCommandOptions;
   // Refusals speak the caller's vocabulary: CLI flags, or SDK option keys (GH-1655).
   const audience = mutationInputAudience(options);
   let resolvedOptions = normalizeLegacyNoneCreateOptions(
@@ -2719,7 +2739,7 @@ export async function runCreate(
   assertNoCreateDeferralConflicts(deferrals, resolvedOptions, unsetTargets.metadataKeys, audience);
 
   const author = resolveAuthor(
-    parseOptionalString(resolvedOptions.author),
+    attributionAuthorCandidate(resolvedOptions.author, clientDefaultAuthor),
     settings.author_default,
   );
   const routeContext = buildCreateRouteContext({
@@ -3125,7 +3145,7 @@ export async function runCreate(
   const completedAt = closeReasonResolution.completedAt;
   validationWarnings.push(...closeReasonResolution.warnings);
 
-  const itemMetadata: ItemMetadata = normalizeItemMetadata({
+  const itemMetadata: ItemMetadata = normalizeItemMetadataWithStatusRegistry({
     id,
     title,
     description,
@@ -3185,7 +3205,8 @@ export async function runCreate(
     events: events.values,
     ...registeredItemFieldValues,
     ...runtimeCreateFieldValues.values,
-  });
+    // The status was resolved through the registry above; normalize it through the same registry, not the built-in alias map.
+  }, {}, statusRegistry);
   assertIdentityFieldsWithoutUrlCredentials(itemMetadata);
   applyRegisteredItemFieldDefaultsForWrite(
     itemMetadata as unknown as Record<string, unknown>,

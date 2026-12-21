@@ -84,14 +84,24 @@ describe("schema command helper coverage", () => {
           canceled_status: undefined,
         },
         "in_progress",
+        new Map(),
       ),
     ).toEqual(["in_progress_status"]);
     expect(
       _testOnlySchemaCommand.workflowSlotsReferencing(
         { open_status: "open" },
         "closed",
+        new Map(),
       ),
     ).toEqual([]);
+    // A slot naming the status by one of its aliases references it too (pm-bivcrl).
+    expect(
+      _testOnlySchemaCommand.workflowSlotsReferencing(
+        { open_status: "todo", close_status: "done" },
+        "queued",
+        new Map([["todo", "queued"], ["done", "closed"]]),
+      ),
+    ).toEqual(["open_status"]);
   });
 });
 

@@ -458,6 +458,14 @@ export interface BulkItemMutationOutcome {
   disposition?: BulkItemCreateDisposition;
 }
 
+/** A create row's options without its own author: the transaction author attributes every step it writes. */
+function withoutRowAuthor(options: PmClientFullMutationOptions | undefined): PmClientFullMutationOptions | undefined {
+  if (options === undefined || !Object.hasOwn(options, "author")) return options;
+  const { author: _rowAuthor, ...rest } = options as PmClientFullMutationOptions & { author?: unknown };
+  // The literal-input and stdin-token policies are keyed by the row's own options object; the copy carries them.
+  return transferMutationStdinTokenPolicy(options, rest);
+}
+
 function mergeTransactionMutationOptions(
   source: PmClientFullMutationOptions | undefined,
   additions: PmClientFullMutationOptions,
@@ -1424,13 +1432,14 @@ function buildCreateStep(
       if (current?.proof.owned === true) return reapplyOwnCreate(config, mutation, current.id!, stepId);
       let created: Awaited<ReturnType<typeof create>>;
       try {
+        // The transaction author attributes the create (the client default), so it is not a value that contests a
+        // template's clear of author; a row's own author stays replaced by it, as before (pm-u3f7di).
         created = await create(
-          mergeTransactionMutationOptions(mutation.options, {
-            author: config.author,
+          mergeTransactionMutationOptions(withoutRowAuthor(mutation.options), {
             id: mutation.id,
             message: bulkHistoryMarker(config.transactionId, stepId, "apply"),
           }),
-          { pmRoot: config.pmRoot },
+          { pmRoot: config.pmRoot, author: config.author },
         );
       } catch (error: unknown) {
         throw await translateLateCreateRefusal(config, mutation, stepId, id, error);

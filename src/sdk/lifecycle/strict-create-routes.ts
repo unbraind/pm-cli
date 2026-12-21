@@ -13,8 +13,9 @@
  *   progressive mode never relaxes (a required schema-field flag or type option);
  * - a deferral, for a deferrable field that no schema field the deferral cannot
  *   exempt holds and no enforced workflow policy requires, when the create may
- *   write a deferral at all: no create schema field stores `deferred_fields`
- *   or reads the `defer`/`deferReason` inputs, no enforced field-writer
+ *   write a deferral at all: no create schema field reads the
+ *   `defer`/`deferReason` inputs (the registry drops one storing
+ *   `deferred_fields`, pm-oz8dx7), no enforced field-writer
  *   declaration reserves a field a deferral writes to other authors, and the project's
  *   pinned pm runtimes can refuse the item format a deferral needs.
  *
@@ -99,12 +100,13 @@ export function workflowRefusesDeferral(document: WorkflowPolicyDocument, probe:
 
 /**
  * True when a create schema field would rewrite what a deferral writes: a field
- * storing `deferred_fields` replaces the deferral entries, and a field reading
- * `defer` or `deferReason` turns the deferral's own inputs into a stored value.
+ * reading `defer` or `deferReason` turns the deferral's own inputs into a stored
+ * value. A field storing `deferred_fields` never reaches here: the registry drops
+ * every definition whose metadata key only pm writes (pm-oz8dx7).
  */
 export function schemaFieldsRefuseDeferral(runtimeFields: readonly RuntimeFieldDefinitionResolved[]): boolean {
   return runtimeFields.some((definition) => definition.commands.includes("create") &&
-    (definition.metadata_key === "deferred_fields" || resolveCandidateOptionKeys(definition).some((key) => key === "defer" || key === "deferReason")));
+    resolveCandidateOptionKeys(definition).some((key) => key === "defer" || key === "deferReason"));
 }
 
 /**

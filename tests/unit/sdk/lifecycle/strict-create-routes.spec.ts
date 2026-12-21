@@ -215,7 +215,8 @@ describe("strict create route admission", () => {
 
   it("withholds a deferral a create schema field would rewrite", async () => {
     const fields = (...definitions: object[]) => resolveRuntimeFieldRegistry({ fields: definitions } as never).definitions;
-    expect(schemaFieldsRefuseDeferral(fields({ key: "audit_deferrals", metadata_key: "deferred_fields", type: "string_array", commands: ["create"] }))).toBe(true);
+    // The registry drops a field storing deferred_fields (pm-oz8dx7), so it no longer withholds a deferral.
+    expect(schemaFieldsRefuseDeferral(fields({ key: "audit_deferrals", metadata_key: "deferred_fields", type: "string_array", commands: ["create"] }))).toBe(false);
     expect(schemaFieldsRefuseDeferral(fields({ key: "defer_reason", metadata_key: "deadline", type: "string", commands: ["create"] }))).toBe(true);
     expect(schemaFieldsRefuseDeferral(fields({ key: "why", cli_aliases: ["defer"], type: "string", commands: ["create"] }))).toBe(true);
     expect(schemaFieldsRefuseDeferral(fields({ key: "defer_reason", type: "string", commands: ["update"] }))).toBe(false);

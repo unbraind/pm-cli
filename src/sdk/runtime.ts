@@ -36,7 +36,7 @@ import type { GlobalOptions } from "../core/shared/command-types.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { asRecordClone, bindToReceiver } from "../core/shared/primitives.js";
-import { HOISTED_ACTION_OPTION_KEYS, lifecycleAliasOptions, readDispatchSubcommand } from "./runtime-input.js";
+import { HOISTED_ACTION_OPTION_KEYS, isRuntimeRecord, lifecycleAliasOptions, readDispatchSubcommand } from "./runtime-input.js";
 import { assertMutationOptionBag } from "./runtime/mutation-value-validation.js";
 export { withCliMutationInput, withLiteralMutationInput } from "./lifecycle/cli-input.js";
 import { createAsyncReadWriteGate } from "../core/shared/serial-queue.js";
@@ -135,6 +135,7 @@ import {
 import { runHistoryAttest,type HistoryAttestCommandOptions } from "./history/attestation-command.js";
 import type { InitCommandOptions,InitResult } from "./init.js";
 import { INIT_INVOCATION_CWD } from "./init.js";
+import { CLIENT_DEFAULT_AUTHOR, hasClientDefaultAuthor } from "./invocation-author.js";
 import type { LearningsCommandOptions,LearningsResult } from "./learnings.js";
 import type { AppendCommandOptions,AppendResult } from "./lifecycle/append.js";
 import type {
@@ -902,7 +903,11 @@ export class PmClient {
 
   /** Run any native or extension-contributed action through the SDK dispatcher. */
   run(action: PmActionName, args: PmClientRunArgs = {}): Promise<unknown> {
-    return runAction({ ...this.defaults, ...args, action });
+    const input: PmActionInput = { ...this.defaults, ...args, action };
+    // The client's author attributes history; only an author the request states is a value for the item (pm-u3f7di).
+    const requestStatesAuthor = args.author !== undefined || (isRuntimeRecord(args.options) && args.options.author !== undefined);
+    if (this.defaults.author !== undefined && !requestStatesAuthor) Reflect.set(input, CLIENT_DEFAULT_AUTHOR, true);
+    return runAction(input);
   }
 
   private runTyped<Result>(
@@ -3312,6 +3317,7 @@ function revisionRecoveryScopeArgs(args: PmActionInput, global: GlobalOptions, e
 export async function runAction(args: PmActionInput): Promise<unknown> {
   const resolved = resolveSdkActionInput(args);
   const global = globalOptions(resolved.args);
+  if (hasClientDefaultAuthor(args)) Reflect.set(global, CLIENT_DEFAULT_AUTHOR, true);
   capturePmCommandScope(global);
   const invalidateWorkspaceContractsCache =
     shouldInvalidateWorkspaceContractsCacheAfterAction(resolved.action);

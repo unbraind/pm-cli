@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A create schema field that stores deferred_fields replaces the deferral entries, so a strict create with --defer stores neither the value nor its deferral ([pm-oz8dx7](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-oz8dx7.toon))
+- An SDK client's default author makes every create with a template that clears author fail, though the caller never asked for an author on the item ([pm-u3f7di](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-u3f7di.toon))
+- Create stores the workflow default status as written when open_status names an alias, while an explicit --status alias stores the canonical id ([pm-bivcrl](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-bivcrl.toon))
+
+### Other
+
+- Merge the 2026-12-21 Dependabot updates in the create-defaults PR: codeql-action 4.39.6, action-gh-release 3.0.6, dev group (ext-apps, eslint, knip, typescript-eslint, ...), tar 8.1.8 + fast-json-patch 3.1.3, eslint-plugin-unicorn 81 ([pm-geconx](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-geconx.toon))
+
 ## 2026.12.20 - 2026-12-20
 
 ### Fixed

@@ -870,7 +870,8 @@ async function appendRemovedStatusWarnings(
   if (usingStatus > 0) {
     warnings.push(`items_using_status:${usingStatus}`);
   }
-  const referencingSlots = workflowSlotsReferencing(schema.workflow, removedId);
+  // A slot may name the removed status by one of its aliases (`open_status: todo`); compare canonical ids (pm-bivcrl).
+  const referencingSlots = workflowSlotsReferencing(schema.workflow, removedId, resolveRuntimeStatusRegistry(schema).alias_to_id);
   if (referencingSlots.length > 0) {
     warnings.push(
       `status_referenced_by_workflow:${referencingSlots.join(",")}`,
@@ -878,7 +879,7 @@ async function appendRemovedStatusWarnings(
   }
 }
 
-/** Returns the workflow role-slot names (open_status, close_status, ...) that currently point at `statusId` (normalized). Used to warn before removing a status that a workflow default still references. */
+/** Returns the workflow role-slot names (open_status, close_status, ...) that currently point at `statusId` (normalized), directly or through one of its aliases. Used to warn before removing a status that a workflow default still references. */
 function workflowSlotsReferencing(
   workflow: {
     draft_status?: string;
@@ -889,6 +890,7 @@ function workflowSlotsReferencing(
     canceled_status?: string;
   },
   statusId: string,
+  aliasToId: ReadonlyMap<string, string>,
 ): string[] {
   const slots: Array<[string, string | undefined]> = [
     ["draft_status", workflow.draft_status],
@@ -899,10 +901,11 @@ function workflowSlotsReferencing(
     ["canceled_status", workflow.canceled_status],
   ];
   return slots
-    .filter(
-      ([, value]) =>
-        value !== undefined && normalizeStatusToken(value) === statusId,
-    )
+    .filter(([, value]) => {
+      if (value === undefined) return false;
+      const token = normalizeStatusToken(value);
+      return (aliasToId.get(token) ?? token) === statusId;
+    })
     .map(([slot]) => slot);
 }
 

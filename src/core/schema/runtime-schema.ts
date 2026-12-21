@@ -557,8 +557,23 @@ export type RuntimeFieldDefinitionDropReason =
   | "not_an_object"
   | "key_empty"
   | "metadata_key_empty"
+  | "metadata_key_pm_owned"
   | "cli_flag_empty"
   | "value_schema_invalid";
+
+/**
+ * Item metadata only pm writes: the item's identity, its own clocks and the deferral ledger. Every write and
+ * normalize pass coerces a field's metadata key to the field's type, so a definition storing one of these would
+ * replace or reshape what pm computed (a string list over `deferred_fields` turns each deferral into text). The
+ * registry drops such a definition, and `pm validate --check-metadata` names it (pm-oz8dx7).
+ */
+export const PM_OWNED_METADATA_KEYS: ReadonlySet<string> = new Set([
+  "id",
+  "created_at",
+  "updated_at",
+  "closed_at",
+  "deferred_fields",
+]);
 
 /**
  * What the field registry discards from one stored definition (pm-x9r2h3):
@@ -733,6 +748,9 @@ export function inspectRuntimeFieldDefinition(definition: unknown): {
   }
   if (metadataFallbackHitsBuiltinKey(definition, key)) {
     return drop("metadata_key_empty");
+  }
+  if (PM_OWNED_METADATA_KEYS.has(resolveRuntimeFieldMetadataKey(definition, key))) {
+    return drop("metadata_key_pm_owned");
   }
   const cliFlag = normalizeCliToken(
     definition.cli_flag ?? keyToDefaultCliFlag(key),
@@ -1341,14 +1359,21 @@ export function resolveRuntimeStatusRegistry(
     terminalStatuses,
   } = buildRuntimeStatusRoleSets(definitions);
   const workflow = normalizedSchema.workflow;
-  const openStatus = (normalizeStatusId(workflow.open_status) ??
+  // A workflow role may name a status by an alias (`open_status: todo` for `queued`). Every writer stores
+  // and compares the role's status, so the registry resolves it to the canonical id once, here; a name
+  // no definition declares stays as written.
+  const roleStatus = (value: unknown): string | undefined => {
+    const normalized = normalizeStatusId(value);
+    return normalized === undefined ? undefined : (aliasToId.get(normalized) ?? normalized);
+  };
+  const openStatus = (roleStatus(workflow.open_status) ??
     preferredStatusForRole(definitions, "default_open", [
       "open",
       "in_progress",
       STATUS_VALUES[0],
     ])) as string;
   const inProgressStatus =
-    normalizeStatusId(workflow.in_progress_status) ??
+    roleStatus(workflow.in_progress_status) ??
     preferredStatusForRole(
       definitions,
       "active",
@@ -1356,17 +1381,17 @@ export function resolveRuntimeStatusRegistry(
       true,
     );
   const blockedStatus =
-    normalizeStatusId(workflow.blocked_status) ??
+    roleStatus(workflow.blocked_status) ??
     preferredStatusForRole(definitions, "blocked", ["blocked"]);
   const closeStatus =
-    normalizeStatusId(workflow.close_status) ??
+    roleStatus(workflow.close_status) ??
     preferredStatusForRole(definitions, "default_close", [
       "closed",
       "done",
       "complete",
     ]);
   const canceledStatus =
-    normalizeStatusId(workflow.canceled_status) ??
+    roleStatus(workflow.canceled_status) ??
     preferredStatusForRole(definitions, "default_cancel", [
       "canceled",
       "cancelled",

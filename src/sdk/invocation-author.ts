@@ -43,3 +43,17 @@ export function applyInvocationAuthorOverride(
     }
   };
 }
+
+/**
+ * Marks an SDK dispatch whose only author is the client's default (`new PmClient({ author })`). That
+ * default names who runs the mutation, so it attributes history; it is not a value the request states
+ * for an item's `author` field (pm-u3f7di).
+ */
+export const CLIENT_DEFAULT_AUTHOR: unique symbol = Symbol.for(
+  "pm.sdk.client-default-author",
+);
+
+/** True when a dispatch's author came only from the SDK client's default. */
+export function hasClientDefaultAuthor(value: object): boolean {
+  return (value as { [CLIENT_DEFAULT_AUTHOR]?: unknown })[CLIENT_DEFAULT_AUTHOR] === true;
+}
