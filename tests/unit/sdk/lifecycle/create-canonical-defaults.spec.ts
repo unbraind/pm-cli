@@ -19,6 +19,10 @@ import { runSchemaAddField, runSchemaAddStatus, runSchemaRemoveStatus } from "..
 import { planSchemaEvolutionMigration, runSchemaEvolutionMigration } from "../../../../src/sdk/schema-migration.js";
 import { runProfileApply } from "../../../../src/sdk/profile.js";
 import { runNext } from "../../../../src/sdk/query/next.js";
+import { templateTokenClears } from "../../../../src/sdk/lifecycle/create-template-merge.js";
+import { applyNextRankingPolicy, describeRankingPolicyReason } from "../../../../src/sdk/query/next-ranking-policy.js";
+import type { ActionableEntry } from "../../../../src/sdk/actionability.js";
+import { evaluateTransition, resolveTypeWorkflows } from "../../../../src/core/schema/type-workflows.js";
 import { assertFieldDefinitionOptionsAvailable } from "../../../../src/sdk/schema/field-option-collisions.js";
 import { writeItemTypeDefinitions } from "../../../helpers/pmWorkspace.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
@@ -204,6 +208,68 @@ describe("create canonical defaults", () => {
     expect(normalizeStatusInput("cancelled", registry)).toBe("working");
   });
 
+  it("resolves a built-in spelling one way in every reader: field statuses, transition rules, removal warnings, undeclared roles (pm-bivcrl)", async () => {
+    await withTempPmPath(async (context) => {
+      // A field status spelled `cancelled` names the declared `canceled` the write persists, not the close status.
+      await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [
+        { id: "open", roles: ["default_open"] },
+        { id: "closed", aliases: ["done"], roles: ["terminal", "terminal_done", "default_close"] },
+        { id: "canceled", roles: ["terminal", "terminal_canceled", "default_cancel"] },
+      ] }));
+      await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({ open_status: "open", close_status: "done" }));
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "intake_state", metadata_key: "status", type: "string", commands: ["create"] }] }));
+      const created = await new PmClient({ pmRoot: context.pmPath }).create({ title: "Intake", type: "Task", status: "closed", intakeState: "cancelled", createMode: "progressive" } as never);
+      expect(created.item).toMatchObject({ status: "canceled" });
+      expect(created.item).not.toHaveProperty("closed_at");
+      expect(created.item).not.toHaveProperty("close_reason");
+    });
+    // A transition rule naming `cancelled` names the status the role and every status input resolve it to.
+    const takenOver = resolveRuntimeStatusRegistry({ statuses: [
+      { id: "in_progress", roles: ["active"] },
+      { id: "queued", aliases: ["canceled"], roles: ["active"] },
+      { id: "closed", roles: ["terminal", "terminal_done", "default_close"] },
+    ], workflow: { open_status: "cancelled", in_progress_status: "in_progress" } } as never);
+    expect(takenOver.open_status).toBe("queued");
+    const workflows = resolveTypeWorkflows({ type_workflows: [{ type: "Task", allowed_transitions: [["in_progress", "cancelled"]] }] } as never);
+    expect(evaluateTransition({ typeName: "Task", fromStatus: "in_progress", toStatus: takenOver.open_status, typeWorkflows: workflows, statusRegistry: takenOver }).allowed).toBe(true);
+    // Only declared built-in spellings replace a role name: an undeclared `constructor` or `__proto__` stays as written.
+    for (const name of ["constructor", "__proto__", "tostring"]) {
+      expect(resolveRuntimeStatusRegistry({ statuses: [{ id: "closed", roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: name } } as never).open_status).toBe(name);
+    }
+    await withTempPmPath(async (context) => {
+      // Removing `review` leaves `cancelled` naming `canceled`, as before, so the cancel role it spells does not move.
+      await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [
+        { id: "open", roles: ["default_open"] },
+        { id: "review", aliases: ["cancelled"], roles: ["active"], order: 10 },
+        { id: "canceled", aliases: ["review"], roles: ["terminal", "terminal_canceled"], order: 20 },
+        { id: "closed", roles: ["terminal", "terminal_done", "default_close"] },
+      ] }));
+      await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({ open_status: "open", canceled_status: "cancelled", close_status: "closed" }));
+      const removed = await runSchemaRemoveStatus("review", {}, { path: context.pmPath });
+      expect(removed.warnings.filter((warning) => warning.startsWith("status_referenced_by_workflow"))).toEqual([]);
+    });
+  });
+
+  it("ranks next candidates by the status a start writes, as its summary counts them (pm-bivcrl)", () => {
+    // `in_progress_status: todo` names the open status, so a start writes the registered `in_progress` instead.
+    const statusRegistry = resolveRuntimeStatusRegistry({ statuses: [
+      { id: "open", aliases: ["todo"], roles: ["default_open"] },
+      { id: "in_progress", roles: ["active"] },
+      { id: "closed", roles: ["terminal", "terminal_done", "default_close"] },
+    ], workflow: { open_status: "open", in_progress_status: "todo", close_status: "closed" } } as never);
+    expect(statusRegistry.in_progress_status).toBe("open");
+    const ranked = [
+      { id: "pm-open", rank: 1, item: { id: "pm-open", priority: 3, status: "open" } },
+      { id: "pm-started", rank: 2, item: { id: "pm-started", priority: 0, status: "in_progress" } },
+    ] as unknown as Parameters<typeof applyNextRankingPolicy>[0];
+    const relevance = applyNextRankingPolicy(ranked, statusRegistry, "priority_floor", "default-weighted-v1");
+    expect(ranked.map((entry) => entry.id)).toEqual(["pm-started", "pm-open"]);
+    // The reason names the higher-priority ready work passed over, never a started item.
+    const entry = (id: string, priority: number, status: string) => ({ item: { id, priority, status } }) as unknown as ActionableEntry;
+    expect(describeRankingPolicyReason([entry("pm-open", 3, "open"), entry("pm-started", 0, "in_progress")], relevance, statusRegistry, "weighted")).toBeUndefined();
+    expect(describeRankingPolicyReason([entry("pm-open", 3, "open"), entry("pm-other", 0, "open")], relevance, statusRegistry, "weighted")).toBe("relevance over p0 ready work");
+  });
+
   it("summarizes and explains as in progress the items a start moved, however the role is spelled (pm-bivcrl)", async () => {
     await withTempPmPath(async (context) => {
       await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [
@@ -218,6 +284,14 @@ describe("create canonical defaults", () => {
       const next = context.runCli(["next", "--json"], { expectJson: true });
       expect(JSON.stringify(next.json)).toContain('"in_progress":1');
       expect(JSON.stringify(next.json)).toContain("resume work");
+    });
+    await withTempPmPath(async (context) => {
+      // A workflow whose in-progress status is also its open status still has one: its items count as started.
+      await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({ open_status: "in_progress", in_progress_status: "in_progress", close_status: "closed" }));
+      await new PmClient({ pmRoot: context.pmPath }).create({ title: "Shared", type: "Task", createMode: "progressive" });
+      const next = JSON.stringify(await runNext({}, { path: context.pmPath }));
+      expect(next).toContain('"in_progress":1');
+      expect(next).toContain("resume work");
     });
     await withTempPmPath(async (context) => {
       // A workflow without an in-progress status starts work in the open status, so no item counts as in progress.
@@ -530,6 +604,9 @@ describe("create canonical defaults", () => {
       expect(context.runCli(["schema", "policy-mode", "refuse", "--json"]).code).toBe(0);
       const legacy: unknown = await client.create(withCliMutationInput({ title: "Dated", type: "Dated", template: "legacy", createMode: "strict" }) as never).catch((error: unknown) => error);
       expect(legacy).toMatchObject({ context: { code: "missing_required_option", nextSteps: expect.arrayContaining([expect.stringContaining("no retry is offered with this template")]), recovery: { suggested_flags: [] } } });
+      // SDK input keeps `none` as literal data: the template states an author, so the usual retries are offered.
+      const literal: unknown = await client.create({ title: "Dated", type: "Dated", template: "legacy", createMode: "strict" } as never).catch((error: unknown) => error);
+      expect(literal).toMatchObject({ context: { code: "missing_required_option", recovery: { suggested_flags: expect.arrayContaining(["--deadline"]) } } });
       expect(context.runCli(["schema", "policy-remove", "needs-author", "--json"]).code).toBe(0);
       // A required schema field storing the author meets the template's clear of it, which no value overrides.
       await writeItemTypeDefinitions(context.pmPath, [{ name: "Bylined", folder: "bylineds", required_create_fields: [], required_create_repeatables: [] }]);
@@ -538,6 +615,24 @@ describe("create canonical defaults", () => {
       const bylined: unknown = await client.create({ title: "Bylined", type: "Bylined", template: "anonymous", createMode: "strict" } as never).catch((error: unknown) => error);
       expect(bylined).toMatchObject({ context: { code: "missing_required_option", nextSteps: expect.arrayContaining([expect.stringContaining("no retry is offered with this template")]), recovery: { suggested_flags: [] } } });
       await expect(client.create({ title: "Bylined", type: "Bylined", template: "anonymous", byline: "Taylor", createMode: "strict" } as never)).rejects.toThrow(/Cannot combine --unset author/u);
+    });
+  });
+
+  it("offers no retry past a template whose legacy author clear meets an author a schema field it sets stores (pm-u3f7di)", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Dated", folder: "dateds", required_create_fields: ["deadline"], required_create_repeatables: [] }]);
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "byline", metadata_key: "author", type: "string", commands: ["create"] }] }));
+      await runTemplatesSave("bylined", { author: "none", byline: "Taylor", unset: ["deadline"] }, { path: context.pmPath });
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      const refusal: unknown = await client.create(withCliMutationInput({ title: "Dated", type: "Dated", template: "bylined", createMode: "strict" }) as never).catch((error: unknown) => error);
+      // The clear refusal names the template's legacy author clear and withholds every route: no flags, no retry.
+      expect(refusal).toMatchObject({ message: expect.stringContaining('template "bylined" clears --author, --deadline'), context: { nextSteps: [expect.stringContaining("progressive mode, still meets that conflict")] } });
+      expect((refusal as { context: { recovery: unknown } }).context.recovery).toEqual({ recovery_mode: "compact", missing: ["--deadline"] });
+      // A collection token (`comment: none`) becomes a collection clear, not an unset entry, so it is no scalar clear.
+      expect([...templateTokenClears(["comment", "author"], {}, {}, undefined).cleared]).toEqual(["author"]);
+      // Every mode meets the conflict, so no route the refusal withheld completes.
+      await expect(client.create(withCliMutationInput({ title: "Dated", type: "Dated", template: "bylined", deadline: "2027-01-01", createMode: "progressive" }) as never)).rejects.toThrow(/Cannot combine --unset author/u);
     });
   });
 

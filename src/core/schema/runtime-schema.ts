@@ -34,7 +34,7 @@ import type {
   TypeWorkflowDefinition,
 } from "../../types/index.js";
 import { BUILTIN_FIELD_KEYS } from "./fields-file.js";
-import { normalizeStatusToken } from "./status-token.js";
+import { BUILTIN_STATUS_SPELLINGS, normalizeStatusToken, resolveStatusTokenId } from "./status-token.js";
 import { inspectItemTypeDefinition } from "../item/item-type-inspection.js";
 
 export type { RuntimeFieldCommand } from "../../types/index.js";
@@ -1288,8 +1288,7 @@ interface RuntimeStatusIndexes {
  * Follow a status id through the index until it names itself. Every id is a key of the index, and a later declaration
  * takes every name it shares with an earlier one, so the chain ends at such an id; the visited set only bounds it.
  */
-/** Spellings pm accepts for a built-in status besides its id, keyed by their normalized status token. */
-export const BUILTIN_STATUS_SPELLINGS: Readonly<Record<string, string>> = { cancelled: "canceled" };
+export { BUILTIN_STATUS_SPELLINGS };
 
 function finalStatusId(id: string, aliasToId: ReadonlyMap<string, string>): string {
   const visited = new Set<string>();
@@ -1400,10 +1399,9 @@ export function resolveRuntimeStatusRegistry(
   // no definition declares stays as written. A role it falls back to resolves the same way.
   const roleStatus = (value: unknown, fallback: () => string | undefined): string | undefined => {
     const named = normalizeStatusId(value) ?? fallback();
-    // A built-in spelling no status declares (`cancelled` for `canceled`) names the built-in status, as a status input
-    // written that way does. A Map holds no undefined key, so a role an empty registry cannot fill stays undefined.
-    const spelled = aliasToId.has(named!) ? named : (BUILTIN_STATUS_SPELLINGS[named!] ?? named);
-    return aliasToId.get(spelled!) ?? spelled;
+    // A role names the status a status input written the same way names. A Map holds no undefined key, so a role an
+    // empty registry cannot fill stays undefined.
+    return resolveStatusTokenId(aliasToId, named!) ?? named;
   };
   const openStatus = roleStatus(workflow.open_status, () =>
     preferred("default_open", [
@@ -1461,7 +1459,7 @@ export function normalizeStatusInputWithRegistry(
   if (!normalized) {
     return undefined;
   }
-  return registry.alias_to_id.get(normalized);
+  return resolveStatusTokenId(registry.alias_to_id, normalized);
 }
 
 /** Implements resolve runtime field registry for the public runtime surface of this module. */

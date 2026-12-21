@@ -10,6 +10,7 @@ import {
   normalizeStatusInputWithRegistry,
   type RuntimeStatusRegistry,
 } from "../schema/runtime-schema.js";
+import { resolveStatusTokenId } from "../schema/status-token.js";
 
 const STATUS_ALIAS_MAP: Readonly<Record<string, string>> = {
   "in-progress": "in_progress",
@@ -43,7 +44,7 @@ export function normalizeStatusInput(
   }
   // A project status may take over the built-in name (`archived` with alias `canceled`): the write persists that
   // status, so the built-in spelling resolves through the registry as every other spelling does (pm-bivcrl).
-  return (registry?.alias_to_id.get(canonical) ?? canonical) as ItemStatus;
+  return (resolveStatusTokenId(registry?.alias_to_id, canonical) ?? canonical) as ItemStatus;
 }
 
 /** Normalize a status against the runtime registry, falling back to the original value when normalization does not resolve to a known status. This preserves the long-standing `normalizeStatusInput(status, registry) ?? status` pattern used by query commands so that unknown/custom statuses still compare against registry sets by their raw value. */

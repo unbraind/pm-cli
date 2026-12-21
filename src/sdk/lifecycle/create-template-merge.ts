@@ -181,19 +181,41 @@ function overrideTemplateUnsets(
   return {
     overridden,
     cleared: new Set(fields.map((field) => field.optionKey)),
-    // The template's own value under a companion (`addTags`, `rank`) or a schema field storing the cleared field meets that unset
-    // whatever the caller adds. A value under the field's own name does not: the caller's value replaces it (and CLI `none` is a clear).
-    // A clear of the author is kept against every value (see kept above), so it is contested exactly when the merged options hold an
-    // author value, the caller's or the template's: then every mode meets the conflict. A client's default author is attribution and
-    // never reaches these options (pm-u3f7di), so without a stated value progressive mode creates the item without an author.
-    contested: new Map(
-      fields
-        .filter((field) => (field.metadataKey === "author"
-          ? holdsAny(merged, fieldWriters(field, registry))
-          : holdsAny(templateOptions, [...withWrittenCompanions([field.optionKey]).slice(1), ...storingFieldKeys(field, registry)])))
-        .map((field) => [field.optionKey, field.metadataKey]),
-    ),
+    contested: contestedClears(fields, merged, templateOptions, registry),
   };
+}
+
+/**
+ * The template clears no mode overrides, keyed by option to the stored field each clears. The template's own value under a
+ * companion (`addTags`, `rank`) or a schema field storing the cleared field meets that clear whatever the caller adds. A value
+ * under the field's own name does not: the caller's value replaces it (and CLI `none` is a clear). A clear of the author is kept
+ * against every value (see overrideTemplateUnsets), so it is contested exactly when the options hold an author value, the
+ * caller's or the template's: then every mode meets the conflict. A client's default author is attribution and never reaches
+ * these options (pm-u3f7di), so without a stated value progressive mode creates the item without an author.
+ */
+function contestedClears(fields: readonly ResolvedUnsetEntry[], options: Readonly<Record<string, unknown>>, templateOptions: Readonly<Record<string, unknown>>, registry: RuntimeFieldRegistry | undefined): Map<string, string> {
+  return new Map(
+    fields
+      .filter((field) => (field.metadataKey === "author"
+        ? holdsAny(options, fieldWriters(field, registry))
+        : holdsAny(templateOptions, [...withWrittenCompanions([field.optionKey]).slice(1), ...storingFieldKeys(field, registry)])))
+      .map((field) => [field.optionKey, field.metadataKey]),
+  );
+}
+
+/**
+ * The clears a template's legacy `none` values make: the option keys whose template token the create's normalization turned
+ * into unset entries. They are judged by the rule the template's unset list meets, against the options as the create reads them
+ * after that normalization, so a token clear is cleared and contested exactly as the same unset entry would be (pm-u3f7di).
+ */
+export function templateTokenClears(
+  tokenKeys: readonly string[],
+  normalized: Readonly<Record<string, unknown>>,
+  templateOptions: Readonly<Record<string, unknown>>,
+  registry: RuntimeFieldRegistry | undefined,
+): { cleared: ReadonlySet<string>; contested: ReadonlyMap<string, string> } {
+  const fields = tokenKeys.flatMap((key) => resolveCreateUnsetEntry(key, registry) ?? []);
+  return { cleared: new Set(fields.map((field) => field.optionKey)), contested: contestedClears(fields, normalized, templateOptions, registry) };
 }
 
 /**

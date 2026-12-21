@@ -15,7 +15,7 @@ import {
   selectActionableEntries,
   type ActionableEntry,
 } from "../actionability.js";
-import { resolveStartTaskInProgressStatus } from "../start-task-status.js";
+import { resolveStartedItemStatus } from "../start-task-status.js";
 import {
   resolveRuntimeStatusRegistry,
   type RuntimeStatusRegistry,
@@ -352,16 +352,6 @@ function toNextActionableItem(
 }
 
 /** Explain the recommendation concisely in status, priority, deadline, and dependency order. */
-/**
- * The status work in progress has: the one a start writes (`pm claim --start`, `pm start-task`), or none when a start
- * stays in the open status, so `next` summarizes and explains the items a start moved, however the role is spelled
- * (pm-bivcrl).
- */
-function startedStatus(statusRegistry: RuntimeStatusRegistry): string | null {
-  const started = resolveStartTaskInProgressStatus(statusRegistry);
-  return started === statusRegistry.open_status ? null : started;
-}
-
 function buildRecommendationReasons(
   entry: ActionableEntry,
   statusRegistry: RuntimeStatusRegistry,
@@ -370,7 +360,7 @@ function buildRecommendationReasons(
 ): string[] {
   const item = entry.item;
   const reasons: string[] = [];
-  const inProgressStatus = startedStatus(statusRegistry);
+  const inProgressStatus = resolveStartedItemStatus(statusRegistry);
   reasons.push(
     normalizeStatusForRegistry(item.status, statusRegistry) === inProgressStatus
       ? "resume work"
@@ -500,7 +490,7 @@ function inProgressReadyCount(
   ready: NextActionableItem[],
   statusRegistry: RuntimeStatusRegistry,
 ): number {
-  const inProgressStatus = startedStatus(statusRegistry);
+  const inProgressStatus = resolveStartedItemStatus(statusRegistry);
   return ready.filter(
     (item) =>
       normalizeStatusForRegistry(item.status, statusRegistry) ===

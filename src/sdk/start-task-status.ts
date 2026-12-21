@@ -12,6 +12,17 @@ import {
 export function resolveStartTaskInProgressStatus(
   statusRegistry: RuntimeStatusRegistry,
 ): string {
+  return resolveStartedItemStatus(statusRegistry) ?? statusRegistry.open_status;
+}
+
+/**
+ * The status work in progress has: the one a start writes (`pm claim --start`, `pm start-task`), or null when the
+ * workflow has no in-progress status and a start falls back to its open status. A workflow whose in-progress status is
+ * also its open status still has one. Every `next` reader (summary, reasons, ranking policy) judges in-progress items
+ * by it, so one result never counts an item as started while ranking it as ready, however the role is spelled
+ * (pm-bivcrl).
+ */
+export function resolveStartedItemStatus(statusRegistry: RuntimeStatusRegistry): string | null {
   // A workflow may still name a status that `pm schema remove-status` deleted; never start into an unregistered status.
   if (
     statusRegistry.in_progress_status !== statusRegistry.open_status &&
@@ -19,8 +30,5 @@ export function resolveStartTaskInProgressStatus(
   ) {
     return statusRegistry.in_progress_status;
   }
-  return (
-    normalizeStatusInputWithRegistry("in_progress", statusRegistry) ??
-    statusRegistry.open_status
-  );
+  return normalizeStatusInputWithRegistry("in_progress", statusRegistry) ?? null;
 }

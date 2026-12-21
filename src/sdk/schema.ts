@@ -23,6 +23,7 @@ import {
   upsertItemType,
   type ItemTypeDefinition,
 } from "../core/schema/item-types-file.js";
+import { resolveStatusTokenId } from "../core/schema/status-token.js";
 import {
   assertStatusTokensAvailable,
   BUILTIN_STATUS_IDS,
@@ -859,8 +860,8 @@ function statusRemovalLoses(
 ): (value: string) => boolean {
   return (value) => {
     const token = normalizeStatusToken(value);
-    const was = before.alias_to_id.get(token) ?? token;
-    const now = after.alias_to_id.get(token) ?? token;
+    const was = resolveStatusTokenId(before.alias_to_id, token) ?? token;
+    const now = resolveStatusTokenId(after.alias_to_id, token) ?? token;
     return before.by_id.has(was) && (now !== was || !after.by_id.has(now));
   };
 }
@@ -1646,7 +1647,7 @@ export async function runSchemaShowStatus(
   }
   const context = await loadSchemaInspectionContext(global);
   const statusRegistry = resolveRuntimeStatusRegistry(context.schema);
-  const resolvedId = statusRegistry.alias_to_id.get(statusToken) ?? statusToken;
+  const resolvedId = resolveStatusTokenId(statusRegistry.alias_to_id, statusToken) ?? statusToken;
   const match = statusRegistry.by_id.get(resolvedId);
   if (!match) {
     throw new PmCliError(

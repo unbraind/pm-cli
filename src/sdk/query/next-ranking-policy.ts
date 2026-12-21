@@ -14,6 +14,7 @@ import {
   type RuntimeStatusRegistry,
 } from "../runtime-primitives.js";
 import type { ItemMetadata } from "../../types/index.js";
+import { resolveStartedItemStatus } from "../start-task-status.js";
 
 /**
  * Ordering policy applied to the ready queue after relevance scoring.
@@ -48,8 +49,9 @@ export function applyNextRankingPolicy<T extends { id: string; rank: number; ite
   if (policy !== "priority_floor" || model !== DEFAULT_WEIGHTED_RELEVANCE_MODEL) {
     return relevanceRank;
   }
-  // A custom workflow names its own in-progress status; never assume the literal.
-  const inProgressStatus = statusRegistry.in_progress_status;
+  // A custom workflow names its own in-progress status; never assume the literal. Work in progress is in the status a
+  // start writes, as the summary and reasons of the same result judge it (pm-bivcrl).
+  const inProgressStatus = resolveStartedItemStatus(statusRegistry);
   const tier = (entry: T): number =>
     normalizeStatusForRegistry(entry.item.status, statusRegistry) === inProgressStatus
       ? -1
@@ -75,7 +77,7 @@ export function describeRankingPolicyReason(
     const rank = relevanceRank.get(leader.item.id);
     return rank !== undefined && rank !== 1 ? `priority floor (relevance rank ${rank})` : undefined;
   }
-  const inProgressStatus = statusRegistry.in_progress_status;
+  const inProgressStatus = resolveStartedItemStatus(statusRegistry);
   const higherPriority = projectedReady
     .slice(1)
     .filter(

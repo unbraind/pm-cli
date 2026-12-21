@@ -117,7 +117,7 @@ import { strictRequiredScalarClearRefusal } from "./strict-create-clear-refusal.
 import { contestedTemplateBlock, readCreateDeferralAdmission, readCreateWorkflowFieldRequirement, strictCreateRouteContext, withSchemaFieldReaders, type StrictCreateRouteContext, type StrictCreateRoutes, type StrictCreateTemplateClears, type TemplateRetryBlock } from "./strict-create-routes.js";
 import { assertNoMissingRequiredCreateOptions, CLEAR_FLAG_BY_REQUIRED_CREATE_FLAG, missingCreateOptionFlags } from "./create-missing-option-refusal.js";
 import { DEFERRABLE_ITEM_FIELDS } from "../../core/item/deferred-fields.js";
-import { mergeCreateOptionsWithTemplate, resolveCreateUnsetFields, restoreTypeOptionOverriddenClears, type TemplateOverriddenClear } from "./create-template-merge.js";
+import { mergeCreateOptionsWithTemplate, resolveCreateUnsetFields, restoreTypeOptionOverriddenClears, templateTokenClears, type TemplateOverriddenClear } from "./create-template-merge.js";
 import {
   suggestNextLifecycleTransition,
   type LifecycleTransitionSuggestion,
@@ -352,13 +352,9 @@ function parseCreatedAt(value: string | undefined, currentIso: string): string {
 const CREATE_LEGACY_NONE_COLLECTION_NORMALIZERS =
   createLegacyNoneCollectionNormalizers<CreateCommandOptions>();
 
-/**
- * The template's clears, with each value it gives as a legacy `none` token that reached the merged request: that token
- * becomes a clear once the merged options are normalized, so a strict refusal judges it as one (pm-u3f7di).
- */
-function withTemplateTokenClears(cleared: ReadonlySet<string>, templateOptions: Record<string, unknown>, merged: Record<string, unknown>): ReadonlySet<string> {
-  const tokens = Object.keys(templateOptions).filter((key) => typeof templateOptions[key] === "string" && merged[key] === templateOptions[key] && isLegacyNoneToken(templateOptions[key] as string));
-  return tokens.length === 0 ? cleared : new Set([...cleared, ...tokens]);
+/** The template's keys whose legacy `none` value reached the merged options and the create's normalization turned into a clear. */
+function templateTokenClearKeys(templateOptions: Record<string, unknown>, merged: Record<string, unknown>, normalized: Record<string, unknown>): string[] {
+  return Object.keys(templateOptions).filter((key) => typeof templateOptions[key] === "string" && merged[key] === templateOptions[key] && isLegacyNoneToken(templateOptions[key] as string) && normalized[key] === undefined);
 }
 
 function normalizeLegacyNoneCreateOptions(
@@ -1781,7 +1777,7 @@ async function resolveCreateBlockedByDependency(params: {
     return { dependencyValues, status };
   }
   // The `blocked` name resolves through the registry first, since the role sets hold the persisted ids (pm-bivcrl).
-  const preferredBlocked = statusRegistry.alias_to_id.get("blocked") ?? "blocked";
+  const preferredBlocked = normalizeStatusInputWithRegistry("blocked", statusRegistry) ?? "blocked";
   const blockedStatus = statusRegistry.blocked_statuses.has(preferredBlocked)
     ? preferredBlocked
     : ([...statusRegistry.blocked_statuses].sort((left, right) =>
@@ -1895,16 +1891,18 @@ async function resolveCreateTypeSelection(
       global,
       pmRoot,
     );
-    const merge = mergeCreateOptionsWithTemplate(templateOptions, resolvedOptions, resolveRuntimeFieldRegistry(settings.schema));
+    const fieldRegistry = resolveRuntimeFieldRegistry(settings.schema);
+    const merge = mergeCreateOptionsWithTemplate(templateOptions, resolvedOptions, fieldRegistry);
+    resolvedOptions = normalizeLegacyNoneCreateOptions(prepareNativeMutationOptions("create", merge.options));
+    const tokens = templateTokenClears(templateTokenClearKeys(templateOptions, merge.options, resolvedOptions as Record<string, unknown>), resolvedOptions as Record<string, unknown>, templateOptions, fieldRegistry);
     template = {
       name: templateName,
-      clearedOptionKeys: withTemplateTokenClears(merge.templateClearedOptionKeys, templateOptions, merge.options),
-      contestedOptionKeys: merge.templateContestedOptionKeys,
-      contestedStoredFields: merge.templateContestedStoredFields,
+      clearedOptionKeys: new Set([...merge.templateClearedOptionKeys, ...tokens.cleared]),
+      contestedOptionKeys: new Set([...merge.templateContestedOptionKeys, ...tokens.contested.keys()]),
+      contestedStoredFields: new Map([...merge.templateContestedStoredFields, ...tokens.contested]),
       suppliesDeferList: merge.templateSuppliesDeferList,
     };
     overriddenClears = merge.templateOverriddenClears;
-    resolvedOptions = normalizeLegacyNoneCreateOptions(prepareNativeMutationOptions("create", merge.options));
   }
   if (resolvedOptions.type === undefined) {
     applyCreateDefaultType(resolvedOptions, settings, typeRegistry);

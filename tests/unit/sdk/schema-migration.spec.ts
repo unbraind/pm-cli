@@ -5,6 +5,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -523,6 +524,16 @@ describe("schema evolution migration execution", () => {
       } finally {
         await rm(workspaceAlias, { recursive: true, force: true });
       }
+    });
+  });
+
+  it.skipIf(process.platform === "win32")("fails a dry run over a schema file that is a named pipe instead of stalling", async () => {
+    await withTempPmPath(async (context) => {
+      // The schema file is read before the plan resolves, so a dry run reads it too.
+      const typesPath = path.join(context.pmPath, "schema", "types.json");
+      await rm(typesPath, { force: true });
+      execFileSync("mkfifo", [typesPath]);
+      await expect(runSchemaEvolutionMigration({ kind: "rename-type", from: "Task", to: "WorkItem" }, { dryRun: true }, { path: context.pmPath })).rejects.toThrow(/Not a regular file/u);
     });
   });
 

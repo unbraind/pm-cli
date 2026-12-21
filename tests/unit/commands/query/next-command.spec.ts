@@ -270,7 +270,12 @@ describe("runNext", () => {
     });
 
     it("resumes a workflow's own in-progress status first, not only the literal in_progress", () => {
-      const statusRegistry = { ...resolveRuntimeStatusRegistry(), in_progress_status: "doing" };
+      // A start writes the workflow's in-progress status only when it is registered, so the fixture registers it.
+      const statusRegistry = resolveRuntimeStatusRegistry({ statuses: [
+        { id: "open", roles: ["default_open"] },
+        { id: "doing", roles: ["active"] },
+        { id: "closed", roles: ["terminal", "terminal_done", "default_close"] },
+      ], workflow: { open_status: "open", in_progress_status: "doing", close_status: "closed" } } as never);
       const ranked = [
         { id: "pm-p0", rank: 1, item: { id: "pm-p0", priority: 0, status: "open" } },
         { id: "pm-wip", rank: 2, item: { id: "pm-wip", priority: 3, status: "doing" } },

@@ -14,6 +14,7 @@ import path from "node:path";
 import {
   isFileMissingError,
   readFileIfExists,
+  readOptionalRegularFile,
   writeFileAtomic,
 } from "../core/fs/fs-utils.js";
 import { appendWorkspaceHistoryChange } from "../core/history/workspace-history.js";
@@ -1207,7 +1208,8 @@ export async function runSchemaEvolutionMigration(
   const settings = await readSettings(pmRoot);
   const author = resolveAuthor(options.author, settings.author_default);
   const schemaPath = schemaPathFor(pmRoot, settings, request);
-  const schemaBefore = (await readFileIfExists(schemaPath)) ?? "";
+  // Read before the plan resolves, so a dry run reads it too: a special file fails instead of stalling the preview.
+  const schemaBefore = (await readOptionalRegularFile(schemaPath)) ?? "";
   const resolvedPlan = await resolveMigrationPlan({
     pmRoot,
     settings,

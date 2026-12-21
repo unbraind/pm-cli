@@ -7,7 +7,7 @@ import type {
   RuntimeSchemaSettings,
   TypeWorkflowDefinition,
 } from "../../types/index.js";
-import { normalizeStatusToken } from "./status-token.js";
+import { normalizeStatusToken, resolveStatusTokenId } from "./status-token.js";
 
 export { normalizeStatusToken } from "./status-token.js";
 
@@ -75,7 +75,8 @@ function resolveStatusId(
   if (token.length === 0) {
     return "";
   }
-  return statusRegistry?.alias_to_id?.get(token) ?? token;
+  // A rule endpoint names the status a status input written the same way names (pm-bivcrl).
+  return resolveStatusTokenId(statusRegistry?.alias_to_id, token) ?? token;
 }
 
 /**

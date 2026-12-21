@@ -250,7 +250,8 @@ visibility toggles: `--include-decisions`, `--include-gates` and
 
 The ready queue is ordered by a declared policy, disclosed as
 `filters.ranking_policy`. The default, `priority_floor`, resumes in-progress
-work first, then orders ready items by priority tier and lets the relevance
+work first (items in the status a start writes, as the summary counts them),
+then orders ready items by priority tier and lets the relevance
 score (recency, activity, deadlines, graph proximity) order items only within
 a tier, so an automated log that gains a comment every hour cannot outrank a
 ready P0 incident (GH-1618). `weighted` keeps the blended relevance order. Set

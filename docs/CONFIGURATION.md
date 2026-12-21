@@ -871,7 +871,8 @@ finally reaches, and resolving that id again never moves it. Workflow roles
 (`open_status`, `in_progress_status`, `close_status` and the rest, whether
 configured or filled from a status's role) resolve through the same index, and a
 built-in spelling no project status declares (`cancelled` for `canceled`)
-resolves as a status input written that way does; it stays free for a status to
+resolves as a status input written that way does, in workflow roles, type
+transition rules and removal warnings alike; it stays free for a status to
 declare. A definition another status takes over is no status of its own, and its
 roles do not follow it: the role sets (terminal, active, blocked, draft) and the
 roles a workflow fills from a status's role consider only the statuses a write
