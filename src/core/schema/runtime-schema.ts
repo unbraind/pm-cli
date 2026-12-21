@@ -1286,6 +1286,9 @@ interface RuntimeStatusIndexes {
  * Follow a status id through the index until it names itself. Every id is a key of the index, and a later declaration
  * takes every name it shares with an earlier one, so the chain ends at such an id; the visited set only bounds it.
  */
+/** Spellings pm accepts for a built-in status besides its id, keyed by their normalized status token. */
+export const BUILTIN_STATUS_SPELLINGS: Readonly<Record<string, string>> = { cancelled: "canceled" };
+
 function finalStatusId(id: string, aliasToId: ReadonlyMap<string, string>): string {
   const visited = new Set<string>();
   let current = id;
@@ -1320,6 +1323,12 @@ function buildRuntimeStatusIndexes(
   // resolution finally reaches, and resolving a resolved id again never moves it: every reader, however many times it
   // resolves (a role, the request, the stored document), judges the status the write persists.
   for (const [spelling, id] of aliasToId) aliasToId.set(spelling, finalStatusId(id, aliasToId));
+  // A built-in spelling no status declares (`cancelled` for `canceled`) resolves as the built-in name does, so a status
+  // input, a workflow role and a stored document written that way all name the status the write persists.
+  for (const [spelling, builtin] of Object.entries(BUILTIN_STATUS_SPELLINGS)) {
+    const target = aliasToId.get(builtin);
+    if (target !== undefined && !aliasToId.has(spelling)) aliasToId.set(spelling, target);
+  }
   return { aliasToId, byId };
 }
 
@@ -1379,11 +1388,12 @@ export function resolveRuntimeStatusRegistry(
         definition !== null,
     );
   const { aliasToId, byId } = buildRuntimeStatusIndexes(definitions);
-  // Every status id the registry hands out is the one a write persists: a definition whose id another status takes
-  // over forwards to that status, so a role, a role set member and a resolved input always compare alike (pm-bivcrl).
-  // Every role set member is a definition id, and the index holds every definition id.
-  const persistedSet = (ids: ReadonlySet<string>): Set<string> => new Set([...ids].map((id) => aliasToId.get(id)!));
-  const roleSets = buildRuntimeStatusRoleSets(definitions);
+  // Every status id the registry hands out is the one a write persists, so a role, a role set member and a resolved
+  // input always compare alike (pm-bivcrl).
+  // A definition another status takes over is no status of its own: its id is a spelling of the status that took it
+  // over, whose roles do not follow it. The role sets therefore classify each status a write can persist by its own
+  // definition, so an active status that took over `closed` stays active (pm-bivcrl).
+  const roleSets = buildRuntimeStatusRoleSets(definitions.filter((definition) => aliasToId.get(definition.id) === definition.id));
   const workflow = normalizedSchema.workflow;
   // A workflow role may name a status by an alias (`open_status: todo` for `queued`). Every writer stores
   // and compares the role's status, so the registry resolves it to the canonical id once, here; a name
@@ -1427,12 +1437,12 @@ export function resolveRuntimeStatusRegistry(
     definitions,
     by_id: byId,
     alias_to_id: aliasToId,
-    terminal_statuses: persistedSet(roleSets.terminalStatuses),
-    terminal_done_statuses: persistedSet(roleSets.terminalDoneStatuses),
-    terminal_canceled_statuses: persistedSet(roleSets.terminalCanceledStatuses),
-    active_statuses: persistedSet(roleSets.activeStatuses),
-    blocked_statuses: persistedSet(roleSets.blockedStatuses),
-    draft_statuses: persistedSet(roleSets.draftStatuses),
+    terminal_statuses: roleSets.terminalStatuses,
+    terminal_done_statuses: roleSets.terminalDoneStatuses,
+    terminal_canceled_statuses: roleSets.terminalCanceledStatuses,
+    active_statuses: roleSets.activeStatuses,
+    blocked_statuses: roleSets.blockedStatuses,
+    draft_statuses: roleSets.draftStatuses,
     open_status: openStatus,
     in_progress_status: inProgressStatus as string,
     blocked_status: blockedStatus as string,

@@ -869,11 +869,17 @@ alias `in_progress`). A status whose own id another status takes over forwards t
 that status: every spelling resolves to the status a chain of such takeovers
 finally reaches, and resolving that id again never moves it. Workflow roles
 (`open_status`, `in_progress_status`, `close_status` and the rest, whether
-configured or filled from a status's role), the role sets (terminal, active,
-blocked, draft) and a built-in spelling no project status declares (`cancelled`
-for `canceled`) resolve through the same index. A role, a status input and the
+configured or filled from a status's role) and a built-in spelling no project
+status declares (`cancelled` for `canceled`) resolve through the same index. A
+definition another status takes over is no status of its own, and its roles do
+not follow it: the role sets (terminal, active, blocked, draft) classify each
+status a write can persist by its own definition, so an active status that takes
+over `closed` stays active. A role, a status input and the
 stored item therefore always name one status, and every check (close reasons,
-start blockers, `--blocked-by`, policy probes) judges the status the write persists
+start blockers, `--blocked-by`, policy probes) judges the status the write persists,
+including one a create schema field stores. `pm schema remove-status` warns for
+every workflow role and stored item whose status the removal changes or leaves
+unregistered, judged against the registry the next command loads
 ([pm-bivcrl](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-bivcrl.toon); repository tracker record, excluded from npm).
 
 ## Custom Runtime Fields

@@ -19,6 +19,7 @@ import { writeItemTypeDefinitions } from "../../../helpers/pmWorkspace.js";
 import { assertNoMissingRequiredCreateOptions } from "../../../../src/sdk/lifecycle/create-missing-option-refusal.js";
 import { strictRequiredScalarClearRefusal } from "../../../../src/sdk/lifecycle/strict-create-clear-refusal.js";
 import {
+  contestedTemplateBlock,
   createOptionStoredField,
   readCreateDeferralAdmission,
   readCreateWorkflowFieldRequirement,
@@ -32,6 +33,7 @@ import {
   workflowRequiredCreateFields,
 } from "../../../../src/sdk/lifecycle/strict-create-routes.js";
 import type { WorkflowPolicy } from "../../../../src/core/policy/workflow-policy.js";
+import type { PmCliError } from "../../../../src/core/shared/errors.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
 
 const STRICT_BASE = {
@@ -506,7 +508,7 @@ describe("template unset precedence (pm-t4m959)", () => {
     // A template's clear of an author an enforced workflow policy requires withholds every route even when the refusal
     // names another field, because the author stays cleared in every retry.
     const alsoAuthor = { name: "anonymous", clearedOptionKeys: new Set(["author", "deadline"]), contestedOptionKeys: new Set<string>() };
-    const deadlineOnly = strictRequiredScalarClearRefusal({ optionKeys: ["deadline"], audience: "cli", routes: { progressiveRelaxes: false, deferFields: [], authorClearedByTemplate: "anonymous" }, template: alsoAuthor });
+    const deadlineOnly = strictRequiredScalarClearRefusal({ optionKeys: ["deadline"], audience: "cli", routes: { progressiveRelaxes: false, deferFields: [], templateBlocksRetry: { template: "anonymous", cause: "author_required" } }, template: alsoAuthor });
     expect(deadlineOnly.context?.nextSteps).toEqual([
       'Template "anonymous" clears --author, --deadline through its --unset list. The author identifies who runs the command, so no value overrides the template\'s clear of it, and no retry is offered with this template. Correct the template, or create without it.',
     ]);
@@ -519,6 +521,35 @@ describe("template unset precedence (pm-t4m959)", () => {
       expect.stringContaining("--defer deadline"),
       expect.stringContaining("--create-mode progressive"),
     ]);
+  });
+
+  it("names a self-conflicting template's clears in order, by flag on the CLI, and offers no retry with it (pm-u3f7di)", () => {
+    const block = contestedTemplateBlock({ name: "doubly", clearedOptionKeys: new Set(["tags", "goal"]), contestedOptionKeys: new Set(["tags", "goal"]) });
+    expect(block).toEqual({ template: "doubly", cause: "contested", optionKeys: ["goal", "tags"] });
+    expect(contestedTemplateBlock({ name: "plain", clearedOptionKeys: new Set(["goal"]), contestedOptionKeys: new Set<string>() })).toBeUndefined();
+    const refusal = (() => {
+      try {
+        assertNoMissingRequiredCreateOptions({ combinedMissingFlags: ["--deadline"], type: "Task", typeExample: "pm create --type Task", missingRequiredRuntimeFields: [], schedulePresetType: false, audience: "cli", routes: { progressiveRelaxes: false, deferFields: [], templateBlocksRetry: block } });
+      } catch (error) {
+        return error as PmCliError;
+      }
+      throw new Error("expected a refusal");
+    })();
+    expect(refusal.context?.nextSteps).toContain('Template "doubly" clears --goal, --tags through its --unset list while a value meets that clear in every mode, the template\'s own or the author the request states, so no retry is offered with this template. Correct the template, or create without it.');
+    expect(refusal.context?.recovery).toMatchObject({ suggested_flags: [] });
+  });
+
+  it("reads the author policy for the status the options a refusal names may give the create (pm-u3f7di)", async () => {
+    const template = { name: "anonymous", clearedOptionKeys: new Set(["author"]), contestedOptionKeys: new Set<string>() };
+    // A policy that requires the author only for a blocked create: a missing `blockedBy` decides that destination.
+    const context = strictCreateRouteContext({
+      progressiveRequired: () => new Set(),
+      runtime: () => ({ requiredInEveryMode: new Set(), undeferrable: new Set() }),
+      workflow: async (optionKeys) => new Set(optionKeys.includes("blockedBy") ? ["author"] : []),
+      template,
+    });
+    await expect(context.routes(["blockedBy"])).resolves.toMatchObject({ templateBlocksRetry: { template: "anonymous", cause: "author_required" } });
+    await expect(context.routes(["deadline"])).resolves.not.toHaveProperty("templateBlocksRetry");
   });
 
   it("withholds routes for a contested clear the refusal does not name, unless an offered deferral settles its stored field (pm-u3f7di)", () => {

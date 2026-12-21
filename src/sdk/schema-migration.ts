@@ -317,8 +317,8 @@ function renamedFieldDefinition(source: RuntimeFieldDefinition, to: string): Run
  * judged again; a same-named definition elsewhere (inline settings beside
  * the fields file) does not make a new rename a resume.
  */
-function assertRenameTargetOptionsAvailable(schemaRaw: string, settings: PmSettings, request: SchemaEvolutionMigrationRequest, resumed: boolean): void {
-  if (request.kind !== "rename-field" || resumed) return;
+function assertRenameTargetOptionsAvailable(schemaRaw: string, settings: PmSettings, request: SchemaEvolutionMigrationRequest): void {
+  if (request.kind !== "rename-field") return;
   // Items move by field key, whether or not the registry kept the source definition.
   assertFieldRenameKeysMovable(request.from, request.to);
   // The stored entry staging copies, read the way staging reads it, so a preview refuses exactly what execution would,
@@ -1033,6 +1033,8 @@ async function resolveMigrationPlan(params: {
   settings: PmSettings;
   migrationId: string;
   request: SchemaEvolutionMigrationRequest;
+  /** The schema file the migration stages, as it stands before the migration. */
+  schemaRaw: string;
 }): Promise<{ plan: SchemaEvolutionMigrationPlan; stored: boolean }> {
   const storedPlan = await readStoredPlan(params.pmRoot, params.migrationId);
   if (storedPlan) {
@@ -1044,6 +1046,8 @@ async function resolveMigrationPlan(params: {
     }
     return { plan: storedPlan, stored: true };
   }
+  // A new rename is judged before any item is planned, so its typed refusal comes before an item's target collision.
+  assertRenameTargetOptionsAvailable(params.schemaRaw, params.settings, params.request);
   const candidates = await candidateItems({
     pmRoot: params.pmRoot,
     settings: params.settings,
@@ -1202,15 +1206,15 @@ export async function runSchemaEvolutionMigration(
       : requiredMigrationId(options.migrationId);
   const settings = await readSettings(pmRoot);
   const author = resolveAuthor(options.author, settings.author_default);
+  const schemaPath = schemaPathFor(pmRoot, settings, request);
+  const schemaBefore = (await readFileIfExists(schemaPath)) ?? "";
   const resolvedPlan = await resolveMigrationPlan({
     pmRoot,
     settings,
     migrationId,
     request,
+    schemaRaw: schemaBefore,
   });
-  const schemaPath = schemaPathFor(pmRoot, settings, request);
-  const schemaBefore = (await readFileIfExists(schemaPath)) ?? "";
-  assertRenameTargetOptionsAvailable(schemaBefore, settings, request, resolvedPlan.stored);
   const plan = resolvedPlan.plan;
   if (options.dryRun === true) {
     return {

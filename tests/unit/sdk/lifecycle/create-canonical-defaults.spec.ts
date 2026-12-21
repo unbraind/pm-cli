@@ -141,7 +141,8 @@ describe("create canonical defaults", () => {
       expect(reason(await client.update(created.item.id, { status: "cancelled" } as never).catch((error: unknown) => error))).toBe("close_reason_required");
     });
     await withTempPmPath(async (context) => {
-      // The blocked status --blocked-by selects is a role set member, which resolves the same way before close governance.
+      // A taken-over definition is no status of its own and its roles do not follow it: with `blocked` taken over by a
+      // terminal status, no status has the blocked role, so --blocked-by keeps the open status and nothing closes.
       await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [
         { id: "open", roles: ["default_open"] },
         { id: "blocked", roles: ["blocked"] },
@@ -150,7 +151,85 @@ describe("create canonical defaults", () => {
       await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({ open_status: "open", blocked_status: "blocked", close_status: "blocked" }));
       const client = new PmClient({ pmRoot: context.pmPath });
       const blocker = await client.create({ title: "Blocker", type: "Task", createMode: "progressive" });
-      expect(reason(await client.create({ title: "Blocked", type: "Task", blockedBy: blocker.item.id, createMode: "progressive" } as never).catch((error: unknown) => error))).toBe("close_reason_required");
+      const blocked = await client.create({ title: "Blocked", type: "Task", blockedBy: blocker.item.id, createMode: "progressive" } as never);
+      expect(blocked.item.status).toBe("open");
+    });
+    // An active status that takes over `closed` stays active: the role sets classify it by its own definition.
+    const registry = resolveRuntimeStatusRegistry({ statuses: [
+      { id: "open", roles: ["default_open"] },
+      { id: "closed", roles: ["terminal", "terminal_done"] },
+      { id: "working", aliases: ["closed"], roles: ["active"] },
+      { id: "done", roles: ["terminal", "terminal_done", "default_close"] },
+    ] } as never);
+    expect(registry.terminal_statuses.has("working")).toBe(false);
+    expect(registry.active_statuses.has("working")).toBe(true);
+    expect([...registry.terminal_statuses]).toEqual(["done"]);
+  });
+
+  it("judges a schema field's status, the blocked preference and a built-in role spelling as the write persists them (pm-bivcrl)", async () => {
+    const code = (error: unknown) => (error as { context?: { code?: string } }).context?.code;
+    await withTempPmPath(async (context) => {
+      // A create schema field storing the status is spread over the resolved one, so close governance judges its value.
+      await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [
+        { id: "open", roles: ["default_open"] },
+        { id: "closed", aliases: ["cancelled"], roles: ["terminal", "terminal_done", "default_close"] },
+      ] }));
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "intake_state", metadata_key: "status", type: "string", commands: ["create"] }] }));
+      const client = new PmClient({ pmRoot: context.pmPath });
+      expect(code(await client.create({ title: "Intake", type: "Task", intakeState: "cancelled", createMode: "progressive" } as never).catch((error: unknown) => error))).toBe("close_reason_required");
+    });
+    await withTempPmPath(async (context) => {
+      // `--blocked-by` prefers the status the `blocked` name resolves to over another status with the blocked role.
+      await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [
+        { id: "open", roles: ["default_open"] },
+        { id: "blocked", roles: ["blocked"] },
+        { id: "waiting", aliases: ["blocked"], roles: ["blocked"] },
+        { id: "on_hold", roles: ["blocked"] },
+        { id: "closed", roles: ["terminal", "terminal_done", "default_close"] },
+      ] }));
+      const client = new PmClient({ pmRoot: context.pmPath });
+      const blocker = await client.create({ title: "Blocker", type: "Task", createMode: "progressive" });
+      const blocked = await client.create({ title: "Blocked", type: "Task", blockedBy: blocker.item.id, createMode: "progressive" } as never);
+      expect(blocked.item.status).toBe("waiting");
+    });
+    // A workflow role spelled as a built-in spelling no status declares resolves as a status input written that way does.
+    const registry = resolveRuntimeStatusRegistry({ statuses: [
+      { id: "open", roles: ["default_open"] },
+      { id: "canceled", roles: ["terminal", "terminal_canceled"] },
+      { id: "working", aliases: ["canceled"], roles: ["active"] },
+    ], workflow: { in_progress_status: "cancelled" } } as never);
+    expect(registry.in_progress_status).toBe("working");
+    expect(normalizeStatusInputWithRegistry("cancelled", registry)).toBe("working");
+  });
+
+  it("judges a status removal by each stored spelling and by the registry the next command loads (pm-bivcrl)", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath });
+      const created = await client.create({ title: "Stored open", type: "Task", createMode: "progressive" });
+      expect(created.item.status).toBe("open");
+      // `open` reaches `queued` through `working` and `waiting`; removing `waiting` leaves it at `working`.
+      await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [
+        { id: "working", aliases: ["open"], roles: ["active"] },
+        { id: "waiting", aliases: ["working"] },
+        { id: "queued", aliases: ["waiting"], roles: ["default_open"] },
+        { id: "closed", roles: ["terminal", "terminal_done", "default_close"] },
+      ] }));
+      const removed = await runSchemaRemoveStatus("waiting", {}, { path: context.pmPath });
+      expect(removed.warnings).toContain("items_using_status:1");
+    });
+    await withTempPmPath(async (context) => {
+      // Removing the file's `review` resurfaces the inline one it shadowed, so `open_status: review` no longer reaches `waiting`.
+      const settingsPath = path.join(context.pmPath, "settings.json");
+      const inline = JSON.parse(await readFile(settingsPath, "utf8")) as { schema: { statuses?: unknown[] } };
+      inline.schema.statuses = [{ id: "review", order: 30 }];
+      await writeFile(settingsPath, JSON.stringify(inline));
+      await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [
+        { id: "review", order: 10 },
+        { id: "waiting", aliases: ["review"], order: 20 },
+      ] }));
+      await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({ open_status: "review" }));
+      const removed = await runSchemaRemoveStatus("review", {}, { path: context.pmPath });
+      expect(removed.warnings).toContain("status_referenced_by_workflow:open_status");
     });
   });
 
@@ -381,6 +460,38 @@ describe("create canonical defaults", () => {
     });
   });
 
+  it("lets a client's default supply the author a template leaves blank, as the type requires (pm-u3f7di)", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Signed", folder: "signeds", required_create_fields: ["author"], required_create_repeatables: [] }]);
+      await runTemplatesSave("blank", { author: "" }, { path: context.pmPath });
+      const created = await new PmClient({ pmRoot: context.pmPath, author: "importer" }).create({ title: "Signed", type: "Signed", template: "blank", createMode: "progressive" } as never);
+      expect(created.item.author).toBe("importer");
+      expect(await historyAuthors(context.pmPath, created.item.id)).toEqual(["importer"]);
+    });
+  });
+
+  it("offers no missing-option retry past a template that conflicts with itself or clears an author an undecided type may require (pm-u3f7di)", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Dated", folder: "dateds", required_create_fields: ["deadline"], required_create_repeatables: [] }]);
+      const client = new PmClient({ pmRoot: context.pmPath });
+      const refusal = async (template: string) => ((await client.create({ title: "Dated", type: "Dated", template, createMode: "strict" } as never).catch((error: unknown) => error)) as { context?: { code?: string; nextSteps?: string[]; recovery?: { suggested_flags?: string[] } } }).context;
+      // The template clears tags and adds one, so every retry with it meets that conflict.
+      await runTemplatesSave("tagged", { unset: ["author", "tags"], addTags: ["blue"] }, { path: context.pmPath });
+      const conflicted = await refusal("tagged");
+      expect(conflicted).toMatchObject({ code: "missing_required_option", recovery: { suggested_flags: [] } });
+      expect(conflicted?.nextSteps).toEqual(expect.arrayContaining([expect.stringMatching(/Template "tagged" clears .*tags.* no retry is offered with this template/u)]));
+      await expect(client.create({ title: "Dated", type: "Dated", template: "tagged", deadline: "2026-12-31", createMode: "strict" } as never)).rejects.toThrow(/Cannot combine --unset tags with --add-tags/u);
+      // A create schema field storing the type leaves the destination, and so any policy requiring the author, undecided.
+      await runTemplatesSave("anonymous", { unset: ["author"] }, { path: context.pmPath });
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "chosen_type", metadata_key: "type", type: "string", commands: ["create"] }] }));
+      const undecided = await refusal("anonymous");
+      expect(undecided).toMatchObject({ code: "missing_required_option", recovery: { suggested_flags: [] } });
+      expect(undecided?.nextSteps).toEqual(expect.arrayContaining([expect.stringContaining("no retry is offered with this template")]));
+    });
+  });
+
   it("lets an item transaction's author attribute its create rows without contesting a template that clears author (pm-u3f7di)", async () => {
     await withTempPmPath(async (context) => {
       expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
@@ -466,6 +577,10 @@ describe("create canonical defaults", () => {
       // A rename onto a pm-owned key refuses before a plan is stored, so no item value moves into pm's metadata.
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "stamp", type: "string" }] }));
       await expect(runSchemaEvolutionMigration({ kind: "rename-field", from: "stamp", to: "closed_at" }, { dryRun: true }, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_metadata_key_pm_owned" } });
+      // The refusal comes before any item is planned, so an item holding the source still gets it, not a target collision.
+      const stamped = await new PmClient({ pmRoot: context.pmPath }).create({ title: "Stamped", type: "Task", stamp: "s1", createMode: "progressive" } as never);
+      expect(await storedItem(context.pmPath, "tasks", stamped.item.id)).toMatch(/^stamp: s1$/mu);
+      await expect(runSchemaEvolutionMigration({ kind: "rename-field", from: "stamp", to: "created_at" }, { dryRun: true }, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_metadata_key_pm_owned" } });
       // A rename's target is judged even when the registry dropped its source, so a preview refuses what execution would.
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "stamp", metadata_key: "created_at", type: "string" }] }));
       await expect(runSchemaEvolutionMigration({ kind: "rename-field", from: "stamp", to: "title" }, { dryRun: true }, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_option_collision" } });

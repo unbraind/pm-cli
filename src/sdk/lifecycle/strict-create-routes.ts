@@ -209,8 +209,22 @@ export interface StrictCreateRoutes {
   deferFields: string[];
   /** The deferral list in effect, which a deferral step must repeat because a new list replaces it. */
   existingDeferral?: ExistingCreateDeferral;
-  /** The selected template, when its unset clears an author an enforced workflow policy still requires: no retry completes with it. */
-  authorClearedByTemplate?: string;
+  /** Why no retry with the selected template completes, when none does: no route is offered with it (pm-u3f7di). */
+  templateBlocksRetry?: TemplateRetryBlock;
+}
+
+/**
+ * A selected template no retry gets past. Its unset clears an author an enforced workflow policy (or a destination the
+ * create cannot decide yet) requires, or it clears options a value meets in every mode: the template's own value, or
+ * the author the request states.
+ */
+export type TemplateRetryBlock = { template: string; cause: "author_required" } | { template: string; cause: "contested"; optionKeys: string[] };
+
+/** The block a template's contested clears put on every retry with it, if any. */
+export function contestedTemplateBlock(template: StrictCreateTemplateClears | undefined): TemplateRetryBlock | undefined {
+  return template === undefined || template.contestedOptionKeys.size === 0
+    ? undefined
+    : { template: template.name, cause: "contested", optionKeys: [...template.contestedOptionKeys].sort((left, right) => left.localeCompare(right)) };
 }
 
 /** Decide the routes a strict-create refusal may offer for the options it names. */
@@ -282,9 +296,10 @@ export function strictCreateRouteContext(params: {
     routes: async (optionKeys, alsoRequiredInEveryMode) => {
       // No value overrides a template's clear of the author (pm-u3f7di), so while an enforced policy requires the author,
       // every retry with the template fails that policy: none is offered, and the refusal names the template instead.
+      // The policy is read for the status the retries would reach, which the options the refusal names may change.
       const template = params.template;
-      if (template?.clearedOptionKeys.has("author") === true && workflowHoldsOption(await params.workflow(["author"]), "author")) {
-        return { progressiveRelaxes: false, deferFields: [], authorClearedByTemplate: template.name };
+      if (template?.clearedOptionKeys.has("author") === true && workflowHoldsOption(await params.workflow([...optionKeys, "author"]), "author")) {
+        return { progressiveRelaxes: false, deferFields: [], templateBlocksRetry: { template: template.name, cause: "author_required" } };
       }
       const workflow = await params.workflow(optionKeys);
       const routes = resolveStrictCreateRoutes({ optionKeys, progressiveRequired: params.progressiveRequired(), runtime: params.runtime(optionKeys), workflow, alsoRequiredInEveryMode });

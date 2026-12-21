@@ -114,7 +114,7 @@ import {
   isLegacyNoneToken,
 } from "./legacy-none-tokens.js";
 import { strictRequiredScalarClearRefusal } from "./strict-create-clear-refusal.js";
-import { readCreateDeferralAdmission, readCreateWorkflowFieldRequirement, strictCreateRouteContext, withSchemaFieldReaders, type StrictCreateRouteContext, type StrictCreateTemplateClears } from "./strict-create-routes.js";
+import { contestedTemplateBlock, readCreateDeferralAdmission, readCreateWorkflowFieldRequirement, strictCreateRouteContext, withSchemaFieldReaders, type StrictCreateRouteContext, type StrictCreateRoutes, type StrictCreateTemplateClears } from "./strict-create-routes.js";
 import { assertNoMissingRequiredCreateOptions, CLEAR_FLAG_BY_REQUIRED_CREATE_FLAG, missingCreateOptionFlags } from "./create-missing-option-refusal.js";
 import { DEFERRABLE_ITEM_FIELDS } from "../../core/item/deferred-fields.js";
 import { mergeCreateOptionsWithTemplate, resolveCreateUnsetFields, restoreTypeOptionOverriddenClears, type TemplateOverriddenClear } from "./create-template-merge.js";
@@ -194,7 +194,7 @@ import {
   RISK_VALUES,
   SCOPE_VALUES,
 } from "../../types/index.js";
-import type { RuntimeFieldDefinitionResolved } from "../../core/schema/runtime-schema.js";
+import { normalizeStatusInputWithRegistry, type RuntimeFieldDefinitionResolved } from "../../core/schema/runtime-schema.js";
 import { resolveCandidateOptionKeys } from "../../core/schema/runtime-field-values.js";
 import { applyRegisteredItemFieldDefaultsForWrite } from "../../core/extensions/item-fields.js";
 import { assertIdentityFieldsWithoutUrlCredentials, parseIdentityOption } from "../../core/shared/url-credentials.js";
@@ -415,6 +415,14 @@ function splitClientDefaultAuthor(
   const { author: clientDefaultAuthor, ...rest } = input;
   // The CLI/literal input markers and stdin-token policy are keyed by the caller's own options object; the copy carries them.
   return { input: transferMutationStdinTokenPolicy(input, rest), clientDefaultAuthor };
+}
+
+/**
+ * A blank author the template gives supplies no author, so a client's default still supplies the item's, as when the
+ * default was a request value: the type's author requirement and the stored item then agree (pm-u3f7di).
+ */
+function applyClientDefaultOverBlankAuthor(resolvedOptions: CreateCommandOptions, clientDefaultAuthor: string | undefined): void {
+  if (clientDefaultAuthor !== undefined && resolvedOptions.author?.trim() === "") resolvedOptions.author = clientDefaultAuthor;
 }
 
 /**
@@ -1763,12 +1771,23 @@ async function resolveCreateBlockedByDependency(params: {
   if (statusExplicit) {
     return { dependencyValues, status };
   }
-  const blockedStatus = statusRegistry.blocked_statuses.has("blocked")
-    ? "blocked"
+  // The `blocked` name resolves through the registry first, since the role sets hold the persisted ids (pm-bivcrl).
+  const preferredBlocked = statusRegistry.alias_to_id.get("blocked") ?? "blocked";
+  const blockedStatus = statusRegistry.blocked_statuses.has(preferredBlocked)
+    ? preferredBlocked
     : ([...statusRegistry.blocked_statuses].sort((left, right) =>
         left.localeCompare(right),
       )[0] ?? statusRegistry.open_status);
   return { dependencyValues, status: blockedStatus };
+}
+
+/**
+ * The status the create persists. A schema field may store the status (`intake_state` storing `status`), and the write
+ * spreads its value over the resolved one, so close governance, the closure stamps and the start hint judge it too
+ * (pm-bivcrl).
+ */
+function persistedCreateStatus(status: ItemStatus, runtimeValues: Record<string, unknown> | undefined, statusRegistry: RuntimeStatusRegistry): ItemStatus {
+  return (normalizeStatusInputWithRegistry(runtimeValues?.status, statusRegistry) ?? status) as ItemStatus;
 }
 
 /** Apply the governance default-type fallback when `pm create` was invoked with no `--type`: honor `governance.create_default_type` when it resolves in the active registry, else fall back to the built-in `Task`. Suppressed under explicit `--create-mode strict`, where the strict required-option contract must surface the missing_required_option envelope instead. Mutates `resolvedOptions.type`. */
@@ -2643,7 +2662,9 @@ function buildCreateRouteContext(params: {
   const unsetHeld = (optionKeys: readonly string[]): string[] =>
     DEFERRABLE_ITEM_FIELDS.filter((entry) => keptUnsets.some((field) => field.metadataKey === entry.field && !optionKeys.includes(field.optionKey))).map((entry) => entry.option);
   if (params.runtimeFields.some((field) => field.metadata_key === "type" && field.commands.includes("create"))) {
-    return { routes: async () => ({ progressiveRelaxes: false, deferFields: [] }), template };
+    // The destination type is undecided, so a workflow policy may require the author a template clears (pm-u3f7di).
+    const authorBlock = template?.clearedOptionKeys.has("author") === true ? { templateBlocksRetry: { template: template.name, cause: "author_required" as const } } : {};
+    return { routes: async () => ({ progressiveRelaxes: false, deferFields: [], ...authorBlock }), template };
   }
   // A custom type option takes its key before create reads it: one named `defer` or `deferReason` swallows that deferral input,
   // and one a schema field storing a deferrable field also reads is pruned by that field's deferral.
@@ -2672,6 +2693,12 @@ function buildCreateRouteContext(params: {
   });
 }
 
+/** The routes a strict missing-option refusal offers: none past a template whose clears a value contests, otherwise those the route context admits. */
+async function strictMissingOptionRoutes(routeContext: StrictCreateRouteContext, optionKeys: readonly string[], alsoRequiredInEveryMode: boolean): Promise<StrictCreateRoutes> {
+  const contested = contestedTemplateBlock(routeContext.template);
+  return contested === undefined ? routeContext.routes(optionKeys, alsoRequiredInEveryMode) : { progressiveRelaxes: false, deferFields: [], templateBlocksRetry: contested };
+}
+
 /** Refuse the create for every missing required input, offering in strict mode only the routes the rest of the create admits. */
 async function refuseMissingCreateOptions(params: {
   combinedMissingFlags: string[];
@@ -2693,8 +2720,9 @@ async function refuseMissingCreateOptions(params: {
     missingRequiredRuntimeFields: params.missingRequiredRuntimeFields,
     schedulePresetType: SCHEDULE_CREATE_PRESET_TYPES.has(typeDefinition.name),
     audience: params.audience,
-    // Required type options and schema-field flags stay required in every create mode.
-    routes: params.createMode === "strict" ? await params.routeContext.routes(params.missingRequiredCreateOptions, combinedMissingFlags.length > missingRequiredCreateFlags.length) : undefined,
+    // Required type options and schema-field flags stay required in every create mode. A template's contested clear
+    // meets every retry with the template, so it withholds every route (pm-u3f7di).
+    routes: params.createMode === "strict" ? await strictMissingOptionRoutes(params.routeContext, params.missingRequiredCreateOptions, combinedMissingFlags.length > missingRequiredCreateFlags.length) : undefined,
   });
 }
 
@@ -2729,6 +2757,7 @@ export async function runCreate(
     typeRegistry,
   );
   resolvedOptions = typeSelection.resolvedOptions;
+  applyClientDefaultOverBlankAuthor(resolvedOptions, clientDefaultAuthor);
   const { typeDefinition, type, createMode } = typeSelection;
   const unsetTargets = parseCreateUnsetTargets(
     resolvedOptions.unset,
@@ -3042,6 +3071,7 @@ export async function runCreate(
     })),
   );
   status = blockedByResolution.status;
+  status = persistedCreateStatus(status, runtimeCreateFieldValues.values, statusRegistry);
   const blockedReason = resolveUnsettableOptionalString(
     unsetKeys,
     "blocked_reason",
