@@ -11,7 +11,7 @@
  * cleared-value refusal's.
  */
 import { commandOptionFlagLabel } from "../../core/item/type-registry.js";
-import type { MutationInputAudience } from "../../core/item/literal-mutation-input.js";
+import { mutationOptionLabel, type MutationInputAudience } from "../../core/item/literal-mutation-input.js";
 import type { RuntimeFieldDefinitionResolved } from "../../core/schema/runtime-schema.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
@@ -78,6 +78,9 @@ function runtimeFieldSyntax(fields: readonly RuntimeFieldDefinitionResolved[]): 
 
 /** The strict routes besides a value: a deferral for deferrable fields, then progressive mode (and the lightweight schedule preset that implies it) when it relaxes every missing input. */
 function strictRouteSteps(input: MissingCreateOptionsInput, routes: StrictCreateRoutes): string[] {
+  if (routes.authorClearedByTemplate !== undefined) {
+    return [`Template "${routes.authorClearedByTemplate}" clears the author through its ${mutationOptionLabel(input.audience, "unset")} list, and an enforced workflow policy requires one. The author identifies who runs the command, so no value overrides the template's clear of it, and no retry is offered with this template. Correct the template, or create without it.`];
+  }
   return [
     ...(routes.deferFields.length > 0 ? [strictCreateDeferralStep(routes, input.audience, "inventing one")] : []),
     ...(routes.progressiveRelaxes ? [strictCreateProgressiveStep(input.audience)] : []),
@@ -131,7 +134,8 @@ export function assertNoMissingRequiredCreateOptions(input: MissingCreateOptions
         : {
             recovery_mode: "compact",
             missing_required_fields: combinedMissingFlags,
-            suggested_flags: [...collectionClearFlags, ...combinedMissingFlags, ...(routes.progressiveRelaxes ? ["--create-mode progressive"] : [])],
+            // A retry with a template that clears a policy-required author fails whatever it adds, so no flag is suggested.
+            suggested_flags: routes.authorClearedByTemplate === undefined ? [...collectionClearFlags, ...combinedMissingFlags, ...(routes.progressiveRelaxes ? ["--create-mode progressive"] : [])] : [],
           },
   });
 }

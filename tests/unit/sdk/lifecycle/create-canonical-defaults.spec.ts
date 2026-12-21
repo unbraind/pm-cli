@@ -116,6 +116,62 @@ describe("create canonical defaults", () => {
     });
   });
 
+  it("resolves every role, role set and built-in spelling to the status a write persists through a takeover (pm-bivcrl)", async () => {
+    const reason = (error: unknown) => (error as { context?: { code?: string } }).context?.code;
+    await withTempPmPath(async (context) => {
+      // A role the registry falls back to (no `close_status` slot) resolves through the takeover too.
+      await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [
+        { id: "open", roles: ["default_open"] },
+        { id: "closed", aliases: ["done"], roles: ["terminal", "terminal_done", "default_close"] },
+        { id: "shipped", aliases: ["closed"], roles: ["terminal", "terminal_done"] },
+      ] }));
+      await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({ open_status: "open" }));
+      const client = new PmClient({ pmRoot: context.pmPath });
+      expect(reason(await client.create({ title: "Shipped", type: "Task", status: "done", createMode: "progressive" }).catch((error: unknown) => error))).toBe("close_reason_required");
+    });
+    await withTempPmPath(async (context) => {
+      // A built-in spelling no project status declares resolves through the status that took over its built-in name.
+      await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [
+        { id: "open", roles: ["default_open"] },
+        { id: "archived", aliases: ["canceled"], roles: ["terminal", "terminal_canceled"] },
+      ] }));
+      await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({ open_status: "open", close_status: "canceled" }));
+      const client = new PmClient({ pmRoot: context.pmPath });
+      const created = await client.create({ title: "Archived", type: "Task", createMode: "progressive" });
+      expect(reason(await client.update(created.item.id, { status: "cancelled" } as never).catch((error: unknown) => error))).toBe("close_reason_required");
+    });
+    await withTempPmPath(async (context) => {
+      // The blocked status --blocked-by selects is a role set member, which resolves the same way before close governance.
+      await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [
+        { id: "open", roles: ["default_open"] },
+        { id: "blocked", roles: ["blocked"] },
+        { id: "archived", aliases: ["blocked"], roles: ["terminal", "terminal_done"] },
+      ] }));
+      await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({ open_status: "open", blocked_status: "blocked", close_status: "blocked" }));
+      const client = new PmClient({ pmRoot: context.pmPath });
+      const blocker = await client.create({ title: "Blocker", type: "Task", createMode: "progressive" });
+      expect(reason(await client.create({ title: "Blocked", type: "Task", blockedBy: blocker.item.id, createMode: "progressive" } as never).catch((error: unknown) => error))).toBe("close_reason_required");
+    });
+  });
+
+  it("warns when a status removal changes or unregisters what a workflow role or a stored item resolves to (pm-bivcrl)", async () => {
+    await withTempPmPath(async (context) => {
+      await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [
+        { id: "queued", aliases: ["todo"], roles: ["default_open"] },
+        { id: "waiting", aliases: ["queued"], roles: ["active"] },
+        { id: "closed", roles: ["terminal", "terminal_done", "default_close"] },
+      ] }));
+      await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({ open_status: "todo", close_status: "closed" }));
+      const created = await new PmClient({ pmRoot: context.pmPath }).create({ title: "Todo", type: "Task", createMode: "progressive" });
+      // `todo` resolves to `waiting` through `queued`, the only status declaring it, so removing `queued` unregisters it.
+      expect(created.item.status).toBe("waiting");
+      const removed = await runSchemaRemoveStatus("queued", {}, { path: context.pmPath });
+      expect(removed.warnings).toContain("status_referenced_by_workflow:open_status");
+      // The stored item persists `waiting`, which the removal leaves registered, so it is no item the removal strands.
+      expect(removed.warnings.some((warning) => warning.startsWith("items_using_status:"))).toBe(false);
+    });
+  });
+
   it("starts work in a status with the active role before falling back to the open status, however the open role is spelled (pm-bivcrl)", () => {
     const statuses = [
       { id: "queued", aliases: ["todo"], roles: ["default_open"] },
@@ -253,6 +309,9 @@ describe("create canonical defaults", () => {
       let reads = 0;
       const once = { get author() { reads += 1; return reads === 1 ? "alice" : undefined; }, options: { title: "Getter", type: "Task", template: "anonymous", createMode: "progressive" } };
       await expect(client.run("create", once as never)).rejects.toThrow(/Cannot combine --unset author with/u);
+      // An accessor that deletes itself still stated the author it returned: the descriptor is read before the spread runs it.
+      const selfDeleting = { get author(): string { Reflect.deleteProperty(this, "author"); return "alice"; }, options: { title: "Self-deleting", type: "Task", template: "anonymous", createMode: "progressive" } };
+      await expect(client.run("create", selfDeleting as never)).rejects.toThrow(/Cannot combine --unset author with/u);
 
       // An `author: undefined` the request carries states nothing (normalized option bags routinely carry one), so the
       // client default still only attributes the write, even beside a typed clear of the author.
@@ -299,6 +358,26 @@ describe("create canonical defaults", () => {
       expect(refused.code).not.toBe(0);
       expect(JSON.stringify(refused.json ?? JSON.parse(refused.stderr))).not.toContain("--create-mode progressive");
       expect(context.runCli([...argv, "--create-mode", "progressive", "--json"]).code).toBe(0);
+    });
+  });
+
+  it("offers no missing-option retry while the template clears an author an enforced workflow policy requires (pm-u3f7di)", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Dated", folder: "dateds", required_create_fields: ["deadline"], required_create_repeatables: [] }]);
+      await runTemplatesSave("anonymous", { unset: ["author"] }, { path: context.pmPath });
+      const request = { title: "Dated", type: "Dated", template: "anonymous", createMode: "strict" } as never;
+      const client = new PmClient({ pmRoot: context.pmPath });
+      // Without a policy requiring the author, a deadline value completes the create, so the refusal offers it.
+      const offered: unknown = await client.create(request).catch((error: unknown) => error);
+      expect((offered as { context?: { recovery?: { suggested_flags?: string[] } } }).context?.recovery?.suggested_flags).toEqual(expect.arrayContaining(["--deadline"]));
+      expect(context.runCli(["schema", "policy-put", "needs-author", "--definition", JSON.stringify({ effect: "refuse", rule: { kind: "require_fields", fields: ["author"] } }), "--json"]).code).toBe(0);
+      expect(context.runCli(["schema", "policy-mode", "refuse", "--json"]).code).toBe(0);
+      // Every retry with the template fails the policy (the author stays cleared), so none is offered.
+      const refused: unknown = await client.create(request).catch((error: unknown) => error);
+      expect(refused).toMatchObject({ context: { code: "missing_required_option", nextSteps: expect.arrayContaining([expect.stringContaining("no retry is offered with this template")]), recovery: { suggested_flags: [] } } });
+      expect(JSON.stringify((refused as { context?: unknown }).context)).not.toMatch(/progressive|"defer/u);
+      await expect(client.create({ title: "Dated", type: "Dated", template: "anonymous", deadline: "2026-12-31", createMode: "strict" } as never)).rejects.toMatchObject({ context: { code: "workflow_policy_refused" } });
     });
   });
 

@@ -209,6 +209,8 @@ export interface StrictCreateRoutes {
   deferFields: string[];
   /** The deferral list in effect, which a deferral step must repeat because a new list replaces it. */
   existingDeferral?: ExistingCreateDeferral;
+  /** The selected template, when its unset clears an author an enforced workflow policy still requires: no retry completes with it. */
+  authorClearedByTemplate?: string;
 }
 
 /** Decide the routes a strict-create refusal may offer for the options it names. */
@@ -278,6 +280,12 @@ export function strictCreateRouteContext(params: {
 }): StrictCreateRouteContext {
   return {
     routes: async (optionKeys, alsoRequiredInEveryMode) => {
+      // No value overrides a template's clear of the author (pm-u3f7di), so while an enforced policy requires the author,
+      // every retry with the template fails that policy: none is offered, and the refusal names the template instead.
+      const template = params.template;
+      if (template?.clearedOptionKeys.has("author") === true && workflowHoldsOption(await params.workflow(["author"]), "author")) {
+        return { progressiveRelaxes: false, deferFields: [], authorClearedByTemplate: template.name };
+      }
       const workflow = await params.workflow(optionKeys);
       const routes = resolveStrictCreateRoutes({ optionKeys, progressiveRequired: params.progressiveRequired(), runtime: params.runtime(optionKeys), workflow, alsoRequiredInEveryMode });
       const existing = params.existingDeferral;

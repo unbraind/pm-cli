@@ -826,14 +826,12 @@ async function countItemsUsingStatus(
   pmRoot: string,
   settings: PmSettings,
   schema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
-  statusId: string,
+  loses: (value: string) => boolean,
 ): Promise<number> {
   const registry = resolveItemTypeRegistry(
     settings,
     getActiveExtensionRegistrations(),
   );
-  const statusRegistry = resolveRuntimeStatusRegistry(schema);
-  const normalizedId = normalizeStatusToken(statusId);
   const items = await listAllItemMetadataLight(
     pmRoot,
     settings.item_format,
@@ -841,13 +839,27 @@ async function countItemsUsingStatus(
     [],
     schema,
   );
-  return items.filter((item) => {
-    const itemStatus = typeof item.status === "string" ? item.status : "";
-    const resolved =
-      statusRegistry.alias_to_id.get(normalizeStatusToken(itemStatus)) ??
-      normalizeStatusToken(itemStatus);
-    return resolved === normalizedId;
-  }).length;
+  return items.filter((item) => loses(typeof item.status === "string" ? item.status : "")).length;
+}
+
+/**
+ * Whether removing a status changes what a spelling resolves to, or leaves it resolving to no registered status. A
+ * spelling may reach the removed status through a chain of takeovers (`todo`, declared only by `queued`, which
+ * `waiting` takes over), so the spelling is compared before and after the removal rather than by its final id
+ * (pm-bivcrl).
+ */
+function statusRemovalLoses(
+  schema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
+  removedId: string,
+): (value: string) => boolean {
+  const before = resolveRuntimeStatusRegistry(schema);
+  const after = resolveRuntimeStatusRegistry({ ...schema, statuses: schema.statuses.filter((definition) => normalizeStatusToken(definition.id) !== removedId) });
+  return (value) => {
+    const token = normalizeStatusToken(value);
+    const was = before.alias_to_id.get(token) ?? token;
+    const now = after.alias_to_id.get(token) ?? token;
+    return before.by_id.has(was) && (now !== was || !after.by_id.has(now));
+  };
 }
 
 /** Adds non-blocking usage and workflow diagnostics for a removed custom status. */
@@ -861,17 +873,18 @@ async function appendRemovedStatusWarnings(
   if (removedId.length === 0 || BUILTIN_STATUS_IDS.has(removedId)) {
     return;
   }
+  const loses = statusRemovalLoses(schema, removedId);
   const usingStatus = await countItemsUsingStatus(
     pmRoot,
     settings,
     schema,
-    removedId,
+    loses,
   );
   if (usingStatus > 0) {
     warnings.push(`items_using_status:${usingStatus}`);
   }
-  // A slot may name the removed status by one of its aliases (`open_status: todo`); compare canonical ids (pm-bivcrl).
-  const referencingSlots = workflowSlotsReferencing(schema.workflow, removedId, resolveRuntimeStatusRegistry(schema).alias_to_id);
+  // A slot may name the removed status by one of its aliases (`open_status: todo`) or through a takeover (pm-bivcrl).
+  const referencingSlots = workflowSlotsReferencing(schema.workflow, loses);
   if (referencingSlots.length > 0) {
     warnings.push(
       `status_referenced_by_workflow:${referencingSlots.join(",")}`,
@@ -879,7 +892,7 @@ async function appendRemovedStatusWarnings(
   }
 }
 
-/** Returns the workflow role-slot names (open_status, close_status, ...) that currently point at `statusId` (normalized), directly or through one of its aliases. Used to warn before removing a status that a workflow default still references. */
+/** Returns the workflow role-slot names (open_status, close_status, ...) whose status the removal changes or unregisters (see statusRemovalLoses). Used to warn before removing a status that a workflow default still references. */
 function workflowSlotsReferencing(
   workflow: {
     draft_status?: string;
@@ -889,8 +902,7 @@ function workflowSlotsReferencing(
     close_status?: string;
     canceled_status?: string;
   },
-  statusId: string,
-  aliasToId: ReadonlyMap<string, string>,
+  loses: (value: string) => boolean,
 ): string[] {
   const slots: Array<[string, string | undefined]> = [
     ["draft_status", workflow.draft_status],
@@ -901,11 +913,7 @@ function workflowSlotsReferencing(
     ["canceled_status", workflow.canceled_status],
   ];
   return slots
-    .filter(([, value]) => {
-      if (value === undefined) return false;
-      const token = normalizeStatusToken(value);
-      return (aliasToId.get(token) ?? token) === statusId;
-    })
+    .filter(([, value]) => value !== undefined && loses(value))
     .map(([slot]) => slot);
 }
 

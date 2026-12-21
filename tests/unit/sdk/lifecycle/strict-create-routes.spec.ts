@@ -503,14 +503,22 @@ describe("template unset precedence (pm-t4m959)", () => {
     expect(withOthers.context?.nextSteps).toEqual([
       'Template "anonymous" clears author, deadline, goal through its unset list. The author identifies who runs the command, so no value overrides the template\'s clear of it, and no retry is offered with this template. Correct the template, or create without it.',
     ]);
-    // A template that clears the author withholds every route even when the refusal names another field: a workflow
-    // policy may still require the author, which stays cleared in every retry.
+    // A template's clear of an author an enforced workflow policy requires withholds every route even when the refusal
+    // names another field, because the author stays cleared in every retry.
     const alsoAuthor = { name: "anonymous", clearedOptionKeys: new Set(["author", "deadline"]), contestedOptionKeys: new Set<string>() };
-    const deadlineOnly = strictRequiredScalarClearRefusal({ optionKeys: ["deadline"], audience: "cli", routes: { progressiveRelaxes: true, deferFields: ["deadline"] }, template: alsoAuthor });
+    const deadlineOnly = strictRequiredScalarClearRefusal({ optionKeys: ["deadline"], audience: "cli", routes: { progressiveRelaxes: false, deferFields: [], authorClearedByTemplate: "anonymous" }, template: alsoAuthor });
     expect(deadlineOnly.context?.nextSteps).toEqual([
       'Template "anonymous" clears --author, --deadline through its --unset list. The author identifies who runs the command, so no value overrides the template\'s clear of it, and no retry is offered with this template. Correct the template, or create without it.',
     ]);
     expect(deadlineOnly.context?.recovery).not.toHaveProperty("suggested_flags");
+    // When nothing requires the author, the retries complete without one, so the refusal offers them.
+    const unrequired = strictRequiredScalarClearRefusal({ optionKeys: ["deadline"], audience: "cli", routes: { progressiveRelaxes: true, deferFields: ["deadline"] }, template: alsoAuthor });
+    expect(unrequired.context?.nextSteps).toEqual([
+      'Template "anonymous" clears --deadline through its --unset list. A value or deferral given on this command overrides the template\'s clear.',
+      'Replace the cleared value with a concrete one: --deadline "<value>".',
+      expect.stringContaining("--defer deadline"),
+      expect.stringContaining("--create-mode progressive"),
+    ]);
   });
 
   it("withholds routes for a contested clear the refusal does not name, unless an offered deferral settles its stored field (pm-u3f7di)", () => {

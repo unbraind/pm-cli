@@ -1379,23 +1379,21 @@ export function resolveRuntimeStatusRegistry(
         definition !== null,
     );
   const { aliasToId, byId } = buildRuntimeStatusIndexes(definitions);
-  const {
-    activeStatuses,
-    blockedStatuses,
-    draftStatuses,
-    terminalCanceledStatuses,
-    terminalDoneStatuses,
-    terminalStatuses,
-  } = buildRuntimeStatusRoleSets(definitions);
+  // Every status id the registry hands out is the one a write persists: a definition whose id another status takes
+  // over forwards to that status, so a role, a role set member and a resolved input always compare alike (pm-bivcrl).
+  // Every role set member is a definition id, and the index holds every definition id.
+  const persistedSet = (ids: ReadonlySet<string>): Set<string> => new Set([...ids].map((id) => aliasToId.get(id)!));
+  const roleSets = buildRuntimeStatusRoleSets(definitions);
   const workflow = normalizedSchema.workflow;
   // A workflow role may name a status by an alias (`open_status: todo` for `queued`). Every writer stores
   // and compares the role's status, so the registry resolves it to the canonical id once, here; a name
-  // no definition declares stays as written.
-  const roleStatus = (value: unknown): string | undefined => {
-    const normalized = normalizeStatusId(value);
-    return normalized === undefined ? undefined : (aliasToId.get(normalized) ?? normalized);
+  // no definition declares stays as written. A role it falls back to resolves the same way.
+  const roleStatus = (value: unknown, fallback: () => string | undefined): string | undefined => {
+    const named = normalizeStatusId(value) ?? fallback();
+    // A Map holds no undefined key, so a role an empty registry cannot fill stays undefined.
+    return aliasToId.get(named!) ?? named;
   };
-  const openStatus = (roleStatus(workflow.open_status) ??
+  const openStatus = roleStatus(workflow.open_status, () =>
     preferredStatusForRole(definitions, "default_open", [
       "open",
       "in_progress",
@@ -1403,42 +1401,38 @@ export function resolveRuntimeStatusRegistry(
     ])) as string;
   // The registered `in_progress` id first, then a status with the active role, and only then the open status, so a
   // workflow whose open role resolves to a registered id still starts work in its active status (pm-bivcrl).
-  const inProgressStatus =
-    roleStatus(workflow.in_progress_status) ??
+  const inProgressStatus = roleStatus(workflow.in_progress_status, () =>
     preferredStatusForRole(
       definitions,
       "active",
       ["in_progress", "in-progress"],
       true,
       [openStatus],
-    );
-  const blockedStatus =
-    roleStatus(workflow.blocked_status) ??
-    preferredStatusForRole(definitions, "blocked", ["blocked"]);
-  const closeStatus =
-    roleStatus(workflow.close_status) ??
+    ));
+  const blockedStatus = roleStatus(workflow.blocked_status, () =>
+    preferredStatusForRole(definitions, "blocked", ["blocked"]));
+  const closeStatus = roleStatus(workflow.close_status, () =>
     preferredStatusForRole(definitions, "default_close", [
       "closed",
       "done",
       "complete",
-    ]);
-  const canceledStatus =
-    roleStatus(workflow.canceled_status) ??
+    ]));
+  const canceledStatus = roleStatus(workflow.canceled_status, () =>
     preferredStatusForRole(definitions, "default_cancel", [
       "canceled",
       "cancelled",
-    ]);
+    ]));
 
   return {
     definitions,
     by_id: byId,
     alias_to_id: aliasToId,
-    terminal_statuses: terminalStatuses,
-    terminal_done_statuses: terminalDoneStatuses,
-    terminal_canceled_statuses: terminalCanceledStatuses,
-    active_statuses: activeStatuses,
-    blocked_statuses: blockedStatuses,
-    draft_statuses: draftStatuses,
+    terminal_statuses: persistedSet(roleSets.terminalStatuses),
+    terminal_done_statuses: persistedSet(roleSets.terminalDoneStatuses),
+    terminal_canceled_statuses: persistedSet(roleSets.terminalCanceledStatuses),
+    active_statuses: persistedSet(roleSets.activeStatuses),
+    blocked_statuses: persistedSet(roleSets.blockedStatuses),
+    draft_statuses: persistedSet(roleSets.draftStatuses),
     open_status: openStatus,
     in_progress_status: inProgressStatus as string,
     blocked_status: blockedStatus as string,

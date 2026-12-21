@@ -913,10 +913,12 @@ export class PmClient {
 
   /** Run any native or extension-contributed action through the SDK dispatcher. */
   run(action: PmActionName, args: PmClientRunArgs = {}): Promise<unknown> {
+    // The client's author attributes history; only an author the request states is a value for the item (pm-u3f7di). The
+    // descriptor is read before the spread runs an accessor, which may change it.
+    const statesAuthor = writesAuthor(args);
     const input: PmActionInput = { ...this.defaults, ...args, action };
-    // The client's author attributes history; only an author the request states is a value for the item (pm-u3f7di).
     const nested = input.options;
-    const requestStatesAuthor = writesAuthor(args) || (isRuntimeRecord(nested) && writesAuthor(nested));
+    const requestStatesAuthor = statesAuthor || (isRuntimeRecord(nested) && writesAuthor(nested));
     if (this.defaults.author !== undefined && !requestStatesAuthor) Reflect.set(input, CLIENT_DEFAULT_AUTHOR, true);
     return runAction(input);
   }

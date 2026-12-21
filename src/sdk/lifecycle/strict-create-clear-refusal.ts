@@ -81,9 +81,12 @@ function inheritedClears(cleared: readonly ClearedOption[], input: StrictRequire
   const template = input.template;
   if (template === undefined) return undefined;
   const options = cleared.filter((option) => template.clearedOptionKeys.has(option.optionKey));
-  // A contested clear or a clear of the author withholds routes even when no option this refusal names came from the
-  // template's unset list, such as a clear its legacy `none` token produced.
-  const author = template.clearedOptionKeys.has("author") ? (cleared.find((option) => option.optionKey === "author") ?? describeOption("author", input.audience, undefined)) : undefined;
+  // A contested clear withholds routes even when no option this refusal names came from the template's unset list, such
+  // as a clear its legacy `none` token produced; so does a clear of an author the type (the refusal names it) or an
+  // enforced workflow policy (the routes say so) requires.
+  const namedAuthor = cleared.find((option) => option.optionKey === "author");
+  const authorRequired = namedAuthor !== undefined || input.routes.authorClearedByTemplate !== undefined;
+  const author = template.clearedOptionKeys.has("author") && authorRequired ? (namedAuthor ?? describeOption("author", input.audience, undefined)) : undefined;
   if (options.length === 0 && template.contestedOptionKeys.size === 0 && author === undefined) return undefined;
   // A contested clear meets every mode whether or not this refusal names its option: the template's own value conflicts
   // with it. One it does not name is settled by an offered deferral of the field it stores (`due_on` storing `deadline`),
@@ -102,9 +105,8 @@ function inheritedClears(cleared: readonly ClearedOption[], input: StrictRequire
 const optionNames = (options: readonly ClearedOption[]): string => options.map((option) => option.name).join(", ");
 
 /**
- * Whether the template's unset clears the author. No value overrides that clear, so the refusal offers no route while
- * the template is selected, as when every such clear counted as contested: a route could not show that the create
- * completes once the author, required by the type or by a workflow policy, stays cleared (pm-u3f7di).
+ * Whether the template's unset clears an author the type or an enforced workflow policy requires. No value overrides
+ * that clear, so the author stays cleared in every retry with the template, and the refusal offers none (pm-u3f7di).
  */
 const clearsAuthor = (inherited: InheritedClears | undefined): boolean => inherited?.author !== undefined;
 
