@@ -19,6 +19,9 @@ import { runSchemaAddField, runSchemaAddStatus, runSchemaRemoveStatus } from "..
 import { planSchemaEvolutionMigration, runSchemaEvolutionMigration } from "../../../../src/sdk/schema-migration.js";
 import { runProfileApply } from "../../../../src/sdk/profile.js";
 import { runNext } from "../../../../src/sdk/query/next.js";
+import { runList } from "../../../../src/sdk/query/list.js";
+import { runUpdateMany } from "../../../../src/sdk/lifecycle/update-many.js";
+import { resolveStartedItemStatus, resolveStartTaskInProgressStatus } from "../../../../src/sdk/start-task-status.js";
 import { templateTokenClears } from "../../../../src/sdk/lifecycle/create-template-merge.js";
 import { applyNextRankingPolicy, describeRankingPolicyReason } from "../../../../src/sdk/query/next-ranking-policy.js";
 import type { ActionableEntry } from "../../../../src/sdk/actionability.js";
@@ -268,6 +271,69 @@ describe("create canonical defaults", () => {
     const entry = (id: string, priority: number, status: string) => ({ item: { id, priority, status } }) as unknown as ActionableEntry;
     expect(describeRankingPolicyReason([entry("pm-open", 3, "open"), entry("pm-started", 0, "in_progress")], relevance, statusRegistry, "weighted")).toBeUndefined();
     expect(describeRankingPolicyReason([entry("pm-open", 3, "open"), entry("pm-other", 0, "open")], relevance, statusRegistry, "weighted")).toBe("relevance over p0 ready work");
+  });
+
+  it("matches no item through a lifecycle bucket the workflow leaves empty, in list and bulk update (pm-bivcrl)", async () => {
+    await withTempPmPath(async (context) => {
+      // `queued` takes over `open` with only the open role, so the only active status left is the in-progress one.
+      await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [
+        { id: "open", roles: ["active"] },
+        { id: "in_progress", roles: ["active"] },
+        { id: "queued", aliases: ["open"], roles: ["default_open"] },
+        { id: "closed", roles: ["terminal", "terminal_done", "default_close"] },
+      ] }));
+      await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({ open_status: "queued", in_progress_status: "in_progress", close_status: "closed" }));
+      const client = new PmClient({ pmRoot: context.pmPath });
+      await client.create({ title: "Started", type: "Task", status: "in_progress", createMode: "progressive" } as never);
+      await client.create({ title: "Blocked", type: "Task", status: "blocked", createMode: "progressive" } as never);
+      const listed = await runList(undefined, { lifecycleBucket: "open" }, { path: context.pmPath });
+      expect(listed.items).toEqual([]);
+      const planned = await runUpdateMany({ list: { lifecycleBucket: "open" }, update: { priority: "1" }, dryRun: true } as never, { path: context.pmPath });
+      expect(planned.matched_count).toBe(0);
+      // The in-progress bucket still selects its status.
+      expect((await runList(undefined, { lifecycleBucket: "in_progress" }, { path: context.pmPath })).items.map((item) => item.title)).toEqual(["Started"]);
+    });
+  });
+
+  it("counts a start status the workflow names as both open and in progress, but not one it falls back to (pm-bivcrl)", () => {
+    const statuses = [
+      { id: "working", roles: ["default_open", "active"] },
+      { id: "ready", roles: ["active"] },
+      { id: "closed", roles: ["terminal", "terminal_done", "default_close"] },
+    ];
+    const shared = resolveRuntimeStatusRegistry({ statuses, workflow: { open_status: "working", in_progress_status: "working", close_status: "closed" } } as never);
+    expect(resolveStartedItemStatus(shared)).toBe("working");
+    const ranked = [
+      { id: "pm-ready", rank: 1, item: { id: "pm-ready", priority: 0, status: "ready" } },
+      { id: "pm-started", rank: 2, item: { id: "pm-started", priority: 3, status: "working" } },
+    ] as unknown as Parameters<typeof applyNextRankingPolicy>[0];
+    applyNextRankingPolicy(ranked, shared, "priority_floor", "default-weighted-v1");
+    expect(ranked.map((entry) => entry.id)).toEqual(["pm-started", "pm-ready"]);
+    // Unnamed, the role falls back to the first active status, the open one: a start stays there, and nothing is started.
+    const fallback = resolveRuntimeStatusRegistry({ statuses, workflow: { open_status: "working", close_status: "closed" } } as never);
+    expect(fallback.in_progress_status).toBe("working");
+    expect(resolveStartedItemStatus(fallback)).toBeNull();
+    expect(resolveStartTaskInProgressStatus(fallback)).toBe("working");
+  });
+
+  it("warns when a removal changes a status's lifecycle classes under the same id (pm-bivcrl)", async () => {
+    await withTempPmPath(async (context) => {
+      // `review` is terminal inline; the file definition overrides it as active and the in-progress role names it.
+      const settingsPath = path.join(context.pmPath, "settings.json");
+      const inline = JSON.parse(await readFile(settingsPath, "utf8")) as { schema: { statuses?: unknown[]; workflow?: unknown } };
+      inline.schema.statuses = [
+        { id: "open", roles: ["default_open", "active"] },
+        { id: "review", roles: ["terminal", "terminal_done"] },
+        { id: "closed", roles: ["terminal", "terminal_done", "default_close"] },
+      ];
+      inline.schema.workflow = { open_status: "open", in_progress_status: "review", close_status: "closed" };
+      await writeFile(settingsPath, JSON.stringify(inline));
+      await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [{ id: "review", roles: ["active"] }] }));
+      await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({}));
+      await new PmClient({ pmRoot: context.pmPath }).create({ title: "Reviewing", type: "Task", status: "review", createMode: "progressive" } as never);
+      const removed = await runSchemaRemoveStatus("review", {}, { path: context.pmPath });
+      expect(removed.warnings).toEqual(expect.arrayContaining(["items_using_status:1", expect.stringMatching(/^status_referenced_by_workflow:.*in_progress_status/u)]));
+    });
   });
 
   it("summarizes and explains as in progress the items a start moved, however the role is spelled (pm-bivcrl)", async () => {
@@ -633,6 +699,38 @@ describe("create canonical defaults", () => {
       expect([...templateTokenClears(["comment", "author"], {}, {}, undefined).cleared]).toEqual(["author"]);
       // Every mode meets the conflict, so no route the refusal withheld completes.
       await expect(client.create(withCliMutationInput({ title: "Dated", type: "Dated", template: "bylined", deadline: "2027-01-01", createMode: "progressive" }) as never)).rejects.toThrow(/Cannot combine --unset author/u);
+    });
+  });
+
+  it("judges a template's legacy clear by its canonical unset entry, so a self-conflict on that field offers no retry (pm-u3f7di)", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Estimated", folder: "estimateds", required_create_fields: ["estimated_minutes"], required_create_repeatables: [] }]);
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "budget", metadata_key: "estimated_minutes", type: "number", commands: ["create"] }] }));
+      // `estimatedMinutes: none` becomes the unset entry `estimate`, while the template's `budget` stores the same field.
+      await runTemplatesSave("budgeted", { unset: ["author"], estimatedMinutes: "none", budget: "30" }, { path: context.pmPath });
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      const refusal: unknown = await client.create(withCliMutationInput({ title: "Estimated", type: "Estimated", template: "budgeted", createMode: "strict" }) as never).catch((error: unknown) => error);
+      expect(refusal).toMatchObject({ context: { code: expect.any(String) } });
+      expect(JSON.stringify((refusal as { context?: unknown }).context)).not.toMatch(/--create-mode progressive|"suggested_flags":\["/u);
+      await expect(client.create(withCliMutationInput({ title: "Estimated", type: "Estimated", template: "budgeted", createMode: "progressive" }) as never)).rejects.toThrow(/Cannot combine --unset/u);
+      // A template token under `rank` clears `order`, as the normalization writes it.
+      expect([...templateTokenClears(["order"], {}, {}, undefined).cleared]).toEqual(["order"]);
+    });
+  });
+
+  it("offers no scalar-clear retry while the template clears an author a required schema field stores (pm-u3f7di)", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Dated", folder: "dateds", required_create_fields: ["deadline"], required_create_repeatables: [] }]);
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "byline", metadata_key: "author", type: "string", commands: ["create"], required_on_create: true }] }));
+      await runTemplatesSave("anonymous", { unset: ["author", "deadline"] }, { path: context.pmPath });
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      // The template's clear of the required deadline is refused first; no retry with the template completes.
+      const refusal = (await client.create({ title: "Dated", type: "Dated", template: "anonymous", createMode: "strict" } as never).catch((error: unknown) => error)) as { context?: { reason?: string; nextSteps?: string[] } };
+      expect(refusal.context?.reason).toBe("strict_required_scalar_cleared");
+      expect(refusal.context?.nextSteps).toEqual([expect.stringContaining("no retry is offered with this template")]);
+      await expect(client.create({ title: "Dated", type: "Dated", template: "anonymous", deadline: "2027-01-01", createMode: "strict" } as never)).rejects.toMatchObject({ context: { code: "missing_required_option" } });
     });
   });
 

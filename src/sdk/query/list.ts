@@ -1160,8 +1160,9 @@ function resolveListFilterSet(
   );
   return {
     idsFilter: parseIdsFilter(options.ids),
-    statusSet:
-      status && status.length > 0 ? new Set<ItemStatus>(status) : undefined,
+    // A lifecycle bucket the workflow leaves empty (an `open` bucket whose only active status is the in-progress one)
+    // selects no status, so it matches no item rather than every item; a status filter never parses to an empty list.
+    statusSet: status === undefined ? undefined : new Set<ItemStatus>(status),
     excludeTerminal: options.excludeTerminal === true,
     typeFilter: parseTypeFilterSet(options.type, typeRegistry),
     tagFilters: parseListTagFilters(options.tag),
@@ -1945,6 +1946,8 @@ async function tryLoadIndexedListPage(params: {
     Object.entries(options).some(
       ([key, value]) => value !== undefined && !supportedOptionKeys.has(key),
     ),
+    // A selection that names no status matches no item; the index reads an empty status list as no filter.
+    statusSelection.resolvedStatus?.length === 0,
   ].includes(true);
   if (requiresFallback) {
     return null;

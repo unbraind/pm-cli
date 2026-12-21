@@ -204,17 +204,17 @@ function contestedClears(fields: readonly ResolvedUnsetEntry[], options: Readonl
 }
 
 /**
- * The clears a template's legacy `none` values make: the option keys whose template token the create's normalization turned
- * into unset entries. They are judged by the rule the template's unset list meets, against the options as the create reads them
+ * The clears a template's legacy `none` values make: the unset entries the create's normalization wrote for the template's
+ * tokens. They are judged by the rule the template's unset list meets, against the options as the create reads them
  * after that normalization, so a token clear is cleared and contested exactly as the same unset entry would be (pm-u3f7di).
  */
 export function templateTokenClears(
-  tokenKeys: readonly string[],
+  tokenEntries: readonly string[],
   normalized: Readonly<Record<string, unknown>>,
   templateOptions: Readonly<Record<string, unknown>>,
   registry: RuntimeFieldRegistry | undefined,
 ): { cleared: ReadonlySet<string>; contested: ReadonlyMap<string, string> } {
-  const fields = tokenKeys.flatMap((key) => resolveCreateUnsetEntry(key, registry) ?? []);
+  const fields = tokenEntries.flatMap((entry) => resolveCreateUnsetEntry(entry, registry) ?? []);
   return { cleared: new Set(fields.map((field) => field.optionKey)), contested: contestedClears(fields, normalized, templateOptions, registry) };
 }
 

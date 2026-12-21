@@ -35,6 +35,7 @@ import type {
 } from "../../types/index.js";
 import { BUILTIN_FIELD_KEYS } from "./fields-file.js";
 import { BUILTIN_STATUS_SPELLINGS, normalizeStatusToken, resolveStatusTokenId } from "./status-token.js";
+import { recordWorkflowNamesInProgressStatus } from "./status-registry-provenance.js";
 import { inspectItemTypeDefinition } from "../item/item-type-inspection.js";
 
 export type { RuntimeFieldCommand } from "../../types/index.js";
@@ -1432,7 +1433,7 @@ export function resolveRuntimeStatusRegistry(
       "cancelled",
     ]));
 
-  return {
+  const registry: RuntimeStatusRegistry = {
     definitions,
     by_id: byId,
     alias_to_id: aliasToId,
@@ -1448,6 +1449,8 @@ export function resolveRuntimeStatusRegistry(
     close_status: closeStatus as string,
     canceled_status: canceledStatus as string,
   };
+  if (normalizeStatusId(workflow.in_progress_status) !== undefined) recordWorkflowNamesInProgressStatus(registry);
+  return registry;
 }
 
 /** Implements normalize status input with registry for the public runtime surface of this module. */

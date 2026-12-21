@@ -881,8 +881,13 @@ can persist, by their own definitions, so an active status that takes over
 stored item therefore always name one status, and every check (close reasons,
 start blockers, `--blocked-by`, policy probes) judges the status the write persists,
 including one a create schema field stores. `pm schema remove-status` warns for
-every workflow role and stored item whose status the removal changes or leaves
-unregistered, judged against the registry the next command loads
+every workflow role and stored item whose status the removal changes, leaves
+unregistered, or moves to other lifecycle classes under the same id (a
+resurfaced definition that is terminal where the removed one was active),
+judged against the registry the next command loads. A lifecycle bucket the
+workflow leaves empty (`pm list-open` when the only active status is the
+in-progress one) matches no item, in `pm list` and in bulk-update selections
+alike
 ([pm-bivcrl](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-bivcrl.toon); repository tracker record, excluded from npm).
 
 ## Custom Runtime Fields

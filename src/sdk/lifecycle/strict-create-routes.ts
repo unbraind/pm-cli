@@ -291,14 +291,17 @@ export function strictCreateRouteContext(params: {
   template?: StrictCreateTemplateClears;
   /** The deferral list already in effect for the create. */
   existingDeferral?: ExistingCreateDeferral;
+  /** True when a schema field the create requires for its type stores the author. */
+  authorFieldRequired?: boolean;
 }): StrictCreateRouteContext {
   return {
     routes: async (optionKeys, alsoRequiredInEveryMode) => {
-      // No value overrides a template's clear of the author (pm-u3f7di), so while an enforced policy requires the author,
-      // every retry with the template fails that policy: none is offered, and the refusal names the template instead.
-      // The policy is read for the status the retries would reach, which the options the refusal names may change.
+      // No value overrides a template's clear of the author (pm-u3f7di), so while a required schema field storing it or an
+      // enforced policy requires the author, every retry with the template fails: none is offered, and the refusal names
+      // the template instead. Every strict refusal reads this one rule. The policy is read for the status the retries
+      // would reach, which the options the refusal names may change.
       const template = params.template;
-      if (template?.clearedOptionKeys.has("author") === true && workflowHoldsOption(await params.workflow([...optionKeys, "author"]), "author")) {
+      if (template?.clearedOptionKeys.has("author") === true && (params.authorFieldRequired === true || workflowHoldsOption(await params.workflow([...optionKeys, "author"]), "author"))) {
         return { progressiveRelaxes: false, deferFields: [], templateBlocksRetry: { template: template.name, cause: "author_required" } };
       }
       const workflow = await params.workflow(optionKeys);

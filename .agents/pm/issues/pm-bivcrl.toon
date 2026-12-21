@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[4]: create,data-integrity,status,workflow
 created_at: "2026-12-10T02:41:06.244Z"
-updated_at: "2026-12-21T19:05:17.822Z"
+updated_at: "2026-12-21T21:02:48.711Z"
 closed_at: "2026-12-21T09:38:58.282Z"
 completed_at: "2026-12-21T09:38:58.282Z"
 author: "harness:claude-code"
@@ -23,7 +23,7 @@ dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-pmozlf,discovered_from,"2026-12-10T02:41:06.244Z","harness:claude-code","cli:create:dep",detected
   pm-tjj008,related,"2026-12-21T17:47:10.407Z","harness:claude-code","cli:update:dep",detected
   pm-dslv7h,related,"2026-12-21T17:47:11.743Z","harness:claude-code","cli:update:dep",detected
-comments[17]{created_at,author,text}:
+comments[19]{created_at,author,text}:
   "2026-12-10T09:14:38.277Z","harness:claude-code","Another case from the PR #1844 review: a project defining cancelled and canceled as distinct status ids gets cancelled rewritten to canceled, because the first normalizeItemMetadata pass in create maps the legacy alias without the status registry. A workflow policy scoped to the status the caller named is then judged against a different one, and strict-create route admission (which normalizes through the registry) probes the wrong status. The fix is one status normalization, through the registry, for probing and persistence alike."
   "2026-12-21T08:54:23.580Z","harness:claude-code","Investigation 2026-12-21: replayed on main 2026.12.20. Two defects, both confirmed. (1) Defaulted create with workflow.open_status: todo (alias of queued) stored queued but its receipt, hooks and policy probe saw todo, because resolveRuntimeStatusRegistry kept every workflow role (open/in_progress/blocked/close/canceled) as written; claim/release/close/copy happened to re-normalize. (2) A project declaring cancelled as its own status id got create --status cancelled rewritten to canceled, because create's normalizeItemMetadata pass ran without a registry and fell back to the built-in alias map. Fix by construction: the registry resolves each role status to its canonical id once (an undeclared name stays as written), and normalizeItemMetadata accepts a resolved statusRegistry that create passes."
   "2026-12-21T10:05:59.428Z","harness:claude-code","Codex review round 1 on PR 1881 found two more readers of the in-progress role that did not read it canonically; both are fixed there. (1) The CLI unclaimed-update warning (src/cli/migration-gates.ts) compared the raw request against the raw role, so a role spelled doing never matched --status in_progress. Both sides now resolve through the registry's alias map. (2) Create's next_transition hint advertised pm claim --start but computed its target from the literal in_progress. It now calls resolveStartTaskInProgressStatus, the function claim --start runs, so to_status is what the command does. A census of src for raw workflow role reads found no other reader outside the registry."
@@ -41,17 +41,32 @@ comments[17]{created_at,author,text}:
   "2026-12-21T17:57:17.618Z","harness:claude-code","Bot round on PR 1881 (head 587e234f6). Greptile: folding the cancelled spelling into alias_to_id (round 8) made it a taken token, so pm schema add-status cancelled was refused in a workspace whose canceled declares no such alias. The fold is reverted. Workflow roles now apply the built-in spelling locally in roleStatus, and normalizeStatusInput resolves the built-in fallback through the registry (round 7's form), so roles and inputs still agree and the spelling stays free to declare. CodeRabbit: the automatic in-progress fallback could select a taken-over active definition (working, taken over by a terminal archived), so the start target was terminal. A role filled from a status's role now selects only among statuses that remain their own (ownStatuses), as the role sets do; fallback values still come from every definition and resolve through the index. Tests in create-canonical-defaults.spec.ts fail without the fix.\n"
   "2026-12-21T18:56:05.711Z","harness:claude-code","Codex round 10 on PR 1881 (head 936fcfb9f), status family. Five findings shared one root cause: each status reader resolved a token its own way, some through the alias index alone and some also through the built-in cancelled spelling. One rule, resolveStatusTokenId in core/schema/status-token.ts, now does it for all of them. It checks the declared token first, then a built-in spelling no status declares (own keys only, so an undeclared role named constructor or __proto__ stays a string). Its readers: normalizeStatusInputWithRegistry (and through it the create's field-status judge and the blocked preference), normalizeStatusInput, workflow roles, type transition rule endpoints, pm schema show-status and status-removal warnings. next: the ranking policy (tier and reason) now judges in-progress items by resolveStartedItemStatus, the status a start writes, as the summary and reasons do. A next-command fixture whose in_progress_status named an unregistered status now registers it, because a start never writes an unregistered status. Every finding replays failing on 936fcfb9f and passing now.\n"
   "2026-12-21T19:05:17.822Z","harness:claude-code","Bot round on PR 1881 (head 936fcfb9f). Greptile: when open_status and in_progress_status both name in_progress, next counted no item as in progress, because the start-status guard returned null whenever the start status equalled the open status. resolveStartedItemStatus now returns null only when the workflow has no in-progress status and a start falls back to its open status. resolveStartTaskInProgressStatus is that result, or the open status, so start and next share one rule. CodeRabbit: the schema migration's pre-plan read (needed since round 6, so a dry run reads it too) uses readOptionalRegularFile, so a named pipe fails instead of stalling the preview. Greptile's removal case and both prototype-lookup threads are closed by round 10's resolveStatusTokenId.\n"
-files[10]{path,scope}:
-  src/cli/migration-gates.ts,project
-  src/core/item/item-format.ts,project
-  src/core/schema/runtime-schema.ts,project
-  src/sdk/lifecycle/create.ts,project
-  src/sdk/lifecycle/lifecycle-transitions.ts,project
-  src/sdk/schema.ts,project
-  tests/unit/commands/lifecycle/lifecycle-transitions.spec.ts,project
-  tests/unit/commands/workspace/schema-command.spec.ts,project
-  tests/unit/core/schema/runtime-schema-command-flags.spec.ts,project
-  tests/unit/sdk/lifecycle/create-canonical-defaults.spec.ts,project
+  "2026-12-21T20:09:56.331Z","harness:claude-code","Codex round 11 on PR 1881 (head 1607be8cb), status family. Fixed: (P1) when a takeover pruned the open bucket's statuses (queued takes over open with only the open role, so the only active status left is in_progress), the bucket became an empty status list, which list and the index read as no filter. pm list-open and update-many --lifecycle open then matched every item, and a bulk update would have changed all of them. An empty selection now matches no item: the scan's status set is an empty set, and the indexed page falls back to the scan. A status filter never parses to an empty list, so only an empty bucket reaches this. (P2) A workflow that names its open status as its in-progress status, with no literal in_progress registered, counts that status as started. The registry records in_progress_configured, and resolveStartedItemStatus is null only for an unnamed fallback to the open status. Start behavior is unchanged. (P2) Removal warnings judge items and workflow roles by one rule, statusMoves: another id, no registration, or other lifecycle classes under the same id, such as a resurfaced terminal definition where the removed one was active.\n"
+  "2026-12-21T20:48:20.185Z","harness:claude-code","Correction to the round 11 note above: the fact that a workflow names its in-progress status is not a registry field. Adding one changed the public RuntimeStatusRegistry signature, which the SDK surface gate classifies as breaking. The registry builder instead records it in an internal module, core/schema/status-registry-provenance.ts, which no SDK entrypoint exports, and resolveStartedItemStatus reads it there. The public surface is unchanged (0 classified changes).\n"
+files[11]:
+  - path: src/cli/migration-gates.ts
+    scope: project
+  - path: src/core/item/item-format.ts
+    scope: project
+  - path: src/core/schema/runtime-schema.ts
+    scope: project
+  - path: src/core/schema/status-registry-provenance.ts
+    scope: project
+    note: Internal record of whether the workflow a status registry was resolved from names its in-progress status; read by resolveStartedItemStatus without changing the public registry shape (PR 1881 round 11)
+  - path: src/sdk/lifecycle/create.ts
+    scope: project
+  - path: src/sdk/lifecycle/lifecycle-transitions.ts
+    scope: project
+  - path: src/sdk/schema.ts
+    scope: project
+  - path: tests/unit/commands/lifecycle/lifecycle-transitions.spec.ts
+    scope: project
+  - path: tests/unit/commands/workspace/schema-command.spec.ts
+    scope: project
+  - path: tests/unit/core/schema/runtime-schema-command-flags.spec.ts
+    scope: project
+  - path: tests/unit/sdk/lifecycle/create-canonical-defaults.spec.ts
+    scope: project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test tests/unit/sdk/lifecycle/create-canonical-defaults.spec.ts,project,"harness:claude-code","2026-12-21T08:54:47.792Z",local_mutation,fix/create-canonical-defaults
 test_runs[1]:

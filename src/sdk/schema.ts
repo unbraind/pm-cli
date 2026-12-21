@@ -860,10 +860,23 @@ function statusRemovalLoses(
 ): (value: string) => boolean {
   return (value) => {
     const token = normalizeStatusToken(value);
-    const was = resolveStatusTokenId(before.alias_to_id, token) ?? token;
-    const now = resolveStatusTokenId(after.alias_to_id, token) ?? token;
-    return before.by_id.has(was) && (now !== was || !after.by_id.has(now));
+    return statusMoves(before, after, resolveStatusTokenId(before.alias_to_id, token) ?? token, resolveStatusTokenId(after.alias_to_id, token) ?? token);
   };
+}
+
+/**
+ * Whether a registered status a removal judges moves: to another status, to none, or to other lifecycle classes under
+ * the same id (a resurfaced definition that is terminal where the removed one was active). Items and workflow roles
+ * are judged by this one rule.
+ */
+function statusMoves(before: RuntimeStatusRegistry, after: RuntimeStatusRegistry, was: string, now: string): boolean {
+  return before.by_id.has(was) && (now !== was || !after.by_id.has(now) || lifecycleClasses(before, was) !== lifecycleClasses(after, now));
+}
+
+/** The lifecycle classes every reader sorts a status into: terminal (done, canceled), active, blocked and draft. */
+function lifecycleClasses(registry: RuntimeStatusRegistry, id: string): string {
+  const sets = [registry.terminal_statuses, registry.terminal_done_statuses, registry.terminal_canceled_statuses, registry.active_statuses, registry.blocked_statuses, registry.draft_statuses];
+  return sets.map((set) => (set.has(id) ? "1" : "0")).join("");
 }
 
 /** Adds non-blocking usage and workflow diagnostics for a removed custom status. */
@@ -892,10 +905,10 @@ async function appendRemovedStatusWarnings(
   }
 }
 
-/** The workflow roles whose effective status the removal changes or leaves unregistered. */
+/** The workflow roles whose effective status the removal moves (see statusMoves). */
 function changedWorkflowRoles(before: RuntimeStatusRegistry, after: RuntimeStatusRegistry): Set<string> {
   const roles = ["open_status", "in_progress_status", "blocked_status", "close_status", "canceled_status"] as const;
-  return new Set(roles.filter((role) => before.by_id.has(before[role]) && (after[role] !== before[role] || !after.by_id.has(after[role]))));
+  return new Set(roles.filter((role) => statusMoves(before, after, before[role], after[role])));
 }
 
 /** Returns the workflow role-slot names (open_status, close_status, ...) whose status the removal changes or unregisters (see statusRemovalLoses). Used to warn before removing a status that a workflow default still references. */

@@ -195,7 +195,7 @@ import {
   SCOPE_VALUES,
 } from "../../types/index.js";
 import { normalizeStatusInputWithRegistry, type RuntimeFieldDefinitionResolved } from "../../core/schema/runtime-schema.js";
-import { resolveCandidateOptionKeys } from "../../core/schema/runtime-field-values.js";
+import { resolveCandidateOptionKeys, shouldRequireFieldOnCreate } from "../../core/schema/runtime-field-values.js";
 import { applyRegisteredItemFieldDefaultsForWrite } from "../../core/extensions/item-fields.js";
 import { assertIdentityFieldsWithoutUrlCredentials, parseIdentityOption } from "../../core/shared/url-credentials.js";
 
@@ -352,9 +352,16 @@ function parseCreatedAt(value: string | undefined, currentIso: string): string {
 const CREATE_LEGACY_NONE_COLLECTION_NORMALIZERS =
   createLegacyNoneCollectionNormalizers<CreateCommandOptions>();
 
-/** The template's keys whose legacy `none` value reached the merged options and the create's normalization turned into a clear. */
-function templateTokenClearKeys(templateOptions: Record<string, unknown>, merged: Record<string, unknown>, normalized: Record<string, unknown>): string[] {
-  return Object.keys(templateOptions).filter((key) => typeof templateOptions[key] === "string" && merged[key] === templateOptions[key] && isLegacyNoneToken(templateOptions[key] as string) && normalized[key] === undefined);
+/** The unset entries the create's normalization wrote for the template's legacy `none` values that reached the merged options. */
+function templateTokenClearEntries(templateOptions: Record<string, unknown>, merged: Record<string, unknown>, normalized: Record<string, unknown>): string[] {
+  return Object.keys(templateOptions)
+    .filter((key) => typeof templateOptions[key] === "string" && merged[key] === templateOptions[key] && isLegacyNoneToken(templateOptions[key] as string) && normalized[key] === undefined)
+    .map(legacyNoneUnsetEntry);
+}
+
+/** The unset entry the legacy `none` normalization writes for an option: its canonical clear name (`estimate` for `estimatedMinutes`). */
+function legacyNoneUnsetEntry(optionKey: string): string {
+  return optionKey === "rank" ? "order" : (CREATE_OPTION_KEY_TO_UNSET_CANONICAL.get(optionKey) ?? optionKey);
 }
 
 function normalizeLegacyNoneCreateOptions(
@@ -389,14 +396,8 @@ function normalizeLegacyNoneCreateOptions(
     if (typeof candidate !== "string" || !isLegacyNoneToken(candidate)) {
       continue;
     }
-    /* c8 ignore start -- rank alias canonicalization is exercised in legacy-option compatibility tests. */
-    const canonicalUnset =
-      optionKey === "rank"
-        ? "order"
-        : (CREATE_OPTION_KEY_TO_UNSET_CANONICAL.get(optionKey) ?? optionKey);
-    appendUnsetTarget(canonicalUnset);
+    appendUnsetTarget(legacyNoneUnsetEntry(optionKey));
     normalized[optionKey] = undefined;
-    /* c8 ignore stop */
   }
 
   return transferMutationStdinTokenPolicy(
@@ -1894,7 +1895,7 @@ async function resolveCreateTypeSelection(
     const fieldRegistry = resolveRuntimeFieldRegistry(settings.schema);
     const merge = mergeCreateOptionsWithTemplate(templateOptions, resolvedOptions, fieldRegistry);
     resolvedOptions = normalizeLegacyNoneCreateOptions(prepareNativeMutationOptions("create", merge.options));
-    const tokens = templateTokenClears(templateTokenClearKeys(templateOptions, merge.options, resolvedOptions as Record<string, unknown>), resolvedOptions as Record<string, unknown>, templateOptions, fieldRegistry);
+    const tokens = templateTokenClears(templateTokenClearEntries(templateOptions, merge.options, resolvedOptions as Record<string, unknown>), resolvedOptions as Record<string, unknown>, templateOptions, fieldRegistry);
     template = {
       name: templateName,
       clearedOptionKeys: new Set([...merge.templateClearedOptionKeys, ...tokens.cleared]),
@@ -2694,21 +2695,16 @@ function buildCreateRouteContext(params: {
     deferralAdmitted: (optionKeys) =>
       readCreateDeferralAdmission(params.pmRoot, { type, status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys, params.runtimeFields) }, params.author, params.runtimeFields),
     template,
+    authorFieldRequired: params.runtimeFields.some((field) => field.metadata_key === "author" && field.commands.includes("create") && shouldRequireFieldOnCreate(field, type)),
     ...(params.deferredFields.length === 0
       ? {}
       : { existingDeferral: { fields: params.deferredFields, ...(template?.suppliesDeferList === true ? { template: template.name } : {}) } }),
   });
 }
 
-/**
- * The routes a strict missing-option refusal offers: none past a template whose clears a value contests, or whose
- * clear of the author a required schema field storing the author would meet (no value overrides that clear), otherwise
- * those the route context admits.
- */
-async function strictMissingOptionRoutes(routeContext: StrictCreateRouteContext, optionKeys: readonly string[], missingRuntimeFields: readonly RuntimeFieldDefinitionResolved[], alsoRequiredInEveryMode: boolean): Promise<StrictCreateRoutes> {
-  const template = routeContext.template;
-  const authorField = template?.clearedOptionKeys.has("author") === true && missingRuntimeFields.some((field) => field.metadata_key === "author");
-  const block: TemplateRetryBlock | undefined = authorField ? { template: template.name, cause: "author_required" } : contestedTemplateBlock(template);
+/** The routes a strict missing-option refusal offers: none past a template whose clears a value contests, otherwise those the route context admits. */
+async function strictMissingOptionRoutes(routeContext: StrictCreateRouteContext, optionKeys: readonly string[], alsoRequiredInEveryMode: boolean): Promise<StrictCreateRoutes> {
+  const block: TemplateRetryBlock | undefined = contestedTemplateBlock(routeContext.template);
   return block === undefined ? routeContext.routes(optionKeys, alsoRequiredInEveryMode) : { progressiveRelaxes: false, deferFields: [], templateBlocksRetry: block };
 }
 
@@ -2735,7 +2731,7 @@ async function refuseMissingCreateOptions(params: {
     audience: params.audience,
     // Required type options and schema-field flags stay required in every create mode. A template's contested clear
     // meets every retry with the template, so it withholds every route (pm-u3f7di).
-    routes: params.createMode === "strict" ? await strictMissingOptionRoutes(params.routeContext, params.missingRequiredCreateOptions, params.missingRequiredRuntimeFields, combinedMissingFlags.length > missingRequiredCreateFlags.length) : undefined,
+    routes: params.createMode === "strict" ? await strictMissingOptionRoutes(params.routeContext, params.missingRequiredCreateOptions, combinedMissingFlags.length > missingRequiredCreateFlags.length) : undefined,
   });
 }
 
