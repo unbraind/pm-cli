@@ -23,6 +23,7 @@ import {
   resolveAuthor,
   locateItem,
   readLocatedItem,
+  resolveRuntimeStatusRegistry,
 } from "../sdk/runtime-primitives.js";
 import { emitPreflightWarning, resolvePreflightJsonMode } from "./preflight-warnings.js";
 /** Documents the mandatory migration blocker payload exchanged by command, SDK, and package integrations. */
@@ -285,12 +286,16 @@ async function warnForUnclaimedInProgressUpdate(
   pmRoot: string,
   settings: Awaited<ReturnType<typeof readSettingsWithMetadata>>["settings"],
 ): Promise<void> {
-  if (
-    commandPath.trim().toLowerCase() !== "update" ||
-    typeof options.status !== "string" ||
-    normalizedLifecycleStatus(options.status) !==
-      normalizedLifecycleStatus(settings.schema.workflow.in_progress_status)
-  ) {
+  if (commandPath.trim().toLowerCase() !== "update" || typeof options.status !== "string") {
+    return;
+  }
+  // Either spelling of a status, its id or an alias, names the same status as the workflow's in-progress role (pm-bivcrl).
+  const aliasToId = resolveRuntimeStatusRegistry(settings.schema).alias_to_id;
+  const canonicalStatus = (value: string | undefined): string => {
+    const token = normalizedLifecycleStatus(value);
+    return aliasToId.get(token) ?? token;
+  };
+  if (canonicalStatus(options.status) !== canonicalStatus(settings.schema.workflow.in_progress_status)) {
     return;
   }
   const rawId = commandArgs[0];

@@ -307,17 +307,26 @@ describe("template unset precedence (pm-t4m959)", () => {
     });
     // A comma list splits into fields; rank writes order and addTags extends tags, so either settles that field.
     expect(merge({ unset: "deadline,order,tags" }, { rank: "2", addTags: ["x"] })).toMatchObject({ options: { rank: "2", addTags: ["x"], unset: ["deadline"] }, templateClearedOptionKeys: new Set(["deadline"]) });
-    // An author, which SDK clients fill in by default, never overrides a template's clear of the author, so that clear is contested.
+    // A stated author never overrides a template's clear of the author, so every mode meets that conflict: the clear is contested.
     expect(merge({ unset: ["author"] }, { author: "importer" })).toMatchObject({
       options: { unset: ["author"], author: "importer" },
       templateClearedOptionKeys: new Set(["author"]),
       templateContestedOptionKeys: new Set(["author"]),
     });
-    // Nor does a schema field that stores the author.
+    // So does an author the template sets beside its own clear of it.
+    expect(merge({ unset: ["author"], author: "template-owner" }, {}).templateContestedOptionKeys).toEqual(new Set(["author"]));
+    // Without an author value (a client's default is attribution only, pm-u3f7di) the clear is uncontested: progressive mode applies it.
+    expect(merge({ unset: ["author"] }, { title: "x" })).toMatchObject({
+      options: { unset: ["author"], title: "x" },
+      templateClearedOptionKeys: new Set(["author"]),
+      templateContestedOptionKeys: new Set(),
+    });
+    // Nor does a schema field that stores the author override the clear; its value contests it the same way.
     const imported = resolveRuntimeFieldRegistry({ fields: [{ key: "imported_author", metadata_key: "author", cli_flag: "imported-author", type: "string" }] } as never);
     expect(mergeCreateOptionsWithTemplate({ unset: ["author"] }, { importedAuthor: "someone" } as { unset?: string[] }, imported)).toMatchObject({
       options: { unset: ["author"], importedAuthor: "someone" },
       templateClearedOptionKeys: new Set(["author"]),
+      templateContestedOptionKeys: new Set(["author"]),
     });
     // The deferral list in effect is the template's only while the caller passes none.
     expect(merge({ defer: ["assignee"] }, { title: "x" }).templateSuppliesDeferList).toBe(true);
@@ -468,6 +477,22 @@ describe("template unset precedence (pm-t4m959)", () => {
     expect(strictRequiredScalarClearRefusal({ optionKeys: ["author"], audience: "sdk", routes: { progressiveRelaxes: true, deferFields: [] }, template: author }).context?.nextSteps).toEqual([
       'Template "anonymous" clears author through its unset list. The author identifies who runs the command, so no value overrides the template\'s clear of it: a value given in this request, or progressive mode, still meets that conflict. Correct the template, or create without it.',
     ]);
+    // An uncontested clear of the author (no author value reached the request) withholds only the value route for it:
+    // progressive mode creates the item without an author, and a value still overrides the template's other clears.
+    const uncontested = { name: "anonymous", clearedOptionKeys: new Set(["author", "goal"]), contestedOptionKeys: new Set<string>() };
+    const authorOnly = strictRequiredScalarClearRefusal({ optionKeys: ["author"], audience: "cli", routes: { progressiveRelaxes: true, deferFields: [] }, template: uncontested });
+    expect(authorOnly.context?.nextSteps).toEqual([
+      'Template "anonymous" clears --author through its --unset list. The author identifies who runs the command, so no value overrides the template\'s clear of it.',
+      expect.stringContaining("--create-mode progressive"),
+    ]);
+    expect(authorOnly.context?.recovery).toMatchObject({ missing: ["--author"], suggested_flags: ["--create-mode progressive"] });
+    const authorAndGoal = strictRequiredScalarClearRefusal({ optionKeys: ["author", "goal"], audience: "sdk", routes: { progressiveRelaxes: false, deferFields: [] }, template: uncontested });
+    expect(authorAndGoal.context?.nextSteps).toEqual([
+      'Template "anonymous" clears author, goal through its unset list. A value given in this request overrides the template\'s clear of goal. The author identifies who runs the command, so no value overrides the template\'s clear of it.',
+      'Replace the cleared value with a concrete one: goal: "<value>".',
+    ]);
+    // Without progressive relief and no value route, the CLI suggests no flag.
+    expect(strictRequiredScalarClearRefusal({ optionKeys: ["author"], audience: "cli", routes: { progressiveRelaxes: false, deferFields: [] }, template: uncontested }).context?.recovery).not.toHaveProperty("suggested_flags");
     const both = { ...author, contestedOptionKeys: new Set(["author", "goal"]) };
     expect(strictRequiredScalarClearRefusal({ optionKeys: ["author", "goal"], audience: "sdk", routes: { progressiveRelaxes: true, deferFields: [] }, template: both }).context?.nextSteps?.[0]).toBe(
       'Template "anonymous" clears author, goal through its unset list. It also sets goal through another of its options, so the template conflicts with itself, and the author identifies who runs the command, so no value overrides the template\'s clear of it: a value given in this request, or progressive mode, still meets that conflict. Correct the template, or create without it.',

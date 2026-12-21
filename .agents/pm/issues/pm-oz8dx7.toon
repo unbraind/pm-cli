@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: create,deferral,schema,strict
 created_at: "2026-12-10T07:28:12.694Z"
-updated_at: "2026-12-21T09:39:13.470Z"
+updated_at: "2026-12-21T10:05:58.647Z"
 closed_at: "2026-12-21T09:39:12.634Z"
 completed_at: "2026-12-21T09:39:12.634Z"
 author: "harness:claude-code"
@@ -22,12 +22,15 @@ actual_result: "create-canonical-defaults.spec passes: inspect drops the definit
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-b9ov,related,"2026-12-10T07:28:12.694Z","harness:claude-code","cli:create:dep",detected
   pm-pmozlf,discovered_from,"2026-12-10T07:28:12.694Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-21T08:54:32.496Z","harness:claude-code","Investigation 2026-12-21: create spreads runtimeCreateFieldValues last over the metadata it computed, so a hand-written schema field with metadata_key deferred_fields replaced the deferral ledger (update had the same exposure). Fix at the single choke point both writers share: collectRuntimeCreateFieldValues and collectRuntimeUpdateFieldValues refuse a supplied value for a field whose metadata_key is pm-owned (PM_OWNED_METADATA_KEYS: id, created_at, updated_at, closed_at, deferred_fields) with typed code schema_field_writes_pm_owned_metadata naming the field (field) and the key (value). Refusing only a supplied value keeps every other command working in such a workspace (never block the agent). status/type stay mappable: strict-create-routes.spec relies on schema fields storing them."
-files[5]{path,scope}:
+  "2026-12-21T10:05:58.647Z","harness:claude-code","Codex review round 1 on PR 1881 found three gaps, all fixed there. (1) The pm-owned set missed pm_format_version, claim_principal and test_runs, which pm also derives; a string field over pm_format_version lost the numeric marker on serialization. All three are now in PM_OWNED_METADATA_KEYS. completed_at stays out because pm update --completed-at sets it. (2) A field writer could still store a definition the registry then drops: an add-field upsert keeping a stored metadata_key created_at reported registered: true for a field that never took effect, and a rename-field onto closed_at or id lost its previous built-in collision refusal and would move item values into pm's own metadata. assertFieldMetadataKeyWritable (src/sdk/schema/field-option-collisions.ts) refuses such definitions with the typed code schema_field_metadata_key_pm_owned. It runs in assertFieldDefinitionOptionsAvailable (rename targets, extension settings writes) and after the add-field upsert. (3) docs/CONFIGURATION.md names the full set and the refusal."
+files[7]{path,scope}:
   src/core/schema/runtime-field-values.ts,project
   src/core/schema/runtime-schema.ts,project
   src/sdk/lifecycle/strict-create-routes.ts,project
+  src/sdk/schema.ts,project
+  src/sdk/schema/field-option-collisions.ts,project
   tests/unit/sdk/lifecycle/create-canonical-defaults.spec.ts,project
   tests/unit/sdk/lifecycle/strict-create-routes.spec.ts,project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
@@ -47,4 +50,12 @@ test_runs[1]:
 docs[1]{path,scope}:
   docs/CONFIGURATION.md,project
 close_reason: "The field registry drops a schema field definition whose metadata key only pm writes, and pm validate names it"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-oz8dx7
+  gate_id: create-canonical-defaults
+  negative_control: "With main source (and the released 2026.12.20), tests/unit/sdk/lifecycle/create-canonical-defaults.spec.ts fails: a string_array field over deferred_fields coerces every deferral to text and the next write crashes reading trim, and schema add-field/rename-field accept definitions over pm-owned metadata"
+  local_checks[3]: tests/unit/sdk/lifecycle/create-canonical-defaults.spec.ts passed,"strict-create-routes, schema-migration and field-option-collisions specs passed",changed lines fully covered by targeted coverage
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

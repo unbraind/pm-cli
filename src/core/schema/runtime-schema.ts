@@ -562,9 +562,10 @@ export type RuntimeFieldDefinitionDropReason =
   | "value_schema_invalid";
 
 /**
- * Item metadata only pm writes: the item's identity, its own clocks and the deferral ledger. Every write and
- * normalize pass coerces a field's metadata key to the field's type, so a definition storing one of these would
- * replace or reshape what pm computed (a string list over `deferred_fields` turns each deferral into text). The
+ * Item metadata only pm writes: the item's identity, its own clocks, its format marker, the claim principal, the
+ * recorded test runs and the deferral ledger. Every write and normalize pass coerces a field's metadata key to the
+ * field's type, so a definition storing one of these would replace or reshape what pm computed (a string list over
+ * `deferred_fields` turns each deferral into text; a string over `pm_format_version` loses the numeric marker). The
  * registry drops such a definition, and `pm validate --check-metadata` names it (pm-oz8dx7).
  */
 export const PM_OWNED_METADATA_KEYS: ReadonlySet<string> = new Set([
@@ -572,6 +573,9 @@ export const PM_OWNED_METADATA_KEYS: ReadonlySet<string> = new Set([
   "created_at",
   "updated_at",
   "closed_at",
+  "pm_format_version",
+  "claim_principal",
+  "test_runs",
   "deferred_fields",
 ]);
 
@@ -1280,15 +1284,18 @@ function buildRuntimeStatusIndexes(
 ): RuntimeStatusIndexes {
   const aliasToId = new Map<string, string>();
   const byId = new Map<string, RuntimeStatusDefinitionResolved>();
+  // An exact status id always names that status: another definition's alias (or spelling variant) never takes it
+  // over, whatever the definition order, so a workflow role or status input naming an id resolves to that id.
+  const exactIds = new Set(definitions.map((definition) => definition.id));
+  const name = (spelling: string, id: string): void => {
+    if (spelling === id || !exactIds.has(spelling)) aliasToId.set(spelling, id);
+  };
   for (const definition of definitions) {
     byId.set(definition.id, definition);
-    aliasToId.set(definition.id, definition.id);
-    aliasToId.set(definition.id.replaceAll("_", "-"), definition.id);
-    aliasToId.set(definition.id.replaceAll("_", " "), definition.id);
-    for (const alias of definition.aliases) {
-      aliasToId.set(alias, definition.id);
-      aliasToId.set(alias.replaceAll("_", "-"), definition.id);
-      aliasToId.set(alias.replaceAll("_", " "), definition.id);
+    for (const spelling of [definition.id, ...definition.aliases]) {
+      name(spelling, definition.id);
+      name(spelling.replaceAll("_", "-"), definition.id);
+      name(spelling.replaceAll("_", " "), definition.id);
     }
   }
   return { aliasToId, byId };

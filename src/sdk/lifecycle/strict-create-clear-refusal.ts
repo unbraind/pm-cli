@@ -13,7 +13,11 @@
  * it (pm-t4m959); a value or deferral given on the command overrides it. A
  * template that also sets a field it clears conflicts with itself, so the
  * refusal withholds the value and progressive routes, which still meet that
- * conflict, and names the template to correct.
+ * conflict, and names the template to correct. No value overrides a template's
+ * clear of the author, so the value route is withheld for it; when no author
+ * value reaches the request (a client's default author is attribution only,
+ * pm-u3f7di), progressive mode stays offered, since it creates the item
+ * without an author.
  */
 import { DEFERRABLE_ITEM_FIELDS } from "../../core/item/deferred-fields.js";
 import { mutationOptionLabel, type MutationInputAudience } from "../../core/item/literal-mutation-input.js";
@@ -74,6 +78,11 @@ function inheritedClears(cleared: readonly ClearedOption[], input: StrictRequire
 
 const optionNames = (options: readonly ClearedOption[]): string => options.map((option) => option.name).join(", ");
 
+/** A template's clear of the author is kept against every value, so a value is a route only for the other cleared options. */
+function valueRouteOptions(cleared: readonly ClearedOption[], inherited: InheritedClears | undefined): ClearedOption[] {
+  return cleared.filter((option) => !(option.optionKey === "author" && inherited?.options.includes(option)));
+}
+
 /** Name the template whose unset cleared options the caller did not type, and how the command overrides it, or why it cannot. */
 function templateClearStep(inherited: InheritedClears, audience: MutationInputAudience): string {
   const where = audience === "cli" ? "on this command" : "in this request";
@@ -87,24 +96,38 @@ function templateClearStep(inherited: InheritedClears, audience: MutationInputAu
     ];
     return `${clears} ${reasons.join(", ")}: a value given ${where}, or progressive mode, still meets that conflict. Correct the template, or create without it.`;
   }
-  const override = inherited.options.some((option) => option.deferField !== undefined) ? "A value or deferral" : "A value";
-  return `${clears} ${override} given ${where} overrides the template's clear.`;
+  const others = inherited.options.filter((option) => option.optionKey !== "author");
+  const override = others.some((option) => option.deferField !== undefined) ? "A value or deferral" : "A value";
+  const author = others.length < inherited.options.length;
+  return [
+    clears,
+    ...(others.length > 0 ? [`${override} given ${where} overrides the template's clear${author ? ` of ${optionNames(others)}` : ""}.`] : []),
+    // No author value reaches the request, so the clear is uncontested: progressive mode creates the item without an author.
+    ...(author ? ["The author identifies who runs the command, so no value overrides the template's clear of it."] : []),
+  ].join(" ");
 }
 
 /** The next steps: a concrete value, a deferral for deferrable fields, and the progressive route when it relaxes the requirement. */
 function clearRefusalNextSteps(cleared: readonly ClearedOption[], input: StrictRequiredScalarClearInput, inherited: InheritedClears | undefined): string[] {
   const cli = input.audience === "cli";
   const deferFields = cleared.flatMap((option) => (option.deferField === undefined ? [] : [option.deferField]));
-  const values = cleared.map((option) => (cli ? `${option.name} "<value>"` : `${option.name}: "<value>"`)).join(cli ? " " : ", ");
+  const valued = valueRouteOptions(cleared, inherited);
+  const values = valued.map((option) => (cli ? `${option.name} "<value>"` : `${option.name}: "<value>"`)).join(cli ? " " : ", ");
   const contested = inherited?.contested ?? [];
   // A deferral overrides every option that writes the field, the template's own included, so it still settles a contested clear it covers.
   const deferralSettles = contested.every((option) => option.deferField !== undefined);
   return [
     ...(inherited === undefined ? [] : [templateClearStep(inherited, input.audience)]),
-    ...(contested.length === 0 ? [`Replace the cleared value with a concrete one: ${values}.`] : []),
+    ...(contested.length === 0 && valued.length > 0 ? [`Replace the cleared value with a concrete one: ${values}.`] : []),
     ...(deferFields.length > 0 && deferralSettles ? [strictCreateDeferralStep({ ...input.routes, deferFields }, input.audience, "clearing it")] : []),
     ...(input.routes.progressiveRelaxes && contested.length === 0 ? [strictCreateProgressiveStep(input.audience)] : []),
   ];
+}
+
+/** The flags that get past an uncontested clear: a value for each option a value overrides, and progressive mode when it relaxes the requirement. */
+function suggestedClearFlags(cleared: readonly ClearedOption[], inherited: InheritedClears | undefined, progressiveRelaxes: boolean): { suggested_flags?: string[] } {
+  const flags = [...valueRouteOptions(cleared, inherited).map((option) => option.name), ...(progressiveRelaxes ? ["--create-mode progressive"] : [])];
+  return flags.length === 0 ? {} : { suggested_flags: flags };
 }
 
 /** Build the refusal for strict create options that were cleared although the type requires a value. */
@@ -130,7 +153,7 @@ export function strictRequiredScalarClearRefusal(input: StrictRequiredScalarClea
         recovery_mode: "compact",
         missing: names,
         // A contested template clear leaves no flag to suggest: neither a value nor progressive mode gets past the template's own conflict.
-        ...(input.audience === "cli" && (inherited?.contested.length ?? 0) === 0 ? { suggested_flags: [...names, ...(input.routes.progressiveRelaxes ? ["--create-mode progressive"] : [])] } : {}),
+        ...(input.audience === "cli" && (inherited?.contested.length ?? 0) === 0 ? suggestedClearFlags(cleared, inherited, input.routes.progressiveRelaxes) : {}),
       },
     },
   );

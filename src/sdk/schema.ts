@@ -83,7 +83,7 @@ import {
   readSettings,
   resolveGovernanceKnobs,
 } from "../core/store/settings.js";
-import { assertFieldOptionsAvailable } from "./schema/field-option-collisions.js";
+import { assertFieldMetadataKeyWritable, assertFieldOptionsAvailable } from "./schema/field-option-collisions.js";
 import { refuseUncheckedStoredItems, refuseUnreadableStoredItems } from "./schema/stored-item-refusals.js";
 import { resolvePmToolCustomFieldCollision } from "./cli-contracts/tool-schema.js";
 import { WORKFLOW_POLICY_ACTIONS } from "./governance/workflow-policy.js";
@@ -1815,6 +1815,8 @@ async function prepareFieldUpsert(
       EXIT_CODE.USAGE,
     );
   }
+  // An upsert keeps a stored metadata key; one pm owns would make the registered field drop on the next read.
+  assertFieldMetadataKeyWritable(upsert.definition);
   // What decides is the registry before and after, not the stored entries: a
   // key named twice reads as its last entry, and an entry the registry drops
   // reads as no field at all, so an upsert can change how items are read

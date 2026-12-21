@@ -5,14 +5,18 @@
  */
 import path from "node:path";
 import { readFile, writeFile } from "node:fs/promises";
-import { describe, expect, it } from "vitest";
-import { PmClient, resolveRuntimeStatusRegistry } from "../../../../src/sdk/runtime.js";
+import { describe, expect, it, vi } from "vitest";
+import { enforceMutationGuardPreflight } from "../../../../src/cli/migration-gates.js";
+import { PmClient, resolveRuntimeStatusRegistry, withCliMutationInput } from "../../../../src/sdk/runtime.js";
 import { normalizeItemMetadata, normalizeItemMetadataWithStatusRegistry } from "../../../../src/core/item/item-format.js";
 import { inspectRuntimeFieldDefinition, PM_OWNED_METADATA_KEYS, resolveRuntimeFieldRegistry } from "../../../../src/core/schema/runtime-schema.js";
 import { CLIENT_DEFAULT_AUTHOR, hasClientDefaultAuthor } from "../../../../src/sdk/invocation-author.js";
 import { runTemplatesSave } from "../../../../src/sdk/templates.js";
 import { commitItemMutations } from "../../../../src/sdk/item-transaction.js";
-import { runSchemaAddStatus, runSchemaRemoveStatus } from "../../../../src/sdk/schema.js";
+import { runSchemaAddField, runSchemaAddStatus, runSchemaRemoveStatus } from "../../../../src/sdk/schema.js";
+import { runSchemaEvolutionMigration } from "../../../../src/sdk/schema-migration.js";
+import { assertFieldDefinitionOptionsAvailable } from "../../../../src/sdk/schema/field-option-collisions.js";
+import { writeItemTypeDefinitions } from "../../../helpers/pmWorkspace.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
 
 const STATUSES = [
@@ -54,6 +58,18 @@ describe("create canonical defaults", () => {
     expect(resolveRuntimeStatusRegistry({ statuses: STATUSES, workflow: { open_status: "triage" } } as never).open_status).toBe("triage");
   });
 
+  it("resolves an exact status id to that status even when another status declares it as an alias, in either order (pm-bivcrl)", () => {
+    const open = { id: "open", roles: ["default_open"] };
+    const queued = { id: "queued", aliases: ["open", "waiting"], roles: ["active"] };
+    for (const statuses of [[open, queued], [queued, open]]) {
+      const registry = resolveRuntimeStatusRegistry({ statuses, workflow: { open_status: "open" } } as never);
+      expect(registry.open_status).toBe("open");
+      expect(registry.alias_to_id.get("open")).toBe("open");
+      // The alias that names no other status's id still resolves to its own status.
+      expect(registry.alias_to_id.get("waiting")).toBe("queued");
+    }
+  });
+
   it("warns when a removed status is still named by a workflow role through one of its aliases (pm-bivcrl)", async () => {
     await withTempPmPath(async (context) => {
       await runSchemaAddStatus("review", { role: ["active"], alias: ["rv"] } as never, { path: context.pmPath });
@@ -62,6 +78,29 @@ describe("create canonical defaults", () => {
       const removed = await runSchemaRemoveStatus("review", {}, { path: context.pmPath });
       expect(removed.removed).toBe(true);
       expect(removed.warnings).toContain("status_referenced_by_workflow:in_progress_status");
+    });
+  });
+
+  it("warns about unclaimed in-progress work whichever spelling names the workflow's in-progress status (pm-bivcrl)", async () => {
+    await withTempPmPath(async (context) => {
+      await writeAliasedWorkflow(context.pmPath);
+      const created = runJson(context, ["create", "Unclaimed", "--type", "Task", "--create-mode", "progressive"]);
+      // The role is spelled `doing`; the request uses the canonical id.
+      const updated = context.runCli(["update", created.json.id as string, "--status", "in_progress"]);
+      expect(updated.code).toBe(0);
+      expect(updated.stderr).toContain(`warning:in_progress_item_unclaimed:${created.json.id as string}`);
+
+      // In process: the alias warns too, and a status no definition declares compares as written, so it does not.
+      const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      try {
+        await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "doing" }, { author: "agent" }, context.pmPath);
+        expect(stderr).toHaveBeenCalledWith(expect.stringContaining("warning:in_progress_item_unclaimed:"));
+        stderr.mockClear();
+        await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "never_declared" }, { author: "agent" }, context.pmPath);
+        expect(stderr).not.toHaveBeenCalledWith(expect.stringContaining("in_progress_item_unclaimed"));
+      } finally {
+        stderr.mockRestore();
+      }
     });
   });
 
@@ -109,6 +148,16 @@ describe("create canonical defaults", () => {
       const plain = await client.create({ title: "Attributed", type: "Task", createMode: "progressive" });
       expect(plain.item.author).toBe("importer");
 
+      // A template's author is a value for the item; the client default still attributes the write.
+      await runTemplatesSave("owned", { author: "template-owner" }, { path: context.pmPath });
+      const owned = await client.create({ title: "Template author", type: "Task", template: "owned", createMode: "progressive" });
+      expect(owned.item.author).toBe("template-owner");
+      expect(await historyAuthors(context.pmPath, owned.item.id)).toEqual(["importer"]);
+
+      // CLI-shaped input keeps its policy when the client default is split off: the `none` token still clears.
+      const cliShaped = await client.create(withCliMutationInput({ title: "CLI shaped", type: "Task", assignee: "none", createMode: "progressive" }));
+      expect(cliShaped.item).not.toHaveProperty("assignee");
+
       // An author the request states is a value, so the template's clear still refuses it, nested or top-level.
       await expect(client.create({ title: "Stated", type: "Task", template: "anonymous", author: "someone", createMode: "progressive" })).rejects.toThrow(/Cannot combine --unset author with/u);
       await expect(client.run("create", { author: "someone", options: { title: "Stated top-level", type: "Task", template: "anonymous", createMode: "progressive" } })).rejects.toThrow(/Cannot combine --unset author with/u);
@@ -119,6 +168,29 @@ describe("create canonical defaults", () => {
 
       // CLI behaviour is unchanged: --author with the template's clear still refuses.
       expect(runJson(context, ["create", "CLI stated", "--type", "Task", "--template", "anonymous", "--author", "someone", "--create-mode", "progressive"]).code).not.toBe(0);
+    });
+  });
+
+  it("offers progressive mode when a strict create meets a template's uncontested clear of a required author, and following it creates the item (pm-u3f7di)", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Signed", folder: "signeds", required_create_fields: ["author"], required_create_repeatables: [] }]);
+      await runTemplatesSave("anonymous", { unset: ["author"] }, { path: context.pmPath });
+      const strict = { title: "Signed", type: "Signed", template: "anonymous", description: "d", priority: "2", status: "open", tags: "t", body: "", ac: "a", estimatedMinutes: "5" };
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      await expect(client.create({ ...strict, createMode: "strict" } as never)).rejects.toMatchObject({ context: { nextSteps: expect.arrayContaining(['For staged onboarding, retry with createMode: "progressive".']) } });
+      const followed = await client.create({ ...strict, createMode: "progressive" } as never);
+      expect(followed.item).not.toHaveProperty("author");
+      expect(await historyAuthors(context.pmPath, followed.item.id)).toEqual(["importer"]);
+      // A stated author meets the template's clear in every mode, so the refusal withholds progressive mode.
+      const stated = await client.create({ ...strict, author: "someone", createMode: "strict" } as never).catch((error: unknown) => error as { context?: { nextSteps?: string[] } });
+      expect(stated.context?.nextSteps?.join(" ") ?? "").not.toContain("progressive");
+
+      const argv = ["create", "Signed CLI", "--type", "Signed", "--template", "anonymous", "--description", "d", "--priority", "2", "--status", "open", "--tags", "t", "--body", "", "--ac", "a", "--estimated-minutes", "5"];
+      const refused = context.runCli([...argv, "--create-mode", "strict", "--json"], { expectJson: true });
+      expect(refused.code).not.toBe(0);
+      expect(JSON.stringify(refused.json ?? JSON.parse(refused.stderr))).toContain("--create-mode progressive");
+      expect(context.runCli([...argv, "--create-mode", "progressive", "--json"]).code).toBe(0);
     });
   });
 
@@ -139,13 +211,38 @@ describe("create canonical defaults", () => {
     });
   });
 
+  it("carries a client's default author into the items a plan materialize creates (pm-u3f7di)", async () => {
+    await withTempPmPath(async (context) => {
+      // A type whose create policy disables a stated --author: the client default must not count as one.
+      await writeItemTypeDefinitions(context.pmPath, [
+        { name: "Step", folder: "steps", required_create_fields: [], required_create_repeatables: [], command_option_policies: [{ command: "create", option: "author", enabled: false }] },
+      ]);
+      const client = new PmClient({ pmRoot: context.pmPath, author: "planner" });
+      expect((await client.create({ title: "Direct", type: "Step", createMode: "progressive" })).item.author).toBe("planner");
+      const plan = await client.planCreate({ title: "Plan", createMode: "progressive" });
+      const planId = plan.plan.id;
+      await client.planAddStep(planId, { stepTitle: "Materialized step" } as never);
+      await client.plan("approve", planId, {} as never);
+      const materialized = await client.planMaterialize(planId, { steps: "all", materializeType: "Step" } as never);
+      const childId = materialized.materialized?.[0]?.id as string;
+      expect(await storedItem(context.pmPath, "steps", childId)).toMatch(/^author: planner$/mu);
+      expect(await historyAuthors(context.pmPath, childId)).toEqual(["planner"]);
+    });
+  });
+
   it("marks only a dispatch whose author came from the client default (pm-u3f7di)", () => {
     expect(hasClientDefaultAuthor({ [CLIENT_DEFAULT_AUTHOR]: true })).toBe(true);
     expect(hasClientDefaultAuthor({})).toBe(false);
   });
 
   it("drops a schema field definition that would store metadata only pm writes, and names it in validate (pm-oz8dx7)", async () => {
-    expect([...PM_OWNED_METADATA_KEYS].sort()).toEqual(["closed_at", "created_at", "deferred_fields", "id", "updated_at"]);
+    expect([...PM_OWNED_METADATA_KEYS].sort()).toEqual(["claim_principal", "closed_at", "created_at", "deferred_fields", "id", "pm_format_version", "test_runs", "updated_at"]);
+    for (const metadataKey of ["pm_format_version", "claim_principal", "test_runs"]) {
+      expect(inspectRuntimeFieldDefinition({ key: "custom", metadata_key: metadataKey }).loss.dropped).toBe("metadata_key_pm_owned");
+    }
+    // A writer about to store such a definition refuses it with the typed code, before the registry would drop it.
+    expect(() => assertFieldDefinitionOptionsAvailable({ key: "stamp", metadata_key: "closed_at" } as never)).toThrow(expect.objectContaining({ context: expect.objectContaining({ code: "schema_field_metadata_key_pm_owned" }) }));
+    expect(() => assertFieldDefinitionOptionsAvailable({ key: "ticket", metadata_key: "external_ticket" } as never)).not.toThrow();
     const deferrals = { key: "audit_deferrals", metadata_key: "deferred_fields", type: "string_array", commands: ["create", "update"] };
     expect(inspectRuntimeFieldDefinition(deferrals)).toEqual({ resolved: null, loss: { dropped: "metadata_key_pm_owned", ignored: [] } });
     // A field key that is pm-owned metadata falls back to itself as the metadata key, and is dropped the same way.
@@ -172,6 +269,16 @@ describe("create canonical defaults", () => {
 
       const validated = context.runCli(["validate", "--check-metadata", "--full", "--json"], { expectJson: true });
       expect(JSON.stringify(validated.json)).toContain("metadata_key_pm_owned");
+
+      // schema add-field refuses an upsert that keeps a stored pm-owned metadata key, instead of reporting a field
+      // the registry then drops; a field key that is item metadata already refuses as a built-in collision.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "custom_stamp", metadata_key: "created_at", type: "string" }] }));
+      await expect(runSchemaAddField("custom_stamp", { type: "string" } as never, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_metadata_key_pm_owned" } });
+      await expect(runSchemaAddField("test_runs", { type: "string" } as never, { path: context.pmPath })).rejects.toThrow(/collides with built-in item metadata "test_runs"/u);
+
+      // A rename onto a pm-owned key refuses before a plan is stored, so no item value moves into pm's metadata.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "stamp", type: "string" }] }));
+      await expect(runSchemaEvolutionMigration({ kind: "rename-field", from: "stamp", to: "closed_at" }, { dryRun: true }, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_metadata_key_pm_owned" } });
     });
   });
 });

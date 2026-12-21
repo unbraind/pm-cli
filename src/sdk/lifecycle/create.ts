@@ -413,12 +413,17 @@ function splitClientDefaultAuthor(
 ): { input: CreateOperationOptions; clientDefaultAuthor: string | undefined } {
   if (!hasClientDefaultAuthor(global) || input.author === undefined) return { input, clientDefaultAuthor: undefined };
   const { author: clientDefaultAuthor, ...rest } = input;
-  return { input: rest, clientDefaultAuthor };
+  // The CLI/literal input markers and stdin-token policy are keyed by the caller's own options object; the copy carries them.
+  return { input: transferMutationStdinTokenPolicy(input, rest), clientDefaultAuthor };
 }
 
-/** The author a create is attributed to before configured defaults: a stated author wins, then the SDK client's default. */
-function attributionAuthorCandidate(stated: string | undefined, clientDefault: string | undefined): string | undefined {
-  return stated ?? clientDefault;
+/**
+ * The identity a create is attributed to before configured defaults. When the dispatch stated no author, the SDK
+ * client's default is the actor: an author the template supplies is a value for the item, not who wrote it (pm-u3f7di).
+ * Otherwise the resolved author option attributes it, as on the CLI.
+ */
+function attributionAuthorCandidate(resolvedAuthor: string | undefined, clientDefault: string | undefined): string | undefined {
+  return clientDefault ?? resolvedAuthor;
 }
 
 function parseOptionalString(value: string | undefined): string | undefined {

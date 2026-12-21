@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[4]: create,data-integrity,status,workflow
 created_at: "2026-12-10T02:41:06.244Z"
-updated_at: "2026-12-21T09:38:59.123Z"
+updated_at: "2026-12-21T10:13:41.551Z"
 closed_at: "2026-12-21T09:38:58.282Z"
 completed_at: "2026-12-21T09:38:58.282Z"
 author: "harness:claude-code"
@@ -21,14 +21,19 @@ expected_result: A defaulted create with open_status todo (alias of queued) stor
 actual_result: "create-canonical-defaults.spec (CLI and SDK) passes: receipt and stored status are queued, own cancelled kept, remove-status warns status_referenced_by_workflow:in_progress_status for a role named by alias; runtime-schema-command-flags.spec now expects the canonical triage for the alias 'to do'; changed-line coverage has 0 gaps"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-pmozlf,discovered_from,"2026-12-10T02:41:06.244Z","harness:claude-code","cli:create:dep",detected
-comments[2]{created_at,author,text}:
+comments[4]{created_at,author,text}:
   "2026-12-10T09:14:38.277Z","harness:claude-code","Another case from the PR #1844 review: a project defining cancelled and canceled as distinct status ids gets cancelled rewritten to canceled, because the first normalizeItemMetadata pass in create maps the legacy alias without the status registry. A workflow policy scoped to the status the caller named is then judged against a different one, and strict-create route admission (which normalizes through the registry) probes the wrong status. The fix is one status normalization, through the registry, for probing and persistence alike."
   "2026-12-21T08:54:23.580Z","harness:claude-code","Investigation 2026-12-21: replayed on main 2026.12.20. Two defects, both confirmed. (1) Defaulted create with workflow.open_status: todo (alias of queued) stored queued but its receipt, hooks and policy probe saw todo, because resolveRuntimeStatusRegistry kept every workflow role (open/in_progress/blocked/close/canceled) as written; claim/release/close/copy happened to re-normalize. (2) A project declaring cancelled as its own status id got create --status cancelled rewritten to canceled, because create's normalizeItemMetadata pass ran without a registry and fell back to the built-in alias map. Fix by construction: the registry resolves each role status to its canonical id once (an undeclared name stays as written), and normalizeItemMetadata accepts a resolved statusRegistry that create passes."
-files[7]{path,scope}:
+  "2026-12-21T10:05:59.428Z","harness:claude-code","Codex review round 1 on PR 1881 found two more readers of the in-progress role that did not read it canonically; both are fixed there. (1) The CLI unclaimed-update warning (src/cli/migration-gates.ts) compared the raw request against the raw role, so a role spelled doing never matched --status in_progress. Both sides now resolve through the registry's alias map. (2) Create's next_transition hint advertised pm claim --start but computed its target from the literal in_progress. It now calls resolveStartTaskInProgressStatus, the function claim --start runs, so to_status is what the command does. A census of src for raw workflow role reads found no other reader outside the registry."
+  "2026-12-21T10:13:41.550Z","harness:claude-code","Greptile review on PR 1881 found that resolving roles through the alias index exposed an index flaw: the index was built in definition order, so a later status declaring another status's exact id as an alias took that id over. With open_status: open and a later queued status aliased open, the role resolved to queued, and status input normalization had the same collision. Fixed in buildRuntimeStatusIndexes: an exact status id always names its own status, and an alias or spelling variant never overwrites it, in either definition order. The test covers both orders."
+files[10]{path,scope}:
+  src/cli/migration-gates.ts,project
   src/core/item/item-format.ts,project
   src/core/schema/runtime-schema.ts,project
   src/sdk/lifecycle/create.ts,project
+  src/sdk/lifecycle/lifecycle-transitions.ts,project
   src/sdk/schema.ts,project
+  tests/unit/commands/lifecycle/lifecycle-transitions.spec.ts,project
   tests/unit/commands/workspace/schema-command.spec.ts,project
   tests/unit/core/schema/runtime-schema-command-flags.spec.ts,project
   tests/unit/sdk/lifecycle/create-canonical-defaults.spec.ts,project
@@ -47,4 +52,12 @@ test_runs[1]:
     executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
       node scripts/run-tests.mjs test tests/unit/sdk/lifecycle/create-canonical-defaults.spec.ts,schema,schema,source,local_source_ref
 close_reason: "A workflow role named by an alias resolves to its canonical status in the registry, and create normalizes status through the registry it resolved"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-bivcrl
+  gate_id: create-canonical-defaults
+  negative_control: "With main source, tests/unit/sdk/lifecycle/create-canonical-defaults.spec.ts fails: a defaulted create under open_status todo stores and reports todo instead of queued, a project-declared cancelled status is rewritten to canceled, remove-status does not warn for a role naming the status by alias, and pm update --status in_progress under in_progress_status doing prints no unclaimed warning (verified by reverting src/cli/migration-gates.ts)"
+  local_checks[3]: tests/unit/sdk/lifecycle/create-canonical-defaults.spec.ts passed,"runtime-schema-command-flags, schema-command, lifecycle-transitions and mutation-guard-adapters specs passed",changed lines of 14 source files fully covered by targeted coverage
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

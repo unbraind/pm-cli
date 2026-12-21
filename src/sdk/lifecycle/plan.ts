@@ -61,6 +61,7 @@ import { createUnknownSubcommandError } from "../agent/subcommand-recovery.js";
 import { parseIdentityOption } from "../../core/shared/url-credentials.js";
 import { PLAN_SHOW_DEPTH_VALUES } from "../query/projection-contracts.js";
 import { buildPlanMutationReceipt, type PlanMutationReceipt } from "./plan-mutation-receipt.js";
+import { CLIENT_DEFAULT_AUTHOR, hasClientDefaultAuthor } from "../invocation-author.js";
 
 /** Public contract for plan subcommands, shared by SDK and presentation-layer consumers. */
 export const PLAN_SUBCOMMANDS = [
@@ -963,13 +964,15 @@ function ensurePlanItem(item: ItemMetadata): void {
 interface PlanWriteContext {
   pmRoot: string;
   settings: Awaited<ReturnType<typeof readSettings>>;
+  /** The dispatch's author is an SDK client's default: it attributes the items a materialize creates (pm-u3f7di). */
+  clientDefaultAuthor: boolean;
 }
 
 async function loadContext(global: GlobalOptions): Promise<PlanWriteContext> {
   const pmRoot = resolvePmRoot(process.cwd(), global.path);
   await assertInitializedTracker(pmRoot);
   const settings = await readSettings(pmRoot);
-  return { pmRoot, settings };
+  return { pmRoot, settings, clientDefaultAuthor: hasClientDefaultAuthor(global) };
 }
 
 async function readPlanItem(
@@ -2069,6 +2072,7 @@ async function createMaterializedStepItems(params: {
   tags: string | undefined;
   options: PlanCommandOptions;
   pmRoot: string;
+  clientDefaultAuthor: boolean;
 }): Promise<
   {
     id: string;
@@ -2155,10 +2159,10 @@ async function createMaterializedStepItems(params: {
       "description",
       ...Object.keys(materializeFields),
     ]);
-    const created = await runCreate(createOptions, {
-      ...({} as GlobalOptions),
-      path: params.pmRoot,
-    } as GlobalOptions);
+    const childGlobal = { path: params.pmRoot } as GlobalOptions;
+    // A client's default author attributes each created item without becoming a stated author value.
+    if (params.clientDefaultAuthor) Reflect.set(childGlobal, CLIENT_DEFAULT_AUTHOR, true);
+    const created = await runCreate(createOptions, childGlobal);
     materialized.push({
       id: created.item.id,
       title: created.item.title,
@@ -2247,6 +2251,7 @@ async function planMaterialize(
     tags,
     options,
     pmRoot: ctx.pmRoot,
+    clientDefaultAuthor: ctx.clientDefaultAuthor,
   });
 
   const { document, itemId } = await mutatePlanSteps({

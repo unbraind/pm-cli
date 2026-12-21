@@ -3,10 +3,8 @@
  *
  * Implements the pm lifecycle transitions command surface and its agent-facing runtime behavior.
  */
-import {
-  normalizeStatusInputWithRegistry,
-  type RuntimeStatusRegistry,
-} from "../runtime-primitives.js";
+import type { RuntimeStatusRegistry } from "../runtime-primitives.js";
+import { resolveStartTaskInProgressStatus } from "../start-task-status.js";
 /** GH-216: a contextual next-step hint that nudges agents toward the underutilized `in_progress` lifecycle state instead of jumping straight from `open` to `closed`. The suggestion is intentionally non-binding (no governance enforcement) and only surfaces when a richer transition genuinely exists. */
 export interface LifecycleTransitionSuggestion {
   /** Ready-to-run command that advances the item to the suggested status. */
@@ -46,11 +44,10 @@ export function suggestNextLifecycleTransition(
   if (status !== statusRegistry.open_status) {
     return undefined;
   }
-  const inProgress = normalizeStatusInputWithRegistry(
-    "in_progress",
-    statusRegistry,
-  );
-  if (inProgress === undefined || inProgress === statusRegistry.open_status) {
+  // The status `pm claim --start` moves to, resolved by the same function the command runs: the workflow's
+  // in-progress role when it names a distinct registered status, else the registry's `in_progress` (pm-bivcrl).
+  const inProgress = resolveStartTaskInProgressStatus(statusRegistry);
+  if (inProgress === statusRegistry.open_status) {
     return undefined;
   }
   return { command: `pm claim ${id} --start`, to_status: inProgress };

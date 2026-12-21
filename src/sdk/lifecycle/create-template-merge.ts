@@ -163,8 +163,8 @@ function overrideTemplateUnsets(
   // could replace the caller's, so such a clear stays and create refuses the conflict.
   const templateRival = (field: ResolvedUnsetEntry): boolean => holdsAny(merged, fieldWriters(field, registry).filter((key) => !settled.has(key)));
   // A value the caller gives through any option that writes the field, a schema field storing it included, overrides the clear.
-  // The author is the caller's identity, which SDK clients fill in by default, not a template field the request chose: no value,
-  // under `author` or a schema field storing it, overrides a template's clear of it, so create keeps refusing that combination.
+  // The author is the caller's identity, not a template field the request chose: no value, under `author` or a schema field
+  // storing it, overrides a template's clear of it, so create keeps refusing that combination.
   const settles = (field: ResolvedUnsetEntry): boolean => deferred.has(field.metadataKey) || fieldWriters(field, registry).some((key) => valued.has(key));
   const kept = resolved.filter(({ field }) => field === undefined || field.metadataKey === "author" || !settles(field) || templateRival(field));
   if (kept.length === 0) Reflect.deleteProperty(merged, "unset");
@@ -181,10 +181,14 @@ function overrideTemplateUnsets(
     cleared: new Set(fields.map((field) => field.optionKey)),
     // The template's own value under a companion (`addTags`, `rank`) or a schema field storing the cleared field meets that unset
     // whatever the caller adds. A value under the field's own name does not: the caller's value replaces it (and CLI `none` is a clear).
-    // No value overrides a clear of the author either (see kept above).
+    // A clear of the author is kept against every value (see kept above), so it is contested exactly when the merged options hold an
+    // author value, the caller's or the template's: then every mode meets the conflict. A client's default author is attribution and
+    // never reaches these options (pm-u3f7di), so without a stated value progressive mode creates the item without an author.
     contested: new Set(
       fields
-        .filter((field) => field.metadataKey === "author" || holdsAny(templateOptions, [...withWrittenCompanions([field.optionKey]).slice(1), ...storingFieldKeys(field, registry)]))
+        .filter((field) => (field.metadataKey === "author"
+          ? holdsAny(merged, fieldWriters(field, registry))
+          : holdsAny(templateOptions, [...withWrittenCompanions([field.optionKey]).slice(1), ...storingFieldKeys(field, registry)])))
         .map((field) => field.optionKey),
     ),
   };
