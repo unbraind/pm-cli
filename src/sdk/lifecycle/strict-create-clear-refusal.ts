@@ -110,11 +110,16 @@ const optionNames = (options: readonly ClearedOption[]): string => options.map((
  */
 const clearsAuthor = (inherited: InheritedClears | undefined): boolean => inherited?.author !== undefined;
 
+/** Every clear of the template the refusal speaks for (the cleared options it names, contested clears, a required author's), once each, in order. */
+function templateClearedOptions(inherited: InheritedClears): ClearedOption[] {
+  const byKey = new Map([...inherited.options, ...inherited.contested, ...(inherited.author === undefined ? [] : [inherited.author])].map((option) => [option.optionKey, option]));
+  return [...byKey.values()].sort((left, right) => left.label.localeCompare(right.label));
+}
+
 /** Name the template whose unset cleared options the caller did not type, and how the command overrides it, or why it cannot. */
 function templateClearStep(inherited: InheritedClears, audience: MutationInputAudience): string {
   const where = audience === "cli" ? "on this command" : "in this request";
-  const byKey = new Map([...inherited.options, ...inherited.contested, ...(inherited.author === undefined ? [] : [inherited.author])].map((option) => [option.optionKey, option]));
-  const named = [...byKey.values()].sort((left, right) => left.label.localeCompare(right.label));
+  const named = templateClearedOptions(inherited);
   const clears = `Template "${inherited.name}" clears ${optionNames(named)} through its ${mutationOptionLabel(audience, "unset")} list.`;
   if (inherited.contested.length > 0) {
     const own = inherited.contested.filter((option) => option.optionKey !== "author");
@@ -181,7 +186,7 @@ export function strictRequiredScalarClearRefusal(input: StrictRequiredScalarClea
   const unsetLabel = mutationOptionLabel(input.audience, "unset");
   const emptySet = input.audience === "cli" ? "an explicit --clear-* empty set" : "an explicit empty collection";
   const inherited = inheritedClears(cleared, input);
-  const source = inherited === undefined ? "" : `; template "${inherited.name}" clears ${inherited.options.map((option) => option.name).join(", ")}`;
+  const source = inherited === undefined ? "" : `; template "${inherited.name}" clears ${optionNames(templateClearedOptions(inherited))}`;
   return new PmCliError(
     `Strict create mode requires concrete values for ${cleared.map((option) => option.label).join(", ")}; ${unsetLabel} cannot satisfy a required scalar option (only repeatable options accept ${emptySet})${source}`,
     EXIT_CODE.USAGE,

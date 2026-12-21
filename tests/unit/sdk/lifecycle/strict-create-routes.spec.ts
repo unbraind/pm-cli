@@ -567,6 +567,8 @@ describe("template unset precedence (pm-t4m959)", () => {
     const deferOffered = strictRequiredScalarClearRefusal({ optionKeys: ["deadline"], audience: "cli", routes: { progressiveRelaxes: true, deferFields: ["deadline"] }, template: storedAlike });
     expect(deferOffered.context?.nextSteps).toEqual([expect.stringContaining('Template "dated" clears'), expect.stringContaining('--defer deadline --defer-reason "<why>"')]);
     expect(deferOffered.context?.recovery).not.toHaveProperty("suggested_flags");
+    // The message names the template's clears the refusal speaks for, not only the ones it names.
+    expect(deferOffered.message).toContain('template "dated" clears --deadline, --due_on');
     // Without that record the unnamed clear is no deferral this refusal offers.
     const unrecorded = strictRequiredScalarClearRefusal({ optionKeys: ["deadline"], audience: "cli", routes: { progressiveRelaxes: true, deferFields: ["deadline"] }, template: { ...storedAlike, contestedStoredFields: undefined } });
     expect(unrecorded.context?.nextSteps).toEqual([expect.stringContaining('Template "dated" clears')]);

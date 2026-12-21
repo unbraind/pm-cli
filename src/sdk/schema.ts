@@ -61,6 +61,7 @@ import {
   parseRuntimeFieldValueSchema,
   resolveRuntimeFieldRegistry,
   resolveRuntimeStatusRegistry,
+  type RuntimeStatusRegistry,
 } from "../core/schema/runtime-schema.js";
 import {
   normalizeItemTypeFolder,
@@ -823,27 +824,27 @@ async function countItemsUsingType(
 }
 
 /** Counts items currently set to the status whose id/aliases resolve to `statusId`. Uses listAllItemMetadataLight (the lightest read path). All items are counted regardless of lifecycle phase; the count is advisory only. The caller passes its already-loaded `settings` so we never re-read from disk. */
-async function countItemsUsingStatus(
+/**
+ * The status of every item, read under the schema in force (the one before the removal), as `pm list` reads it. The
+ * reader publishes the shared query index, so it never reads under any other schema (pm-bivcrl).
+ */
+async function readItemStatuses(
   pmRoot: string,
   settings: PmSettings,
-  schemaBefore: ReturnType<typeof normalizeRuntimeSchemaSettings>,
-  loses: (value: string) => boolean,
-): Promise<number> {
+  schema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
+): Promise<string[]> {
   const registry = resolveItemTypeRegistry(
     settings,
     getActiveExtensionRegistrations(),
   );
-  // The reader resolves statuses through the schema it is given, so it reads under one that registers every spelling the
-  // registry knew as itself: each item keeps the spelling it stores, which the comparison resolves under both registries.
-  const spellings = [...resolveRuntimeStatusRegistry(schemaBefore).alias_to_id.keys()];
   const items = await listAllItemMetadataLight(
     pmRoot,
     settings.item_format,
     registry.type_to_folder,
     [],
-    { ...schemaBefore, statuses: spellings.map((spelling) => ({ id: spelling })) },
+    schema,
   );
-  return items.filter((item) => loses(typeof item.status === "string" ? item.status : "")).length;
+  return items.map((item) => (typeof item.status === "string" ? item.status : ""));
 }
 
 /**
@@ -853,11 +854,9 @@ async function countItemsUsingStatus(
  * command loads, which may resurface a definition the removed one shadowed, rather than by its final id (pm-bivcrl).
  */
 function statusRemovalLoses(
-  schemaBefore: ReturnType<typeof normalizeRuntimeSchemaSettings>,
-  schemaAfter: ReturnType<typeof normalizeRuntimeSchemaSettings>,
+  before: RuntimeStatusRegistry,
+  after: RuntimeStatusRegistry,
 ): (value: string) => boolean {
-  const before = resolveRuntimeStatusRegistry(schemaBefore);
-  const after = resolveRuntimeStatusRegistry(schemaAfter);
   return (value) => {
     const token = normalizeStatusToken(value);
     const was = before.alias_to_id.get(token) ?? token;
@@ -870,32 +869,32 @@ function statusRemovalLoses(
 async function appendRemovedStatusWarnings(
   warnings: string[],
   pmRoot: string,
-  settings: PmSettings,
   schema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
-  removedId: string,
+  itemStatuses: readonly string[],
 ): Promise<void> {
-  if (removedId.length === 0 || BUILTIN_STATUS_IDS.has(removedId)) {
-    return;
-  }
   clearSettingsReadCache(pmRoot);
   const schemaAfter = normalizeRuntimeSchemaSettings((await readSettings(pmRoot)).schema);
-  const loses = statusRemovalLoses(schema, schemaAfter);
-  const usingStatus = await countItemsUsingStatus(
-    pmRoot,
-    settings,
-    schema,
-    loses,
-  );
+  const before = resolveRuntimeStatusRegistry(schema);
+  const after = resolveRuntimeStatusRegistry(schemaAfter);
+  const loses = statusRemovalLoses(before, after);
+  const usingStatus = itemStatuses.filter(loses).length;
   if (usingStatus > 0) {
     warnings.push(`items_using_status:${usingStatus}`);
   }
-  // A slot may name the removed status by one of its aliases (`open_status: todo`) or through a takeover (pm-bivcrl).
-  const referencingSlots = workflowSlotsReferencing(schema.workflow, loses);
+  // A slot may name the removed status by one of its aliases (`open_status: todo`) or through a takeover, and a role
+  // the registry fills from a status's role (an omitted `in_progress_status`) may move with it too (pm-bivcrl).
+  const referencingSlots = workflowSlotsReferencing(schema.workflow, loses, changedWorkflowRoles(before, after));
   if (referencingSlots.length > 0) {
     warnings.push(
       `status_referenced_by_workflow:${referencingSlots.join(",")}`,
     );
   }
+}
+
+/** The workflow roles whose effective status the removal changes or leaves unregistered. */
+function changedWorkflowRoles(before: RuntimeStatusRegistry, after: RuntimeStatusRegistry): Set<string> {
+  const roles = ["open_status", "in_progress_status", "blocked_status", "close_status", "canceled_status"] as const;
+  return new Set(roles.filter((role) => before.by_id.has(before[role]) && (after[role] !== before[role] || !after.by_id.has(after[role]))));
 }
 
 /** Returns the workflow role-slot names (open_status, close_status, ...) whose status the removal changes or unregisters (see statusRemovalLoses). Used to warn before removing a status that a workflow default still references. */
@@ -909,6 +908,7 @@ function workflowSlotsReferencing(
     canceled_status?: string;
   },
   loses: (value: string) => boolean,
+  changedRoles: ReadonlySet<string> = new Set(),
 ): string[] {
   const slots: Array<[string, string | undefined]> = [
     ["draft_status", workflow.draft_status],
@@ -919,7 +919,7 @@ function workflowSlotsReferencing(
     ["canceled_status", workflow.canceled_status],
   ];
   return slots
-    .filter(([, value]) => value !== undefined && loses(value))
+    .filter(([slot, value]) => (value !== undefined && loses(value)) || changedRoles.has(slot))
     .map(([slot]) => slot);
 }
 
@@ -1339,6 +1339,10 @@ export async function runSchemaRemoveStatus(
       // surface a misleading items_using_status:* warning. The count reuses the
       // already-loaded settings (no disk re-read) and is non-blocking.
       const removedId = normalizeStatusToken(removal.definition?.id ?? id);
+      // Items are read before the write, under the schema in force, as main read them; the warnings then judge them
+      // against the registry the next command loads, read back after the write.
+      const judged = removedId.length > 0 && !BUILTIN_STATUS_IDS.has(removedId);
+      const itemStatuses = judged ? await readItemStatuses(pmRoot, settings, schema) : [];
       await writeAuditedSchemaFile({
         pmRoot,
         filePath: statusesPath,
@@ -1350,15 +1354,8 @@ export async function runSchemaRemoveStatus(
       // Removing a status that a workflow default still points at would leave
       // pm close / default pm create resolving to an unregistered status. Warn
       // (non-blocking, consistent with remove-type) so the operator re-points
-      // the workflow slot via schema/workflows.json or pm config. The warnings
-      // judge the registry the next command loads, read back after the write.
-      await appendRemovedStatusWarnings(
-        warnings,
-        pmRoot,
-        settings,
-        schema,
-        removedId,
-      );
+      // the workflow slot via schema/workflows.json or pm config.
+      if (judged) await appendRemovedStatusWarnings(warnings, pmRoot, schema, itemStatuses);
       warnings.push(
         ...(await runActiveOnWriteHooks({
           path: statusesPath,

@@ -1258,6 +1258,8 @@ function preferredStatusForRole(
   fallbackFirst = false,
   /** Tried only after the role: registered ids to use when no status carries it. */
   afterRoleFallbacks: string[] = [],
+  /** The statuses a role may select: a definition another status takes over keeps none of its roles. */
+  roleCandidates: RuntimeStatusDefinitionResolved[] = definitions,
 ): string | undefined {
   const registered = (values: string[]): string | undefined =>
     values
@@ -1268,7 +1270,7 @@ function preferredStatusForRole(
   if (fallbackFirst && fallbackMatch !== undefined) {
     return fallbackMatch;
   }
-  const withRole = definitions.find((definition) =>
+  const withRole = roleCandidates.find((definition) =>
     definition.roles.includes(role),
   );
   if (withRole !== undefined) {
@@ -1323,12 +1325,6 @@ function buildRuntimeStatusIndexes(
   // resolution finally reaches, and resolving a resolved id again never moves it: every reader, however many times it
   // resolves (a role, the request, the stored document), judges the status the write persists.
   for (const [spelling, id] of aliasToId) aliasToId.set(spelling, finalStatusId(id, aliasToId));
-  // A built-in spelling no status declares (`cancelled` for `canceled`) resolves as the built-in name does, so a status
-  // input, a workflow role and a stored document written that way all name the status the write persists.
-  for (const [spelling, builtin] of Object.entries(BUILTIN_STATUS_SPELLINGS)) {
-    const target = aliasToId.get(builtin);
-    if (target !== undefined && !aliasToId.has(spelling)) aliasToId.set(spelling, target);
-  }
   return { aliasToId, byId };
 }
 
@@ -1393,18 +1389,24 @@ export function resolveRuntimeStatusRegistry(
   // A definition another status takes over is no status of its own: its id is a spelling of the status that took it
   // over, whose roles do not follow it. The role sets therefore classify each status a write can persist by its own
   // definition, so an active status that took over `closed` stays active (pm-bivcrl).
-  const roleSets = buildRuntimeStatusRoleSets(definitions.filter((definition) => aliasToId.get(definition.id) === definition.id));
+  const ownStatuses = definitions.filter((definition) => aliasToId.get(definition.id) === definition.id);
+  const roleSets = buildRuntimeStatusRoleSets(ownStatuses);
+  // A role filled from a status's role selects among the statuses a write can persist, by their own roles (pm-bivcrl).
+  const preferred = (role: RuntimeStatusRole, fallbackValues: string[], fallbackFirst = false, afterRoleFallbacks: string[] = []): string | undefined =>
+    preferredStatusForRole(definitions, role, fallbackValues, fallbackFirst, afterRoleFallbacks, ownStatuses);
   const workflow = normalizedSchema.workflow;
   // A workflow role may name a status by an alias (`open_status: todo` for `queued`). Every writer stores
   // and compares the role's status, so the registry resolves it to the canonical id once, here; a name
   // no definition declares stays as written. A role it falls back to resolves the same way.
   const roleStatus = (value: unknown, fallback: () => string | undefined): string | undefined => {
     const named = normalizeStatusId(value) ?? fallback();
-    // A Map holds no undefined key, so a role an empty registry cannot fill stays undefined.
-    return aliasToId.get(named!) ?? named;
+    // A built-in spelling no status declares (`cancelled` for `canceled`) names the built-in status, as a status input
+    // written that way does. A Map holds no undefined key, so a role an empty registry cannot fill stays undefined.
+    const spelled = aliasToId.has(named!) ? named : (BUILTIN_STATUS_SPELLINGS[named!] ?? named);
+    return aliasToId.get(spelled!) ?? spelled;
   };
   const openStatus = roleStatus(workflow.open_status, () =>
-    preferredStatusForRole(definitions, "default_open", [
+    preferred("default_open", [
       "open",
       "in_progress",
       STATUS_VALUES[0],
@@ -1412,23 +1414,22 @@ export function resolveRuntimeStatusRegistry(
   // The registered `in_progress` id first, then a status with the active role, and only then the open status, so a
   // workflow whose open role resolves to a registered id still starts work in its active status (pm-bivcrl).
   const inProgressStatus = roleStatus(workflow.in_progress_status, () =>
-    preferredStatusForRole(
-      definitions,
+    preferred(
       "active",
       ["in_progress", "in-progress"],
       true,
       [openStatus],
     ));
   const blockedStatus = roleStatus(workflow.blocked_status, () =>
-    preferredStatusForRole(definitions, "blocked", ["blocked"]));
+    preferred("blocked", ["blocked"]));
   const closeStatus = roleStatus(workflow.close_status, () =>
-    preferredStatusForRole(definitions, "default_close", [
+    preferred("default_close", [
       "closed",
       "done",
       "complete",
     ]));
   const canceledStatus = roleStatus(workflow.canceled_status, () =>
-    preferredStatusForRole(definitions, "default_cancel", [
+    preferred("default_cancel", [
       "canceled",
       "cancelled",
     ]));
