@@ -1278,24 +1278,34 @@ interface RuntimeStatusIndexes {
   byId: Map<string, RuntimeStatusDefinitionResolved>;
 }
 
+/** The spellings a status name is written in: as declared, and with underscores as hyphens or spaces. */
+function statusSpellings(name: string): string[] {
+  return [name, name.replaceAll("_", "-"), name.replaceAll("_", " ")];
+}
+
 /** Build normalized identifier and alias indexes for runtime status lookup. */
 function buildRuntimeStatusIndexes(
   definitions: RuntimeStatusDefinitionResolved[],
 ): RuntimeStatusIndexes {
   const aliasToId = new Map<string, string>();
   const byId = new Map<string, RuntimeStatusDefinitionResolved>();
-  // An exact status id always names that status: another definition's alias (or spelling variant) never takes it
-  // over, whatever the definition order, so a workflow role or status input naming an id resolves to that id.
-  const exactIds = new Set(definitions.map((definition) => definition.id));
+  // A status id, in each spelling it is written (`in_progress`, `in-progress`, `in progress`), always names that status:
+  // another definition's alias never takes one over, whatever the definition order, so a workflow role or status
+  // input naming an id resolves to that id.
+  const idSpellings = new Map<string, string>();
+  for (const definition of definitions) {
+    for (const spelling of statusSpellings(definition.id)) {
+      if (!idSpellings.has(spelling)) idSpellings.set(spelling, definition.id);
+    }
+  }
   const name = (spelling: string, id: string): void => {
-    if (spelling === id || !exactIds.has(spelling)) aliasToId.set(spelling, id);
+    const owner = idSpellings.get(spelling);
+    if (owner === undefined || owner === id) aliasToId.set(spelling, id);
   };
   for (const definition of definitions) {
     byId.set(definition.id, definition);
-    for (const spelling of [definition.id, ...definition.aliases]) {
+    for (const spelling of [definition.id, ...definition.aliases].flatMap(statusSpellings)) {
       name(spelling, definition.id);
-      name(spelling.replaceAll("_", "-"), definition.id);
-      name(spelling.replaceAll("_", " "), definition.id);
     }
   }
   return { aliasToId, byId };

@@ -68,6 +68,13 @@ describe("create canonical defaults", () => {
       // The alias that names no other status's id still resolves to its own status.
       expect(registry.alias_to_id.get("waiting")).toBe("queued");
     }
+    // Every spelling of an id stays with it: a later alias written `in progress` does not take `in-progress` or `in progress`.
+    const inProgress = { id: "in_progress", roles: ["active"] };
+    const review = { id: "review", aliases: ["in progress"], roles: ["active"] };
+    for (const statuses of [[inProgress, review], [review, inProgress]]) {
+      const index = resolveRuntimeStatusRegistry({ statuses } as never).alias_to_id;
+      expect([index.get("in_progress"), index.get("in-progress"), index.get("in progress")]).toEqual(["in_progress", "in_progress", "in_progress"]);
+    }
   });
 
   it("warns when a removed status is still named by a workflow role through one of its aliases (pm-bivcrl)", async () => {
@@ -96,7 +103,16 @@ describe("create canonical defaults", () => {
         await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "doing" }, { author: "agent" }, context.pmPath);
         expect(stderr).toHaveBeenCalledWith(expect.stringContaining("warning:in_progress_item_unclaimed:"));
         stderr.mockClear();
+        // A repeated separator resolves as update resolves it.
+        await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "In--Progress" }, { author: "agent" }, context.pmPath);
+        expect(stderr).toHaveBeenCalledWith(expect.stringContaining("warning:in_progress_item_unclaimed:"));
+        stderr.mockClear();
         await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "never_declared" }, { author: "agent" }, context.pmPath);
+        expect(stderr).not.toHaveBeenCalledWith(expect.stringContaining("in_progress_item_unclaimed"));
+        // A workflow whose in-progress role falls back to the open status has no in-progress work to warn about.
+        await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [{ id: "queued", roles: ["default_open"] }, { id: "closed", roles: ["terminal_done", "default_close"] }] }));
+        await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({}));
+        await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "queued" }, { author: "agent" }, context.pmPath);
         expect(stderr).not.toHaveBeenCalledWith(expect.stringContaining("in_progress_item_unclaimed"));
       } finally {
         stderr.mockRestore();
@@ -279,6 +295,10 @@ describe("create canonical defaults", () => {
       // A rename onto a pm-owned key refuses before a plan is stored, so no item value moves into pm's metadata.
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "stamp", type: "string" }] }));
       await expect(runSchemaEvolutionMigration({ kind: "rename-field", from: "stamp", to: "closed_at" }, { dryRun: true }, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_metadata_key_pm_owned" } });
+      // A rename from pm-owned metadata refuses too, though the registry dropped the source definition: items move by field key.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "deferred_fields", type: "string_array" }] }));
+      await expect(runSchemaEvolutionMigration({ kind: "rename-field", from: "deferred_fields", to: "custom_deferrals" }, {}, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_metadata_key_pm_owned" } });
+      expect(await storedItem(context.pmPath, "issues", kept.json.id as string)).toMatch(/deferred_fields\[1\]/u);
     });
   });
 });

@@ -4,18 +4,10 @@ import {
   decideWriteGate,
   enforceMandatoryMigrationWriteGate,
   enforceSchemaMigrationInput,
-  normalizedLifecycleStatus,
   resolveMigrationId,
   resolveNormalizedMigrationStatus,
 } from "../../../src/cli/migration-gates.js";
 import { PmCliError } from "../../../src/core/shared/errors.js";
-
-describe("normalizedLifecycleStatus", () => {
-  it("defaults missing values and normalizes hyphenated active statuses", () => {
-    expect(normalizedLifecycleStatus(undefined)).toBe("in_progress");
-    expect(normalizedLifecycleStatus(" In-Progress ")).toBe("in_progress");
-  });
-});
 
 describe("enforceSchemaMigrationInput", () => {
   it("ignores unrelated commands and complete migration invocations", () => {

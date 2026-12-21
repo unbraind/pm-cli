@@ -23,6 +23,7 @@ import {
   resolveAuthor,
   locateItem,
   readLocatedItem,
+  normalizeStatusInputWithRegistry,
   resolveRuntimeStatusRegistry,
 } from "../sdk/runtime-primitives.js";
 import { emitPreflightWarning, resolvePreflightJsonMode } from "./preflight-warnings.js";
@@ -238,11 +239,6 @@ function isMutationInvocation(
   );
 }
 
-/** Normalize configured active-status spellings for preflight comparison. */
-export function normalizedLifecycleStatus(value: string | undefined): string {
-  return (value ?? "in_progress").trim().toLowerCase().replaceAll("-", "_");
-}
-
 /** Convert incomplete schema-evolution CLI invocations into typed usage errors. */
 export function enforceSchemaMigrationInput(
   commandPath: string,
@@ -289,13 +285,12 @@ async function warnForUnclaimedInProgressUpdate(
   if (commandPath.trim().toLowerCase() !== "update" || typeof options.status !== "string") {
     return;
   }
-  // Either spelling of a status, its id or an alias, names the same status as the workflow's in-progress role (pm-bivcrl).
-  const aliasToId = resolveRuntimeStatusRegistry(settings.schema).alias_to_id;
-  const canonicalStatus = (value: string | undefined): string => {
-    const token = normalizedLifecycleStatus(value);
-    return aliasToId.get(token) ?? token;
-  };
-  if (canonicalStatus(options.status) !== canonicalStatus(settings.schema.workflow.in_progress_status)) {
+  // The request resolves exactly as update resolves it, and the registry's in-progress role is already canonical, so
+  // any spelling of the status, its id or an alias, names the same status (pm-bivcrl). A workflow without a distinct
+  // in-progress status has no in-progress work to warn about.
+  const statusRegistry = resolveRuntimeStatusRegistry(settings.schema);
+  const requested = normalizeStatusInputWithRegistry(options.status, statusRegistry);
+  if (requested !== statusRegistry.in_progress_status || requested === statusRegistry.open_status) {
     return;
   }
   const rawId = commandArgs[0];

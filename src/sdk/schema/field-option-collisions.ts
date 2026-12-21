@@ -298,6 +298,26 @@ export function assertFieldMetadataKeyWritable(definition: RuntimeFieldDefinitio
   );
 }
 
+/**
+ * Refuse a rename whose source is item metadata only pm writes. A rename moves each item's value from the source key
+ * to the target key, whatever definition names it, so it would move pm's own metadata (a deferral ledger, a clock)
+ * out from under pm (pm-oz8dx7).
+ */
+export function assertFieldRenameSourceMovable(fieldKey: string): void {
+  if (!PM_OWNED_METADATA_KEYS.has(fieldKey)) return;
+  const owned = [...PM_OWNED_METADATA_KEYS].join(", ");
+  throw new PmCliError(
+    `Cannot rename custom field "${fieldKey}": its values are item metadata only pm writes (${owned}), which a rename would move away from pm.`,
+    EXIT_CODE.USAGE,
+    {
+      code: "schema_field_metadata_key_pm_owned",
+      field: fieldKey,
+      required: `A field rename moves values pm does not own; ${owned} stay where pm writes them.`,
+      nextSteps: [`Remove the definition with pm schema remove-field ${fieldKey}; pm keeps writing ${fieldKey} itself.`],
+    },
+  );
+}
+
 /** Throw the typed refusal when a field's flag or alias is not exactly one option spelling. */
 function refuseFieldFlagSpellingDefects(fieldKey: string, defects: FieldFlagSpellingDefect[]): void {
   if (defects.length === 0) return;

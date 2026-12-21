@@ -6,7 +6,7 @@
  * primitives so every applied item keeps its normal lock, history, and index
  * guarantees.
  */
-import { assertFieldDefinitionOptionsAvailable } from "./schema/field-option-collisions.js";
+import { assertFieldDefinitionOptionsAvailable, assertFieldRenameSourceMovable } from "./schema/field-option-collisions.js";
 import { assertInitializedTracker } from "./environment/tracker-preflight.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -319,6 +319,8 @@ function renamedFieldDefinition(source: RuntimeFieldDefinition, to: string): Run
  */
 function assertRenameTargetOptionsAvailable(settings: PmSettings, request: SchemaEvolutionMigrationRequest, resumed: boolean): void {
   if (request.kind !== "rename-field" || resumed) return;
+  // Items move by field key, whether or not the registry kept the source definition.
+  assertFieldRenameSourceMovable(request.from);
   const source = settings.schema.fields.find((definition) => normalizeStatusToken(definition.key) === request.from);
   if (source !== undefined) assertFieldDefinitionOptionsAvailable(renamedFieldDefinition(source, request.to));
 }
@@ -339,6 +341,7 @@ function mutateFieldDefinition(
     if (targetIndex >= 0) return serializeFieldsFile(file);
     if (sourceIndex < 0)
       throw new TypeError(`Unknown custom field "${request.from}".`);
+    assertFieldRenameSourceMovable(request.from);
     const target = renamedFieldDefinition(file.fields[sourceIndex], request.to);
     // The stored entry is what gets copied, so it is judged again here: a duplicate key in the file can differ from the hydrated one.
     assertFieldDefinitionOptionsAvailable(target);
