@@ -77,14 +77,17 @@ interface InheritedClears {
 
 function inheritedClears(cleared: readonly ClearedOption[], input: StrictRequiredScalarClearInput): InheritedClears | undefined {
   const template = input.template;
-  const options = template === undefined ? [] : cleared.filter((option) => template.clearedOptionKeys.has(option.optionKey));
-  if (options.length === 0) return undefined;
+  if (template === undefined) return undefined;
+  const options = cleared.filter((option) => template.clearedOptionKeys.has(option.optionKey));
+  // A contested clear withholds routes even when no option this refusal names came from the template's unset list,
+  // such as a clear its legacy `none` token produced.
+  if (options.length === 0 && template.contestedOptionKeys.size === 0) return undefined;
   // A contested clear meets every mode whether or not this refusal names its option: the template's own value conflicts
   // with it. One it does not name is no deferral this refusal offers, so it carries no deferral field.
   const contested = [...template!.contestedOptionKeys]
     .map((optionKey) => cleared.find((option) => option.optionKey === optionKey) ?? describeOption(optionKey, input.audience, undefined))
     .sort((left, right) => left.label.localeCompare(right.label));
-  return { name: template!.name, options, contested };
+  return { name: template.name, options, contested };
 }
 
 const optionNames = (options: readonly ClearedOption[]): string => options.map((option) => option.name).join(", ");
@@ -107,7 +110,8 @@ function templateClearStep(inherited: InheritedClears, audience: MutationInputAu
     return `${clears} ${reasons.join(", ")}: a value given ${where}, or progressive mode, still meets that conflict. Correct the template, or create without it.`;
   }
   if (clearsRequiredAuthor(inherited)) {
-    // No author value reaches the request, so the clear is uncontested: progressive mode creates the item without an author.
+    // No author value reaches the request, so the clear is uncontested, but no value overrides it either. This refusal
+    // runs before the create gathers its other requirements, so it cannot show that progressive mode would complete.
     return `${clears} The author identifies who runs the command, so no value overrides the template's clear of it, and strict mode cannot create the item with this template. Correct the template, or create without it.`;
   }
   const override = inherited.options.some((option) => option.deferField !== undefined) ? "A value or deferral" : "A value";
@@ -128,8 +132,9 @@ function clearRefusalRoutes(cleared: readonly ClearedOption[], input: StrictRequ
     value: contested.length === 0 && !authorBlocksStrict,
     // A deferral overrides every option that writes the field, the template's own included, so it still settles a contested clear it covers.
     deferral: cleared.some((option) => option.deferField !== undefined) && !authorBlocksStrict && contested.every((option) => option.deferField !== undefined),
-    // Progressive mode relaxes the requirement but meets every contested clear of the template.
-    progressive: input.routes.progressiveRelaxes && contested.length === 0,
+    // Progressive mode relaxes the requirement but meets every contested clear of the template. A template's clear
+    // of a required author is offered no retry at all, as before the clear stopped counting as contested (pm-u3f7di).
+    progressive: input.routes.progressiveRelaxes && contested.length === 0 && !authorBlocksStrict,
   };
 }
 

@@ -137,6 +137,12 @@ describe("create canonical defaults", () => {
         await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "queued" }, { author: "agent" }, context.pmPath);
         expect(stderr).toHaveBeenCalledWith(expect.stringContaining("warning:in_progress_item_unclaimed:"));
         stderr.mockClear();
+        // A status update accepts without a definition (the built-in in_progress) warns as well when the role names it.
+        await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [{ id: "queued", roles: ["default_open"] }, { id: "closed", roles: ["terminal_done", "default_close"] }] }));
+        await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({ open_status: "queued", in_progress_status: "in_progress" }));
+        await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "in-progress" }, { author: "agent" }, context.pmPath);
+        expect(stderr).toHaveBeenCalledWith(expect.stringContaining("warning:in_progress_item_unclaimed:"));
+        stderr.mockClear();
         // A workflow whose statuses do not register its in-progress role keeps that role as written, so updating to the
         // open status is no in-progress work to warn about.
         await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [{ id: "queued", roles: ["default_open"] }, { id: "closed", roles: ["terminal_done", "default_close"] }] }));
@@ -233,14 +239,17 @@ describe("create canonical defaults", () => {
     });
   });
 
-  it("offers progressive mode when a strict create meets a template's uncontested clear of a required author, and following it creates the item (pm-u3f7di)", async () => {
+  it("offers no retry when a strict create meets a template's clear of a required author, while a progressive create still succeeds (pm-u3f7di)", async () => {
     await withTempPmPath(async (context) => {
       expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
       await writeItemTypeDefinitions(context.pmPath, [{ name: "Signed", folder: "signeds", required_create_fields: ["author"], required_create_repeatables: [] }]);
       await runTemplatesSave("anonymous", { unset: ["author"] }, { path: context.pmPath });
       const strict = { title: "Signed", type: "Signed", template: "anonymous", description: "d", priority: "2", status: "open", tags: "t", body: "", ac: "a", estimatedMinutes: "5" };
       const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
-      await expect(client.create({ ...strict, createMode: "strict" } as never)).rejects.toMatchObject({ context: { nextSteps: expect.arrayContaining(['For staged onboarding, retry with createMode: "progressive".']) } });
+      // No value overrides the clear, and the refusal runs before the create gathers its other requirements, so it
+      // cannot show that progressive mode would complete: it names the template instead of a retry.
+      const refusedStrict: unknown = await client.create({ ...strict, createMode: "strict" } as never).then(() => undefined, (error: unknown) => error);
+      expect((refusedStrict as { context?: { nextSteps?: string[] } }).context?.nextSteps).toEqual([expect.stringContaining("strict mode cannot create the item with this template")]);
       const followed = await client.create({ ...strict, createMode: "progressive" } as never);
       expect(followed.item).not.toHaveProperty("author");
       expect(await historyAuthors(context.pmPath, followed.item.id)).toEqual(["importer"]);
@@ -253,7 +262,7 @@ describe("create canonical defaults", () => {
       const argv = ["create", "Signed CLI", "--type", "Signed", "--template", "anonymous", "--description", "d", "--priority", "2", "--status", "open", "--tags", "t", "--body", "", "--ac", "a", "--estimated-minutes", "5"];
       const refused = context.runCli([...argv, "--create-mode", "strict", "--json"], { expectJson: true });
       expect(refused.code).not.toBe(0);
-      expect(JSON.stringify(refused.json ?? JSON.parse(refused.stderr))).toContain("--create-mode progressive");
+      expect(JSON.stringify(refused.json ?? JSON.parse(refused.stderr))).not.toContain("--create-mode progressive");
       expect(context.runCli([...argv, "--create-mode", "progressive", "--json"]).code).toBe(0);
     });
   });
@@ -375,16 +384,8 @@ describe("create canonical defaults", () => {
         await expect(runProfileApply("agile", { dryRun } as never, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_metadata_key_pm_owned", field: "story_points" } });
       }
     });
-    // A field keyed as pm-owned metadata is dropped even when it stores its values elsewhere: its key names the option
-    // a document's value is routed to, so a field keyed `id` would set the created item's id.
-    expect(inspectRuntimeFieldDefinition({ key: "id", metadata_key: "external_id", cli_flag: "external-id", type: "string" }).loss.dropped).toBe("metadata_key_pm_owned");
-    // Any spelling whose option target is pm-owned is dropped too: `_id` and `id_` both route to the `id` option.
-    for (const key of ["_id", "id_", "created__at"]) {
-      expect(inspectRuntimeFieldDefinition({ key, metadata_key: "external_id", cli_flag: "external-id", type: "string" }).loss.dropped).toBe("metadata_key_pm_owned");
-    }
-    expect(inspectRuntimeFieldDefinition({ key: "identity", metadata_key: "external_id", type: "string" }).resolved).not.toBeNull();
-    // A field on neither create nor update routes no document value, so a list-only field keyed `id` keeps its storage.
-    expect(inspectRuntimeFieldDefinition({ key: "id", metadata_key: "external_id", cli_flag: "external-id", commands: ["list"], type: "string" }).resolved).not.toBeNull();
-    expect(inspectRuntimeFieldDefinition({ key: "_id", metadata_key: "external_id", commands: ["update"], type: "string" }).loss.dropped).toBe("metadata_key_pm_owned");
+    // A field that stores its values under its own key keeps that storage whatever option its key names, so items
+    // stored under it stay readable (`_created_at` beside pm's `created_at`).
+    expect(inspectRuntimeFieldDefinition({ key: "_created_at", cli_flag: "import-label", type: "string" }).resolved).toMatchObject({ metadata_key: "_created_at" });
   });
 });

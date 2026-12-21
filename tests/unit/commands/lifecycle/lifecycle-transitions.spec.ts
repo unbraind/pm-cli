@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { suggestNextLifecycleTransition } from "../../../../src/sdk/lifecycle/lifecycle-transitions.js";
-import type { RuntimeStatusRegistry } from "../../../../src/core/schema/runtime-schema.js";
+import { resolveRuntimeStatusRegistry, type RuntimeStatusRegistry } from "../../../../src/core/schema/runtime-schema.js";
 
 function buildRegistry(openStatus: string, aliases: Record<string, string>, inProgressRole = openStatus): RuntimeStatusRegistry {
   return {
@@ -42,6 +42,21 @@ describe("suggestNextLifecycleTransition", () => {
     // `in_progress` is still registered, but the workflow's role names `working`, which claim --start selects.
     const registry = buildRegistry("open", { in_progress: "in_progress", working: "working", doing: "working" }, "working");
     expect(suggestNextLifecycleTransition("pm-a1b2", "Task", "open", registry)).toEqual({ command: "pm claim pm-a1b2 --start", to_status: "working" });
+  });
+
+  it("reports the status the start writes when another status takes over the in-progress status's name (pm-bivcrl)", () => {
+    // The role resolves `doing` to `in_progress`, whose own name `building` declares later as an alias; the start's
+    // update resolves that name once more and writes `building`, so the hint reports `building`.
+    const registry = resolveRuntimeStatusRegistry({
+      statuses: [
+        { id: "open", roles: ["default_open"] },
+        { id: "in_progress", aliases: ["doing"], roles: ["active"] },
+        { id: "building", aliases: ["in_progress"], roles: ["active"] },
+        { id: "closed", roles: ["terminal_done", "default_close"] },
+      ],
+      workflow: { open_status: "open", in_progress_status: "doing" },
+    } as never);
+    expect(suggestNextLifecycleTransition("pm-a1b2", "Task", "open", registry)).toEqual({ command: "pm claim pm-a1b2 --start", to_status: "building" });
   });
 
   it("returns undefined when in_progress collapses onto the open status", () => {

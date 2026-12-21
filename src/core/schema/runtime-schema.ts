@@ -566,7 +566,8 @@ export type RuntimeFieldDefinitionDropReason =
  * recorded test runs and the deferral ledger. Every write and normalize pass coerces a field's metadata key to the
  * field's type, so a definition storing one of these would replace or reshape what pm computed (a string list over
  * `deferred_fields` turns each deferral into text; a string over `pm_format_version` loses the numeric marker). The
- * registry drops a definition keyed or stored as one of these, and `pm validate --check-metadata` names it (pm-oz8dx7).
+ * registry drops a definition stored as one of these, explicitly or by the field key it falls back to, and
+ * `pm validate --check-metadata` names it (pm-oz8dx7).
  */
 export const PM_OWNED_METADATA_KEYS: ReadonlySet<string> = new Set([
   "id",
@@ -578,14 +579,6 @@ export const PM_OWNED_METADATA_KEYS: ReadonlySet<string> = new Set([
   "test_runs",
   "deferred_fields",
 ]);
-
-/** The command options pm-owned metadata is set through; a field key routing to one is dropped like the key itself. */
-const PM_OWNED_OPTION_TARGETS: ReadonlySet<string> = new Set([...PM_OWNED_METADATA_KEYS].map((key) => toCamelCase(key)));
-
-/** Whether a field's key routes the values create or update read from an item document to a pm-owned option. */
-function routesToPmOwnedOption(definition: RuntimeFieldDefinition, key: string): boolean {
-  return PM_OWNED_OPTION_TARGETS.has(toCamelCase(key)) && resolveRuntimeFieldCommands(definition).some((command) => command === "create" || command === "update");
-}
 
 /**
  * What the field registry discards from one stored definition (pm-x9r2h3):
@@ -761,10 +754,8 @@ export function inspectRuntimeFieldDefinition(definition: unknown): {
   if (metadataFallbackHitsBuiltinKey(definition, key)) {
     return drop("metadata_key_empty");
   }
-  // Both the key the field's values are stored under and, for a field on create or update, the option its key routes
-  // a document's value to (its camel-cased key, so `_id` and `id_` target `id`): such a field keyed `id` but stored as
-  // `external_id` would set the created item's id. A field on neither command routes nothing, so it keeps its storage.
-  if (routesToPmOwnedOption(definition, key) || PM_OWNED_METADATA_KEYS.has(resolveRuntimeFieldMetadataKey(definition, key))) {
+  // The key the field's values are stored under, explicit or the field key it falls back to.
+  if (PM_OWNED_METADATA_KEYS.has(resolveRuntimeFieldMetadataKey(definition, key))) {
     return drop("metadata_key_pm_owned");
   }
   const cliFlag = normalizeCliToken(

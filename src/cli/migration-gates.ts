@@ -23,7 +23,7 @@ import {
   resolveAuthor,
   locateItem,
   readLocatedItem,
-  normalizeStatusInputWithRegistry,
+  normalizeStatusInput,
   resolveRuntimeStatusRegistry,
 } from "../sdk/runtime-primitives.js";
 import { emitPreflightWarning, resolvePreflightJsonMode } from "./preflight-warnings.js";
@@ -289,7 +289,7 @@ async function warnForUnclaimedInProgressUpdate(
   // any spelling of the status, its id or an alias, names the same status (pm-bivcrl). A status the workflow names
   // for both its open and in-progress roles is in-progress work too, as pm health reads it.
   const statusRegistry = resolveRuntimeStatusRegistry(settings.schema);
-  if (normalizeStatusInputWithRegistry(options.status, statusRegistry) !== statusRegistry.in_progress_status) {
+  if (normalizeStatusInput(options.status, statusRegistry) !== statusRegistry.in_progress_status) {
     return;
   }
   const rawId = commandArgs[0];
