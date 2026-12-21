@@ -4,7 +4,7 @@
  * (pm-u3f7di), and a schema field cannot replace metadata only pm writes (pm-oz8dx7).
  */
 import path from "node:path";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import { enforceMutationGuardPreflight } from "../../../../src/cli/migration-gates.js";
 import { PmClient, resolveRuntimeStatusRegistry, withCliMutationInput } from "../../../../src/sdk/runtime.js";
@@ -14,7 +14,8 @@ import { CLIENT_DEFAULT_AUTHOR, hasClientDefaultAuthor } from "../../../../src/s
 import { runTemplatesSave } from "../../../../src/sdk/templates.js";
 import { commitItemMutations } from "../../../../src/sdk/item-transaction.js";
 import { runSchemaAddField, runSchemaAddStatus, runSchemaRemoveStatus } from "../../../../src/sdk/schema.js";
-import { runSchemaEvolutionMigration } from "../../../../src/sdk/schema-migration.js";
+import { planSchemaEvolutionMigration, runSchemaEvolutionMigration } from "../../../../src/sdk/schema-migration.js";
+import { runProfileApply } from "../../../../src/sdk/profile.js";
 import { assertFieldDefinitionOptionsAvailable } from "../../../../src/sdk/schema/field-option-collisions.js";
 import { writeItemTypeDefinitions } from "../../../helpers/pmWorkspace.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
@@ -178,6 +179,12 @@ describe("create canonical defaults", () => {
       await expect(client.create({ title: "Stated", type: "Task", template: "anonymous", author: "someone", createMode: "progressive" })).rejects.toThrow(/Cannot combine --unset author with/u);
       await expect(client.run("create", { author: "someone", options: { title: "Stated top-level", type: "Task", template: "anonymous", createMode: "progressive" } })).rejects.toThrow(/Cannot combine --unset author with/u);
 
+      // A stated author is judged from the keys the caller wrote, not by reading a value twice: a getter that answers
+      // once still states it, so the template's clear refuses it.
+      let reads = 0;
+      const once = { get author() { reads += 1; return reads === 1 ? "alice" : undefined; }, options: { title: "Getter", type: "Task", template: "anonymous", createMode: "progressive" } };
+      await expect(client.run("create", once as never)).rejects.toThrow(/Cannot combine --unset author with/u);
+
       // A client without a default author resolves the configured or detected identity, as before.
       const unattributed = await new PmClient({ pmRoot: context.pmPath }).create({ title: "Detected", type: "Task", template: "anonymous", createMode: "progressive" });
       expect(unattributed.item).not.toHaveProperty("author");
@@ -295,10 +302,32 @@ describe("create canonical defaults", () => {
       // A rename onto a pm-owned key refuses before a plan is stored, so no item value moves into pm's metadata.
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "stamp", type: "string" }] }));
       await expect(runSchemaEvolutionMigration({ kind: "rename-field", from: "stamp", to: "closed_at" }, { dryRun: true }, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_metadata_key_pm_owned" } });
+      // A rename's target is judged even when the registry dropped its source, so a preview refuses what execution would.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "stamp", metadata_key: "created_at", type: "string" }] }));
+      await expect(runSchemaEvolutionMigration({ kind: "rename-field", from: "stamp", to: "title" }, { dryRun: true }, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_option_collision" } });
       // A rename from pm-owned metadata refuses too, though the registry dropped the source definition: items move by field key.
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "deferred_fields", type: "string_array" }] }));
       await expect(runSchemaEvolutionMigration({ kind: "rename-field", from: "deferred_fields", to: "custom_deferrals" }, {}, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_metadata_key_pm_owned" } });
       expect(await storedItem(context.pmPath, "issues", kept.json.id as string)).toMatch(/deferred_fields\[1\]/u);
+
+      // A plan an earlier pm stored and staged is not judged again on resume, so each pending item move refuses instead,
+      // and the transaction compensates: the deferral ledger stays where pm writes it.
+      const request = { kind: "rename-field", from: "deferred_fields", to: "custom_deferrals" } as const;
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "deferred_fields", type: "string_array" }, { key: "custom_deferrals", type: "string_array" }] }));
+      const plan = planSchemaEvolutionMigration([{ id: kept.json.id, type: "Issue", status: "open", deferred_fields: [{ field: "deadline" }] } as never], { migrationId: "pre-upgrade", request });
+      await mkdir(path.join(context.pmPath, "transactions", "schema"), { recursive: true });
+      await writeFile(path.join(context.pmPath, "transactions", "schema", "pre-upgrade-plan.json"), JSON.stringify({ schema_version: 1, plan, created_at: "2026-12-01T00:00:00.000Z" }));
+      await expect(runSchemaEvolutionMigration(request, { migrationId: "pre-upgrade" }, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_metadata_key_pm_owned" } });
+      expect(await storedItem(context.pmPath, "issues", kept.json.id as string)).toMatch(/deferred_fields\[1\]/u);
+
+      // A profile whose field upsert keeps a stored pm-owned metadata key refuses in preview and apply alike.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "story_points", metadata_key: "created_at", type: "number" }] }));
+      for (const dryRun of [true, false]) {
+        await expect(runProfileApply("agile", { dryRun } as never, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_metadata_key_pm_owned", field: "story_points" } });
+      }
     });
+    // A field keyed as pm-owned metadata is dropped even when it stores its values elsewhere: its key names the option
+    // a document's value is routed to, so a field keyed `id` would set the created item's id.
+    expect(inspectRuntimeFieldDefinition({ key: "id", metadata_key: "external_id", cli_flag: "external-id", type: "string" }).loss.dropped).toBe("metadata_key_pm_owned");
   });
 });

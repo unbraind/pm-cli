@@ -566,7 +566,7 @@ export type RuntimeFieldDefinitionDropReason =
  * recorded test runs and the deferral ledger. Every write and normalize pass coerces a field's metadata key to the
  * field's type, so a definition storing one of these would replace or reshape what pm computed (a string list over
  * `deferred_fields` turns each deferral into text; a string over `pm_format_version` loses the numeric marker). The
- * registry drops such a definition, and `pm validate --check-metadata` names it (pm-oz8dx7).
+ * registry drops a definition keyed or stored as one of these, and `pm validate --check-metadata` names it (pm-oz8dx7).
  */
 export const PM_OWNED_METADATA_KEYS: ReadonlySet<string> = new Set([
   "id",
@@ -753,7 +753,9 @@ export function inspectRuntimeFieldDefinition(definition: unknown): {
   if (metadataFallbackHitsBuiltinKey(definition, key)) {
     return drop("metadata_key_empty");
   }
-  if (PM_OWNED_METADATA_KEYS.has(resolveRuntimeFieldMetadataKey(definition, key))) {
+  // Both the key the field's values are stored under and the field key itself, which names the option a document's
+  // value is routed to: a field keyed `id` but stored as `external_id` would still set the created item's id.
+  if (PM_OWNED_METADATA_KEYS.has(key) || PM_OWNED_METADATA_KEYS.has(resolveRuntimeFieldMetadataKey(definition, key))) {
     return drop("metadata_key_pm_owned");
   }
   const cliFlag = normalizeCliToken(

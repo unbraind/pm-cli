@@ -905,7 +905,10 @@ export class PmClient {
   run(action: PmActionName, args: PmClientRunArgs = {}): Promise<unknown> {
     const input: PmActionInput = { ...this.defaults, ...args, action };
     // The client's author attributes history; only an author the request states is a value for the item (pm-u3f7di).
-    const requestStatesAuthor = args.author !== undefined || (isRuntimeRecord(args.options) && args.options.author !== undefined);
+    // Provenance comes from the keys the caller wrote, at either level, never from reading a value again: a getter
+    // could answer differently on a second read than the spread above captured.
+    const nested = input.options;
+    const requestStatesAuthor = Object.hasOwn(args, "author") || (isRuntimeRecord(nested) && Object.hasOwn(nested, "author"));
     if (this.defaults.author !== undefined && !requestStatesAuthor) Reflect.set(input, CLIENT_DEFAULT_AUTHOR, true);
     return runAction(input);
   }

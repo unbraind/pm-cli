@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: create,deferral,schema,strict
 created_at: "2026-12-10T07:28:12.694Z"
-updated_at: "2026-12-21T10:38:21.053Z"
+updated_at: "2026-12-21T11:01:17.861Z"
 closed_at: "2026-12-21T09:39:12.634Z"
 completed_at: "2026-12-21T09:39:12.634Z"
 author: "harness:claude-code"
@@ -22,14 +22,17 @@ actual_result: "create-canonical-defaults.spec passes: inspect drops the definit
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-b9ov,related,"2026-12-10T07:28:12.694Z","harness:claude-code","cli:create:dep",detected
   pm-pmozlf,discovered_from,"2026-12-10T07:28:12.694Z","harness:claude-code","cli:create:dep",detected
-comments[3]{created_at,author,text}:
+comments[4]{created_at,author,text}:
   "2026-12-21T08:54:32.496Z","harness:claude-code","Investigation 2026-12-21: create spreads runtimeCreateFieldValues last over the metadata it computed, so a hand-written schema field with metadata_key deferred_fields replaced the deferral ledger (update had the same exposure). Fix at the single choke point both writers share: collectRuntimeCreateFieldValues and collectRuntimeUpdateFieldValues refuse a supplied value for a field whose metadata_key is pm-owned (PM_OWNED_METADATA_KEYS: id, created_at, updated_at, closed_at, deferred_fields) with typed code schema_field_writes_pm_owned_metadata naming the field (field) and the key (value). Refusing only a supplied value keeps every other command working in such a workspace (never block the agent). status/type stay mappable: strict-create-routes.spec relies on schema fields storing them."
   "2026-12-21T10:05:58.647Z","harness:claude-code","Codex review round 1 on PR 1881 found three gaps, all fixed there. (1) The pm-owned set missed pm_format_version, claim_principal and test_runs, which pm also derives; a string field over pm_format_version lost the numeric marker on serialization. All three are now in PM_OWNED_METADATA_KEYS. completed_at stays out because pm update --completed-at sets it. (2) A field writer could still store a definition the registry then drops: an add-field upsert keeping a stored metadata_key created_at reported registered: true for a field that never took effect, and a rename-field onto closed_at or id lost its previous built-in collision refusal and would move item values into pm's own metadata. assertFieldMetadataKeyWritable (src/sdk/schema/field-option-collisions.ts) refuses such definitions with the typed code schema_field_metadata_key_pm_owned. It runs in assertFieldDefinitionOptionsAvailable (rename targets, extension settings writes) and after the add-field upsert. (3) docs/CONFIGURATION.md names the full set and the refusal."
   "2026-12-21T10:38:21.053Z","harness:claude-code","Codex review round 2 on PR 1881: a rename-field from a pm-owned key (a stored deferred_fields string_array definition renamed to custom_deferrals) still moved and destroyed the deferral ledger. The registry had dropped the source definition, so the target-only guard never ran, but applyItemRequest moves item values by field key. Fixed there: assertFieldRenameSourceMovable refuses a pm-owned source key with schema_field_metadata_key_pm_owned before planning and again at staging, whatever any definition says. The test runs the rename for real and confirms the item keeps deferred_fields[1]."
-files[7]{path,scope}:
+  "2026-12-21T11:01:17.861Z","harness:claude-code","Codex review round 3 on PR 1881 found four more paths onto pm-owned metadata, all fixed there under one key rule: assertFieldRenameKeysMovable refuses a rename from or to a pm-owned key, and assertFieldMetadataKeyWritable refuses a definition stored over one. (1) Each pending forward item move checks the rename keys again, because a plan an earlier pm stored and staged is not judged on resume. The test resumes such a stored plan; the item move refuses and the transaction compensates, so deferred_fields stays. (2) A rename's target is checked even when the registry dropped its source, so a dry run refuses what execution refuses (stamp over created_at renamed --to title is refused in preview as a built-in option collision). (3) Profile apply plans field upserts with the same upsertField, which keeps a stored metadata_key; sdk/profile.ts planProfile now checks each planned profile field, in dry run and apply alike. (4) A field keyed as pm-owned metadata is dropped even when stored elsewhere ({key: id, metadata_key: external_id}), because its key names the create option a document's value is routed to and would set the created item's id."
+files[9]{path,scope}:
   src/core/schema/runtime-field-values.ts,project
   src/core/schema/runtime-schema.ts,project
   src/sdk/lifecycle/strict-create-routes.ts,project
+  src/sdk/profile.ts,project
+  src/sdk/schema-migration.ts,project
   src/sdk/schema.ts,project
   src/sdk/schema/field-option-collisions.ts,project
   tests/unit/sdk/lifecycle/create-canonical-defaults.spec.ts,project

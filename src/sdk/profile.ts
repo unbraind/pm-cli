@@ -37,8 +37,8 @@ import {
   serializeItemTypesFile,
 } from "../core/schema/item-types-file.js";
 import { serializeStatusDefsFile } from "../core/schema/status-defs-file.js";
-import { normalizeAddFieldInput, serializeFieldsFile } from "../core/schema/fields-file.js";
-import { assertFieldOptionsAvailable } from "./schema/field-option-collisions.js";
+import { normalizeAddFieldInput, normalizeFieldKey, serializeFieldsFile } from "../core/schema/fields-file.js";
+import { assertFieldMetadataKeyWritable, assertFieldOptionsAvailable } from "./schema/field-option-collisions.js";
 import {
   resolveNestedSettingDescriptor,
   writeNestedSettingValue,
@@ -689,14 +689,22 @@ function planProfile(
   profile: ProjectProfileDefinition,
   state: ProfileCurrentState,
 ): ProfileApplicationPlan {
+  let plan: ProfileApplicationPlan;
   try {
-    return planProfileApplication(profile, state);
+    plan = planProfileApplication(profile, state);
   } catch (error) {
     throw new PmCliError(
       error instanceof Error ? error.message : String(error),
       EXIT_CODE.USAGE,
     );
   }
+  // A profile field upsert keeps a stored metadata key, as schema add-field does; one pm owns would leave the
+  // advertised field dropped by the registry, so preview and apply refuse it alike (pm-oz8dx7).
+  for (const change of plan.fields.changes) {
+    const definition = plan.fields.file.fields.find((field) => normalizeFieldKey(field.key) === change.key);
+    if (definition !== undefined) assertFieldMetadataKeyWritable(definition);
+  }
+  return plan;
 }
 
 function formatDimensionLine(

@@ -6,7 +6,7 @@
  * primitives so every applied item keeps its normal lock, history, and index
  * guarantees.
  */
-import { assertFieldDefinitionOptionsAvailable, assertFieldRenameSourceMovable } from "./schema/field-option-collisions.js";
+import { assertFieldDefinitionOptionsAvailable, assertFieldRenameKeysMovable } from "./schema/field-option-collisions.js";
 import { assertInitializedTracker } from "./environment/tracker-preflight.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -320,9 +320,10 @@ function renamedFieldDefinition(source: RuntimeFieldDefinition, to: string): Run
 function assertRenameTargetOptionsAvailable(settings: PmSettings, request: SchemaEvolutionMigrationRequest, resumed: boolean): void {
   if (request.kind !== "rename-field" || resumed) return;
   // Items move by field key, whether or not the registry kept the source definition.
-  assertFieldRenameSourceMovable(request.from);
+  assertFieldRenameKeysMovable(request.from, request.to);
+  // The target is judged even when the registry dropped the source, so a preview refuses what execution would refuse.
   const source = settings.schema.fields.find((definition) => normalizeStatusToken(definition.key) === request.from);
-  if (source !== undefined) assertFieldDefinitionOptionsAvailable(renamedFieldDefinition(source, request.to));
+  assertFieldDefinitionOptionsAvailable(renamedFieldDefinition(source ?? ({ key: request.from } as RuntimeFieldDefinition), request.to));
 }
 
 function mutateFieldDefinition(
@@ -341,7 +342,7 @@ function mutateFieldDefinition(
     if (targetIndex >= 0) return serializeFieldsFile(file);
     if (sourceIndex < 0)
       throw new TypeError(`Unknown custom field "${request.from}".`);
-    assertFieldRenameSourceMovable(request.from);
+    assertFieldRenameKeysMovable(request.from, request.to);
     const target = renamedFieldDefinition(file.fields[sourceIndex], request.to);
     // The stored entry is what gets copied, so it is judged again here: a duplicate key in the file can differ from the hydrated one.
     assertFieldDefinitionOptionsAvailable(target);
@@ -962,6 +963,8 @@ function itemStep(params: {
       };
     },
     apply: async () => {
+      // A plan stored before this guard existed is not judged again on resume, so each pending forward move is.
+      if (params.request.kind === "rename-field") assertFieldRenameKeysMovable(params.request.from, params.request.to);
       const settings = await readSettings(params.pmRoot);
       const typeToFolder = resolveItemTypeRegistry(
         settings,

@@ -299,23 +299,37 @@ export function assertFieldMetadataKeyWritable(definition: RuntimeFieldDefinitio
 }
 
 /**
- * Refuse a rename whose source is item metadata only pm writes. A rename moves each item's value from the source key
- * to the target key, whatever definition names it, so it would move pm's own metadata (a deferral ledger, a clock)
- * out from under pm (pm-oz8dx7).
+ * Refuse a rename from or to item metadata only pm writes. A rename moves each item's value from the source key to
+ * the target key, whatever definition names either, so it would move pm's own metadata (a deferral ledger, a clock)
+ * away from pm, or a custom value into it (pm-oz8dx7). Every rename path runs this: admission, staging, and each
+ * pending item move of a resumed plan.
  */
-export function assertFieldRenameSourceMovable(fieldKey: string): void {
-  if (!PM_OWNED_METADATA_KEYS.has(fieldKey)) return;
+export function assertFieldRenameKeysMovable(from: string, to: string): void {
   const owned = [...PM_OWNED_METADATA_KEYS].join(", ");
-  throw new PmCliError(
-    `Cannot rename custom field "${fieldKey}": its values are item metadata only pm writes (${owned}), which a rename would move away from pm.`,
-    EXIT_CODE.USAGE,
-    {
-      code: "schema_field_metadata_key_pm_owned",
-      field: fieldKey,
-      required: `A field rename moves values pm does not own; ${owned} stay where pm writes them.`,
-      nextSteps: [`Remove the definition with pm schema remove-field ${fieldKey}; pm keeps writing ${fieldKey} itself.`],
-    },
-  );
+  if (PM_OWNED_METADATA_KEYS.has(from)) {
+    throw new PmCliError(
+      `Cannot rename custom field "${from}": its values are item metadata only pm writes (${owned}), which a rename would move away from pm.`,
+      EXIT_CODE.USAGE,
+      {
+        code: "schema_field_metadata_key_pm_owned",
+        field: from,
+        required: `A field rename moves values pm does not own; ${owned} stay where pm writes them.`,
+        nextSteps: [`Remove the definition with pm schema remove-field ${from}; pm keeps writing ${from} itself.`],
+      },
+    );
+  }
+  if (PM_OWNED_METADATA_KEYS.has(to)) {
+    throw new PmCliError(
+      `Cannot rename custom field "${from}" to "${to}": "${to}" is item metadata only pm writes (${owned}).`,
+      EXIT_CODE.USAGE,
+      {
+        code: "schema_field_metadata_key_pm_owned",
+        field: to,
+        required: `A renamed field stores its values under its own key, never one of ${owned}.`,
+        nextSteps: [`Choose another target key: pm schema rename-field ${from} --to <key>.`],
+      },
+    );
+  }
 }
 
 /** Throw the typed refusal when a field's flag or alias is not exactly one option spelling. */
