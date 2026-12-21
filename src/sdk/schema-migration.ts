@@ -52,10 +52,8 @@ import { PmCliError } from "../core/shared/errors.js";
 import { resolveAuthor } from "../core/shared/author.js";
 import { toErrorMessage } from "../core/shared/primitives.js";
 import type { ItemMetadata, PmSettings, RuntimeFieldDefinition } from "../types/index.js";
-import {
-  readItemMetadataDerivedIndexState,
-  queryItemMetadataIndex,
-} from "./item-metadata-index.js";
+import { queryItemMetadataIndex } from "./item-metadata-index.js";
+import { readItemMetadataDerivedIndexStateUnder } from "../core/store/item-metadata-cache.js";
 import {
   commitWorkspaceTransaction,
   type WorkspaceTransactionStep,
@@ -680,10 +678,11 @@ async function candidateItems(params: {
     getActiveExtensionRegistrations(),
   );
   const folders = [...new Set(Object.values(typeRegistry.type_to_folder))];
-  const indexState = await readItemMetadataDerivedIndexState(
-    params.pmRoot,
-    folders,
-  );
+  const indexState = await readItemMetadataDerivedIndexStateUnder(params.pmRoot, folders, {
+    preferredFormat: params.settings.item_format,
+    typeToFolder: typeRegistry.type_to_folder,
+    schema: params.settings.schema,
+  });
   const query =
     params.request.kind === "rename-type"
       ? { types: [params.request.from] }

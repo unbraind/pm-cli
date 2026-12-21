@@ -67,7 +67,7 @@ import {
 } from "../../core/store/item-store.js";
 import {
   HEAVY_METADATA_KEYS,
-  readItemMetadataDerivedIndexState,
+  readItemMetadataDerivedIndexStateUnder,
 } from "../../core/store/item-metadata-cache.js";
 import { queryItemMetadataIndex } from "../../core/store/item-metadata-query-index.js";
 import { resolvePmRoot } from "../../core/store/paths.js";
@@ -1952,9 +1952,12 @@ async function tryLoadIndexedListPage(params: {
   if (requiresFallback) {
     return null;
   }
-  const indexState = await readItemMetadataDerivedIndexState(runtime.pmRoot, [
-    ...new Set(Object.values(runtime.typeRegistry.type_to_folder)),
-  ]);
+  // Admit only an index published under this read's schema, whose rows resolve statuses as this read does (pm-bivcrl).
+  const indexState = await readItemMetadataDerivedIndexStateUnder(
+    runtime.pmRoot,
+    [...new Set(Object.values(runtime.typeRegistry.type_to_folder))],
+    { preferredFormat: runtime.settings.item_format, typeToFolder: runtime.typeRegistry.type_to_folder, schema: runtime.settings.schema },
+  );
   if (!indexState) return null;
   const limit = parseIntegerLimit(options.limit);
   const offset = parseOffset(options.offset) ?? 0;

@@ -115,7 +115,7 @@ import {
 } from "./legacy-none-tokens.js";
 import { strictRequiredScalarClearRefusal } from "./strict-create-clear-refusal.js";
 import { contestedTemplateBlock, readCreateDeferralAdmission, readCreateWorkflowFieldRequirement, strictCreateRouteContext, withSchemaFieldReaders, type StrictCreateRouteContext, type StrictCreateRoutes, type StrictCreateTemplateClears, type TemplateRetryBlock } from "./strict-create-routes.js";
-import { assertNoMissingRequiredCreateOptions, CLEAR_FLAG_BY_REQUIRED_CREATE_FLAG, missingCreateOptionFlags } from "./create-missing-option-refusal.js";
+import { assertCreateWritesReadableItem, assertNoMissingRequiredCreateOptions, CLEAR_FLAG_BY_REQUIRED_CREATE_FLAG, missingCreateOptionFlags } from "./create-missing-option-refusal.js";
 import { DEFERRABLE_ITEM_FIELDS } from "../../core/item/deferred-fields.js";
 import { mergeCreateOptionsWithTemplate, resolveCreateUnsetFields, restoreTypeOptionOverriddenClears, templateTokenClears, type TemplateOverriddenClear } from "./create-template-merge.js";
 import {
@@ -142,7 +142,7 @@ import { attachLinkedTestMutationProvenance } from "../test/trust.js";
 import { parseLinkedTestPhase } from "../test/run-phases.js";
 import { stampRequiredItemFormat } from "../environment/project-runtime-compatibility.js";
 import { hasClientDefaultAuthor } from "../invocation-author.js";
-import { normalizeItemMetadataWithStatusRegistry } from "../../core/item/item-format.js";
+import { missingRequiredSchemaFields, normalizeItemMetadataWithStatusRegistry } from "../../core/item/item-format.js";
 import {
   CREATE_UNSET_FIELD_DEFINITIONS,
   literalSentinelAdvisories,
@@ -2695,7 +2695,8 @@ function buildCreateRouteContext(params: {
     deferralAdmitted: (optionKeys) =>
       readCreateDeferralAdmission(params.pmRoot, { type, status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys, params.runtimeFields) }, params.author, params.runtimeFields),
     template,
-    authorFieldRequired: params.runtimeFields.some((field) => field.metadata_key === "author" && field.commands.includes("create") && shouldRequireFieldOnCreate(field, type)),
+    // A required create field stores the author, or every stored item must hold it whatever command declares the field.
+    authorFieldRequired: params.runtimeFields.some((field) => field.metadata_key === "author" && ((field.commands.includes("create") && shouldRequireFieldOnCreate(field, type)) || missingRequiredSchemaFields({}, [field], type).length > 0)),
     ...(params.deferredFields.length === 0
       ? {}
       : { existingDeferral: { fields: params.deferredFields, ...(template?.suppliesDeferList === true ? { template: template.name } : {}) } }),
@@ -3257,6 +3258,7 @@ export async function runCreate(
     itemMetadata as unknown as Record<string, unknown>,
     extensionRegistrations,
   );
+  assertCreateWritesReadableItem(itemMetadata as unknown as Record<string, unknown>, runtimeFieldRegistry, itemMetadata.type);
 
   stampRequiredItemFormat(itemMetadata, pmRoot);
   const afterDocument: ItemDocument = canonicalDocument(

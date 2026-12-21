@@ -10,7 +10,6 @@ import { resolveRuntimeStatusRegistry } from "../../../../src/core/schema/runtim
 import {
   EXIT_CODE,
   SETTINGS_DEFAULTS,
-  TYPE_TO_FOLDER,
 } from "../../../../src/core/shared/constants.js";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
 import {
@@ -18,6 +17,8 @@ import {
   type TempPmContext,
 } from "../../../helpers/withTempPmPath.js";
 import { listAllDocumentCandidatesCached } from "../../../../src/core/store/item-metadata-cache.js";
+import { readSettings } from "../../../../src/core/store/settings.js";
+import { resolveItemTypeRegistry } from "../../../../src/core/item/type-registry.js";
 
 function createItem(
   context: TempPmContext,
@@ -1234,12 +1235,19 @@ describe("runList", () => {
         tags: "indexed",
         deadline: "+3d",
       });
+      // Publish under the settings the read loads: an index published under another schema is not admitted. The creates
+      // left a warm cache under that context, so drop it to make this read rebuild and publish the query index.
+      const settings = await readSettings(context.pmPath);
+      const runtimeDirectory = path.join(context.pmPath, "runtime");
+      for (const file of await readdir(runtimeDirectory)) {
+        if (file.startsWith("metadata-cache")) await rm(path.join(runtimeDirectory, file), { force: true });
+      }
       await listAllDocumentCandidatesCached(
         context.pmPath,
-        SETTINGS_DEFAULTS.item_format,
-        TYPE_TO_FOLDER,
+        settings.item_format,
+        resolveItemTypeRegistry(settings).type_to_folder,
         [],
-        SETTINGS_DEFAULTS.schema,
+        settings.schema,
         {
           includeBody: false,
           includeCollections: false,

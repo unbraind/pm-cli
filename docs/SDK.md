@@ -3175,7 +3175,11 @@ the JSON metadata/body/collection tiers. Bounded default-order light `list`
 pages consume this index directly. Heavy projections, extension read hooks,
 trees, custom runtime fields, dependency-aware filtering, unsupported filters,
 and stale/missing indexes take the canonical fallback path with identical
-result contracts. Custom hosts may call `queryItemMetadataIndex` directly, but
+result contracts. An index published under another read context (another
+schema, type-folder map or item format) is stale too, because its rows hold
+statuses resolved through that schema. Given the read's context,
+`readItemMetadataDerivedIndexState` admits the index only when it was published
+under that same context. Custom hosts may call `queryItemMetadataIndex` directly, but
 must treat `null` as an instruction to rebuild or use authoritative storage.
 The separate history-event index is also optional. Recognized native SQLite
 failures while starting its write transaction invalidate that projection before

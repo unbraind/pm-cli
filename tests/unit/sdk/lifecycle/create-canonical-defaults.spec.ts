@@ -4,7 +4,7 @@
  * (pm-u3f7di), and a schema field cannot replace metadata only pm writes (pm-oz8dx7).
  */
 import path from "node:path";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import { enforceMutationGuardPreflight } from "../../../../src/cli/migration-gates.js";
 import { PmClient, resolveRuntimeStatusRegistry, withCliMutationInput } from "../../../../src/sdk/runtime.js";
@@ -27,6 +27,10 @@ import { applyNextRankingPolicy, describeRankingPolicyReason } from "../../../..
 import type { ActionableEntry } from "../../../../src/sdk/actionability.js";
 import { evaluateTransition, resolveTypeWorkflows } from "../../../../src/core/schema/type-workflows.js";
 import { assertFieldDefinitionOptionsAvailable } from "../../../../src/sdk/schema/field-option-collisions.js";
+import { listAllDocumentCandidatesCached, readItemMetadataDerivedIndexStateUnder } from "../../../../src/core/store/item-metadata-cache.js";
+import { SETTINGS_DEFAULTS } from "../../../../src/core/shared/constants.js";
+import { readSettings } from "../../../../src/core/store/settings.js";
+import { resolveItemTypeRegistry } from "../../../../src/core/item/type-registry.js";
 import { writeItemTypeDefinitions } from "../../../helpers/pmWorkspace.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
 
@@ -271,6 +275,49 @@ describe("create canonical defaults", () => {
     const entry = (id: string, priority: number, status: string) => ({ item: { id, priority, status } }) as unknown as ActionableEntry;
     expect(describeRankingPolicyReason([entry("pm-open", 3, "open"), entry("pm-started", 0, "in_progress")], relevance, statusRegistry, "weighted")).toBeUndefined();
     expect(describeRankingPolicyReason([entry("pm-open", 3, "open"), entry("pm-other", 0, "open")], relevance, statusRegistry, "weighted")).toBe("relevance over p0 ready work");
+  });
+
+  it("refuses a create whose item its read rejects: a required field every stored item holds, whatever command declares it (pm-u3f7di)", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Dated", folder: "dateds", required_create_fields: ["deadline"], required_create_repeatables: [] }]);
+      // An update-only field that every stored item must hold: create writes no value for it, and the read requires one.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "byline", metadata_key: "author", type: "string", commands: ["update"], required: true }] }));
+      await runTemplatesSave("legacy", { author: "none" }, { path: context.pmPath });
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      const strict: unknown = await client.create(withCliMutationInput({ title: "Dated", type: "Dated", template: "legacy", createMode: "strict" }) as never).catch((error: unknown) => error);
+      expect(strict).toMatchObject({ context: { code: "missing_required_option", nextSteps: expect.arrayContaining([expect.stringContaining("no retry is offered with this template")]), recovery: { suggested_flags: [] } } });
+      // The withheld progressive route is refused before it persists an item no read accepts.
+      await expect(client.create(withCliMutationInput({ title: "Dated", type: "Dated", template: "legacy", deadline: "2027-01-01", createMode: "progressive" }) as never)).rejects.toMatchObject({ message: expect.stringContaining('without author, which every stored "Dated" item must hold'), context: { code: "missing_required_option", field: "author" } });
+      expect((await client.list({ status: "all" } as never)).items).toEqual([]);
+      // Without the template, the client's author is stored and the item reads back.
+      const created = await client.create(withCliMutationInput({ title: "Dated", type: "Dated", deadline: "2027-01-01", createMode: "progressive" }) as never) as { item: { id: string } };
+      await expect(client.get(created.item.id)).resolves.toMatchObject({ item: { author: "importer" } });
+      // A required field no create writes is refused too, naming the field to give a value or relax.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "team", metadata_key: "team", type: "string", commands: ["update"], required: true }] }));
+      await expect(client.create({ title: "Teamless", type: "Task", createMode: "progressive" } as never)).rejects.toMatchObject({ context: { code: "missing_required_option", field: "team", nextSteps: [expect.stringContaining("Give team a value"), expect.stringContaining("relax the required flag of schema field team")] } });
+    });
+  });
+
+  it("reads past a derived index published under another schema, whose rows resolve statuses differently (pm-bivcrl)", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath });
+      await client.create({ title: "Waiting", type: "Task", createMode: "progressive" } as never);
+      // Publish the index cold under the settings list loads, as a scan read before a schema change would.
+      const settings = await readSettings(context.pmPath);
+      const typeToFolder = resolveItemTypeRegistry(settings).type_to_folder;
+      const runtimeDirectory = path.join(context.pmPath, "runtime");
+      for (const file of await readdir(runtimeDirectory).catch(() => [])) if (file.startsWith("metadata-cache")) await rm(path.join(runtimeDirectory, file), { force: true });
+      await listAllDocumentCandidatesCached(context.pmPath, settings.item_format, typeToFolder, [], settings.schema, { includeBody: false, includeCollections: false, derivedIndexMinimumItems: 1 });
+      expect(await readItemMetadataDerivedIndexStateUnder(context.pmPath, undefined, { preferredFormat: settings.item_format, typeToFolder, schema: settings.schema })).toMatchObject({ entry_count: 1 });
+      expect(await readItemMetadataDerivedIndexStateUnder(context.pmPath, undefined, { preferredFormat: settings.item_format, typeToFolder, schema: SETTINGS_DEFAULTS.schema })).toBeNull();
+      // The index serves the page while the schema is the one it was published under.
+      expect(await runList(undefined, { status: "open", limit: "5", brief: true }, { path: context.pmPath })).toMatchObject({ items: [{ title: "Waiting" }], completeness: { status: "unchecked" } });
+      // `queued` takes over `open`: the stored item now resolves to `queued`, which no published row holds.
+      await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [{ id: "queued", aliases: ["open"], roles: ["default_open"] }] }));
+      const listed = await runList(undefined, { status: "queued", limit: "5", brief: true }, { path: context.pmPath });
+      expect(listed.items.map((item) => item.title)).toEqual(["Waiting"]);
+    });
   });
 
   it("matches no item through a lifecycle bucket the workflow leaves empty, in list and bulk update (pm-bivcrl)", async () => {

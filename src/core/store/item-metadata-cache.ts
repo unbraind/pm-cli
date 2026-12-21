@@ -29,7 +29,9 @@ import type {
   RuntimeSchemaSettings,
 } from "../../types/index.js";
 
-const CACHE_VERSION = 8;
+// 9: status resolution follows the last declaration to a fixpoint and resolves workflow roles, so entries resolved by
+// the earlier rule are rebuilt (pm-bivcrl).
+const CACHE_VERSION = 9;
 /** Minimum item count at which derived-index mutations use cross-process locking. */
 export const DEFAULT_DERIVED_INDEX_MINIMUM_ITEMS = 500;
 const DERIVED_INDEX_LOCK_ID = "metadata-derived-index";
@@ -1266,13 +1268,40 @@ export interface ItemMetadataDerivedIndexState {
   entry_count: number;
 }
 
+/** The read context a derived-index row was resolved under: rows resolve statuses and fields through the schema. */
+export interface ItemMetadataDerivedIndexReadContext {
+  /** Preferred item format of the read. */
+  preferredFormat: ItemFormat | undefined;
+  /** Type-to-folder map of the read. */
+  typeToFolder: Record<string, string>;
+  /** Runtime schema the read resolves item metadata through. */
+  schema: RuntimeSchemaSettings | undefined;
+}
+
 /** Read the effective derived-index cursor without exposing cache file layout. */
 export async function readItemMetadataDerivedIndexState(
   pmRoot: string,
   folders?: readonly string[],
 ): Promise<ItemMetadataDerivedIndexState | null> {
+  return readItemMetadataDerivedIndexStateUnder(pmRoot, folders, undefined);
+}
+
+/**
+ * Read the derived-index cursor for a reader of its rows, which admits the index only when it was published under the
+ * reader's context: a row resolved through another schema (one a status removal read before it changed the schema,
+ * or one a hand edit replaced) holds statuses this read would not resolve the same way (pm-bivcrl). Internal: every
+ * SDK reader of index rows calls it; a reader of the cursor alone calls readItemMetadataDerivedIndexState.
+ */
+export async function readItemMetadataDerivedIndexStateUnder(
+  pmRoot: string,
+  folders: readonly string[] | undefined,
+  context: ItemMetadataDerivedIndexReadContext | undefined,
+): Promise<ItemMetadataDerivedIndexState | null> {
   const manifest = await loadDerivedIndexManifest(pmRoot);
   if (manifest === null) return null;
+  if (context !== undefined && manifest.context_fingerprint !== computeContextFingerprint(context.preferredFormat, context.typeToFolder, context.schema, resolveActiveExtensionFieldNames())) {
+    return null;
+  }
   const delta = await loadDerivedIndexDelta(pmRoot);
   if (delta.invalid) {
     await removeDerivedIndexFiles(pmRoot);

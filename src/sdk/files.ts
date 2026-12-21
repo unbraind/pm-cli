@@ -20,7 +20,7 @@ import {
   mutateItem,
   readLocatedItem,
 } from "../core/store/item-store.js";
-import { readItemMetadataDerivedIndexState } from "../core/store/item-metadata-cache.js";
+import { readItemMetadataDerivedIndexStateUnder } from "../core/store/item-metadata-cache.js";
 import { queryLinkedFileMetadataIndex } from "../core/store/item-metadata-query-index.js";
 import {
   resolvePmRoot,
@@ -656,6 +656,7 @@ async function resolveFilesLookupTraceability(params: {
 
 async function queryFilesLookupIndex(params: {
   pmRoot: string;
+  settings: Awaited<ReturnType<typeof readSettings>>;
   typeToFolder: Record<string, string>;
   paths: string[];
   scope: LinkScope | undefined;
@@ -675,9 +676,11 @@ async function queryFilesLookupIndex(params: {
   ) {
     return null;
   }
-  const indexState = await readItemMetadataDerivedIndexState(params.pmRoot, [
-    ...new Set(Object.values(params.typeToFolder)),
-  ]);
+  const indexState = await readItemMetadataDerivedIndexStateUnder(params.pmRoot, [...new Set(Object.values(params.typeToFolder))], {
+    preferredFormat: params.settings.item_format,
+    typeToFolder: params.typeToFolder,
+    schema: params.settings.schema,
+  });
   if (!indexState) return null;
   return queryLinkedFileMetadataIndex({
     pmRoot: params.pmRoot,
@@ -794,6 +797,7 @@ export async function runFilesLookup(
   const { offset, limit } = resolveFilesLookupWindow(options);
   const indexed = await queryFilesLookupIndex({
     pmRoot,
+    settings,
     typeToFolder: typeRegistry.type_to_folder,
     paths,
     scope: options.scope,

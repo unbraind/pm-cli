@@ -693,6 +693,19 @@ function assertTypeOptionsField(record: Record<string, unknown>): void {
   }
 }
 
+/**
+ * The schema fields a stored item of this type must hold but the record leaves without a value: the fields reading the
+ * item requires (see coerceRuntimeItemMetadataFields), whatever command declares them. A writer refuses such a record,
+ * so it never persists an item its own read rejects.
+ */
+export function missingRequiredSchemaFields(
+  record: Readonly<Record<string, unknown>>,
+  definitions: readonly RuntimeFieldRegistry["definitions"][number][],
+  itemType: string,
+): RuntimeFieldRegistry["definitions"] {
+  return definitions.filter((definition) => record[definition.metadata_key] === undefined && runtimeFieldRequiredForType(definition, itemType));
+}
+
 function coerceRuntimeItemMetadataFields(
   record: Record<string, unknown>,
   itemType: string,

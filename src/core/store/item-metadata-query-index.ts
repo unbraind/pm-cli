@@ -12,7 +12,8 @@ import type { ItemMetadata, LinkedFile, LinkScope } from "../../types/index.js";
 import { loadDatabaseSync, loadStableDatabaseSync } from "./sqlite-runtime.js";
 
 const QUERY_INDEX_FILENAME = "metadata-query-index.sqlite";
-const QUERY_INDEX_VERSION = "5";
+// 6: rows hold statuses resolved by the fixpoint rule of pm-bivcrl; rows resolved by the earlier rule are rebuilt.
+const QUERY_INDEX_VERSION = "6";
 type DatabaseSyncConstructor = typeof DatabaseSync;
 
 let RuntimeDatabaseSync: DatabaseSyncConstructor | null | undefined;

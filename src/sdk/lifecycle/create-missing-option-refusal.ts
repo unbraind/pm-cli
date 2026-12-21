@@ -15,6 +15,8 @@ import { mutationOptionLabel, type MutationInputAudience } from "../../core/item
 import type { RuntimeFieldDefinitionResolved } from "../../core/schema/runtime-schema.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
+import { missingRequiredSchemaFields } from "../../core/item/item-format.js";
+import type { RuntimeFieldRegistry } from "../../core/schema/runtime-schema.js";
 import { strictCreateDeferralStep, strictCreateProgressiveStep, type StrictCreateRoutes } from "./strict-create-routes.js";
 
 /** Truthful empty-collection alternatives for strict required create fields. */
@@ -143,5 +145,28 @@ export function assertNoMissingRequiredCreateOptions(input: MissingCreateOptions
             // A retry with a template that clears a policy-required author fails whatever it adds, so no flag is suggested.
             suggested_flags: routes.templateBlocksRetry === undefined ? [...collectionClearFlags, ...combinedMissingFlags, ...(routes.progressiveRelaxes ? ["--create-mode progressive"] : [])] : [],
           },
+  });
+}
+
+/**
+ * Refuse a create whose item its own read would reject: a schema field every stored item of the type must hold has no
+ * value. Such a field may not be a create field at all (it declares only `update`), or the template may clear the
+ * author it stores, so no retry of this create supplies it. Persisting the item would leave it unreadable (pm-u3f7di).
+ */
+export function assertCreateWritesReadableItem(record: Readonly<Record<string, unknown>>, fieldRegistry: RuntimeFieldRegistry, type: string): void {
+  const missing = missingRequiredSchemaFields(record, fieldRegistry.definitions, type);
+  if (missing.length === 0) return;
+  const stored = missing.map((definition) => definition.metadata_key).join(", ");
+  const fields = missing.map((definition) => definition.key).join(", ");
+  throw new PmCliError(`Create would write a "${type}" item without ${stored}, which every stored "${type}" item must hold (schema field ${fields})`, EXIT_CODE.USAGE, {
+    code: "missing_required_option",
+    field: missing[0]!.metadata_key,
+    required: `Every stored "${type}" item must hold ${stored}; an item without it cannot be read.`,
+    nextSteps: [
+      missing.some((definition) => definition.metadata_key === "author")
+        ? "State the item's author, and create without a template that clears it."
+        : `Give ${stored} a value through a create option that writes it.`,
+      `Or relax the required flag of schema field ${fields} before creating such items.`,
+    ],
   });
 }
